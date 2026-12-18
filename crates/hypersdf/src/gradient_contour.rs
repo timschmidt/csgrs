@@ -313,9 +313,10 @@ impl SdfGradientContourReport {
             .saturating_sub(self.kept_projection_count())
     }
 
-    /// Whether this report can be consumed as exact validation input.
+    /// Always false. Both source routes use finite differences on primitive
+    /// samples. Removing diagnostic entries cannot supply exact gradients.
     pub fn is_validation_ready(&self) -> bool {
-        self.blockers.is_empty()
+        false
     }
 
     /// Validate summary fields against retained rows.

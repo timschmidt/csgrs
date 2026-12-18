@@ -623,9 +623,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "fbee746b12da197539eca883a1c57bd684da4b250fe4e3c432eefc6a6d88b3be",
-      "review_base_revision": "54c5c1ca7",
-      "reviewed_sha256": "f87742b21e143c4356697078d0fd85626bf91b7dc58c410b4e684fd251abf320",
-      "generated_scope": "Release descriptions reviewed against the current crate. Historical performance measurements were not repeated. Checked the affine and unary gradient paths and transformed-plane contour coverage against their point and Hermite regressions. Verified native torus gradients, singular directions and strict dimension guards under the point and normal queries. Checked the four native derivative rules, capsule status, and endpoint normal with independent edge evidence."
+      "review_base_revision": "ceb869b8d",
+      "reviewed_sha256": "09f97b2a35b7ceb732bbf762f859333a2aee8790cb738d1392c156a15933b5ab",
+      "generated_scope": "Release descriptions reviewed against the current crate. Historical performance measurements were not repeated. Checked the affine and unary gradient paths and transformed-plane contour coverage against their point and Hermite regressions. Verified native torus gradients, singular directions and strict dimension guards under the point and normal queries. Checked the four native derivative rules, capsule status, and endpoint normal with independent edge evidence. Checked contour readiness against missing evidence, altered diagnostics and shared Hermite constraints on native and WASI."
     },
     {
       "path": "crates/hypersdf/Cargo.toml",

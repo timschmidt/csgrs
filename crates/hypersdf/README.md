@@ -214,6 +214,10 @@ topology. Classification and preview APIs retain their separate report contracts
 - `dual_contouring_report_from_grid` and
   `gradient_contouring_report_from_grid` retain sampled crossings, proposed
   vertices, connectivity, validation readiness, and blockers.
+  Dual contour readiness checks the reported signs, shared edges, cells and
+  Hermite terms in grid order. This checks the inputs to mesh validation.
+  Replay the original field after editing or importing a report to verify
+  the geometry. Finite-difference gradient proposals always remain previews.
 - `export_glsl_preview` emits a named GLSL field and an explicit completeness
   report.
 - `replay_projection_proposal` accepts a proposed surface point from another

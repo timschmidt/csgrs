@@ -189,9 +189,21 @@ pub struct SdfDualEdgeCrossingRecord {
 }
 
 impl SdfDualEdgeCrossingRecord {
-    /// Returns whether this crossing has a unique exact root and exact normal.
+    /// Check for a unique root with its parameter, position and symbolic normal.
+    /// The evidence must describe the crossing implied by the endpoint signs.
     pub fn exact_hermite_ready(&self) -> bool {
-        self.root_evidence.has_exact_unique_root()
+        crossing_kind(self.lower_sign, self.upper_sign) == Some(self.crossing_kind)
+            && matches!(
+                (self.crossing_kind, self.root_evidence),
+                (
+                    SdfDualEdgeCrossingKind::SignChange,
+                    SdfDualEdgeRootEvidence::ExactAffineEdgeRoot
+                ) | (
+                    SdfDualEdgeCrossingKind::EndpointTouch,
+                    SdfDualEdgeRootEvidence::ExactEndpoint
+                )
+            )
+            && self.root_t.is_some()
             && self.point.is_some()
             && self.normal.is_some()
             && matches!(self.normal_evidence, SdfDualNormalEvidence::ExactSymbolic)
@@ -233,12 +245,19 @@ pub struct SdfDualCellReport {
 }
 
 impl SdfDualCellReport {
-    /// Returns whether this active cell has exact Hermite QEF input.
+    /// Require an active affine candidate with one Hermite term per listed crossing.
+    /// The enclosing report checks those terms against the shared edge records.
     pub fn exact_qef_ready(&self) -> bool {
-        matches!(
-            self.placement_status,
-            SdfDualVertexPlacementStatus::ExactAffineQefCandidate
-        ) && self.blockers.is_empty()
+        self.topology_status == SdfDualCellTopologyStatus::Active
+            && self.placement_status == SdfDualVertexPlacementStatus::ExactAffineQefCandidate
+            && self.blockers.is_empty()
+            && self.proposal_vertex.is_some()
+            && !self.qef_terms.is_empty()
+            && self
+                .qef_terms
+                .iter()
+                .map(|term| term.crossing_edge_index)
+                .eq(self.crossing_edge_indices.iter().copied())
     }
 }
 
@@ -339,12 +358,124 @@ impl SdfDualContouringReport {
             .count()
     }
 
-    /// Whether a mesh owner may consume this as exact validation input.
+    /// Check that the report contains the records needed to begin mesh validation.
+    ///
+    /// Only retained field replay can supply exact samples. Every cell needs a
+    /// resolved topology and every active cell needs its affine candidate and
+    /// matching Hermite constraints. The check visits the stored rows and grid
+    /// edges without rebuilding the field or proving the proposed topology.
+    /// After edits or interchange, replay the original field to authenticate
+    /// the sample signs, roots, normals and interior exclusions.
     pub fn is_validation_ready(&self) -> bool {
-        self.blockers.is_empty()
+        let [nx, ny, nz] = self.grid_samples.grid.dimensions.map(|n| n as usize);
+        let preview = &self.grid_samples.samples;
+        if self.source != SdfDualContouringSource::ExactSdfReplay
+            || !self.blockers.is_empty()
+            || self.metric_status != preview.metric_status
+            || [nx, ny, nz].into_iter().any(|n| n < 2)
+            || !self.is_self_consistent()
+            // A consistent grid has a representable point count, which bounds its cell count.
+            || self.cells.len() != (nx - 1) * (ny - 1) * (nz - 1)
+        {
+            return false;
+        }
+
+        let mut negatives = 0;
+        let mut edges = self.crossings.iter().enumerate();
+        for (i, (sample, raw)) in self.samples.iter().zip(&preview.samples).enumerate() {
+            let address = delinearize(i, nx, ny);
+            if sample.linear_index != i
+                || sample.grid_index != address
+                || sample.point != raw.point
+                || sample.exact_value.is_none()
+                || !sample.sign.is_known()
+                || sample.sign.is_zero()
+                || sample.primitive_value.is_none()
+                || sample.primitive_value != finite_sample_value(raw)
+            {
+                return false;
+            }
+            negatives += usize::from(sample.sign == SdfGridSampleSign::Negative);
+            let [x, y, z] = address.map(|n| n as usize);
+            for axis in active_axes_from_point(x, y, z, nx, ny, nz) {
+                let [u, v, w] = GridEdgeKey::new(x, y, z, axis).upper();
+                let j = grid_index(u, v, w, nx, ny);
+                let upper = &self.samples[j];
+                if sample.sign == upper.sign {
+                    continue;
+                }
+                let Some((index, edge)) = edges.next() else {
+                    return false;
+                };
+                if edge.index != index
+                    || edge.axis != axis
+                    || edge.lower_sample_index != i
+                    || edge.upper_sample_index != j
+                    || edge.lower_grid_index != address
+                    || edge.upper_grid_index != upper.grid_index
+                    || edge.lower_sign != sample.sign
+                    || edge.upper_sign != upper.sign
+                    || !edge.exact_hermite_ready()
+                {
+                    return false;
+                }
+            }
+        }
+        preview.negative_count == negatives
+            && preview.positive_count == self.samples.len() - negatives
+            && edges.next().is_none()
+            && self.cells.iter().enumerate().all(|(i, cell)| {
+                let address = delinearize(i, nx - 1, ny - 1);
+                cell.cell_index == address && self.cell_ready(cell, nx, ny)
+            })
     }
 
-    /// Validate summary fields against retained rows.
+    /// Bind a cell's Hermite terms to the sign-changing edges in construction order.
+    /// The caller has checked the grid dimensions, address and crossing indices.
+    fn cell_ready(&self, cell: &SdfDualCellReport, nx: usize, ny: usize) -> bool {
+        let [x, y, z] = cell.cell_index.map(|n| n as usize);
+        let signs = cell_corner_signs(x, y, z, nx, ny, &self.samples);
+        if !cell.blockers.is_empty()
+            || cell.topology_status
+                != cell_topology_status(&cell.crossing_edge_indices, &signs, &self.crossings)
+        {
+            return false;
+        }
+        if cell.topology_status == SdfDualCellTopologyStatus::Inactive {
+            return signs.iter().all(|sign| *sign == signs[0])
+                && cell.placement_status == SdfDualVertexPlacementStatus::NotActive
+                && cell.proposal_vertex.is_none()
+                && cell.qef_terms.is_empty();
+        }
+        if !cell.exact_qef_ready() {
+            return false;
+        }
+        let mut terms = cell.qef_terms.iter();
+        for key in cell_edge_keys(x, y, z) {
+            let [u, v, w] = key.upper();
+            let lower = grid_index(key.x, key.y, key.z, nx, ny);
+            let upper = grid_index(u, v, w, nx, ny);
+            if self.samples[lower].sign == self.samples[upper].sign {
+                continue;
+            }
+            let Some(term) = terms.next() else {
+                return false;
+            };
+            let edge = &self.crossings[term.crossing_edge_index];
+            if edge.lower_sample_index != lower
+                || edge.upper_sample_index != upper
+                || edge.point.as_ref() != Some(&term.point)
+                || edge.normal.as_ref() != Some(&term.normal)
+            {
+                return false;
+            }
+        }
+        terms.next().is_none()
+    }
+
+    /// Check grid and sample counts and ensure cell references are in bounds.
+    /// Missing cells or incomplete edge evidence can pass this narrower check.
+    /// See [`Self::is_validation_ready`] for the validation handoff requirements.
     pub fn is_self_consistent(&self) -> bool {
         self.grid_samples.is_self_consistent()
             && self.sample_count() == self.samples.len()

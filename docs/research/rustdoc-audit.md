@@ -56559,6 +56559,38 @@ Local evidence branch `rustdoc-sdf-exports-20261217` at
 `99832d73fe38daa3f0dc94377c6d21530bc2b07a` retains `docs/evidence/2026-12-17-sdf-exports`
 (46 files, 1,567,698 bytes, digest `95900eee17f7bc90c69ce6242b501696450ae93b1e0f8e5f6389c1d29215ebbc`).
 
+## Contour validation inputs (17 December 2026)
+
+On `ceb869b8d0e3cdcfa14992fdbeafbc822d93fd1e`, eight edited Hypersdf reports
+passed the validation handoff. These included sampled signs, a finite
+difference projection and an unresolved sphere inside a single cell
+after clearing top-level diagnostics. Exact plane reports still passed
+after dropping the cell, normal, candidate, Hermite term or root parameter.
+
+For P6, P8, P9, P19 and P37 reviewed `crates/hypersdf/src/dual_contour.rs`
+and `crates/hypersdf/src/gradient_contour.rs`. Gradient proposals always
+require further work. Dual readiness now scans sample and cell records
+and forward grid edges. It checks retained nonzero signs, dimensions,
+indices, local status and constraint correspondence in construction
+order. It compares structural copies without new numerical decisions.
+It cannot certify that a caller supplied true values or prove mesh
+topology. Authentication after edits still requires source replay.
+Updated `crates/hypersdf/README.md` and `crates/hypersdf/CHANGELOG.md`.
+
+`crates/hypersdf/tests/contour_evidence.rs` retains the eight regressions,
+invalid addresses and summaries, and a plane with nine distinct edges
+serving sixteen constraints. A complete term from another cell fails.
+Default and all-feature tests passed (181 and 247), plus 125 WASI tests.
+All-target and fuzz Clippy passed, as did 256 instrumented runs per
+contour target. Public and private docs passed with 237 and 264 direct
+derived member gaps respectively in the default and all-feature
+inventories. Formatting, 115 review hashes, 19 audit tests and staged
+replay passed. Full workflows were waived.
+
+Local evidence branch `rustdoc-contour-admission-20261217` at
+`cedf31f15001218fb83fe3b27323176105c7f42b` retains `docs/evidence/2026-12-17-contour-admission`
+(21 files, 769,737 bytes, digest `286f6a1c60c825687fdaae82806352fb204ea1b8a9ff930e0032e308c912885a`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

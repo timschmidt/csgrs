@@ -4,6 +4,10 @@
 
 Initial release.
 
+- Dual contour readiness now scans the retained grid and contour rows.
+  Clearing a diagnostic list cannot replace missing Hermite terms or make
+  a sampled grid or a finite-difference gradient eligible for exact validation.
+
 - Box, rounded-box and cylinder point queries differentiate their smooth
   branches. Capsule gradients use the segment projection and now carry
   `ExactSymbolic` structural status. Contour replay can retain these normals
