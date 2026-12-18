@@ -14,7 +14,7 @@ pub use report_mode::reports_disabled;
 const TIMING_COMMAND: &str =
     "cargo bench\ncargo bench --bench retained_fuzz --features interval-lattice";
 /// Additional catalog rows for tools outside the standard Cargo timing targets.
-const EXTRA_ROWS: &str = "| `cgal_quadratic` | external exact comparison | `CGAL, GMP` | `benches/competitors/run_cgal_quadratic.sh` | [cgal_quadratic_benchmarks.md](cgal_quadratic_benchmarks.md) |\n";
+const EXTRA_ROWS: &str = "| `cgal_quadratic` | external exact comparison | `C++17, CGAL, MPFR, GMP, Python 3` | `benches/competitors/run_cgal_quadratic.sh` | [cgal_quadratic_benchmarks.md](cgal_quadratic_benchmarks.md) |\n";
 
 /// Refresh the report after a benchmark-mode run and print any I/O error to stderr.
 pub fn finish_benchmark_report(_: &mut criterion::Criterion) {

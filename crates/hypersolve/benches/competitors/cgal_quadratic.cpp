@@ -15,6 +15,9 @@ namespace {
 using Coefficient = CGAL::Gmpq;
 using Root = CGAL::Root_of_traits<Coefficient>::Root_of_2;
 
+// Verify the exact pair once outside the timing window. The timed loop
+// still measures construction and consumes the number of roots.
+template <bool verify = false>
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((noinline))
 #endif
@@ -22,6 +25,13 @@ std::size_t solve_once(const Coefficient& a, const Coefficient& b, const Coeffic
     std::vector<Root> roots;
     roots.reserve(2);
     CGAL::compute_roots_of_2(a, b, c, std::back_inserter(roots));
+    if constexpr (verify) {
+        if (roots.size() != 2 || roots[0] == roots[1] ||
+            roots[0] * roots[0] != Coefficient(2) ||
+            roots[1] * roots[1] != Coefficient(2)) {
+            return 0;
+        }
+    }
 #if defined(__GNUC__) || defined(__clang__)
     asm volatile("" : : "g"(roots.data()), "g"(roots.size()) : "memory");
 #endif
@@ -36,6 +46,11 @@ int main() {
     const Coefficient a(1);
     const Coefficient b(0);
     const Coefficient c(-2);
+
+    if (solve_once<true>(a, b, c) != 2) {
+        std::cerr << "expected both exact roots of x^2 - 2\n";
+        return 1;
+    }
 
     std::size_t checksum = 0;
     for (std::size_t index = 0; index < iterations_per_sample; ++index) {

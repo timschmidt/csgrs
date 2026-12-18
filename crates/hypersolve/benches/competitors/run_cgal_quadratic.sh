@@ -24,32 +24,33 @@ trap cleanup EXIT
   -std=c++17 \
   "$competitor_dir/cgal_quadratic.cpp" \
   -o "${binary}" \
+  -lmpfr \
   -lgmpxx \
   -lgmp
 
-result="$("${binary}")"
-printf '%s\n' "$result"
+# Accept only the single record produced by the fixed 51 x 10,000 solves.
+# Preserve the printed precision in Markdown and reject partial or extra rows.
+"${binary}" > "$build_dir/result"
+python3 - "$build_dir/result" > "$build_dir/row" <<'PY'
+import math
+from pathlib import Path
+import re
+import sys
 
-benchmark_id="${result%% *}"
-cgal_version=""
-median_ns=""
-p05_ns=""
-p95_ns=""
-checksum=""
-for field in $result; do
-  case "$field" in
-    cgal=*) cgal_version="${field#cgal=}" ;;
-    median_ns=*) median_ns="${field#median_ns=}" ;;
-    p05_ns=*) p05_ns="${field#p05_ns=}" ;;
-    p95_ns=*) p95_ns="${field#p95_ns=}" ;;
-    checksum=*) checksum="${field#checksum=}" ;;
-  esac
-done
-
-if [[ -z "$cgal_version" || -z "$median_ns" || -z "$p05_ns" || -z "$p95_ns" || -z "$checksum" ]]; then
-  echo "failed to parse CGAL benchmark output" >&2
-  exit 1
-fi
+number = r"([0-9]+(?:\.[0-9]+)?(?:e[+-]?[0-9]+)?)"
+row = re.fullmatch(
+    r"(competitor_exact_quadratic_roots/cgal) cgal=([A-Za-z0-9._+-]+) "
+    rf"median_ns={number} p05_ns={number} p95_ns={number} checksum=(1020000)\n",
+    Path(sys.argv[1]).read_bytes().decode("ascii"),
+)
+if not row:
+    sys.exit("invalid CGAL quadratic benchmark record or root count")
+name, version, median, low, high, checksum = row.groups()
+if not 0 < float(low) <= float(median) <= float(high) < math.inf:
+    sys.exit("expected finite positive p05 <= median <= p95")
+print(f"| `{name}` | `{version}` | {median} ns | {low} ns | {high} ns | {checksum} |")
+PY
+cat "$build_dir/result"
 
 temporary_report="$(mktemp "$repository_root/.cgal-quadratic-report.XXXXXX")"
 {
@@ -61,8 +62,7 @@ Generated automatically by `benches/competitors/run_cgal_quadratic.sh`. The harn
 | Benchmark | CGAL | Median | p05 | p95 | Checksum |
 | --- | --- | ---: | ---: | ---: | ---: |
 HEADER
-  printf "| \`%s\` | \`%s\` | %s ns | %s ns | %s ns | %s |\n" \
-    "$benchmark_id" "$cgal_version" "$median_ns" "$p05_ns" "$p95_ns" "$checksum"
+  cat "$build_dir/row"
 } > "$temporary_report"
 mv -- "$temporary_report" "$report_path"
 temporary_report=""

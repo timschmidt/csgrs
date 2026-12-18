@@ -162,7 +162,7 @@ cargo run --example write_benchmarks_md
 | `taylor_model_orders` | Criterion timing | `taylor-model` | `cargo bench --bench taylor_model_orders --features taylor-model` | this file |
 | `taylor_noise` | Criterion timing | `taylor-noise` | `cargo bench --bench taylor_noise --features taylor-noise` | this file |
 | `taylor_polynomial` | Criterion timing | `taylor-polynomial` | `cargo bench --bench taylor_polynomial --features taylor-polynomial` | this file |
-| `cgal_quadratic` | external exact comparison | `CGAL, GMP` | `benches/competitors/run_cgal_quadratic.sh` | [cgal_quadratic_benchmarks.md](cgal_quadratic_benchmarks.md) |
+| `cgal_quadratic` | external exact comparison | `C++17, CGAL, MPFR, GMP, Python 3` | `benches/competitors/run_cgal_quadratic.sh` | [cgal_quadratic_benchmarks.md](cgal_quadratic_benchmarks.md) |
 
 ### Comparative results
 

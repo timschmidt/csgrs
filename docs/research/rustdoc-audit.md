@@ -58324,6 +58324,37 @@ Local evidence branch `rustdoc-short-graphics-20261218` at
 `50d2df821912a87938adcbe31ea7997ef5583ae2` retains `docs/evidence/2026-12-18-short-graphics`
 (21 files, 763,713 bytes, digest `53a8ab4a345f3c3460c0f4e74c0d22a384e18c80bd3643f1da8b56dc04121cde`).
 
+## Hypersolve external quadratic benchmark (18 December 2026)
+
+At `ad805ee66e73938a1e4de124bf8bee0234600343` the compiler fixture in
+`crates/hypersolve/benches/competitors/test-cgal-report.sh` exposed 12
+accepted malformed records (P33, P35–P37). A separate negative control
+changed the polynomial to x² − 3 and still produced the expected count
+of 1,020,000. In `crates/hypersolve/benches/competitors/cgal_quadratic.cpp`
+verify two distinct roots squaring to two before timing. The checksum
+counts warmup and measured roots. The preflight does not independently
+verify every measured solve. The driver
+`crates/hypersolve/benches/competitors/run_cgal_quadratic.sh` now checks
+one complete record, the workload identifier, count and positive finite
+ordered timings before replacing the file. Native CGAL 6.0.1 passed and
+the altered equation failed before timing. No performance comparison.
+
+Documented the MPFR link and Python reader in `crates/hypersolve/README.md`,
+`crates/hypersolve/benches/support/benchmark_report.rs` and
+`crates/hypersolve/benchmarks.md`. Verified the generated row and retained
+all previous measurements byte for byte. Reviewed the historical format
+of `crates/hypersolve/cgal_quadratic_benchmarks.md` and the separate
+`crates/hypersolve/scripts/test-algebraic-fiber-bench.sh` with its real
+driver. Passed the report fixtures, ShellCheck, two catalog and four
+README tests, example Clippy and private Rustdoc. Rechecked three
+integration records after a stale digest failure. All 115 digests,
+20 scope and registration tests and formatting passed. Full workflows
+waived.
+
+Local evidence branch `rustdoc-quadratic-report-20261218` at
+`df900604ff16b2915870b33f0a54253b72f8e1f0` retains `docs/evidence/2026-12-18-quadratic-report`
+(30 files, 517,284 bytes, digest `c4407ecdec68cba7b80866a267bd90c78b8ae1f21d2ef664a004ab55ce71751d`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

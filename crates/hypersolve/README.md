@@ -660,7 +660,12 @@ profiler reports steady-state counts and bytes for analysis/certification,
 exact dense solving, and sparse replay for every class, and fails on a nonzero
 signed live-byte delta. Competitive Criterion rows compare exact Hypersolve
 roots and dense solves with the proposal-only `roots` and `nalgebra` float
-APIs; the CGAL/Gmpq harness remains the exact quadratic comparison.
+APIs. The [CGAL comparison](benches/competitors/run_cgal_quadratic.sh)
+requires a C++17 compiler, CGAL, MPFR, GMP with C++ support and Python 3.
+Before timing root construction it checks that the two exact roots are
+distinct and both square to two. The timing checksum counts roots across
+warmup and measured iterations. The driver validates this count and the
+ordered, positive timing statistics before replacing the report.
 
 The benchmark protocol and retained/rejected optimization record are in
 [PERFORMANCE.md](PERFORMANCE.md). The automatically refreshed
