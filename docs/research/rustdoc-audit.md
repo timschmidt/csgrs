@@ -57834,6 +57834,39 @@ Local evidence branch `rustdoc-budget-guard-20261218` at
 `fac63e931f2e0fa40cd7ec5bd5055ce502d91ef0` retains `docs/evidence/2026-12-18-budget-guard`
 (16 files, 497,137 bytes, digest `148c08b4faae7b98d395e916a7f2146c25123dc3f3c2be7e5c808805730a3525`).
 
+## Paired benchmark reports (18 December 2026)
+
+At `4cf986705b32dac48786caf6a7bed2611c28b7a9` reviewed `scripts/compare-cache-probe.py`,
+`scripts/compare-criterion-probe.py`, `scripts/compare-curve-budget-probe.py`
+and their mesh, expression and Bézier producers (P35–P37). Reproduced
+29 failing subcases in eight CLI tests. The cache script could replace
+its CSV or even an input executable, the curve script could invalidate
+an earlier report and normalize raw log bytes, and the Criterion
+script accepted repeated identities and incomplete or inconsistent
+measurements.
+
+Require fresh outputs, positive timings and distinct workload records.
+Cross-check Criterion means against the retained sample ratios and
+compare actual sample sizes across runs, preserving group overrides.
+`scripts/probe_support.py` shares affinity, executable fingerprints at
+both ends and exclusive finite JSON report creation. This detects
+persistent executable changes. It cannot certify intermediate file
+contents or prevent an interrupted process leaving partial artifacts.
+
+`scripts/test-comparison-probes.py` passed and runs in
+`.github/workflows/rust.yml`. Ten existing benchmark-driver tests
+passed. Ran each probe before and after with the same real executable
+on both sides. Verified four 10,000-construction rows at 5,280,000
+triangles each, two 30-observation expression measurements, and both
+sets of 11 curve counts and evidence strings. These are reporting
+checks only. No speed, geometry or certainty inference. Passed
+formatting, strict pedantic zizmor, 115 integration digests and
+20 audit tests. Full workflows waived.
+
+Local evidence branch `rustdoc-probe-reports-20261218` at
+`ca7b77e2f3c50270c8f79e24cb94b3f34b74fe66` retains `docs/evidence/2026-12-18-probe-reports`
+(29 files, 671,875 bytes, digest `a6bca60621dab76e4946caa01f251a5cea5ca6ccee421dac36ba54dc37c6ab58`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

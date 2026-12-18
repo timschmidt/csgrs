@@ -43,6 +43,9 @@ jobs:
       - name: Verify kernel benchmark feature selection and runner modes
         if: matrix.name == 'no-default-features'
         run: python3 -B scripts/test-benchmark-driver.py
+      - name: Verify paired benchmark evidence and report preservation
+        if: matrix.name == 'no-default-features'
+        run: python3 -B scripts/test-comparison-probes.py
 
   test:
     name: Test ${{ matrix.name }}
