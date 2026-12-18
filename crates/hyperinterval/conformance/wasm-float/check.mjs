@@ -28,8 +28,8 @@ export async function verify(bytes, corpus, wasiPreview1 = false) {
     }
     for (const [requiredOperation, status] of failures) {
       const row = corpus.cases.find(row => row[0] === width && row[8] === status &&
-        (requiredOperation === undefined || row[1] === requiredOperation));
-      if (!row) throw new Error(`Missing binary${width} oracle case for operation ${requiredOperation ?? "any"}, status ${status}`);
+        (requiredOperation === undefined ? row[1] !== 21 : row[1] === requiredOperation));
+      if (!row) throw new Error(`Missing binary${width} oracle case for operation ${requiredOperation ?? "arithmetic"}, status ${status}`);
       const [, operation, flags, a, b, c, d, exponent] = row;
       const inputs = [a, b, c, d].map(width === 32 ? Number : BigInt);
       for (const selector of [1, 2]) {
@@ -53,12 +53,61 @@ export async function verify(bytes, corpus, wasiPreview1 = false) {
   return { ...result, endpoint_traps: endpointTraps, imports };
 }
 
+// The generator adds one case per operation per random sample. Count
+// deterministic edge, pair, exponent-band and special fixtures separately.
+function checkCounts(counts, samples) {
+  if (!Number.isSafeInteger(samples) || samples < 0) throw new Error("Invalid sample count");
+  for (const width of [32, 64]) {
+    // 26 finite boundaries and five nonfinite inputs for every operation.
+    const required = Array(22).fill(31 + samples);
+    const add = (operations, n) => { for (const op of operations) required[op] += n; };
+    add([0, 1, 4, 6, 7, 12, 13, 20, 21], 31 * 4); // empty flags
+    add([1, 2, 3, 4, 7, 15, 16, 17], 26 ** 2);
+    add([0, 1, 2, 3, 4, 5, 6, 7, 14, 15, 16, 17, 18, 20, 21], width === 32 ? 254 + 23 : 2046 + 52);
+    add([7, 7, 15, 16, 1], 1); // cancellation, underflow and half-subnormal
+    required[19] += 4 * 5 + 3 * 9 + 8 * 7 + 5 * 2; // powers
+    if (width === 64) required[21] += (23 + 254 + 1) * 9; // narrowing boundaries
+    for (const [op, n] of required.entries()) {
+      if (counts[`${width}/${op}`] !== n) throw new Error(`Expected ${n} binary${width} cases for operation ${op}`);
+    }
+  }
+}
+
+// JSON numbers lose integer precision above 2^53. Preserve large seeds as text.
+function checkSeed(seed) {
+  if (!Number.isSafeInteger(seed) && !(typeof seed === "string" && /^-?\d+$/.test(seed))) {
+    throw new Error("Invalid or inexact seed");
+  }
+}
+
+// Reject values that the Wasm boundary would silently truncate or coerce.
+function word(value, width) {
+  return typeof value === "string" && value.length <= 2 + width / 4 && /^0x[0-9a-f]+$/.test(value);
+}
+
+function unsigned(value, max) {
+  return Number.isInteger(value) && value >= 0 && value <= max;
+}
+
 export function verifyInstance(api, corpus) {
   if (api.qualification() !== 3) throw new Error("Both IEEE backends must be qualified");
+  checkSeed(corpus.seed);
+  const pending = new Set();
   const statuses = {};
   const counts = {};
   for (const [index, row] of corpus.cases.entries()) {
     const [width, operation, flags, a, b, c, d, exponent, expected, lower, upper, outerLower, outerUpper] = row;
+    const resultWidth = operation === 21 ? (width === 32 ? 64 : 32) : width;
+    const success = expected === 0 || expected === 2;
+    if (![32, 64].includes(width) || !unsigned(operation, 21) || !unsigned(flags, 3) ||
+        !unsigned(exponent, 0xffffffff) || ![a, b, c, d].every(bits => word(bits, width)) ||
+        ![0, 1, 2, 16, 17, 18, 19, 20].includes(expected) || (expected === 2 && operation !== 6) ||
+        !(row.length === (success ? 11 : 9) || (row.length === 13 && operation === 19 && expected === 0)) ||
+        !row.slice(9).every(bits => word(bits, resultWidth))) {
+      throw new Error(`Invalid arithmetic case ${index}`);
+    }
+    // The generator queries both first endpoints once per distinct input tuple.
+    for (const point of [a, c]) pending.add(JSON.stringify([width, flags, a, b, c, d, point]));
     const inputs = [a, b, c, d].map(width === 32 ? Number : BigInt);
     const call = endpointQuery(api, width, operation, flags, inputs, exponent);
     const status = Number(call(0));
@@ -72,7 +121,10 @@ export function verifyInstance(api, corpus) {
       } else {
         const sign = 1n << BigInt(width - 1);
         const rank = bits => bits < sign ? bits : -(bits - sign);
-        if (lo === sign || hi === sign || lo >= 2n * sign || hi >= 2n * sign ||
+        const infinity = width === 32 ? 0x7f800000n : 0x7ff0000000000000n;
+        const finite = bits => bits < 2n * sign && bits !== sign && (bits & (sign - 1n)) < infinity;
+        if (![lo, hi, ...row.slice(9).map(BigInt)].every(finite) ||
+            rank(BigInt(lower)) > rank(BigInt(upper)) ||
             rank(lo) < rank(BigInt(outerLower)) || rank(lo) > rank(BigInt(lower)) ||
             rank(hi) < rank(BigInt(upper)) || rank(hi) > rank(BigInt(outerUpper))) {
           throw new Error(`Case ${index}: power bounds [${lo.toString(16)},${hi.toString(16)}] outside endpoint allowances; ${JSON.stringify(row)}`);
@@ -83,12 +135,18 @@ export function verifyInstance(api, corpus) {
     counts[key] = (counts[key] ?? 0) + 1;
     statuses[status] = (statuses[status] ?? 0) + 1;
   }
+  checkCounts(counts, corpus.samples_per_width);
   for (const [index, row] of corpus.properties.entries()) {
     const [width, flags, a, b, c, d, point, expected] = row;
+    if (row.length !== 8 || !word(expected, 64) ||
+        !pending.delete(JSON.stringify(row.slice(0, 7)))) {
+      throw new Error(`Unexpected or duplicate property ${index}`);
+    }
     const inputs = [a, b, c, d, point].map(width === 32 ? Number : BigInt);
     const actual = BigInt.asUintN(64, api[`properties${width}`](flags, ...inputs));
     if (actual !== BigInt(expected)) throw new Error(`Property ${index}: ${actual.toString(16)} != ${expected}; ${JSON.stringify(row)}`);
   }
+  if (pending.size) throw new Error(`Missing ${pending.size} interval properties`);
   return { cases: corpus.cases.length, properties: corpus.properties.length, counts, statuses, seed: corpus.seed };
 }
 
@@ -96,8 +154,19 @@ export async function verifyLattice(bytes, corpus, wasiPreview1 = false) {
   const module = await WebAssembly.compile(bytes);
   const { exports: api } = await instantiate(module, wasiPreview1, stdFunctions);
   if (api.float_qualification() !== 0) throw new Error("Lattice consumer still rejects IEEE ingress");
+  checkSeed(corpus.seed);
+  const dimensions = [0, 1, 2, 3, 4, 16, 64, 256, 1024];
+  const seen = new Set();
   let floating = 0, fixed = 0;
-  for (const [width, dimension, seed, lower, upper, lo, hi] of corpus.lattice) {
+  for (const row of corpus.lattice) {
+    const [width, dimension, seed, lower, upper, lo, hi] = row;
+    const key = [width, dimension, seed].join();
+    if (row.length !== 7 || ![32, 64].includes(width) || !dimensions.includes(dimension) ||
+        !unsigned(seed, 16) || seen.has(key) || !word(lower, width) || !word(upper, width) ||
+        !Number.isSafeInteger(lo) || !Number.isSafeInteger(hi)) {
+      throw new Error(`Unexpected or duplicate lattice case ${key}`);
+    }
+    seen.add(key);
     for (const soa of [0, 1]) {
       for (const endpoint of [0, 1]) {
         const actual = BigInt.asUintN(64, api.floating(soa, width === 64 ? 1 : 0, dimension, seed, endpoint));
@@ -111,6 +180,7 @@ export async function verifyLattice(bytes, corpus, wasiPreview1 = false) {
       fixed++;
     }
   }
+  if (seen.size !== 2 * dimensions.length * 17) throw new Error("Incomplete lattice grid");
   return { floating_chains: floating, fixed_chains: fixed, seed: corpus.seed };
 }
 

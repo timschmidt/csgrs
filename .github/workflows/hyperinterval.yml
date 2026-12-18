@@ -104,6 +104,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y binaryen nodejs
           python3 scripts/check_interval_wasm.py --toolchain "$INTERVAL_RUST" --output "$RUNNER_TEMP/interval-float-wasm"
+          if [ "$INTERVAL_RUST" = stable ]; then
+            node crates/hyperinterval/conformance/wasm-float/test-corpus.mjs "$RUNNER_TEMP/interval-float-wasm"
+          fi
           python3 scripts/check_interval_wasm.py --toolchain "$INTERVAL_RUST" --target wasm32-wasip1 --output "$RUNNER_TEMP/interval-float-wasip1"
       - name: Exercise unqualified WASI targets
         if: matrix.os == 'ubuntu-latest' && matrix.rust == '1.95.0'

@@ -357,6 +357,10 @@ def main():
     parser.add_argument("--seed", type=int, default=20261115)
     parser.add_argument("--samples", type=int, default=200)
     args = parser.parse_args()
+    if args.samples < 0:
+        parser.error("--samples must be nonnegative")
+    # Keep the replay seed exact across JSON.parse in Node and the browser.
+    replay_seed = args.seed if abs(args.seed) < 2**53 else str(args.seed)
     for width, thirds, roots in [
         (32, (0x3EAAAAAA, 0x3EAAAAAB), (0x3FB504F3, 0x3FB504F4)),
         (64, (0x3FD5555555555555, 0x3FD5555555555556), (0x3FF6A09E667F3BCC, 0x3FF6A09E667F3BCD)),
@@ -401,7 +405,7 @@ def main():
                 assert fmt.decode(lower) == Fraction(lo, 256)
                 assert fmt.decode(upper) == Fraction(hi, 256)
                 lattice.append([width, dimension, seed, hex(lower), hex(upper), lo, hi])
-    args.output.write_text(json.dumps({"seed": args.seed, "samples_per_width": args.samples, "cases": rows, "properties": properties, "lattice": lattice}, separators=(",", ":")) + "\n")
+    args.output.write_text(json.dumps({"seed": replay_seed, "samples_per_width": args.samples, "cases": rows, "properties": properties, "lattice": lattice}, separators=(",", ":")) + "\n")
     print(json.dumps({"cases": len(rows), "output": str(args.output)}))
 
 

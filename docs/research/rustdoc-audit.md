@@ -58580,6 +58580,49 @@ Local evidence branch `rustdoc-q30-client-20261218` at
 `e7aa1b3e26af169c7943cea521de0ac1c4e4a5b4` retains `docs/evidence/2026-12-18-q30-client`
 (21 files, 534,627 bytes, digest `76b21534e10b753c44f9cf57b9a03cc334aff5d1050c8fc0514fe1b023eefa76`).
 
+## WebAssembly interval oracle and workload checks (18 December 2026)
+
+At `d33d34c3e133a819639d0a9417bc27d4f36de6ae`, the guest accepted missing cases, empty and repeated
+property or lattice inputs, wrapped ABI arguments and misplaced power
+allowances. Two additional controls reproduced reversed inner bounds
+and a nonfinite outer bound. In
+`crates/hyperinterval/conformance/wasm-float/check.mjs`, validate
+the ABI words before conversion, check the per-operation counts,
+match unique property queries to operands, require every lattice seed
+and dimension once per width and check finite ordered power bounds.
+Keep arithmetic endpoint trap probes separate from conversions.
+`crates/hyperinterval/conformance/wasm-float/oracle.py` accepted a
+negative sample count as zero. Reject it and preserve large replay
+seeds as decimal strings. Updated
+`crates/hyperinterval/conformance/wasm-float/README.md` and added
+`crates/hyperinterval/conformance/wasm-float/test-corpus.mjs` to
+`.github/workflows/hyperinterval.yml`. All 16 tests passed, including
+zero random samples with seed 9007199254740993. Counts cannot identify
+every within-operation substitution (P26, P35–P37).
+
+Reviewed `crates/hyperinterval/conformance/wasm-float/Cargo.toml`,
+`crates/hyperinterval/conformance/wasm-float/Cargo.lock` and
+`crates/hyperinterval/conformance/wasm-float/src/lib.rs` alongside
+`crates/hyperinterval/conformance/wasm-float/instantiate.mjs`,
+`crates/hyperinterval/conformance/wasm-float/stack.mjs`,
+`crates/hyperinterval/conformance/wasm-float/browser.mjs` and
+`crates/hyperinterval/conformance/wasm-float/unqualified.mjs`.
+The last is a separate negative control, outside these qualified runs.
+Stable Rust with Node 24.22.3 on bare WASM and WASI Preview 1 completed
+61,575 arithmetic and 13,866 property checks, 38 traps, 612 chains for
+each backend, 172,284 fixed calls, 56 dyadic conversions and four bridge
+calls per target. WASI reported 105 guest tests. Chromium 156 matched
+the bare arithmetic, layout and dyadic results. The default corpus
+was byte-identical. On the same modules, both verifiers produced identical
+reports including stack observations. Separate checkout paths produced
+different module hashes. No binary-size or timing conclusion. Client
+Clippy, codegen checks, Zizmor, formatting, 22 inventory tests and
+115 integration digests passed. Full workflows waived.
+
+Local evidence branch `rustdoc-wasm-oracle-20261218` at
+`8b9472b8a18fa94008a4d8043311ef10c6a89ab0` retains `docs/evidence/2026-12-18-wasm-oracle`
+(48 files, 2,637,442 bytes, digest `3e167dd68f257a03dd82f9cffde6f0a2fa41ccce140c0ca8464849a9fd811fd7`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
