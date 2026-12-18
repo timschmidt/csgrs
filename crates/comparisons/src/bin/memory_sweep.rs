@@ -362,7 +362,7 @@ unsafe extern "C" {
         case_count: usize,
     ) -> *mut ExactMemoryFixture;
     /// Check repeated queries on a live handle. Only status zero writes the checksum. Negative
-    /// status reports invalid arguments, allocation failure or a failed run.
+    /// status reports invalid arguments, capacity or allocation refusal, or a failed run.
     fn ec_memory_fixture_run(
         fixture: *mut ExactMemoryFixture,
         repetitions: u64,
@@ -1877,5 +1877,23 @@ mod tests {
             "native sweep allocation failed"
         );
         assert_eq!(small.run(1, OutputMode::Streaming).unwrap(), 3);
+        // Two times this count fits size_t but the int payload cannot fit.
+        // A failed reserve must report allocation refusal and publish nothing.
+        for divisor in [2, 6] {
+            // Dividing by six also keeps the worker's three-per-query bound in range.
+            let mut sentinel = 123;
+            // SAFETY: the live handle is exclusive and the output is writable.
+            let status = unsafe {
+                ec_memory_fixture_run(
+                    small.handle.as_ptr(),
+                    (usize::MAX / divisor) as u64,
+                    1,
+                    &mut sentinel,
+                )
+            };
+            assert_eq!(status, -2);
+            assert_eq!(sentinel, 123);
+        }
+        assert_eq!(small.run(1, OutputMode::Materialized).unwrap(), 3);
     }
 }

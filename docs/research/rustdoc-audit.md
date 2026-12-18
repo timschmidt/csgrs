@@ -59318,6 +59318,31 @@ Local evidence branch `rustdoc-nuxt-example-20261218` at
 `36b488d1885a9832f47c6ee041db2587ae8f390a` retains `docs/evidence/2026-12-18-nuxt-example`
 (70 files, 660,141 bytes, digest `fbf0124f3bf692fd013979aa8552148439ff1ece8fd9ed3bea9b50a7b6c3901e`).
 
+## Native memory sweep capacity (18 December 2026)
+
+Rechecked `crates/comparisons/cpp/exactcore_memory.h`,
+`crates/comparisons/cpp/exactcore_memory.cpp` and the worker boundary
+in `crates/comparisons/src/bin/memory_sweep.rs` (P6, P20, P35–P38).
+At `bcc06275e41c16e50792a9ca9df1866a4c97f5e4`, the count of native integer outputs could fit
+size_t and pass the checksum bound while exceeding vector capacity.
+Reproduced status −3 in Rust, C and all three CLI workload families.
+Check the vector limit before multiplication. All now report allocation
+refusal (−2). Verified unchanged output on failure and reuse of the
+same fixture for a smaller materialized run. The C caller also checked
+GMP allocation, shrink and release across phase boundaries.
+
+All 11 worker tests passed. Matched work, checksums and allocator
+counters across 36 parent and revised samples at sizes 1, 2 and 7 in
+both modes. Process readings varied. No timing or memory savings claim.
+Private HTML and JSON covered 157 ordinary and 159 test-build
+non-derived items directly. Each had 19 derived gaps. Expanded test
+inventory, Clippy, formatting, 22 inventory tests and 115 integration
+digests passed. Full workflows waived.
+
+Local evidence branch `rustdoc-native-memory-20261218` at
+`f6da59903e23f3ba7958499d3d58349a26f708bc` retains `docs/evidence/2026-12-18-native-memory`
+(27 files, 570,331 bytes, digest `139252120f56ede28c509e524eaa1de0e49bb525c1450c052fec45ab329bb4cb`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

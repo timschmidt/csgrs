@@ -222,7 +222,9 @@ template <typename T> inline void observe(const T &value) {
 std::size_t output_capacity(std::size_t cases, std::uint64_t repetitions) {
   if (cases == 0 || repetitions == 0)
     return 0;
-  if (repetitions > std::numeric_limits<std::size_t>::max() / cases)
+  // reserve() rejects counts above max_size() with length_error, even
+  // when the count fits size_t. Report both capacity failures as -2.
+  if (repetitions > std::vector<int>().max_size() / cases)
     throw std::bad_alloc();
   return cases * static_cast<std::size_t>(repetitions);
 }
