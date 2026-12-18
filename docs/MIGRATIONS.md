@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypermesh face subdivision (2026-12-17)
+
+Handle `HypermeshError::TriangulationScalar(problem)` when solving for
+a projected crossing’s missing coordinate fails. The previous arrangement
+diagnostic always called the projection coefficient zero. Inspect the
+cause to distinguish `DivideByZero` from `UnknownZero`. The modeling
+layer reports these as invalid input and undecided respectively.
+
+Reserving an unchanged face’s triangle row can now return
+`ReservationFailed` instead of aborting. Collinear line and membership
+tables preserve their contents when endpoint storage is refused.
+Unrepresentable sizes yield `CapacityOverflow`. Retry subdivision
+from the original meshes.
+
 ## Hypermesh cell winding storage (2026-12-17)
 
 Handle `HypermeshError::ReservationFailed` during cell classification

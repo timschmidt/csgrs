@@ -55685,6 +55685,47 @@ Local evidence branch `rustdoc-cell-windings-20261217` at
 `62980d8aed8e444756291ebb25c73367fc5dc525` retains `docs/evidence/2026-12-17-cell-windings`
 (43 files, 1,544,536 bytes, digest `1b538d44ea34b60b7fddd21a6158570a565f79251824002937260c112314097b`).
 
+## Hypermesh face charts, constraints and library coverage (17 December 2026)
+
+Reviewed lines 3578–4691 of `crates/hypermesh/src/surface_arrangement.rs`
+at `a998cc75df565cea1774b89eb2db065fe12c6e16` for P6, P21, P22 and P37. Traced crossing
+construction, the retained line and point schedules, sorted subedges,
+projection and lifting, collinear facts, constrained triangulation and
+restoration of the source winding. Checked chart selection in planar
+reduction and the modeling error chain.
+
+Six new tests reproduced a lost scalar cause, two invalid table or
+chart accesses, a process abort on a 12-byte triangle allocation,
+a stray anonymous line and a half-inserted endpoint pair. The malformed
+charts and truncated coordinate table are internal inputs. A failed lift
+now preserves the actual Hyperreal problem in `TriangulationScalar`.
+The tests exercise all three valid charts, zero and unresolved divisors,
+unchanged triangle order and retry on both new and existing lines.
+
+Both library builds now document 1,699/1,699 declarations, 41/41
+non-derived trait members and 83/83 named re-exports. Private test
+builds cover 1,848/1,848 declarations, 45/45 such members and all 83
+re-exports. All 309 default and 312 all-feature unit registrations
+have attached prose. Typed inventories still distinguish 339 library
+and 340 test derived members without direct prose. Rendered checks
+passed on 316 methods across 126 library pages and 317 across 127
+test pages. The remaining 23 per build are compiler Eq internals.
+
+The library and seven integration targets passed 372 default and
+377 all-feature tests plus two doctests each. All 23 focused checks
+passed in the isolated WASI harness described in the facet review.
+Four modeling tests passed, including ten scalar problems through
+the triangulation wrapper. Public and private Rustdoc, all-target
+Clippy, 41 migration names, csgrs Clippy and private docs, Hypermesh
+fuzz bin checks, 115 review hashes, 14 scope tests, five registration
+checks, formatting and staged replay passed. Full workflows were
+waived. This inventory does not establish coverage of every feature
+subset, standalone target or file.
+
+Local evidence branch `rustdoc-face-projection-20261217` at
+`bf1240e4034499ebb24623f47b05729b9fcc6673` retains `docs/evidence/2026-12-17-face-projection`
+(46 files, 1,538,648 bytes, digest `4fffe4297c8a1004984a8a616f29e6c7c875b783f94ae2deedb0d84f8e01e9db`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

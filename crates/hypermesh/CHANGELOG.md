@@ -2,6 +2,8 @@
 
 ## [0.1.0] - Unreleased
 
+- Keep scalar causes when lifting face crossings and report subdivision
+  storage failures. See the [face migration](../../docs/MIGRATIONS.md#hypermesh-face-subdivision-2026-12-17).
 - Return storage errors during cell classification and winding queries.
   See the [winding migration](../../docs/MIGRATIONS.md#hypermesh-cell-winding-storage-2026-12-17).
 - Preserve allocation failures in radial ring assembly before joining

@@ -3697,7 +3697,7 @@ fn corefine_face(
 ) -> HypermeshResult<FaceResult> {
     if !work.is_changed() {
         return Ok(FaceResult {
-            triangles: triangulate_convex_boundary(&work.boundary),
+            triangles: triangulate_convex_boundary(&work.boundary)?,
             #[cfg(test)]
             constraints: work
                 .boundary
@@ -4068,7 +4068,7 @@ fn corefine_face(
     };
     if only_source_boundary {
         return Ok(FaceResult {
-            triangles: triangulate_convex_boundary(boundary),
+            triangles: triangulate_convex_boundary(boundary)?,
             #[cfg(test)]
             constraints: boundary_edges.to_vec(),
             #[cfg(test)]
@@ -4144,10 +4144,16 @@ fn corefine_face(
 }
 
 /// Fan a convex boundary from its first vertex in cyclic order. Fewer than three sites yield no triangle.
-fn triangulate_convex_boundary(boundary: &[u32]) -> Vec<[u32; 3]> {
-    (1..boundary.len().saturating_sub(1))
-        .map(|index| [boundary[0], boundary[index], boundary[index + 1]])
-        .collect()
+/// Reserve the complete triangle row before appending any fan triangles.
+fn triangulate_convex_boundary(boundary: &[u32]) -> HypermeshResult<Vec<[u32; 3]>> {
+    let mut triangles = reserved(
+        boundary.len().saturating_sub(2),
+        "surface arrangement face triangles",
+    )?;
+    for index in 1..boundary.len().saturating_sub(1) {
+        triangles.push([boundary[0], boundary[index], boundary[index + 1]]);
+    }
+    Ok(triangles)
 }
 
 /// Find the first nonzero projected boundary turn and return its sign. An entirely flat fan is invalid.
@@ -4183,7 +4189,7 @@ fn triangulation_point<'point>(
     point_ids
         .binary_search(&id)
         .ok()
-        .map(|index| &points[index])
+        .and_then(|index| points.get(index))
         .ok_or(HypermeshError::SurfaceArrangementFailed {
             reason: "source boundary references an absent triangulation point",
         })
@@ -4273,6 +4279,9 @@ fn projected_line_queries_at(
     Ok([query(indices[0])?, query(indices[1])?])
 }
 
+/// Require strict opposite orientations on both supporting lines. Test the right endpoints
+/// first and stop if they do not straddle the left line. Contacts and overlaps are handled
+/// separately. Optional schedules must correspond to the same lines and endpoint order.
 fn segments_properly_cross(
     decisions: &DecisionContext,
     left: [&hypertri::ExactPoint; 2],
@@ -4411,33 +4420,43 @@ struct FaceCollinearSets {
 
 impl FaceCollinearSets {
     /// Reuse a named line or start a fresh set and insert the two endpoints.
+    /// A reservation failure leaves the names and point memberships unchanged.
     fn open(
         &mut self,
         line: Option<ArrangementLine>,
         endpoints: [u32; 2],
     ) -> HypermeshResult<usize> {
-        let reservation_failed = |source| HypermeshError::ReservationFailed {
-            operation: "face collinear point sets",
-            source,
-        };
         let existing = line.and_then(|line| {
             self.named
                 .iter()
                 .find(|(named, _)| *named == line)
                 .map(|&(_, set)| set)
         });
-        let set = match existing {
-            Some(set) => set,
-            None => {
-                self.sets.try_reserve(1).map_err(reservation_failed)?;
-                self.sets.push(Vec::new());
-                let set = self.sets.len() - 1;
-                if let Some(line) = line {
-                    self.named.try_reserve(1).map_err(reservation_failed)?;
-                    self.named.push((line, set));
-                }
-                set
+        // Reserve both memberships before publishing either one. When the
+        // row is new, its name and storage must also be ready together.
+        let operation = "face collinear point sets";
+        let set = if let Some(set) = existing {
+            let points = &mut self.sets[set];
+            if points.capacity() - points.len() < 2 {
+                let [a, b] = endpoints;
+                let additional = usize::from(points.binary_search(&a).is_err())
+                    + usize::from(a != b && points.binary_search(&b).is_err());
+                reserve_more(points, additional, operation)?;
             }
+            set
+        } else {
+            reserve_more(&mut self.sets, 1, operation)?;
+            if line.is_some() {
+                reserve_more(&mut self.named, 1, operation)?;
+            }
+            let mut points = Vec::new();
+            reserve_more(&mut points, 2, operation)?;
+            let set = self.sets.len();
+            self.sets.push(points);
+            if let Some(line) = line {
+                self.named.push((line, set));
+            }
+            set
         };
         for point in endpoints {
             self.insert(set, point)?;
@@ -4449,12 +4468,7 @@ impl FaceCollinearSets {
     fn insert(&mut self, set: usize, point: u32) -> HypermeshResult<()> {
         let points = &mut self.sets[set];
         if let Err(index) = points.binary_search(&point) {
-            points
-                .try_reserve(1)
-                .map_err(|source| HypermeshError::ReservationFailed {
-                    operation: "face collinear point sets",
-                    source,
-                })?;
+            reserve_more(points, 1, "face collinear point sets")?;
             points.insert(index, point);
         }
         Ok(())
@@ -4477,12 +4491,7 @@ impl FaceCollinearSets {
         let mut indices = Vec::new();
         for set in self.sets.iter().filter(|set| set.len() >= 3) {
             indices.clear();
-            indices
-                .try_reserve(set.len())
-                .map_err(|source| HypermeshError::ReservationFailed {
-                    operation: "face collinear point facts",
-                    source,
-                })?;
+            reserve_more(&mut indices, set.len(), "face collinear point facts")?;
             for point in set {
                 indices.push(point_ids.binary_search(point).map_err(|_| {
                     HypermeshError::SurfaceArrangementFailed {
@@ -4496,6 +4505,9 @@ impl FaceCollinearSets {
     }
 }
 
+/// Classify a point against an oriented segment’s supporting line under the operation
+/// policy. Reuse the line and, when present, its point query. Without a prepared line
+/// evaluate the planar orientation directly. Left is positive and right is negative.
 fn planar_orientation_with_line(
     decisions: &DecisionContext,
     edge: [&hypertri::ExactPoint; 2],
@@ -4531,6 +4543,10 @@ fn planar_orientation_with_line(
     })
 }
 
+/// Stably insertion-sort IDs of known segment points in increasing projected x, or y when
+/// the endpoints agree in x. The result need not follow the authored traversal. Resolve
+/// IDs in the sorted point table and propagate any failed comparison before the caller
+/// forms subedges.
 fn sort_point_ids_on_segment(
     decisions: &DecisionContext,
     points: &[ProjectedFacePoint],
@@ -4563,6 +4579,8 @@ fn sort_point_ids_on_segment(
     Ok(())
 }
 
+/// Decide the sign of the oriented double area in the face chart. Use Hyperlimit’s
+/// orientation predicate and retain the policy receipt or surface the undecided predicate.
 fn planar_orientation(
     decisions: &DecisionContext,
     a: &hypertri::ExactPoint,
@@ -4580,6 +4598,9 @@ fn planar_orientation(
     })
 }
 
+/// Choose a normal component for solving the plane equation. Prefer the first visibly
+/// nonzero rational coordinate, otherwise test components in Cartesian order under the
+/// shared policy. Propagate a failed decision and reject a normal classified as zero.
 pub(crate) fn projection_axis(
     decisions: &DecisionContext,
     plane: &Plane,
@@ -4602,6 +4623,8 @@ pub(crate) fn projection_axis(
     })
 }
 
+/// Return the two Cartesian axes in increasing order after dropping x, y or z. An index
+/// outside the three spatial axes supplies no chart.
 pub(crate) fn projection_axes(dropped: usize) -> Option<[usize; 2]> {
     match dropped {
         0 => Some([1, 2]),
@@ -4611,6 +4634,8 @@ pub(crate) fn projection_axes(dropped: usize) -> Option<[usize; 2]> {
     }
 }
 
+/// Borrow x or y for indices zero and one. Other indices select z. Callers supply only the
+/// three indices of a validated chart.
 fn point_axis(point: &Point3, axis: usize) -> &Real {
     match axis {
         0 => &point.x,
@@ -4619,16 +4644,28 @@ fn point_axis(point: &Point3, axis: usize) -> &Real {
     }
 }
 
+/// Clone the two selected coordinates into the planar triangulation kernel in chart order.
+/// Callers select the axes with [`projection_axes`] and retain the source plane for
+/// lifting crossings.
 pub(crate) fn project_point(point: &Point3, [u, v]: [usize; 2]) -> hypertri::ExactPoint {
     hypertri::ExactPoint::new(point_axis(point, u).clone(), point_axis(point, v).clone())
 }
 
+/// Recover the dropped coordinate by solving the support plane equation for it. Check
+/// chart order before indexing the normal. Preserve the scalar cause of a failed division
+/// in [`HypermeshError::TriangulationScalar`]. The caller verifies support incidence after
+/// lifting.
 fn lift_planar_point(
     point: &hypertri::ExactPoint,
     plane: &Plane,
     dropped: usize,
     [u, v]: [usize; 2],
 ) -> HypermeshResult<Point3> {
+    if projection_axes(dropped) != Some([u, v]) {
+        return Err(HypermeshError::SurfaceArrangementFailed {
+            reason: "source face projection axis is invalid",
+        });
+    }
     let normal = [&plane.normal.x, &plane.normal.y, &plane.normal.z];
     let one = Real::one();
     let numerator = Real::signed_product_sum(
@@ -4639,19 +4676,11 @@ fn lift_planar_point(
             [&plane.offset, &one],
         ],
     );
-    let coordinate =
-        (numerator / normal[dropped]).map_err(|_| HypermeshError::SurfaceArrangementFailed {
-            reason: "source face projection coefficient is zero",
-        })?;
+    let coordinate = (numerator / normal[dropped]).map_err(HypermeshError::TriangulationScalar)?;
     Ok(match dropped {
         0 => Point3::new(coordinate, point.x.clone(), point.y.clone()),
         1 => Point3::new(point.x.clone(), coordinate, point.y.clone()),
-        2 => Point3::new(point.x.clone(), point.y.clone(), coordinate),
-        _ => {
-            return Err(HypermeshError::SurfaceArrangementFailed {
-                reason: "source face projection axis is invalid",
-            });
-        }
+        _ => Point3::new(point.x.clone(), point.y.clone(), coordinate),
     })
 }
 
@@ -4685,6 +4714,8 @@ pub(crate) fn map_triangulation_error(error: hypertri::Error) -> HypermeshError 
     }
 }
 
+/// Canonicalize a pair of point IDs for undirected constraint or edge lookup. Keep
+/// traversal and sheet orientation separately.
 fn sorted_edge(mut edge: [u32; 2]) -> [u32; 2] {
     edge.sort_unstable();
     edge
@@ -5145,6 +5176,9 @@ fn certify_selected_surface_output(
     Ok(evidence)
 }
 
+/// Exercise construction identities, constrained face subdivision, radial topology,
+/// winding propagation and Boolean selection with exact fixtures and policy and storage
+/// failure controls.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5769,6 +5803,151 @@ mod tests {
         assert_eq!(decisions.certainty(), MeshCertainty::Certified);
     }
 
+    /// A proved zero and an unresolved normal component must retain
+    /// distinct scalar causes at the inverse projection boundary.
+    #[test]
+    fn face_chart_preserves_division_causes() {
+        use hyperreal::Problem;
+        use std::error::Error;
+
+        let point = hypertri::ExactPoint::new(Real::one(), Real::one());
+        for (coefficient, expected) in [
+            (terminally_unresolved_zero(), Problem::UnknownZero),
+            (Real::zero(), Problem::DivideByZero),
+        ] {
+            let plane = Plane::new(
+                Point3::new(Real::one(), Real::zero(), coefficient),
+                Real::zero(),
+            );
+            let error = lift_planar_point(&point, &plane, 2, [0, 1]).unwrap_err();
+            assert_eq!(error, HypermeshError::TriangulationScalar(expected));
+            assert_eq!(
+                error
+                    .source()
+                    .and_then(|cause| cause.downcast_ref::<Problem>()),
+                Some(&expected)
+            );
+        }
+    }
+
+    /// Only the two retained axes in their canonical order define a
+    /// chart. A bad index must fail before looking up a normal component.
+    #[test]
+    fn face_chart_validates_axes_before_indexing() {
+        let plane = Plane::new(p(1, 2, 3), Real::from(-14));
+        let point = p(1, 2, 3);
+        let planar = project_point(&point, [0, 1]);
+        for (dropped, axes) in [
+            (3, [0, 1]),
+            (2, [1, 0]),
+            (2, [0, 0]),
+            (2, [1, 3]),
+            (2, [0, 2]),
+        ] {
+            assert_eq!(
+                lift_planar_point(&planar, &plane, dropped, axes),
+                Err(HypermeshError::SurfaceArrangementFailed {
+                    reason: "source face projection axis is invalid"
+                })
+            );
+        }
+        for dropped in 0..3 {
+            let axes = projection_axes(dropped).unwrap();
+            assert_eq!(
+                lift_planar_point(&project_point(&point, axes), &plane, dropped, axes).unwrap(),
+                point
+            );
+        }
+    }
+
+    /// The unchanged face still needs one triangle. Refuse its storage
+    /// and verify that the retry preserves source traversal and edge IDs.
+    #[test]
+    fn face_chart_unchanged_triangle_storage_is_fallible() {
+        let decisions = crate::test_support::approximate_decisions();
+        let polygon = triangle([p(0, 0, 0), p(0, 3, 0), p(3, 0, 0)], 0, 0, [0, 1, 2]);
+        let work = FaceWork {
+            boundary: [2, 1, 0],
+            ..FaceWork::default()
+        };
+        let mut arena = ArrangementPointArena::with_capacity(3).unwrap();
+        let mut vertex = 0;
+        for point in [p(3, 0, 0), p(0, 3, 0), p(0, 0, 0)] {
+            insert_test_point(&decisions, &mut arena, &mut vertex, point);
+        }
+        let mut build = || corefine_face(&decisions, 0, &polygon, &work, &mut arena, None);
+        crate::test_support::assert_refusal(
+            crate::test_allocation::refuse(None, 0, &mut build),
+            "surface arrangement face triangles",
+        );
+        let result = build().unwrap();
+        assert_eq!(result.triangles, [[2, 1, 0]]);
+        assert_eq!(result.constraints, [[1, 2], [0, 1], [0, 2]]);
+        assert_eq!(decisions.certainty(), MeshCertainty::Certified);
+    }
+
+    /// A refused named line must not leave an anonymous row or an
+    /// incomplete endpoint pair. Retrying must bind the same first ID.
+    #[test]
+    fn face_chart_line_refusal_retains_membership() {
+        let line = Some(ArrangementLine::Planes([1, 2]));
+        for skip in 0..3 {
+            let mut sets = FaceCollinearSets::default();
+            crate::test_support::assert_refusal(
+                crate::test_allocation::refuse(None, skip, || sets.open(line, [5, 3])),
+                "face collinear point sets",
+            );
+            assert!(sets.named.is_empty());
+            assert!(sets.sets.is_empty());
+            assert_eq!(sets.open(line, [5, 3]).unwrap(), 0);
+            assert_eq!(sets.open(line, [2, 1]).unwrap(), 0);
+            assert_eq!(sets.sets, [vec![1, 2, 3, 5]]);
+        }
+    }
+
+    /// An ID in the sorted schedule cannot stand in for a missing
+    /// parallel row of projected coordinates.
+    #[test]
+    fn face_chart_rejects_missing_coordinate_rows() {
+        let points = [hypertri::ExactPoint::new(Real::one(), Real::zero())];
+        assert_eq!(
+            triangulation_point(&[4, 9], &points, 4).unwrap(),
+            &points[0]
+        );
+        for id in [9, 10] {
+            assert_eq!(
+                triangulation_point(&[4, 9], &points, id),
+                Err(HypermeshError::SurfaceArrangementFailed {
+                    reason: "source boundary references an absent triangulation point"
+                })
+            );
+        }
+    }
+
+    /// A row with one spare position cannot commit just the first of two
+    /// new endpoints. Repeated endpoints must still fit without allocating.
+    #[test]
+    fn face_chart_existing_line_refusal_is_atomic() {
+        let line = ArrangementLine::Planes([1, 2]);
+        let mut points = Vec::with_capacity(4);
+        points.extend([1, 3, 5]);
+        let mut sets = FaceCollinearSets {
+            named: vec![(line, 0)],
+            sets: vec![points],
+        };
+        crate::test_support::assert_refusal(
+            crate::test_allocation::refuse(None, 0, || sets.open(Some(line), [2, 4])),
+            "face collinear point sets",
+        );
+        assert_eq!(sets.sets, [vec![1, 3, 5]]);
+        let (result, refused) =
+            crate::test_allocation::try_refuse(None, 0, || sets.open(Some(line), [2, 2]));
+        assert_eq!(refused, None);
+        assert_eq!(result.unwrap(), 0);
+        assert_eq!(sets.open(Some(line), [2, 4]).unwrap(), 0);
+        assert_eq!(sets.sets, [vec![1, 2, 3, 4, 5]]);
+    }
+
     /// The two initial arena allocations and each identity-list reservation
     /// retain independent native causes. A retry must record exactly one alias.
     #[test]
@@ -6251,6 +6430,7 @@ mod tests {
         )
     }
 
+    /// Return the three undirected endpoint pairs of a triangle in cyclic edge order.
     fn triangle_edges(triangle: [u32; 3]) -> [[u32; 2]; 3] {
         [
             sorted_edge([triangle[0], triangle[1]]),
@@ -6259,6 +6439,8 @@ mod tests {
         ]
     }
 
+    /// Verify that every split constraint of the given source face occurs as an edge in
+    /// its completed subdivision.
     fn assert_constraints_are_edges(surface: &SurfaceCorefinement, face: usize) {
         let edges = surface
             .face_triangles(face)
@@ -6273,6 +6455,8 @@ mod tests {
         );
     }
 
+    /// Verify constraint recovery directly on a single face result before transferring its
+    /// rows into the global tables.
     fn assert_face_result_constraints_are_edges(result: &FaceResult) {
         let edges = result
             .triangles
@@ -8027,6 +8211,8 @@ mod tests {
         );
     }
 
+    /// Name a fixture cut with the operation’s source support and a second plane from a
+    /// reserved test mesh, ordered canonically.
     fn test_split_line(face: usize, plane: u32) -> ConstructionEdgeIdentity {
         let mut planes = [
             pairwise_support_identity(face).unwrap().unwrap(),
@@ -8039,6 +8225,8 @@ mod tests {
         ConstructionEdgeIdentity::Split { planes }
     }
 
+    /// Require the least line identity for a repeated endpoint pair and check that split
+    /// edges remain sorted and unique after out-of-order insertion.
     #[test]
     fn flat_constraint_schedules_preserve_canonical_order_and_identity() {
         let low = test_split_line(0, 1);
@@ -8071,6 +8259,8 @@ mod tests {
         assert_eq!(split_edges, [[1, 9], [2, 3], [4, 7]]);
     }
 
+    /// Intersect two cuts on a common support and require the sorted triple of source
+    /// planes as the point identity.
     #[test]
     fn crossing_split_lines_produce_the_canonical_plane_triple_identity() {
         let support = pairwise_support_identity(0).unwrap().unwrap();
@@ -8094,6 +8284,8 @@ mod tests {
         );
     }
 
+    /// Give the next fixture point a distinct authored vertex name and return its interned
+    /// ID, allowing coincident coordinates to reuse an existing point.
     fn insert_test_point(
         decisions: &DecisionContext,
         arena: &mut ArrangementPointArena,
@@ -8108,6 +8300,8 @@ mod tests {
         arena.insert(decisions, identity, point).unwrap()
     }
 
+    /// Subdivide a triangle around two disjoint interior loops. Require all nine
+    /// constraints as edges of the thirteen triangles and no isolated contact.
     #[test]
     fn bounded_face_pslg_keeps_disconnected_inner_cells() {
         let polygons = vec![
@@ -8133,6 +8327,8 @@ mod tests {
         }
     }
 
+    /// Retain nested triangular constraints on the outer face and check edge recovery in
+    /// every affected subdivision under both policies.
     #[test]
     fn bounded_face_pslg_keeps_nested_constraint_loops() {
         let polygons = vec![
@@ -8160,6 +8356,8 @@ mod tests {
         }
     }
 
+    /// Locate the crossing at (5, 5, 0) and verify that all three subdivided faces use its
+    /// arena ID and preserve their split constraints.
     #[test]
     fn crossing_face_constraints_share_one_triple_point() {
         let polygons = vec![
@@ -8195,6 +8393,8 @@ mod tests {
         }
     }
 
+    /// Reverse a coincident triangle and compare its unordered subdivision with the
+    /// original. Check that the point table still contains just the three source vertices.
     #[test]
     fn opposite_winding_coincident_faces_reuse_one_point_set() {
         let first = triangle([p(0, 0, 0), p(6, 0, 0), p(0, 6, 0)], 0, 0, [0, 1, 2]);
@@ -8225,6 +8425,8 @@ mod tests {
         }
     }
 
+    /// Identify the six vertices of a partial coplanar overlap and require the same four
+    /// canonical triangles on both source faces with all constraints recovered.
     #[test]
     fn partial_coplanar_overlap_reuses_the_same_bounded_cell_triangulation() {
         let polygons = [
@@ -8283,6 +8485,8 @@ mod tests {
         }
     }
 
+    /// Check that overlapping horizontal constraints and two terminating cuts split at the
+    /// existing junctions, producing ten protected edges without extra points.
     #[test]
     fn collinear_overlaps_and_t_junctions_split_into_one_edge_set() {
         let polygon = triangle([p(0, 0, 0), p(24, 0, 0), p(0, 24, 0)], 0, 0, [0, 1, 2]);
@@ -8320,6 +8524,9 @@ mod tests {
         }
     }
 
+    /// Cross seventeen horizontal and seventeen vertical constraints under both policies.
+    /// Check the complete finite grid of intersections and split edges, including boundary
+    /// splits.
     #[test]
     fn dense_crossing_discovery_exhausts_the_finite_grid_without_a_pass_limit() {
         const LINE_COUNT: u32 = 17;
@@ -8370,6 +8577,8 @@ mod tests {
         }
     }
 
+    /// Require an isolated interior contact to occur in all three output triangles and
+    /// preserve every boundary edge.
     #[test]
     fn isolated_face_contact_is_retained_as_a_triangulation_vertex() {
         let polygon = triangle([p(0, 0, 0), p(8, 0, 0), p(0, 8, 0)], 0, 0, [0, 1, 2]);
@@ -8406,6 +8615,9 @@ mod tests {
         assert_face_result_constraints_are_edges(&result);
     }
 
+    /// Insert distinct source names at points separated by a terminally unresolved
+    /// expression. Strict insertion must report uncertainty and the 512-bit alias must
+    /// leave a qualified receipt.
     #[test]
     fn point_aliasing_obeys_strict_and_approximate_512_terminal_policy() {
         let left = p(0, 0, 0);
