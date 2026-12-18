@@ -77,6 +77,7 @@ fn rotation_between_quaternion_components(from: &Vector3, to: &Vector3) -> Optio
 }
 
 /// Owned exact native vector with explicit finite numeric views and strict predicates.
+#[cfg_attr(doc, doc = include_str!("struct_abi.md"))]
 #[wasm_bindgen]
 pub struct Vector3Js {
     /// Authoritative components; arithmetic and Rust conversions avoid display projection.

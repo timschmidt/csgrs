@@ -6,6 +6,7 @@ use wasm_bindgen::prelude::*;
 
 /// Owned native 4-by-4 matrix with row-major JS ingress and finite display-array egress.
 /// Construction checks finite numeric inputs, not affine form or invertibility.
+#[cfg_attr(doc, doc = include_str!("struct_abi.md"))]
 #[wasm_bindgen]
 pub struct Matrix4Js {
     /// Exact native coefficients, including symbolic values supplied through Rust conversion.

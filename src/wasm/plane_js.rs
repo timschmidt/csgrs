@@ -19,6 +19,7 @@ use wasm_bindgen::prelude::*;
 /// Owned native oriented plane with exact coefficients and optional construction receipts.
 /// Rust conversion can wrap an unchecked native plane; query/construction methods
 /// establish only their documented local preconditions.
+#[cfg_attr(doc, doc = include_str!("struct_abi.md"))]
 #[wasm_bindgen]
 pub struct PlaneJs {
     /// Native normal and additive offset; neither is normalized for display.

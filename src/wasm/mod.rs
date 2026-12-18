@@ -90,3 +90,48 @@ pub(crate) fn vector3_from_js(
 pub(crate) fn tolerance() -> Real {
     real_from_js(1.0e-9).expect("finite wasm test tolerance")
 }
+
+/// Check the generated array types without executing JavaScript imports on the host.
+/// Both directions transfer boxed JavaScript values, including for numeric enums.
+#[cfg(test)]
+#[test]
+fn binding_vectors_use_owned_js_value_arrays() {
+    use wasm_bindgen::{
+        JsValue,
+        convert::{FromWasmAbi, IntoWasmAbi, VectorFromWasmAbi, VectorIntoWasmAbi},
+        describe::{WasmDescribe, WasmDescribeVector},
+    };
+
+    /// Wire representation returned to JavaScript for a boxed array.
+    type Outbound = <Box<[JsValue]> as IntoWasmAbi>::Abi;
+    /// Wire representation supplied by JavaScript for an owned array.
+    type Inbound = <Box<[JsValue]> as FromWasmAbi>::Abi;
+
+    /// Type-check descriptor hooks and the ownership and safety of both conversions.
+    fn check<T>()
+    where
+        T: WasmDescribe + VectorIntoWasmAbi<Abi = Outbound> + VectorFromWasmAbi<Abi = Inbound>,
+    {
+        let _: fn() = T::describe;
+        let _: fn() = <T as WasmDescribeVector>::describe_vector;
+        let _: fn(Box<[T]>) -> Outbound = T::vector_into_abi;
+        let _: unsafe fn(Inbound) -> Box<[T]> = T::vector_from_abi;
+    }
+
+    check::<context_js::GeometryCertaintyJs>();
+    check::<context_js::GeometryQueryStatusJs>();
+    check::<context_js::ConstructionEvidenceJs>();
+    check::<context_js::GeometryBoolResultJs>();
+    check::<context_js::GeometryBoundsResultJs>();
+    check::<context_js::GeometryMatrixResultJs>();
+    check::<context_js::GeometryPlaneResultJs>();
+    check::<curve_js::CurveRegionJs>();
+    check::<curve_js::CurveBooleanResultJs>();
+    check::<curve_js::GeometryMeshResultJs>();
+    check::<matrix_js::Matrix4Js>();
+    check::<mesh_js::MeshJs>();
+    check::<mesh_js::BinaryStlArtifactJs>();
+    check::<plane_js::PlaneJs>();
+    check::<point_js::Point3Js>();
+    check::<vector_js::Vector3Js>();
+}

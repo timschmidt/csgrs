@@ -55864,6 +55864,47 @@ Local evidence branch `rustdoc-tree-tests-20261217` at
 `a9e7da9d88e6ce64c15db71e23004a35b7248985` retains `docs/evidence/2026-12-17-tree-tests`
 (41 files, 877,998 bytes, digest `a6551dc3a5ac1c3d6fd227e9f1601083177c39b42b3abf289997313a6bd968c1`).
 
+## WebAssembly descriptors and array ownership (17 December 2026)
+
+Reproduced the generated binding gaps at `db8a6d6004189c24aac4d6239752023462fb6a74` for
+P6 and P37. Reviewed the 16 exported types in
+`src/wasm/context_js.rs`, `src/wasm/curve_js.rs`,
+`src/wasm/matrix_js.rs`, `src/wasm/mesh_js.rs`, `src/wasm/plane_js.rs`,
+`src/wasm/point_js.rs` and `src/wasm/vector_js.rs` against the
+wasm-bindgen 0.2.126 generator, descriptor, conversion and slice code.
+`src/wasm/struct_abi.md` explains class references, transfer of ownership
+and failure after partial consumption. `src/wasm/enum_abi.md` explains
+numeric discriminants and casting before tag matching. Both describe
+the two descriptor hooks and array representations. The test in
+`src/wasm/mod.rs` checks the types and function signatures without
+invoking JavaScript imports on the host.
+
+All 16 owner sections rendered on public WASM pages and on both sets
+of private pages. The independent comparison matched 364 conversion
+records per build. All 8,365 native all-feature and 5,184 wasm32
+items matched their parent indices after accounting for spans, the
+included text and Rustdoc indentation. The direct derived checker still
+reports 64 methods without prose out of 541 native and 486 WASM.
+32 vector ABI associated types also lack direct text. These generated
+items remain visible in the reports.
+
+A timestamp-preserving copy initially reused the parent build. Forced
+a fresh optimized compilation before exercising five JavaScript programs,
+four TypeScript checks and three compiled TypeScript clients. The generated
+JavaScript and both declaration files were byte-identical. Of 13,629,214
+bytes in the processed WASM file, 23 differed. Each was a source line
+in a data segment, verified against the same source statement at its
+old and new locations.
+
+All ten host binding tests passed. All 71 registered tests in that
+configuration have prose. Native and WASM Clippy, Rustdoc builds,
+formatting, 115 review hashes, 30 audit tests and staged replay passed.
+The whole workflow suite was waived.
+
+Local evidence branch `rustdoc-wasm-descriptors-20261217` at
+`3b73e9b07ec3547282c990482804eeb3b05e66e5` retains `docs/evidence/2026-12-17-wasm-descriptors`
+(50 files, 1,046,533 bytes, digest `8b6f3730e5ca84270a3d1a468f3592f96dfd871a03fdbae49cf9244f61f77363`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
