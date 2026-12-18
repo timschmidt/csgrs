@@ -91,7 +91,24 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("inventory", type=Path, help="private Rustdoc JSON")
     parser.add_argument("html", type=Path, help="matching public crate directory")
+    parser.add_argument(
+        "--module", action="append", help="module path relative to the crate, e.g. step or io::svg"
+    )
     args = parser.parse_args()
-    errors = list(export_errors(json.loads(args.inventory.read_text()), args.html))
+    report = json.loads(args.inventory.read_text())
+    root = report["index"][str(report["root"])]
+    errors = []
+    for name in args.module or [""]:
+        parts = name.split("::") if name else []
+        module = root
+        for part in parts:
+            children = (report["index"][str(key)] for key in module["inner"]["module"]["items"])
+            module = next(
+                (item for item in children if item["name"] == part and "module" in item["inner"]),
+                None,
+            )
+            if module is None:
+                parser.error(f"missing module {name}")
+        errors.extend(export_errors(report, args.html.joinpath(*parts), module))
     if errors:
         raise SystemExit("\n".join(errors))

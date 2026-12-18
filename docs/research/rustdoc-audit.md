@@ -56218,6 +56218,36 @@ Local evidence branch `rustdoc-curve-exports-20261217` at
 `5cbd255230a5f22153da3ba12ce4b900c18d3850` retains `docs/evidence/2026-12-17-curve-exports`
 (46 files, 1,587,093 bytes, digest `a72abb1e0df2ad48b1fb12fb2f4b6f4c5ed0075ae8b046a69883df95bccb1666`).
 
+## STEP syntax, import and export bindings (17 December 2026)
+
+Rechecked the P37 exchange documentation at
+`43e9f0769d6183494a87902daa22da929771b80d`. Reviewed
+`crates/hyperbrep-io/src/part21/mod.rs`,
+`crates/hyperbrep-io/src/step/mod.rs`,
+`crates/hyperbrep-io/src/step/write/mod.rs` and
+`crates/hyperbrep-io/src/step/write/advanced/mod.rs` against the number
+limits, source mappings, units, selected body reports, entity allocation
+and oriented wire traversal. The private inventory moved from zero to
+64 documented named bindings plus the advanced report glob. The 142
+direct derived member gaps are unchanged.
+
+Added repeatable module selection to `scripts/check_rustdoc_html.py`.
+The original five Part 21 and 41 STEP introductions failed comparison.
+The revised public summaries, metadata, page paths and retained definition
+HTML passed. Both JSON indices matched apart from import docs and source
+locations. Local path IDs and all path description multisets matched.
+
+Public and private docs, all-target Clippy and all 145 package tests
+including four doctests passed. Stopped a redundant draft test run.
+The package reused compilation across prose edits, so forced a fresh
+build of the revised sources for Clippy, doctests and 54 focused tests.
+Formatting, 115 review hashes, 31 audit tests and staged replay passed.
+Full workflows were waived.
+
+Local evidence branch `rustdoc-step-exports-20261217` at
+`3ebeda0d19a37a095a5d6d7f40bbfaa43e0787aa` retains `docs/evidence/2026-12-17-step-exports`
+(25 files, 803,327 bytes, digest `2550aa582d4b09f0fd68530e9f0c9df37d1e49774a6ad00a315bf71591519a88`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

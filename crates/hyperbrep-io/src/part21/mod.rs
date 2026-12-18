@@ -13,8 +13,21 @@ mod number;
 mod parser;
 mod writer;
 
-pub use error::{Error, ErrorKind, Resource};
-pub use number::{Number, NumberLimits};
+/// Locates a syntax, conversion or storage failure at its reported byte offset.
+///
+pub use error::Error;
+/// Distinguishes malformed input from unsupported syntax and resource refusals.
+///
+pub use error::ErrorKind;
+/// Identifies the counted quantity for a Part 21 limit, including numeric expansion.
+///
+pub use error::Resource;
+/// Borrows the original token until the caller requests exact rational conversion.
+///
+pub use number::Number;
+/// Limits significand digits and absolute exponent even when the value is zero.
+///
+pub use number::NumberLimits;
 
 /// Explicit syntax admission limits. All allowances are inclusive.
 #[derive(Clone, Copy, Debug)]

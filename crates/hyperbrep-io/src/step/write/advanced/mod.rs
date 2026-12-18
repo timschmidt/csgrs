@@ -15,6 +15,8 @@ use hyperbrep::{
     SurfaceKind, SurfaceRef, VertexRef, WireRef,
 };
 use std::collections::HashMap;
+/// Interpret entity numbers within the exchange that produced this report.
+///
 pub use types::*;
 
 /// Write a nonempty selection in a single advanced representation. Each occurrence gets

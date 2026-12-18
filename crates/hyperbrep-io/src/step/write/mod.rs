@@ -8,15 +8,61 @@ mod output;
 mod types;
 
 use crate::part21::NumberLimits;
-pub use advanced::{
-    AdvancedStep, WrittenAdvancedBody, WrittenAdvancedEdge, WrittenAdvancedEdgeUse,
-    WrittenAdvancedFace, WrittenAdvancedVertex, WrittenAdvancedWire, WrittenSurfaceParameters,
-};
-pub use error::{WriteError, WriteErrorKind, WriteResource};
+/// Extracting only the text drops the borrowed correspondence with the source model.
+///
+pub use advanced::AdvancedStep;
+/// Repeated selections of a solid receive separate output identities.
+///
+pub use advanced::WrittenAdvancedBody;
+/// The writer reuses an edge by native identity even across different wires.
+///
+pub use advanced::WrittenAdvancedEdge;
+/// The orientation flag records whether traversal follows the shared edge.
+///
+pub use advanced::WrittenAdvancedEdgeUse;
+/// A reversed output chart can change the face orientation relative to the surface.
+///
+pub use advanced::WrittenAdvancedFace;
+/// Equal coordinates alone never merge two distinct native vertices.
+///
+pub use advanced::WrittenAdvancedVertex;
+/// The writer orders oriented edges by traversal and sets the bound orientation to true.
+///
+pub use advanced::WrittenAdvancedWire;
+/// Mapping a parameter outside the face does not establish membership in the face.
+///
+pub use advanced::WrittenSurfaceParameters;
+/// Global metadata failures can precede selection of a particular body.
+///
+pub use error::WriteError;
+/// Scalar and geometry failures retain their native causes.
+///
+pub use error::WriteErrorKind;
+/// Entity charges include metadata and units as well as geometry.
+///
+pub use error::WriteResource;
 use hyperbrep::{BudgetOutcome, OperationContext, Real};
-pub use types::{
-    FacetedStep, StepBody, WrittenBody, WrittenEdgeUse, WrittenFace, WrittenVertex, WrittenWire,
-};
+/// Keep the report to associate polygon segments with their original directed uses.
+///
+pub use types::FacetedStep;
+/// Two selections can name the same borrowed solid differently.
+///
+pub use types::StepBody;
+/// Vertices follow first use and faces follow shell traversal.
+///
+pub use types::WrittenBody;
+/// For a reversed use, the segment starts at the native edge’s end vertex.
+///
+pub use types::WrittenEdgeUse;
+/// The first outer segment sets the reference direction of the emitted plane.
+///
+pub use types::WrittenFace;
+/// The writer converts each coordinate from metres to the declared output unit.
+///
+pub use types::WrittenVertex;
+/// The polygon lists each directed start point once per use, in traversal order.
+///
+pub use types::WrittenWire;
 
 /// Output units with an explicit exact scale; the name never overrides the scale.
 #[derive(Clone, Debug)]
