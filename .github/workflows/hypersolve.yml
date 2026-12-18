@@ -6,7 +6,7 @@ on:
     paths:
       - "crates/hypersolve/**"
       - "crates/hyperinterval/**"
-      - "crates/hyperlattice-interval/conformance/run-wasi-test.mjs"
+      - "crates/hyperlattice-interval/**"
       - "crates/hyperlattice/**"
       - "crates/hyperlimit/**"
       - "crates/hyperreal/**"
@@ -17,7 +17,7 @@ on:
     paths:
       - "crates/hypersolve/**"
       - "crates/hyperinterval/**"
-      - "crates/hyperlattice-interval/conformance/run-wasi-test.mjs"
+      - "crates/hyperlattice-interval/**"
       - "crates/hyperlattice/**"
       - "crates/hyperlimit/**"
       - "crates/hyperreal/**"

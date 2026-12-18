@@ -5,6 +5,7 @@ on:
     branches: ["**"]
     paths:
       - "crates/hyperinterval/**"
+      - "crates/hyperreal/**"
       - "crates/hyperlattice-interval/**"
       - "scripts/check_interval_float_codegen.py"
       - "scripts/test-interval-float-codegen.py"
@@ -17,6 +18,7 @@ on:
   pull_request:
     paths:
       - "crates/hyperinterval/**"
+      - "crates/hyperreal/**"
       - "crates/hyperlattice-interval/**"
       - "scripts/check_interval_float_codegen.py"
       - "scripts/test-interval-float-codegen.py"

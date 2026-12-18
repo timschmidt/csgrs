@@ -35,6 +35,12 @@ jobs:
         run: |
           python3 -B scripts/test-rustdoc-fields.py
           python3 -B scripts/test-rustdoc-scope.py
+      - name: Test expanded Rustdoc registrations and gated crate summaries
+        run: |
+          rustup toolchain install nightly --profile minimal
+          RUSTUP_TOOLCHAIN=nightly python3 -B scripts/test-rustdoc-tests.py
+      - name: Check crate workflow paths against enabled library dependencies
+        run: python3 -B scripts/test-workflow-paths.py
       - name: Check documentation inside Rust blocks
         shell: bash
         run: |
@@ -70,6 +76,10 @@ jobs:
           # keep debug assertions and give it room instead of using release.
           - crate: hyperbrep
             timeout: 90
+          # Exercise the shared benchmark and reporting helpers independently
+          # of the manually dispatched atlas generation.
+          - crate: perf-atlas
+            args: --all-features
           # The complex-project performance tests take over 40 minutes in a
           # debug build and about 35 in release.
           - crate: hyperdrc

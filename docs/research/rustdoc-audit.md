@@ -58201,6 +58201,40 @@ Local evidence branch `rustdoc-ffi-acceptance-20261218` at
 `adc03f5071097ae2814bd739c53d9bcdda94f194` retains `docs/evidence/2026-12-18-ffi-acceptance`
 (26 files, 523,115 bytes, digest `8d7148908aa250dfee8661b639fc00c9843fcfbeb872c564b929be08ec10f6b1`).
 
+## Library workflow triggers and Rustdoc tests (18 December 2026)
+
+At `c54226b4ed51c410dee13b93773ba2a0e5e8e180` checked the path filters for all ten Hyper crate
+workflows against Cargo's activated host libraries (P35–P37). Both
+push and pull request lists omitted Hyperinterval for
+`.github/workflows/hypercurve.yml`, Hyperreal for
+`.github/workflows/hyperinterval.yml` and the full Hyperlattice
+Interval crate for `.github/workflows/hypersolve.yml`. Kept the WASI
+runner covered and extended the three lists. The regression in
+`scripts/test-workflow-paths.py` failed six times before the fix.
+It checks explicit positive path lists for all-feature normal and
+build dependencies. It does not model branch filters, target-specific
+configurations, development edges or arbitrary YAML syntax.
+
+Reviewed the same filters and jobs in `.github/workflows/hypergraphics.yml`,
+`.github/workflows/hyperlattice.yml`, `.github/workflows/hypermesh.yml`,
+`.github/workflows/hyperreal.yml`, `.github/workflows/hyperspatial.yml`,
+`.github/workflows/hypertri.yml` and `.github/workflows/hyperdynamics.yml`.
+Checked the three demo roots and manual deployment condition in
+`.github/workflows/pages.yml`. Cross-checked the selected paths against
+parsed YAML and checked shell syntax. No deployments attempted.
+
+Added the expanded registration and gated summary regressions to
+`.github/workflows/workspace.yml` using nightly for that step. The
+workspace now also runs all-feature tests for the shared development
+dependency perf-atlas, separately from the manual sweep. Passed 38 atlas
+tests, six nightly Rustdoc tests, 14 field and 14 scope tests, the
+new path guard, formatting and 115 integration digests. Offline Zizmor
+reported no findings. Hosted execution and full workflows waived.
+
+Local evidence branch `rustdoc-ci-coverage-20261218` at
+`c859295fc74bae10e50d61957e4300cdcee09663` retains `docs/evidence/2026-12-18-ci-coverage`
+(16 files, 501,138 bytes, digest `7aff1da04a08f2c24c16ae5df0b32f554db059f413266bd2ac8b6e904d829660`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
