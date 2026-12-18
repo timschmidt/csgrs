@@ -15,6 +15,7 @@
 //! contract is imposed here; refresh performs a full validation after updates.
 
 use crate::predicate::PredicatePolicy;
+use crate::predicates::convex::ConvexContacts;
 use crate::predicates::decision::{DecisionTrace, UnknownDecision, decided, max_stage};
 use core::cmp::Ordering;
 
@@ -1295,13 +1296,15 @@ impl SupportDop3 {
     /// Classify projections against slabs in order, retaining consumed comparison receipts.
     ///
     /// A visited inverted slab gives Degenerate; the first outside projection gives
-    /// Outside. Later slabs are not checked after either terminal result. Otherwise
-    /// an equality to any bound gives Boundary and all strict inequalities give
-    /// Inside. Empty carriers give Exact/Structural Degenerate; an encountered Unknown
-    /// propagates without completing the scan.
+    /// Outside. Later slabs are not checked after either terminal result.
+    /// Otherwise equality to a bound gives Boundary only on a nonzero axis.
+    /// A zero axis admits all points if its interval contains zero and
+    /// excludes every point otherwise. A nonempty set of satisfied slabs
+    /// with no nonconstant contact gives Inside.
     ///
-    /// Only bound order is validated. With zero/redundant axes, Boundary is a constraint
-    /// contact label and need not be the topological boundary of the represented set.
+    /// Empty carriers give Exact/Structural Degenerate. Unresolved bound or
+    /// projection comparisons stop the scan. An unresolved axis check can
+    /// still be superseded by a later nonconstant contact or exclusion.
     /// The receipt does not recover qualification lost during carrier construction.
     pub fn classify_point(
         &self,
@@ -1318,7 +1321,7 @@ impl SupportDop3 {
 
         let mut certainty = Certainty::Exact;
         let mut stage = Escalation::Structural;
-        let mut boundary = false;
+        let mut contacts = ConvexContacts::default();
         for slab in &self.slabs {
             match validate_slab_bounds(slab, policy) {
                 PredicateOutcome::Decided {
@@ -1359,7 +1362,7 @@ impl SupportDop3 {
                             );
                         }
                         ProjectionIntervalLocation::OnMin | ProjectionIntervalLocation::OnMax => {
-                            boundary = true
+                            contacts.record_normal(&slab.axis, policy);
                         }
                         ProjectionIntervalLocation::Inside => {}
                     }
@@ -1370,15 +1373,7 @@ impl SupportDop3 {
             }
         }
 
-        PredicateOutcome::decided(
-            if boundary {
-                ConvexPointLocation::Boundary
-            } else {
-                ConvexPointLocation::Inside
-            },
-            certainty,
-            stage,
-        )
+        contacts.included_location(certainty, stage)
     }
 
     /// Return the report classifier's coarse AABB relation with its receipt unchanged.

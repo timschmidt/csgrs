@@ -56794,6 +56794,47 @@ Local evidence branch `rustdoc-limit-exports-20261217` at
 `f342c902ad43f73625f89f009bdf218bc9083ae1` retains `docs/evidence/2026-12-17-limit-exports`
 (37 files, 2,248,613 bytes, digest `ac1e7fce294762691229595eb0ed25c234821fefd44f3004d5fbe59bd6e71b13`).
 
+## Convex boundary witnesses (17 December 2026)
+
+At `86d14b289da1536ce9234f222f2c0867a9595e77`, reproduced the repeated closing
+point and constant plane limitations from the earlier convex review.
+A third test obtained Exact/Structural Boundary at the origin when the
+normal's zero status was unresolved. The same problem occurred for a
+zero projection axis in a general support slab. Four regressions failed.
+
+For P8, P9 and P11, a tight affine inequality contributes boundary
+contact only when its linear part is nonzero. A nonconstant tight
+inequality excludes points arbitrarily close to the query. With finitely
+many strict nonconstant inequalities a sufficiently small open ball
+still satisfies them. Satisfied constants have no effect. An ordered
+convex polygon with nonzero area uses the same argument for its directed
+edges. Empty lists retain the established Degenerate result.
+
+Reviewed `crates/hyperlimit/src/predicates/convex.rs` and the point path
+in `crates/hyperlimit/src/predicates/dop.rs` against
+`crates/hyperlimit/src/classify.rs`. Reused coordinate equality and
+receipt conjunction. An unresolved collapse check can be superseded by
+a nonconstant contact or exclusion. A required unresolved check propagates.
+The dispatch test requires zero endpoint checks at the ordinary square
+center and one with an explicit closure or two incident edges at a corner.
+Box projection contact remains a separate conservative relation.
+
+Extended the interval oracle in `crates/hyperlimit/tests/adversarial_props.rs`
+and checked explicit and point-built bounds in
+`crates/hyperlimit/tests/support_dop.rs`. All four regressions now pass.
+Native all-feature, default and no-default suites passed 428, 410 and
+410 tests respectively, with all-target Clippy and public and private
+docs. All 309 expanded tests have prose. Each library build still has
+348 derived member gaps. WASI passed 321 with one panic test ignored.
+Hypersdf passed 58 downstream tests. The invariant fuzzer ran 256 cases
+and the convex Criterion workload passed in test mode. No timing claim.
+Formatting, 115 review hashes, 19 audit tests and staged replay passed.
+Full workflows were waived.
+
+Local evidence branch `rustdoc-convex-boundaries-20261217` at
+`6e7ff13c5f8097ce75d9a8dabb5993afd6565e53` retains `docs/evidence/2026-12-17-convex-boundaries`
+(46 files, 1,224,430 bytes, digest `fbebcd5090f2fdff1ea40a4ca4ca220cfc304b39a215c6a07ee4664fc6159132`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

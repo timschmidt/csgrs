@@ -892,3 +892,39 @@ fn refresh_restores_earlier_rebuilds_when_a_later_axis_is_invalid() {
     assert_eq!(dop.slabs[0].max.distance, r(2));
     assert_eq!(dop.slabs[1].max.distance, r(3));
 }
+
+/// A zero projection is constant. Including zero admits all space and
+/// excluding it rejects every point, regardless of equality to either bound.
+#[test]
+fn zero_axis_cannot_create_a_point_boundary() {
+    for policy in [PredicatePolicy::STRICT, POLICY] {
+        for (min, max, expected) in [
+            (0, 0, ConvexPointLocation::Inside),
+            (-1, 0, ConvexPointLocation::Inside),
+            (0, 1, ConvexPointLocation::Inside),
+            (1, 2, ConvexPointLocation::Outside),
+            (-2, -1, ConvexPointLocation::Outside),
+            (1, 0, ConvexPointLocation::Degenerate),
+        ] {
+            let slabs =
+                SupportDop3::from_slabs(vec![SupportSlab3::new(pi(0, 0, 0), r(min), r(max))]);
+            assert_eq!(
+                certified(slabs.classify_point(&pi(2, 3, 4), policy)),
+                expected
+            );
+        }
+        let axes = [pi(0, 0, 0), pi(1, 0, 0)];
+        let points = [pi(0, 0, 0), pi(4, 0, 0)];
+        let built = certified(SupportDop3::from_points(&axes, &points, policy));
+        for (x, expected) in [
+            (2, ConvexPointLocation::Inside),
+            (0, ConvexPointLocation::Boundary),
+            (5, ConvexPointLocation::Outside),
+        ] {
+            assert_eq!(
+                certified(built.classify_point(&pi(x, 0, 0), policy)),
+                expected
+            );
+        }
+    }
+}

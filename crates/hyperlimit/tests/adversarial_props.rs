@@ -418,7 +418,8 @@ proptest! {
     ///
     /// Queries range over integer `[-2, 6]^3`; the closed square and cube span
     /// `[0, 4]` on each axis. Polygon winding and six outward plane normals encode
-    /// the same inclusive boundaries.
+    /// the same inclusive boundaries. Repeating the closing vertex and adding
+    /// the constant inequality zero <= zero must preserve both locations.
     #[test]
     fn generated_axis_boxes_match_convex_classifiers(x in -2_i32..=6, y in -2_i32..=6, z in -2_i32..=6) {
         let square = vec![p2(0.0, 0.0), p2(4.0, 0.0), p2(4.0, 4.0), p2(0.0, 4.0)];
@@ -435,8 +436,14 @@ proptest! {
             certified(classify_point_convex_polygon2(&square, &p2(x as f64, y as f64), APPROX)),
             expected_2d
         );
+        let mut closed = square;
+        closed.push(closed[0].clone());
+        prop_assert_eq!(
+            certified(classify_point_convex_polygon2(&closed, &p2(x as f64, y as f64), APPROX)),
+            expected_2d
+        );
 
-        let planes = vec![
+        let mut planes = vec![
             Plane3::new(p3(-1.0, 0.0, 0.0), Real::from(0)),
             Plane3::new(p3(1.0, 0.0, 0.0), Real::from(-4)),
             Plane3::new(p3(0.0, -1.0, 0.0), Real::from(0)),
@@ -453,6 +460,11 @@ proptest! {
         } else {
             ConvexPointLocation::Outside
         };
+        prop_assert_eq!(
+            certified(classify_point_convex_planes3(&planes, &p3(x as f64, y as f64, z as f64), APPROX)),
+            expected_3d
+        );
+        planes.push(Plane3::new(Point3::origin(), Real::zero()));
         prop_assert_eq!(
             certified(classify_point_convex_planes3(&planes, &p3(x as f64, y as f64, z as f64), APPROX)),
             expected_3d
