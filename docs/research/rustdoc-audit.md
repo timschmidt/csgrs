@@ -59152,6 +59152,30 @@ Local evidence branch `rustdoc-proof-rejections-20261218` at
 `618672dc880b3e963050187c14f2e365e2be0854` retains `docs/evidence/2026-12-18-proof-rejections`
 (14 files, 513,571 bytes, digest `5ecdd5ceb868751f5d043ad213ff0f0ce8c80f72274319d13d1a37bb304f0416`).
 
+## Fixed lattice call schedule (18 December 2026)
+
+Rechecked `crates/hyperlattice-interval/conformance/fixed-wasm/check.mjs`
+and `crates/hyperlattice-interval/conformance/no_alloc_wasm.rs` with
+the interval runner. At `52f5a83090c9f4f32244ea4afc90258ecd245231` the host accepted an empty
+input array, repeated inputs, a missing or duplicated depth, the wrong
+order and a substituted probe in both bare and WASI builds. Four changes
+preserved the published count. Added an independent check of each call
+before argument coercion in
+`crates/hyperlattice-interval/conformance/fixed-wasm/schedule.mjs`,
+tests in `crates/hyperinterval/conformance/wasm-float/test-corpus.mjs`
+and usage in `crates/hyperinterval/conformance/README.md` (P6, P35–P38).
+
+Both stable runners rejected all six damaged schedules and completed
+172,284 original calls each on unchanged guests. Each ran 61,575
+arithmetic cases and 13,866 properties. All 17 Node tests passed.
+Digests retain their existing limits. No universal allocation or
+termination claim. Formatting, 22 inventory tests and 115 integration
+digests passed. Full workflows waived.
+
+Local evidence branch `rustdoc-fixed-wasm-20261218` at
+`b520bac5b7043fc4787ac86e1cea72cbc8ed2871` retains `docs/evidence/2026-12-18-fixed-wasm`
+(25 files, 502,766 bytes, digest `320842a72bd51629d97d7bb967cd300572433fa0e00af191746db8933da5ce5b`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

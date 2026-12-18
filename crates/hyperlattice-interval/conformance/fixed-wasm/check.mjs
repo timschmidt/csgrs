@@ -4,6 +4,7 @@
 // Unchanged memory size is an observation of these calls, not a proof of no
 // temporary allocation or a universal work/stack bound. A spinning guest requires
 // an external process timeout; this driver supplies no interruption mechanism.
+import { checkCall, checkCompletion } from "./schedule.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
@@ -36,6 +37,7 @@ for (let pass = 0; pass < 2; pass++) {
     // Call the named export with the current input, compare its exact integer result,
     // and count it. Missing exports, guest traps and mismatches fail this process.
     function check(name, expected, ...args) {
+      checkCall(calls, pass, input, name, args);
       assert.equal(exports[name](input, ...args), expected, `${name}(${[input, ...args]})`);
       calls++;
     }
@@ -61,5 +63,6 @@ for (let pass = 0; pass < 2; pass++) {
   assert.equal(exports.memory.buffer.byteLength, bytes);
   memoryBytes.push(bytes);
 }
+checkCompletion(calls, memoryBytes);
 assert.equal(calls, 2 * inputs.length * (6 + depths.length));
 console.log(JSON.stringify({ instances: 2, inputs_per_instance: inputs.length, calls, memory_bytes: memoryBytes }));

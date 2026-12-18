@@ -82,3 +82,26 @@ for (const [name, edit] of [
     assert.throws(() => check({ cases }), /power bounds/);
   });
 }
+
+test("fixed-lattice calls preserve their input, instance, export and depth", async () => {
+  const { checkCall, checkCompletion } = await import("../../../hyperlattice-interval/conformance/fixed-wasm/schedule.mjs");
+  const min = -(2 ** 31);
+  const max = 2 ** 31 - 1;
+  const chain = "affine_chain_probe";
+  checkCall(0, 0, min, "affine_correlation_probe", []);
+  checkCall(42, 0, -1024, "affine_correlation_probe", []);
+  checkCall(2051 * 42 + 37, 1, max, chain, [2 ** 32 - 1]);
+  checkCall(172283, 1, min, "contraction_probe", []);
+  checkCompletion(172284, [65536, 65536]);
+  for (const calls of [0, 168182, 172283, 172285]) {
+    assert.throws(() => checkCompletion(calls, [65536, 65536]));
+  }
+  assert.throws(() => checkCompletion(172284, [65536]));
+  assert.throws(() => checkCall(0, 0, min, "midpoint_radius_probe", []));
+  assert.throws(() => checkCall(42, 0, -1023, "affine_correlation_probe", []));
+  assert.throws(() => checkCall(2051 * 42, 1, min, "affine_correlation_probe", []));
+  assert.throws(() => checkCall(2051 * 42, 0, max, "affine_correlation_probe", []));
+  assert.throws(() => checkCall(37, 0, min, chain, [255]));
+  assert.throws(() => checkCall(37, 0, min, chain, [-1]));
+  assert.throws(() => checkCall(2, 0, min, chain, []));
+});

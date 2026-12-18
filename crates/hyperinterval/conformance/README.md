@@ -44,7 +44,14 @@ Check the runner status before using the samples.
 The interval WASM runner builds the standalone fixed-point Hyperlattice
 client. It checks the affine, norm, width, midpoint/radius and contraction
 exports in two fresh instances. The affine-chain oracle follows all four
-source corners through each step. See the per-client results under
+source corners through each step. The two instances visit the signed 32-bit
+extremes and every integer from −1,024 through 1,024 in ascending then
+descending order. Each input exercises six single-argument exports and
+36 chain depths (0 through 33, 255 and the unsigned 32-bit maximum).
+The driver checks each export and its arguments against its position
+before calling the guest and requires all 172,284 results. The runner
+limits this process to 60 seconds because a guest assertion failure can
+spin indefinitely. See the per-client results under
 `fixed_lattice` in the runner's `report.json`.
 
 With `--target wasm32-wasip1`, `scripts/check_interval_wasm.py` also
