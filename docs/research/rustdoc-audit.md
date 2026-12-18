@@ -58930,6 +58930,46 @@ Local evidence branch `rustdoc-scalar-inventory-20261218` at
 `59cf8a3e874091c03dfbe6d6e9fd12a77322b320` retains `docs/evidence/2026-12-18-scalar-inventory`
 (25 files, 1,107,752 bytes, digest `e0717f3254d6360b8d6a8f50ca0d2c7e50bf7ad0321197dfbc24d19c8d8b38ed`).
 
+## Initial atlas time stops (18 December 2026)
+
+At `e114aa7469e9955bd8db9e30502ddcde3ac24d00`, the grid marked a failed initial call
+as successful. The duration survived but the decision and message did
+not. Traced both clocks, callback inspection, drops and the separate
+heap and stack windows through sweep, fuzz and grid in
+`crates/perf-atlas/src/lib.rs` and `crates/perf-atlas/src/stack.rs`.
+Stopped warm-ups now retain their own outcome. The timer ends at
+callback return and excludes stack setup, scanning and destruction.
+This can change sampling near the threshold. Inspected the HTML,
+hover data, sparse grid stops, historical outcomes and resource
+projection in `scripts/perf-atlas/render.py`. Updated
+`scripts/perf-atlas/README.md` and `docs/MIGRATIONS.md`.
+No completion or speed claim follows from the duration (P6, P35–P37).
+
+Reproduced the false grid flag and four failing renderer cases.
+Reviewed `crates/perf-atlas/tests/time_ceiling.rs` and
+`scripts/perf-atlas/test_ceiling_outcome.py`. Rendered both Rust
+reports with eight failures and four qualified successes each.
+All 14 default and 39 all-feature Rust tests including doctests
+passed, as did ten renderer tests. Checked the two rail callbacks in
+`crates/hyperparts/examples/perf_atlas.rs` against axes, labels and
+completion in `crates/hyperparts/tests/test_atlas_report.py`.
+All 39 disjoint and three contact measurements completed on both
+trees. Added both Python checks to `.github/workflows/workspace.yml`.
+Workflow path and strict zizmor checks passed.
+
+Private HTML and JSON passed with 209/209 default and 357/357
+all-feature nonderived library items. Respectively 28 and 42 derived
+members lack direct text. Both configurations covered all eight named
+integration items and the one expanded test. Saved HTML before JSON
+generation and passed the built library and dependency directories
+explicitly to integration Rustdoc. Both Wasm library checks, Clippy,
+formatting, 22 inventory tests and 115 review hashes passed.
+Full workflows waived.
+
+Local evidence branch `rustdoc-atlas-contract-20261218` at
+`8678462fa0c2f3d70fd7c93b513aa6f93e121d2c` retains `docs/evidence/2026-12-18-atlas-contract`
+(55 files, 804,013 bytes, digest `3a2ac43a28ea9f727051218b67034407682d4724229014b7b6959e0978333a8c`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -59127,9 +59167,6 @@ independent Cartesian projections, and replay of lazy images across policies.
 Trace resource refusals from selected-field tangent signs through the Boolean
 transverse-crossing filter and arrangement status conversion. Continue with same-side
 equal-order contact beyond the available normalized comparisons.
-Trace the initial-call time ceiling through sweep, fuzz, grid and the atlas
-renderer. Timing inspects the probe’s outcome before discarding it at that
-ceiling, while resource mode can stop on an uninspected warm-up.
 The generated residual and smoke harness source reviews are recorded above.
 The sequential sketch review and its sibling-module reconciliation are recorded above.
 Continue with the outstanding Hypersolve test targets and generated configurations.

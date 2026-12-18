@@ -45,6 +45,8 @@ jobs:
         run: python3 -B scripts/test-representation-drivers.py
       - name: Verify size reports against current Cargo outputs
         run: python3 -B scripts/test-size-artifacts.py
+      - name: Check atlas outcomes and resource reports
+        run: python3 -B -m unittest discover -s scripts/perf-atlas
       - name: Check HyperBREP benchmark receipt coverage
         run: python3 -B crates/hyperbrep/tools/test_benchmark_receipt.py
       - name: Check cross-stack gate coverage and phase selection
@@ -147,6 +149,9 @@ jobs:
       - name: Check the range benchmarks’ sample schedule
         if: matrix.crate == 'hyperbrep'
         run: cargo test --locked -p perf-atlas --doc sample_indices
+      - name: Check atlas gap and contact decisions
+        if: matrix.crate == 'hyperparts'
+        run: python3 -B crates/hyperparts/tests/test_atlas_report.py
       - name: Replay the lookahead schedule example
         if: matrix.crate == 'hyperpath'
         run: cargo run --locked -p hyperpath --example certified_schedule

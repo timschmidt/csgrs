@@ -329,9 +329,14 @@ def ceiling_outcome(p):
     return False if len(p) > 6 and p[6] is not None else None
 
 
+# Older time stops retain only the duration, with no outcome.
+TIME_STOPS = {"ceiling": "time ceiling (outcome unrecorded)",
+              "ok-ceiling": "ok, time ceiling", "error-ceiling": "error, time ceiling"}
+
+
 def failed(p):
     """Identify recorded failures, including measured failures that stopped sampling."""
-    return p[5] == "error" or (p[5] == "memory-ceiling" and ceiling_outcome(p) is False)
+    return p[5] in ("error", "error-ceiling") or (p[5] == "memory-ceiling" and ceiling_outcome(p) is False)
 
 
 def ceiling_label(outcome):
@@ -342,7 +347,7 @@ def ceiling_label(outcome):
 
 def point_label(p):
     """Describe the sampling status, available callback outcome and optional diagnostic."""
-    label = p[5]
+    label = TIME_STOPS.get(p[5], p[5])
     if label == "memory-ceiling":
         label = ceiling_label(ceiling_outcome(p))
     return label + (": " + why(p) if why(p) else "")
@@ -372,7 +377,7 @@ def anomalies(points):
     for p in points:
         if failed(p):
             found.append(("error", 0, p, p))
-        if p[5] in ("ceiling", "predicted", "memory-ceiling"):
+        if p[5] in TIME_STOPS or p[5] in ("predicted", "memory-ceiling"):
             found.append(("ceiling", 0, p, p))
     return found
 
@@ -411,7 +416,7 @@ def line_chart(op, series, xlabel, slots):
             out.append(f'<path d="{d}" fill="none" stroke="var({var})" stroke-width="2" stroke-linejoin="round"/>')
         for p in pts:
             out.append(marker(shape, xs(p[0]), ys(p[1]), var, hollow=failed(p)))
-            if p[5] == "ceiling":
+            if p[5] in TIME_STOPS:
                 out.append(f'<text class="note" x="{xs(p[0]) + 6:.1f}" y="{ys(p[1]) - 6:.1f}">ceiling</text>')
         if good:
             labels.append([ys(good[-1][1]), xs(good[-1][0]), s["kind"]])
@@ -481,7 +486,7 @@ def fuzz_chart(op, series, xlabel):
             jitter = (i / max(len(group) - 1, 1) - 0.5) * spacing if len(group) > 1 else 0
             x, y = xs(m) + jitter, ys(p[1])
             out.append(marker("circle", x, y, "--series-1", hollow=failed(p), size=4))
-            label = point_label(p) if why(p) or p[5] in ("error", "ceiling", "memory-ceiling") else ""
+            label = point_label(p) if why(p) or p[5] in TIME_STOPS or p[5] in ("error", "memory-ceiling") else ""
             pdata.append([round(x, 1), round(y, 1), sig(p[1]), fmt_mag(m), label])
     med = []
     for m in mags:
@@ -496,6 +501,23 @@ def fuzz_chart(op, series, xlabel):
     return "".join(out).replace("__DATA__", esc(json.dumps({"xl": xlabel, "p": pdata}, separators=(",", ":"))), 1)
 
 
+def grid_time_stops(grid):
+    """Combine the sparse time-stop coordinates with the corresponding callback decisions."""
+    for row, col, message in grid.get("time_ceilings", []):
+        label = TIME_STOPS["error-ceiling" if grid["errors"][row][col] else "ok-ceiling"]
+        yield row, col, label + (": " + message if message else "")
+
+
+def grid_stops(grid):
+    """Merge time-stop labels with projected heap stops without changing the source matrices."""
+    if not grid.get("time_ceilings"):
+        return grid.get("stops")
+    labels = [row[:] for row in grid["stops"]] if grid.get("stops") else [[""] * len(grid["a"]) for _ in grid["b"]]
+    for row, col, label in grid_time_stops(grid):
+        labels[row][col] = label
+    return labels
+
+
 def heatmap(op, grid):
     """Draw row-major durations with equal-sized cells and logarithmic colour bins.
 
@@ -507,7 +529,7 @@ def heatmap(op, grid):
 
     Rows increase upward. Colour classes use the count of RAMP entries, not their
     stored colour strings; CSS reverses the palette in dark mode. Hover data rounds
-    durations, and resource tables can also show heap stops."""
+    durations and includes time and projected heap stops."""
     a, b, ns = grid["a"], grid["b"], grid["ns"]
     errors = grid.get("errors") or [[False] * len(a) for _ in b]
     vals = [v for row in ns for v in row if v is not None]
@@ -517,7 +539,7 @@ def heatmap(op, grid):
     span = (hi - lo) or 1.0
     cw, ch = PW / len(a), PH / len(b)
     hdata = {"al": grid["a_label"], "bl": grid["b_label"], "a": [fmt_mag(x) for x in a], "b": [fmt_mag(y) for y in b],
-             "ns": [[sig(v) for v in row] for row in ns], "e": errors, "stops": grid.get("stops"), "x0": ML, "y0": MT, "w": PW, "h": PH}
+             "ns": [[sig(v) for v in row] for row in ns], "e": errors, "stops": grid_stops(grid), "x0": ML, "y0": MT, "w": PW, "h": PH}
     out = [f'<svg viewBox="0 0 {W} {H}" role="img" aria-label="{esc(op["name"])}: {esc(grid["kind"])} grid" '
            f'data-h="{esc(json.dumps(hdata, separators=(",", ":")))}">']
     for j, y in enumerate(b):
@@ -561,9 +583,9 @@ def table(op):
 
     Ordinary series use sorted unique magnitudes and the first matching row, unlike
     hover's last-row selection. They show formatted median/status, not min/max or
-    iteration counts; a missing-duration error omits its reason. Fuzz tables aggregate
+    iteration counts. Unmeasured rows keep their diagnostic. Fuzz tables aggregate
     all measured durations, including errors/ceilings, without their statuses. Grid
-    tables include outcome labels for projected heap stops. These summaries are not raw-data exports."""
+    tables include outcome labels for time and projected heap stops. These summaries are not raw-data exports."""
     parts = []
     if op["series"]:
         mags = sorted(set(p[0] for s in op["series"] for p in s["points"] if p[0] is not None))
@@ -573,7 +595,7 @@ def table(op):
             cells = []
             for s in op["series"]:
                 p = next((p for p in s["points"] if p[0] == m), None)
-                text = "—" if p is None else (p[5] if p[1] is None else fmt_ns(p[1]) + ("" if p[5] in ("ok", "single") and not why(p) else f" ({point_label(p)})"))
+                text = "—" if p is None else (point_label(p) if p[1] is None else fmt_ns(p[1]) + ("" if p[5] in ("ok", "single") and not why(p) else f" ({point_label(p)})"))
                 cells.append(f"<td>{esc(text)}</td>")
             rows.append(f"<tr><td>{esc(fmt_mag(m))}</td>{''.join(cells)}</tr>")
         parts.append(f"<table><tr><th>{esc(op['magnitude'])}</th>{head}</tr>{''.join(rows)}</table>")
@@ -590,7 +612,7 @@ def table(op):
     for g in op["grids"]:
         head = "".join(f"<th>{esc(fmt_mag(x))}</th>" for x in g["a"])
         rows = []
-        stops = g.get("stops")
+        stops = grid_stops(g)
         for j, y in enumerate(g["b"]):
             cells = []
             for i, v in enumerate(g["ns"][j]):
@@ -649,7 +671,7 @@ def render(docs, intro=None, nav=""):
         body.append(f'<h2 id="{crate_id}">{esc(crate)}</h2>')
         if doc.get("metric") == "resources":
             body.append(f'<p>{"Quick" if doc["quick"] else "Full"} resource sweep, {esc(doc["os"])}/{esc(doc["arch"])}, seed {esc(doc["seed"])}, '
-                        f'{doc["elapsed_s"]:.0f} s. One warm call per point on a fresh input; peak-heap ceiling '
+                        f'{doc["elapsed_s"]:.0f} s. One fresh input per measured call. A time stop ends sampling before resource measurement. The peak-heap ceiling '
                         f'{fmt_bytes(doc["settings"]["peak_ceiling_bytes"])}; stack {"measured" if doc["settings"]["stack_measured"] else "not measured on this host"}.</p>')
         else:
             body.append(f'<p>{"Quick" if doc["quick"] else "Full"} sweep, {esc(doc["os"])}/{esc(doc["arch"])}, seed {esc(doc["seed"])}, '
@@ -698,7 +720,7 @@ def render(docs, intro=None, nav=""):
             where = f"{fmt_mag(a[0])} → {fmt_mag(b[0])}" if kind == "cliff" else fmt_mag(a[0])
             detail = (f"×{ratio:.1f}" if kind in ("cliff", "valley") else ("call failed" + (f": {why(a)}" if why(a) else "")) if kind == "error"
                       else "predicted over ceiling; not run" if a[5] == "predicted"
-                      else "peak heap over the ceiling" if a[5] == "memory-ceiling" else "single call over ceiling")
+                      else "peak heap over the ceiling" if a[5] == "memory-ceiling" else point_label(a))
             out.append(f'<tr><td><a href="#{op_id}">{esc(crate)} · {esc(name)}</a></td><td>{esc(series)}</td>'
                        f'<td>{esc(where)}</td><td>{esc(fmt_ns(a[1]))}</td><td>{esc(fmt_ns(b[1]))}</td><td>{esc(detail)}</td></tr>')
         if not out:
@@ -816,6 +838,22 @@ def counter_reader(slot):
     return read
 
 
+def warmup_stops(docs):
+    """List probes with no resource measurement even if an entire document has no measure page."""
+    for doc in docs:
+        for op in doc["operations"]:
+            name = f'{doc["crate"]} · {op["name"]}'
+            for mode in ("series", "fuzz"):
+                for series in op[mode]:
+                    for point in series["points"]:
+                        if point[5] in TIME_STOPS:
+                            yield (name, mode, series["kind"], fmt_mag(point[0]), fmt_ns(point[1]), point_label(point))
+            for grid in op["grids"]:
+                for row, col, label in grid_time_stops(grid):
+                    location = f'{fmt_mag(grid["a"][col])}, {fmt_mag(grid["b"][row])}'
+                    yield (name, "grid", grid["kind"], location, fmt_ns(grid["ns"][row][col]), label)
+
+
 def render_resources(out, docs):
     """Render each available resource measure and link its page from the report index."""
     measures = [(page, atlas, kind, value, [read] * len(docs)) for page, atlas, kind, value, read in MEASURES]
@@ -852,6 +890,15 @@ def render_resources(out, docs):
         if items:
             index.append(f"<div class=\"card\"><h3>{atlas} atlas</h3>" + "".join(
                 f'<p><a href="{p}.html">{esc(v[0].upper() + v[1:])}</a></p>' for p, v in items) + "</div>")
+    stops = list(warmup_stops(docs))
+    if stops:
+        index.append('<div class="card"><h3>Warm-ups over the time ceiling</h3>'
+                     '<p>No resource measurement followed these calls.</p><table>'
+                     '<tr><th>Operation</th><th>Mode</th><th>Kind</th><th>Magnitude or x, y</th>'
+                     '<th>Duration</th><th>Outcome</th></tr>')
+        for stop in stops:
+            index.append("<tr>" + "".join(f"<td>{esc(value)}</td>" for value in stop) + "</tr>")
+        index.append("</table></div>")
     index.append("</div></body></html>\n")
     (out / "index.html").write_text("".join(index))
     print(f"wrote {out / 'index.html'} and {len(pages)} measure pages")

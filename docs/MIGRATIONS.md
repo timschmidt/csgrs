@@ -5,6 +5,24 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Performance atlas initial-call outcomes (2026-12-18)
+
+In `perf-atlas/1`, treat both `ok-ceiling` and `error-ceiling` as time
+stops. Only the latter reports a failed callback. The seventh point
+field can hold a success note or a failure reason. The eighth is null
+because a stopped warm-up supplies no resource measurement. Older
+`ceiling` rows have unknown outcomes.
+
+For grids, read each entry of `time_ceilings` as a zero-based row,
+column and optional message. Read the decision from `errors[row][column]`.
+Older writers omitted this list and set every time stop's error flag
+to false. Their grids cannot reliably identify which cells stopped.
+
+Resource runs now check the warm-up duration at callback return, before
+result destruction and without private stack setup or scanning. Historical
+runs included those costs. This can change which samples are reached near
+the limit. Measured resource calls retain their existing windows.
+
 ## Hypersdf dual contour grids (2026-12-17)
 
 Exhaustive matches on `SdfDualContouringBlocker` need two new arms.

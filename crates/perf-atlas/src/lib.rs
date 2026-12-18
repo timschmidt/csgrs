@@ -21,8 +21,9 @@
 //! report metadata alone does not establish those conditions. Output is assembled
 //! in memory and written directly to a file or stdout, without atomic publication.
 //!
-//! `--resources` switches the same declarations to a resource atlas. Each
-//! point then records one warm call on a fresh input: heap allocations, bytes,
+//! `--resources` switches the same declarations to a resource atlas. A slow
+//! warm-up records only its duration and outcome. Otherwise one measured
+//! call on a fresh input supplies heap allocations, bytes,
 //! peak and retained live bytes (with [`CountingAllocator`] installed), the
 //! bytes still live after the result is dropped, the stack high-water mark,
 //! any registered [`Atlas::counter`] deltas, and the result's structural
@@ -77,7 +78,8 @@ pub struct Config {
     pub samples: usize,
     /// Elapsed-time threshold checked between batches, including input setup; not a preemptive deadline.
     pub point_budget: Duration,
-    /// Initial callback duration threshold checked after completion; later calls are not individually checked.
+    /// Initial callback duration threshold checked on return, before outcome inspection
+    /// and result destruction. Later calls are not individually checked.
     pub single_ceiling: Duration,
     /// Maximum independently seeded samples attempted at each fuzz magnitude before stopping rules.
     pub fuzz_per_magnitude: usize,
@@ -234,16 +236,17 @@ impl Rng {
 /// Callback-defined completion status and optional resource description.
 ///
 /// Timing mode checks its initial probe and drops subsequent batch results. Resource
-/// mode drops its warm-up result and checks the fresh measured result. For Option
+/// mode checks the fresh measured result unless the warm-up exceeds the time
+/// ceiling. In that case it checks the warm-up alone. For Option
 /// and Result the outer variant determines success: Some(Err(...)) and Ok(false) still succeed. Numeric and String results
 /// always succeed, including nonfinite floats. Choose a callback return contract that
 /// actually checks the intended completion condition and preserves needed evidence.
 pub trait Outcome {
-    /// Report whether this callback result satisfies the caller's completion contract; resource mode checks the measured call after warm-up.
+    /// Report whether this callback result satisfies the caller's completion contract.
     fn succeeded(&self) -> bool;
     /// Optional evidence about a successful probe or measured call, such as its predicate
     /// certainty. Sweep and fuzz points store this text in their diagnostic slot. Grid cells
-    /// retain timing, failure flags and optional resources, without textual diagnostics.
+    /// retain text only for initial calls that exceed the time ceiling.
     fn success_note(&self) -> Option<String> {
         None
     }
@@ -468,7 +471,7 @@ struct Point {
     iterations: u64,
     /// Measurement or sampling status, including memory-ceiling for resource series.
     status: &'static str,
-    /// Optional success evidence, failure diagnostic or caught panic text. Heap stops preserve the message.
+    /// Optional success evidence, failure diagnostic or caught panic text. Time and heap stops preserve the message.
     reason: Option<String>,
     /// Measurements for a completed resource call, including one that returned a failure.
     resources: Option<Resources>,
@@ -514,7 +517,7 @@ struct Series {
 ///
 /// Rows correspond to b and columns to a. Missing cells conflate prediction, prior
 /// blocking, and panics; errors distinguishes panics/failed probes where available.
-/// No per-cell reason, iteration count, or timing spread is retained.
+/// Only time stops retain text. Iteration counts and timing spreads are omitted.
 #[derive(Clone, Debug)]
 struct Grid {
     /// Caller label for this grid recipe.
@@ -529,8 +532,11 @@ struct Grid {
     b: Vec<f64>,
     /// Optional per-call nanoseconds for each row/column; ceiling durations remain present.
     ns: Vec<Vec<Option<f64>>>,
-    /// Parallel matrix marking failed probes or caught panics; skipped and warm-up time-ceiling cells are false.
+    /// Parallel matrix marking failed probes or caught panics; skipped cells are false.
     errors: Vec<Vec<bool>>,
+    /// Initial calls above the time ceiling as zero-based (row, column, diagnostic).
+    /// The corresponding errors entry distinguishes failure from qualified success.
+    time_ceilings: Vec<(usize, usize, Option<String>)>,
     /// Measured resource cells aligned with the axes, including calls that exceeded the heap ceiling.
     resources: Vec<Vec<Option<Resources>>>,
 }
@@ -601,14 +607,46 @@ enum Measured {
     ),
     /// Initial callback completed after the configured single-call ceiling.
     TooSlow(
-        /// Initial callback duration in nanoseconds; its Outcome status and reason are discarded.
-        f64,
+        /// Single duration and callback outcome without a subsequent measurement.
+        Point,
     ),
     /// Unwinding panic during measurement; this is not a typed kernel outcome or transactional rollback.
     Panicked(
         /// Truncated panic description, including the panic prefix.
         String,
     ),
+}
+
+/// Read only the diagnostic associated with the callback's decision.
+fn inspect_outcome(result: &impl Outcome) -> (bool, Option<String>) {
+    let succeeded = result.succeeded();
+    let message = if succeeded {
+        result.success_note()
+    } else {
+        result.reason()
+    };
+    (succeeded, message)
+}
+
+/// Keep the initial callback's decision when its duration prevents a second call.
+/// A stopped resource warm-up supplies no measured heap, stack, shape or counters.
+fn time_stop(elapsed: Duration, result: &impl Outcome) -> Measured {
+    let (succeeded, reason) = inspect_outcome(result);
+    let ns = elapsed.as_nanos() as f64;
+    Measured::TooSlow(Point {
+        magnitude: 0.0,
+        median_ns: ns,
+        min_ns: ns,
+        max_ns: ns,
+        iterations: 1,
+        status: if succeeded {
+            "ok-ceiling"
+        } else {
+            "error-ceiling"
+        },
+        reason,
+        resources: None,
+    })
 }
 
 /// Describe an unwind payload as a shortened panic-prefixed string.
@@ -783,8 +821,9 @@ impl Atlas {
 
     /// One warm-up call (which also enforces the time ceiling), then one
     /// measured call on a fresh input. A native probe runs both on its private stack
-    /// when available. Inspect the second result and retain its Outcome even when
-    /// peak heap usage stops further sampling.
+    /// when available. Time the warm-up inside that stack, excluding stack setup,
+    /// scanning and destruction of the result. Inspect it only on a time stop.
+    /// Otherwise retain the measured outcome even on a heap stop.
     fn measure_resources<I, R: Outcome>(
         config: &Config,
         state: &mut ResourceState,
@@ -802,20 +841,21 @@ impl Atlas {
         // The warm-up also runs on the private stack: deep calls can exceed
         // the ordinary thread stack that the measurement replaces.
         let warm = copy();
-        let t = Instant::now();
-        let first = match state.probe.as_mut() {
-            Some(probe) => {
-                probe.run(|| drop(black_box(run(black_box(&warm)))));
-                t.elapsed()
-            }
-            None => {
-                drop(black_box(run(black_box(&warm))));
-                t.elapsed()
-            }
+        let mut warm_up = || {
+            let t = Instant::now();
+            let result = run(black_box(&warm));
+            let first = t.elapsed();
+            let stop = (first > config.single_ceiling).then(|| time_stop(first, &result));
+            drop(black_box(result));
+            stop
+        };
+        let stop = match state.probe.as_mut() {
+            Some(probe) => probe.run(warm_up).0,
+            None => warm_up(),
         };
         drop(warm);
-        if first > config.single_ceiling {
-            return Measured::TooSlow(first.as_nanos() as f64);
+        if let Some(point) = stop {
+            return point;
         }
         let input = copy();
         let before: Vec<u64> = state.counters.iter().map(|(_, read)| read()).collect();
@@ -833,12 +873,7 @@ impl Atlas {
             .zip(&before)
             .map(|((_, read), before)| read().saturating_sub(*before))
             .collect();
-        let succeeded = result.succeeded();
-        let reason = if succeeded {
-            result.success_note()
-        } else {
-            result.reason()
-        };
+        let (succeeded, reason) = inspect_outcome(&result);
         let shape = result.shape();
         let residue = memory::residue(live_change, result);
         drop(input);
@@ -896,18 +931,13 @@ impl Atlas {
         let t = Instant::now();
         let result = run(black_box(&input));
         let first = t.elapsed();
-        let succeeded = result.succeeded();
-        let reason = if succeeded {
-            result.success_note()
-        } else {
-            result.reason()
-        };
+        if first > config.single_ceiling {
+            return time_stop(first, &result);
+        }
+        let (succeeded, reason) = inspect_outcome(&result);
         black_box(result);
         drop(input);
         let status = if succeeded { "ok" } else { "error" };
-        if first > config.single_ceiling {
-            return Measured::TooSlow(first.as_nanos() as f64);
-        }
         if first * 2 > config.point_budget {
             let ns = first.as_nanos() as f64;
             return Measured::Done(Point {
@@ -998,7 +1028,7 @@ impl Atlas {
     ///
     /// Ordinary failed Outcome probes retain timings and do not stop the series. Their
     /// finite timings also feed prediction. A time ceiling stores the initial duration and
-    /// discards its Outcome status/reason. A heap ceiling preserves the measured result
+    /// outcome as ok-ceiling or error-ceiling with any diagnostic. A heap ceiling preserves the measured result
     /// status. A panic stores an error and stops. Prediction
     /// marks its first omitted point predicted; all subsequent points are skipped. An
     /// empty axis still appends an empty Series. No complete-axis or hard-timeout promise
@@ -1047,18 +1077,9 @@ impl Atlas {
                         ..point
                     }
                 }
-                Measured::TooSlow(ns) => {
+                Measured::TooSlow(point) => {
                     stopped = true;
-                    Point {
-                        magnitude,
-                        median_ns: ns,
-                        min_ns: ns,
-                        max_ns: ns,
-                        iterations: 1,
-                        status: "ceiling",
-                        reason: None,
-                        resources: None,
-                    }
+                    Point { magnitude, ..point }
                 }
                 Measured::Panicked(reason) => {
                     stopped = true;
@@ -1137,17 +1158,8 @@ impl Atlas {
                         hit_ceiling = true;
                         break;
                     }
-                    Measured::TooSlow(ns) => {
-                        points.push(Point {
-                            magnitude,
-                            median_ns: ns,
-                            min_ns: ns,
-                            max_ns: ns,
-                            iterations: 1,
-                            status: "ceiling",
-                            reason: None,
-                            resources: None,
-                        });
+                    Measured::TooSlow(point) => {
+                        points.push(Point { magnitude, ..point });
                         hit_ceiling = true;
                         break;
                     }
@@ -1182,10 +1194,10 @@ impl Atlas {
     /// This assumes cost grows in caller axis order and does not validate that assumption.
     ///
     /// Decided/failed probe durations remain present, with error=true only for failed
-    /// probes, including measured resource calls above the heap ceiling. A warm-up time
-    /// ceiling retains its duration with error=false because its outcome went uninspected;
-    /// a caught panic stores None/error=true and discards its message. Skipped cells use
-    /// None/error=false. Per-cell reasons, timing spread, and iteration counts are lost.
+    /// probes, including calls that exceed a time or heap ceiling. Initial calls
+    /// over the time ceiling retain their locations and optional text in time_ceilings.
+    /// A caught panic stores None/error=true and discards its message. Skipped cells use
+    /// None/error=false. Other diagnostics, timing spread and iteration counts are lost.
     /// Factories and clocks inherit measure's limitations, including zero-sample panics;
     /// no full-grid coverage, semantic validation, or hard timeout is established.
     pub fn grid<I, R>(
@@ -1210,6 +1222,7 @@ impl Atlas {
         };
         let mut rows = Vec::new();
         let mut errors = Vec::new();
+        let mut time_ceilings = Vec::new();
         let mut used = Vec::new();
         // A column whose cell hit the ceiling (or was skipped) in one row is
         // skipped in the following rows too, assuming cost grows along both axes.
@@ -1250,11 +1263,12 @@ impl Atlas {
                         failed.push(point.status == "error");
                         cells.push(point.resources);
                     }
-                    Measured::TooSlow(ns) => {
+                    Measured::TooSlow(point) => {
                         stopped = true;
                         blocked[column] = true;
-                        row.push(Some(ns));
-                        failed.push(false);
+                        row.push(Some(point.median_ns));
+                        failed.push(point.status == "error-ceiling");
+                        time_ceilings.push((rows.len(), column, point.reason));
                         cells.push(None);
                     }
                     Measured::Panicked(_) => {
@@ -1278,6 +1292,7 @@ impl Atlas {
             b: b.to_vec(),
             ns: rows,
             errors,
+            time_ceilings,
             resources: used,
         });
     }
@@ -1449,6 +1464,15 @@ fn grid_json(grid: &Grid) -> String {
             )
         })
         .collect();
+    let time_ceilings = grid
+        .time_ceilings
+        .iter()
+        .map(|(row, column, message)| {
+            let text = message.as_deref().map_or("null".to_owned(), quote);
+            format!("[{row},{column},{text}]")
+        })
+        .collect::<Vec<_>>()
+        .join(",");
     let resources: Vec<String> = grid
         .resources
         .iter()
@@ -1463,7 +1487,7 @@ fn grid_json(grid: &Grid) -> String {
         })
         .collect();
     format!(
-        "{{\"kind\":{},\"a_label\":{},\"b_label\":{},\"a\":[{}],\"b\":[{}],\"ns\":[{}],\"errors\":[{}],\"resources\":[{}]}}",
+        "{{\"kind\":{},\"a_label\":{},\"b_label\":{},\"a\":[{}],\"b\":[{}],\"ns\":[{}],\"errors\":[{}],\"time_ceilings\":[{time_ceilings}],\"resources\":[{}]}}",
         quote(&grid.kind),
         quote(&grid.a_label),
         quote(&grid.b_label),

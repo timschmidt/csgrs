@@ -1,4 +1,6 @@
 """Resource chart regressions for callback failures that also stopped sampling."""
+from pathlib import Path
+import tempfile
 import unittest
 
 import render
@@ -30,6 +32,48 @@ class CeilingOutcome(unittest.TestCase):
                     self.assertIn(label, chart)
                 self.assertEqual(raw[5], "memory-ceiling")
 
+
+    def test_initial_ceiling_is_independent_of_callback_status(self):
+        """Keep legacy results unknown and distinguish empty errors from success notes."""
+        for status, reason, failed, label in [
+            ("error-ceiling", None, True, "error, time ceiling"),
+            ("ok-ceiling", "qualified", False, "ok, time ceiling: qualified"),
+            ("ceiling", None, False, "time ceiling (outcome unrecorded)"),
+        ]:
+            with self.subTest(status=status):
+                point = [1, 10, 10, 10, 1, status, reason, None]
+                series = dict(kind="s", points=[point])
+                op = dict(name="call", magnitude="n", series=[series], fuzz=[series], grids=[])
+                for chart in (render.line_chart(op, [series], "n", {"s": 0}),
+                              render.fuzz_chart(op, series, "n"), render.table(op)):
+                    self.assertIn(label, chart)
+                kinds = [row[0] for row in render.anomalies([point])]
+                self.assertEqual(kinds, ["error", "ceiling"] if failed else ["ceiling"])
+                projected = render.project(dict(operations=[op]), lambda r: r["peak"])
+                row = projected["operations"][0]["series"][0]["points"][0]
+                self.assertIsNone(row[1])
+                self.assertEqual(render.failed(row), failed)
+                self.assertIn(label, render.table(projected["operations"][0]))
+
+    def test_warmup_only_report_lists_all_stops_without_resource_values(self):
+        """A stopped warm-up has no heap sample, including in fuzz-only or grid-only panels."""
+        grid = dict(kind="pair", a_label="x", b_label="y", a=[3, 4], b=[5],
+                    ns=[[8, 10]], errors=[[False, True]], resources=[[None, None]],
+                    time_ceilings=[[0, 1, "grid <failure>"]])
+        series = dict(kind="s", points=[[1, 20, 20, 20, 1, "error-ceiling", "sweep error", None]])
+        fuzz = dict(kind="f", points=[[2, 30, 30, 30, 1, "ok-ceiling", "fuzz note", None]])
+        op = dict(name="call", magnitude="n", series=[series], fuzz=[fuzz], grids=[grid])
+        doc = dict(crate="test", settings=dict(peak_ceiling_bytes=10), operations=[op])
+        for chart in (render.heatmap(op, grid), render.table(op)):
+            self.assertIn("error, time ceiling: grid &lt;failure&gt;", chart)
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory)
+            render.render_resources(out, [doc])
+            self.assertEqual(list(out.iterdir()), [out / "index.html"])
+            page = (out / "index.html").read_text()
+            for label in ["error, time ceiling: grid &lt;failure&gt;", "error, time ceiling: sweep error",
+                          "ok, time ceiling: fuzz note"]:
+                self.assertIn(label, page)
 
     def test_success_evidence_survives_rendering(self):
         """A completed approximate decision carries its receipt in charts and the series table."""

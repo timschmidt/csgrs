@@ -38,8 +38,9 @@ Sweep and fuzz records can carry a successful callback's `Outcome::success_note`
 in the same optional text slot as a failure diagnostic. The status and the
 resource record's `succeeded` flag identify the outcome. Hypermesh uses the note
 to report the local predicate receipt for its union-policy comparison. Timing
-mode inspects the probe, resource mode inspects the measured call after warm-up,
-and grid cells omit textual diagnostics.
+mode inspects the probe. Resource mode inspects the measured call unless
+the warm-up exceeds the time ceiling, in which case it inspects the warm-up
+alone. Grid cells retain text only for time stops.
 
 ## What is measured
 
@@ -60,9 +61,10 @@ representations, backends or input shapes. For each point:
   mark failures, while `Some(Err(...))`, `Ok(false)`, and numeric results still
   count as success. Callbacks must check their intended result and required
   evidence. Ordinary failed probes remain timed and do not stop a sweep.
-- **Ceiling:** an initial call over the ceiling ends the sweep after it returns;
-  its record retains the duration but discards the result's failure status and
-  reason. Remaining magnitudes are skipped. A timing-growth heuristic can also
+- **Ceiling.** A slow initial call ends the sweep after it returns. The report
+  retains the duration, any message and the status `ok-ceiling` or
+  `error-ceiling`. Historical `ceiling` rows have unknown outcomes.
+  Remaining magnitudes are skipped. A timing-growth heuristic can also
   stop a series before attempting a magnitude. Caught unwinding panics stop it
   with an error record.
 
@@ -71,6 +73,9 @@ batch per fixture and quarter-sized target/budget settings. A ceiling or panic e
 current magnitude; two consecutive such magnitudes end the series. Grid rows use
 at most three samples and half the point budget. Their stopping boundaries block
 the affected column and all columns to its right in subsequent rows.
+For each grid time stop, `time_ceilings` records the zero-based row and
+column followed by an optional message. The cell's error flag marks
+failure. Older grids lack this list and can hide time-stop failures.
 
 Point budgets are checked between batches, and later calls are not individually
 checked against the ceiling. These settings do not interrupt a stuck callback or
@@ -137,8 +142,11 @@ scripts/perf-atlas/run.sh --resources --counters # also per-call diagnostic coun
 
 Results go to `target/resource-atlas/`. `index.html` links one page per
 measure, each drawn with the same line charts, fuzz scatters, heatmaps,
-cliff and valley flags and data tables as the timing report. Each point is one
-warm call (after a discarded warm-up call) on a freshly built input:
+cliff and valley flags and data tables as the timing report. The index
+lists warm-ups that exceeded the time ceiling even when a report has no
+measurements. The timer covers the warm-up callback through return,
+excluding private stack setup, scanning and result destruction. When the
+warm-up stays within the limit, one more call runs on a fresh input.
 
 | Atlas | Measure | Source |
 | --- | --- | --- |
