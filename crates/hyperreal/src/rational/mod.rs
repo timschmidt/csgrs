@@ -27,4 +27,6 @@ mod convert;
 /// The actual implementations remain included in the arithmetic module.
 mod parse;
 
+/// The dyadic line shortcuts have fixed capacity even though exact ratios can grow.
+///
 pub use arithmetic::*;

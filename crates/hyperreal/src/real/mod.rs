@@ -44,9 +44,16 @@ mod tests;
 mod immediate_equality_tests;
 
 #[cfg(feature = "serde")]
+/// Share the decoded scalar representation with checked native replay.
 pub(crate) use arithmetic::RealWire;
+/// Keep the original scalar inputs for exact work after a filter declines or a display conversion rounds.
+///
 pub use arithmetic::*;
-pub use exact_set::{
-    RealExactSetDenominatorKind, RealExactSetDyadicExponentClass, RealExactSetFacts,
-    RealExactSetSignPattern,
-};
+/// Choose between shift-based and shared non-dyadic schedules.
+pub use exact_set::RealExactSetDenominatorKind;
+/// Expose a shift-size category without copying denominator storage.
+pub use exact_set::RealExactSetDyadicExponentClass;
+/// Expose aggregate facts without transferring ownership of the queried scalars.
+pub use exact_set::RealExactSetFacts;
+/// Preserve uncertainty when summarizing the signs of a group.
+pub use exact_set::RealExactSetSignPattern;

@@ -56118,6 +56118,41 @@ Local evidence branch `rustdoc-lattice-exports-20261217` at
 `42b65fc285ecad10f623a078f422070d90aa8db3` retains `docs/evidence/2026-12-17-lattice-exports`
 (33 files, 929,070 bytes, digest `9b6cb88316631ca8b7ff92364db0bc1293788660f5563dd2f461ca4b26b800df`).
 
+## Hyperreal exports and inlined introductions (17 December 2026)
+
+Reviewed the bindings in `crates/hyperreal/src/lib.rs`,
+`crates/hyperreal/src/computable/mod.rs`,
+`crates/hyperreal/src/rational/mod.rs` and
+`crates/hyperreal/src/real/mod.rs` at
+`73e0a4350532a54d963feacb7d81fd7674108a8c` for P37. Checked decision
+certificates, structural facts, retained line quotients and filters,
+precision, cooperative interruption, integer rounding and replay.
+The private implementation aliases were inspected at source.
+
+The all-feature inventory moved from 1/62 to 62/62 named exports.
+Default and Serde builds each moved from 1/61 to 61/61. Both wildcard
+exports have descriptions. The existing forwarding sentence for
+`ScientificCase` appeared three times in the same rendered paragraph.
+The first edit removed the repetitions but left inner documentation
+in the public summaries. The new `scripts/test-hyperreal-rustdoc.py`
+rejected both earlier builds in all three configurations. Explicit
+paragraph breaks isolate 55, 54 and 54 root summaries respectively.
+Checked the prior introductory text remained in the final pages with
+the two surplus copies removed.
+
+All six JSON indices matched after excluding spans, including
+locations embedded in feature traces, and import docs. Local path IDs
+and all path description multisets matched. Direct derived gaps remain
+at 337, 249 and 274 respectively. Public and private Rustdoc, library
+Clippy, 44 all-feature doctests and 40 integration tests passed, plus
+the precision tests’ four child runs. Twenty downstream Hyperlattice
+tests and private docs passed. Formatting, 115 review hashes, 19 audit
+tests and staged replay passed. Full workflows were waived.
+
+Local evidence branch `rustdoc-real-exports-20261217` at
+`3af5be22eb2c6553fb105988d8df43e3023a4524` retains `docs/evidence/2026-12-17-real-exports`
+(62 files, 2,262,800 bytes, digest `12531f3e7bfefc3a0cabfaf6bbfd2b0f89a6c4fd3e244bc384b175374de4b9c2`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

@@ -83,20 +83,107 @@
 
 mod rational;
 mod verified;
-pub use crate::rational::{
-    ExactDyadicLine2, ExactDyadicLineParameters2, ExactDyadicLinePoint2,
-    ExactDyadicWideLineParameters2, ExactDyadicWideLinePoint2, Rational,
-};
+/// Keeps a dyadic origin and direction for repeated supporting-line calculations.
+///
+pub use crate::rational::ExactDyadicLine2;
+/// Retains both line parameters as exact quotients for later materialization.
+///
+pub use crate::rational::ExactDyadicLineParameters2;
+/// Defers both intersection coordinates over one native dyadic determinant.
+///
+pub use crate::rational::ExactDyadicLinePoint2;
+/// Retains parameter quotients when a four-limb dyadic determinant is needed.
+///
+pub use crate::rational::ExactDyadicWideLineParameters2;
+/// Shares a four-limb determinant between deferred exact planar coordinates.
+///
+pub use crate::rational::ExactDyadicWideLinePoint2;
+/// Represents exact fractions with arbitrary-width integers and a positive denominator.
+///
+pub use crate::rational::Rational;
 
 mod structural;
-pub use crate::structural::{
-    CertifiedRealEquality, CertifiedRealOrdering, CertifiedRealSign, DomainFacts, DomainStatus,
-    ExpressionDegree, IdentityFacts, MagnitudeBits, OrderingFacts, PrimitiveFacts,
-    PrimitiveFloatStatus, RationalFacts, RationalStorageClass, RealDetailedFacts,
-    RealEqualityCertificate, RealOrderingCertificate, RealSign, RealSignCertificate,
-    RealStructuralFacts, RepresentationSize, StructuralComparison, StructuralKind,
-    SymbolicDependencyMask, SymbolicFacts, ZeroKnowledge, ZeroOneMinusOneStatus, ZeroOneStatus,
-};
+/// Separates proved equality and inequality from a bounded query that did not decide.
+///
+pub use crate::structural::CertifiedRealEquality;
+/// Keeps the proof route for a known ordering or the requested floor on failure to decide.
+///
+pub use crate::structural::CertifiedRealOrdering;
+/// Pairs a proved sign with its certificate or reports an unresolved query.
+///
+pub use crate::structural::CertifiedRealSign;
+/// Summarizes recognized domain conditions before applying unary operations.
+///
+pub use crate::structural::DomainFacts;
+/// Distinguishes an unresolved domain check from a proved violation.
+///
+pub use crate::structural::DomainStatus;
+/// Identifies structural constants and leaves other degrees unknown.
+///
+pub use crate::structural::ExpressionDegree;
+/// Collects recognized identities without treating unrecognized cases as inequalities.
+///
+pub use crate::structural::IdentityFacts;
+/// Describes the leading binary position of a nonzero value and whether it is exact.
+///
+pub use crate::structural::MagnitudeBits;
+/// Collects structural comparisons against common scalar thresholds.
+///
+pub use crate::structural::OrderingFacts;
+/// Provides range information for planning explicit primitive conversions.
+///
+pub use crate::structural::PrimitiveFacts;
+/// Classifies exponent range without guaranteeing a correctly rounded float.
+///
+pub use crate::structural::PrimitiveFloatStatus;
+/// Summarizes recognized numerator and denominator properties without approximation.
+///
+pub use crate::structural::RationalFacts;
+/// Groups stored rational representations by cost for arithmetic planning.
+///
+pub use crate::structural::RationalStorageClass;
+/// Adds opt-in identity, domain and representation detail to basic scalar inspection.
+///
+pub use crate::structural::RealDetailedFacts;
+/// Identifies the proof route for a mathematical equality or inequality decision.
+///
+pub use crate::structural::RealEqualityCertificate;
+/// Records how the order of two exact expressions was established.
+///
+pub use crate::structural::RealOrderingCertificate;
+/// Describes a known negative, zero or positive value.
+///
+pub use crate::structural::RealSign;
+/// Identifies the evidence used to decide a scalar sign.
+///
+pub use crate::structural::RealSignCertificate;
+/// Collects available sign, zero, magnitude and rational representation information.
+///
+pub use crate::structural::RealStructuralFacts;
+/// Summarizes graph depth, node counts and payload sizes subject to traversal limits.
+///
+pub use crate::structural::RepresentationSize;
+/// Reports an exact threshold comparison when available and leaves other cases open.
+///
+pub use crate::structural::StructuralComparison;
+/// Classifies the retained symbolic form, which can differ between equal values.
+///
+pub use crate::structural::StructuralKind;
+/// Tracks families of symbolic dependencies without recording individual node identities.
+///
+pub use crate::structural::SymbolicDependencyMask;
+/// Reports recognized properties of the retained basis before further simplification.
+///
+pub use crate::structural::SymbolicFacts;
+/// Distinguishes known zero, proved nonzero and missing evidence.
+///
+pub use crate::structural::ZeroKnowledge;
+/// Recognizes zero and signed units with a common fallback for all other cases.
+///
+pub use crate::structural::ZeroOneMinusOneStatus;
+/// Identifies zero and one when the stored form supplies the required evidence.
+///
+pub use crate::structural::ZeroOneStatus;
 
 mod trace;
 /// Forward the feature-selected trace macro for crate-local path-based invocations.
@@ -107,23 +194,79 @@ pub(crate) use trace::trace_dispatch;
 pub mod dispatch_trace;
 
 mod computable;
+/// Retains a real expression for demand-driven approximation with cooperative stopping.
+///
 pub use crate::computable::Computable;
 
 mod real;
-pub use crate::real::{
-    AffineDet2ExactWordFilter, AffineDet2ExactWordQuery, AffineDet2Filter, AffineDet2PairFilter,
-    AffineDet3ExactWordFilter, AffineDet3Filter, Incircle2Filter, Insphere3Filter,
-    LinearForm3Filter, RationalLine2Filter, RationalLinearForm4Filter, RationalLinearForm4Query,
-    RationalPoint3Query, Real, RealExactSetDenominatorKind, RealExactSetDyadicExponentClass,
-    RealExactSetFacts, RealExactSetSignPattern, ScientificCase,
-};
+/// Tests planar orientation with checked integer line coefficients for rational inputs.
+///
+pub use crate::real::AffineDet2ExactWordFilter;
+/// Shares exact homogeneous query coordinates across checked planar orientation tests.
+///
+pub use crate::real::AffineDet2ExactWordQuery;
+/// Reuses a fixed planar direction and its rounding bounds for orientation queries.
+///
+pub use crate::real::AffineDet2Filter;
+/// Shares endpoint conversion between directed line tests on a pair of segments.
+///
+pub use crate::real::AffineDet2PairFilter;
+/// Reuses homogeneous cofactors for checked rational orientation tests in space.
+///
+pub use crate::real::AffineDet3ExactWordFilter;
+/// Filters translated orientation determinants against three fixed binary64 points.
+///
+pub use crate::real::AffineDet3Filter;
+/// Attempts to certify the translated in-circle determinant sign for a query point.
+///
+pub use crate::real::Incircle2Filter;
+/// Attempts to certify the translated in-sphere determinant sign for a query point.
+///
+pub use crate::real::Insphere3Filter;
+/// Tests a spatial linear form with fixed, losslessly represented binary64 coefficients.
+///
+pub use crate::real::LinearForm3Filter;
+/// Uses certified coordinate bounds to filter orientation against a directed line.
+///
+pub use crate::real::RationalLine2Filter;
+/// Filters four-term dot products with scaled coefficient approximations and error bounds.
+///
+pub use crate::real::RationalLinearForm4Filter;
+/// Shares bounded approximations at a common scale across homogeneous dot products.
+///
+pub use crate::real::RationalLinearForm4Query;
+/// Retains three coordinate enclosures for repeated spatial queries.
+///
+pub use crate::real::RationalPoint3Query;
+/// Combines rational scaling with a symbolic or computable basis for exact arithmetic.
+///
+pub use crate::real::Real;
+/// Distinguishes dyadic coordinates from a shared non-dyadic denominator.
+///
+pub use crate::real::RealExactSetDenominatorKind;
+/// Groups sets by the largest binary denominator shift needed for their values.
+///
+pub use crate::real::RealExactSetDyadicExponentClass;
+/// Collects common rational structure across borrowed real values for kernel selection.
+///
+pub use crate::real::RealExactSetFacts;
+/// Summarizes known signs for scheduling arithmetic on a collection.
+///
+pub use crate::real::RealExactSetSignPattern;
+/// Selects a lowercase or uppercase exponent marker when formatting a real.
+///
+pub use crate::real::ScientificCase;
 
 #[cfg(feature = "simple")]
 mod simple;
 #[cfg(feature = "simple")]
+/// Parses prefix expressions with exact rational leaves and deferred symbol lookup.
+///
 pub use crate::simple::Simple;
 
 mod problem;
+/// Distinguishes scalar failure categories without retaining operands or a cause chain.
+///
 pub use crate::problem::Problem;
 
 #[cfg(feature = "serde")]

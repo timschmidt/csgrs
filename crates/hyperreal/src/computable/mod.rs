@@ -21,6 +21,21 @@ mod constants;
 mod format;
 mod node;
 
+/// Clones can share cached approximations while keeping separate stop signals.
 pub use node::Computable;
+/// Use signed binary exponents for approximation requests and magnitude metadata.
 pub use node::Precision;
-pub(crate) use node::{Signal, scale, scale_at_precision, shift, should_stop, signed, unsigned};
+/// Share the atomic stop flag across cooperating evaluators.
+pub(crate) use node::Signal;
+/// Round after multiplication by a power of two, breaking ties toward positive infinity.
+pub(crate) use node::scale;
+/// Round an integer to units of the requested binary grid with ties toward positive infinity.
+pub(crate) use node::scale_at_precision;
+/// Apply a binary shift with floor rounding on right shifts.
+pub(crate) use node::shift;
+/// Poll the optional cancellation flag at cooperative checkpoints.
+pub(crate) use node::should_stop;
+/// Reuse initialized signed big integers for common kernel constants.
+pub(crate) use node::signed;
+/// Reuse initialized unsigned magnitudes for common kernel constants.
+pub(crate) use node::unsigned;
