@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check workspace ownership when the HyperDRC fixture benchmark cannot extract a board."""
+"""Check workspace ownership in the HyperDRC fixture and parser benchmarks."""
 
 import json
 import os
@@ -10,11 +10,11 @@ import tempfile
 import unittest
 
 
-def fixture_benchmark() -> Path:
+def benchmark(name: str) -> Path:
     """Ask Cargo for the executable so the test honors custom target directories."""
     build = subprocess.run(
         [
-            "cargo", "build", "--locked", "-p", "hyperdrc", "--bench", "fixture_smoke",
+            "cargo", "build", "--locked", "-p", "hyperdrc", "--bench", name,
             "--message-format=json",
         ],
         cwd=Path(__file__).resolve().parents[1],
@@ -24,29 +24,56 @@ def fixture_benchmark() -> Path:
     )
     for line in build.stdout.splitlines():
         event = json.loads(line)
-        if event.get("target", {}).get("name") == "fixture_smoke" and event.get("executable"):
+        if event.get("target", {}).get("name") == name and event.get("executable"):
             return Path(event["executable"])
-    raise AssertionError("Cargo did not report the fixture benchmark executable")
+    raise AssertionError("Cargo did not report the requested benchmark executable")
+
+
+def run_benchmark(name: str, root: Path, prepare: str = "") -> subprocess.CompletedProcess:
+    """Prepare the temporary root before exec so setup and benchmark share a PID on POSIX."""
+    executable = benchmark(name)
+    return subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import os, sys\n" + prepare + "\nos.execv(sys.argv[1], sys.argv[1:])",
+            str(executable),
+        ],
+        cwd=root,
+        env=dict(os.environ, TMPDIR=str(root), TMP=str(root), TEMP=str(root), PATH=""),
+        capture_output=True,
+        text=True,
+    )
+
+
+class ParserWorkspace(unittest.TestCase):
+    """Check ownership and cleanup of the synthetic KiCad board."""
+
+    @unittest.skipUnless(os.name == "posix", "exec must preserve the process ID")
+    def test_existing_board_survives(self):
+        """A benchmark must leave an unrelated file at the former PID path untouched."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            child = run_benchmark("parser_geometry_smoke", root, """
+from pathlib import Path
+old = Path(f"hyperdrc-bench-kicad-graphics-{os.getpid()}.kicad_pcb")
+old.write_text("untouched")
+print(old, flush=True)
+""")
+            self.assertEqual(child.returncode, 0, child.stderr)
+            self.assertIn("kicad_footprint_graphics_load_1k ms=", child.stdout)
+            self.assertIn("parser_geometry_smoke total_ms=", child.stdout)
+            marker = root / child.stdout.splitlines()[0]
+            self.assertEqual(list(root.iterdir()), [marker])
+            self.assertEqual(marker.read_text(), "untouched")
 
 
 class FixtureWorkspace(unittest.TestCase):
     """Force unzip lookup to fail inside an isolated temporary root."""
 
     def run_without_unzip(self, root: Path, prepare: str = "") -> None:
-        """Run setup in the benchmark process before exec so both use the same PID."""
-        executable = fixture_benchmark()
-        child = subprocess.run(
-            [
-                sys.executable,
-                "-c",
-                "import os, sys\n" + prepare + "\nos.execv(sys.argv[1], sys.argv[1:])",
-                str(executable),
-            ],
-            cwd=root,
-            env=dict(os.environ, TMPDIR=str(root), TMP=str(root), TEMP=str(root), PATH=""),
-            capture_output=True,
-            text=True,
-        )
+        """Require the benchmark to report the missing tool."""
+        child = run_benchmark("fixture_smoke", root, prepare)
         self.assertNotEqual(child.returncode, 0)
         self.assertIn("fixture_smoke: failed to run unzip", child.stderr)
 

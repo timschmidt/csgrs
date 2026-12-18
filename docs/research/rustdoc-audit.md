@@ -57414,6 +57414,43 @@ Local evidence branch `rustdoc-corpus-reference-20261218` at
 `d319a0712813a9c24f9979e766c69aaf193443ff` retains `docs/evidence/2026-12-18-corpus-reference`
 (39 files, 687,851 bytes, digest `b8712d45732e0ed8377143a501f94b9c86e93121237c1c144e13ecfa806924f2`).
 
+## HyperDRC parser and geometry benchmark (18 December 2026)
+
+At `b5060d98237539978d9bfd782ef3a8c71a50e5bb`, reviewed all of
+`crates/hyperdrc/benches/parser_geometry_smoke.rs` and its entry in
+`crates/hyperdrc/benches/README.md`. Followed the fixture contracts
+in `crates/hyperdrc/src/geometry/primitives.rs`,
+`crates/hyperdrc/src/geometry/rectangle.rs`,
+`crates/hyperdrc/src/geometry/region.rs`,
+`crates/hyperdrc/src/kicad.rs` and
+`crates/hyperdrc/src/checks/board/ipc.rs`. P6 and P37 apply to
+fixture failure and interpretation of smoke timings. The 171 labelled
+workloads include deliberate parser errors. Most results are discarded.
+The sum excludes printing and setup outside timed closures. Five
+fixture loops also shrink with debug assertions.
+
+The benchmark overwrote and removed a pre-existing KiCad board named
+for its process ID. Reproduced this in an isolated directory with
+`scripts/test-hyperdrc-fixture-workspace.py`. Adopted the temporary
+directory pattern from `crates/hyperdrc/benches/fixture_smoke.rs`.
+Setup and checked removal remain outside the timer. All three workspace
+tests passed, including the POSIX regression with the original filename.
+
+Both debug executions emitted the same ordered labels. Checked each
+duration appears once in the sum, the rounded totals agree within
+display precision and the nominal loop counts match their labels.
+The debug runs do not measure release throughput or certify the
+reports. Private HTML and JSON passed with default and all features.
+HyperDRC has no feature switches. Source and Rustdoc inventories
+went from 0/19 to 19/19 documented. Corrected a private link in
+the module prose after starting the runs. Expansion, Clippy with
+warnings denied, workspace formatting, 115 integration hashes and
+20 audit tests passed. Full workflows were waived.
+
+Local evidence branch `rustdoc-drc-benchmark-20261218` at
+`dc783bdaa3240c73da973e86f44ad6e063f085a1` retains `docs/evidence/2026-12-18-drc-benchmark`
+(44 files, 716,491 bytes, digest `85690881f1cf3bb0048f1056a140d8c52f2e765ecefab0897bd03f13d6f50409`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

@@ -1,3 +1,17 @@
+//! Time synthetic HyperDRC parsing, geometry, readiness, and reporting workloads.
+//!
+//! The labels give repetition counts with debug assertions disabled. In
+//! `100x1k`, each of 100 calls examines a board with 1,000 clustered vias.
+//! Debug builds with assertions execute each timed loop once and also shorten
+//! the five fixture loops that use `iterations`. Other fixture sizes stay fixed.
+//!
+//! Distances are in millimetres. The feature helpers promote finite binary64
+//! values exactly as supplied, including any prior rounding. A nonfinite
+//! location or drill diameter panics on conversion. Native profile construction
+//! can retain a geometry or budget failure for later checked queries. Most
+//! workloads discard their reports, including findings and uncertainty, so
+//! completion alone gives no assurance of valid geometry or board readiness.
+
 use std::time::Instant;
 
 use hyperdrc::LayerMetadata;
@@ -73,6 +87,10 @@ use hyperdrc::scalar::scalar;
 use hyperdrc::sexp;
 use hyperdrc::waiver::{Waiver, governance_violations};
 
+/// Print each elapsed time and their sum, excluding inter-case setup and printing.
+/// The KiCad timer includes file reads. Its temporary directory is closed after
+/// loading and dropped on unwind. Fixture I/O, required parses, IPC annotation
+/// and the expectation of no impedance violations can abort the run.
 fn main() {
     let sexp_input = r#"
         (kicad_pcb
@@ -201,10 +219,11 @@ fn main() {
             );
         }
     });
-    let kicad_graphics_path = std::env::temp_dir().join(format!(
-        "hyperdrc-bench-kicad-graphics-{}.kicad_pcb",
-        std::process::id()
-    ));
+    let workspace = tempfile::Builder::new()
+        .prefix("hyperdrc-bench-kicad-")
+        .tempdir()
+        .expect("benchmark workspace should be creatable");
+    let kicad_graphics_path = workspace.path().join("graphics.kicad_pcb");
     std::fs::write(
         &kicad_graphics_path,
         r#"
@@ -250,7 +269,9 @@ fn main() {
             let _ = load_kicad_pcb(&kicad_graphics_path).expect("benchmark KiCad file should load");
         }
     });
-    let _ = std::fs::remove_file(&kicad_graphics_path);
+    workspace
+        .close()
+        .expect("benchmark workspace should be removable");
     let duplicate_layers = (0..16)
         .map(|index| {
             let x = (index % 4) as f64 * 12.0;
@@ -3936,6 +3957,9 @@ fn main() {
     );
 }
 
+/// Supply a positive single-part X2 layer with an explicit function, millimetres
+/// and 4.6 format. The shared project, registration and digest are synthetic.
+/// No file is read or authenticated.
 fn manifest_x2_layer(name: &str, source_path: &str, file_function: &str) -> ManifestGerberLayer {
     ManifestGerberLayer {
         name: name.to_string(),
@@ -3953,6 +3977,8 @@ fn manifest_x2_layer(name: &str, source_path: &str, file_function: &str) -> Mani
     }
 }
 
+/// Exercise filename inference with a notes layer that lacks a file function,
+/// units and coordinate format but retains the same project and registration.
 fn manifest_without_file_function_layer(name: &str, source_path: &str) -> ManifestGerberLayer {
     ManifestGerberLayer {
         name: name.to_string(),
@@ -3970,6 +3996,8 @@ fn manifest_without_file_function_layer(name: &str, source_path: &str) -> Manife
     }
 }
 
+/// Place a top-access, mask-open SMD test point with pin 1 on the named net.
+/// Reuse the net for its reference and require a finite diameter.
 fn bench_testpoint(net: &str, location: [f64; 2], diameter: f64) -> Ipc356Point {
     Ipc356Point {
         net: net.to_string(),
@@ -3986,10 +4014,16 @@ fn bench_testpoint(net: &str, location: [f64; 2], diameter: f64) -> Ipc356Point 
     }
 }
 
+/// Place a named trace on front copper with the stroke and location conventions
+/// of [`bench_segment_on_layer`].
 fn bench_segment(net: &str, start: [f64; 2], end: [f64; 2], width: f64) -> CopperFeature {
     bench_segment_on_layer("F.Cu", net, start, end, width)
 }
 
+/// Build a butt-capped trace on the requested layer. Its location is the
+/// binary64 midpoint, while the region uses the supplied endpoints directly.
+/// Invalid endpoints, a nonpositive or nonfinite width, or midpoint overflow
+/// panic during fixture setup.
 fn bench_segment_on_layer(
     layer: &str,
     net: &str,
@@ -4016,12 +4050,16 @@ fn bench_segment_on_layer(
     }
 }
 
+/// Add a 0.20 mm escape via near the first pair of 0.25 mm square pads
+/// in the front copper array. No drill record is implied.
 fn bench_dense_pad_cluster() -> Vec<CopperFeature> {
     let mut copper = bench_dense_pad_cluster_with_size(0.25);
     copper.push(bench_via("ESC", [0.32, 0.0], 0.20));
     copper
 }
 
+/// Space a four-by-four array of square pads at 0.5 mm pitch from the origin.
+/// Assign each site its own net and use the supplied side length on both axes.
 fn bench_dense_pad_cluster_with_size(size: f64) -> Vec<CopperFeature> {
     let mut copper = Vec::new();
     for x in 0..4 {
@@ -4036,10 +4074,13 @@ fn bench_dense_pad_cluster_with_size(size: f64) -> Vec<CopperFeature> {
     copper
 }
 
+/// Place a named rectangular pad on front copper using [`bench_pad_on_layer`].
 fn bench_pad(net: &str, location: [f64; 2], size: [f64; 2]) -> CopperFeature {
     bench_pad_on_layer("F.Cu", net, location, size)
 }
 
+/// Omit net intent from an axis-aligned front copper pad for the sparse
+/// copper checks. The supplied location is the rectangle centre.
 fn bench_unnetted_pad(location: [f64; 2], size: [f64; 2]) -> CopperFeature {
     CopperFeature {
         layer: "F.Cu".to_string(),
@@ -4058,6 +4099,8 @@ fn bench_unnetted_pad(location: [f64; 2], size: [f64; 2]) -> CopperFeature {
     }
 }
 
+/// Centre an unrotated rectangular pad of the supplied width and height
+/// on one layer, retaining its net for spacing and registration checks.
 fn bench_pad_on_layer(layer: &str, net: &str, location: [f64; 2], size: [f64; 2]) -> CopperFeature {
     CopperFeature {
         layer: layer.to_string(),
@@ -4076,6 +4119,8 @@ fn bench_pad_on_layer(layer: &str, net: &str, location: [f64; 2], size: [f64; 2]
     }
 }
 
+/// Model a fiducial candidate as an unnetted square front pad. The nominal
+/// diameter sets both side lengths. The readiness checks infer its role.
 fn bench_fiducial(location: [f64; 2], diameter: f64) -> CopperFeature {
     CopperFeature {
         layer: "F.Cu".to_string(),
@@ -4094,6 +4139,9 @@ fn bench_fiducial(location: [f64; 2], diameter: f64) -> CopperFeature {
     }
 }
 
+/// Use a front copper disk with half the supplied diameter as radius.
+/// The 32 samples describe the report ring only. Fixtures supply drills
+/// and any additional layers separately.
 fn bench_via(net: &str, location: [f64; 2], diameter: f64) -> CopperFeature {
     CopperFeature {
         layer: "F.Cu".to_string(),
@@ -4112,6 +4160,8 @@ fn bench_via(net: &str, location: [f64; 2], diameter: f64) -> CopperFeature {
     }
 }
 
+/// Create a finite hole record with the given plating and no net assignment.
+/// The caller supplies any corresponding copper independently.
 fn bench_drill(location: [f64; 2], diameter: f64, plated: bool) -> DrillFeature {
     DrillFeature {
         location: [
@@ -4124,6 +4174,8 @@ fn bench_drill(location: [f64; 2], diameter: f64, plated: bool) -> DrillFeature 
     }
 }
 
+/// Attach the supplied net to a finite hole record for process and mounting
+/// checks, preserving the plating flag independently of the name.
 fn bench_net_drill(net: &str, location: [f64; 2], diameter: f64, plated: bool) -> DrillFeature {
     DrillFeature {
         location: [
@@ -4136,6 +4188,8 @@ fn bench_net_drill(net: &str, location: [f64; 2], diameter: f64, plated: bool) -
     }
 }
 
+/// Place a filled, axis-aligned front copper rectangle on the specified net.
+/// This models a zone directly without computing a board pour or clearances.
 fn bench_zone(net: &str, location: [f64; 2], size: [f64; 2]) -> CopperFeature {
     CopperFeature {
         layer: "F.Cu".to_string(),
@@ -4154,6 +4208,8 @@ fn bench_zone(net: &str, location: [f64; 2], size: [f64; 2]) -> CopperFeature {
     }
 }
 
+/// Return zero-based indices for the requested workload, reduced to a single
+/// index when debug assertions are enabled. This also scales selected inputs.
 fn iterations(release_count: usize) -> std::ops::Range<usize> {
     0..if cfg!(debug_assertions) {
         1
@@ -4162,6 +4218,9 @@ fn iterations(release_count: usize) -> std::ops::Range<usize> {
     }
 }
 
+/// Run one closure and print elapsed milliseconds rounded to three decimal
+/// places. Return the unrounded duration for the total. A panic propagates
+/// before the case prints.
 fn time(name: &str, run: impl FnOnce()) -> std::time::Duration {
     let start = Instant::now();
     run();
