@@ -10,7 +10,7 @@ use hyperbrep::{
 use hypercurve::{
     CircularArc2, Curve2, CurvePath2, LineSeg2, Point2 as CurvePoint2, QuadraticBezier2,
 };
-use hyperlimit::compare_reals;
+use hyperlimit::{Certainty, PredicateOutcome, compare_reals};
 
 /// Embed integer fixture positions exactly in model coordinates.
 fn point(x: i32, y: i32, z: i32) -> Point3 {
@@ -33,9 +33,28 @@ fn only_solid(model: &Model) -> hyperbrep::SolidRef<'_> {
     model.solids().next().expect("one fixture solid")
 }
 
+/// Require certified equality with the independent area or volume formula.
+/// Report the predicate outcome on failure, including any unresolved stage.
+#[track_caller]
+fn assert_measure(actual: &Real, expected: &Real) {
+    let outcome = compare_reals(actual, expected, STRICT_PREDICATES);
+    assert!(
+        matches!(
+            outcome,
+            PredicateOutcome::Decided {
+                value: std::cmp::Ordering::Equal,
+                certainty: Certainty::Exact | Certainty::Filtered,
+                ..
+            }
+        ),
+        "measure comparison failed: {outcome:?}"
+    );
+}
+
 /// Report ownership type sizes and time fixed groups of construction, query,
 /// intersection and Boolean operations. Failed expectations abort the run. Checksums
-/// summarize the work consumed by each group.
+/// count successful checks or output elements. They do not establish geometric
+/// equality. The chordal workloads materialize lossy output with exact vertices.
 fn main() {
     println!(
         "ownership_layout_bytes: Model={} VertexRef={} SolidRef={} VertexKey={} BodySet={}",
@@ -45,6 +64,7 @@ fn main() {
         std::mem::size_of::<hyperbrep::VertexKey>(),
         std::mem::size_of::<hyperbrep::BodySet>(),
     );
+    /// Build and query each cuboid, cylinder and sphere this many times.
     const ITERATIONS: usize = 1_000;
     let started = Instant::now();
     let mut checksum = 0_usize;
@@ -58,16 +78,14 @@ fn main() {
             .next()
             .expect("one selected entity");
         let volume = only_solid(model).volume().expect("benchmark volume");
+        assert_measure(&volume, &Real::from(2_268));
         assert_eq!(
-            compare_reals(&volume, &Real::from(2_268), STRICT_PREDICATES).value(),
-            Some(std::cmp::Ordering::Equal)
-        );
-        checksum += usize::from(
             solid
                 .classify_point(&point(0, 0, 0))
-                .expect("benchmark classification")
-                == SolidPointLocation::Inside,
+                .expect("benchmark classification"),
+            SolidPointLocation::Inside
         );
+        checksum += 1;
         black_box(model);
     }
     let elapsed = started.elapsed();
@@ -87,16 +105,14 @@ fn main() {
             .next()
             .expect("one selected entity");
         let volume = only_solid(model).volume().expect("benchmark volume");
+        assert_measure(&volume, &(Real::from(12) * Real::pi()));
         assert_eq!(
-            compare_reals(&volume, &(Real::from(12) * Real::pi()), STRICT_PREDICATES).value(),
-            Some(std::cmp::Ordering::Equal)
-        );
-        checksum += usize::from(
             solid
                 .classify_point(&point(0, 0, 1))
-                .expect("benchmark classification")
-                == SolidPointLocation::Inside,
+                .expect("benchmark classification"),
+            SolidPointLocation::Inside
         );
+        checksum += 1;
         black_box(model);
     }
     let elapsed = started.elapsed();
@@ -115,16 +131,14 @@ fn main() {
             .next()
             .expect("one selected entity");
         let volume = only_solid(model).volume().expect("benchmark volume");
+        assert_measure(&volume, &(Real::from(36) * Real::pi()));
         assert_eq!(
-            compare_reals(&volume, &(Real::from(36) * Real::pi()), STRICT_PREDICATES).value(),
-            Some(std::cmp::Ordering::Equal)
-        );
-        checksum += usize::from(
             solid
                 .classify_point(&point(0, 0, 0))
-                .expect("benchmark classification")
-                == SolidPointLocation::Inside,
+                .expect("benchmark classification"),
+            SolidPointLocation::Inside
         );
+        checksum += 1;
         black_box(model);
     }
     let elapsed = started.elapsed();
@@ -133,6 +147,7 @@ fn main() {
         elapsed / ITERATIONS as u32,
     );
 
+    /// Repeat frustum construction, volume comparison and interior classification.
     const FRUSTUM_ITERATIONS: usize = 100;
     let started = Instant::now();
     let mut checksum = 0_usize;
@@ -149,16 +164,14 @@ fn main() {
             .next()
             .expect("one selected entity");
         let volume = only_solid(model).volume().expect("benchmark volume");
+        assert_measure(&volume, &(Real::from(7) * Real::pi()));
         assert_eq!(
-            compare_reals(&volume, &(Real::from(7) * Real::pi()), STRICT_PREDICATES).value(),
-            Some(std::cmp::Ordering::Equal)
-        );
-        checksum += usize::from(
             solid
                 .classify_point(&point(0, 0, 1))
-                .expect("benchmark classification")
-                == SolidPointLocation::Inside,
+                .expect("benchmark classification"),
+            SolidPointLocation::Inside
         );
+        checksum += 1;
         black_box(model);
     }
     let elapsed = started.elapsed();
@@ -167,6 +180,7 @@ fn main() {
         elapsed / FRUSTUM_ITERATIONS as u32,
     );
 
+    /// Measure the native ring torus separately from its profile revolution equivalent.
     const TORUS_ITERATIONS: usize = 250;
     let started = Instant::now();
     let mut checksum = 0_usize;
@@ -179,21 +193,14 @@ fn main() {
             .next()
             .expect("one selected entity");
         let volume = only_solid(model).volume().expect("benchmark volume");
+        assert_measure(&volume, &(Real::from(6) * Real::pi() * Real::pi()));
         assert_eq!(
-            compare_reals(
-                &volume,
-                &(Real::from(6) * Real::pi() * Real::pi()),
-                STRICT_PREDICATES
-            )
-            .value(),
-            Some(std::cmp::Ordering::Equal)
-        );
-        checksum += usize::from(
             solid
                 .classify_point(&point(3, 0, 0))
-                .expect("benchmark classification")
-                == SolidPointLocation::Inside,
+                .expect("benchmark classification"),
+            SolidPointLocation::Inside
         );
+        checksum += 1;
         black_box(model);
     }
     let elapsed = started.elapsed();
@@ -202,6 +209,7 @@ fn main() {
         elapsed / TORUS_ITERATIONS as u32,
     );
 
+    /// Revolve a rectangle away from the axis and check the annular solid.
     const REVOLUTION_ITERATIONS: usize = 100;
     let started = Instant::now();
     let mut checksum = 0_usize;
@@ -219,16 +227,14 @@ fn main() {
             .next()
             .expect("one selected entity");
         let volume = only_solid(model).volume().expect("benchmark volume");
+        assert_measure(&volume, &(Real::from(16) * Real::pi()));
         assert_eq!(
-            compare_reals(&volume, &(Real::from(16) * Real::pi()), STRICT_PREDICATES).value(),
-            Some(std::cmp::Ordering::Equal)
-        );
-        checksum += usize::from(
             solid
                 .classify_point(&point(2, 0, 1))
-                .expect("benchmark classification")
-                == SolidPointLocation::Inside,
+                .expect("benchmark classification"),
+            SolidPointLocation::Inside
         );
+        checksum += 1;
         black_box(model);
     }
     let elapsed = started.elapsed();
@@ -237,6 +243,7 @@ fn main() {
         elapsed / REVOLUTION_ITERATIONS as u32,
     );
 
+    /// Build the circular profile from two semicircles on each revolution.
     const CURVED_REVOLUTION_ITERATIONS: usize = 100;
     let started = Instant::now();
     let mut checksum = 0_usize;
@@ -271,29 +278,23 @@ fn main() {
             .next()
             .expect("one selected entity");
         let volume = only_solid(model).volume().expect("benchmark volume");
+        assert_measure(&volume, &(Real::from(6) * Real::pi() * Real::pi()));
         assert_eq!(
-            compare_reals(
-                &volume,
-                &(Real::from(6) * Real::pi() * Real::pi()),
-                STRICT_PREDICATES
-            )
-            .value(),
-            Some(std::cmp::Ordering::Equal)
-        );
-        checksum += usize::from(
             solid
                 .classify_point(&point(3, 0, 0))
-                .expect("benchmark classification")
-                == SolidPointLocation::Inside,
+                .expect("benchmark classification"),
+            SolidPointLocation::Inside
         );
+        checksum += 1;
         black_box(model);
     }
     let elapsed = started.elapsed();
     println!(
-        "analytic_kernel/line_arc_profile_revolution_build_measure_classify: {CURVED_REVOLUTION_ITERATIONS} iterations in {elapsed:?} ({:?}/iter), checksum={checksum}",
+        "analytic_kernel/two_semicircle_revolution_build_measure_classify: {CURVED_REVOLUTION_ITERATIONS} iterations in {elapsed:?} ({:?}/iter), checksum={checksum}",
         elapsed / CURVED_REVOLUTION_ITERATIONS as u32,
     );
 
+    /// Sweep the rectangle along a slanted line in a scaled section frame.
     const SWEEP_ITERATIONS: usize = 250;
     let started = Instant::now();
     let mut checksum = 0_usize;
@@ -318,20 +319,18 @@ fn main() {
             .next()
             .expect("one selected entity");
         let volume = only_solid(model).volume().expect("benchmark volume");
+        assert_measure(&volume, &Real::from(144));
         assert_eq!(
-            compare_reals(&volume, &Real::from(144), STRICT_PREDICATES).value(),
-            Some(std::cmp::Ordering::Equal)
-        );
-        checksum += usize::from(
             solid
                 .classify_point(&Point3::new(
                     (Real::from(5) / Real::from(2)).unwrap(),
                     Real::from(3),
                     Real::from(2),
                 ))
-                .expect("benchmark classification")
-                == SolidPointLocation::Inside,
+                .expect("benchmark classification"),
+            SolidPointLocation::Inside
         );
+        checksum += 1;
         black_box(model);
     }
     let elapsed = started.elapsed();
@@ -340,6 +339,7 @@ fn main() {
         elapsed / SWEEP_ITERATIONS as u32,
     );
 
+    /// Run each of the fixed-frame rational sweep and moving-frame taper loops.
     const CURVED_SWEEP_ITERATIONS: usize = 100;
     let started = Instant::now();
     let mut checksum = 0_usize;
@@ -368,20 +368,18 @@ fn main() {
             .next()
             .expect("one selected entity");
         let volume = only_solid(model).volume().expect("benchmark volume");
+        assert_measure(&volume, &Real::from(16));
         assert_eq!(
-            compare_reals(&volume, &Real::from(16), STRICT_PREDICATES).value(),
-            Some(std::cmp::Ordering::Equal)
-        );
-        checksum += usize::from(
             solid
                 .classify_point(&Point3::new(
                     (Real::from(3) / Real::from(2)).unwrap(),
                     Real::one(),
                     Real::from(2),
                 ))
-                .expect("benchmark classification")
-                == SolidPointLocation::Inside,
+                .expect("benchmark classification"),
+            SolidPointLocation::Inside
         );
+        checksum += 1;
         black_box(model);
     }
     let elapsed = started.elapsed();
@@ -420,20 +418,18 @@ fn main() {
             .next()
             .expect("one selected entity");
         let volume = only_solid(model).volume().expect("benchmark volume");
+        assert_measure(&volume, &Real::from(28));
         assert_eq!(
-            compare_reals(&volume, &Real::from(28), STRICT_PREDICATES).value(),
-            Some(std::cmp::Ordering::Equal)
-        );
-        checksum += usize::from(
             solid
                 .classify_point(&Point3::new(
                     (Real::from(3) / Real::from(2)).unwrap(),
                     (Real::from(3) / Real::from(2)).unwrap(),
                     (Real::from(3) / Real::from(2)).unwrap(),
                 ))
-                .expect("benchmark classification")
-                == SolidPointLocation::Inside,
+                .expect("benchmark classification"),
+            SolidPointLocation::Inside
         );
+        checksum += 1;
         black_box(model);
     }
     let elapsed = started.elapsed();
@@ -442,6 +438,7 @@ fn main() {
         elapsed / CURVED_SWEEP_ITERATIONS as u32,
     );
 
+    /// Build each two-section loft, first homothetic and then with a bilinear wall.
     const LOFT_ITERATIONS: usize = 250;
     let started = Instant::now();
     let mut checksum = 0_usize;
@@ -473,16 +470,14 @@ fn main() {
             .next()
             .expect("one selected entity");
         let volume = only_solid(model).volume().expect("benchmark volume");
+        assert_measure(&volume, &Real::from(28));
         assert_eq!(
-            compare_reals(&volume, &Real::from(28), STRICT_PREDICATES).value(),
-            Some(std::cmp::Ordering::Equal)
-        );
-        checksum += usize::from(
             solid
                 .classify_point(&point(2, 2, 1))
-                .expect("benchmark classification")
-                == SolidPointLocation::Inside,
+                .expect("benchmark classification"),
+            SolidPointLocation::Inside
         );
+        checksum += 1;
         black_box(model);
     }
     let elapsed = started.elapsed();
@@ -522,25 +517,18 @@ fn main() {
             .next()
             .expect("one selected entity");
         let volume = only_solid(model).volume().expect("benchmark volume");
+        assert_measure(&volume, &(Real::from(51) / Real::from(2)).unwrap());
         assert_eq!(
-            compare_reals(
-                &volume,
-                &(Real::from(51) / Real::from(2)).unwrap(),
-                STRICT_PREDICATES
-            )
-            .value(),
-            Some(std::cmp::Ordering::Equal)
-        );
-        checksum += usize::from(
             solid
                 .classify_point(&Point3::new(
                     Real::one(),
                     Real::one(),
                     (Real::from(3) / Real::from(2)).unwrap(),
                 ))
-                .expect("benchmark classification")
-                == SolidPointLocation::Inside,
+                .expect("benchmark classification"),
+            SolidPointLocation::Inside
         );
+        checksum += 1;
         black_box(model);
     }
     let elapsed = started.elapsed();
@@ -549,6 +537,7 @@ fn main() {
         elapsed / LOFT_ITERATIONS as u32,
     );
 
+    /// Rebuild the three-section loft and classify a point at the middle section.
     const MULTI_LOFT_ITERATIONS: usize = 100;
     let started = Instant::now();
     let mut checksum = 0_usize;
@@ -590,21 +579,14 @@ fn main() {
             .next()
             .expect("one selected entity");
         let volume = only_solid(model).volume().expect("benchmark volume");
+        assert_measure(&volume, &(Real::from(212) / Real::from(3)).unwrap());
         assert_eq!(
-            compare_reals(
-                &volume,
-                &(Real::from(212) / Real::from(3)).unwrap(),
-                STRICT_PREDICATES
-            )
-            .value(),
-            Some(std::cmp::Ordering::Equal)
-        );
-        checksum += usize::from(
             solid
                 .classify_point(&point(2, 2, 2))
-                .expect("benchmark seam classification")
-                == SolidPointLocation::Inside,
+                .expect("benchmark seam classification"),
+            SolidPointLocation::Inside
         );
+        checksum += 1;
         black_box(model);
     }
     let elapsed = started.elapsed();
@@ -613,6 +595,7 @@ fn main() {
         elapsed / MULTI_LOFT_ITERATIONS as u32,
     );
 
+    /// Repeat each split, partition or cap replacement from the same source model.
     const EDIT_ITERATIONS: usize = 250;
     let edit_source_selection =
         builder::cuboid(point(0, 0, 0), point(2, 2, 2)).expect("benchmark edit source");
@@ -629,15 +612,11 @@ fn main() {
             .split(black_box(edge_midpoint.clone().into()))
             .expect("benchmark edge split");
         let edited = edited_change.model();
-        checksum += usize::from(
-            compare_reals(
-                &only_solid(edited).volume().expect("edited volume"),
-                &Real::from(8),
-                STRICT_PREDICATES,
-            )
-            .value()
-                == Some(std::cmp::Ordering::Equal),
+        assert_measure(
+            &only_solid(edited).volume().expect("edited volume"),
+            &Real::from(8),
         );
+        checksum += 1;
         black_box(edited);
     }
     let elapsed = started.elapsed();
@@ -658,15 +637,11 @@ fn main() {
             .split(black_box(start), black_box(end))
             .expect("benchmark face split");
         let edited = edited_change.model();
-        checksum += usize::from(
-            compare_reals(
-                &only_solid(edited).volume().expect("edited volume"),
-                &Real::from(8),
-                STRICT_PREDICATES,
-            )
-            .value()
-                == Some(std::cmp::Ordering::Equal),
+        assert_measure(
+            &only_solid(edited).volume().expect("edited volume"),
+            &Real::from(8),
         );
+        checksum += 1;
         black_box(edited);
     }
     let elapsed = started.elapsed();
@@ -697,15 +672,11 @@ fn main() {
             .split_by_curve(black_box(&trace))
             .expect("benchmark curve-driven face split");
         let edited = edited_change.model();
-        checksum += usize::from(
-            compare_reals(
-                &only_solid(edited).volume().expect("edited volume"),
-                &Real::from(8),
-                STRICT_PREDICATES,
-            )
-            .value()
-                == Some(std::cmp::Ordering::Equal),
+        assert_measure(
+            &only_solid(edited).volume().expect("edited volume"),
+            &Real::from(8),
         );
+        checksum += 1;
         black_box(edited);
     }
     let elapsed = started.elapsed();
@@ -750,14 +721,9 @@ fn main() {
         let edited = edited_change.model();
         let partition = edited_change.details();
         checksum += partition.faces().len();
-        assert_eq!(
-            compare_reals(
-                &only_solid(edited).volume().expect("partitioned volume"),
-                &Real::from(8),
-                STRICT_PREDICATES
-            )
-            .value(),
-            Some(std::cmp::Ordering::Equal)
+        assert_measure(
+            &only_solid(edited).volume().expect("partitioned volume"),
+            &Real::from(8),
         );
         black_box(edited);
     }
@@ -787,14 +753,9 @@ fn main() {
         let edited = edited_change.model();
         let partition = edited_change.details();
         checksum += partition.faces().len();
-        assert_eq!(
-            compare_reals(
-                &only_solid(edited).volume().expect("arranged volume"),
-                &Real::from(8),
-                STRICT_PREDICATES
-            )
-            .value(),
-            Some(std::cmp::Ordering::Equal)
+        assert_measure(
+            &only_solid(edited).volume().expect("arranged volume"),
+            &Real::from(8),
         );
         black_box(edited);
     }
@@ -844,15 +805,11 @@ fn main() {
         edit.replace_surface(tensor_cap_surface, black_box(tensor_cap.clone()))
             .expect("benchmark cap replacement");
         let edited = edit.commit().expect("benchmark tensor-cap certificate");
-        checksum += usize::from(
-            compare_reals(
-                &only_solid(&edited).volume().expect("tensor-cap volume"),
-                &Real::one(),
-                STRICT_PREDICATES,
-            )
-            .value()
-                == Some(std::cmp::Ordering::Equal),
+        assert_measure(
+            &only_solid(&edited).volume().expect("tensor-cap volume"),
+            &Real::one(),
         );
+        checksum += 1;
         black_box(edited);
     }
     let elapsed = started.elapsed();
@@ -861,6 +818,8 @@ fn main() {
         elapsed / EDIT_ITERATIONS as u32,
     );
 
+    /// Repeat each patch, path, stitching or intersection workload separately.
+    /// A single section query may return more than one branch.
     const SPLINE_ITERATIONS: usize = 500;
     let controls = vec![
         vec![point(0, 0, 0), point(1, 0, 1), point(2, 0, 0)],
@@ -968,10 +927,8 @@ fn main() {
         let area = face
             .area()
             .expect("benchmark exact planar spline region area");
-        checksum += usize::from(
-            compare_reals(&area, &Real::from(90), STRICT_PREDICATES).value()
-                == Some(std::cmp::Ordering::Equal),
-        );
+        assert_measure(&area, &Real::from(90));
+        checksum += 1;
         black_box(model);
     }
     let elapsed = started.elapsed();
@@ -994,10 +951,8 @@ fn main() {
         let volume = only_solid(model)
             .volume()
             .expect("benchmark exact path extrusion volume");
-        checksum += usize::from(
-            compare_reals(&volume, &Real::from(45), STRICT_PREDICATES).value()
-                == Some(std::cmp::Ordering::Equal),
-        );
+        assert_measure(&volume, &Real::from(45));
+        checksum += 1;
         black_box(model);
     }
     let elapsed = started.elapsed();
@@ -1035,10 +990,8 @@ fn main() {
         let area = face
             .area()
             .expect("benchmark exact planar spline extrusion area");
-        checksum += usize::from(
-            compare_reals(&area, &Real::from(6), STRICT_PREDICATES).value()
-                == Some(std::cmp::Ordering::Equal),
-        );
+        assert_measure(&area, &Real::from(6));
+        checksum += 1;
         black_box(model);
     }
     let elapsed = started.elapsed();
@@ -1083,10 +1036,8 @@ fn main() {
         let area = face
             .area()
             .expect("benchmark exact rational line-image revolution area");
-        checksum += usize::from(
-            compare_reals(&area, &expected_revolution_area, STRICT_PREDICATES).value()
-                == Some(std::cmp::Ordering::Equal),
-        );
+        assert_measure(&area, &expected_revolution_area);
+        checksum += 1;
         black_box(model);
     }
     let elapsed = started.elapsed();
@@ -1095,6 +1046,7 @@ fn main() {
         elapsed / SPLINE_ITERATIONS as u32,
     );
 
+    /// Time pairs of area queries, one on each prebuilt tensor face.
     const TENSOR_AREA_ITERATIONS: usize = 1_000;
     let affine_controls = vec![
         vec![point(0, 0, 0), point(2, 0, 0), point(4, 0, 0)],
@@ -1139,10 +1091,8 @@ fn main() {
     for _ in 0..TENSOR_AREA_ITERATIONS {
         for face in [affine_bezier_face, affine_nurbs_face] {
             let area = black_box(face).area().expect("benchmark exact tensor area");
-            checksum += usize::from(
-                compare_reals(&area, &Real::from(24), STRICT_PREDICATES).value()
-                    == Some(std::cmp::Ordering::Equal),
-            );
+            assert_measure(&area, &Real::from(24));
+            checksum += 1;
             black_box(area);
         }
     }
@@ -1192,6 +1142,7 @@ fn main() {
 
     #[cfg(feature = "tessellation")]
     {
+        /// Approximate each face separately. Source incidence is certified only at vertices.
         const CHORDAL_ITERATIONS: usize = 100;
         let model_selection = builder::tensor_patch_shell(stitched_specs.clone())
             .expect("benchmark chordal source shell");
@@ -1212,6 +1163,7 @@ fn main() {
                 artifact.source_relation(),
                 hyperbrep::tessellation::ChordalSourceRelation::ExactAtVerticesOnly
             );
+            assert!(!artifact.triangles().is_empty());
             checksum += artifact.triangles().len();
             black_box(artifact);
         }
@@ -1240,6 +1192,11 @@ fn main() {
                 black_box(policy),
             )
             .expect("benchmark curved-trim analytic chordal output");
+            assert_eq!(
+                artifact.source_relation(),
+                hyperbrep::tessellation::ChordalSourceRelation::ExactAtVerticesOnly
+            );
+            assert!(!artifact.triangles().is_empty());
             checksum += artifact.triangles().len();
             black_box(artifact);
         }
@@ -1557,7 +1514,8 @@ fn main() {
         let boolean::FacePairTrim::SurfaceRegion { region, .. } = pair.details().trim() else {
             panic!("partial tensor/plane faces must retain an exact surface region");
         };
-        checksum += usize::from(!region.is_empty());
+        assert!(!region.is_empty());
+        checksum += 1;
         black_box(pair);
     }
     let elapsed = started.elapsed();
@@ -1566,6 +1524,7 @@ fn main() {
         elapsed / SPLINE_ITERATIONS as u32,
     );
 
+    /// Repeat each section and split, or partition using precomputed crossing traces.
     const TENSOR_GRAPH_SPLIT_ITERATIONS: usize = 100;
     let graph_patch_selection = builder::rational_bezier_patch(
         vec![
@@ -1598,6 +1557,7 @@ fn main() {
             .split_by_surface_curve(&curve, SurfaceIntersectionOperand::First)
             .expect("benchmark non-isoparametric tensor face split");
         let split = split_change.model();
+        assert_eq!(split.counts().faces, 2);
         checksum += split.counts().faces;
         black_box(split);
     }
@@ -1649,6 +1609,7 @@ fn main() {
             .split_by_surface_curve(&curve, SurfaceIntersectionOperand::First)
             .expect("benchmark non-isoparametric NURBS tensor face split");
         let split = split_change.model();
+        assert_eq!(split.counts().faces, 2);
         checksum += split.counts().faces;
         black_box(split);
     }
@@ -1698,6 +1659,7 @@ fn main() {
             .split_by_surface_curve(&curve, SurfaceIntersectionOperand::First)
             .expect("benchmark non-isoparametric v-linear NURBS tensor face split");
         let split = split_change.model();
+        assert_eq!(split.counts().faces, 2);
         checksum += split.counts().faces;
         black_box(split);
     }
@@ -1752,6 +1714,7 @@ fn main() {
             .split_by_surface_curve(&curve, SurfaceIntersectionOperand::First)
             .expect("benchmark non-isoparametric multi-span NURBS tensor face split");
         let split = split_change.model();
+        assert_eq!(split.counts().faces, 2);
         checksum += split.counts().faces;
         black_box(split);
     }
@@ -1798,6 +1761,7 @@ fn main() {
         else {
             panic!("partial NURBS graph tensor must retain disjoint exact sections");
         };
+        assert_eq!(curves.len(), 2);
         let partitioned_change = partial_graph_face
             .split_by_surface_curves(&curves, SurfaceIntersectionOperand::First)
             .expect("benchmark partially bounded NURBS tensor face partition");
@@ -1864,6 +1828,8 @@ fn main() {
         elapsed / TENSOR_GRAPH_SPLIT_ITERATIONS as u32,
     );
 
+    /// Repeat the trimmed section transfer and each inverse-chart partition,
+    /// including cuts between the outer wire and holes.
     const TENSOR_SPLIT_ITERATIONS: usize = 100;
     let tensor_patch_selection = builder::rational_bezier_patch(
         vec![
@@ -1900,10 +1866,12 @@ fn main() {
         let boolean::FacePairTrim::SurfaceCurveFragments(fragments) = pair.details().trim() else {
             panic!("benchmark tensor face trim must retain one native fragment");
         };
+        assert_eq!(fragments.len(), 1);
         let split_change = tensor_face
             .split_by_surface_curve(&fragments[0], SurfaceIntersectionOperand::First)
             .expect("benchmark tensor face transfer");
         let split = split_change.model();
+        assert_eq!(split.counts().faces, 2);
         checksum += split.counts().faces;
         black_box(split);
     }
@@ -2100,22 +2068,27 @@ fn main() {
     let circle_center = CurvePoint2::new(half.clone(), half.clone());
     let circle_right = CurvePoint2::new(&half + &quarter, half.clone());
     let circle_left = CurvePoint2::new(&half - &quarter, half.clone());
-    let circular_region = CurvePath2::try_new(vec![
-        Curve2::from(
-            CircularArc2::try_from_center(
-                circle_right.clone(),
-                circle_left.clone(),
-                circle_center.clone(),
-                false,
-            )
-            .expect("benchmark lower semicircle"),
-        ),
-        Curve2::from(
-            CircularArc2::try_from_center(circle_left, circle_right, circle_center, false)
-                .expect("benchmark upper semicircle"),
-        ),
-    ])
-    .expect("benchmark circular region");
+    let upper = CircularArc2::try_from_center(
+        circle_right.clone(),
+        circle_left.clone(),
+        circle_center.clone(),
+        false,
+    )
+    .expect("benchmark upper semicircle");
+    let lower = CircularArc2::try_from_center(circle_left, circle_right, circle_center, false)
+        .expect("benchmark lower semicircle");
+    assert!(
+        upper
+            .contains_point(&CurvePoint2::new(half.clone(), three_quarters.clone()))
+            .expect("upper incidence")
+    );
+    assert!(
+        lower
+            .contains_point(&CurvePoint2::new(half.clone(), quarter.clone()))
+            .expect("lower incidence")
+    );
+    let circular_region = CurvePath2::try_new(vec![Curve2::from(upper), Curve2::from(lower)])
+        .expect("benchmark circular region");
     let circular_plane_selection = builder::planar_face(
         &circular_region,
         &[],
@@ -2289,16 +2262,11 @@ fn main() {
         let partitioned = partitioned_change.model();
         let partition = partitioned_change.details();
         assert_eq!(partition.faces().len(), 2);
-        assert_eq!(
-            compare_reals(
-                &only_solid(partitioned)
-                    .volume()
-                    .expect("benchmark holed tensor volume"),
-                &(Real::from(3) / Real::from(4)).expect("four is nonzero"),
-                hyperbrep::STRICT_PREDICATES,
-            )
-            .value(),
-            Some(std::cmp::Ordering::Equal)
+        assert_measure(
+            &only_solid(partitioned)
+                .volume()
+                .expect("benchmark holed tensor volume"),
+            &(Real::from(3) / Real::from(4)).expect("four is nonzero"),
         );
         checksum += partitioned.counts().faces;
         black_box(partitioned);
@@ -2393,16 +2361,11 @@ fn main() {
         let partition = partitioned_change.details();
         assert_eq!(partition.faces().len(), 2);
         assert_eq!(partitioned.counts().wires + 1, threaded_source_wires);
-        assert_eq!(
-            compare_reals(
-                &only_solid(partitioned)
-                    .volume()
-                    .expect("benchmark threaded tensor volume"),
-                &(Real::from(3) / Real::from(4)).expect("four is nonzero"),
-                STRICT_PREDICATES,
-            )
-            .value(),
-            Some(std::cmp::Ordering::Equal)
+        assert_measure(
+            &only_solid(partitioned)
+                .volume()
+                .expect("benchmark threaded tensor volume"),
+            &(Real::from(3) / Real::from(4)).expect("four is nonzero"),
         );
         checksum += partitioned.counts().faces;
         black_box(partitioned);
@@ -2413,6 +2376,7 @@ fn main() {
         elapsed / TENSOR_SPLIT_ITERATIONS as u32,
     );
 
+    /// Repeat each graph, retained partition, selection and disjoint union workload.
     const BOOLEAN_ITERATIONS: usize = 250;
     let first_box_selection =
         builder::cuboid(point(0, 0, 0), point(2, 2, 2)).expect("first graph cuboid");
@@ -2485,16 +2449,11 @@ fn main() {
             .partitions()
             .map(|partition| partition.faces().len())
             .sum::<usize>();
-        assert_eq!(
-            compare_reals(
-                &only_solid(partitioned)
-                    .volume()
-                    .expect("partitioned graph volume"),
-                &Real::from(8),
-                STRICT_PREDICATES
-            )
-            .value(),
-            Some(std::cmp::Ordering::Equal)
+        assert_measure(
+            &only_solid(partitioned)
+                .volume()
+                .expect("partitioned graph volume"),
+            &Real::from(8),
         );
         black_box(partitioned);
     }
@@ -2515,16 +2474,11 @@ fn main() {
             .filter(|face| face.action() == boolean::FaceSelectionAction::Keep)
             .count();
         assert_eq!(selected.partitioned().partitions().len(), 4);
-        assert_eq!(
-            compare_reals(
-                &only_solid(selected.partitioned().model())
-                    .volume()
-                    .expect("selected model volume"),
-                &Real::from(8),
-                STRICT_PREDICATES
-            )
-            .value(),
-            Some(std::cmp::Ordering::Equal)
+        assert_measure(
+            &only_solid(selected.partitioned().model())
+                .volume()
+                .expect("selected model volume"),
+            &Real::from(8),
         );
         black_box(selected);
     }
@@ -2534,6 +2488,7 @@ fn main() {
         elapsed / BOOLEAN_ITERATIONS as u32,
     );
 
+    /// Stitch a union from the same retained graph of two overlapping boxes.
     const PLANAR_STITCH_ITERATIONS: usize = 50;
     let started = Instant::now();
     let mut checksum = 0_usize;
@@ -2556,6 +2511,7 @@ fn main() {
         elapsed / PLANAR_STITCH_ITERATIONS as u32,
     );
 
+    /// Intersect the box with its translated and rotated copy on every pass.
     const SKEW_PLANAR_ITERATIONS: usize = 25;
     let three_fifths = (Real::from(3) / Real::from(5)).expect("three fifths");
     let four_fifths = (Real::from(4) / Real::from(5)).expect("four fifths");
@@ -2592,6 +2548,7 @@ fn main() {
         elapsed / SKEW_PLANAR_ITERATIONS as u32,
     );
 
+    /// Subtract the crossing skew box and measure the single remainder.
     const SKEW_GENERAL_ITERATIONS: usize = 10;
     let started = Instant::now();
     let mut checksum = 0_usize;
@@ -2616,6 +2573,7 @@ fn main() {
         elapsed / SKEW_GENERAL_ITERATIONS as u32,
     );
 
+    /// Subtract the fully enclosed skew box and measure the solid with a cavity.
     const SKEW_VOID_ITERATIONS: usize = 10;
     let void_inner_selection =
         builder::cuboid(point(0, 0, 0), point(1, 1, 1)).expect("benchmark void cuboid");
@@ -2695,8 +2653,9 @@ fn main() {
             &hyperbrep::BodySet::from_solid(only_solid(&second)),
         )
         .expect("benchmark disjoint Boolean");
-        assert!(
-            result_bodies.len() > 1,
+        assert_eq!(
+            result_bodies.len(),
+            2,
             "disjoint sphere union must retain two solids"
         );
         let model = result_bodies.model();
@@ -2710,6 +2669,7 @@ fn main() {
         elapsed / BOOLEAN_ITERATIONS as u32,
     );
 
+    /// Construct and measure the lens of two overlapping unit spheres.
     const SPHERE_PAIR_ITERATIONS: usize = 100;
     let overlapping = first
         .transformed(&hyperbrep::Matrix4::affine_translation([
@@ -2741,6 +2701,7 @@ fn main() {
         elapsed / SPHERE_PAIR_ITERATIONS as u32,
     );
 
+    /// Cut an interior interval from the reoriented cylinder and sum both volumes.
     const CYLINDER_INTERVAL_ITERATIONS: usize = 100;
     let orient = |offset: i32| {
         hyperbrep::Matrix4::affine_orthonormal(
@@ -2772,8 +2733,9 @@ fn main() {
             &hyperbrep::BodySet::from_solid(only_solid(&cut)),
         )
         .expect("benchmark oriented cylinder interval difference");
-        assert!(
-            result_bodies.len() > 1,
+        assert_eq!(
+            result_bodies.len(),
+            2,
             "interior cylinder interval cut must return two solids"
         );
         let model = result_bodies.model();
@@ -2792,6 +2754,7 @@ fn main() {
         elapsed / CYLINDER_INTERVAL_ITERATIONS as u32,
     );
 
+    /// Cut the frustum along its taper and sum both surviving interval volumes.
     const FRUSTUM_INTERVAL_ITERATIONS: usize = 25;
     let frustum_selection =
         builder::cone_frustum(Real::from(4), Real::one(), Real::from(3)).expect("interval frustum");
@@ -2814,8 +2777,9 @@ fn main() {
             &hyperbrep::BodySet::from_solid(only_solid(&frustum_cut)),
         )
         .expect("benchmark cone-frustum interval difference");
-        assert!(
-            result_bodies.len() > 1,
+        assert_eq!(
+            result_bodies.len(),
+            2,
             "interior frustum interval cut must return two solids"
         );
         let model = result_bodies.model();
@@ -2834,6 +2798,7 @@ fn main() {
         elapsed / FRUSTUM_INTERVAL_ITERATIONS as u32,
     );
 
+    /// Include strict half-volume comparison, JSON size check and validated replay.
     const AXIAL_FRUSTUM_ITERATIONS: usize = 10;
     let diagonal =
         (Real::one() / Real::from(2).sqrt().expect("sqrt two")).expect("inverse sqrt two");
@@ -2866,14 +2831,9 @@ fn main() {
             "axial frustum cut must retain one solid"
         );
         let model = result_bodies.model();
-        assert_eq!(
-            compare_reals(
-                &only_solid(model).volume().expect("half-frustum volume"),
-                &expected_axial_volume,
-                STRICT_PREDICATES
-            )
-            .value(),
-            Some(std::cmp::Ordering::Equal)
+        assert_measure(
+            &only_solid(model).volume().expect("half-frustum volume"),
+            &expected_axial_volume,
         );
         let json = model.to_json().expect("half-frustum JSON");
         assert!(
@@ -2893,6 +2853,7 @@ fn main() {
         elapsed / AXIAL_FRUSTUM_ITERATIONS as u32,
     );
 
+    /// Subtract the smaller coaxial annulus and verify the remaining volume.
     const REVOLUTION_BOOLEAN_ITERATIONS: usize = 25;
     let first_profile = [
         hyperbrep::Point2::new(Real::one(), Real::zero()),
@@ -2924,15 +2885,11 @@ fn main() {
             "contained revolution cut is connected"
         );
         let model = result_bodies.model();
-        checksum += usize::from(
-            compare_reals(
-                &only_solid(model).volume().expect("revolution cut volume"),
-                &(Real::from(91) * Real::pi()),
-                STRICT_PREDICATES,
-            )
-            .value()
-                == Some(std::cmp::Ordering::Equal),
+        assert_measure(
+            &only_solid(model).volume().expect("revolution cut volume"),
+            &(Real::from(91) * Real::pi()),
         );
+        checksum += 1;
         black_box(model);
     }
     let elapsed = started.elapsed();

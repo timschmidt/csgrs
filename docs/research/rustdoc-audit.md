@@ -57451,11 +57451,63 @@ Local evidence branch `rustdoc-drc-benchmark-20261218` at
 `dc783bdaa3240c73da973e86f44ad6e063f085a1` retains `docs/evidence/2026-12-18-drc-benchmark`
 (44 files, 716,491 bytes, digest `85690881f1cf3bb0048f1056a140d8c52f2e765ecefab0897bd03f13d6f50409`).
 
+## HyperBREP kernel and revision fixtures (18 December 2026)
+
+At `1691e16b16bcf1975be6636ca697cedaa7880a5b`, reviewed
+`crates/hyperbrep/benches/kernel.rs` and
+`crates/hyperbrep/tests/ownership.rs` throughout. Traced directed
+arc incidence in `crates/hypercurve/src/segment.rs`, comparison
+receipts in `crates/hyperlimit/src/predicate.rs`, chordal fidelity
+in `crates/hyperbrep/src/meshing.rs`, and key, traversal and graph
+ownership in `crates/hyperbrep/src/ownership/references.rs`,
+`crates/hyperbrep/src/ownership/edits.rs`,
+`crates/hyperbrep/src/ownership/changes.rs` and
+`crates/hyperbrep/src/ownership/boolean.rs`. P6, P8, P9, P19 and
+P37 apply to failure visibility, certification and retained revisions.
+
+The parent benchmark ran to completion with a zero classification
+checksum after moving the first interior probe to (99, 0, 0).
+That scratch mutation now fails immediately with Outside versus Inside.
+Require the expected classifications and nonempty overlap directly.
+Thirty strict area and volume comparisons require certified equality
+and print the full outcome on refusal. Check both chordal source
+relations, nonempty triangles, split and trace counts and the two
+solids promised by three Boolean fixtures. Corrected the reversed
+semicircle descriptions and tested their top and bottom incidences.
+The revolution benchmark label changed from
+`analytic_kernel/line_arc_profile_revolution_build_measure_classify` to
+`analytic_kernel/two_semicircle_revolution_build_measure_classify`.
+The source profile has two arcs and no line.
+
+All 64 default and 66 all-feature release cases matched the original
+iteration counts and checksums after the label correction. Two
+attempts reused stale binaries across scratch copies. Excluded those
+attempts and required fresh Cargo artifacts for the repeats.
+These are fixture checks, with no performance or global geometry claim.
+The source inventory went from 5/30 to 31/31 documented declarations,
+including all 25 local counts. Private Rustdoc reports only 6/6.
+Compiler expansion includes 24 local counts by default and 25 with
+tessellation.
+
+The ownership tests now check all retained triangle keys and their
+connections, individual hash insertions, the typed foreign endpoint,
+both split uses, and six exact clipped segments for the offset box
+pair. All 7 default and 11 all-feature release tests passed including
+the Linux allocation retry in the latter. Both inventories showed
+16/16 named items plus complete expanded test descriptions matching
+the lists. Private HTML, JSON, Clippy with warnings denied, workspace
+formatting, 115 integration hashes and 20 audit tests passed. Full
+workflows were waived.
+
+Local evidence branch `rustdoc-brep-kernel-20261218` at
+`7c6c3cbbc9fb2763a24be87ecace69aef3496eec` retains `docs/evidence/2026-12-18-brep-kernel`
+(52 files, 717,840 bytes, digest `1c97ea4ae5710bbbb2bd258f91ee6566777919616078e3e2b06ec440e400bb4b`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
 Check private and generated bindings separately from the named item
-inventory. Continue the ownership and kernel benchmark reviews.
+inventory.
 Review incidence proofs for nearest represented parameters.
 Finish the line-by-line pass over embedded construction tests and
 check the cost of Sturm fallback as frame degree increases. Investigate the generic volume error

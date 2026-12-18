@@ -272,31 +272,41 @@ fn all_builder_reference_inputs_reject_foreign_keys_before_mutation() {
     );
     let model = own.builder.finish().unwrap();
     assert_eq!(model.counts().vertices, 3);
+    assert_eq!(model.counts().curves, 3);
+    assert_eq!(model.counts().pcurves, 3);
+    assert_eq!(model.counts().surfaces, 2);
+    assert_eq!(model.counts().wires, 1);
     assert_eq!(model.counts().edges, 3);
     assert_eq!(model.counts().edge_uses, 3);
     assert_eq!(model.counts().faces, 2);
     assert_eq!(model.counts().shells, 2);
     assert_eq!(model.counts().solids, 1);
     // Every published key resolves to the expected entity; traversal retains owner.
-    let vertex = model.vertex(&own.vertices[0]).unwrap();
-    let curve = model.curve(&own.curves[0]).unwrap();
-    let pcurve = model.pcurve(&own.pcurves[0]).unwrap();
     let surface = model.surface(&own.plane).unwrap();
-    let edge = model.edge(&own.edges[0]).unwrap();
-    let edge_use = model.edge_use(&own.uses[0]).unwrap();
     let wire = model.wire(&own.wire).unwrap();
     let face = model.face(&own.face).unwrap();
     let shell = model.shell(&own.shell).unwrap();
     let solid = model.solid(&own.solid).unwrap();
-    assert_eq!(edge.start(), vertex);
-    assert_eq!(edge.curve(), curve);
-    assert_eq!(edge_use.pcurve(), pcurve);
+    for i in 0..3 {
+        let vertex = model.vertex(&own.vertices[i]).unwrap();
+        let edge = model.edge(&own.edges[i]).unwrap();
+        let edge_use = model.edge_use(&own.uses[i]).unwrap();
+        assert_eq!(edge.start(), vertex);
+        assert_eq!(
+            edge.end(),
+            model.vertex(&own.vertices[(i + 1) % 3]).unwrap()
+        );
+        assert_eq!(edge.curve(), model.curve(&own.curves[i]).unwrap());
+        assert_eq!(edge_use.edge(), edge);
+        assert_eq!(edge_use.pcurve(), model.pcurve(&own.pcurves[i]).unwrap());
+        assert_eq!(edge_use.wire(), wire);
+        assert_eq!(vertex.edges().len(), 2);
+        assert!(vertex.edges().all(|e| e.model().same_revision(&model)));
+    }
     assert_eq!(face.surface(), surface);
-    assert_eq!(edge_use.wire(), wire);
     assert_eq!(wire.face(), face);
     assert_eq!(face.shell(), shell);
     assert_eq!(solid.outer().solid(), Some(solid));
-    assert!(vertex.edges().all(|e| e.model().same_revision(&model)));
     assert!(matches!(
         model.vertex(&other.vertices[0]),
         Err(GeometryReferenceError::ForeignModel {
@@ -348,9 +358,9 @@ fn cloned_models_share_identity_but_transformed_decoded_and_committed_models_do_
         reason = "Entity hashes use only the immutable arena address and slot, never cached geometry"
     )]
     let mut identities = std::collections::HashSet::new();
-    identities.insert(vertex);
-    identities.insert(clone.vertices().next().unwrap());
-    identities.insert(decoded.vertices().next().unwrap());
+    assert!(identities.insert(vertex));
+    assert!(!identities.insert(clone.vertices().next().unwrap()));
+    assert!(identities.insert(decoded.vertices().next().unwrap()));
     assert_eq!(identities.len(), 2);
 }
 
@@ -505,7 +515,9 @@ fn topology_edits_reject_foreign_related_entities_and_preserve_the_source() {
             edge.curve(),
             edge.domain().clone()
         ),
-        Err(EditError::Reference(_))
+        Err(EditError::Reference(GeometryReferenceError::ForeignModel {
+            kind: EntityKind::Vertex
+        }))
     ));
     assert_eq!(edit.commit().unwrap().to_json().unwrap(), before);
     let split = edge
@@ -515,6 +527,8 @@ fn topology_edits_reject_foreign_related_entities_and_preserve_the_source() {
     assert!(!split.model().same_revision(model));
     assert_eq!(split.details().first().end(), split.details().vertex());
     assert_eq!(split.details().second().start(), split.details().vertex());
+    assert_eq!(edge.uses().len(), 2);
+    assert_eq!(split.details().edge_uses().len(), 2);
     for (original, continuation) in split.details().edge_uses() {
         let halves = match original.direction() {
             Direction::Forward => [split.details().first(), split.details().second()],
@@ -542,6 +556,12 @@ fn boolean_outputs_keep_source_and_result_faces_in_their_correct_models() {
     let a = first.bodies().next().unwrap();
     let b = second.bodies().next().unwrap();
     let graph = boolean::intersection_graph(a, b).unwrap();
+    // Each of the three upper faces of the first box cuts the two transverse
+    // lower faces of the second box along a unit segment.
+    assert_eq!(graph.intersections().len(), 6);
+    assert_eq!(graph.trimmed_curve_fragments(), 6);
+    assert_eq!(graph.unsupported_pairs(), 0);
+    assert_eq!(graph.unresolved_trim_pairs(), 0);
     for pair in graph.intersections() {
         assert!(pair.first_face().model().same_revision(first.model()));
         assert!(pair.second_face().model().same_revision(second.model()));
