@@ -2032,6 +2032,32 @@ mod tests {
         }
     }
 
+    /// A four-byte character between axis markers used to expose a UTF-8
+    /// slicing failure. Reject the whole record, invalidate the previous
+    /// position and resume only at a complete absolute coordinate.
+    #[test]
+    fn saved_multibyte_coordinate_invalidates_modal_position() {
+        let malformed = " X𐰀Y";
+        let source = std::path::Path::new("fuzz.drl");
+        let report = parse_excellon_report(malformed, source);
+        assert!(report.drills.is_empty());
+        assert_eq!(report.hits.invalid_coordinate_records, 1);
+        assert!(report.issues.iter().any(|issue| {
+            issue.line == 1
+                && matches!(&issue.kind, ExcellonIssueKind::InvalidCoordinate {
+                raw_line, ..
+            } if raw_line == malformed.trim())
+        }));
+
+        let input = format!("METRIC\nT1C0.25\nT1\nX1.0Y2.0\n{malformed}\nY3.0\nX4.0Y5.0\n");
+        let report = parse_excellon_report(&input, source);
+        assert!(report.has_incomplete_geometry());
+        assert_eq!(report.hits.invalid_coordinate_records, 2);
+        assert_eq!(report.drills.len(), 2);
+        assert_eq!(report.drills[0].location, [1.0, 2.0]);
+        assert_eq!(report.drills[1].location, [4.0, 5.0]);
+    }
+
     proptest! {
         /// Scan generated non-control text without unwinding.
         #[test]

@@ -59663,6 +59663,37 @@ Local evidence branch `rustdoc-ui-seeds-20261218` at
 `47fa405b08f5b410ccb45cf211ed011d8ee4fb81` retains `docs/evidence/2026-12-18-ui-seeds`
 (19 files, 547,678 bytes, digest `4339dec9175019bcaf51b151975e12a7432a5a9f56cfb3e25be95a9421ee0eaf`).
 
+## Persisted coordinates and rational projections (18 December 2026)
+
+At `2248b4fc6540de5605ee33543fb5370c8f81f49e`, seed replay regenerated different inputs from
+the saved reductions. Clarify this in
+`crates/hyperdrc/proptest-regressions/README.md`. Retain the
+multibyte coordinate from `crates/hyperdrc/proptest-regressions/excellon.txt`
+in `crates/hyperdrc/src/excellon.rs`. Check its line, typed rejection,
+invalidation of modal position and recovery at a complete hit.
+The two names from `crates/hyperdrc/proptest-regressions/ipc356.txt`
+remain explicit in `crates/hyperdrc/src/ipc356/regressions.rs`.
+The loose-record generator no longer generates slash.
+
+Use −4606/19529 from
+`crates/hyperreal/proptest-regressions/real/convert.txt` directly in
+`crates/hyperreal/src/real/convert.rs`. Integer division gives
+binary32 and binary64 magnitudes rounded up. Check bits in either
+cache order and after negation. Reject the cached rounded proposal
+as an exact dyadic view (P4, P6, P8, P10, P35–P38).
+
+Both profiles passed 75 parser tests. Hyperreal passed 33/35/39/43
+conversion tests for neither, binary32, binary64 and both cache
+features, and 43 with all features. Clippy, private docs and expanded
+registrations (2,400 HyperDRC and 1,037/1,142 Hyperreal) passed.
+The two source files have 172 documented declarations per profile
+and 48 derived members without separate prose. Formatting, 22 inventory
+tests and 115 integration digests passed. Full workflows waived.
+
+Local evidence branch `rustdoc-parser-rounding-20261218` at
+`b1cf27532ffda08567e218f704bd53b5a9d7ecca` retains `docs/evidence/2026-12-18-parser-rounding`
+(24 files, 1,157,596 bytes, digest `e798fbf380a947aabfe41052123b1ddc3ff28b4322babc08321df1a299007b29`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

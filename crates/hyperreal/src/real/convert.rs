@@ -974,6 +974,36 @@ mod tests {
         ));
     }
 
+    /// For the saved −4606/19529 the normalized exponent is −3. Dividing
+    /// 4606 shifted by 26 and 55 bits leaves remainders 16962 and 13777.
+    /// Both exceed half the denominator, so round the magnitude up in
+    /// either format, regardless of which approximation was cached first.
+    #[test]
+    fn saved_negative_rational_rounds_independently_of_cache_order() {
+        for wide_first in [false, true] {
+            let value = Real::new(Rational::fraction(-4606, 19529).unwrap());
+            if wide_first {
+                assert_eq!(
+                    value.to_f64_lossy().unwrap().to_bits(),
+                    0xbfce_3079_dbcb_32b8
+                );
+            }
+            assert_eq!(value.to_f32_lossy().unwrap().to_bits(), 0xbe71_83cf);
+            assert_eq!(
+                value.to_f64_lossy().unwrap().to_bits(),
+                0xbfce_3079_dbcb_32b8
+            );
+            assert_eq!(value.to_f32_lossy().unwrap().to_bits(), 0xbe71_83cf);
+            assert_eq!(value.exact_dyadic_f64_cached(), None);
+            let opposite = -&value;
+            assert_eq!(
+                opposite.to_f64_lossy().unwrap().to_bits(),
+                0x3fce_3079_dbcb_32b8
+            );
+            assert_eq!(opposite.to_f32_lossy().unwrap().to_bits(), 0x3e71_83cf);
+        }
+    }
+
     #[test]
     /// Require one-third to decline the exact binary64 view without marking eligibility or filling the cache.
     fn certified_primitive_view_rejects_non_dyadic_rationals() {
