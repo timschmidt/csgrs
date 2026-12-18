@@ -47,3 +47,28 @@ no mappings, an exact-threshold pass, build and gate failures, compiler
 diagnostics and raw-profile cleanup. Compiler diagnostics go to standard
 error so they survive deletion of the temporary Cargo artifact stream.
 The fixture removes its temporary crate and build products on exit.
+
+## Documentation inside Rust blocks
+
+Private Rustdoc skips declarations inside function bodies and other blocks.
+The separate `rustdoc-locals` binary uses the same Rust parser as the LLVM
+reporter. From the repository root, check tracked working tree sources with
+
+```sh
+git ls-files -z -- '*.rs' | cargo run --quiet --locked --release \
+    --manifest-path scripts/coverage-lines/Cargo.toml --bin rustdoc-locals
+```
+
+Supply a nonempty list of NUL-terminated UTF-8 paths on standard input.
+Each occurrence contributes to the count. A gap prints the path, one-based
+line and column, and identifier or tuple field. Exit 0 means every visited
+declaration has nonblank literal documentation, 1 reports gaps, and 2
+indicates an input or parse error.
+
+The scan includes disabled branches, local functions, constants, statics,
+types, fields, variants, modules, associated items, foreign declarations
+and macro definitions. It skips local variable bindings, imports and macro
+token bodies. It cannot evaluate conditional or computed documentation.
+Check those cases and generated items in the relevant compiler expansions
+and private Rustdoc builds. A literal comment still needs semantic review.
+The default executable remains the LLVM line reporter.

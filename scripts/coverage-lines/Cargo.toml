@@ -3,6 +3,11 @@ name = "coverage-lines"
 version = "0.1.0"
 edition = "2021"
 publish = false
+default-run = "coverage-lines"
+
+[[bin]]
+name = "rustdoc-locals"
+path = "src/rustdoc_locals.rs"
 
 # Standalone host tool; its parser dependencies do not enter the geometry crates.
 [workspace]

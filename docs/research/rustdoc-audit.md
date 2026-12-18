@@ -57503,6 +57503,41 @@ Local evidence branch `rustdoc-brep-kernel-20261218` at
 `7c6c3cbbc9fb2763a24be87ecace69aef3496eec` retains `docs/evidence/2026-12-18-brep-kernel`
 (52 files, 717,840 bytes, digest `1c97ea4ae5710bbbb2bd258f91ee6566777919616078e3e2b06ec440e400bb4b`).
 
+## Block-local documentation inventory (18 December 2026)
+
+At `5e4da3eb1064e04b6a2d2519cb7e6466e052af32`, a private Rustdoc build omitted all 25
+local benchmark constants documented in the preceding entry. P37
+requires accounting separately for this source surface. Reviewed
+`scripts/coverage-lines/Cargo.toml`, `scripts/coverage-lines/README.md`,
+`scripts/coverage-lines/src/main.rs` and the new
+`scripts/coverage-lines/src/rustdoc_locals.rs`. The standalone package
+already supplies the necessary parser. Its default executable is
+unchanged. The [local declaration command](../../scripts/coverage-lines/README.md#documentation-inside-rust-blocks)
+accepts a NUL-delimited path list. It reports declarations needing
+review even in inactive configurations. It does not expand macros,
+interpret computed documentation or review meaning.
+
+On 3,417 tracked Rust paths the command returned 1 with 1,134/1,243
+literal descriptions. Matched all 109 gaps by path, line, name and
+multiplicity to the earlier visitor on the parent. The 42 affected
+files include 62 gaps in Hypercurve, 42 in HyperDRC, three in Hypermesh
+and one each in Hyperinterval and Hypercircuit. The selected worker,
+benchmark and tool sources passed 27/27. This is a separate source
+inventory with open gaps.
+
+The initial derived default had no attached prose. The documented
+file-scope initializer replaces it. Private HTML and JSON passed,
+with 34/34 named items in the ordinary scanner and 36/36 with test
+configuration, including the generated visitor methods. All four
+expanded tests had descriptions and matched the executable list.
+Passed the four scanner tests, four reporter tests, native LLVM
+runner, Clippy with warnings denied, both formatting checks,
+115 integration hashes and 20 audit tests. Full workflows were waived.
+
+Local evidence branch `rustdoc-local-docs-20261218` at
+`6649d46052d0877cad7d57c9cd1b6cb95dd9ee87` retains `docs/evidence/2026-12-18-local-docs`
+(34 files, 662,940 bytes, digest `2bf1222b626028d699309951d66eb2fcb783904b8c3641e585b624ba9fc6f3dc`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
