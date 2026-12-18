@@ -7378,11 +7378,7 @@ mod tests {
             [true, true],
         );
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-            let build = || {
-                RationalBezierOverlapParameterCorrespondence2::for_overlap(
-                    &first, &second, &overlap, &policy,
-                )
-            };
+            let build = || OverlapMap::for_overlap(&first, &second, &overlap, &policy);
             after_denial(|| {
                 assert!(matches!(
                     build(),
@@ -7392,10 +7388,7 @@ mod tests {
             let map = decided(build());
             assert!(matches!(
                 map,
-                RationalBezierOverlapParameterCorrespondence2::RangeProjective {
-                    reversed: true,
-                    ..
-                }
+                OverlapMap::RangeProjective { reversed: true, .. }
             ));
             let t = BezierParameter2::Exact(r!(1 / 2));
             let s = BezierParameter2::Exact(r!(1 / 3));
@@ -7458,7 +7451,6 @@ mod tests {
     fn retained_unit_cuts_follow_reversed_correspondences() {
         use crate::bezier_offset::exact_selected_fiber_parameter_for_test;
         use crate::test_support::{decided_ok, sqrt_half_parameter};
-        type Map = RationalBezierOverlapParameterCorrespondence2;
         let controls = vec![pt!(0, 0), pt!(1, 1), pt!(2, 0)];
         let source = RationalBezier2::try_new(controls.clone(), vec![r!(1); 3]).unwrap();
         let projective = RationalBezier2::try_new(controls, vec![r!(1), r!(2), r!(4)]).unwrap();
@@ -7489,13 +7481,14 @@ mod tests {
                             (&source, &target, t.clone(), expected.clone()),
                             (&target, &source, expected, t),
                         ] {
-                            let mapped = decided_ok(Map::map_region_parameter_between_curves(
-                                from,
-                                to,
-                                &selected(input),
-                                &policy,
-                            ))
-                            .unwrap();
+                            let mapped =
+                                decided_ok(OverlapMap::map_region_parameter_between_curves(
+                                    from,
+                                    to,
+                                    &selected(input),
+                                    &policy,
+                                ))
+                                .unwrap();
                             assert_eq!(
                                 decided_ok(
                                     mapped
@@ -7515,16 +7508,15 @@ mod tests {
     #[test]
     fn overlap_maps_preserve_work_refusal_and_retry() {
         use crate::test_support::{after_denial, weighted_cubic};
-        type Map = RationalBezierOverlapParameterCorrespondence2;
         let first = weighted_cubic();
         let second = first.reversed();
         let unit = BezierParameterRange2::from_exact(r!(0), r!(1));
         let p = BezierParameter2::Exact(r!(0));
         let cut = CurveParameter2::from(p.clone());
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-            let map = crate::test_support::decided(Map::new(&first, &second, &policy));
+            let map = crate::test_support::decided(OverlapMap::new(&first, &second, &policy));
             let direct =
-                || Map::map_parameter_between_curves(&first, &second, &p, &policy).unwrap();
+                || OverlapMap::map_parameter_between_curves(&first, &second, &p, &policy).unwrap();
             let forward = || {
                 map.map_first_to_second(&p, &unit, &unit.reversed(), &policy)
                     .unwrap()
@@ -8004,6 +7996,7 @@ mod tests {
         }
     }
 
+    use super::RationalBezierOverlapParameterCorrespondence2 as OverlapMap;
     use super::*;
 
     /// The unit curves (t², t³) and (u², 1−u³) meet only at t = u = ∛(1/2).
@@ -8528,11 +8521,8 @@ mod tests {
                             CurveOverlapOrientation2::Same
                         }
                     );
-                    let correspondence = crate::test_support::decided(
-                        RationalBezierOverlapParameterCorrespondence2::new(
-                            &first, &second, &policy,
-                        ),
-                    );
+                    let correspondence =
+                        crate::test_support::decided(OverlapMap::new(&first, &second, &policy));
                     for t in [Real::zero(), r!(1 / 3), Real::one()] {
                         let parameter = BezierParameter2::Exact(t.clone());
                         let mut expected = (&t / (Real::from(2) - &t)).unwrap();
@@ -9724,9 +9714,8 @@ mod tests {
                     first.image_overlap(second, &policy),
                     Classification::Decided(RationalBezierSharedComponentReplay::Overlap(_))
                 ));
-                let correspondence = crate::test_support::decided(
-                    RationalBezierOverlapParameterCorrespondence2::new(&first, second, &policy),
-                );
+                let correspondence =
+                    crate::test_support::decided(OverlapMap::new(&first, second, &policy));
                 let Classification::Decided(Some(mapped)) = correspondence
                     .map_first_to_second(&first_parameter, &unit, &unit, &policy)
                     .unwrap()

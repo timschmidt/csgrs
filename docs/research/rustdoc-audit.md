@@ -57724,6 +57724,34 @@ Local evidence branch `rustdoc-offset-kernels-20261218` at
 `293ade50340ba9e6802e4cb63f61753ca9486d10` retains `docs/evidence/2026-12-18-offset-kernels`
 (29 files, 882,998 bytes, digest `539e48b510959944621d776caad740d2e6144a5cb5d26f7b4e2cc4f468fab4e8`).
 
+## Region evidence and parameter fixtures (18 December 2026)
+
+At `0a6e5a54f3989bf0b1453a8b13d4b49aca74a700` traced the shared strict empty region,
+ordered role certificates, line endpoint substitution and the round
+erosion strip limit in `crates/hypercurve/src/bezier_region.rs`.
+Reviewed candidate packing in `crates/hypercurve/src/events.rs`
+and the affected fixtures in `crates/hypercurve/src/bezier_region/tests.rs`,
+`crates/hypercurve/src/curve_region_boolean/certified_successor_tests.rs`,
+`crates/hypercurve/src/nurbs/api_tests.rs` and
+`crates/hypercurve/src/rational_bezier_general.rs` (P8, P9, P12–P20).
+Use the shared certainty assertion during self-crossing region reentry
+and require certified construction and both certified classifications
+for the signed rectangles. One test import replaces two local aliases
+for the rational correspondence. Production behavior is unchanged.
+
+The six files went from 11/25 to 22/22 local descriptions. All 114
+selected all-feature release tests passed. Private HTML and expanded
+JSON passed with warnings denied. All 2,905 test registrations matched
+the executable names and had descriptions. All 13,340 ordinary and
+14,356 test non-derived items had prose. The corresponding 1,718
+and 1,721 derived members still lack direct text. Passed library and
+test Clippy, formatting, 115 integration digests and 20 inventory
+tests. Full workflows waived.
+
+Local evidence branch `rustdoc-region-locals-20261218` at
+`cc3ed0ae738da8defeb4aba304724a07bb2bf8bc` retains `docs/evidence/2026-12-18-region-locals`
+(19 files, 843,162 bytes, digest `f10242ae7935d139a30d1016ed0996022c74240934ba64531f7894b34c1edee4`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

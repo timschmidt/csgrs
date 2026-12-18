@@ -2279,6 +2279,8 @@ fn homogeneous_nurbs_unclamped_and_discontinuous_edits_preserve_parameterization
 /// Check the selected knot side across a sequence of discontinuous spans in both spline families.
 #[test]
 fn spline_parameter_search_preserves_every_discontinuous_knot_side() {
+    /// Use 65 linear spans of increasing width with repeated knots and
+    /// disjoint endpoint values to distinguish both one-sided limits.
     const SPANS: i32 = 65;
     let controls: Vec<_> = (0..SPANS)
         .flat_map(|i| [p(2 * i, 0), p(2 * i + 1, 0)])

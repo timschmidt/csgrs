@@ -16484,6 +16484,8 @@ fn nonuniform_rational_line_images_use_exact_geometric_moments() {
 /// stays inside and the right probe lies outside.
 #[test]
 fn explicit_signed_loops_classify_after_regularization() {
+    /// Close four line segments counterclockwise for increasing x limits
+    /// and fixed horizontal sides at y = −3 and 3.
     fn rectangle(min_x: i32, max_x: i32) -> CurvePath2 {
         let corners = [p(min_x, -3), p(max_x, -3), p(max_x, 3), p(min_x, 3)];
         CurvePath2::try_new(
@@ -16499,25 +16501,27 @@ fn explicit_signed_loops_classify_after_regularization() {
         .unwrap()
     }
 
+    use crate::test_support::certified;
     let policy = CurveContext::STRICT;
-    let region = CurveRegion2::try_from_boundary_paths_with_loop_semantics_with_policy(
-        &[rectangle(-3, 3), rectangle(1, 7)],
-        &[CurveRegionLoopRole::Material, CurveRegionLoopRole::Hole],
-        &[FillRule::NonZero, FillRule::NonZero],
-        &policy,
-    )
-    .unwrap()
-    .into_value();
+    let region = certified(
+        CurveRegion2::try_from_boundary_paths_with_loop_semantics_with_policy(
+            &[rectangle(-3, 3), rectangle(1, 7)],
+            &[CurveRegionLoopRole::Material, CurveRegionLoopRole::Hole],
+            &[FillRule::NonZero, FillRule::NonZero],
+            &policy,
+        )
+        .unwrap(),
+    );
     assert_eq!(
         region
             .classify_point_with_policy(&p(-2, 0).into(), &policy)
-            .map(CurveOutcome::into_value),
+            .map(certified),
         Ok(Classification::Decided(RegionPointLocation::Inside))
     );
     assert_eq!(
         region
             .classify_point_with_policy(&p(2, 0).into(), &policy)
-            .map(CurveOutcome::into_value),
+            .map(certified),
         Ok(Classification::Decided(RegionPointLocation::Outside))
     );
 }

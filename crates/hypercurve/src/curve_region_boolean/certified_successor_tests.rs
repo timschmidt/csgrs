@@ -5179,10 +5179,7 @@ fn finite_parallel_self_contacts_retain_active_domain() {
 /// boundary point on successive generations.
 #[test]
 fn finite_self_crossing_regions_retain_boundary_ownership_on_reentry() {
-    fn certified<T>(outcome: CurveOutcome<T>) -> T {
-        assert_eq!(outcome.certainty, crate::CurveCertainty::Certified);
-        outcome.value
-    }
+    use crate::test_support::certified;
     let p = Point2::from_values;
     let q = |n, d| (Real::from(n) / Real::from(d)).unwrap();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {

@@ -674,6 +674,8 @@ fn intersect_contours_with_retained_line_candidates(
             (self.0 >> 16) as u16
         }
     }
+    /// Require four bytes per queued crossing at compile time so packing
+    /// the two checked segment indices cannot silently grow the record.
     const _: () = assert!(std::mem::size_of::<Candidate>() == 4);
 
     let mut candidates = Vec::new();

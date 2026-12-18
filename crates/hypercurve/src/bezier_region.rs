@@ -317,6 +317,8 @@ fn retained_region_has_strict_materialized_connectivity(
 /// Share the strictly normalized empty set, including its empty ownership,
 /// side and line-image proofs. Qualified empty results need their own state.
 fn shared_empty_curve_region_data() -> Arc<CurveRegionData2> {
+    /// Initialize the strict empty region once. Clones share its empty
+    /// role, side and line-image certificates.
     static EMPTY: OnceLock<Arc<CurveRegionData2>> = OnceLock::new();
     Arc::clone(EMPTY.get_or_init(|| {
         let mut data = CurveRegionData2::new(Vec::new());
@@ -610,6 +612,8 @@ pub enum CurveRegionLoopRole {
 
 /// Share the common outer-loop and hole pair, preserving all other role sequences.
 fn shared_curve_region_loop_roles(roles: Vec<CurveRegionLoopRole>) -> Arc<[CurveRegionLoopRole]> {
+    /// Intern only the ordered pair of material followed by a hole.
+    /// Reversing the order changes which loop owns each role.
     static MATERIAL_HOLE: OnceLock<Arc<[CurveRegionLoopRole]>> = OnceLock::new();
     match roles.as_slice() {
         [CurveRegionLoopRole::Material, CurveRegionLoopRole::Hole] => MATERIAL_HOLE
@@ -621,7 +625,9 @@ fn shared_curve_region_loop_roles(roles: Vec<CurveRegionLoopRole>) -> Arc<[Curve
 
 /// Reuse one- and two-component material certificates and allocate larger lists on demand.
 fn shared_all_material_curve_region_loop_roles(role_count: usize) -> Arc<[CurveRegionLoopRole]> {
+    /// Share the role list for one certified material loop.
     static ONE_MATERIAL: OnceLock<Arc<[CurveRegionLoopRole]>> = OnceLock::new();
+    /// Reuse both material entries when neither loop bounds a hole.
     static TWO_MATERIAL: OnceLock<Arc<[CurveRegionLoopRole]>> = OnceLock::new();
     match role_count {
         1 => ONE_MATERIAL
@@ -1738,6 +1744,8 @@ fn share_line_image_vertices(fragments: &mut [BezierSplitFragment2], policy: &Cu
     if policy.permits_approximate_512() || policy.is_edge_preview() {
         return;
     }
+    /// Recognize a materialized quadratic with a retained exact line
+    /// image. Collinearity alone would not establish that evidence.
     fn is_line(fragment: &BezierSplitFragment2) -> bool {
         matches!(
             fragment,
@@ -1747,6 +1755,8 @@ fn share_line_image_vertices(fragments: &mut [BezierSplitFragment2], policy: &Cu
             } if curve.retained_exact_line_image().is_some()
         )
     }
+    /// Borrow a stored endpoint in traversal order. Decline retained
+    /// fragments and general rational curves needing projection.
     fn endpoint(fragment: &BezierSplitFragment2, at_end: bool) -> Option<&Point2> {
         let BezierSplitFragment2::Materialized { curve, .. } = fragment else {
             return None;
@@ -1760,6 +1770,9 @@ fn share_line_image_vertices(fragments: &mut [BezierSplitFragment2], policy: &Cu
         };
         Some(if at_end { end } else { start })
     }
+    /// Substitute an already equal vertex without moving either trim.
+    /// Decline unsupported storage, lines carrying tangent contacts
+    /// and failed line reconstruction so the old fragment survives.
     fn with_endpoint(
         fragment: &BezierSplitFragment2,
         point: &Point2,
@@ -4925,6 +4938,8 @@ impl CurveRegion2 {
     /// squared without roots. Other carriers, unrepresented coordinates or
     /// large boundaries decline.
     fn boundary_fits_strip_narrower_than(&self, radius: &Real, policy: &CurveContext) -> bool {
+        /// Limit the quadratic search over chord directions and controls
+        /// across all loops. Larger boundaries take the ordinary offset path.
         const MAX_STRIP_FRAGMENTS: usize = 256;
         let mut points = Vec::new();
         let mut chords = Vec::new();
