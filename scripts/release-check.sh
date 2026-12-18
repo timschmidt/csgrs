@@ -191,6 +191,13 @@ for package in meta["packages"]:
 print(f"resolution: {len(crates)} released crates from packages, nothing from {root}")
 EOF
 
+echo "== documenting csgrs from the unpacked release"
+# The checkout can supply assets missing from the archive, including the
+# embedded landing-page image. Resolve csgrs through the verified consumer.
+(cd "${consumer}" && CARGO_TARGET_DIR="${target}/consumer" \
+  RUSTDOCFLAGS="" CARGO_ENCODED_RUSTDOCFLAGS=-Dwarnings "${cargo_command[@]}" \
+  doc --locked --no-deps --lib -p csgrs)
+
 echo "== testing the shipped user path's acceptance checks"
 (cd "${consumer}" && CARGO_TARGET_DIR="${target}/consumer" "${cargo_command[@]}" \
   test --locked --bin user_path)

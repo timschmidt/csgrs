@@ -154,8 +154,13 @@ Run these after the last change, in addition to the
    cannot leak between crates or be overridden by ambient rustdoc flags. A
    compiled two-crate regression fixture checks these properties on the selected
    compiler. Missing packages and metadata keys that the local helper does not
-   implement fail explicitly. This is a local workspace check, not an archive-only
-   check or the hosted docs.rs target, nightly-toolchain and environment matrix. Add `--toolchain 1.95.0` to repeat
+   implement fail explicitly.
+
+   After unpacking, the script builds the public csgrs library docs
+   through the external consumer with its locked dependencies and
+   warnings denied. This catches missing archive assets such as the
+   embedded landing-page image. The checks run locally. Hosted docs.rs
+   targets and toolchains remain separate. Add `--toolchain 1.95.0` to repeat
    everything on the minimum supported compiler. The `release` job of
    `.github/workflows/rust.yml` runs it on stable and on 1.95.0.
 

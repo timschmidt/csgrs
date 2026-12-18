@@ -55905,6 +55905,37 @@ Local evidence branch `rustdoc-wasm-descriptors-20261217` at
 `3b73e9b07ec3547282c990482804eeb3b05e66e5` retains `docs/evidence/2026-12-17-wasm-descriptors`
 (50 files, 1,046,533 bytes, digest `8b6f3730e5ca84270a3d1a468f3592f96dfd871a03fdbae49cf9244f61f77363`).
 
+## Packaged csgrs documentation (17 December 2026)
+
+At `e91c74b62ae83682f6323e25462e8e799b81e5b0` the include list in `Cargo.toml` omitted
+`docs/csg.png`, which the documentation macro in `src/lib.rs` reads
+relative to the manifest. Workspace Rustdoc had the image. Documenting
+the extracted csgrs archive panicked in the macro (P35, P37). The
+corrected package list adds only that file. The packaged library with
+WASM enabled rendered the 205,211 original PNG bytes and all 16 binding
+conversion sections.
+
+Reviewed the unpacking, consumer resolution and Rustdoc checks in
+`scripts/release-check.sh` and the procedure in `docs/RELEASE.md`.
+The new regression builds public csgrs docs from the external consumer
+after its lockfile and package paths have been verified. The command
+failed against the original archive with the same missing-image panic.
+On the corrected archive it passed on Rust 1.100.0 and 1.95.0. Both
+landing pages embedded the original image. Both release documentation
+fixtures passed with ambient flags isolated.
+
+Packaged all 21 release crates with package build verification disabled
+for this focused run. The offline consumer initially lacked a compatible
+js-sys resolution. Normal resolution succeeded and all 21 local
+dependencies resolved from the unpacked packages. Both tests used
+the new lockfile. Shell syntax, formatting, 115 review hashes,
+19 audit tests and staged replay passed. The full release harness,
+hosted documentation and waived workflows were outside this run.
+
+Local evidence branch `rustdoc-packaged-image-20261217` at
+`cb0efa69bd1759ecbef8727625faf212af3e44b1` retains `docs/evidence/2026-12-17-packaged-image`
+(30 files, 841,127 bytes, digest `28e8a1191d22392b4a2fd0659dc7557f1ec310d0f66c41027a6cad285d58fbd2`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
