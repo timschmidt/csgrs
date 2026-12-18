@@ -58383,6 +58383,44 @@ Local evidence branch `rustdoc-stack-inventory-20261218` at
 `c5ed8aa57d28deadb0ee3992fdd048888481d52c` retains `docs/evidence/2026-12-18-stack-inventory`
 (16 files, 546,418 bytes, digest `8cb97a5858beafd93985e68da3ac288d52b45b55d2cfd5807fe9fe3167a73d50`).
 
+## Cache feature labels and Serde inventories (18 December 2026)
+
+At `a4799709a6d04a331b25cffc1fd2f5c82ca3d762` five labels and two published node
+counts failed `scripts/test-representation-drivers.py` (P26, P29, P33,
+P35–P37). In `crates/hyperreal/src/real/convert.rs` binary64 views
+survive without optional features. Either feature allows retaining a
+warmed plain rational view on clone in
+`crates/hyperreal/src/real/arithmetic/representation.rs`. Report the
+Cargo switches used by `crates/hyperreal/scripts/representation_coverage.sh`.
+Checked `crates/hyperlimit/scripts/representation_coverage.sh`,
+`crates/hyperlattice/scripts/representation_coverage.sh` and
+`crates/hypersolve/scripts/representation_coverage.sh` as well.
+Captured all 17 invocations and resolved their features with Cargo.
+Arguments and cache expectations matched the parent.
+
+Corrected `crates/hyperreal/README.md`, `crates/hyperreal/COVERAGE.md`,
+`crates/hypersolve/PERFORMANCE.md` and `crates/hypertri/PERFORMANCE.md`.
+Checked the 70 private nodes and 18 shared constants in both Serde tests
+and corrected `crates/hyperlimit/README.md` and
+`crates/hyperlimit/PERFORMANCE.md`. Added both regressions to
+`.github/workflows/workspace.yml`. Passed five cache checks, seven
+README tests and 114 Hyperreal executions across the five configurations
+in each of two builds (unoptimized and opt-level 1 with assertions and
+overflow checks). Other crates' full matrices were not rerun.
+
+Ran one release iteration per row through
+`crates/hyperreal/scripts/memory_profile.sh` (20 recipes),
+`crates/hyperlattice/scripts/allocation_profile.sh` (88 rows) and
+`crates/hypersolve/scripts/allocation_profile.sh` (66 default rows,
+36 migration rows with 30 parseable replay reports). Each rejected
+zero. These checks establish invocation and output shape only.
+ShellCheck, Zizmor, formatting, 22 inventory tests and 115 integration
+digests passed. Full workflows waived.
+
+Local evidence branch `rustdoc-representation-drivers-20261218` at
+`dca7fc5d014e2ed3d57cd5741049476143997636` retains `docs/evidence/2026-12-18-representation-drivers`
+(33 files, 579,814 bytes, digest `850e33d3da7572a935d8bf1eecd9c1011fc6e9a4e0bcefb8e7f746b438e962db`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

@@ -41,6 +41,8 @@ jobs:
           RUSTUP_TOOLCHAIN=nightly python3 -B scripts/test-rustdoc-tests.py
       - name: Check crate workflow paths against enabled library dependencies
         run: python3 -B scripts/test-workflow-paths.py
+      - name: Check representation driver labels and documented inventories
+        run: python3 -B scripts/test-representation-drivers.py
       - name: Check documentation inside Rust blocks
         shell: bash
         run: |

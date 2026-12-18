@@ -5,8 +5,8 @@ repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${repo_dir}"
 
 # Hyperreal's primitive approximation caches are dependency-only features.
-# Exercise every cache layout so solver proofs are not validated under only
-# one `Real` storage configuration.
+# Exercise all four feature combinations. Every build can retain F64 views.
+# Only the final run enables all solver features.
 cargo test --locked --no-default-features --test real_representations
 cargo test --locked --no-default-features \
     --features hyperreal/cached-f32-approx \

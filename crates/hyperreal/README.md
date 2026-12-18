@@ -325,8 +325,15 @@ and carriers are hidden from rendered rustdoc and documented in source.
 | `simple` | no | Enables `Simple` and the `hyperreal` calculator binary. |
 | `serde` | no | Enables JSON and CBOR serialization APIs and serializable expression types. |
 | `cached-f32-approx` | no | Caches selected `f32` approximation paths. |
-| `cached-f64-approx` | no | Retains selected `f64` views across exact-rational clones. |
+| `cached-f64-approx` | no | Without `cached-f32-approx`, stores a binary64 view on selected rational-to-binary32 conversions. |
 | `dispatch-trace` | no | Records internal dispatch and rational-growth counters for development. |
+
+Even with both cache features off, `Real::to_f64_lossy` reads and stores
+binary64 views. A plain rational clone starts with an empty cache in
+that configuration. Either feature lets a plain rational clone retain
+its warmed view and lets binary32 conversion reuse a suitable binary64
+view. An existing binary64 entry takes precedence over storing a binary32
+entry.
 
 Enable the optional expression language with the `simple` feature in the
 source checkout.

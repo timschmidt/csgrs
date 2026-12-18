@@ -39,7 +39,7 @@ primitive-cache feature combinations and checks whether private F32 cache
 states are actually present or absent as configured.
 
 The finite matrix also exhausts all four `RationalStorageClass` variants, all
-five `PrimitiveFloatStatus` variants for both binary32 and binary64, all 57
+five `PrimitiveFloatStatus` variants for both binary32 and binary64, all 70
 private `Computable::Approximation` node variants, and all 18 shared-constant
 payloads. Exhaustive Rust matches make additions to the public enums fail to
 compile; Serde unknown-variant probes do the same for Hyperreal's private class,

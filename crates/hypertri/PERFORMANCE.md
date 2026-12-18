@@ -22,8 +22,9 @@ Hyperreal certificate classes and all eight public structural kinds. The
 integration matrix exercises every ordered class pair and every class across
 earcut, ordinary and spatial Delaunay, crossing and convex-hull CDT,
 topology-only CDT, D-dimensional Delaunay, and runtime selection. The same
-matrix passes with no approximation cache, each cache independently, and both
-`cached-f32-approx` and `cached-f64-approx` together. Variable-depth opaque
+matrix exercises all four combinations of `cached-f32-approx` and
+`cached-f64-approx`. Current Hyperreal builds cache binary64 views even
+with both optional features off. Variable-depth opaque
 expression DAGs extend the same corpus under ASan fuzzing.
 
 The historical instrumentation run across minimal, executor-free runtime,

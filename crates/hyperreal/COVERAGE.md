@@ -14,7 +14,7 @@ Matrices, property tests and fuzzing sample values and graph topologies.
 | Private shared constant | 18 | One construction/evaluation per tag plus serde drift probe |
 | `RationalStorageClass` | 4 | Zero, word-sized, multi-limb, and very-large representatives |
 | `PrimitiveFloatStatus` | 5 per primitive type | Zero, normal, subnormal/underflow, overflow, and unknown representatives for both binary32 and binary64 |
-| Primitive approximation cache | Every compiled state | Empty, finite, and overflow values under no cache, binary32-only, binary64-only, and dual-cache builds |
+| Primitive approximation cache | Four feature combinations | Empty, finite and overflow entries, including binary64 views with both optional features off |
 | Cancellation state | 2 | Clear and already-signaled abort handles on exact, symbolic, and opaque values |
 
 The 22 optimized `Real` certificates are:
@@ -43,15 +43,18 @@ requires all rotations, covering the 484 ordered pairs on fixed-input replay.
 
 ## Feature matrix
 
-Run the focused representation contract in every primitive-cache state and in
-the all-feature serde state:
+Run the focused representation tests with neither optional cache feature,
+each separately, both together and all features including Serde. Every
+build retains binary64 views. Either cache feature lets a plain rational
+clone retain its warmed view. Only `cached-f32-approx` enables storing
+binary32 entries.
 
 ```sh
 scripts/representation_coverage.sh
 ```
 
-Run instrumented coverage across no features, each primitive cache
-independently, both caches, serde, the Simple expression language, all
+Run instrumented coverage across no features, each cache feature
+independently, both features, serde, the Simple expression language, all
 features, examples, binaries, and all benchmark fixtures:
 
 ```sh

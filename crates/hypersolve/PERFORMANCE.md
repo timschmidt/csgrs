@@ -3370,9 +3370,9 @@ fuzz target also build shared opaque computable DAGs with variable depth and
 topology, covering the open-ended representation beyond the finite optimized
 certificate set.
 
-`scripts/representation_coverage.sh` runs that matrix with neither primitive
-cache, the f32 cache, the f64 cache, and both caches plus all Hypersolve
-features. `scripts/coverage.sh` merges the no-feature, dispatch-trace, and
+`scripts/representation_coverage.sh` runs that matrix with neither optional
+cache feature, each separately and both together with all Hypersolve
+features. Binary64 views remain available in every configuration. `scripts/coverage.sh` merges the no-feature, dispatch-trace, and
 all-target/benchmark-fixture configurations with LLVM source coverage. The
 2026-08-30 run covered 29,629 of 34,790 production executable lines (85.17%)
 after excluding trailing inline test modules. The complete instrumented source

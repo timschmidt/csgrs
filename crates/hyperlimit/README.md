@@ -275,8 +275,8 @@ coverage across all eight public Hyperreal structural kinds, all twenty-two
 optimized class certificates, every rational storage class and primitive range
 status, primitive-float imports, every optional primitive-cache feature
 combination, cache and abort state, JSON/CBOR forms, and unresolved opaque
-policy behavior. Serde drift probes additionally enumerate all 57 private
-computable node tags and all 18 shared constants; every representative is
+policy behavior. Serde drift probes additionally enumerate all 70 private
+computable node tags and all 18 shared constants. Each representative is
 evaluated, round-tripped, embedded in an opaque `Real`, and crossed through
 predicate families. A new finite representation cannot silently escape the
 matrix. Opaque computable expression topology is unbounded, so variable-depth
