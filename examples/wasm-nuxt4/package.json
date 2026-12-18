@@ -7,18 +7,21 @@
     "dev": "nuxt dev",
     "generate": "nuxt generate",
     "preview": "nuxt preview",
-    "postinstall": "nuxt prepare"
+    "postinstall": "nuxt prepare",
+    "test": "node --test viewer.test.mjs"
   },
   "dependencies": {
-    "@tresjs/cientos": "^5.0.0",
+    "@tresjs/core": "5.0.1",
     "@tresjs/nuxt": "^5.0.1",
-    "csgrs-js": "^0.20.1",
+    "csgrs-js": "0.20.1",
     "nuxt": "^4.0.3",
     "three": "^0.180.0",
     "vue": "^3.5.18",
     "vue-router": "^4.5.1"
   },
   "devDependencies": {
+    "@types/three": "0.180.0",
+    "playwright-core": "1.56.1",
     "vite-plugin-top-level-await": "^1.6.0",
     "vite-plugin-wasm": "^3.5.0"
   }

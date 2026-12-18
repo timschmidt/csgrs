@@ -59273,6 +59273,51 @@ Local evidence branch `rustdoc-cgal-fixture-20261218` at
 `15382b5cf80b6ae5717265ed04edbd963fe67fff` retains `docs/evidence/2026-12-18-cgal-fixture`
 (40 files, 555,466 bytes, digest `d2cb99a24110f0ef0cbcaec6ee80206bc73edc0253fbca46aca2e647ee0d99e9`).
 
+## Nuxt viewer and published WASM bindings (18 December 2026)
+
+At `2c0d720ce2cc1e9a927d469b2fa66888437267cf`, the installed package lacked the local
+curve type, two routes displayed errors, four discarded the draw
+indices, home navigation produced a double slash and the old animation
+kept running. Reproduced seven application type errors. Checked
+`examples/wasm-nuxt4/.gitignore`, `examples/wasm-nuxt4/tsconfig.json`,
+`examples/wasm-nuxt4/nuxt.config.ts`, `examples/wasm-nuxt4/app/app.vue`
+and the empty `examples/wasm-nuxt4/composables/useWasm.ts`. Checked
+the source and integrity fields of all 914 original and 894 revised
+locked sources in `examples/wasm-nuxt4/yarn.lock`. No review of
+third-party internals beyond the bindings and affected renderer paths.
+
+`examples/wasm-nuxt4/package.json` and
+`examples/wasm-nuxt4/composables/useCsgrsJs.ts` use the same published
+0.20.1 module for code and types. Checked array layout and indexed
+geometry disposal in `examples/wasm-nuxt4/types/index.ts` and
+`examples/wasm-nuxt4/components/Viewer.vue`. The sampled disk's
+expanded sketch data had 90 corners but referenced only 32. The mesh
+export references all 90. Use it for both profile rows and perform
+the sweep before placement. Corrected the elapsed time and checked
+the route and model definitions in
+
+- `examples/wasm-nuxt4/app/layouts/default.vue`
+- `examples/wasm-nuxt4/app/pages/index.vue`
+- `examples/wasm-nuxt4/app/pages/primitives.vue`
+- `examples/wasm-nuxt4/app/pages/array-boolean.vue`
+- `examples/wasm-nuxt4/app/pages/bigger-boolean.vue`
+- `examples/wasm-nuxt4/app/pages/curve.vue`
+- `examples/wasm-nuxt4/app/pages/animated-booleans.vue`
+
+`examples/wasm-nuxt4/README.md` distinguishes the historical display
+model from this checkout (P6, P9, P20). Frozen installation, application
+type checking, production build and static generation passed.
+`examples/wasm-nuxt4/viewer.test.mjs` passed all six routes in Chromium
+on development, production and static servers, including indexed WebGL
+draws, framing, wireframe and animation cleanup. This is display evidence
+only. Existing Yarn peer and deprecation notices, stale browser data and
+the large bundle warning remain. Formatting, 22 inventory tests and
+115 integration digests passed. Full workflows waived.
+
+Local evidence branch `rustdoc-nuxt-example-20261218` at
+`36b488d1885a9832f47c6ee041db2587ae8f390a` retains `docs/evidence/2026-12-18-nuxt-example`
+(70 files, 660,141 bytes, digest `fbf0124f3bf692fd013979aa8552148439ff1ece8fd9ed3bea9b50a7b6c3901e`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

@@ -1,14 +1,9 @@
-import { BufferAttribute } from 'three';
-
+/** Detached display buffers returned by MeshJs.to_arrays. */
 export interface CsgRsMeshArrays {
-  positions: Float64Array; // vertex positions
-  normals: Float64Array;   // vertex normals
-  indices: Uint32Array;    // face indices
-}
-
-export interface TresBufferGeometryAttributes 
-{
-    position: [ArrayLike<number>, number];
-    normal: [ArrayLike<number>, number];
-    index: [ArrayLike<number>, number];
+  /** Packed XYZ triples in model coordinates. */
+  positions: Float64Array
+  /** One XYZ normal per vertex. */
+  normals: Float64Array
+  /** Vertex indices in triangle order. */
+  indices: Uint32Array
 }

@@ -1,70 +1,49 @@
-# CSGRS WASM Nuxt4 starter template
+# Nuxt 4 mesh viewer
 
-Based on official nuxt4 starter template. 
+This client-side example uses the published **csgrs-js 0.20.1** package.
+Vite loads its JavaScript and WebAssembly together. The six pages build
+primitives, combine meshes, animate cuts, and extrude or sweep profiles.
+Drag to orbit, scroll to zoom, and select **Show Wireframe** to see the
+triangulation.
 
-## Setup
+## Run locally
 
-## Use NPM
+From this directory, with Node.js 24 and Yarn Classic 1.22.22 installed,
+run
 
-```bash
-npm install
-yarn install
-# or your own package manager
-```
-
-## Local CSGRS WASM build
-
-Compile the wasm and JS directly from the main csgrs repo.
-
-```bash
-# make sure you have Rust and Cargo: https://doc.rust-lang.org/cargo/getting-started/installation.html
-cargo install wasm-pack
-wasm-pack build --profile wasm --target bundler --out-dir pkg -- --features wasm
-```
-
-## Nuxt4 setup
-
-Make sure to install dependencies:
-
-```bash
-npm install
-# or
-pnpm install
-# or
-yarn install
-# or
-bun install
-```
-
-## Development Server
-
-Start the development server on `http://localhost:3000`:
-
-```bash
-npm run dev
-pnpm dev
+```sh
+yarn install --frozen-lockfile
 yarn dev
-bun run dev
 ```
 
-## Production
+Open the local URL printed by Nuxt. For a production preview, run
+`yarn build` followed by `yarn preview`. For static hosting, run
+`yarn generate` and serve `.output/public` with WebAssembly MIME support.
 
-Build the application for production:
+## Check the viewer
 
-```bash
-npm run build
-pnpm build
-yarn build
-bun run build
+With the app running, open a second terminal in this directory and run
+
+```sh
+DEMO_URL=http://localhost:3000 CHROMIUM=/usr/bin/chromium yarn test
 ```
 
-Locally preview production build:
+Adjust the URL and Chromium executable path to match your machine.
+The tests use Playwright Core with an installed browser. They exercise all
+six routes, indexed drawing, initial framing, the wireframe toggle, elapsed
+times, and animation cleanup on the return home. The times cover model
+generation and array export, excluding package loading and rendering.
 
-```bash
-npm run preview
-pnpm preview
-yarn preview
-bun run preview
-```
+## Geometry and version limits
 
-Check out the [deployment documentation](https://nuxt.com/docs/getting-started/deployment) for more information.
+The package uses `SketchJs` and `MeshJs.to_arrays()`. The Rust sources
+in this checkout expose [`CurveRegionJs`](../../src/wasm/curve_js.rs)
+and [`MeshJs.toArrays()`](../../src/wasm/mesh_js.rs) with different
+operations and failure contracts. Building a local `pkg/` does not change
+what the viewer loads.
+
+The profile page uses `MeshJs.fromSketch` before export because the
+published `SketchJs.toArrays()` returns overlapping indices for expanded
+triangles. The disk has 32 sides. The viewer converts positions and
+normals to binary32 for display. These meshes and render tests provide no
+exact-geometry, topology or predicate-certainty guarantees.

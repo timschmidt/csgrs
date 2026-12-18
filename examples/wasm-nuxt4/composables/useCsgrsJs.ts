@@ -1,51 +1,32 @@
-// Make sure we get the typing from the csgrs WASM module
-import type { 
-  MeshJs, 
-  CurveRegionJs,
-  PlaneJs, 
-  Matrix4Js,
-} from '../../../pkg/csgrs.js';
+import type { CsgRsMeshArrays } from '../types'
 
-type CsgrsModule = {
-  MeshJs: typeof MeshJs;
-  CurveRegionJs: typeof CurveRegionJs;
-  PlaneJs: typeof PlaneJs;
-  Matrix4Js: typeof Matrix4Js;
-};
+type Package = typeof import('csgrs-js/csgrs.js')
+type Mesh = InstanceType<Package['MeshJs']>
 
-let wasmCache: CsgrsModule | null = null;
-let wasmPromise: Promise<CsgrsModule> | null = null;
+// The bundler initializes the published WASM module once per browser realm.
+// Resolve its types and code from the same package, including on a clean checkout.
+let loaded = false
 
-export const useCsgrsJs = () => 
-{
-  const loadWasm = async (): Promise<CsgrsModule> => 
-  {
-    // If already loaded, return cached instance
-    if (wasmCache) {
-      return wasmCache;
+export function useCsgrsJs() {
+  async function loadWasm() {
+    const csgrs = await import('csgrs-js/csgrs.js')
+    loaded = true
+    return csgrs
+  }
+
+  // Time construction and copying only. The client renders detached arrays
+  // and has no further use for the returned mesh handles.
+  async function generate(build: (csgrs: Package) => Mesh[]) {
+    const csgrs = await loadWasm()
+    const start = performance.now()
+    const solids = build(csgrs)
+    try {
+      const meshes = solids.map(s => s.to_arrays() as CsgRsMeshArrays)
+      return { meshes, metrics: { generation: performance.now() - start } }
+    } finally {
+      for (const solid of solids) solid.free()
     }
+  }
 
-    // If loading is in progress, return the same promise
-    if (wasmPromise) {
-      return wasmPromise;
-    }
-
-    // Start loading
-    wasmPromise = (async () => {
-      const timeStartLoad = performance.now();
-      //const csgrs = await import('../../../pkg/csgrs.js'); // use this is you build locally
-      const csgrs = await import('csgrs-js/csgrs.js');
-      console.log(`WASM load time: ${performance.now() - timeStartLoad} ms`);
-      wasmCache = csgrs;
-      wasmPromise = null; // Reset promise after loading
-      return csgrs;
-    })();
-
-    return wasmPromise;
-  };
-
-  return {
-    loadWasm,
-    isLoaded: () => wasmCache !== null
-  };
-};
+  return { loadWasm, generate, isLoaded: () => loaded }
+}

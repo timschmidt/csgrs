@@ -1,59 +1,30 @@
 <template>
   <div>
     <header>
-        <span id="title"><a href="https://github.com/timschmidt/csgrs/tree/main/examples/nuxt4">csgrs-js</a></span>      
-          <select @change="goToPage($event)">
-            
-            <option 
-              v-for="(description, pagePath) in examplePagesOrdered" 
-              :key="pagePath" 
-              :value="pagePath">
-              {{ (currentPathPage === pagePath) ? '>>' : '' }}{{ description.label }}
-            </option>
-          </select>
-          {{ examplePages[currentPathPage]?.description }}
-    </header> 
+      <span id="title"><a href="https://github.com/timschmidt/csgrs/tree/main/examples/wasm-nuxt4">csgrs-js</a></span>
+      <select aria-label="Example" :value="route.path" @change="goToPage">
+        <option v-for="page in pages" :key="page.path" :value="page.path">{{ page.label }}</option>
+      </select>
+      {{ current?.description }}
+    </header>
     <slot />
   </div>
 </template>
 
 <script setup lang="ts">
-
-const examplePages = ref(
-  {
-     '/': { label: 'Hello Boolean', description: 'With CSGs you can subtract, add/union and intersect meshes to create complex shapes.' },
-     primitives: { label: 'Primitives', description: 'Create basic 3D shapes like boxes, spheres, cylinders, tori and gyroids.' },  
-     'animated-booleans' : { label: 'Animated booleans', description: 'Booleans can be fast enough to animate smoothly!' },
-     'array-boolean' : { label: 'Array boolean', description: 'An array of a lot of boxes with subtracted big box' },
-     'bigger-boolean' : { label: 'Bigger boolean', description: 'More complex shape boolean operations.' },
-     curve : { label: 'Curve regions', description: 'Create filled 2D regions and extrude them into triangle meshes.' },
-  }
-)
-
-// Get current page from route, removing leading slash
+const pages = [
+  { path: '/', label: 'Hello Boolean', description: 'Subtract a sphere from a box.' },
+  { path: '/primitives', label: 'Primitives', description: 'Explore nine mesh constructors.' },
+  { path: '/animated-booleans', label: 'Animated booleans', description: 'Move three solids through a box.' },
+  { path: '/array-boolean', label: 'Array boolean', description: 'Cut a row of 100 boxes.' },
+  { path: '/bigger-boolean', label: 'Bigger boolean', description: 'Cut three shapes from an extruded disk.' },
+  { path: '/curve', label: 'Curve regions', description: 'Extrude and sweep sampled profiles.' },
+]
 const route = useRoute()
-const currentPathPage = computed(() => {
-  return (route.path === '/') ? '/' : route.path.slice(1) // Remove leading '/'
-})
+const current = computed(() => pages.find(page => page.path === route.path))
 
-// Place current path first
-const examplePagesOrdered = computed(() => 
-{
-   const currentPageEntry = Object.entries(examplePages.value).find(([key, value]) => key === currentPathPage.value);
-   const otherPageEntries = Object.entries(examplePages.value).filter(([key, value]) => key !== currentPathPage.value);
-   
-   const orderedEntries = currentPageEntry ? [currentPageEntry, ...otherPageEntries] : otherPageEntries;
-   
-   return Object.fromEntries(orderedEntries);
-})
-
-function goToPage(e: Event)
-{
-  const selectedPage = (e.target as HTMLSelectElement).value;
-  if(currentPathPage.value !== selectedPage)
-  {
-    navigateTo(`/` + selectedPage);
-  }
+function goToPage(event: Event) {
+  return navigateTo((event.target as HTMLSelectElement).value)
 }
 </script>
 
