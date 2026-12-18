@@ -1099,24 +1099,23 @@ impl ExactBvh {
 pub(crate) const NO_EXCLUSION_GROUP: u32 = u32::MAX;
 
 impl ExactBvhQueryHierarchy<'_> {
-    /// Validate source identity before pruning, then publish hits in source order.
-    pub(crate) fn query_bounds_decision<F>(
+    /// Validate source identity before pruning and return the matching compact face IDs
+    /// in source order. The winding ray consumes this table directly. Recheck primitive
+    /// extents if policy rejects the stored certainty. A failed decision, malformed node
+    /// or refused traversal or hit buffer returns no partial list.
+    pub(crate) fn query_bounds_decision(
         &self,
         decisions: &DecisionContext,
         polygons: &[ConvexPolygon],
         bounds: &ApproxBounds,
-        mut callback: F,
-    ) -> HypermeshResult<()>
-    where
-        F: FnMut(usize),
-    {
+    ) -> HypermeshResult<Vec<u32>> {
         if !std::ptr::eq(self.polygons, polygons) {
             return Err(HypermeshError::SurfaceArrangementFailed {
                 reason: "compact source hierarchy requires its original polygon slice",
             });
         }
         if self.nodes.is_empty() {
-            return Ok(());
+            return Ok(Vec::new());
         }
         if !decisions.consume_fact(self.certainty) {
             let query = Extent::Bounds(bounds.borrowed());
@@ -1127,17 +1126,16 @@ impl ExactBvhQueryHierarchy<'_> {
                     _ => Extent::polygon(decisions, polygon)?,
                 };
                 if extent.overlaps(decisions, &query)? {
-                    hits.push(i);
+                    reserve_more(&mut hits, 1, "compact source query matches")?;
+                    hits.push(compact_bvh_index(i, "compact source query face IDs")?);
                 }
             }
-            for i in hits {
-                callback(i);
-            }
-            return Ok(());
+            return Ok(hits);
         }
         let query_filter = CertifiedAabbFilter::from_bounds(bounds);
         let mut matches = Vec::new();
-        let mut stack = vec![0_usize];
+        let mut stack = reserved(1, "compact source query stack")?;
+        stack.push(0_usize);
         while let Some(node_index) = stack.pop() {
             let node =
                 self.nodes
@@ -1161,6 +1159,7 @@ impl ExactBvhQueryHierarchy<'_> {
                 continue;
             }
             if node.right_child != 0 {
+                reserve_more(&mut stack, 2, "compact source query stack")?;
                 stack.push(node.right_child as usize);
                 stack.push(
                     node_index
@@ -1183,16 +1182,14 @@ impl ExactBvhQueryHierarchy<'_> {
                         .definitely_disjoint(query_filter)
                         && bounds_refs_overlap_decision(decisions, face_bounds, bounds.borrowed())?
                     {
+                        reserve_more(&mut matches, 1, "compact source query matches")?;
                         matches.push(face);
                     }
                 }
             }
         }
         matches.sort_unstable();
-        for polygon in matches {
-            callback(polygon as usize);
-        }
-        Ok(())
+        Ok(matches)
     }
 
     /// Reject a node by a separating axis filter or compare its source extrema under policy.
@@ -1685,7 +1682,50 @@ mod tests {
             .collect()
     }
 
-    /// Compare sorted full-tree and compact-tree callback sequences for the same polygons.
+    /// Refuse the traversal stack, a compact result block and
+    /// strict replay storage. A retry must include all sources in order.
+    #[test]
+    fn compact_query_refusals_keep_winding_candidates_retryable() {
+        let polygons = separated_triangles();
+        let decisions =
+            DecisionContext::new(&MeshContext::new(hyperlimit::PredicatePolicy::STRICT));
+        let mut tree = ExactBvh::build_for_query_hierarchy_decision(&decisions, &polygons)
+            .unwrap()
+            .compact()
+            .unwrap();
+        let bounds = ApproxBounds::new(point(-1, -1, -1), point(80, 3, 1));
+        for (replay, layout, stage) in [
+            (
+                false,
+                std::alloc::Layout::new::<usize>(),
+                "compact source query stack",
+            ),
+            (
+                false,
+                std::alloc::Layout::array::<u32>(16).unwrap(),
+                "compact source query matches",
+            ),
+            (
+                true,
+                std::alloc::Layout::array::<u32>(16).unwrap(),
+                "compact source query matches",
+            ),
+        ] {
+            if replay {
+                tree.certainty = MeshCertainty::Approximate512Consumed;
+            }
+            let query = || tree.query_bounds_decision(&decisions, &polygons, &bounds);
+            crate::test_support::assert_refusal(
+                crate::test_allocation::refuse(Some(layout), 0, query),
+                stage,
+            );
+            let hits = query().unwrap();
+            assert_eq!(hits, (0..20).collect::<Vec<_>>());
+            assert_eq!(decisions.certainty(), MeshCertainty::Certified);
+        }
+    }
+
+    /// Compare the full-tree callback sequence and compact result for the same polygons.
     fn query_matches(
         decisions: &DecisionContext,
         polygons: &[ConvexPolygon],
@@ -1696,15 +1736,20 @@ mod tests {
         let mut expected = Vec::new();
         full.query_bounds_decision(decisions, bounds, |face| expected.push(face))
             .unwrap();
-        let mut actual = Vec::new();
-        compact
-            .query_bounds_decision(decisions, polygons, bounds, |face| actual.push(face))
+        let actual = compact
+            .query_bounds_decision(decisions, polygons, bounds)
             .unwrap();
-        assert_eq!(actual, expected);
+        assert_eq!(
+            actual
+                .into_iter()
+                .map(|face| face as usize)
+                .collect::<Vec<_>>(),
+            expected
+        );
     }
 
     #[test]
-    /// Check sparse bounds, compact node size and exact callback order over a sweep of integer boxes.
+    /// Check sparse bounds, compact node size and exact result order over a sweep of integer boxes.
     fn compact_query_hierarchy_matches_full_bvh_under_both_policies() {
         assert_eq!(std::mem::size_of::<CompactBvhNode>(), 12);
         let mut polygons = separated_triangles();
@@ -1797,13 +1842,11 @@ mod tests {
             (approximate, MeshCertainty::Approximate512Consumed),
         ] {
             let decisions = DecisionContext::new(&ctx);
-            let mut hits = Vec::new();
-            compact
+            let hits = compact
                 .query_bounds_decision(
                     &decisions,
                     &polygons,
                     &ApproxBounds::new(point(0, 0, 0), point(0, 0, 0)),
-                    |i| hits.push(i),
                 )
                 .unwrap();
             assert_eq!(hits, [0, 1]);
@@ -1812,7 +1855,7 @@ mod tests {
     }
 
     #[test]
-    /// Require a certified empty callback sequence for an empty compact hierarchy.
+    /// Require a certified empty result for an empty compact hierarchy.
     fn compact_query_hierarchy_handles_empty_input() {
         for policy in [
             hyperlimit::PredicatePolicy::STRICT,
@@ -1824,13 +1867,11 @@ mod tests {
                 .unwrap()
                 .compact()
                 .unwrap();
-            let mut matches = Vec::new();
-            compact
+            let matches = compact
                 .query_bounds_decision(
                     &decisions,
                     &[],
                     &ApproxBounds::new(point(-1, -1, -1), point(1, 1, 1)),
-                    |face| matches.push(face),
                 )
                 .unwrap();
             assert!(matches.is_empty());
@@ -2175,7 +2216,7 @@ mod tests {
 
         compact.extrema = Box::new([]);
         assert!(matches!(
-            compact.query_bounds_decision(&decisions, &polygons, &bounds, |_| {}),
+            compact.query_bounds_decision(&decisions, &polygons, &bounds),
             Err(HypermeshError::SurfaceArrangementFailed {
                 reason: "compact source hierarchy node has no exact extrema"
             })
@@ -2187,7 +2228,7 @@ mod tests {
             .unwrap();
         compact.primitive_filters = Box::new([]);
         assert!(matches!(
-            compact.query_bounds_decision(&decisions, &polygons, &bounds, |_| {}),
+            compact.query_bounds_decision(&decisions, &polygons, &bounds),
             Err(HypermeshError::SurfaceArrangementFailed {
                 reason: "compact source hierarchy references an absent primitive filter"
             })
@@ -2198,7 +2239,7 @@ mod tests {
             .compact()
             .unwrap();
         assert!(matches!(
-            compact.query_bounds_decision(&decisions, &polygons[..1], &bounds, |_| {}),
+            compact.query_bounds_decision(&decisions, &polygons[..1], &bounds),
             Err(HypermeshError::SurfaceArrangementFailed {
                 reason: "compact source hierarchy requires its original polygon slice"
             })
@@ -2211,7 +2252,7 @@ mod tests {
         let mut stale_polygons = polygons.clone();
         stale_polygons[0].approx_bounds = None;
         assert!(matches!(
-            compact.query_bounds_decision(&decisions, &stale_polygons, &bounds, |_| {}),
+            compact.query_bounds_decision(&decisions, &stale_polygons, &bounds),
             Err(HypermeshError::SurfaceArrangementFailed {
                 reason: "compact source hierarchy requires its original polygon slice"
             })
@@ -2225,7 +2266,7 @@ mod tests {
             .unwrap();
         broken.missing_bounds = Box::new([]);
         assert!(matches!(
-            broken.query_bounds_decision(&decisions, &sparse, &bounds, |_| {}),
+            broken.query_bounds_decision(&decisions, &sparse, &bounds),
             Err(HypermeshError::SurfaceArrangementFailed {
                 reason: "compact source hierarchy has no exact primitive bounds"
             })
@@ -2237,7 +2278,7 @@ mod tests {
             .unwrap();
         compact.nodes[0].right_child = u32::MAX;
         assert!(matches!(
-            compact.query_bounds_decision(&decisions, &polygons, &bounds, |_| {}),
+            compact.query_bounds_decision(&decisions, &polygons, &bounds),
             Err(HypermeshError::SurfaceArrangementFailed {
                 reason: "compact source hierarchy traversal reached an absent node"
             })
@@ -2250,7 +2291,7 @@ mod tests {
         compact.nodes[0].right_child = 0;
         compact.nodes[0].range = [0, u32::MAX];
         assert!(matches!(
-            compact.query_bounds_decision(&decisions, &polygons, &bounds, |_| {}),
+            compact.query_bounds_decision(&decisions, &polygons, &bounds),
             Err(HypermeshError::SurfaceArrangementFailed {
                 reason: "compact source hierarchy leaf range is invalid"
             })

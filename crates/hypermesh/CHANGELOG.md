@@ -2,6 +2,8 @@
 
 ## [0.1.0] - Unreleased
 
+- Return storage errors during cell classification and winding queries.
+  See the [winding migration](../../docs/MIGRATIONS.md#hypermesh-cell-winding-storage-2026-12-17).
 - Preserve allocation failures in radial ring assembly before joining
   sheet sides. See the [radial migration](../../docs/MIGRATIONS.md#hypermesh-radial-scratch-storage-2026-12-17).
 - Validate facet winding rows and triangle ranges before use and preserve

@@ -2424,6 +2424,9 @@ fn point_by_id(points: &[Point3], point: u32) -> HypermeshResult<&Point3> {
         })
 }
 
+/// Compute componentwise extrema of a nonempty arrangement point table for seed-ray
+/// queries. Each replacement uses a scalar decision under the shared policy. Propagate
+/// undecided comparisons and reject an empty table.
 fn surface_bounds(decisions: &DecisionContext, points: &[Point3]) -> HypermeshResult<ApproxBounds> {
     let first = points
         .first()
@@ -2449,6 +2452,10 @@ fn surface_bounds(decisions: &DecisionContext, points: &[Point3]) -> HypermeshRe
     Ok(ApproxBounds::new(minimum, maximum))
 }
 
+/// Choose a seed sheet in a connected cell component. Prefer the first incidence unless
+/// its bundle cancels, then search along the incidence lists for a bundle with exterior
+/// sides. Fall back to the first sheet for a wholly balanced component. Requires validated
+/// links, one mark per cell and an unvisited start. Restore temporary marks on success.
 #[allow(clippy::too_many_arguments)]
 fn choose_surface_component_seed_facet(
     start_cell: u32,
@@ -2486,6 +2493,7 @@ fn choose_surface_component_seed_facet(
     // incident bundle with real front/back sides. Reuse `visited` and undo the
     // temporary marks, so this uncommon path needs no cell-sized allocation.
     queue.clear();
+    reserve_more(queue, 1, "surface cell traversal queue")?;
     queue.push(start_cell);
     visited[start_cell as usize] = true;
     let mut head = 0;
@@ -2515,6 +2523,7 @@ fn choose_surface_component_seed_facet(
                 },
             )?;
             if !visited[neighbor as usize] {
+                reserve_more(queue, 1, "surface cell traversal queue")?;
                 visited[neighbor as usize] = true;
                 queue.push(neighbor);
             }
@@ -2528,6 +2537,12 @@ fn choose_surface_component_seed_facet(
     Ok(selected.unwrap_or(first_facet))
 }
 
+/// Build paired sheet incidences, seed each connected component independently and
+/// propagate absolute winding vectors through it. A front-to-back step adds the sheet
+/// transition and the reverse step subtracts it. Check agreement even on revisits. The
+/// returned flat table is indexed by cell then operand. Report invalid dimensions, missing
+/// incidences, incompatible jumps, arithmetic failures or storage errors before publishing
+/// the table.
 fn classify_surface_cells(
     decisions: &DecisionContext,
     polygons: &[ConvexPolygon],
@@ -2566,8 +2581,10 @@ fn classify_surface_cells(
             operation: "surface cell incidences",
         });
     }
-    let mut heads = vec![u32::MAX; cell_count as usize];
-    let mut next = vec![u32::MAX; incidence_count];
+    let mut heads = reserved(cell_count as usize, "surface cell incidence heads")?;
+    heads.resize(cell_count as usize, u32::MAX);
+    let mut next = reserved(incidence_count, "surface cell incidence links")?;
+    next.resize(incidence_count, u32::MAX);
     for facet in 0..facet_count {
         for side in [FRONT, BACK] {
             let cell = sheet_side_cells[facet * 2 + side] as usize;
@@ -2587,8 +2604,10 @@ fn classify_surface_cells(
             operation: "surface cell winding vectors",
         },
     )?;
-    let mut windings = vec![0_i32; winding_len];
-    let mut visited = vec![false; cell_count as usize];
+    let mut windings = reserved(winding_len, "surface cell winding vectors")?;
+    windings.resize(winding_len, 0_i32);
+    let mut visited = reserved(cell_count as usize, "surface cell visitation marks")?;
+    visited.resize(cell_count as usize, false);
     let mut queue = Vec::<u32>::new();
     let mut seed_side_scratch = Vec::<u64>::new();
     let mut component_count = 0_u32;
@@ -2637,6 +2656,7 @@ fn classify_surface_cells(
         windings[seed_start..seed_start + operand_count].copy_from_slice(&seed_winding);
         visited[seed_cell as usize] = true;
         queue.clear();
+        reserve_more(&mut queue, 1, "surface cell traversal queue")?;
         queue.push(seed_cell);
         let mut queue_head = 0;
         while queue_head < queue.len() {
@@ -2675,6 +2695,7 @@ fn classify_surface_cells(
                             .checked_add(delta)
                             .expect("surface winding arithmetic was checked above");
                     }
+                    reserve_more(&mut queue, 1, "surface cell traversal queue")?;
                     visited[neighbor as usize] = true;
                     queue.push(neighbor);
                 }
@@ -2691,6 +2712,11 @@ fn classify_surface_cells(
     Ok((windings, component_count))
 }
 
+/// Anchor a component at a selected sheet’s geometric centroid. Try positive coordinate
+/// axes first, then directions with coordinates 1, t and t² in cyclic order. Allow two
+/// excluded parameters per triangle and edge plus one more candidate. Isolate each trial’s
+/// decisions and retain only the successful receipt. If all attempts fail, distinguish any
+/// unresolved predicate from purely geometric degeneracy.
 fn seed_surface_cell_winding(
     decisions: &DecisionContext,
     polygons: &[ConvexPolygon],
@@ -2821,6 +2847,8 @@ fn seed_surface_cell_winding(
     }
 }
 
+/// Try the shortest estimated positive-axis escape first, breaking ties by axis index.
+/// This ordering schedules trials only. Each candidate still needs a ray decision.
 fn seed_ray_axis_order(bounds: &ApproxBounds, point: &Point3) -> [usize; 3] {
     let mut axes = [0_usize, 1, 2];
     axes.sort_unstable_by(|&left, &right| {
@@ -2831,6 +2859,9 @@ fn seed_ray_axis_order(bounds: &ApproxBounds, point: &Point3) -> [usize; 3] {
     axes
 }
 
+/// Estimate distance to the positive box face using lossy scalar exports. Rank
+/// unavailable, nonfinite or negative estimates last so no approximate distance is used to
+/// certify a crossing.
 fn approximate_positive_axis_distance(bounds: &ApproxBounds, point: &Point3, axis: usize) -> f64 {
     let distance = axis_ref(&bounds.max, axis)
         .to_f64_lossy()
@@ -2842,6 +2873,9 @@ fn approximate_positive_axis_distance(bounds: &ApproxBounds, point: &Point3, axi
     }
 }
 
+/// Construct the componentwise mean of three indexed points using scalar division by
+/// three. Propagate missing point IDs and report a failed division as an arrangement
+/// error.
 fn surface_facet_centroid(points: &[Point3], triangle: [u32; 3]) -> HypermeshResult<Point3> {
     let [a, b, c] = triangle
         .map(|point| point_by_id(points, point))
@@ -2860,6 +2894,12 @@ fn surface_facet_centroid(points: &[Point3], triangle: [u32; 3]) -> HypermeshRes
     ))
 }
 
+/// Try one direction whose primary component is one and whose other components are
+/// nonnegative. Query from the seed to a point beyond the positive bound, then count
+/// crossings of original source triangles once each. Return no result for a degenerate
+/// ray. Require an origin hit belonging to the seed and reject unrelated origin faces.
+/// Choose the outward or inward side according to ray orientation, using the seed sheet
+/// itself for a balanced bundle.
 fn try_seed_surface_cell_winding(
     decisions: &DecisionContext,
     polygons: &[ConvexPolygon],
@@ -2899,14 +2939,13 @@ fn try_seed_surface_cell_winding(
         point.z.clone() + distance * direction.0[2].clone(),
     );
     let bounds = ApproxBounds::new(point.clone(), endpoint);
-    let mut candidate_faces = Vec::new();
-    source_bvh.query_bounds_decision(decisions, polygons, &bounds, |face| {
-        candidate_faces.push(face)
-    })?;
+    let candidate_faces = source_bvh.query_bounds_decision(decisions, polygons, &bounds)?;
 
-    let mut winding = vec![0_i32; operand_count];
+    let mut winding = reserved(operand_count, "surface cell seed winding")?;
+    winding.resize(operand_count, 0_i32);
     let mut saw_origin = false;
     for face in candidate_faces {
+        let face = face as usize;
         let polygon = polygons
             .get(face)
             .ok_or(HypermeshError::SurfaceArrangementFailed {
@@ -2963,6 +3002,9 @@ fn try_seed_surface_cell_winding(
     )))
 }
 
+/// Look up the three arrangement vertices before deciding the ray relation. The caller may
+/// supply proof that the origin lies in the supporting plane. Triangle edge hits still
+/// require the ray predicate’s degeneracy handling.
 fn ray_facet_relation(
     decisions: &DecisionContext,
     points: &[Point3],
@@ -2981,6 +3023,9 @@ fn ray_facet_relation(
     )
 }
 
+/// Use the retained source triangle for the winding ray so artificial subdivision edges do
+/// not create extra crossings. Require a complete three-vertex cycle and pass through any
+/// known plane incidence.
 fn ray_source_polygon_relation(
     decisions: &DecisionContext,
     polygon: &ConvexPolygon,
@@ -5589,6 +5634,141 @@ mod tests {
         }
     }
 
+    /// Recover both absolute winding rows with the same source hierarchy
+    /// after refusing each dense component table in turn.
+    #[test]
+    fn winding_tables_preserve_storage_errors() {
+        let polygons = tetrahedron([0, 0, 0], 3, 0, 0, 0, 1, 3);
+        let decisions = crate::test_support::approximate_decisions();
+        let graph = pairwise_intersections_by_polygon(&decisions, &polygons).unwrap();
+        let surface = corefine_test_surface(&decisions, &polygons, &graph).unwrap();
+        let bvh = ExactBvh::build_for_query_hierarchy_decision(&decisions, &polygons)
+            .unwrap()
+            .compact()
+            .unwrap();
+        let (facets, offsets, contributions, transitions, _) =
+            bundle_surface_facets(&polygons, &surface, 3).unwrap();
+        let sides = contributions
+            .iter()
+            .flat_map(|c| if c.orientation > 0 { [0, 1] } else { [1, 0] })
+            .collect::<Vec<_>>();
+        let bounds = surface_bounds(&decisions, &surface.points).unwrap();
+        let edges = [[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]];
+        let build = || {
+            classify_surface_cells(
+                &decisions,
+                &polygons,
+                &surface,
+                None,
+                &bvh,
+                &bounds,
+                &surface.points,
+                &facets,
+                &sides,
+                &transitions,
+                &offsets,
+                &contributions,
+                3,
+                2,
+                &edges,
+            )
+        };
+        for (skip, stage) in [
+            "surface cell incidence heads",
+            "surface cell incidence links",
+            "surface cell winding vectors",
+            "surface cell visitation marks",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            crate::test_support::assert_refusal(
+                crate::test_allocation::refuse(None, skip, build),
+                stage,
+            );
+            assert_eq!(build().unwrap(), (vec![0, 0, 0, 0, 1, 0], 1));
+            assert_eq!(decisions.certainty(), MeshCertainty::Certified);
+        }
+    }
+
+    /// A closed stack has no exterior pair. Refusing the component search
+    /// queue must leave its seed unmarked and permit the same fallback on retry.
+    #[test]
+    fn winding_tables_keep_seed_queue_retryable() {
+        let mut queue = Vec::new();
+        let mut sides = Vec::with_capacity(4);
+        let mut visited = [false; 2];
+        let mut search = |marks: &mut [bool]| {
+            choose_surface_component_seed_facet(
+                0,
+                &[0, 1],
+                &[3, 2, u32::MAX, u32::MAX],
+                &[0, 1, 1, 0],
+                &[0, 2],
+                marks,
+                &mut queue,
+                &mut sides,
+            )
+        };
+        crate::test_support::assert_refusal(
+            crate::test_allocation::refuse(None, 0, || search(&mut visited)),
+            "surface cell traversal queue",
+        );
+        assert_eq!(visited, [false; 2]);
+        assert_eq!(search(&mut visited).unwrap(), 0);
+        assert_eq!(visited, [false; 2]);
+        assert!(queue.is_empty());
+    }
+
+    /// A vertical ray from the base centroid enters the tetrahedron and
+    /// leaves through the sloping face. Retry with the original BVH and seed.
+    #[test]
+    fn winding_tables_seed_row_preserves_the_selected_operand() {
+        let polygons = tetrahedron([0, 0, 0], 3, 0, 0, 0, 7, 19);
+        let decisions = crate::test_support::approximate_decisions();
+        let bvh = ExactBvh::build_for_query_hierarchy_decision(&decisions, &polygons)
+            .unwrap()
+            .compact()
+            .unwrap();
+        let points = [p(0, 0, 0), p(0, 3, 0), p(3, 0, 0), p(0, 0, 3)];
+        let bounds = surface_bounds(&decisions, &points).unwrap();
+        let origin = p(1, 1, 0);
+        let direction = Vector3::new([Real::zero(), Real::zero(), Real::one()]);
+        let seed = || {
+            try_seed_surface_cell_winding(
+                &decisions,
+                &polygons,
+                None,
+                &bvh,
+                &bounds,
+                2,
+                &points,
+                &[FacetContribution {
+                    face: 0,
+                    orientation: 1,
+                }],
+                19,
+                [0, 1],
+                [0, 1, 2],
+                None,
+                &origin,
+                &direction,
+            )
+        };
+        crate::test_support::assert_refusal(
+            crate::test_allocation::refuse(
+                Some(std::alloc::Layout::array::<i32>(19).unwrap()),
+                0,
+                seed,
+            ),
+            "surface cell seed winding",
+        );
+        let mut expected = vec![0; 19];
+        expected[7] = 1;
+        assert_eq!(seed().unwrap(), Some((1, expected)));
+        assert_eq!(decisions.certainty(), MeshCertainty::Certified);
+    }
+
     /// The two initial arena allocations and each identity-list reservation
     /// retain independent native causes. A retry must record exactly one alias.
     #[test]
@@ -6005,6 +6185,9 @@ mod tests {
         .collect()
     }
 
+    /// Triangulate the exposed faces of eight unit cubes around the missing center of a
+    /// three-by-three layer. Share lattice vertex IDs and apply the unit jump in the
+    /// selected operand.
     fn voxel_ring(operand: usize, operand_count: usize) -> Vec<ConvexPolygon> {
         let occupied = (0_i64..3)
             .flat_map(|x| (0_i64..3).map(move |y| (x, y, 0_i64)))
@@ -6218,6 +6401,8 @@ mod tests {
         volume
     }
 
+    /// A ray through the artificial diagonal of a split triangle is degenerate on both
+    /// pieces but crosses the original source once with certified orientation.
     #[test]
     fn source_winding_ray_ignores_artificial_corefinement_edges() {
         let source = triangle([p(0, 0, 0), p(4, 0, 0), p(0, 4, 0)], 0, 0, [0, 1, 2]);
@@ -6727,6 +6912,9 @@ mod tests {
         assert_eq!(decisions.certainty(), MeshCertainty::Certified);
     }
 
+    /// An unresolved triangle rank prevents strict output certification. The terminal
+    /// policy consumes approximation and reports the resulting degeneracy instead of
+    /// publishing the face.
     #[test]
     fn output_certification_obeys_the_strict_and_approximate_512_terminal_policy() {
         let surface = SurfaceCorefinement {
@@ -6893,6 +7081,9 @@ mod tests {
         }
     }
 
+    /// Check that two disconnected nested shells both carry the outer winding in their
+    /// shared material region. Verify all four Boolean boundary counts under both
+    /// policies.
     #[test]
     fn disconnected_nested_shells_receive_global_absolute_windings() {
         let mut polygons = tetrahedron([0, 0, 0], 10, 0, 0, 0, 0, 2);
@@ -6964,6 +7155,8 @@ mod tests {
         }
     }
 
+    /// Require one transverse component to expose all four two-operand winding states and
+    /// balanced boundaries for each built-in Boolean.
     #[test]
     fn transverse_overlapping_shells_form_all_four_winding_cells() {
         let mut polygons = tetrahedron([0, 0, 0], 4, 0, 0, 0, 0, 2);
@@ -6993,6 +7186,9 @@ mod tests {
         }
     }
 
+    /// Evaluate seven roots over three nested operands, including empty and
+    /// exterior-filled results. Check orientations, shared vertex use and program errors
+    /// against one cell table.
     #[test]
     fn one_cell_table_evaluates_batched_arbitrary_multi_operand_expressions() {
         let mut polygons = tetrahedron([0, 0, 0], 12, 0, 0, 0, 0, 3);
@@ -7293,6 +7489,8 @@ mod tests {
         }
     }
 
+    /// A negative jump on a nested shell must cancel the outer winding inside the cavity
+    /// while preserving both boundaries in the union.
     #[test]
     fn nested_negative_shell_forms_an_exact_cavity() {
         let mut polygons = tetrahedron([0, 0, 0], 12, 0, 0, 0, 0, 1);
@@ -7331,6 +7529,8 @@ mod tests {
         }
     }
 
+    /// Require the through-hole of the voxel ring to remain connected to the exterior.
+    /// Check two cell labels, all 96 degree-two edges and the closed 64-triangle boundary.
     #[test]
     fn genus_one_voxel_ring_has_one_inside_and_one_outside_cell() {
         let polygons = voxel_ring(0, 1);
@@ -7367,6 +7567,8 @@ mod tests {
         }
     }
 
+    /// Transverse shells of one operand must retain winding two in the overlap while
+    /// selecting only the closed exterior boundary for union.
     #[test]
     fn same_operand_transverse_pwn_preserves_winding_multiplicity() {
         let mut polygons = tetrahedron([0, 0, 0], 4, 0, 0, 0, 0, 1);
@@ -7399,6 +7601,8 @@ mod tests {
         }
     }
 
+    /// Compare cell winding multisets, certified receipts and symmetric Boolean boundary
+    /// counts after a reflected similarity, source reversal and operand relabeling.
     #[test]
     fn exact_embedding_and_operand_permutation_preserve_cell_truth() {
         let first = [p(0, 0, 0), p(4, 0, 0), p(0, 4, 0), p(0, 0, 4)];
@@ -7501,6 +7705,9 @@ mod tests {
         }
     }
 
+    /// Check 40 disjoint operands in one expression batch. Union and parity keep all
+    /// faces, intersection keeps none and all three outputs share the compact vertex
+    /// table.
     #[test]
     fn forty_operands_share_one_arrangement_and_batched_truth_table() {
         const OPERAND_COUNT: usize = 40;
@@ -7588,6 +7795,9 @@ mod tests {
         }
     }
 
+    /// Verify each disjoint tetrahedron contributes two cells and all four output faces
+    /// with sources under both policies. Use 32 shells by default or a positive count from
+    /// `HYPERMESH_TOPOLOGY_SHELLS`.
     #[test]
     fn disconnected_shell_scaling_preserves_every_exact_component() {
         let shell_count = std::env::var("HYPERMESH_TOPOLOGY_SHELLS")

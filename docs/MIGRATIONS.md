@@ -5,6 +5,16 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypermesh cell winding storage (2026-12-17)
+
+Handle `HypermeshError::ReservationFailed` during cell classification
+if the allocator refuses the incidence lists, winding rows, visitation
+marks, traversal queue, or the compact source hierarchy’s query stack
+or matching face IDs. These requests could previously abort. An
+unrepresentable size still yields `CapacityOverflow`. Retry the whole
+operation with the original inputs. The public BVH callback API is
+unchanged.
+
 ## Hypermesh radial scratch storage (2026-12-17)
 
 Handle `HypermeshError::ReservationFailed` if the allocator refuses
