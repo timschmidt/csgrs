@@ -56758,6 +56758,42 @@ Local evidence branch `rustdoc-voxel-manifests-20261217` at
 `5abd1d316ff8c1d1748308c34c77c5f4c1951c9c` retains `docs/evidence/2026-12-17-voxel-manifests`
 (29 files, 876,968 bytes, digest `7963de74749e6a2fbe28281454499c08c159b3c7c98adfa2f7c54971230d0984`).
 
+## Hyperlimit predicate re-exports (17 December 2026)
+
+At `3d42b29c647cc7c10e814b64c6e3c46e856388b7`, P8, P9 and P37 apply to the
+policy aliases in `crates/hyperlimit/src/lib.rs` and their intermediate
+imports. Reviewed the sign conventions, ordered inputs, squared and
+ordinary radii, conservative support tests, caller-associated evidence
+and report paths that lose certainty. Revisited the binding chains in
+`crates/hyperlimit/src/orient.rs`, `crates/hyperlimit/src/plane.rs`,
+`crates/hyperlimit/src/geometry/mod.rs`,
+`crates/hyperlimit/src/geometry/homogeneous.rs` and
+`crates/hyperlimit/src/geometry/point.rs`. Included the internal recorder
+in `crates/hyperlimit/src/trace.rs`. Rustdoc repeated the glob summary in
+`crates/hyperlimit/src/batch.rs` three times per parallel function body.
+Each now has one copy in its own paragraph. The legacy support constructor
+also separates its summary from its defining text.
+
+| Build | Binding count | Missing before | Root introductions checked | Tests passed |
+| --- | ---: | ---: | ---: | ---: |
+| Default | 379 | 376 | 303 | 406 |
+| No defaults | 379 | 376 | 303 | 406 |
+| All | 392 | 388 | 315 | 423 |
+
+The 1,140 missing binding summaries and 909 failed introductions now pass.
+Checked metadata, defining text, links and public page paths. Six public
+and private JSON indexes agreed after accounting for import documentation,
+source positions and import order and IDs. Each build still reports 348
+derived members without direct prose. All three passed all-target Clippy
+and public and private docs. WASI passed 281 tests with the private policy
+panic test ignored. Hypersdf passed 58 downstream tests. Formatting,
+115 review hashes, 19 audit tests and staged replay passed. Full workflows
+were waived. The convex boundary limitations remain separate findings.
+
+Local evidence branch `rustdoc-limit-exports-20261217` at
+`f342c902ad43f73625f89f009bdf218bc9083ae1` retains `docs/evidence/2026-12-17-limit-exports`
+(37 files, 2,248,613 bytes, digest `ac1e7fce294762691229595eb0ed25c234821fefd44f3004d5fbe59bd6e71b13`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

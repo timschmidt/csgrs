@@ -14,4 +14,5 @@ macro_rules! trace_dispatch {
     ($layer:expr, $operation:expr, $path:expr) => {};
 }
 
+/// Route internal calls to the recorder or the feature-disabled expansion.
 pub(crate) use trace_dispatch;

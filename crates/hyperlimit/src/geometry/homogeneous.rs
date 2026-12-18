@@ -10,7 +10,12 @@
 //! construction history is attached by this module.
 
 use crate::predicate::PredicatePolicy;
-pub use hyperlattice::{HomogeneousLine3, HomogeneousPoint3};
+/// Hyperlattice owns the coordinates and leaves the line relations to the caller.
+///
+pub use hyperlattice::HomogeneousLine3;
+/// The predicate layer uses the original weight without normalizing the tuple.
+///
+pub use hyperlattice::HomogeneousPoint3;
 use hyperlattice::{Plane3Coefficients, homogeneous_point_plane_expression};
 
 use crate::geometry::Plane3;
