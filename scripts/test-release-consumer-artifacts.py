@@ -42,3 +42,38 @@ with tempfile.TemporaryDirectory(prefix="release-smoke-selection.") as temporary
     assert result.returncode != 0 and result.stdout == b""
     assert b"missing executable artifacts: quickstart_retired" in result.stderr
     print("release smoke selection passed with a stale binary, a warm build and a missing artifact")
+
+    # A test harness for a binary has the same manifest, name and target kind.
+    # Running it successfully does not exercise the program's main function.
+    harness = subprocess.check_output(
+        cargo + ["test", "--bins", "--no-run", "--message-format=json-render-diagnostics"],
+        cwd=root, env=env,
+    )
+    messages = list(map(json.loads, current.splitlines()))
+    assert messages[-1] == {"reason": "build-finished", "success": True}
+    artifacts = [m for m in messages if m["reason"] == "compiler-artifact" and m["executable"]]
+    assert len(artifacts) == len(names)
+    cases = {
+        "test harness": list(map(json.loads, harness.splitlines())),
+        "truncated": messages[:-1],
+        "unsuccessful": [*messages[:-1], {"reason": "build-finished", "success": False}],
+        "repeated completion": [*messages, messages[-1]],
+        "artifacts after completion": [messages[-1], *messages[:-1]],
+        "duplicate binary": [artifacts[0], *messages],
+        "embedded separator": [artifacts[0], dict(artifacts[1], executable="bad\0path"), messages[-1]],
+        "same executable": [artifacts[0], dict(artifacts[1], executable=artifacts[0]["executable"]),
+                            messages[-1]],
+    }
+    failures = []
+    for label, records in cases.items():
+        stream = b"".join(json.dumps(m).encode() + b"\n" for m in records)
+        result = subprocess.run(select, input=stream, capture_output=True)
+        if result.returncode == 0 or result.stdout:
+            failures.append(label)
+    for label, requested in (("empty", []), ("duplicate name", [*names, names[0]])):
+        result = subprocess.run([sys.executable, selector, manifest, *requested], input=current,
+                                capture_output=True)
+        if result.returncode == 0 or result.stdout:
+            failures.append(label)
+    assert not failures, failures
+    print("release smoke selection rejects incomplete builds and test executables")

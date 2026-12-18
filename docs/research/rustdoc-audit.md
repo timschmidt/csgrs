@@ -58024,6 +58024,30 @@ Local evidence branch `rustdoc-interval-metrics-20261218` at
 `135cd2949d84e1e82a0f03bf65c0667fa1867396` retains `docs/evidence/2026-12-18-interval-metrics`
 (25 files, 2,982,330 bytes, digest `42241652f6f96a5a29299251801f5126b8d22bdbc1f3c9e58baf86c8f73fe0ce`).
 
+## Packaged smoke executable selection (18 December 2026)
+
+At `8d84d618ec2b0d4a81ec1ce7228eab63af0cc069` reviewed `scripts/release-consumer-artifacts.py`,
+`scripts/test-release-consumer-artifacts.py` and the Cargo message and
+NUL-delimited path boundaries in `scripts/release-check.sh` (P35–P37).
+A real Cargo test build of a bin has the same name, manifest and
+target kind as the program. The parent accepted the test runner as
+the application. Nine controls exposed that substitution, failed or
+incomplete build streams, repeated completion, out-of-order results,
+ambiguous paths, embedded separators and invalid request lists.
+
+Require distinct names and output paths, a non-test profile and a
+single successful completion after the selected artifacts. Emit no
+paths for a failed selection. Preserved warm-build execution in
+request order and rejection of missing, stale and foreign artifacts.
+The fixture passed on Rust 1.88.0, 1.95.0 and stable. Passed release
+script syntax, formatting, 115 integration digests and 20 audit tests.
+Full workflows and the complete package build were waived. This
+fixture exercises local Cargo output and does not qualify a release.
+
+Local evidence branch `rustdoc-smoke-artifacts-20261218` at
+`745216f23b2d276aaa79498075eac935a3c4736d` retains `docs/evidence/2026-12-18-smoke-artifacts`
+(18 files, 492,278 bytes, digest `88330787b2adf2aead30373a4058d0c97173d3c13c5bbc932a85e1c2e8c12c50`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
