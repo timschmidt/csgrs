@@ -56591,6 +56591,39 @@ Local evidence branch `rustdoc-contour-admission-20261217` at
 `cedf31f15001218fb83fe3b27323176105c7f42b` retains `docs/evidence/2026-12-17-contour-admission`
 (21 files, 769,737 bytes, digest `286f6a1c60c825687fdaae82806352fb204ea1b8a9ff930e0032e308c912885a`).
 
+## Finite preview storage (17 December 2026)
+
+At `c2c6bb8e4c89b300d8dc4c32b4ee0224bb67b91d` a public Hypersdf sample
+containing NaN passed its structural check. A declared binary32
+sample could also store an arbitrary binary64 number. Reviewed
+`crates/hypersdf/src/sampling.rs` and the mesh, contour and csgrs
+diagnostic consumers under P6, P9, P19 and P37. The pass that counts
+missing values now also requires finite present values and lossless
+binary32 round trips for widened binary32 rows. It does not recompute
+strict signs from approximations.
+
+`crates/hypersdf/tests/adversarial.rs` checks NaN, both infinities,
+finite range and precision loss, subnormals, missing data and
+the smallest positive binary64 number. Lowering the last to binary32
+yields zero while the point stays exact and its sign count positive.
+Corrected `crates/hypersdf/README.md` and `crates/hypersdf/CHANGELOG.md`.
+The guide also separates field CSG at a tangency from regularization and
+allows interval widening. The existing tangent-spheres case checks the
+boundary. A new check in `crates/hypersdf/tests/readme.rs` caught the
+missing enclosure feature row.
+
+Default and all-feature runs passed (184 and 250) with both examples,
+130 WASI tests and 21 release csgrs SDF diagnostics. Both all-target
+Clippy runs, public and private docs and fuzz Clippy passed. Private
+inventories retain 237 and 264 derived member gaps respectively.
+Ran 256 instrumented inputs per contour target and the fixed scalar
+representation matrix. Formatting, 115 review hashes, 19 audit tests
+and staged replay passed. Full workflows were waived.
+
+Local evidence branch `rustdoc-preview-storage-20261217` at
+`621d19cf9c1a0aa0709f5a3579d7d48229f263fe` retains `docs/evidence/2026-12-17-preview-storage`
+(23 files, 771,037 bytes, digest `a5f27354dae57ae73fc7907d85445b78431d24923d4ecab4a21e013d02600779`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

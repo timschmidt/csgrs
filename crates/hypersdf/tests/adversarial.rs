@@ -1035,3 +1035,51 @@ fn voxel_completeness_requires_each_index_once() {
     batch.cells[0].index[1] = 1;
     assert!(!batch.is_complete());
 }
+
+/// A present primitive must be finite and fit the declared precision exactly.
+#[test]
+fn preview_storage_matches_declared_precision() {
+    let field = Sdf::new(SdfExpr::constant(1.into()));
+    let point = p(0, 0, 0);
+    for precision in [SdfSamplingPrecision::F32, SdfSamplingPrecision::F64] {
+        let mut preview = field.sample_points_preview([&point], precision);
+        assert_eq!(preview.positive_count, 1);
+        for value in [1.0, -0.0, f64::from(f32::from_bits(1)), f64::from(f32::MAX)] {
+            preview.samples[0].value = Some(value);
+            assert!(preview.is_self_consistent());
+        }
+        for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            preview.samples[0].value = Some(value);
+            assert!(!preview.is_self_consistent(), "{precision:?} {value}");
+        }
+        for value in [f64::MAX, 1.0 + f64::EPSILON, f64::from_bits(1)] {
+            preview.samples[0].value = Some(value);
+            assert_eq!(
+                preview.is_self_consistent(),
+                precision == SdfSamplingPrecision::F64
+            );
+        }
+        preview.samples[0].value = None;
+        assert!(!preview.is_self_consistent());
+        preview.non_finite_count = 1;
+        assert!(preview.is_self_consistent());
+    }
+}
+
+/// A positive dyadic below binary32 range keeps its location and strict sign.
+#[test]
+fn rounding_a_preview_value_leaves_the_query_point_exact() {
+    let tiny = Real::try_from(f64::from_bits(1)).unwrap();
+    let point = Point3::new(tiny, r(0), r(0));
+    let field = Sdf::new(SdfExpr::x());
+    for (precision, expected) in [
+        (SdfSamplingPrecision::F32, 0.0),
+        (SdfSamplingPrecision::F64, f64::from_bits(1)),
+    ] {
+        let preview = field.sample_points_preview([&point], precision);
+        assert_eq!(preview.samples[0].point, point);
+        assert_eq!(preview.samples[0].value, Some(expected));
+        assert_eq!((preview.positive_count, preview.zero_count), (1, 0));
+        assert!(preview.is_self_consistent());
+    }
+}

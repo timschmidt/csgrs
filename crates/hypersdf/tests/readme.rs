@@ -53,3 +53,26 @@ fn readme_release_metadata_matches_the_manifest() {
         );
     }
 }
+
+/// Each optional API or instrumentation switch has a row in the feature guide.
+#[test]
+fn readme_explains_the_optional_builds() {
+    let features = README
+        .split_once("## Feature flags\n")
+        .unwrap()
+        .1
+        .split("\n## ")
+        .next()
+        .unwrap();
+    for name in ["dispatch-trace", "enclosure-program", "hypervoxel-adapter"] {
+        let prefix = format!("| `{name}` | no |");
+        assert_eq!(
+            features
+                .lines()
+                .filter(|line| line.starts_with(&prefix))
+                .count(),
+            1,
+            "{name}"
+        );
+    }
+}

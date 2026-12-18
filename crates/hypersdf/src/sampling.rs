@@ -99,7 +99,7 @@ pub enum SdfSampleTopologyStatus {
 pub struct SdfPreviewSample {
     /// Query point.
     pub point: Point3,
-    /// Lowered scalar value as `f64` storage.
+    /// Finite scalar stored in `f64`, or `None` when evaluation or lowering failed.
     ///
     /// `F32` samples are widened after `Real::to_f32_lossy` so reports can
     /// store one scalar field while preserving the requested precision.
@@ -132,18 +132,29 @@ pub struct SdfSamplingReport {
 }
 
 impl SdfSamplingReport {
-    /// Validate sample counts and preview-topology labeling.
+    /// Check the counts, preview label and storage precision in one pass over the rows.
     ///
-    /// This is a structural audit only. Preview samples remain lossy adapter
-    /// data even when the report is internally consistent.
+    /// Present values must be finite. An `F32` value must round-trip through
+    /// `f32` unchanged. The sign counts refer to the field before lowering,
+    /// so even a stored zero can come from a strictly positive value.
+    /// This check cannot certify those signs or the topology.
     pub fn is_self_consistent(&self) -> bool {
-        self.sample_count == self.samples.len()
-            && self.non_finite_count
-                == self
-                    .samples
-                    .iter()
-                    .filter(|sample| sample.value.is_none())
-                    .count()
+        if self.sample_count != self.samples.len() {
+            return false;
+        }
+        let mut missing = 0;
+        for sample in &self.samples {
+            let Some(value) = sample.value else {
+                missing += 1;
+                continue;
+            };
+            if !value.is_finite()
+                || (self.precision == SdfSamplingPrecision::F32 && f64::from(value as f32) != value)
+            {
+                return false;
+            }
+        }
+        self.non_finite_count == missing
             && [
                 self.negative_count,
                 self.zero_count,
@@ -239,7 +250,8 @@ pub struct SdfGridSamplingReport {
 }
 
 impl SdfGridSamplingReport {
-    /// Validate that the grid point count matches the contained sampling report.
+    /// Check the grid count and the nested report's counters, label and scalar storage.
+    /// This does not reconstruct the grid coordinates or evaluate the field.
     pub fn is_self_consistent(&self) -> bool {
         self.grid.point_count().ok() == Some(self.samples.sample_count)
             && self.samples.is_self_consistent()

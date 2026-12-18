@@ -146,7 +146,10 @@ guarantee.
 - `SdfExpr::{plane, sphere, aabb, rounded_aabb, cylinder, capsule, torus,
   slab}` creates retained analytic primitives. Radius arguments named
   `radius_squared` are squared radii.
-- `union`, `intersection`, and `complement` build regularized sign-based CSG.
+- `union`, `intersection` and `complement` take the minimum, maximum and
+  negation of field values. These operations retain zero sets without
+  regularization. For example, the intersection of two externally tangent
+  spheres still classifies their contact point as boundary.
 - `add_expr`, `sub_expr`, `mul_expr`, `abs`, `sqrt`, `sin`, `cos`, and `tan`
   build scalar expressions.
 - `offset`, `translate`, and `affine_transform` transform a field.
@@ -191,7 +194,8 @@ topology. Classification and preview APIs retain their separate report contracts
   status for one exact point; `classify_points` batches the same semantics.
 - `classify_cell` conservatively classifies an exact axis-aligned cell;
   `classify_cells` is the batch form.
-- `interval_cell` returns the supported exact scalar interval over a cell.
+- `interval_cell` encloses field values over a cell when supported. Shared
+  coordinates can cause interval arithmetic to overestimate the range.
 - `gradient_point` and `normal_point` return differential status and evidence;
   `gradient_points` and `normal_points` batch them. Affine gradients use the
   transpose of the stored world-to-child linear map. Sine, cosine, positive
@@ -208,8 +212,11 @@ topology. Classification and preview APIs retain their separate report contracts
 
 ### Preview and proposal APIs
 
-- `sample_points_preview` and `sample_grid_preview` lower exact query points to
-  the selected `SdfSamplingPrecision`.
+- `sample_points_preview` and `sample_grid_preview` keep query coordinates
+  exact and lower the field values to the selected `SdfSamplingPrecision`.
+  Missing values use `None`. Present values must be finite and fit the
+  declared precision. Sign counts come from the field before conversion,
+  so rounding a positive value to zero leaves it in the positive count.
 - `mesh_preview_from_grid` runs Surface Nets diagnostics over a preview grid.
 - `dual_contouring_report_from_grid` and
   `gradient_contouring_report_from_grid` retain sampled crossings, proposed
@@ -280,6 +287,7 @@ status rather than interpreting unknown evidence as outside geometry.
 | Feature | Default | Purpose |
 | --- | --- | --- |
 | `dispatch-trace` | no | Hyperreal/Hyperlimit predicate-dispatch instrumentation |
+| `enclosure-program` | no | Compile supported fields for whole-cell enclosures and adaptive subdivision |
 | `hypervoxel-adapter` | no | Materialize SDF voxel batches into Hypervoxel intake records |
 
 ## Validation and performance

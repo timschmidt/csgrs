@@ -4,6 +4,10 @@
 
 Initial release.
 
+- Preview consistency checks reject present nonfinite scalars and values
+  that cannot be stored at the declared precision. Missing values remain
+  explicit and sign counts precede conversion.
+
 - Dual contour readiness now scans the retained grid and contour rows.
   Clearing a diagnostic list cannot replace missing Hermite terms or make
   a sampled grid or a finite-difference gradient eligible for exact validation.
@@ -128,7 +132,7 @@ usable but whose value is not a distance guarantee.
 - `Metaball` and `MetaballField` evaluate the normalized inverse-square field
   `(iso - I) / (iso + I)` exactly, without truncating distant contributions.
   The field is sign-equivalent, not a distance.
-- Preview and proposal APIs lower exact grid points to `f32` or `f64` for
+- Preview and proposal APIs lower field values to `f32` or `f64` for
   sampling, Surface Nets and dual-contouring diagnostics, and GLSL export.
   Their output is explicitly lossy display or proposal data and does not
   establish exact topology.
