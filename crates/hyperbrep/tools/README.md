@@ -16,6 +16,14 @@ duplicate, malformed or reordered rows, inconsistent duration arithmetic,
 and changed iteration counts, units or numeric checksums. Labels containing
 digits are retained. The negative controls exercise these failures.
 
+By default both logs must contain every fixture, including both chordal
+outputs. Pass `--without-tessellation` when both runs used the default
+HyperBREP features or another configuration without `tessellation`.
+This option checks the current formatted Rust source for the guarded pair.
+It rejects an unfamiliar block. Supply a new path for `--output`. The JSON
+records the requested selection. Durations must represent whole nanoseconds
+within Rust’s `Duration` range. Per-iteration times use integer division.
+
 Keep the command exit code and full logs alongside each receipt. Matching
 receipts do not prove successful execution, geometric equivalence beyond the
 harness assertions, or statistically significant performance differences.

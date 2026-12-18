@@ -58724,6 +58724,30 @@ Local evidence branch `rustdoc-alumina-replay-20261218` at
 `014e5557617331f45e645958d58eaffb8dbd37eb` retains `docs/evidence/2026-12-18-alumina-replay`
 (44 files, 775,764 bytes, digest `1d6de41cff6eab4de9cd55ac2642a662e29f8e3911f294db817713fde2669cd9`).
 
+## HyperBREP benchmark receipt selection (18 December 2026)
+
+At `65f35d150cdd051183f6b9d267f9864b710c777b`, `crates/hyperbrep/tools/benchmark_receipt.py`
+rejected a full default run, overwrote inputs and earlier comparisons,
+ignored an indented duplicate and rounded fractional nanoseconds and
+the largest Rust duration. The optional `--without-tessellation` mode
+checks the guarded pair in `crates/hyperbrep/benches/kernel.rs`
+before excluding it. The original default requires every row. Convert
+durations exactly and create outputs exclusively. Updated
+`crates/hyperbrep/tools/README.md`. All 12 tests in
+`crates/hyperbrep/tools/test_benchmark_receipt.py` passed and now
+run in `.github/workflows/workspace.yml` (P35–P37).
+
+Fresh release runs matched all 64 default and 66 all-feature case
+names, units, iteration counts and checksums from the earlier kernel
+record. Both cross-configuration comparisons failed as required.
+These checks cover the maintained formatted harness. They cannot
+certify geometry or timing equivalence. Zizmor, formatting, 22
+inventory tests and 115 integration digests passed. Full workflows waived.
+
+Local evidence branch `rustdoc-brep-receipts-20261218` at
+`63786da67bc6c5b501947072d7a66643c5691074` retains `docs/evidence/2026-12-18-brep-receipts`
+(32 files, 664,103 bytes, digest `e27d241d80c9aa914b7e44d22cccbc89919e72abbff3ed470431cb44f8d91de3`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
