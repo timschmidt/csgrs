@@ -71,6 +71,11 @@ fail the driver; they cannot be selected as fast successful computations.
 
 ## Replaying a current selection
 
+The driver takes the `e1_probe` example path from the current successful
+Cargo build. In `report.json`, `executable` and `executable_sha256` identify
+the file before the first observation. Keep that file unchanged through the
+run. A configured build target must produce a locally runnable executable.
+
 Use the `selected_corpus` array in `report.json` to replay the distinct
 winners from that run. Each entry names a six-byte file under `corpus/`.
 Reusing an output directory preserves older seed files there.

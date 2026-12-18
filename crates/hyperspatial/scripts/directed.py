@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import platform
 import random
+import runpy
 import subprocess
 import sys
 import time
@@ -17,6 +18,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[3]
 CRATE = ROOT / "crates/hyperspatial"
+SELECTOR = ROOT / "scripts/release-consumer-artifacts.py"
 WORKLOADS = ("normal_offset", "mercator", "inverse_isometric", "ellipsoidal_mercator",
              "transverse_mercator", "elliptic", "inverse_legendre", "jacobi",
              "complex_jacobi", "jacobi_epsilon", "complex_atanh", "parameter_encodings")
@@ -26,6 +28,14 @@ METRICS = ("evaluation_ns", "dispatch_count", "steps")
 def run_text(*command):
     """Read a successful metadata command in the repository root."""
     return subprocess.check_output(command, cwd=ROOT, text=True).strip()
+
+
+def probe_executable(output):
+    """Select the built example even when Cargo uses a target-specific output directory."""
+    executables = runpy.run_path(str(SELECTOR))["executables"]
+    messages = map(json.loads, output.splitlines())
+    path, = executables(messages, CRATE / "Cargo.toml", ["e1_probe"], kind="example")
+    return Path(path)
 
 
 def valid_scores(row):
@@ -90,14 +100,14 @@ def main():
     corpus = args.output / "corpus"
     corpus.mkdir(exist_ok=True)
     build = ["cargo", "build", "--locked", "--release", "-p", "hyperspatial",
-             "--example", "e1_probe", "--features", "dispatch-trace"]
-    subprocess.run(build, cwd=ROOT, check=True)
-    metadata = json.loads(run_text("cargo", "metadata", "--no-deps", "--format-version", "1"))
-    executable = Path(metadata["target_directory"]) / "release/examples/e1_probe"
-    source_files = sorted((CRATE / "src").glob("*.rs")) + [
+             "--example", "e1_probe", "--features", "dispatch-trace",
+             "--message-format=json-render-diagnostics"]
+    built = subprocess.run(build, cwd=ROOT, check=True, stdout=subprocess.PIPE, text=True)
+    executable = probe_executable(built.stdout)
+    source_files = sorted((CRATE / "src").rglob("*.rs")) + [
         *(CRATE / "dev" / f"{name}.rs" for name in WORKLOADS),
         CRATE / "examples/e1_probe.rs",
-        Path(__file__).resolve(), CRATE / "Cargo.toml", ROOT / "Cargo.lock",
+        Path(__file__).resolve(), SELECTOR, CRATE / "Cargo.toml", ROOT / "Cargo.lock",
         ROOT / "crates/hyperreal/tests/support/representations.rs",
         ROOT / "Cargo.toml",
     ]
@@ -107,10 +117,12 @@ def main():
         source_files.extend(sorted((package / "src").rglob("*.rs")))
     report = {
         "schema": 1, "seed": args.seed, "workload": args.workload, "build": build,
+        "executable": str(executable),
+        "executable_sha256": hashlib.sha256(executable.read_bytes()).hexdigest(),
         "compiler": run_text("rustc", "-vV"), "platform": platform.platform(),
         "processor": platform.processor(), "source_revision": run_text("git", "rev-parse", "HEAD"),
         "build_environment": {key: os.environ.get(key) for key in
-                              ("RUSTUP_TOOLCHAIN", "RUSTFLAGS", "CARGO_TARGET_DIR")},
+                              ("RUSTUP_TOOLCHAIN", "RUSTFLAGS", "CARGO_TARGET_DIR", "CARGO_BUILD_TARGET")},
         "source_sha256": {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest()
                           for p in source_files},
         "features": ["dispatch-trace", "dev:hyperreal/serde"],

@@ -58802,6 +58802,41 @@ Local evidence branch `rustdoc-fuzz-private-20261218` at
 `510783dedfcc6b2860a6e9403aca9aa8aeae0a9f` retains `docs/evidence/2026-12-18-fuzz-private`
 (46 files, 758,936 bytes, digest `92324cd363550b59c733f178dc9cb4237470a43870d50a4b6839363257ff71e6`).
 
+## Hyperspatial configured probe selection and campaign guide (18 December 2026)
+
+At `3ab082baad313a9817c4d3aefdffab90014ff6a5`, setting Cargo's build target to the native
+triple sent 44 requests from `crates/hyperspatial/scripts/directed.py`
+to a stale default example. Extended `scripts/release-consumer-artifacts.py`
+to select the non-test example by manifest, target kind and name.
+Checked completion and uniqueness before use. Record the path, digest
+and configured target. Updated `.github/workflows/hyperspatial.yml`
+and `crates/hyperspatial/docs/admission/e1-directed-testing.md`.
+The driver completed all 44 normal-offset
+and 176 complex atanh observations with the stale file untouched.
+Successful selection changes subsequent random draws. Only two
+normal-offset inputs matched the failed run. All 44 original inputs
+also passed direct replay against the selected executable. Verified 270 source hashes per run, the probe
+digest and all selected files (P35–P38). The digest precedes probing
+and assumes no concurrent replacement.
+
+Reconciled `crates/hyperspatial/fuzz/README.md` with the adapters,
+target list and initial corpus. The previous guide omitted three targets
+and two inverse scalar regressions. Added checks in
+`crates/hyperspatial/scripts/test_fuzz_smoke.py` and
+`crates/hyperspatial/scripts/test_directed.py`. The nightly ASan
+complex atanh run used 213 initial files including 37 selected inputs,
+advancing from 237 to 13,208 executions. Short inputs may skip geometry.
+No coverage or performance claim.
+
+Passed 21 spatial script tests, the Rust example test, fuzz binary
+checks, release selection, size and workflow path tests, Zizmor, formatting,
+22 inventory tests and 115 review digests. Other sanitizer campaigns and
+full workflows waived.
+
+Local evidence branch `rustdoc-spatial-guide-20261218` at
+`fca14d24cf12bfe3dbe50e786b8ee31bd6cd7f04` retains `docs/evidence/2026-12-18-spatial-guide`
+(38 files, 889,194 bytes, digest `e17e59e70a32eb2728bbb52f0cdcee7ccaf91eb5558f73fc585fd1ca9399e829`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

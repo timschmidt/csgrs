@@ -29,66 +29,88 @@ exact unit norm and positive dn in an ellipsoid/ECEF operation, and preserves
 qualified input provenance. Its regimes include circular parameters, both
 signs of m, quarter-period shifts and small positive complements.
 
-From the repository root:
+The `complex_jacobi` target checks six component enclosures and three
+exact identities before using the unit norm in an equatorial ECEF
+construction. `jacobi_epsilon` checks the real inverse-integral identity
+and uses complex epsilon components as axis and height inputs.
+`complex_atanh` exercises small, reciprocal, axial and near-cut arguments
+to the principal inverse hyperbolic tangent. Both of the latter targets
+check the local origin, return to ECEF and preservation of the input
+qualification. `parameter_encodings` replays bounded parameter, meridian
+and time encodings through JSON and checks exact ECEF and anchored local
+composition with qualified receipts.
+
+## Campaigns
+
+From the repository root, install nightly Rust and the pinned driver.
+For a focused run, select a workload below, use an empty output directory
+for each stage and pass the selected cases to the corresponding option.
 
 ```sh
+rustup toolchain install nightly --profile minimal
+cargo install --locked cargo-fuzz --version 0.13.2
 cargo check --locked --manifest-path crates/hyperspatial/fuzz/Cargo.toml --bins
-python3 crates/hyperspatial/scripts/directed.py
-python3 crates/hyperspatial/scripts/directed.py --workload mercator --output target/hyperspatial-directed-mercator
-python3 crates/hyperspatial/scripts/directed.py --workload inverse_isometric --output target/hyperspatial-directed-isometric
-python3 crates/hyperspatial/scripts/directed.py --workload ellipsoidal_mercator --output target/hyperspatial-directed-ellipsoidal
-python3 crates/hyperspatial/scripts/directed.py --workload transverse_mercator --output target/hyperspatial-directed-transverse
-python3 crates/hyperspatial/scripts/directed.py --workload elliptic --output target/hyperspatial-directed-elliptic
-python3 crates/hyperspatial/scripts/directed.py --workload inverse_legendre --output target/hyperspatial-directed-inverse-legendre
-python3 crates/hyperspatial/scripts/directed.py --workload jacobi --output target/hyperspatial-directed-jacobi
-python3 crates/hyperspatial/scripts/fuzz-smoke.py --selected-corpus target/hyperspatial-directed/corpus --mercator-corpus target/hyperspatial-directed-mercator/corpus --isometric-corpus target/hyperspatial-directed-isometric/corpus --ellipsoidal-corpus target/hyperspatial-directed-ellipsoidal/corpus --transverse-corpus target/hyperspatial-directed-transverse/corpus --elliptic-corpus target/hyperspatial-directed-elliptic/corpus --inverse-legendre-corpus target/hyperspatial-directed-inverse-legendre/corpus --jacobi-corpus target/hyperspatial-directed-jacobi/corpus
+python3 crates/hyperspatial/scripts/directed.py --workload complex_atanh \
+  --output target/hyperspatial-directed-atanh
+python3 crates/hyperspatial/scripts/fuzz-smoke.py --targets complex_atanh \
+  --atanh-corpus target/hyperspatial-directed-atanh/corpus
 ```
 
-Retain every crash/timeout and its minimized counterpart, then promote the
-failure to a deterministic regression without weakening the original case.
-The input generator is bounded; arbitrary native scalar allocations and time
-inside a scalar call remain unbounded. The libFuzzer containment flags are
-therefore part of the campaign command. Install nightly Rust and the pinned
-development tool with `cargo install --locked cargo-fuzz --version 0.13.2`.
-The smoke driver supplies 918 initial forward/local cases, 44 normal-offset
-cases, 44 spherical projection cases, 44 inverse-scalar cases, 44 ellipsoidal
-projection cases, 176 transverse cases, 176 elliptic cases, and any cases
-selected by the directed driver. The inverse-Legendre target adds 176 cases
-covering the same 22 families, four regimes, and cold/warm inputs. The Jacobi
-target adds another 176 seeds with the same family/regime/warming layout. All targets use ASan, a 10-second per-input timeout, and a 2048 MiB RSS limit.
-The existing forward/local, normal-offset and spherical projection targets
-have a 60-second libFuzzer budget. The inverse scalar, ellipsoidal projection,
-transverse chart, elliptic prerequisites and inverse integrals each have 900
-seconds because replaying their full seeds is more expensive. Jacobi has 1800
-seconds: the measured 900-second campaign completed initialization without
-reaching mutation, so its budget includes additional mutation time.
-`--targets` permits focused reruns without changing any target's seed set. Initialization can consume or extend the time budget; the raw log
-distinguishes corpus replay from mutation and any newly discovered paths.
+The [Hyperspatial workflow](../../../.github/workflows/hyperspatial.yml)
+shows the full sequence. Omit `--targets` to run all targets in order
+until a failure. The smoke driver reads every file in each supplied
+directory, including any earlier selections. Each input must be six
+bytes. The forward grid has no directed search. The table counts distinct
+initial files in a clean output directory before adding directed inputs.
+
+| Target | Files | Seconds | Directed corpus option |
+| --- | ---: | ---: | --- |
+| `forward_local` | 918 | 60 | — |
+| `normal_offset` | 44 | 60 | `--selected-corpus` |
+| `mercator` | 44 | 60 | `--mercator-corpus` |
+| `inverse_isometric` | 46 | 900 | `--isometric-corpus` |
+| `ellipsoidal_mercator` | 44 | 900 | `--ellipsoidal-corpus` |
+| `transverse_mercator` | 176 | 900 | `--transverse-corpus` |
+| `elliptic` | 176 | 900 | `--elliptic-corpus` |
+| `inverse_legendre` | 176 | 900 | `--inverse-legendre-corpus` |
+| `jacobi` | 176 | 1800 | `--jacobi-corpus` |
+| `complex_jacobi` | 181 | 1800 | `--complex-jacobi-corpus` |
+| `jacobi_epsilon` | 178 | 1800 | `--epsilon-corpus` |
+| `complex_atanh` | 176 | 60 | `--atanh-corpus` |
+| `parameter_encodings` | 176 | 60 | `--encodings-corpus` |
+
+The inverse scalar grid retains two extra watchdog cases. The 176-file
+grids combine 22 families, four regimes and two display-warming states.
+Complex Jacobi and epsilon also replay original and minimized failures.
+One case in each regression list already occurs in the grid.
+
+All campaigns use ASan, a ten-second input timeout and a 2,048 MiB RSS
+limit. These external controls leave native scalar work and allocation
+unbounded. Initialization can consume or exceed the time budget. A
+900-second Jacobi run finished initialization without reaching mutation,
+so the driver allows 1,800 seconds. It requires progress after initialization
+and a matching final run count. Short inputs can still skip the geometry.
+Preserve every crash or timeout and its minimized counterpart, then
+promote the failure to a deterministic regression.
+
+## Selection and evidence
 
 The directed driver runs two generations of four candidates in each of 22
 independent first-scalar-family buckets. Exact lexicase selection shuffles the
 criteria (checked workflow time, dispatch count, work checkpoints), retains the
 largest observed score at each step and breaks remaining ties randomly. The
 second generation retains and mutates the selected parent without changing its
-family. Failed/undecided/timed-out cases are retained and fail the campaign;
-they cannot win as fast successes. These are cost-discovery samples, not a
-statistical performance comparison. JSON reports and compressed raw dispatch
-observations record all inputs, outcomes, scores, seeds, source digests and
-tool configuration under `target/hyperspatial-directed` and
-`target/hyperspatial-asan`. Override destinations with `--output`.
+family. Only successful observations can win. Errors, undecided results
+and timeouts are retained and fail the campaign. The scores help locate
+expensive inputs. Timing noise limits performance comparisons.
+
+By default `target/hyperspatial-directed` holds the selection report,
+compressed observations and winning cases. The report identifies the
+executable Cargo built and records its digest before probing.
+`target/hyperspatial-asan` holds the smoke report, input and output
+snapshots, corpora and logs. Both drivers record source digests and tool
+configuration. Override destinations with `--output`.
 
 The [directed-testing admission](../docs/admission/e1-directed-testing.md) records
 actual executed evidence and remaining limits. A build alone establishes
 neither an ASan campaign nor coverage.
-
-
-The `parameter_encodings` target replays native bounded parameter, meridian and
-time encodings through JSON, then checks exact ECEF and anchored ENU/NED
-composition with qualified input receipts. Its 176 initial seeds span the 22
-scalar families, four regimes and cold/display-warmed states; mutations also
-vary parameter/meridian family pairs, signs, exact boundary offsets and closed
-time endpoints. Run the cost-directed search with `--workload parameter_encodings`
-and pass its corpus to `fuzz-smoke.py --encodings-corpus PATH`. The target uses
-the standard 60-second campaign, ten-second input and 2,048 MiB RSS limits.
-These are external campaign controls, not new native work or heap guarantees.
-Serialization dependencies remain confined to this development workspace.

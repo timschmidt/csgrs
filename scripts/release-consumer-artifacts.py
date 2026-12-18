@@ -43,8 +43,8 @@ def check_outputs(messages, manifest, expected):
             raise ValueError(f"missing Cargo output: {path} (check build.target and target directory)")
 
 
-def executables(messages, manifest, names):
-    """Return distinct non-test binaries in request order after a successful Cargo build.
+def executables(messages, manifest, names, *, kind="bin"):
+    """Select non-test executables of the requested kind in order after a successful build.
 
     Warm builds can reuse an executable. Only Cargo's artifact records for
     this manifest establish which binaries belong to the current invocation.
@@ -54,7 +54,7 @@ def executables(messages, manifest, names):
         raise ValueError("expected a nonempty list of distinct executable names")
     paths = {}
     for message in artifacts(messages, manifest):
-        if "bin" not in message["target"]["kind"]:
+        if kind not in message["target"]["kind"]:
             continue
         name = message["target"]["name"]
         if name in names and message["executable"]:

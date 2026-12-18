@@ -19,25 +19,50 @@ class DirectedReportTests(unittest.TestCase):
 
     def run_campaign(self, output, response):
         """Run one generation with an existing corpus and return report and raw rows."""
+        probe = output / "configured target" / "release/examples/e1_probe"
+        probe.parent.mkdir(parents=True)
+        probe.write_bytes(b"fixture")
+        artifact = self.artifact(probe)
+        build = "\n".join(map(json.dumps, [artifact, {"reason": "build-finished", "success": True}]))
+
         def run(command, **kwargs):
             if command[0] == "cargo":
-                return subprocess.CompletedProcess(command, 0)
+                self.assertIn("--message-format=json-render-diagnostics", command)
+                return subprocess.CompletedProcess(command, 0, build)
+            self.assertEqual(Path(command[0]), probe)
             return subprocess.CompletedProcess(command, 0, response(command[1]), "")
-
-        def run_text(*command):
-            if command[0] == "cargo":
-                return json.dumps({"target_directory": str(output)})
-            return "fixture"
 
         (output / "corpus").mkdir()
         (output / "corpus" / "ffffffffffff").write_bytes(bytes([255]) * 6)
         args = ["directed.py", "--output", str(output), "--candidates", "2", "--generations", "1"]
-        with patch.object(sys, "argv", args), patch.object(directed, "run_text", run_text), \
+        with patch.object(sys, "argv", args), patch.object(directed, "run_text", return_value="fixture"), \
+             patch.object(directed.platform, "processor", return_value="fixture"), \
+             patch.object(directed.platform, "platform", return_value="fixture"), \
              patch.object(directed.subprocess, "run", run), contextlib.redirect_stdout(io.StringIO()):
             result = directed.main()
         with gzip.open(output / "observations.jsonl.gz", "rt") as stream:
             rows = [json.loads(line) for line in stream]
         return result, json.loads((output / "report.json").read_text()), rows
+
+    @staticmethod
+    def artifact(probe):
+        """Model a warm build of the requested example outside the default target tree."""
+        return {"reason": "compiler-artifact", "profile": {"test": False}, "fresh": True,
+                "manifest_path": str(directed.CRATE / "Cargo.toml"),
+                "target": {"kind": ["example"], "name": "e1_probe"}, "executable": str(probe)}
+
+    def test_incomplete_or_unrelated_build_cannot_select_a_probe(self):
+        """Require exactly one non-test example from this package and a successful build."""
+        artifact = self.artifact(Path(sys.executable))
+        end = {"reason": "build-finished", "success": True}
+        for rows in ([artifact], [artifact, dict(end, success=False)], [end, artifact],
+                     [artifact, artifact, end], [dict(artifact, profile={"test": True}), end],
+                     [dict(artifact, manifest_path="foreign/Cargo.toml"), end],
+                     [dict(artifact, target={"kind": ["bin"], "name": "e1_probe"}), end],
+                     [dict(artifact, target={"kind": ["example"], "name": "other"}), end],
+                     [dict(artifact, executable=None), end]):
+            with self.subTest(rows=rows), self.assertRaises(ValueError):
+                directed.probe_executable("\n".join(map(json.dumps, rows)))
 
     @staticmethod
     def completed(case):
@@ -53,6 +78,8 @@ class DirectedReportTests(unittest.TestCase):
             code, report, rows = self.run_campaign(output, lambda case: json.dumps(self.completed(case)))
             self.assertEqual(code, 0)
             self.assertEqual(len(rows), 44)
+            self.assertTrue(report["executable"].endswith("configured target/release/examples/e1_probe"))
+            self.assertIn("scripts/release-consumer-artifacts.py", report["source_sha256"])
             self.assertIn("crates/hyperlimit/src/predicate.rs", report["source_sha256"])
             self.assertIn("crates/hyperlimit/Cargo.toml", report["source_sha256"])
             selected = {row["case"] for row in report["selections"]}
