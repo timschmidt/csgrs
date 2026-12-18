@@ -339,7 +339,7 @@ format = "native_text"
 parent_bytes = 4034476
 candidate_bytes = 4034572
 movement_bytes = 96
-movement_percent = 0.002380
+movement_percent = 0.002379
 
 [[linked_size]]
 consumer = "immediate"
@@ -384,7 +384,7 @@ format = "native_text"
 parent_bytes = 1868390
 candidate_bytes = 1868414
 movement_bytes = 24
-movement_percent = 0.001284
+movement_percent = 0.001285
 
 [[linked_size]]
 consumer = "general"

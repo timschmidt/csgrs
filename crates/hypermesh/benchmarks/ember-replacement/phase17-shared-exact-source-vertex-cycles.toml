@@ -57,7 +57,7 @@ fixture = "clipped_voxel_torus_33"
 workload = "all-four x3"
 parent_instructions = 2883111919
 current_instructions = 2859575585
-instruction_movement_percent = -0.8163
+instruction_movement_percent = -0.8164
 parent_branches = 494874210
 current_branches = 489754782
 branch_movement_percent = -1.0345
@@ -70,7 +70,7 @@ current_instructions = 13864594842
 instruction_movement_percent = -0.2352
 parent_branches = 2532732965
 current_branches = 2524535752
-branch_movement_percent = -0.3236
+branch_movement_percent = -0.3237
 
 [[perf]]
 fixture = "yeahright_full_resolution_rotated_intersection"

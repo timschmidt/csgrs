@@ -114,7 +114,7 @@ One traced 512-bit union records the following parent/current movements:
 | BVH candidate pairs | 261,232 | 69,712 | -73.31% |
 | affine classifications | 1,848,988 | 632,360 | -65.80% |
 | newly constructed point queries | 1,440,092 | 425,884 | -70.43% |
-| retained rational point queries | 82,558 | 425,884 | +415.84% |
+| retained rational point queries | 82,558 | 425,884 | +415.86% |
 | floating certificates | 34,029 | 254,791 | +648.75% |
 | arbitrary-precision product sums | 134,727 | 26,454 | -80.36% |
 | word product sums | 1,700,273 | 364,155 | -78.58% |

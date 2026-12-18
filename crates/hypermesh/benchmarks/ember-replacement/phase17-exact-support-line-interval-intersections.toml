@@ -141,16 +141,16 @@ current_median_seconds = 1.71
 wall_movement_percent = -9.042553
 parent_cycles = 7_239_160_608
 current_cycles = 6_600_430_217
-cycle_movement_percent = -8.823265
+cycle_movement_percent = -8.823266
 parent_instructions = 18_514_197_608
 current_instructions = 16_777_620_124
-instruction_movement_percent = -9.379706
+instruction_movement_percent = -9.379707
 parent_branches = 3_286_637_679
 current_branches = 3_014_526_912
-branch_movement_percent = -8.279284
+branch_movement_percent = -8.279305
 parent_cache_misses = 19_792_580
 current_cache_misses = 18_491_840
-cache_miss_movement_percent = -6.571854
+cache_miss_movement_percent = -6.571857
 
 [historical]
 ember_seconds = 3_312.66
@@ -171,7 +171,7 @@ cgal_rss_target_closed = false
 input_triangles = 6_144
 parent_instructions = 3_892_427_738
 current_instructions = 3_824_038_509
-instruction_movement_percent = -1.757000
+instruction_movement_percent = -1.756981
 parent_branches = 698_944_715
 current_branches = 683_149_878
 branch_movement_percent = -2.259812
@@ -180,16 +180,16 @@ branch_movement_percent = -2.259812
 input_triangles = 6_412
 parent_instructions = 1_157_159_946
 current_instructions = 1_134_371_933
-instruction_movement_percent = -1.969307
+instruction_movement_percent = -1.969305
 parent_branches = 199_226_631
 current_branches = 195_291_387
-branch_movement_percent = -1.975256
+branch_movement_percent = -1.975260
 
 [controls.voxel_torus_65]
 input_triangles = 25_100
 parent_instructions = 4_957_003_380
 current_instructions = 4_915_377_049
-instruction_movement_percent = -0.839747
+instruction_movement_percent = -0.839748
 parent_branches = 849_868_524
 current_branches = 842_853_534
 branch_movement_percent = -0.825421
@@ -198,10 +198,10 @@ branch_movement_percent = -0.825421
 input_triangles = 6_144
 parent_instructions = 3_051_772_507
 current_instructions = 3_016_824_494
-instruction_movement_percent = -1.145160
+instruction_movement_percent = -1.145171
 parent_branches = 521_301_031
 current_branches = 515_444_251
-branch_movement_percent = -1.123546
+branch_movement_percent = -1.123493
 
 [controls.small_exact_boxes]
 operation = "all shared arrangement outputs"

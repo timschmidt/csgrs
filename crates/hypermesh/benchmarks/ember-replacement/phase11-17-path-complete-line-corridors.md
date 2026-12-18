@@ -115,7 +115,7 @@ is therefore a valid performance A/B after the correctness expansion.
 | Metric | Retained-query parent | Current | Change |
 | --- | ---: | ---: | ---: |
 | instructions | 13,300,545,627 | 13,282,680,222 | -0.134% |
-| branches | 1,856,541,387 | 1,845,801,877 | -0.579% |
+| branches | 1,856,541,387 | 1,845,801,877 | -0.578% |
 | cycles | 3,706,695,668 | 3,690,398,367 | -0.440% |
 | median Boolean time | 878,599,642 ns | 875,376,458 ns | -0.367% |
 

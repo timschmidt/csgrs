@@ -80,7 +80,7 @@ branch counts. Every output summary and certainty is identical.
 | clipped voxel torus 33, all four x3 | 2,623,902,085 | 2,620,895,878 | -0.115% | 439,811,535 | 439,469,506 | -0.0778% |
 | 2,049-bit wide boxes, union x5 | 11,796,309,821 | 11,795,647,823 | -0.00561% | 2,173,196,800 | 2,173,053,738 | -0.00658% |
 | full YeahRight instrumented kernel x1 | 10,602,595,275 | 10,564,860,172 | -0.356% | 1,790,804,982 | 1,782,367,806 | -0.471% |
-| symbolic depth 1, `STRICT`, all four x20 | 4,276,931,047 | 4,275,583,325 | -0.0315% | 936,271,091 | 933,999,224 | -0.2426% |
+| symbolic depth 1, `STRICT`, all four x20 | 4,276,931,047 | 4,275,583,325 | -0.0315% | 936,271,091 | 933,999,224 | -0.2427% |
 | symbolic depth 128, `APPROXIMATE_512`, all four x5 | 1,504,899,064 | 1,504,246,957 | -0.0433% | 274,750,543 | 274,531,456 | -0.0797% |
 
 The first symbolic row remains `Certified`; the second remains

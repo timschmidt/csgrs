@@ -103,7 +103,7 @@ current_branches = 3_433_388_544
 branch_movement_percent = -13.918097
 parent_cache_misses = 20_080_741
 current_cache_misses = 19_858_900
-cache_miss_movement_percent = -1.104746
+cache_miss_movement_percent = -1.104745
 
 [shared_support_value_delta]
 parent_hypermesh = "06d51a47123ac2d9d75cfe2a791a1a23d690eb5e"

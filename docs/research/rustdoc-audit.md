@@ -59891,6 +59891,160 @@ establish historical measurement provenance or current performance.
 - `crates/hypercurve/benchmarks/checkpoints/2026-09-08-selected-radial-affine-kernel.json`
 - `crates/hypercurve/benchmarks/checkpoints/2026-09-28-exact-composition-replay.json`
 
+## Historical mesh counter arithmetic (18 December 2026)
+
+At `b2140e4aefbf78dc418628467b8a34894d9e6d8a`, new tests in
+`scripts/test-hypermesh-checkpoints.py` failed on 16 TOML
+and six Markdown percentages. Compute signed change from the two
+integer counts, rounding once at the displayed precision. Correct
+those percentages only. Both tests now pass on 833 TOML comparisons
+and 687 Markdown comparisons. Restoring any one original value in
+isolation failed one assertion. No changed fixture or raw count.
+Formatting, 22 inventory tests and 115 integration digests passed.
+Full workflows waived.
+
+Local evidence branch `rustdoc-mesh-reports-20261218` at
+`e70a3694ec1f22af032e6255f23ca598ce0711bc` retains `docs/evidence/2026-12-18-mesh-reports`
+(17 files, 578,644 bytes, digest `5cceb38e5efc8341c3fd0d05e9c2da63b8a72b32b9b2a89d86aa1644da420910`).
+
+### Scope of the paired report review
+
+Checked table parsing and companion Markdown presence across 124
+Hypermesh and three Hypertri pairs. Cross-checked 85 dates and four
+implementation revision prefixes where those fields were present.
+An independent interval check of 1,737 matching deltas and percentages
+includes the rounding ranges of printed decimals. This tests internal
+agreement only (P35–P38). See `reports.tsv` for digests and changes.
+No current performance claim or line-by-line narrative review.
+
+- `crates/hypermesh/benchmarks/baselines/adaptive-crossing-bounds-cache-2026-08-02.md` and `crates/hypermesh/benchmarks/baselines/adaptive-crossing-bounds-cache-2026-08-02.toml`
+- `crates/hypermesh/benchmarks/baselines/adaptive-output-crossing-sweep-2026-07-31.md` and `crates/hypermesh/benchmarks/baselines/adaptive-output-crossing-sweep-2026-07-31.toml`
+- `crates/hypermesh/benchmarks/baselines/adaptive-projective-fingerprint-capacity-2026-08-01.md` and `crates/hypermesh/benchmarks/baselines/adaptive-projective-fingerprint-capacity-2026-08-01.toml`
+- `crates/hypermesh/benchmarks/baselines/adjacency-neighbor-presence-filter-2026-08-02.md` and `crates/hypermesh/benchmarks/baselines/adjacency-neighbor-presence-filter-2026-08-02.toml`
+- `crates/hypermesh/benchmarks/baselines/cached-crossing-sweep-overlap-2026-08-02.md` and `crates/hypermesh/benchmarks/baselines/cached-crossing-sweep-overlap-2026-08-02.toml`
+- `crates/hypermesh/benchmarks/baselines/cached-output-crossing-bounds-2026-07-31.md` and `crates/hypermesh/benchmarks/baselines/cached-output-crossing-bounds-2026-07-31.toml`
+- `crates/hypermesh/benchmarks/baselines/canonical-float-import-reuse-2026-08-02.md` and `crates/hypermesh/benchmarks/baselines/canonical-float-import-reuse-2026-08-02.toml`
+- `crates/hypermesh/benchmarks/baselines/certified-enclosure-crossing-bounds-2026-08-01.md` and `crates/hypermesh/benchmarks/baselines/certified-enclosure-crossing-bounds-2026-08-01.toml`
+- `crates/hypermesh/benchmarks/baselines/certified-plane-filter-coefficient-reuse-2026-08-02.md` and `crates/hypermesh/benchmarks/baselines/certified-plane-filter-coefficient-reuse-2026-08-02.toml`
+- `crates/hypermesh/benchmarks/baselines/certified-rational-orientation-reuse-2026-07-31.md` and `crates/hypermesh/benchmarks/baselines/certified-rational-orientation-reuse-2026-07-31.toml`
+- `crates/hypermesh/benchmarks/baselines/compact-projective-input-soup-2026-08-01.md` and `crates/hypermesh/benchmarks/baselines/compact-projective-input-soup-2026-08-01.toml`
+- `crates/hypermesh/benchmarks/baselines/direct-crossing-projection-directions-2026-08-01.md` and `crates/hypermesh/benchmarks/baselines/direct-crossing-projection-directions-2026-08-01.toml`
+- `crates/hypermesh/benchmarks/baselines/direct-four-term-dyadic-word-probe-2026-08-01.md` and `crates/hypermesh/benchmarks/baselines/direct-four-term-dyadic-word-probe-2026-08-01.toml`
+- `crates/hypermesh/benchmarks/baselines/dynamic-lehmer-entry-2026-07-31.md` and `crates/hypermesh/benchmarks/baselines/dynamic-lehmer-entry-2026-07-31.toml`
+- `crates/hypermesh/benchmarks/baselines/established-crossing-sweep-overlap-2026-08-01.md` and `crates/hypermesh/benchmarks/baselines/established-crossing-sweep-overlap-2026-08-01.toml`
+- `crates/hypermesh/benchmarks/baselines/exact-box-cell-2026-07-30.md` and `crates/hypermesh/benchmarks/baselines/exact-box-cell-2026-07-30.toml`
+- `crates/hypermesh/benchmarks/baselines/exact-f64-enclosure-output-scheduling-2026-07-31.md` and `crates/hypermesh/benchmarks/baselines/exact-f64-enclosure-output-scheduling-2026-07-31.toml`
+- `crates/hypermesh/benchmarks/baselines/exact-leading-significand-comparison-2026-07-31.md` and `crates/hypermesh/benchmarks/baselines/exact-leading-significand-comparison-2026-07-31.toml`
+- `crates/hypermesh/benchmarks/baselines/exact-power-of-two-filter-reciprocal-2026-08-01.md` and `crates/hypermesh/benchmarks/baselines/exact-power-of-two-filter-reciprocal-2026-08-01.toml`
+- `crates/hypermesh/benchmarks/baselines/exact-shifted-magnitude-prefix-2026-07-31.md` and `crates/hypermesh/benchmarks/baselines/exact-shifted-magnitude-prefix-2026-07-31.toml`
+- `crates/hypermesh/benchmarks/baselines/exact-word-dyadic-export-2026-08-02.md` and `crates/hypermesh/benchmarks/baselines/exact-word-dyadic-export-2026-08-02.toml`
+- `crates/hypermesh/benchmarks/baselines/fixed-width-binary-gcd-2026-07-31.md` and `crates/hypermesh/benchmarks/baselines/fixed-width-binary-gcd-2026-07-31.toml`
+- `crates/hypermesh/benchmarks/baselines/fused-product-sum-sign-planning-2026-08-02.md` and `crates/hypermesh/benchmarks/baselines/fused-product-sum-sign-planning-2026-08-02.toml`
+- `crates/hypermesh/benchmarks/baselines/in-place-source-polygon-identities-2026-08-01.md` and `crates/hypermesh/benchmarks/baselines/in-place-source-polygon-identities-2026-08-01.toml`
+- `crates/hypermesh/benchmarks/baselines/inline-first-support-plane-index-2026-08-02.md` and `crates/hypermesh/benchmarks/baselines/inline-first-support-plane-index-2026-08-02.toml`
+- `crates/hypermesh/benchmarks/baselines/leaf-probe-cache-ownership-2026-07-30.md` and `crates/hypermesh/benchmarks/baselines/leaf-probe-cache-ownership-2026-07-30.toml`
+- `crates/hypermesh/benchmarks/baselines/left-edge-certified-query-reuse-2026-08-01.md` and `crates/hypermesh/benchmarks/baselines/left-edge-certified-query-reuse-2026-08-01.toml`
+- `crates/hypermesh/benchmarks/baselines/mesh-carrier-2026-07-30.md` and `crates/hypermesh/benchmarks/baselines/mesh-carrier-2026-07-30.toml`
+- `crates/hypermesh/benchmarks/baselines/native-position-storage-reuse-2026-08-01.md` and `crates/hypermesh/benchmarks/baselines/native-position-storage-reuse-2026-08-01.toml`
+- `crates/hypermesh/benchmarks/baselines/normalized-rational-relative-filter-2026-08-02.md` and `crates/hypermesh/benchmarks/baselines/normalized-rational-relative-filter-2026-08-02.toml`
+- `crates/hypermesh/benchmarks/baselines/one-pass-dyadic-word-totals-2026-08-01.md` and `crates/hypermesh/benchmarks/baselines/one-pass-dyadic-word-totals-2026-08-01.toml`
+- `crates/hypermesh/benchmarks/baselines/one-time-projective-support-validation-2026-08-01.md` and `crates/hypermesh/benchmarks/baselines/one-time-projective-support-validation-2026-08-01.toml`
+- `crates/hypermesh/benchmarks/baselines/out-of-line-exact-product-sum-fallback-2026-08-01.md` and `crates/hypermesh/benchmarks/baselines/out-of-line-exact-product-sum-fallback-2026-08-01.toml`
+- `crates/hypermesh/benchmarks/baselines/output-events-2026-07-30.md` and `crates/hypermesh/benchmarks/baselines/output-events-2026-07-30.toml`
+- `crates/hypermesh/benchmarks/baselines/packed-projective-adjacency-2026-08-01.md` and `crates/hypermesh/benchmarks/baselines/packed-projective-adjacency-2026-08-01.toml`
+- `crates/hypermesh/benchmarks/baselines/paired-certified-line-directions-2026-08-01.md` and `crates/hypermesh/benchmarks/baselines/paired-certified-line-directions-2026-08-01.toml`
+- `crates/hypermesh/benchmarks/baselines/path-complete-2026-07-30.md` and `crates/hypermesh/benchmarks/baselines/path-complete-2026-07-30.toml`
+- `crates/hypermesh/benchmarks/baselines/point-interner-2026-07-30.md` and `crates/hypermesh/benchmarks/baselines/point-interner-2026-07-30.toml`
+- `crates/hypermesh/benchmarks/baselines/policy-cache-2026-07-30.md` and `crates/hypermesh/benchmarks/baselines/policy-cache-2026-07-30.toml`
+- `crates/hypermesh/benchmarks/baselines/policy-complete-boolean-fallbacks-2026-08-03.md` and `crates/hypermesh/benchmarks/baselines/policy-complete-boolean-fallbacks-2026-08-03.toml`
+- `crates/hypermesh/benchmarks/baselines/projective-fingerprint-and-dyadic-fixture-2026-07-31.md` and `crates/hypermesh/benchmarks/baselines/projective-fingerprint-and-dyadic-fixture-2026-07-31.toml`
+- `crates/hypermesh/benchmarks/baselines/retained-dyadic-fact-snapshot-2026-08-01.md` and `crates/hypermesh/benchmarks/baselines/retained-dyadic-fact-snapshot-2026-08-01.toml`
+- `crates/hypermesh/benchmarks/baselines/reused-dyadic-numerator-width-2026-08-01.md` and `crates/hypermesh/benchmarks/baselines/reused-dyadic-numerator-width-2026-08-01.toml`
+- `crates/hypermesh/benchmarks/baselines/right-sized-projective-input-buffers-2026-08-02.md` and `crates/hypermesh/benchmarks/baselines/right-sized-projective-input-buffers-2026-08-02.toml`
+- `crates/hypermesh/benchmarks/baselines/single-snapshot-lossy-dyadic-export-2026-08-01.md` and `crates/hypermesh/benchmarks/baselines/single-snapshot-lossy-dyadic-export-2026-08-01.toml`
+- `crates/hypermesh/benchmarks/baselines/single-write-polygon-storage-2026-08-01.md` and `crates/hypermesh/benchmarks/baselines/single-write-polygon-storage-2026-08-01.toml`
+- `crates/hypermesh/benchmarks/baselines/sparse-exact-plane-cofactors-2026-08-01.md` and `crates/hypermesh/benchmarks/baselines/sparse-exact-plane-cofactors-2026-08-01.toml`
+- `crates/hypermesh/benchmarks/baselines/trace-cache-spine-2026-07-30.md` and `crates/hypermesh/benchmarks/baselines/trace-cache-spine-2026-07-30.toml`
+- `crates/hypermesh/benchmarks/baselines/unified-certified-point-query-carrier-2026-08-02.md` and `crates/hypermesh/benchmarks/baselines/unified-certified-point-query-carrier-2026-08-02.toml`
+- `crates/hypermesh/benchmarks/baselines/unsigned-lehmer-matrix-application-2026-07-31.md` and `crates/hypermesh/benchmarks/baselines/unsigned-lehmer-matrix-application-2026-07-31.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase10-inventory.md` and `crates/hypermesh/benchmarks/ember-replacement/phase10-inventory.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase11-17-adversarial-symbolic-corpus-bvh-scheduling.md` and `crates/hypermesh/benchmarks/ember-replacement/phase11-17-adversarial-symbolic-corpus-bvh-scheduling.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase11-17-bounded-coordinate-dense-coplanar-corpus.md` and `crates/hypermesh/benchmarks/ember-replacement/phase11-17-bounded-coordinate-dense-coplanar-corpus.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase11-17-complete-constraint-cavity-corpus.md` and `crates/hypermesh/benchmarks/ember-replacement/phase11-17-complete-constraint-cavity-corpus.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase11-17-fixed-topology-wide-rational-corpus.md` and `crates/hypermesh/benchmarks/ember-replacement/phase11-17-fixed-topology-wide-rational-corpus.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase11-17-large-mesh-kernel-heap-boundary.md` and `crates/hypermesh/benchmarks/ember-replacement/phase11-17-large-mesh-kernel-heap-boundary.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase11-17-path-complete-line-corridors.md` and `crates/hypermesh/benchmarks/ember-replacement/phase11-17-path-complete-line-corridors.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase11-17-pathological-high-genus-corpus.md` and `crates/hypermesh/benchmarks/ember-replacement/phase11-17-pathological-high-genus-corpus.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase11-17-sparse-multishell-corpus.md` and `crates/hypermesh/benchmarks/ember-replacement/phase11-17-sparse-multishell-corpus.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase11-17-thin-dyadic-near-degenerate-corpus.md` and `crates/hypermesh/benchmarks/ember-replacement/phase11-17-thin-dyadic-near-degenerate-corpus.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase12-canonical-intersection-recipes.md` and `crates/hypermesh/benchmarks/ember-replacement/phase12-canonical-intersection-recipes.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase12-compact-construction-identities.md` and `crates/hypermesh/benchmarks/ember-replacement/phase12-compact-construction-identities.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase12-compact-intersection-graph.md` and `crates/hypermesh/benchmarks/ember-replacement/phase12-compact-intersection-graph.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase12-compact-polygon-vertex-arena.md` and `crates/hypermesh/benchmarks/ember-replacement/phase12-compact-polygon-vertex-arena.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase12-contiguous-intersection-rows.md` and `crates/hypermesh/benchmarks/ember-replacement/phase12-contiguous-intersection-rows.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase12-interned-exact-intersection-endpoints.md` and `crates/hypermesh/benchmarks/ember-replacement/phase12-interned-exact-intersection-endpoints.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase12-shared-exact-intersection-events.md` and `crates/hypermesh/benchmarks/ember-replacement/phase12-shared-exact-intersection-events.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase13-dimension-complete-pairwise-intersections.md` and `crates/hypermesh/benchmarks/ember-replacement/phase13-dimension-complete-pairwise-intersections.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase14-bounded-face-arrangement-core.md` and `crates/hypermesh/benchmarks/ember-replacement/phase14-bounded-face-arrangement-core.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase15-exact-radial-cell-topology.md` and `crates/hypermesh/benchmarks/ember-replacement/phase15-exact-radial-cell-topology.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase16-atomic-production-cutover.md` and `crates/hypermesh/benchmarks/ember-replacement/phase16-atomic-production-cutover.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase16-direct-arrangement-output.md` and `crates/hypermesh/benchmarks/ember-replacement/phase16-direct-arrangement-output.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-adaptive-exact-first-arrangement-point-interning.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-adaptive-exact-first-arrangement-point-interning.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-affine-wide-edge-planes.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-affine-wide-edge-planes.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-borrowed-coplanar-contact-candidates.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-borrowed-coplanar-contact-candidates.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-borrowed-deferred-affine-endpoints.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-borrowed-deferred-affine-endpoints.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-borrowed-input-exact-face-topology.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-borrowed-input-exact-face-topology.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-canonical-graph-point-transfer.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-canonical-graph-point-transfer.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-canonical-self-pairs-local-topology.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-canonical-self-pairs-local-topology.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-certified-bvh-candidate-envelopes.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-certified-bvh-candidate-envelopes.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-certified-cdt-postcondition-reuse.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-certified-cdt-postcondition-reuse.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-certified-enclosing-prefix-triangle-schedules.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-certified-enclosing-prefix-triangle-schedules.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-certified-lazy-segment-plane-constructions.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-certified-lazy-segment-plane-constructions.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-compact-source-face-work.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-compact-source-face-work.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-current-cgal-small-controls.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-current-cgal-small-controls.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-exact-face-constraint-point-schedules.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-exact-face-constraint-point-schedules.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-exact-linear-arithmetic-code-sharing.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-exact-linear-arithmetic-code-sharing.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-exact-rational-product-sum-scheduling.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-exact-rational-product-sum-scheduling.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-exact-support-line-interval-intersections.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-exact-support-line-interval-intersections.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-first-proof-wide-dyadic-scheduling.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-first-proof-wide-dyadic-scheduling.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-flat-contribution-cell-ownership.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-flat-contribution-cell-ownership.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-flat-face-constraint-schedules.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-flat-face-constraint-schedules.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-flat-face-point-schedules.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-flat-face-point-schedules.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-fused-exact-construction-certified-local-flips.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-fused-exact-construction-certified-local-flips.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-local-simple-cavity-boundary.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-local-simple-cavity-boundary.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-lossless-retained-source-planes.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-lossless-retained-source-planes.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-path-complete-performance-checkpoint.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-path-complete-performance-checkpoint.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-policy-owned-direct-real-ordering.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-policy-owned-direct-real-ordering.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-positive-denominator-crossing-ratios.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-positive-denominator-crossing-ratios.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-primitive-wide-plane-construction.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-primitive-wide-plane-construction.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-retained-constraint-corridor-winding.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-retained-constraint-corridor-winding.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-retained-coplanar-pair-facts.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-retained-coplanar-pair-facts.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-retained-crossing-identities-shared-point-carrier.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-retained-crossing-identities-shared-point-carrier.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-retained-dyadic-comparison-shifts.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-retained-dyadic-comparison-shifts.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-retained-face-line-orientations.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-retained-face-line-orientations.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-retained-mutable-cdt-topology.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-retained-mutable-cdt-topology.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-retained-planar-radial-topology.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-retained-planar-radial-topology.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-retained-point-insertion-topology.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-retained-point-insertion-topology.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-retained-radial-facts-sign-only-predicates.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-retained-radial-facts-sign-only-predicates.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-retained-rational-line-filter-views.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-retained-rational-line-filter-views.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-retained-shared-vertex-support-slices.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-retained-shared-vertex-support-slices.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-retained-source-bound-extrema.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-retained-source-bound-extrema.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-retained-source-face-winding-seeds.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-retained-source-face-winding-seeds.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-retained-source-queries-and-contribution-topology.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-retained-source-queries-and-contribution-topology.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-retained-source-vertex-cardinality.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-retained-source-vertex-cardinality.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-retained-triangle-orientations.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-retained-triangle-orientations.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-retained-wide-rational-linear-forms.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-retained-wide-rational-linear-forms.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-reused-coplanar-edge-predicate-schedules.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-reused-coplanar-edge-predicate-schedules.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-reused-point-plane-predicate-schedules.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-reused-point-plane-predicate-schedules.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-shared-demand-materialized-source-planes.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-shared-demand-materialized-source-planes.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-shared-exact-source-vertex-cycles.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-shared-exact-source-vertex-cycles.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-support-classification-crossing-schedule.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-support-classification-crossing-schedule.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-topology-only-face-triangulation.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-topology-only-face-triangulation.toml`
+- `crates/hypermesh/benchmarks/ember-replacement/phase17-wide-span-certified-filter-scheduling.md` and `crates/hypermesh/benchmarks/ember-replacement/phase17-wide-span-certified-filter-scheduling.toml`
+- `crates/hypertri/benchmarks/baselines/cdt-path-completeness-2026-07-31.md` and `crates/hypertri/benchmarks/baselines/cdt-path-completeness-2026-07-31.toml`
+- `crates/hypertri/benchmarks/baselines/policy-context-2026-07-30.md` and `crates/hypertri/benchmarks/baselines/policy-context-2026-07-30.toml`
+- `crates/hypertri/benchmarks/baselines/sparse-cdt-adjacency-2026-08-03.md` and `crates/hypertri/benchmarks/baselines/sparse-cdt-adjacency-2026-08-03.toml`
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

@@ -88,7 +88,7 @@ controls retire fewer instructions and branches:
 | dense coplanar 32, all four ×1 | 10,511,779,980 | 10,485,189,178 | -0.253% | -0.056% |
 | clipped voxel torus 33, all four ×3 | 2,833,311,667 | 2,806,713,518 | -0.939% | -0.905% |
 | 2,049-bit rational boxes, union ×5 | 13,830,028,302 | 12,731,207,958 | -7.945% | -6.863% |
-| full rotated YeahRight, intersection ×1 | 12,891,016,963 | 11,415,839,882 | -11.444% | -12.693% |
+| full rotated YeahRight, intersection ×1 | 12,891,016,963 | 11,415,839,882 | -11.443% | -12.693% |
 
 The general symbolic and wide-rational wins come from not constructing plane
 expressions for faces that exact spatial and support facts never reach. Native
