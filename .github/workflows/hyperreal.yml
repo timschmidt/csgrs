@@ -91,5 +91,8 @@ jobs:
       - name: Run Clippy with all features
         run: cargo clippy --locked --all-targets --all-features -- -D warnings
 
+      - name: Check directed scalar evidence and replay
+        run: python3 -B -m unittest discover -s fuzz/directed
+
       - name: Check fuzz targets
         run: cargo check --locked --manifest-path fuzz/Cargo.toml --bins

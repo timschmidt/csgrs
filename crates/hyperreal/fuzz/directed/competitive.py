@@ -9,9 +9,11 @@ import random
 import statistics
 import sys
 
-from campaign import digest, execute, identity, verify as verify_campaign, write
+from campaign import (SOURCES, digest, execute, identity, source_hashes,
+                      verify as verify_campaign, verify_process, write)
 from evidence import ENCODING, fraction, intersect
 
+BENCHMARK_SOURCES = (*SOURCES, 'competitive.py')
 BACKENDS = ('hyperreal', 'mpfr')
 TARGET = Fraction(1, 2 ** 256)
 PRECISIONS = list(range(256, 2049, 128))
@@ -115,14 +117,13 @@ def run(args):
         verify_campaign(campaign)
         inputs = selected_inputs(campaign)
         cpu = min(original_affinity)
-        protocol = {'schema': 1, 'campaign': str(campaign), 'campaign_result_sha256': digest(campaign / 'result.json'),
+        protocol = {'schema': 1, 'output': str(output), 'campaign': str(campaign), 'campaign_result_sha256': digest(campaign / 'result.json'),
                     'selected_inputs_sha256': digest(campaign / 'selected-inputs.json'),
                     'binary': str(binary), 'binary_sha256': digest(binary), 'python': sys.version,
                     'platform': platform.platform(), 'cpu': cpu, 'original_cpu_affinity': sorted(original_affinity),
                     'samples_per_backend': args.samples, 'seed': args.seed, 'process_timeout_seconds': args.timeout,
                     'input_count': len(inputs), 'representations': 22, 'maximum_absolute_width': str(TARGET),
-                    'sources_sha256': {name: digest(Path(__file__).with_name(name)) for name in [
-                        'competitive.py', 'campaign.py', 'lexicase.py', 'evidence.py']},
+                    'sources_sha256': source_hashes(BENCHMARK_SOURCES),
                     'no_resumption_extension_filtering_or_pooling': True, 'P38_complete': False, 'plan_complete': False}
         write(output / 'protocol.json', protocol)
         (output / 'cpuinfo.txt').write_text(Path('/proc/cpuinfo').read_text())
@@ -163,7 +164,7 @@ def run(args):
 
 def verify(output):
     result = json.loads((output / 'result.json').read_text())
-    if not result['complete'] or (output / 'failure.json').exists():
+    if result['complete'] is not True or (output / 'failure.json').exists():
         raise ValueError('benchmark did not complete')
     actual = artifacts(output)
     actual.pop('result.json')
@@ -183,9 +184,8 @@ def verify(output):
     inputs = json.loads((output / 'inputs.json').read_text())
     if inputs != selected_inputs(campaign) or len(inputs) != protocol['input_count']:
         raise ValueError('benchmark omitted or changed a final selected input')
-    for name, expected in protocol['sources_sha256'].items():
-        if digest(Path(__file__).with_name(name)) != expected:
-            raise ValueError('benchmark source differs from its frozen version')
+    if protocol['sources_sha256'] != source_hashes(BENCHMARK_SOURCES):
+        raise ValueError('benchmark sources differ from the frozen version')
     for key, payload in inputs.items():
         if identity(payload) != key or json.loads((output / 'inputs' / (key + '.json')).read_text()) != payload:
             raise ValueError('benchmark input identity changed')
@@ -198,13 +198,13 @@ def verify(output):
     for planned, actual in zip(schedule, journal, strict=True):
         if {key: actual[key] for key in planned} != planned:
             raise ValueError('native sample journal changed order or identity')
-        process = json.loads((output / actual['process_file']).read_text())
-        if process['status'] != 'exited' or process['exit_code'] != 0:
-            raise ValueError('native probe did not exit successfully')
-        if (output / process['stderr']).read_bytes() or digest(output / process['stderr']) != process['stderr_sha256']:
-            raise ValueError('native diagnostics were ignored or changed')
-        if actual['response_file'] != process['stdout'] or actual['response_sha256'] != process['stdout_sha256'] or digest(
-                output / actual['response_file']) != actual['response_sha256']:
+        key, backend = planned['id'], planned['backend']
+        stem = f"case-{key}-sample-{planned['sample']:03}-{backend}"
+        if actual['process_file'] != stem + '.process.json':
+            raise ValueError('sample does not match process identity')
+        original = Path(protocol['output']) / 'inputs' / (key + '.json')
+        process = verify_process(output, protocol, stem, [backend, original])
+        if actual['response_file'] != process['stdout'] or actual['response_sha256'] != process['stdout_sha256']:
             raise ValueError('native response hash changed')
         response = json.loads((output / actual['response_file']).read_text())
         if validate(response, inputs[planned['id']], planned['backend']) != actual['elapsed_ns']:

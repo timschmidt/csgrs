@@ -14,6 +14,10 @@ from evidence import validate_response
 from lexicase import select_buckets, verify_selection
 
 
+MAX_RESPONSE_BYTES = 32 * 1024 * 1024
+SOURCES = ('campaign.py', 'lexicase.py', 'evidence.py')
+
+
 def digest(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
@@ -25,6 +29,36 @@ def write(path, value):
 
 def identity(input_value):
     return hashlib.sha256(json.dumps(input_value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
+
+def source_hashes(names):
+    """Hash the complete driver set expected by this version of the replay code."""
+    return {name: digest(Path(__file__).with_name(name)) for name in names}
+
+
+def verify_process(output, protocol, stem, arguments):
+    """Bind a retained success to its expected command and separate output files.
+
+    Commands refer to the original absolute paths even if the evidence directory
+    has moved. Only read files in the replay directory. A transcript cannot
+    independently establish which binary ran or whether its clock was accurate.
+    """
+    record = json.loads((output / (stem + '.process.json')).read_text())
+    if (record['status'] != 'exited' or type(record['exit_code']) is not int
+            or record['exit_code'] != 0):
+        raise ValueError('retained probe did not exit successfully')
+    if record['command'] != [protocol['binary'], *map(str, arguments)]:
+        raise ValueError('unexpected probe command')
+    if type(record['process_elapsed_ns']) is not int or record['process_elapsed_ns'] < 0:
+        raise ValueError('invalid probe process time')
+    stdout, stderr = stem + '.stdout', stem + '.stderr'
+    if record['stdout'] != stdout or record['stderr'] != stderr:
+        raise ValueError('probe streams do not match process identity')
+    if (output / stderr).stat().st_size or digest(output / stderr) != record['stderr_sha256']:
+        raise ValueError('probe diagnostics were ignored or changed')
+    if (output / stdout).stat().st_size > MAX_RESPONSE_BYTES or digest(output / stdout) != record['stdout_sha256']:
+        raise ValueError('probe response size or hash changed')
+    return record
 
 
 def execute(binary, arguments, prefix, timeout, expected_hash):
@@ -48,7 +82,7 @@ def execute(binary, arguments, prefix, timeout, expected_hash):
         raise ValueError(f'probe {status} with exit code {code}; retained at {prefix}')
     if stderr.stat().st_size:
         raise ValueError(f'probe emitted diagnostics; retained at {stderr}')
-    if stdout.stat().st_size > 32 * 1024 * 1024:
+    if stdout.stat().st_size > MAX_RESPONSE_BYTES:
         raise ValueError('probe response exceeds 32 MiB')
     return json.loads(stdout.read_text()), record
 
@@ -101,13 +135,12 @@ def run(args):
     binary, output = args.binary.resolve(), args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
     binary_hash = digest(binary)
-    protocol = {'schema': 1, 'binary': str(binary), 'binary_sha256': binary_hash,
+    protocol = {'schema': 1, 'output': str(output), 'binary': str(binary), 'binary_sha256': binary_hash,
                 'python': sys.version, 'seed': args.seed, 'rounds': args.rounds,
                 'population_per_representation': args.population, 'parents_per_representation': args.parents,
                 'process_timeout_seconds': args.timeout,
                 'sanitizer_environment': {name: os.environ.get(name) for name in ['ASAN_OPTIONS', 'LSAN_OPTIONS']},
-                'sources_sha256': {name: digest(Path(__file__).with_name(name))
-                                   for name in ['campaign.py', 'lexicase.py', 'evidence.py']},
+                'sources_sha256': source_hashes(SOURCES),
                 'score_contract': 'Maximize median query-body elapsed nanoseconds within each independent representation population.',
                 'no_resumption_or_extension': True, 'competitive_benchmark': False,
                 'P38_complete': False, 'plan_complete': False}
@@ -177,7 +210,7 @@ def run(args):
 
 def verify(output):
     result = json.loads((output / 'result.json').read_text())
-    if not result['complete'] or (output / 'failure.json').exists():
+    if result['complete'] is not True or (output / 'failure.json').exists():
         raise ValueError('campaign did not complete')
     actual_artifacts = {p.name for p in output.iterdir() if p.is_file() and p.name != 'result.json'}
     if set(result['artifacts_sha256']) != actual_artifacts:
@@ -186,6 +219,9 @@ def verify(output):
         if digest(output / name) != expected:
             raise ValueError(f'changed campaign artifact: {name}')
     protocol = json.loads((output / 'protocol.json').read_text())
+    if protocol['sources_sha256'] != source_hashes(SOURCES):
+        raise ValueError('campaign sources differ from the recorded version')
+    verify_process(output, protocol, 'inventory', ['--list'])
     listing = json.loads((output / 'inventory.stdout').read_text())
     cases = listing['queries']
     buckets = sorted(row['name'] for row in listing['representations'])
@@ -194,9 +230,6 @@ def verify(output):
         raise ValueError('representation inventory changed')
     if result['rounds'] != protocol['rounds'] or result['representations'] != 22:
         raise ValueError('declared campaign dimensions changed')
-    for name, expected_hash in protocol['sources_sha256'].items():
-        if digest(Path(__file__).with_name(name)) != expected_hash:
-            raise ValueError('campaign source differs from its recorded version')
     seeds = {bucket: int(hashlib.sha256(f"{protocol['seed']}:{bucket}".encode()).hexdigest(), 16)
              for bucket in buckets}
     if json.loads((output / 'bucket-seeds.json').read_text()) != seeds:
@@ -219,22 +252,19 @@ def verify(output):
             if len(rows) != protocol['population_per_representation']:
                 raise ValueError('population was shrunk')
             for member, row in zip(planned[bucket], rows, strict=True):
+                stem = f'round-{generation:03}-{bucket}-{identity(member["input"])}'
+                if row['input_file'] != stem + '.input.json':
+                    raise ValueError('input file does not match process identity')
                 payload = json.loads((output / row['input_file']).read_text())
                 if payload != member['input'] or identity(payload) != row['id']:
                     raise ValueError('input identity changed')
                 if row['bucket'] != bucket or row['genome'] != payload['genome']:
                     raise ValueError('measured candidate identity differs from its input')
-                if digest(output / row['input_file']) != row['input_sha256'] or digest(
-                        output / row['response_file']) != row['response_sha256']:
-                    raise ValueError('candidate input or response digest changed')
-                stem = row['input_file'].removesuffix('.input.json')
-                process = json.loads((output / (stem + '.process.json')).read_text())
-                if process['status'] != 'exited' or process['exit_code'] != 0:
-                    raise ValueError('retained probe did not exit successfully')
+                if digest(output / row['input_file']) != row['input_sha256']:
+                    raise ValueError('candidate input digest changed')
+                process = verify_process(output, protocol, stem, [Path(protocol['output']) / row['input_file']])
                 if process['stdout'] != row['response_file'] or process['stdout_sha256'] != row['response_sha256']:
                     raise ValueError('probe process output differs from its recorded response')
-                if (output / process['stderr']).read_bytes() or digest(output / process['stderr']) != process['stderr_sha256']:
-                    raise ValueError('retained probe diagnostics changed or were ignored')
                 response = json.loads((output / row['response_file']).read_text())
                 if validate_response(response, payload, cases) != row['scores']:
                     raise ValueError('retained fitness differs from raw samples')

@@ -106,7 +106,8 @@ class ReplayTests(unittest.TestCase):
             data = response(payload, backend, 1 + len(prefix.name))
             out, err = prefix.with_suffix('.stdout'), prefix.with_suffix('.stderr')
             out.write_text(json.dumps(data)); err.write_bytes(b'')
-            record = {'status': 'exited', 'exit_code': 0, 'stdout': out.name, 'stderr': err.name,
+            record = {'command': [str(binary), backend, str(input_path)], 'process_elapsed_ns': 1000,
+                      'status': 'exited', 'exit_code': 0, 'stdout': out.name, 'stderr': err.name,
                       'stdout_sha256': digest(out), 'stderr_sha256': digest(err)}
             prefix.with_suffix('.process.json').write_text(json.dumps(record))
             return data, record
@@ -147,6 +148,27 @@ class ReplayTests(unittest.TestCase):
         name = next(self.output.glob('case-*.process.json')).name
         self.rewrite(name, lambda process: process.update(exit_code=1))
         self.reject_rehashed('exit successfully')
+
+    def test_repeated_response_cannot_count_as_a_fresh_process(self):
+        """The fixture has identical timings per input, so only process identity differs."""
+        path = self.output / 'samples.jsonl'
+        rows = list(map(json.loads, path.read_text().splitlines()))
+        first = rows[0]
+        other = next(row for row in rows if row['id'] == first['id']
+                     and row['backend'] == first['backend'] and row['sample'] != first['sample'])
+        for key in ('process_file', 'response_file', 'response_sha256'):
+            other[key] = first[key]
+        path.write_text(''.join(json.dumps(row) + '\n' for row in rows))
+        self.reject_rehashed('process identity')
+
+    def test_changed_backend_command_is_rejected(self):
+        name = next(self.output.glob('case-*-mpfr.process.json')).name
+        self.rewrite(name, lambda process: process['command'].__setitem__(1, 'hyperreal'))
+        self.reject_rehashed('command')
+
+    def test_omitted_replay_sources_are_rejected(self):
+        self.rewrite('protocol.json', lambda protocol: protocol.update(sources_sha256={}))
+        self.reject_rehashed('source')
 
     def test_changed_summary_cannot_drop_an_unfavorable_result(self):
         self.rewrite('summary.json', lambda rows: rows.pop())

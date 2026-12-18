@@ -129,6 +129,19 @@ the run with its evidence intact. Completed campaigns can be verified from
 their retained scores and exact rational endpoints. Existing outputs are never
 overwritten or resumed.
 
+Both verifiers check recorded commands against the original absolute
+output path, executable name and expected arguments. They check the
+separate process record, exit status, stdout and empty stderr for each
+invocation, including the initial query listing. Replay reads retained
+files without running the binary. Keep the source version that wrote
+the report. Earlier reports require their original scripts. Comparison
+replay also reads the source campaign at its recorded location. These
+checks can detect inconsistent evidence but cannot authenticate a run.
+
+Run `python3 -B -m unittest discover -s fuzz/directed` from
+`crates/hyperreal` on Linux to exercise the replay checks with synthetic
+commands and timings.
+
 P38 still requires sanitizer qualification and competitive benchmarks for the
 retained cases, as well as directed populations in the other stack layers.
 The bounded scalar campaign is not an exhaustive-input or cross-stack claim.

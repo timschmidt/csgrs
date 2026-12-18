@@ -58874,6 +58874,34 @@ Local evidence branch `rustdoc-directed-evidence-20261218` at
 `c263006f3be9557c0db29c064b7e546ca95295e6` retains `docs/evidence/2026-12-18-directed-evidence`
 (42 files, 1,132,733 bytes, digest `3b3c8e701027e9907e0e448007b11ecf74f02d2aaa037377aa5d5010754f9e33`).
 
+## Directed scalar process replay (18 December 2026)
+
+At `5d8b35029989effc98f1507082821e8896ca4320`, seven rehashed inconsistent records passed replay
+(P35–P38). Reviewed `crates/hyperreal/fuzz/directed/campaign.py`
+and `crates/hyperreal/fuzz/directed/competitive.py` from launch to
+retained selection and statistics. Both now require the full driver
+source inventory and check process identity, command, exit, timing
+field, output names and digests. Apply those checks to the initial
+listing too. A repeated sample cannot point at a different invocation
+even when the measured times agree. The transcript cannot authenticate
+the original execution. Documented replay requirements in
+`crates/hyperreal/fuzz/README.md`.
+
+Added regressions to `crates/hyperreal/fuzz/directed/test_campaign.py`
+and `crates/hyperreal/fuzz/directed/test_competitive.py`.
+Reviewed the independent bucket, shuffled case and tie rules in
+`crates/hyperreal/fuzz/directed/lexicase.py` against
+`crates/hyperreal/fuzz/directed/test_lexicase.py`, including all
+729 three-by-two ternary matrices in both orders. All 42 tests passed
+and now run in `.github/workflows/hyperreal.yml`. Replayed the actual
+listing, 176 probes, 88 selections and 192 samples over 32 selected
+inputs. No performance claim. Zizmor, formatting, 22 inventory tests
+and 115 review digests passed. Full workflows waived.
+
+Local evidence branch `rustdoc-scalar-replay-20261218` at
+`e879120216efe123092e383e9a746d31198d4490` retains `docs/evidence/2026-12-18-scalar-replay`
+(19 files, 1,039,892 bytes, digest `1bb8e56fabcc250e6bce5af99cb78de1a864c8cdd48c79f7df59757d2aafbb48`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

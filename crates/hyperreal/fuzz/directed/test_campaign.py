@@ -90,6 +90,26 @@ else:
         self.rewrite(name, lambda process: process.update(exit_code=1))
         self.rehash_and_reject('exit successfully')
 
+    def test_failed_inventory_process_is_rejected(self):
+        """Listing the cases is part of the measured run."""
+        self.rewrite('inventory.process.json', lambda row: row.update(exit_code=1))
+        self.rehash_and_reject('exit successfully')
+
+    def test_inventory_diagnostics_are_rejected(self):
+        """A clean probe cannot compensate for diagnostics during discovery."""
+        (self.output / 'inventory.stderr').write_text("incomplete listing")
+        self.rehash_and_reject('diagnostics')
+
+    def test_changed_probe_command_is_rejected(self):
+        """An independent process for each candidate must receive its own input."""
+        name = next(self.output.glob('round-000-*.process.json')).name
+        self.rewrite(name, lambda row: row['command'].__setitem__(1, '--list'))
+        self.rehash_and_reject('command')
+
+    def test_source_inventory_cannot_be_emptied(self):
+        self.rewrite('protocol.json', lambda protocol: protocol.update(sources_sha256={}))
+        self.rehash_and_reject('source')
+
     def test_incomplete_journal_is_rejected(self):
         (self.output / 'completed-probes.jsonl').write_text('')
         self.rehash_and_reject('completed-probe journal')
