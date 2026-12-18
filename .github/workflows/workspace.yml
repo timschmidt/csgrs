@@ -204,6 +204,8 @@ jobs:
         run: cargo fmt --all --check
       - name: Test
         run: cargo test --locked
+      - name: Check debugger launch targets and packed voxel summaries
+        run: python3 -B tests/test_debugger.py
       - name: Test Hypervoxel owner and adapters
         run: cargo test --locked -p hypervoxel --all-features
       - name: Test signed VTM meshes and headless Bevy examples

@@ -59003,6 +59003,37 @@ Local evidence branch `rustdoc-thumb-replay-20261218` at
 `f5a48ae888a8fc331808c1954fac1047cbaf3446` retains `docs/evidence/2026-12-18-thumb-replay`
 (28 files, 998,640 bytes, digest `10dc2a9bb1fd3dbc95966a5b9c28095612ff1e1b90c2ebca74e76f2e8278e31e`).
 
+## Nested voxel debugger (18 December 2026)
+
+Reviewed `crates/hypervoxel/.vscode/launch.json`,
+`crates/hypervoxel/.vscode/settings.json` and
+`crates/hypervoxel/.vscode/lldb_formatters.py` at
+`5fe0d7fb379b778c394c5e4f6dd153dd17a7aa14`. Four profiles referenced missing targets.
+The test selector matched zero of 90 tests. The viewer profiles lacked
+usable model paths and the voxelizer lacked two arguments. Retained
+the three viewer builds, added file prompts and the full voxelizer
+argument sequence, selected both Bevy examples and the two packed
+type test modules. Confirmed both type paths and bit layouts against
+`crates/hypervoxel/voxelis/src/core/block_id.rs` and
+`crates/hypervoxel/voxelis/src/core/traversal_depth.rs`. LLDB 19.1.7
+reported spurious warnings on both successful registrations. The
+callbacks now check command results and decline unreadable or
+wrong-width fields. No geometry changes (P6, P35–P37).
+
+Five checks in `crates/hypervoxel/tests/test_debugger.py`, now in
+`.github/workflows/workspace.yml`, and 26 selected Rust tests passed.
+LLDB showed the same branch and depth fields without those warnings.
+After resolving an isolated ALSA library path, twelve headless viewer,
+example and voxelizer tests passed. Voxelized a triangle, read it
+back in the viewer and stopped at the application constructor. First
+attempt reached a missing display. No interactive editor, GUI or
+release viewer validation. Formatting, strict zizmor, workflow paths,
+22 inventory tests and 115 review digests passed. Full workflows waived.
+
+Local evidence branch `rustdoc-voxel-debug-20261218` at
+`6fde0d624c4b0c130e31099111d5c0bbae632f40` retains `docs/evidence/2026-12-18-voxel-debug`
+(42 files, 695,614 bytes, digest `2e57e78662946d4e9c3bec67211f23a1f73e7143b0e48b969352be1875f57c87`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
