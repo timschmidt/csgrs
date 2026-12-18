@@ -58748,6 +58748,60 @@ Local evidence branch `rustdoc-brep-receipts-20261218` at
 `63786da67bc6c5b501947072d7a66643c5691074` retains `docs/evidence/2026-12-18-brep-receipts`
 (32 files, 664,103 bytes, digest `e27d241d80c9aa914b7e44d22cccbc89919e72abbff3ed470431cb44f8d91de3`).
 
+## Explicit private fuzz binaries (18 December 2026)
+
+At `921db048563e9af641017e8d6b5233d2ec66dcfb` checked the fuzz manifests, dependency and
+feature selections, target paths and ignore rules below. Compared
+all 927 resolved package records and 1,721 edges with Cargo metadata
+and 801 registry checksums with cached archives. This checks lock
+consistency, not dependency behavior. Hyperlattice and Hyperparts
+ignore their fuzz locks. Resolved both offline in scratch and retained
+the locks with the evidence.
+
+- `crates/hyperbrep/fuzz/.gitignore`, `crates/hyperbrep/fuzz/Cargo.lock`, `crates/hyperbrep/fuzz/Cargo.toml`
+- `crates/hypercurve/fuzz/.gitignore`, `crates/hypercurve/fuzz/Cargo.lock`, `crates/hypercurve/fuzz/Cargo.toml`
+- `crates/hyperdynamics/fuzz/Cargo.lock`, `crates/hyperdynamics/fuzz/Cargo.toml`
+- `crates/hyperevolution/fuzz/.gitignore`, `crates/hyperevolution/fuzz/Cargo.lock`, `crates/hyperevolution/fuzz/Cargo.toml`
+- `crates/hypergraphics/fuzz/.gitignore`, `crates/hypergraphics/fuzz/Cargo.lock`, `crates/hypergraphics/fuzz/Cargo.toml`
+- `crates/hyperinterval/fuzz/.gitignore`, `crates/hyperinterval/fuzz/Cargo.lock`, `crates/hyperinterval/fuzz/Cargo.toml`
+- `crates/hyperlattice/fuzz/.gitignore`, `crates/hyperlattice/fuzz/Cargo.toml`
+- `crates/hyperlimit/fuzz/Cargo.lock`, `crates/hyperlimit/fuzz/Cargo.toml`
+- `crates/hypermesh/fuzz/.gitignore`, `crates/hypermesh/fuzz/Cargo.lock`, `crates/hypermesh/fuzz/Cargo.toml`
+- `crates/hyperpack/fuzz/.gitignore`, `crates/hyperpack/fuzz/Cargo.lock`, `crates/hyperpack/fuzz/Cargo.toml`
+- `crates/hyperparts/fuzz/.gitignore`, `crates/hyperparts/fuzz/Cargo.toml`
+- `crates/hyperpath/fuzz/.gitignore`, `crates/hyperpath/fuzz/Cargo.lock`, `crates/hyperpath/fuzz/Cargo.toml`
+- `crates/hyperphysics/fuzz/.gitignore`, `crates/hyperphysics/fuzz/Cargo.lock`, `crates/hyperphysics/fuzz/Cargo.toml`
+- `crates/hyperreal/fuzz/.gitignore`, `crates/hyperreal/fuzz/Cargo.lock`, `crates/hyperreal/fuzz/Cargo.toml`
+- `crates/hypersdf/fuzz/.gitignore`, `crates/hypersdf/fuzz/Cargo.lock`, `crates/hypersdf/fuzz/Cargo.toml`
+- `crates/hypersolve/fuzz/.gitignore`, `crates/hypersolve/fuzz/Cargo.lock`, `crates/hypersolve/fuzz/Cargo.toml`
+- `crates/hyperspatial/fuzz/.gitignore`, `crates/hyperspatial/fuzz/Cargo.lock`, `crates/hyperspatial/fuzz/Cargo.toml`
+- `crates/hypertri/fuzz/.gitignore`, `crates/hypertri/fuzz/Cargo.lock`, `crates/hypertri/fuzz/Cargo.toml`
+- `crates/hypervoxel/fuzz/.gitignore`, `crates/hypervoxel/fuzz/Cargo.lock`, `crates/hypervoxel/fuzz/Cargo.toml`
+- `fuzz/Cargo.lock`, `fuzz/Cargo.toml`
+
+All 201 binaries opt out of implicit docs. Explicit private Cargo
+builds with warnings denied produced all-feature HTML and private
+JSON including hidden items. Checked 1,661/1,661 non-derived items
+and 201 rendered introductions with `scripts/test-fuzz-rustdoc.py`.
+Hyperinterval and Hypersolve also passed with defaults on 78 binaries
+and 429/429 non-derived items. Counts include repeated helpers.
+114 and 14 derived members respectively lack direct text. Nested
+libFuzzer callbacks may be absent from Rustdoc. Six negative probes
+failed as expected, including swapped same-name outputs between
+Hypercurve and Hyperpath.
+
+`fuzz/README.md` omitted `fuzz_curve_revolve_solid` and grouped
+open polyhedron admission with solid closure. Checked the corrected
+claims against the mesh predicates and the target bodies. The new
+manifest comparison in `scripts/test-adversarial-drivers.py`
+reproduced the omission. All seven driver tests passed, along with
+formatting, 22 inventory tests and 115 review digests. This P35–P37
+review did not run fuzz campaigns. Full workflows waived.
+
+Local evidence branch `rustdoc-fuzz-private-20261218` at
+`510783dedfcc6b2860a6e9403aca9aa8aeae0a9f` retains `docs/evidence/2026-12-18-fuzz-private`
+(46 files, 758,936 bytes, digest `92324cd363550b59c733f178dc9cb4237470a43870d50a4b6839363257ff71e6`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

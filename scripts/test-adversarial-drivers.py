@@ -3,6 +3,7 @@
 
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -59,6 +60,14 @@ if "fuzz" in args and "run" in args and os.getenv("FAIL_TARGET") in args:
         self.assertCountEqual([args[-3] for args in runs], [item["name"] for item in manifest["bin"]])
         for args in runs:
             self.assertEqual(args[-2:], ["--", "-max_total_time=7"])
+
+    def test_root_target_groups(self):
+        """The user guide lists each runnable target once in its target groups."""
+        manifest = tomllib.loads((ROOT / "fuzz/Cargo.toml").read_text())
+        guide = (ROOT / "fuzz/README.md").read_text()
+        groups = guide.split("## Target groups\n", 1)[1].split("\n## ", 1)[0]
+        self.assertCountEqual(re.findall(r"`(fuzz_[^`]+)`", groups),
+                              [item["name"] for item in manifest["bin"]])
 
     def test_disabled_and_invalid_duration(self):
         """Zero disables optional runs and invalid limits must never launch one."""

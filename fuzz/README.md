@@ -10,6 +10,11 @@ Run the deterministic decoder, mesh sequence, prism and export regressions
 from the repository root with `cargo test --locked --manifest-path fuzz/Cargo.toml --lib`.
 The unpublished library shares these checks with the fuzz binaries.
 
+To read each harness's input domain and assertions, run
+`cargo doc --locked --manifest-path fuzz/Cargo.toml --bins --no-deps --document-private-items`
+from the repository root. Explicit binary selection includes the targets
+that Cargo skips by default.
+
 Install the nightly fuzz driver and list targets as follows.
 
 ```sh
@@ -32,19 +37,29 @@ cargo fuzz run fuzz_mesh_boolean_pair path/to/artifact
 
 ## Target groups
 
-- grammar and topology: `fuzz_mesh_bytecode`,
+- Grammar and topology (`fuzz_mesh_bytecode`,
   `fuzz_curve_polygon_triangulate`, `fuzz_mesh_boolean_pair`,
-  `fuzz_curve_boolean_pair`;
-- formats: `fuzz_obj_import`, `fuzz_svg_import`, `fuzz_gerber_import`,
-  `fuzz_dxf_import`, `fuzz_export_names`;
-- construction: `fuzz_mesh_primitive_catalog`,
-  `fuzz_curve_shape_catalog`, `fuzz_mesh_polyhedron_constructor`,
-  `fuzz_curve_extrude_revolve_sweep`; these targets reject exact duplicate or
-  degenerate triangles and require closed geometric manifolds from every
-  non-empty solid constructor;
-- Hyper handoffs and implicit geometry: `fuzz_mesh_hypermesh_adapter`,
-  `fuzz_sdf_tpms`, `fuzz_metaballs_boundary`;
-- modeling support: `fuzz_transform_matrix`, `fuzz_part_blueprint`.
+  `fuzz_curve_boolean_pair`)
+- Formats (`fuzz_obj_import`, `fuzz_svg_import`, `fuzz_gerber_import`,
+  `fuzz_dxf_import`, `fuzz_export_names`)
+- Solid construction (`fuzz_mesh_primitive_catalog`,
+  `fuzz_curve_shape_catalog`, `fuzz_curve_extrude_revolve_sweep`)
+- Polygon-face admission including open surfaces
+  (`fuzz_mesh_polyhedron_constructor`)
+- Regularized revolution with possible boundary contacts
+  (`fuzz_curve_revolve_solid`)
+- Hypermesh integration and implicit geometry
+  (`fuzz_mesh_hypermesh_adapter`, `fuzz_sdf_tpms`, `fuzz_metaballs_boundary`)
+- Modeling support (`fuzz_transform_matrix`, `fuzz_part_blueprint`)
+
+The three solid construction targets check for duplicate or degenerate
+triangles and require closed edge pairing on nonempty solid meshes.
+Polyhedron admission checks that successful results preserve all input
+positions and have finite coordinates and valid indices. Regularized
+revolution requires a certified nonempty mesh with unique nondegenerate
+triangles and balanced oriented edge counts, allowing more than two
+incident triangles. It probes winding along one ray when the ray misses
+cap edges. These checks alone cannot establish the intended filled set.
 
 The bytecode target stops at the end of its input or twelve live meshes.
 A refused transform or Boolean consumes its operands and pushes nothing.
