@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from campaign import digest
 from competitive import BACKENDS, TARGET, artifacts, make_schedule, run, summarize, validate, verify
-from evidence import ENCODING
+from evidence import ENCODING, REPRESENTATIONS
 
 
 def response(payload, backend, elapsed=9):
@@ -52,6 +52,21 @@ class ContractTests(unittest.TestCase):
                 validate(sample, self.payload, backend)
             sample['steps'][0].update(interval=['3/4', '1/1'], width='1/4')
             self.assertEqual(validate(sample, self.payload, backend), 9)
+
+    def test_wire_types_must_match_the_rust_response(self):
+        """Integral floats and booleans can compare equal to valid byte and precision fields."""
+        for variant in ('schema', 'precision', 'step', 'byte'):
+            bad = response(dict(self.payload, genome=[0] * 8), 'hyperreal')
+            if variant == 'schema':
+                bad['schema'] = True
+            elif variant == 'precision':
+                bad['oracle']['precision_bits'] = 1024.0
+            elif variant == 'step':
+                bad['steps'][0]['precision_bits'] = 256.0
+            else:
+                bad['recipe']['input']['genome'][0] = False
+            with self.subTest(variant=variant), self.assertRaises(ValueError):
+                validate(bad, self.payload, 'hyperreal')
 
     def test_input_build_and_backend_mismatches_are_rejected(self):
         for field, value in [('actual_class', 'Pi'), ('backend', 'mpfr'), ('debug_assertions', True),
@@ -94,7 +109,7 @@ class ReplayTests(unittest.TestCase):
         cls.addClassCleanup(cls.temporary.cleanup)
         cls.root = Path(cls.temporary.name)
         campaign = cls.root / 'campaign'; campaign.mkdir()
-        selected = {f'Bucket{i}': [{'bucket': f'Bucket{i}', 'genome': [0] * 8}] for i in range(22)}
+        selected = {name: [{'bucket': name, 'genome': [0] * 8}] for name in REPRESENTATIONS}
         (campaign / 'selected-inputs.json').write_text(json.dumps(selected))
         (campaign / 'result.json').write_text(json.dumps({'complete': True}))
         binary = cls.root / 'synthetic-binary'; binary.write_bytes(b'not an executed binary')

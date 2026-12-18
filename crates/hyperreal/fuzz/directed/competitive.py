@@ -11,7 +11,7 @@ import sys
 
 from campaign import (SOURCES, digest, execute, identity, source_hashes,
                       verify as verify_campaign, verify_process, write)
-from evidence import ENCODING, fraction, intersect
+from evidence import ENCODING, check_input, fraction, intersect
 
 BENCHMARK_SOURCES = (*SOURCES, 'competitive.py')
 BACKENDS = ('hyperreal', 'mpfr')
@@ -20,9 +20,11 @@ PRECISIONS = list(range(256, 2049, 128))
 
 
 def validate(response, payload, backend):
-    if response.get('schema') != 1 or response.get('status') != 'ok' or response.get('backend') != backend:
+    if (type(response.get('schema')) is not int or response['schema'] != 1
+            or response.get('status') != 'ok' or response.get('backend') != backend):
         raise ValueError('benchmark backend or response status changed')
-    if response.get('rational_encoding') != ENCODING or response['recipe']['input'] != payload:
+    check_input(response['recipe']['input'], payload)
+    if response.get('rational_encoding') != ENCODING:
         raise ValueError('benchmark encoding or exact input identity changed')
     if response['actual_class'] != payload['bucket']:
         raise ValueError('benchmark changed the representation')
@@ -31,12 +33,15 @@ def validate(response, payload, backend):
     if fraction(response['maximum_absolute_width']) != TARGET:
         raise ValueError('benchmark weakened the absolute-width contract')
     lo, hi = map(fraction, response['oracle']['interval'])
-    if lo > hi or not (lo > 0 or hi < 0) or response['oracle']['precision_bits'] != 1024:
+    bits = response['oracle']['precision_bits']
+    if lo > hi or not (lo > 0 or hi < 0) or type(bits) is not int or bits != 1024:
         raise ValueError('reference interval failed to isolate the expected nonzero value')
     if response['oracle']['sign'] != ('Positive' if lo > 0 else 'Negative'):
         raise ValueError('reference sign contradicts its interval')
     steps = response['steps']
-    if not 1 <= len(steps) <= len(PRECISIONS) or [step['precision_bits'] for step in steps] != PRECISIONS[:len(steps)]:
+    precisions = [step['precision_bits'] for step in steps]
+    if (not steps or any(type(bits) is not int for bits in precisions)
+            or precisions != PRECISIONS[:len(steps)]):
         raise ValueError('precision schedule changed or was not completed in order')
     for i, step in enumerate(steps):
         a, b = map(fraction, step['interval'])

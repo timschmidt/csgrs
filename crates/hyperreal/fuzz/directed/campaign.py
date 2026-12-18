@@ -5,12 +5,11 @@ import json
 import os
 from pathlib import Path
 import random
-import re
 import subprocess
 import sys
 import time
 
-from evidence import validate_response
+from evidence import validate_inventory, validate_response
 from lexicase import select_buckets, verify_selection
 
 
@@ -148,12 +147,7 @@ def run(args):
     completed, generations = 0, []
     try:
         listing, _ = execute(binary, ['--list'], output / 'inventory', args.timeout, binary_hash)
-        cases = listing['queries']
-        buckets = sorted(row['name'] for row in listing['representations'])
-        if len(set(buckets)) != 22 or any(not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]*', b) for b in buckets):
-            raise ValueError('expected all 22 distinct representation buckets')
-        if any(row['name'] != row['actual_class'] for row in listing['representations']):
-            raise ValueError('fixture inventory did not reach its declared private classes')
+        cases, buckets = validate_inventory(listing)
         seeds = {bucket: int(hashlib.sha256(f'{args.seed}:{bucket}'.encode()).hexdigest(), 16) for bucket in buckets}
         rngs = {bucket: random.Random(seed) for bucket, seed in seeds.items()}
         write(output / 'bucket-seeds.json', seeds)
@@ -223,11 +217,7 @@ def verify(output):
         raise ValueError('campaign sources differ from the recorded version')
     verify_process(output, protocol, 'inventory', ['--list'])
     listing = json.loads((output / 'inventory.stdout').read_text())
-    cases = listing['queries']
-    buckets = sorted(row['name'] for row in listing['representations'])
-    if len(buckets) != 22 or len(set(buckets)) != 22 or any(
-            row['name'] != row['actual_class'] for row in listing['representations']):
-        raise ValueError('representation inventory changed')
+    cases, buckets = validate_inventory(listing)
     if result['rounds'] != protocol['rounds'] or result['representations'] != 22:
         raise ValueError('declared campaign dimensions changed')
     seeds = {bucket: int(hashlib.sha256(f"{protocol['seed']}:{bucket}".encode()).hexdigest(), 16)

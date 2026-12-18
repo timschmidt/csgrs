@@ -19,6 +19,7 @@ def response():
                   {'sign': None if case == 'sign_zero' else 'Positive'})
         queries.append({'query': case, 'score_ns': 7,
                         'samples': [{'sample': i, 'elapsed_ns': ns, 'answer': copy.deepcopy(answer),
+                                     'rational': dict.fromkeys(('temporaries', 'reductions', 'gcds', 'peak_operand_bits'), 0),
                                      'dispatch': [{'layer': 'real', 'operation': case, 'path': 'fixture', 'count': 1}]}
                                     for i, ns in enumerate([1, 11, 7])]})
     return {'schema': 1, 'status': 'ok', 'recipe': {'input': copy.deepcopy(INPUT)},
@@ -97,6 +98,52 @@ class EvidenceTests(unittest.TestCase):
         good['queries'][4]['samples'][0]['answer']['interval'] = ['3/4', '1/1']
         good['queries'][5]['samples'][0]['answer']['interval'] = ['1/1', '5/4']
         self.assertEqual(validate_response(good, INPUT, CASES), dict.fromkeys(CASES, 7))
+
+    def test_schema_and_counters_require_exact_integer_types(self):
+        """JSON booleans and integral floats cannot stand in for Rust integer fields."""
+        for variant in ('schema', 'precision', 'byte', 'index', 'median', 'overflow',
+                        'path', 'duplicate', 'missing', 'rational', 'dispatch'):
+            bad = response()
+            row = bad['queries'][0]
+            sample = row['samples'][0]
+            if variant == 'schema':
+                bad['schema'] = True
+            elif variant == 'precision':
+                bad['oracle']['precision_bits'] = 1024.0
+            elif variant == 'byte':
+                bad['recipe']['input']['genome'][0] = False
+            elif variant == 'index':
+                sample['sample'] = False
+            elif variant == 'median':
+                row['score_ns'] = 7.0
+            elif variant == 'overflow':
+                row['samples'][1]['elapsed_ns'] = 2**64
+            elif variant == 'path':
+                sample['dispatch'][0].pop('path')
+            elif variant == 'duplicate':
+                sample['dispatch'] *= 2
+            elif variant == 'missing':
+                sample.pop('rational')
+            elif variant == 'rational':
+                sample['rational']['gcds'] = -1
+            else:
+                sample['dispatch'] = {}
+            with self.subTest(variant=variant), self.assertRaises(ValueError):
+                validate_response(bad, INPUT, CASES)
+
+    def test_retained_input_must_also_be_a_rust_request(self):
+        """The standalone validator must reject numeric aliases in the input file too."""
+        for byte in (False, 0.0):
+            retained = {'bucket': 'One', 'genome': [byte] * 8}
+            with self.subTest(byte=byte), self.assertRaises(ValueError):
+                validate_response(response(), retained, CASES)
+
+    def test_matching_query_omissions_are_rejected(self):
+        """An incomplete response cannot borrow an equally incomplete query list."""
+        bad = response()
+        bad['queries'].pop()
+        with self.assertRaises(ValueError):
+            validate_response(bad, INPUT, CASES[:-1])
 
     def test_wrong_sign_and_disjoint_interval_are_rejected(self):
         wrong = response(); wrong['queries'][1]['samples'][0]['answer']['sign'] = 'Negative'

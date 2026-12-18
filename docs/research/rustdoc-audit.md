@@ -58902,6 +58902,34 @@ Local evidence branch `rustdoc-scalar-replay-20261218` at
 `e879120216efe123092e383e9a746d31198d4490` retains `docs/evidence/2026-12-18-scalar-replay`
 (19 files, 1,039,892 bytes, digest `1bb8e56fabcc250e6bce5af99cb78de1a864c8cdd48c79f7df59757d2aafbb48`).
 
+## Hyperreal directed query and representation inventory (18 December 2026)
+
+At `72999c978ec735e78b937969bd391e4b216b90a5`, replay accepted four changes to a fresh Rust
+response including a missing query paired with a shortened listing.
+Checked the six ordered queries and all 22 private labels with their
+public kinds against the compiled example, and the merged trace order
+and counter domains against `crates/hyperreal/src/dispatch_trace.rs`.
+`crates/hyperreal/fuzz/directed/evidence.py` now checks those fields
+and both eight-byte inputs. Applied the inventory check at discovery
+and replay in `crates/hyperreal/fuzz/directed/campaign.py` and the
+input and precision checks to `crates/hyperreal/fuzz/directed/competitive.py`.
+Updated `crates/hyperreal/fuzz/README.md`. These checks do not reconstruct
+the private implementation or prove that every dispatch event was
+recorded (P35–P38).
+
+Added regressions to `crates/hyperreal/fuzz/directed/test_campaign.py`,
+`crates/hyperreal/fuzz/directed/test_competitive.py` and
+`crates/hyperreal/fuzz/directed/test_evidence.py`. Reproduced 21
+failing subcases and two more on the retained input. All 48 tests
+passed including the historical mixed-number fixture. The four native
+mutations failed as required. Replayed 176 probes, 88 selections and
+210 samples over 35 selected inputs. Formatting, 22 inventory tests
+and 115 review digests passed. No speed claim. Full workflows waived.
+
+Local evidence branch `rustdoc-scalar-inventory-20261218` at
+`59cf8a3e874091c03dfbe6d6e9fd12a77322b320` retains `docs/evidence/2026-12-18-scalar-inventory`
+(25 files, 1,107,752 bytes, digest `e0717f3254d6360b8d6a8f50ca0d2c7e50bf7ad0321197dfbc24d19c8d8b38ed`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

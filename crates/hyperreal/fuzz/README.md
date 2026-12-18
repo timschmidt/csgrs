@@ -101,6 +101,12 @@ rational widths, exponents, prime roots and logarithms, rational angles, and
 decimal rational offsets near pi. A probe checks the actual private class,
 retains three timing samples and raw dispatch paths per query, checks numeric
 answers against directed MPFR intervals, and checks cold/warm proof retention.
+The search and replay scripts check the private labels and public kinds
+against the 22 expected pairs and require the same six queries in order.
+Each sample records sorted dispatch counts and four rational counters.
+An empty dispatch list is valid. These checks verify the recorded format
+and do not independently count the work done inside the probe.
+
 The fixed reference, returned intervals and every known rational normal
 form must share at least one value. This rules out contradictory answers
 even when each overlaps the reference separately. Unknown signs and
