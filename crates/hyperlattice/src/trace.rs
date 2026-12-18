@@ -20,4 +20,5 @@ macro_rules! trace_dispatch {
     ($layer:expr, $operation:expr, $path:expr) => {};
 }
 
+/// Share the active tracing macro with lattice kernels without exposing it publicly.
 pub(crate) use trace_dispatch;

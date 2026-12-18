@@ -14,6 +14,7 @@ use std::sync::atomic::AtomicBool;
 /// every exact/structural shortcut to stop, bound nested work, or roll back effects.
 pub type AbortSignal = Arc<AtomicBool>;
 
+/// Keeps Hyperreal failures available for direct matching through the result aliases.
 pub use hyperreal::Problem;
 
 /// Native Result<T, hyperreal::Problem> for fallible lattice arithmetic; no extra error wrapper or certainty receipt is introduced.

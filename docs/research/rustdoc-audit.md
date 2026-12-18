@@ -56085,6 +56085,39 @@ Local evidence branch `rustdoc-interval-exports-20261217` at
 `0ccfc2142aeaf4c45be9463fda552f952cec964a` retains `docs/evidence/2026-12-17-interval-exports`
 (44 files, 947,222 bytes, digest `965f031c51bb2059fb93bd200816d52659c50ce2d71f87eca443b1abf7de7b90`).
 
+## Hyperlattice exports (17 December 2026)
+
+Reviewed the bindings in `crates/hyperlattice/src/lib.rs`,
+`crates/hyperlattice/src/matrix/mod.rs`,
+`crates/hyperlattice/src/error.rs` and
+`crates/hyperlattice/src/trace.rs` against
+`640effe16d2e8ca0bf74c496570bada4e962083d` for P37. Checked the scalar,
+Cartesian, projective and arithmetic roles against definitions and
+uses. Distinguished scheduling facts from geometric decisions,
+point maps from enclosures and homogeneous intersection expressions
+from proofs of a unique finite answer. Covered internal macro and
+kernel forwarding in source separately from emitted imports.
+
+The default named export inventory went from 0/83 to 83/83. Both
+interval-only and all-feature inventories went from 1/99 to 99/99,
+retaining the existing interval module alias prose. All six public
+and hidden JSON indices matched after excluding spans, including
+feature trace locations, and import docs. Local path IDs and path
+description multisets matched. All 74 default and 89 inlined pages
+in each interval build retained their original introductions. Direct
+derived gaps remain at 133, 133 and 135 respectively.
+
+All three builds passed library Clippy and public and private Rustdoc.
+The all-feature build passed private documentation on Rust 1.95.0,
+two doctests, 47 integration tests and 16 focused unit tests.
+Hyperlimit passed five homogeneous and three point equality checks
+and private Rustdoc. Formatting, 115 review hashes, 19 audit tests
+and staged replay passed. Full workflows were waived.
+
+Local evidence branch `rustdoc-lattice-exports-20261217` at
+`42b65fc285ecad10f623a078f422070d90aa8db3` retains `docs/evidence/2026-12-17-lattice-exports`
+(33 files, 929,070 bytes, digest `9b6cb88316631ca8b7ff92364db0bc1293788660f5563dd2f461ca4b26b800df`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

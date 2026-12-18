@@ -94,79 +94,238 @@
 #[cfg(feature = "interval")]
 pub use hyperlattice_interval as interval;
 #[cfg(feature = "interval")]
-pub use hyperlattice_interval::{
-    AffineBox, AffineChain, AffineImage, AffineMap, AffineSource, BoxN, CenteredMatrix,
-    CenteredVector, IntervalArithmetic, IntervalLatticeError, IntervalMatrix, IntervalVector,
-    MidpointRadiusMatrix, MidpointRadiusVector, TranslatedBox,
-};
+/// Retains the dependence of transformed coordinates on one Cartesian source box.
+pub use hyperlattice_interval::AffineBox;
+#[cfg(feature = "interval")]
+/// Stores a bounded sequence of square maps in application order.
+pub use hyperlattice_interval::AffineChain;
+#[cfg(feature = "interval")]
+/// Carries source parameters through successive maps before requesting an enclosure.
+pub use hyperlattice_interval::AffineImage;
+#[cfg(feature = "interval")]
+/// Acts on interval sources with exact, singleton linear and translation entries.
+pub use hyperlattice_interval::AffineMap;
+#[cfg(feature = "interval")]
+/// Lets affine operations restrict the original parameters of a retained source.
+pub use hyperlattice_interval::AffineSource;
+#[cfg(feature = "interval")]
+/// Names an interval vector as an axis-aligned box, including the empty case.
+pub use hyperlattice_interval::BoxN;
+#[cfg(feature = "interval")]
+/// Stores authored center and radius matrices before projecting endpoint bounds.
+pub use hyperlattice_interval::CenteredMatrix;
+#[cfg(feature = "interval")]
+/// Stores authored centers and nonnegative radii even when bounds would overflow.
+pub use hyperlattice_interval::CenteredVector;
+#[cfg(feature = "interval")]
+/// Connects Cartesian operations to a sealed scalar backend and its shared context.
+pub use hyperlattice_interval::IntervalArithmetic;
+#[cfg(feature = "interval")]
+/// Preserves scalar causes alongside Cartesian shape, index and capacity errors.
+pub use hyperlattice_interval::IntervalLatticeError;
+#[cfg(feature = "interval")]
+/// Represents independently varying matrix entries in row-major order.
+pub use hyperlattice_interval::IntervalMatrix;
+#[cfg(feature = "interval")]
+/// Collects independent real interval coordinates into one Cartesian set.
+pub use hyperlattice_interval::IntervalVector;
+#[cfg(feature = "interval")]
+/// Defines centers and radii from retained matrix bounds without rounding them.
+pub use hyperlattice_interval::MidpointRadiusMatrix;
+#[cfg(feature = "interval")]
+/// Keeps interval lanes for exact reconstruction from a midpoint and radius view.
+pub use hyperlattice_interval::MidpointRadiusVector;
+#[cfg(feature = "interval")]
+/// Keeps a center fixed while restrictions narrow the permitted offsets.
+pub use hyperlattice_interval::TranslatedBox;
 
-pub use hyperreal::{
-    DomainFacts, DomainStatus, ExpressionDegree, MagnitudeBits, Rational, RationalStorageClass,
-    Real, RealExactSetDenominatorKind, RealExactSetDyadicExponentClass, RealExactSetFacts,
-    RealExactSetSignPattern, RealSign, RealStructuralFacts, SymbolicDependencyMask, ZeroKnowledge,
-    ZeroOneMinusOneStatus,
-};
+/// Summarizes structural evidence about the domains of common scalar functions.
+pub use hyperreal::DomainFacts;
+/// Distinguishes a proved domain violation from a check that needs further work.
+pub use hyperreal::DomainStatus;
+/// Distinguishes structurally constant expressions from those of unknown degree.
+pub use hyperreal::ExpressionDegree;
+/// Describes a known or estimated leading binary position for a nonzero scalar.
+pub use hyperreal::MagnitudeBits;
+/// Supplies exact ratios for coordinates and transforms, including decimal fractions.
+pub use hyperreal::Rational;
+/// Classifies the storage cost of an exposed ratio for planning repeated arithmetic.
+pub use hyperreal::RationalStorageClass;
+/// Carries exact coordinate expressions even when a comparison remains undecided.
+pub use hyperreal::Real;
+/// Distinguishes dyadic denominators from a shared non-dyadic denominator.
+pub use hyperreal::RealExactSetDenominatorKind;
+/// Groups dyadic coordinate sets by their largest denominator exponent.
+pub use hyperreal::RealExactSetDyadicExponentClass;
+/// Summarizes exact rational structure across a borrowed group of coordinates.
+pub use hyperreal::RealExactSetFacts;
+/// Describes conservative sign information for scheduling work over a scalar set.
+pub use hyperreal::RealExactSetSignPattern;
+/// Names a known scalar sign when inspection or refinement has decided it.
+pub use hyperreal::RealSign;
+/// Collects available sign, zero, rational and magnitude evidence for a scalar.
+pub use hyperreal::RealStructuralFacts;
+/// Tracks symbolic families shared by an expression without identifying individual nodes.
+pub use hyperreal::SymbolicDependencyMask;
+/// Keeps an unresolved structural zero test distinct from either definite answer.
+pub use hyperreal::ZeroKnowledge;
+/// Recognizes zero and signed units, leaving other or unresolved values together.
+pub use hyperreal::ZeroOneMinusOneStatus;
 
 /// Feature-gated forwarding of lattice dispatch events to the native scalar recorder.
 mod trace;
+/// Route lattice dispatch labels to the feature-selected recorder or empty expansion.
 pub(crate) use trace::trace_dispatch;
 
 /// Native scalar result/error aliases and a shared cooperative cancellation handle.
 mod error;
-pub use error::{AbortSignal, BlasResult, CheckedBlasResult, Problem};
+/// Shares a cooperative cancellation flag with operations that poll it.
+pub use error::AbortSignal;
+/// Propagates native scalar errors through fallible lattice arithmetic.
+pub use error::BlasResult;
+/// Marks calls with structural domain guards using the ordinary lattice result type.
+pub use error::CheckedBlasResult;
+/// Carries the original scalar diagnostic through checked vector and matrix operations.
+pub use error::Problem;
 
 /// Private arithmetic adapters and rational-storage dispatch, retaining scalar-owned authority.
 mod kernels;
-pub(crate) use kernels::{ExactRationalKind, RealKernelExt};
+/// Select a rational or dyadic schedule from the scalar’s recognized representation.
+pub(crate) use kernels::ExactRationalKind;
+/// Provide fixed-shape arithmetic schedules over borrowed native operands.
+pub(crate) use kernels::RealKernelExt;
 
 /// Exact planar expressions and conservative support facts, without geometric sign decisions.
 mod algebra2;
-pub use algebra2::{
-    Displacement2Facts, Orient2Facts, ProductSum2Facts, ProductTerm2Facts, displacement2,
-    displacement2_facts, dot2, orient2_expr, orient2_expr_facts, positive_product_sum2,
-    product_sum2_facts, product_term2_facts, signed_product_sum2, squared_distance2, squared_norm2,
-    wedge2,
-};
+/// Reports known zero components and any certified axis of a planar displacement.
+pub use algebra2::Displacement2Facts;
+/// Describes determinant support without deciding the orientation of a triangle.
+pub use algebra2::Orient2Facts;
+/// Keeps individual product zero statuses before any cancellation in the sum.
+pub use algebra2::ProductSum2Facts;
+/// Infers a product’s zero status from structural facts about its factors.
+pub use algebra2::ProductTerm2Facts;
+/// Subtracts the start point from the end point to produce a reusable coordinate pair.
+pub use algebra2::displacement2;
+/// Inspects planar differences for structural zeros and discards the expressions.
+pub use algebra2::displacement2_facts;
+/// Forms the inner product of two borrowed planar coordinate pairs.
+pub use algebra2::dot2;
+/// Constructs twice the signed triangle area for a later sign decision.
+pub use algebra2::orient2_expr;
+/// Inspects the two anchor displacements and determinant terms before expansion.
+pub use algebra2::orient2_expr_facts;
+/// Adds every product with a plus sign, even when a product is negative.
+pub use algebra2::positive_product_sum2;
+/// Examines term support in array order without evaluating the sum.
+pub use algebra2::product_sum2_facts;
+/// Checks both factors for known zeros without multiplying them.
+pub use algebra2::product_term2_facts;
+/// Adds or subtracts each pairwise product according to the supplied signs.
+pub use algebra2::signed_product_sum2;
+/// Returns the squared Euclidean separation without a square root or comparison.
+pub use algebra2::squared_distance2;
+/// Sums the squares of two existing coordinates, preserving their exact expressions.
+pub use algebra2::squared_norm2;
+/// Constructs the signed parallelogram area spanned by two planar vectors.
+pub use algebra2::wedge2;
 
 /// Structural divisor guards and cooperative abort attachment used by lattice arithmetic.
 mod scalar;
-pub use scalar::{reciprocal_checked, reciprocal_ref_checked};
+/// Consumes a scalar to invert it only when its nonzero status is known.
+pub use scalar::reciprocal_checked;
+/// Borrows the divisor and rejects zero or unresolved zero status before inversion.
+pub use scalar::reciprocal_ref_checked;
 
 /// Complex expression pairs, arithmetic and elementary/Jacobi continuation over native Reals.
 mod complex;
+/// Pairs real and imaginary expressions without attempting to normalize them.
 pub use complex::Complex;
 
 /// Fixed-size vector arithmetic, structural metadata and equal-denominator coordinate views.
 mod vector;
-pub use vector::{
-    Axis2, SharedScaleVec, SignedAxis2, Vector2, Vector2Facts, Vector3, Vector3Facts, Vector4,
-    Vector4Facts, Vector4HomogeneousKind, VectorSharedScaleFacts, VectorSharedScaleView,
-};
+/// Identifies the X or Y coordinate for planar support queries.
+pub use vector::Axis2;
+/// Owns exact rational coordinates with equal reduced denominators and retained facts.
+pub use vector::SharedScaleVec;
+/// Identifies a planar unit basis vector together with its orientation.
+pub use vector::SignedAxis2;
+/// Holds an editable pair of exact scalars for planar arithmetic.
+pub use vector::Vector2;
+/// Summarizes support and signed-axis information for the queried coordinate pair.
+pub use vector::Vector2Facts;
+/// Holds three exact coordinates for spatial vector arithmetic.
+pub use vector::Vector3;
+/// Describes known coordinate structure without deciding spatial relations.
+pub use vector::Vector3Facts;
+/// Uses all four coordinates in vector arithmetic, including the homogeneous lane.
+pub use vector::Vector4;
+/// Combines coordinate support with structural information about the fourth lane.
+pub use vector::Vector4Facts;
+/// Recognizes zero or unit weight and leaves other homogeneous weights unclassified.
+pub use vector::Vector4HomogeneousKind;
+/// Summarizes common rational scale and known coordinate support for dispatch.
+pub use vector::VectorSharedScaleFacts;
+/// Borrows vector coordinates that expose equal reduced rational denominators.
+pub use vector::VectorSharedScaleView;
 
 /// Cartesian point carriers, vector conversions and borrowed coordinate-fact snapshots.
 mod point;
-pub use point::{
-    Point2, Point2Facts, Point3, Point3Facts, PointSharedScaleFacts, PointSharedScaleView,
-};
+/// Stores planar coordinates without certifying incidence on any curve.
+pub use point::Point2;
+/// Records known planar coordinate support and symbolic dependency families.
+pub use point::Point2Facts;
+/// Stores spatial coordinates independently of mesh identity and incidence.
+pub use point::Point3;
+/// Records the structure of three point coordinates at the time of inspection.
+pub use point::Point3Facts;
+/// Describes the rational scale and coordinate support of a point snapshot.
+pub use point::PointSharedScaleFacts;
+/// Borrows point coordinates after checking for a common reduced denominator.
+pub use point::PointSharedScaleView;
 
 /// Raw minimum/maximum corner storage without ordering, emptiness or containment validation.
 mod aabb;
+/// Stores two spatial corners without checking their order or certifying enclosure.
 pub use aabb::Aabb;
 
 /// Unnormalized homogeneous carriers and division-free intersection expressions.
 mod projective;
-pub use projective::{
-    HomogeneousLine3, HomogeneousPoint3, Plane3Coefficients, ProjectivePlane3,
-    homogeneous_point_plane_expression, intersect_homogeneous_line_plane, intersect_three_planes,
-    intersect_two_planes,
-};
+/// Pairs direction and moment without checking the Plücker relation.
+pub use projective::HomogeneousLine3;
+/// Stores a homogeneous tuple whose affine interpretation requires nonzero weight.
+pub use projective::HomogeneousPoint3;
+/// Supplies a borrowed normal and offset for homogeneous plane calculations.
+pub use projective::Plane3Coefficients;
+/// Retains an unnormalized plane equation that may lack an affine solution.
+pub use projective::ProjectivePlane3;
+/// Constructs the incidence expression without deciding whether it vanishes.
+pub use projective::homogeneous_point_plane_expression;
+/// Builds a candidate homogeneous point that can vanish for a contained line.
+pub use projective::intersect_homogeneous_line_plane;
+/// Returns signed minors without testing rank or a unique affine intersection.
+pub use projective::intersect_three_planes;
+/// Forms line coordinates that can all vanish for dependent plane equations.
+pub use projective::intersect_two_planes;
 
 /// Row-major fixed-size matrices, arithmetic dispatch and column-vector transforms.
 mod matrix;
-pub use matrix::{
-    Matrix3, Matrix3StructuralFacts, Matrix3TransformKind, Matrix4, Matrix4StructuralFacts,
-    Matrix4TransformKind, MatrixDeterminantScheduleHint, SignedAxis4,
-};
+/// Applies a three-by-three matrix to column vectors, including planar homogeneous data.
+pub use matrix::Matrix3;
+/// Snapshots entry masks and scalar structure for three-by-three arithmetic.
+pub use matrix::Matrix3StructuralFacts;
+/// Identifies recognized planar transform structure for dispatch.
+pub use matrix::Matrix3TransformKind;
+/// Acts on four-component columns, including homogeneous points and directions.
+pub use matrix::Matrix4;
+/// Snapshots entry and transform structure before further matrix edits.
+pub use matrix::Matrix4StructuralFacts;
+/// Classifies spatial transform structure without determining orientation.
+pub use matrix::Matrix4TransformKind;
+/// Suggests a determinant evaluation order without predicting its sign.
+pub use matrix::MatrixDeterminantScheduleHint;
+/// Selects one of four coordinates with a positive or negative unit coefficient.
+pub use matrix::SignedAxis4;
 
 /// Optional fuzz generators for complex/vector/matrix carriers using sanitized numeric seeds.
 #[cfg(feature = "arbitrary")]

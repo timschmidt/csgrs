@@ -21,7 +21,19 @@ mod transform;
 /// Navigation notes for row-major matrix types implemented in `core`.
 mod types;
 
-pub use core::{
-    Matrix3, Matrix3StructuralFacts, Matrix3TransformKind, Matrix4, Matrix4StructuralFacts,
-    Matrix4TransformKind, MatrixDeterminantScheduleHint, SignedAxis4,
-};
+/// Stores nine editable real expressions in row-major order.
+pub use core::Matrix3;
+/// Retains three-lane row and column masks for sparse arithmetic.
+pub use core::Matrix3StructuralFacts;
+/// Uses the last row and linear block to recognize affine specializations.
+pub use core::Matrix3TransformKind;
+/// Stores sixteen editable real expressions in row-major order.
+pub use core::Matrix4;
+/// Combines row and column support with recognized scalar and shape facts.
+pub use core::Matrix4StructuralFacts;
+/// Distinguishes signed permutations and affine specializations when recognized.
+pub use core::Matrix4TransformKind;
+/// Selects candidate arithmetic paths from known matrix sparsity and shape.
+pub use core::MatrixDeterminantScheduleHint;
+/// Encodes a single row choice for signed permutations of homogeneous coordinates.
+pub use core::SignedAxis4;
