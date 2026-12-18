@@ -4,6 +4,7 @@ import argparse
 from html.parser import HTMLParser
 import json
 from pathlib import Path
+import re
 
 
 class Introduction(HTMLParser):
@@ -50,11 +51,18 @@ def check_introduction(page, summary=None):
         return f"{page} repeats its introduction"
     if summary is not None:
         # Rustdoc applies smart punctuation to prose and renders inline code.
+        summary = re.sub(r"\[(`[^`]+`)\]", r"\1", summary)
         expected = summary.replace("`", "").replace("’", "'").split()
         actual = "".join(intro.text).replace("’", "'").split()
         if not expected or expected != actual:
             return f"{page}: expected only the export summary in the first paragraph"
     return None
+
+
+def item_filename(kind, name):
+    """Map the compiler's item kind to its Rustdoc page prefix."""
+    prefix = {"function": "fn", "type_alias": "type"}.get(kind, kind)
+    return f"{prefix}.{name}.html"
 
 
 def export_errors(report, pages, module=None, *, allow_links=False):
@@ -77,8 +85,7 @@ def export_errors(report, pages, module=None, *, allow_links=False):
         kind = report["paths"][str(binding["id"])]["kind"]
         if kind == "module" or f'id="reexport.{name}"' in listing:
             continue
-        prefix = {"function": "fn", "type_alias": "type"}.get(kind, kind)
-        page = pages / f"{prefix}.{name}.html"
+        page = pages / item_filename(kind, name)
         summary = (item["docs"] or "").strip().split("\n\n", 1)[0]
         if error := check_introduction(page, summary):
             yield error

@@ -61,9 +61,11 @@ This checked example evaluates and certifies the candidate \(x=2\) for
 
 <!-- quickstart:start -->
 ```rust
+//! Certifying an equality at the exact candidate already bound in a problem.
 use hyperreal::Real;
 use hypersolve::{Constraint, Expr, Problem, certify_candidate, context_from_problem};
 
+/// Replay x² − 4 at x = 2 and require the sole active row to be certified satisfied.
 fn main() {
     let mut problem = Problem::default();
     let x = problem.add_variable("x", Real::from(2));

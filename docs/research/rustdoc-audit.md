@@ -56908,6 +56908,44 @@ Local evidence branch `rustdoc-solve-fields-20261217` at
 `87e965d258a10432618e0878821b4268d518e764` retains `docs/evidence/2026-12-17-solve-fields`
 (32 files, 3,533,611 bytes, digest `82b9857a3d2517b9400fc4e8c2f564caec85f8ca086f692c1198b7af83c845d4`).
 
+## Hypersolve root exports and quick start (17 December 2026)
+
+At `bfc40ae02bf3964a8deefb58d70c762a48a389c8` all 551 linked root exports in
+`crates/hypersolve/src/lib.rs` had documented destinations and no
+binding descriptions. Reviewed these paths for P8, P9, P19 and P37.
+Covered work and cancellation, proposal and residual checks, sparse
+replay, sketch builders and diagnostics, exact algebraic systems,
+selected parameters, enclosures and failure evidence. Added source
+and JSON descriptions. Rustdoc links to the definitions from the
+index. Reviewed the eight aliased modules in
+`crates/hypersolve/src/sketch_builders.rs` and updated their summaries.
+
+`scripts/test-hypersolve-rustdoc.py` rejected 551 missing descriptions
+in each base configuration and passes on both updated builds. It also
+rejected a wrong sketch link and a missing page. Checked the public
+import paths through intermediate modules. Extended
+`scripts/check_rustdoc_html.py` and `scripts/test-rustdoc-fields.py`
+to compare linked code spans by visible text. Both builds preserved
+551 destinations and 543 definition bodies. Checked the eight rendered
+module introductions and compared four JSON indexes excluding positions
+and the intended prose. All 594 default and 678 combined imports have
+descriptions. The inventories still report 1,455 and 1,593 generated
+trait members without local prose.
+
+The existing test in `crates/hypersolve/tests/readme.rs` failed on
+the base and both initial test runs. Restored the two Rustdoc comments
+from `crates/hypersolve/examples/basic.rs` to the marked example in
+`crates/hypersolve/README.md`. Updated its review hash. Both example
+runs passed. Default library, 26 integration targets and doctests passed
+869 cases. The full all-feature package passed 2,024. Also passed
+39 WASI and 28 downstream Hypercurve cases, public and private docs,
+all-target Clippy in both builds, formatting, 32 audit tests, 115
+review hashes and staged patch replay. Full workflows were waived.
+
+Local evidence branch `rustdoc-solve-aliases-20261217` at
+`24c2a29e3cacc29b6b899566fcfd680217844655` retains `docs/evidence/2026-12-17-solve-aliases`
+(44 files, 4,070,160 bytes, digest `0b2a276490a61a7c55cd59b0fdcfa54c95237f321bfedc4cf8e8038db64badbf`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

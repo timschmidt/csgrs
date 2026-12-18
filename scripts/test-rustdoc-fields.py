@@ -32,6 +32,17 @@ class IntroductionTests(unittest.TestCase):
             page.write_text(start + intro + '\nOne Visit\non a curve.' + end)
             self.assertEqual(check_introduction(page), f"{page} repeats its introduction")
 
+    def test_export_with_intra_doc_link(self):
+        """A linked code span contributes just its visible text to the summary."""
+        with tempfile.TemporaryDirectory() as folder:
+            page = Path(folder) / "fn.compare.html"
+            page.write_text(
+                '<details class="top-doc"><p>See <a href="enum.Sign.html">'
+                '<code>Sign</code></a>.</p></details>'
+            )
+            self.assertIsNone(check_introduction(page, "See [`Sign`]."))
+            self.assertIsNotNone(check_introduction(page, "See [`Order`]."))
+
     def test_export_summary_stops_before_definition(self):
         """A forwarding sentence belongs in a separate paragraph below the export summary."""
         with tempfile.TemporaryDirectory() as folder:

@@ -51,7 +51,7 @@ pub struct SketchConstraintBuildReport {
     pub kind: SketchConstraintKind,
 }
 
-/// Angle relation builders.
+/// Compare pairs of line angles, retaining orientation for signed and projected relations.
 pub mod angle {
     use super::*;
 
@@ -129,7 +129,7 @@ pub mod angle {
     }
 }
 
-/// Tangency relation builders.
+/// Select contact branches and record tangent or second-order conditions on the source entities.
 pub mod tangency {
     use super::*;
 
@@ -657,7 +657,7 @@ pub mod tangency {
     }
 }
 
-/// Incidence and positional relation builders.
+/// Place points on retained geometry or require coincidence, including workplane projections.
 pub mod incidence {
     use super::*;
 
@@ -883,7 +883,7 @@ pub mod incidence {
     }
 }
 
-/// Dimensional relation builders.
+/// Constrain lengths, radii, ratios and arc sweeps using the referenced sketch entities.
 pub mod distance {
     use super::*;
 
@@ -1652,7 +1652,7 @@ pub mod distance {
     }
 }
 
-/// Orientation relation builders.
+/// Align lines with axes or relate planar and projected line directions.
 pub mod orientation {
     use super::*;
 
@@ -1804,7 +1804,7 @@ pub mod orientation {
     }
 }
 
-/// Symmetry and midpoint relation builders.
+/// Constrain midpoints and reflections about axes, lines or a workplane.
 pub mod symmetry {
     use super::*;
 
@@ -1941,7 +1941,7 @@ pub mod symmetry {
     }
 }
 
-/// Inequality and parameter-domain builders.
+/// Bound scalar parameters and express ordering with an optional separation margin.
 pub mod ranges {
     use super::*;
 
@@ -2013,7 +2013,7 @@ pub mod ranges {
     }
 }
 
-/// Soft objective builders.
+/// Add a soft preference for a parameter value without imposing a hard equality.
 pub mod objective {
     use super::*;
 
