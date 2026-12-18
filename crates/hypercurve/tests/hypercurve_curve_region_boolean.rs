@@ -2650,3 +2650,154 @@ fn overlapping_diagonal_track_pieces_regularize_to_one_loop() {
         );
     }
 }
+
+/// Recreate the integer bounding boxes used by the former rectangle invariant suite.
+fn rectangle_strategy() -> impl proptest::strategy::Strategy<Value = [i32; 4]> {
+    use proptest::strategy::Strategy;
+    (-64_i32..64, -64_i32..64, 2_i32..48, 2_i32..48).prop_map(|(x, y, w, h)| [x, y, x + w, y + h])
+}
+
+/// The four x and y cuts partition the plane into cells with constant
+/// membership. Toggle each retained cell's edges to cancel internal seams.
+/// Check all remaining intervals against the actual line boundaries, even
+/// when the arrangement has merged consecutive collinear edges.
+fn check_rectangle_boundaries(a: [i32; 4], b: [i32; 4]) {
+    use std::collections::BTreeSet;
+    let cuts = |i: usize| {
+        let mut values = vec![a[i], a[i + 2], b[i], b[i + 2]];
+        values.sort_unstable();
+        values.dedup();
+        values
+    };
+    let xs = cuts(0);
+    let ys = cuts(1);
+    let region = |[x, y, u, v]: [i32; 4]| square(x.into(), y.into(), u.into(), v.into());
+    let (left, right) = (region(a), region(b));
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let batch = certified(support::under(&policy, || left.boolean_regions(&right)).unwrap());
+        for op in [
+            BooleanOp::Union,
+            BooleanOp::Intersection,
+            BooleanOp::Difference,
+            BooleanOp::Xor,
+        ] {
+            let result = batch.region(op);
+            let mut expected = BTreeSet::new();
+            for (i, x) in xs.windows(2).enumerate() {
+                for (j, y) in ys.windows(2).enumerate() {
+                    let inside =
+                        |[l, d, r, u]: [i32; 4]| l <= x[0] && x[1] <= r && d <= y[0] && y[1] <= u;
+                    let (p, q) = (inside(a), inside(b));
+                    let retained = match op {
+                        BooleanOp::Union => p || q,
+                        BooleanOp::Intersection => p && q,
+                        BooleanOp::Difference => p && !q,
+                        BooleanOp::Xor => p != q,
+                    };
+                    let half =
+                        |ends: &[i32]| (Real::from(ends[0] + ends[1]) / Real::from(2)).unwrap();
+                    let center = Point2::new(half(x), half(y));
+                    assert_location(
+                        result,
+                        center,
+                        if retained {
+                            RegionPointLocation::Inside
+                        } else {
+                            RegionPointLocation::Outside
+                        },
+                    );
+                    if retained {
+                        for edge in [
+                            (true, i, j),
+                            (true, i, j + 1),
+                            (false, i, j),
+                            (false, i + 1, j),
+                        ] {
+                            if !expected.insert(edge) {
+                                assert!(expected.remove(&edge));
+                            }
+                        }
+                    }
+                }
+            }
+            assert_eq!(result.is_empty(), expected.is_empty());
+            if result.is_empty() {
+                assert!(result.boundary_loops().is_empty());
+                continue;
+            }
+            let view =
+                certified(support::under(&policy, || result.native_contours_fast_path()).unwrap())
+                    .unwrap();
+            let index = |cuts: &[i32], v: &Real| {
+                cuts.iter()
+                    .position(|&c| v == &Real::from(c))
+                    .expect("edge endpoints must be input cuts")
+            };
+            let vertex = |point: &Point2| (index(&xs, point.x()), index(&ys, point.y()));
+            let mut actual = BTreeSet::new();
+            for segment in view
+                .material_contours()
+                .iter()
+                .chain(view.hole_contours())
+                .flat_map(Contour2::segments)
+            {
+                let Segment2::Line(line) = segment else {
+                    panic!("rectangle Boolean introduced an arc")
+                };
+                let (x, y) = vertex(line.start());
+                let (u, v) = vertex(line.end());
+                assert_ne!(x == u, y == v, "expected a nonempty axis-aligned edge");
+                for i in x.min(u)..x.max(u) {
+                    assert!(actual.insert((true, i, y)));
+                }
+                for j in y.min(v)..y.max(v) {
+                    assert!(actual.insert((false, x, j)));
+                }
+            }
+            assert_eq!(actual, expected, "{op:?} on {a:?} and {b:?}");
+        }
+        // Reconsume the two complementary parts to reconstruct the union.
+        let joined = certified(
+            support::under(&policy, || {
+                batch
+                    .xor()
+                    .boolean_region(batch.intersection(), BooleanOp::Union)
+            })
+            .unwrap(),
+        );
+        let difference = certified(
+            support::under(&policy, || {
+                joined.boolean_region(batch.union(), BooleanOp::Xor)
+            })
+            .unwrap(),
+        );
+        assert!(difference.is_empty());
+    }
+}
+
+/// A complete common edge and a one-unit overlap are distinct regularization cases.
+#[test]
+fn saved_rectangle_pairs_cover_shared_and_crossing_edges() {
+    for (a, b) in [
+        ([47, -7, 60, -5], [47, -5, 60, -3]),
+        ([43, 0, 45, 25], [3, 1, 44, 3]),
+    ] {
+        check_rectangle_boundaries(a, b);
+        check_rectangle_boundaries(b, a);
+    }
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::test_runner::Config {
+        failure_persistence: Some(Box::new(proptest::test_runner::FileFailurePersistence::Direct(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/hypercurve_fuzz_invariants.proptest-regressions"),
+        ))),
+        ..proptest::test_runner::Config::with_cases(32)
+    })]
+
+    /// Replay the old bounding-box generator against the current region carrier.
+    #[test]
+    fn generated_rectangle_boundary_oracle(a_rect in rectangle_strategy(), b_rect in rectangle_strategy()) {
+        check_rectangle_boundaries(a_rect,b_rect);
+    }
+}

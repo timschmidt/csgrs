@@ -1933,3 +1933,65 @@ proptest! {
         check_section(&batch, &case.second, &second, &first, false).map_err(TestCaseError::fail)?;
     }
 }
+
+/// The saved weight-1/2 arch has y = -1 + u/(1-u), where
+/// u = t(1-t) ≤ 1/4. Its peak at x = 9/2 stays two thirds below
+/// the rectangle even though the middle control touches its base.
+#[test]
+fn saved_control_on_rectangle_leaves_a_strict_gap() {
+    let rectangle = GeneratedRegion {
+        origin_x: 4,
+        origin_y: 0,
+        width: 9,
+        height: 6,
+        lower_family: 0,
+        upper_family: 0,
+        curvature: 1,
+        weight_numerator: 1,
+        weight_denominator: 1,
+    };
+    let arch = GeneratedRegion {
+        origin_x: 0,
+        origin_y: -7,
+        upper_family: 4,
+        weight_denominator: 2,
+        ..rectangle.clone()
+    };
+    let first = generated_region(&rectangle);
+    let second = generated_region(&arch);
+    let vertical = |y| Point2::new(fraction(9, 2), y);
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let hits = support::under(&policy, || first.intersect_region(&second))
+            .unwrap()
+            .into_certified();
+        assert!(hits.blockers().is_empty());
+        assert!(hits.contacts().is_empty());
+        assert!(hits.overlaps().is_empty());
+        let batch = support::under(&policy, || first.boolean_regions(&second))
+            .unwrap()
+            .into_certified();
+        assert!(batch.intersection().is_empty());
+        assert!(batch.intersection().boundary_loops().is_empty());
+        assert_eq!(batch.difference().boundary_loops().len(), 1);
+        for region in [batch.union(), batch.xor()] {
+            assert_eq!(region.boundary_loops().len(), 2);
+            let remainder = support::under(&policy, || {
+                region
+                    .boolean_region(&second, BooleanOp::Difference)?
+                    .boolean_region(&first, BooleanOp::Xor)
+            })
+            .unwrap()
+            .into_certified();
+            assert!(remainder.is_empty());
+        }
+        for (y, expected) in [
+            (integer(-1), [Inside, Outside, Outside, Inside]),
+            (fraction(-2, 3), [Boundary, Outside, Outside, Boundary]),
+            (fraction(-1, 3), [Outside; 4]),
+            (integer(0), [Boundary, Outside, Boundary, Boundary]),
+            (integer(1), [Inside, Outside, Inside, Inside]),
+        ] {
+            check_locations(&batch, &vertical(y), expected).unwrap();
+        }
+    }
+}

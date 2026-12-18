@@ -59601,6 +59601,45 @@ Local evidence branch `rustdoc-curve-seeds-20261218` at
 `64e2a907943449dcd5d2ba982f42e3a18008aed1` retains `docs/evidence/2026-12-18-curve-seeds`
 (47 files, 1,334,827 bytes, digest `ed68ee721d54883ab75d04fef44b682118370a5e19b6d27ba667910b3adcfab8`).
 
+## Region and fragment counterexamples (18 December 2026)
+
+At `b30fb4e1eb4799e1d555d917db5010c38c764ce3`, the original rectangle target had been
+removed. Restore its bounds generator and the two inputs from
+`crates/hypercurve/tests/hypercurve_fuzz_invariants.proptest-regressions`
+in `crates/hypercurve/tests/hypercurve_curve_region_boolean.rs`.
+Check the exact boundary intervals after internal seams cancel,
+strict cell membership and reconstruction from XOR and intersection.
+In `crates/hypercurve/tests/hypercurve_fragments.rs`, select
+`crates/hypercurve/tests/hypercurve_fragments.proptest-regressions`
+explicitly and check both minimized arc cases for point events and
+splits on the original segment indices in pair and self queries.
+
+Checked saved seeds against the named fixtures in
+`crates/hypercurve/tests/hypercurve_adversarial_polygons.rs` and
+`crates/hypercurve/tests/hypercurve_composed_workloads.rs` from
+`crates/hypercurve/tests/hypercurve_adversarial_polygons.proptest-regressions`
+and `crates/hypercurve/tests/hypercurve_composed_workloads.proptest-regressions`.
+For the last pair in
+`crates/hypercurve/tests/hypercurve_curve_region_boolean_fuzz.proptest-regressions`,
+add the missing deterministic test in
+`crates/hypercurve/tests/hypercurve_curve_region_boolean_fuzz.rs`.
+The weight-half arch peaks at −2/3, below its control on the rectangle.
+Check no contacts, the open gap, both rims, empty intersection and
+subtraction from both two-component outputs (P6, P8, P12–P20, P35–P38).
+
+Default and all features each passed 41 region and 22 fragment tests
+with four fresh cases per property, plus the gap test. Release passed
+8 polygon, 4 sequence and 2 Boolean tests with one new case per
+property alongside persisted seeds. Clippy and private docs passed.
+Expanded tests covered 78/78 per profile. Private JSON recorded 177
+documented declarations and 16 derived members without separate prose.
+Formatting, 22 inventory tests and 115 integration digests passed.
+Full workflows waived.
+
+Local evidence branch `rustdoc-rectangle-seeds-20261218` at
+`524310a5ffa778c028b1a2f0cfe70201e707bedf` retains `docs/evidence/2026-12-18-rectangle-seeds`
+(38 files, 610,732 bytes, digest `236b6add9d7d8d389913c1522e749d6ef8bb81a27693996744895d4b959b5538`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

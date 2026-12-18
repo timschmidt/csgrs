@@ -651,12 +651,87 @@ fn edge_preview_retains_rotated_arc_arc_event_regression() {
     }
 }
 
-proptest! {
-    #![proptest_config(ProptestConfig {
-        cases: 512,
-        max_shrink_iters: 512,
+/// Replay both minimized fragment inputs in separate contours and in one
+/// self-crossing contour. Each retained hit must split both source edges
+/// under strict predicates and under the explicit preview policy.
+#[test]
+fn saved_arc_pair_and_rotated_secant_retain_source_fragments() {
+    let check = |(first, second): (Contour2, Contour2), single: Contour2| {
+        for mode in [FragmentMode::Strict, FragmentMode::Preview] {
+            let pair = mode.value(|| first.intersect_contour(&second)).unwrap();
+            assert!(pair.events().iter().any(|e| point_event_on_pair(e, 0, 0)));
+            for (contour, operand) in [
+                (&first, ContourOperand::First),
+                (&second, ContourOperand::Second),
+            ] {
+                let pieces = mode
+                    .value(|| contour.split_at_intersections(&pair, operand))
+                    .unwrap();
+                assert!(count_source_fragments(&pieces, 0) >= 2);
+            }
+            let events = mode.value(|| single.intersect_self()).unwrap();
+            assert!(events.events().iter().any(|e| point_event_on_pair(e, 0, 3)));
+            let pieces = mode
+                .value(|| single.split_at_self_intersections(&events))
+                .unwrap();
+            for edge in [0, 3] {
+                assert!(count_source_fragments(&pieces, edge) >= 2);
+            }
+        }
+    };
+    /// Give both contour constructors the identical binary64 inputs.
+    macro_rules! replay {
+        ($pair:ident, $single:ident, $($arg:expr),+ $(,)?) => {
+            check($pair($($arg),+), $single($($arg),+))
+        };
+    }
+    replay!(
+        approx_mixed_pair_contours,
+        approx_mixed_self_contour,
+        2,
+        44.932717281916645,
+        0.8639468257903299,
+        true,
+        0.0,
+        0.2,
+        3.2461260606189586,
+        0.45,
+        5.463482337011447,
+        2.2170557174465455,
+        true,
+        0.0,
+        0.0,
+        0.0
+    );
+    replay!(
+        approx_rotated_secant_pair_contours,
+        approx_rotated_secant_self_contour,
+        24.469387006802453,
+        0.5261053270399695,
+        true,
+        0.42961429501704784,
+        13.358864590789569,
+        4.302625430158791,
+        0.0,
+        0.10164849403853762
+    );
+}
+
+/// Keep each generator's original case and shrink limits and read the
+/// sibling corpus explicitly even without a crate root in this directory.
+fn fragment_config(cases: u32) -> ProptestConfig {
+    ProptestConfig {
+        cases,
+        max_shrink_iters: cases,
+        failure_persistence: Some(Box::new(
+            proptest::test_runner::FileFailurePersistence::WithSource("proptest-regressions"),
+        )),
         ..ProptestConfig::default()
-    })]
+    }
+}
+
+proptest! {
+    #![proptest_config(fragment_config(512))]
 
     /// Check that neither intersection nor splitting reports a radius mismatch on generated radial contours. Other declines are permitted here.
     #[test]
@@ -763,11 +838,7 @@ proptest! {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig {
-        cases: 1024,
-        max_shrink_iters: 1024,
-        ..ProptestConfig::default()
-    })]
+    #![proptest_config(fragment_config(1024))]
 
     /// Rotate and translate a semicircle with a secant in one contour and check the source indices of the cut.
     #[test]
@@ -866,11 +937,7 @@ proptest! {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig {
-        cases: 1024,
-        max_shrink_iters: 1024,
-        ..ProptestConfig::default()
-    })]
+    #![proptest_config(fragment_config(1024))]
 
     /// Require an intersecting generated pair and a contour event referencing it for each of the three segment combinations.
     #[test]
