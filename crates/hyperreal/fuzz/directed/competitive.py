@@ -10,7 +10,7 @@ import statistics
 import sys
 
 from campaign import digest, execute, identity, verify as verify_campaign, write
-from evidence import ENCODING, fraction
+from evidence import ENCODING, fraction, intersect
 
 BACKENDS = ('hyperreal', 'mpfr')
 TARGET = Fraction(1, 2 ** 256)
@@ -38,8 +38,7 @@ def validate(response, payload, backend):
         raise ValueError('precision schedule changed or was not completed in order')
     for i, step in enumerate(steps):
         a, b = map(fraction, step['interval'])
-        if a > b or b < lo or a > hi:
-            raise ValueError('native interval contradicts the reference')
+        lo, hi = intersect(lo, hi, a, b)
         if fraction(step['width']) != b - a:
             raise ValueError('reported width differs from exact endpoint subtraction')
         if (b - a <= TARGET) != (i == len(steps) - 1):

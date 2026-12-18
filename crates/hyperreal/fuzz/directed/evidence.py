@@ -12,7 +12,16 @@ def fraction(text):
     return Fraction(text)
 
 
+def intersect(lo, hi, a, b):
+    """Keep the common closed range across all answers for one exact scalar."""
+    lo, hi = max(lo, a), min(hi, b)
+    if lo > hi:
+        raise ValueError('inconsistent scalar enclosures or normal forms')
+    return lo, hi
+
+
 def validate_response(response, input_value, cases):
+    """Return medians only if the reference, samples and cache facts are consistent."""
     if response.get('status') != 'ok' or response.get('schema') != 1:
         raise ValueError('probe did not report a successful schema-1 response')
     if response.get('rational_encoding') != ENCODING:
@@ -48,12 +57,12 @@ def validate_response(response, input_value, cases):
                 raise ValueError('answer does not match its declared query')
             if 'sign' in answer and answer['sign'] not in [None, expected_sign]:
                 raise ValueError('certificate contradicts the independent sign')
-            if answer.get('normal_form') is not None and not lo <= fraction(answer['normal_form']) <= hi:
-                raise ValueError('normal form contradicts the independent interval')
+            if answer.get('normal_form') is not None:
+                exact = fraction(answer['normal_form'])
+                lo, hi = intersect(lo, hi, exact, exact)
             if 'interval' in answer:
                 a, b = map(fraction, answer['interval'])
-                if a > b or b < lo or a > hi:
-                    raise ValueError('certified interval contradicts independent enclosure')
+                lo, hi = intersect(lo, hi, a, b)
             for trace in sample['dispatch']:
                 if type(trace['count']) is not int or trace['count'] < 0:
                     raise ValueError('invalid dispatch count')
@@ -64,7 +73,7 @@ def validate_response(response, input_value, cases):
             raise ValueError('available cold fact was weakened or contradicted')
         if name == 'normal':
             if warm is not None and not lo <= fraction(warm) <= hi:
-                raise ValueError('warm normal form contradicts independent enclosure')
+                raise ValueError('warm normal form contradicts the retained enclosures')
         elif warm not in [None, expected_sign]:
             raise ValueError('warm sign contradicts independent enclosure')
     fine = cache['refined_sign']

@@ -15,8 +15,8 @@
 //! constant caches can warm within either sequence.
 //!
 //! Post-timing checks verify the requested private class, a nonzero reference sign,
-//! interval overlap and first-sufficient-width stopping. Overlap is a contradiction
-//! check, not proof that either interval contains the exact value. The reference is
+//! a common point across all intervals and first-sufficient-width stopping.
+//! Overlap alone cannot prove containment of the exact value. The reference is
 //! independent of Hyperreal arithmetic but shares MPFR and the recipe formulas with
 //! the MPFR backend. Precision and input-size checks are not total-work or memory
 //! limits. Errors use strings and an error JSON response; internal invariant
@@ -141,7 +141,7 @@ fn mpq_wire(value: &Mpq) -> String {
 }
 
 /// Convert both backends' endpoints through exact fraction text, reject empty,
-/// reversed or reference-disjoint stages, and require only the final stage to meet
+/// reversed or jointly inconsistent stages, and require only the final stage to meet
 /// the target width. Emit each precision label, endpoint pair and exact width.
 ///
 /// Assumes an ordered, valid reference and a suitable target. It does not validate
@@ -158,15 +158,14 @@ fn checked_steps(
         return Err("missing adaptive enclosure steps".into());
     }
     let final_index = steps.len() - 1;
+    let mut common = reference.clone();
     steps.into_iter().enumerate().map(|(index, step)| {
         let text = match step.bounds {
             Bounds::Hyperreal(bounds) => bounds.each_ref().map(wire::rational),
             Bounds::Mpfr(bounds) => bounds.each_ref().map(mpq_wire),
         };
         let [lo, hi] = text.each_ref().map(|s| s.parse::<Rational>().expect("exact fraction encoding"));
-        if lo > hi || hi < reference[0] || lo > reference[1] {
-            return Err("native enclosure contradicts independent reference".into());
-        }
+        oracle::intersect(&mut common, &lo, &hi)?;
         let width = &hi - &lo;
         let sufficient = &width <= target;
         if sufficient != (index == final_index) {
@@ -258,6 +257,31 @@ fn main() {
 /// Tests share process caches and do not exercise release CLI gating or fresh-process timings.
 mod tests {
     use super::*;
+
+    /// Neither individual reference overlap nor final width can rescue contradictory steps.
+    #[test]
+    fn adaptive_enclosures_must_have_a_common_point() {
+        let reference = [Rational::new(1), Rational::new(4)];
+        for endpoint in [2, 3] {
+            let first = Step {
+                bits: 256,
+                bounds: Bounds::Hyperreal([Rational::new(1), Rational::new(2)]),
+            };
+            let last = Step {
+                bits: 384,
+                bounds: Bounds::Hyperreal([Rational::new(endpoint), Rational::new(endpoint)]),
+            };
+            assert_eq!(
+                checked_steps(
+                    vec![first, last],
+                    &Rational::fraction(1, 2).unwrap(),
+                    &reference
+                )
+                .is_ok(),
+                endpoint == 2
+            );
+        }
+    }
 
     #[test]
     /// For the 22 fixture labels and four fixed genomes, check both adaptive backends

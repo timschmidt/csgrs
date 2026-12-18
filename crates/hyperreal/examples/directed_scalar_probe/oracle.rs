@@ -211,11 +211,29 @@ pub fn bounds(recipe: &Recipe) -> Result<[Rational; 2], String> {
         .rational_bounds())
 }
 
-/// Return Positive when the lower bound is positive, otherwise Negative when the
-/// upper bound is negative; return an inconclusive string when zero is enclosed.
-/// Assumes an ordered enclosure. Does not validate order or return a certified zero,
-/// and a manually reversed pair can produce an unjustified sign.
+/// Keep the closed intersection of the reference and all answers for one recipe.
+/// An exact rational contributes a singleton. Reject reversed or disjoint bounds
+/// without changing the previous intersection. Nonempty overlap alone cannot
+/// establish that any reported enclosure actually contains the exact scalar.
+pub fn intersect(common: &mut [Rational; 2], lo: &Rational, hi: &Rational) -> Result<(), String> {
+    if lo > hi || common[0] > common[1] || lo > &common[1] || hi < &common[0] {
+        return Err("inconsistent scalar enclosures or normal forms".into());
+    }
+    if lo > &common[0] {
+        common[0] = lo.clone();
+    }
+    if hi < &common[1] {
+        common[1] = hi.clone();
+    }
+    Ok(())
+}
+
+/// Return the sign of an ordered interval wholly on one side of zero.
+/// Reject reversed bounds and report an inconclusive reference if it contains zero.
 pub fn sign(bounds: &[Rational; 2]) -> Result<RealSign, String> {
+    if bounds[0] > bounds[1] {
+        return Err("reversed independent oracle interval".into());
+    }
     if bounds[0] > Rational::zero() {
         Ok(RealSign::Positive)
     } else if bounds[1] < Rational::zero() {
@@ -223,4 +241,11 @@ pub fn sign(bounds: &[Rational; 2]) -> Result<RealSign, String> {
     } else {
         Err("independent oracle inconclusive at 1024 bits".into())
     }
+}
+
+/// Invalid endpoint order cannot establish a sign even with a positive first endpoint.
+#[cfg(test)]
+#[test]
+fn reversed_oracle_does_not_certify_a_sign() {
+    assert!(sign(&[Rational::new(1), Rational::new(-1)]).is_err());
 }

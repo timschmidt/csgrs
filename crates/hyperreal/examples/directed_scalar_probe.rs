@@ -8,8 +8,8 @@
 //! The median is search fitness, not an uninstrumented competitive benchmark.
 //!
 //! A fixed directed MPFR reference supplies a nonzero sign and contradiction checks.
-//! Rational answers must lie in the reference, signs must agree when known, and
-//! intervals must overlap it in valid endpoint order. These checks do not independently
+//! All intervals, definite rational answers and the reference must share a point.
+//! Known signs must agree with the reference. These checks do not independently
 //! prove exact-value containment. Unknown answers remain JSON null. A final ordered
 //! cache exercise rejects loss of a definite fact for that sequence; it is not an
 //! exhaustive cache, concurrency, eviction or policy-transition test.
@@ -100,10 +100,8 @@ fn affine(value: &Real) -> Option<RealSign> {
 }
 
 /// Dispatch one of the six names to normal-form, affine-sign, bounded-sign or
-/// certified-interval queries. Unknown names return a string error. Interval None
-/// is reported with the existing exhausted-message text, although the underlying
-/// API returns None on abortion; this wrapper supplies no independent total-resource
-/// budget or proof that one was exhausted. Normal/sign uncertainty remains None.
+/// certified-interval queries. Unknown queries and interrupted interval
+/// evaluation return errors. Normal-form and sign uncertainty remain None.
 fn query(value: &Real, name: &str) -> Result<Answer, String> {
     Ok(match name {
         "normal_form" => Answer::Normal(value.exact_rational_normal_form()),
@@ -113,30 +111,25 @@ fn query(value: &Real, name: &str) -> Result<Answer, String> {
         "interval_64" | "interval_256" => Answer::Interval(
             value
                 .certified_rational_interval(if name == "interval_64" { -64 } else { -256 })
-                .ok_or("bounded interval query exhausted")?,
+                .ok_or("interval evaluation aborted")?,
         ),
         _ => return Err("unknown query".into()),
     })
 }
 
-/// Encode an answer after checking it against the supplied reference and sign.
-/// A recognized rational must lie inside the reference; a known sign must match;
-/// interval endpoints must be ordered and overlap the reference. Unknown normal/sign
-/// answers pass as JSON null. Assume the caller supplied a valid ordered reference
-/// and its correct sign; these are not cross-validated here. Overlap or rational
-/// membership is a contradiction check, not proof of equality to the exact source.
+/// Accumulate a common closed interval across every answer for one recipe.
+/// Start with the original reference and its independently checked sign.
+/// Unknown normal forms and signs leave the interval intact and encode as null.
+/// Intersection detects contradictions but cannot establish exact containment.
 fn checked_answer(
     answer: Answer,
-    reference: &[Rational; 2],
+    common: &mut [Rational; 2],
     expected_sign: RealSign,
 ) -> Result<Value, String> {
     match answer {
         Answer::Normal(value) => {
-            if value
-                .as_ref()
-                .is_some_and(|x| x < &reference[0] || x > &reference[1])
-            {
-                return Err("rational normal form contradicts independent MPFR enclosure".into());
+            if let Some(x) = &value {
+                oracle::intersect(common, x, x)?;
             }
             Ok(json!({"normal_form": value.as_ref().map(wire::rational)}))
         }
@@ -147,11 +140,7 @@ fn checked_answer(
             Ok(json!({"sign": value.map(|x| format!("{x:?}"))}))
         }
         Answer::Interval([lo, hi]) => {
-            if lo > hi || hi < reference[0] || lo > reference[1] {
-                return Err(
-                    "certified interval is disjoint from independent MPFR enclosure".into(),
-                );
-            }
+            oracle::intersect(common, &lo, &hi)?;
             Ok(json!({"interval": [wire::rational(&lo), wire::rational(&hi)]}))
         }
     }
@@ -161,7 +150,7 @@ fn checked_answer(
 /// -256 interval and sign before repeating the three initial queries. Require an
 /// available normal/affine fact to survive, and definite signs to survive each
 /// cold-to-fine-to-warm transition. Validate the interval and final answers against
-/// the reference, then return snapshots for external inspection.
+/// the running intersection of the reference and samples, then return snapshots.
 ///
 /// Cold names the initial queries on this object, not empty process caches; construction
 /// and earlier queries can already refine it. Normal form equality here is exact
@@ -170,14 +159,14 @@ fn checked_answer(
 /// propagate as strings and invariant panics remain uncaught.
 fn check_cache(
     recipe: &Recipe,
-    reference: &[Rational; 2],
+    common: &mut [Rational; 2],
     expected_sign: RealSign,
 ) -> Result<Value, String> {
     let value = recipe.real()?;
     let cold_normal = value.exact_rational_normal_form();
     let cold_affine = affine(&value);
     let cold_sign = sign(&value, 0);
-    let _ = checked_answer(query(&value, "interval_256")?, reference, expected_sign)?;
+    let _ = checked_answer(query(&value, "interval_256")?, common, expected_sign)?;
     let fine_sign = sign(&value, -256);
     let warm_normal = value.exact_rational_normal_form();
     let warm_affine = affine(&value);
@@ -203,7 +192,7 @@ fn check_cache(
         Answer::Sign(warm_affine),
         Answer::Sign(warm_sign),
     ] {
-        let _ = checked_answer(answer, reference, expected_sign)?;
+        let _ = checked_answer(answer, common, expected_sign)?;
     }
     Ok(record)
 }
@@ -228,6 +217,7 @@ fn probe(input: Input) -> Result<Value, String> {
     let reference = oracle::bounds(&recipe)?;
     let oracle_ns = oracle_start.elapsed().as_nanos();
     let expected_sign = oracle::sign(&reference)?;
+    let mut common = reference.clone();
     let mut rows = Vec::new();
     for name in QUERIES {
         let mut samples = Vec::new();
@@ -245,7 +235,7 @@ fn probe(input: Input) -> Result<Value, String> {
             let answer = dispatch_trace::with_recording(|| query(&value, name));
             let elapsed_ns = start.elapsed().as_nanos();
             let trace = dispatch_trace::take_trace();
-            let answer = checked_answer(answer?, &reference, expected_sign)?;
+            let answer = checked_answer(answer?, &mut common, expected_sign)?;
             samples.push(json!({
                 "sample": sample, "elapsed_ns": elapsed_ns, "answer": answer,
                 "dispatch": trace.dispatch.iter().map(|row| json!({
@@ -263,7 +253,7 @@ fn probe(input: Input) -> Result<Value, String> {
         nanos.sort_unstable();
         rows.push(json!({"query": name, "score_ns": nanos[1], "samples": samples}));
     }
-    let cache = check_cache(&recipe, &reference, expected_sign)?;
+    let cache = check_cache(&recipe, &mut common, expected_sign)?;
     Ok(json!({
         "schema": 1, "status": "ok", "recipe": recipe,
         "rational_encoding": "signed-numerator/positive-denominator-v1",
@@ -378,12 +368,12 @@ mod tests {
             expected_class,
             "{recipe:?}"
         );
-        let bounds = oracle::bounds(recipe).unwrap();
+        let mut bounds = oracle::bounds(recipe).unwrap();
         let expected = oracle::sign(&bounds).unwrap();
         for name in QUERIES {
-            checked_answer(query(&value, name).unwrap(), &bounds, expected).unwrap();
+            checked_answer(query(&value, name).unwrap(), &mut bounds, expected).unwrap();
         }
-        check_cache(recipe, &bounds, expected).unwrap();
+        check_cache(recipe, &mut bounds, expected).unwrap();
     }
 
     #[test]
@@ -476,12 +466,12 @@ mod tests {
                     "{recipe:?}"
                 );
                 assert_eq!(value.detailed_facts().symbolic.kind, case.public_kind);
-                let bounds = oracle::bounds(&recipe).unwrap();
+                let mut bounds = oracle::bounds(&recipe).unwrap();
                 let expected = oracle::sign(&bounds).unwrap();
                 for name in QUERIES {
-                    checked_answer(query(&value, name).unwrap(), &bounds, expected).unwrap();
+                    checked_answer(query(&value, name).unwrap(), &mut bounds, expected).unwrap();
                 }
-                check_cache(&recipe, &bounds, expected).unwrap();
+                check_cache(&recipe, &mut bounds, expected).unwrap();
             }
         }
     }
@@ -508,16 +498,66 @@ mod tests {
         }
     }
 
+    /// Interruption is distinct from reaching a precision or work limit.
+    #[test]
+    fn interrupted_intervals_can_be_retried() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        let signal = Arc::new(AtomicBool::new(true));
+        let mut value = Real::pi();
+        value.abort(signal.clone());
+        for name in ["interval_64", "interval_256"] {
+            assert_eq!(
+                query(&value, name).err().as_deref(),
+                Some("interval evaluation aborted")
+            );
+        }
+        signal.store(false, Ordering::Relaxed);
+        for name in ["interval_64", "interval_256"] {
+            assert!(matches!(query(&value, name), Ok(Answer::Interval(_))));
+        }
+    }
+
+    /// Intersect non-nested intervals at their shared endpoint before comparing normal forms.
+    #[test]
+    fn one_scalar_must_satisfy_all_answers() {
+        let mut common = [Rational::new(1), Rational::new(4)];
+        for (lo, hi) in [(1, 2), (2, 3)] {
+            checked_answer(
+                Answer::Interval([Rational::new(lo), Rational::new(hi)]),
+                &mut common,
+                RealSign::Positive,
+            )
+            .unwrap();
+        }
+        checked_answer(
+            Answer::Normal(Some(Rational::new(2))),
+            &mut common,
+            RealSign::Positive,
+        )
+        .unwrap();
+        assert!(
+            checked_answer(
+                Answer::Normal(Some(Rational::new(3))),
+                &mut common,
+                RealSign::Positive
+            )
+            .is_err()
+        );
+    }
+
     #[test]
     /// Against reference `[1,2]` and Positive, reject a negative sign, rational three and
     /// interval `[3,4]`, while accepting an unresolved sign. Uses exact literals rather
     /// than MPFR evaluation; does not assert that overlapping intervals prove containment.
     fn independent_oracle_rejects_opposite_sign_and_disjoint_intervals() {
-        let bounds = [Rational::new(1), Rational::new(2)];
+        let mut bounds = [Rational::new(1), Rational::new(2)];
         assert!(
             checked_answer(
                 Answer::Sign(Some(RealSign::Negative)),
-                &bounds,
+                &mut bounds,
                 RealSign::Positive
             )
             .is_err()
@@ -525,7 +565,7 @@ mod tests {
         assert!(
             checked_answer(
                 Answer::Normal(Some(Rational::new(3))),
-                &bounds,
+                &mut bounds,
                 RealSign::Positive
             )
             .is_err()
@@ -533,11 +573,11 @@ mod tests {
         assert!(
             checked_answer(
                 Answer::Interval([Rational::new(3), Rational::new(4)]),
-                &bounds,
+                &mut bounds,
                 RealSign::Positive
             )
             .is_err()
         );
-        assert!(checked_answer(Answer::Sign(None), &bounds, RealSign::Positive).is_ok());
+        assert!(checked_answer(Answer::Sign(None), &mut bounds, RealSign::Positive).is_ok());
     }
 }

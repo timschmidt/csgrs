@@ -77,6 +77,27 @@ class EvidenceTests(unittest.TestCase):
     def test_unknown_may_become_certified(self):
         self.assertEqual(validate_response(response(), INPUT, CASES), dict.fromkeys(CASES, 7))
 
+    def test_all_samples_and_cache_facts_must_share_a_value(self):
+        """Overlap with a wide reference cannot excuse mutually inconsistent answers."""
+        for location in ('normal', 'interval', 'cache'):
+            bad = response()
+            if location == 'normal':
+                bad['queries'][0]['samples'][1]['answer']['normal_form'] = '9/8'
+            elif location == 'interval':
+                for sample in bad['queries'][0]['samples']:
+                    sample['answer']['normal_form'] = None
+                bad['cache_contract']['warm']['normal'] = None
+                bad['queries'][4]['samples'][0]['answer']['interval'] = ['3/4', '7/8']
+                bad['queries'][5]['samples'][0]['answer']['interval'] = ['9/8', '5/4']
+            else:
+                bad['cache_contract']['warm']['normal'] = '9/8'
+            with self.subTest(location=location), self.assertRaises(ValueError):
+                validate_response(bad, INPUT, CASES)
+        good = response()
+        good['queries'][4]['samples'][0]['answer']['interval'] = ['3/4', '1/1']
+        good['queries'][5]['samples'][0]['answer']['interval'] = ['1/1', '5/4']
+        self.assertEqual(validate_response(good, INPUT, CASES), dict.fromkeys(CASES, 7))
+
     def test_wrong_sign_and_disjoint_interval_are_rejected(self):
         wrong = response(); wrong['queries'][1]['samples'][0]['answer']['sign'] = 'Negative'
         with self.assertRaises(ValueError):

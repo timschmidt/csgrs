@@ -101,7 +101,11 @@ rational widths, exponents, prime roots and logarithms, rational angles, and
 decimal rational offsets near pi. A probe checks the actual private class,
 retains three timing samples and raw dispatch paths per query, checks numeric
 answers against directed MPFR intervals, and checks cold/warm proof retention.
-Timing fitness guides exploration; it is not a competitive benchmark result.
+The fixed reference, returned intervals and every known rational normal
+form must share at least one value. This rules out contradictory answers
+even when each overlaps the reference separately. Unknown signs and
+normal forms remain unresolved. An interrupted interval query stops the
+probe. The search timings guide exploration.
 Each sample rebuilds its query object; shared constants may already be warm
 within that input's process. These are not claims that every cache is empty.
 
@@ -134,7 +138,10 @@ final selected input with native directed MPFR interval evaluation. Both must
 produce an exact-rational enclosure with absolute width at most `2^-256`.
 Both follow the recorded 256-to-2048-bit precision schedule, stopping when an
 exact width check succeeds. All intermediate enclosures, all samples, and the
-seeded execution order are retained. Each measured operation runs in a new
+seeded execution order are retained. Within each response the stages
+must share a point with the reference. They need not nest. A nonempty
+intersection alone cannot prove that the true value lies inside.
+Each measured operation runs in a new
 process; numeric oracle checks and text encoding occur after its timer.
 
 ```sh

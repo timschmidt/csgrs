@@ -58837,6 +58837,43 @@ Local evidence branch `rustdoc-spatial-guide-20261218` at
 `fca14d24cf12bfe3dbe50e786b8ee31bd6cd7f04` retains `docs/evidence/2026-12-18-spatial-guide`
 (38 files, 889,194 bytes, digest `e17e59e70a32eb2728bbb52f0cdcee7ccaf91eb5558f73fc585fd1ca9399e829`).
 
+## Hyperreal directed scalar consistency (18 December 2026)
+
+At `8d179f51e9978f47f59cae524ade3cb04499a62e`, answers and precision stages could be disjoint
+while each overlapped the reference. Reproduced in Rust and Python.
+`crates/hyperreal/examples/directed_scalar_probe/oracle.rs` now rejects
+reversed references before signing and intersects exact closed ranges.
+`crates/hyperreal/examples/directed_scalar_probe.rs` checks interval
+samples, recognized rationals and cache facts for one shared value.
+Tested interruption and retry at both interval precisions. The probe
+previously reported exhaustion on abort. Each adaptive response in
+`crates/hyperreal/examples/directed_scalar_bench.rs` must retain a
+common point through the final step. Validation stays outside the timers.
+This detects contradictions without requiring nested intervals or
+establishing exact containment (P4, P6, P35–P38).
+
+Checked the independent fraction replay and width schedule in
+`crates/hyperreal/fuzz/directed/evidence.py` and
+`crates/hyperreal/fuzz/directed/competitive.py`. Added regressions in
+`crates/hyperreal/fuzz/directed/test_evidence.py` and
+`crates/hyperreal/fuzz/directed/test_competitive.py`. Updated
+`crates/hyperreal/fuzz/README.md`. Passed 15 Rust and 35 Python tests.
+Across 22 classes, 176 probes, 88 selections and 204 samples on 34
+selected inputs replayed successfully. Discarded a comparison that
+reused the same binaries. Independently rebuilt parent executables
+matched every non-timing field, including raw traces. No performance
+or sanitizer qualification claim.
+
+Private HTML and JSON passed on both examples. Direct docs covered
+149/149 ordinary and 166/166 test-mode non-derived items and 15/15
+expanded test registrations. Each example has ten derived gaps in
+both configurations. Passed Clippy, formatting, 22 inventory tests
+and 115 review digests. Full workflows waived.
+
+Local evidence branch `rustdoc-directed-evidence-20261218` at
+`c263006f3be9557c0db29c064b7e546ca95295e6` retains `docs/evidence/2026-12-18-directed-evidence`
+(42 files, 1,132,733 bytes, digest `3b3c8e701027e9907e0e448007b11ecf74f02d2aaa037377aa5d5010754f9e33`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

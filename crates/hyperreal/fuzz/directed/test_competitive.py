@@ -42,6 +42,17 @@ class ContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'stop at the required width'):
             validate(bad, self.payload, 'mpfr')
 
+    def test_precision_steps_must_agree_even_inside_the_reference(self):
+        """Allow boundary contact but reject disjoint intervals from either backend."""
+        for backend in BACKENDS:
+            sample = response(self.payload, backend)
+            sample['steps'][0]['precision_bits'] = 384
+            sample['steps'].insert(0, {'precision_bits': 256, 'interval': ['3/4', '7/8'], 'width': '1/8'})
+            with self.subTest(backend=backend), self.assertRaises(ValueError):
+                validate(sample, self.payload, backend)
+            sample['steps'][0].update(interval=['3/4', '1/1'], width='1/4')
+            self.assertEqual(validate(sample, self.payload, backend), 9)
+
     def test_input_build_and_backend_mismatches_are_rejected(self):
         for field, value in [('actual_class', 'Pi'), ('backend', 'mpfr'), ('debug_assertions', True),
                              ('dispatch_trace_enabled', True), ('maximum_absolute_width', '1/1')]:
