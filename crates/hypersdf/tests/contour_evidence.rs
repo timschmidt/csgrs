@@ -1,8 +1,11 @@
 //! Point samples and cell-interior evidence have distinct contouring contracts.
+#[path = "support/uncertainty.rs"]
+mod test_uncertainty;
+
 use hyperlimit::Point3;
 use hypersdf::{
-    Sdf, SdfDualEdgeRootEvidence, SdfDualGridEdgeAxis, SdfExpr, SdfMeshPreviewReport,
-    SdfPreviewGrid, SdfSamplingPrecision,
+    Sdf, SdfDualContouringBlocker, SdfDualEdgeRootEvidence, SdfDualGridEdgeAxis, SdfExpr,
+    SdfMeshPreviewReport, SdfPreviewGrid, SdfSamplingPrecision,
 };
 
 /// Opposite corners of this single cell are the origin and (2,2,2).
@@ -310,4 +313,73 @@ fn contour_handoff_checks_sample_evidence_and_dimensions() {
     let mut stale = report;
     stale.grid_samples.samples.samples[0].value = Some(f64::INFINITY);
     assert!(!stale.is_validation_ready());
+}
+
+/// Flattening a transverse grid axis leaves four crossing indices but only two points.
+#[test]
+fn a_collapsed_grid_cannot_hand_off_a_volume_cell() {
+    let mut collapsed = grid();
+    collapsed.step.y = 0.into();
+    let mut report = Sdf::new(SdfExpr::x().offset(1.into()))
+        .dual_contouring_report_from_grid(collapsed, SdfSamplingPrecision::F64)
+        .unwrap();
+    assert_eq!(report.crossings.len(), 4);
+    assert_eq!(report.crossings[0].point, report.crossings[1].point);
+    assert_eq!(
+        report.blockers,
+        [SdfDualContouringBlocker::ZeroGridStep(
+            SdfDualGridEdgeAxis::Y
+        )]
+    );
+    assert!(!report.is_validation_ready());
+    report.blockers.clear();
+    assert!(!report.is_validation_ready());
+}
+
+/// Unresolved layer separation keeps the predicate receipt even for an empty crossing table.
+#[test]
+fn a_step_without_a_nonzero_proof_blocks_inactive_cells() {
+    let mut volume = grid();
+    volume.step.z = test_uncertainty::terminal_zero(0.into());
+    let hyperlimit::PredicateOutcome::Unknown { needed, stage } = hyperlimit::compare_reals(
+        &volume.step.z,
+        &0.into(),
+        hyperlimit::PredicatePolicy::STRICT,
+    ) else {
+        panic!("the layer separation must remain undecided")
+    };
+    let mut report = Sdf::new(SdfExpr::constant(1.into()))
+        .dual_contouring_report_from_grid(volume, SdfSamplingPrecision::F64)
+        .unwrap();
+    assert!(report.crossings.is_empty());
+    assert_eq!(
+        report.blockers,
+        [SdfDualContouringBlocker::UndecidedGridStep {
+            axis: SdfDualGridEdgeAxis::Z,
+            needed,
+            stage,
+        }]
+    );
+    assert!(!report.is_validation_ready());
+    report.blockers.clear();
+    assert!(!report.is_validation_ready());
+}
+
+/// A descending x axis and a transverse spacing below binary32 range still span a volume.
+#[test]
+fn nonzero_exact_steps_do_not_depend_on_preview_precision() {
+    let mut volume = grid();
+    volume.origin.x = 2.into();
+    volume.step.x = (-2).into();
+    volume.step.y = hyperreal::Real::try_from(f64::from_bits(1)).unwrap();
+    let report = Sdf::new(SdfExpr::x().offset(1.into()))
+        .dual_contouring_report_from_grid(volume, SdfSamplingPrecision::F32)
+        .unwrap();
+    assert!(report.is_validation_ready(), "{:?}", report.blockers);
+    assert_eq!(report.crossings.len(), 4);
+    assert_ne!(report.crossings[0].point, report.crossings[1].point);
+    assert_eq!(
+        report.cells[0].proposal_vertex.as_ref().unwrap().x,
+        hyperreal::Real::one()
+    );
 }

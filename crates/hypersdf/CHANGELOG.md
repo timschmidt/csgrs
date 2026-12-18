@@ -4,6 +4,10 @@
 
 Initial release.
 
+- Dual contour reports identify a collapsed grid axis separately from an
+  undecided layer spacing. Both block volume handoff. Negative steps and
+  exact steps smaller than the preview precision remain usable.
+
 - Preview consistency checks reject present nonfinite scalars and values
   that cannot be stored at the declared precision. Missing values remain
   explicit and sign counts precede conversion.

@@ -209,3 +209,33 @@ fn native_scalar_residual_comparisons() {
         );
     }
 }
+
+/// An integer grid needs one structural nonzero fact per axis at handoff.
+/// Querying the mutable report again after collapse must recheck the spacing.
+#[test]
+fn dual_grid_readiness_checks_exact_steps_before_cell_handoff() {
+    use hyperreal::dispatch_trace as trace;
+    let field = Sdf::new(SdfExpr::x());
+    let grid = hypersdf::SdfPreviewGrid::new(p(-1, 0, 0), p(2, -1, 1), [2, 3, 3]);
+    let mut report = field
+        .dual_contouring_report_from_grid(grid, hypersdf::SdfSamplingPrecision::F64)
+        .unwrap();
+    for ready in [true, false] {
+        trace::reset();
+        assert_eq!(
+            trace::with_recording(|| report.is_validation_ready()),
+            ready
+        );
+        let snap = trace::take_trace();
+        assert_eq!(
+            snap.path_count("real", "zero_status", "symbolic-nonzero-scale"),
+            if ready { 3 } else { 1 }
+        );
+        assert_eq!(
+            snap.path_count("real", "zero_status", "zero-scale"),
+            u64::from(!ready)
+        );
+        assert_eq!(snap.operation_count("hyperlimit", "compare_reals"), 0);
+        report.grid_samples.grid.step.y = r(0);
+    }
+}

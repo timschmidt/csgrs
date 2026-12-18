@@ -28,7 +28,8 @@ pub enum SdfDualContouringSource {
     SignedGridSamples,
 }
 
-/// Positive axis direction of a regular-grid edge.
+/// Axis along which the grid index increases by one.
+/// A negative step moves this edge toward smaller world coordinates.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum SdfDualGridEdgeAxis {
     /// Edge from `(x, y, z)` to `(x + 1, y, z)`.
@@ -118,6 +119,20 @@ pub enum SdfDualContouringBlocker {
     InvalidSampleCount,
     /// At least one grid dimension is too small to form a cell.
     GridTooSmallForCells,
+    /// The exact step on this axis is zero, collapsing every volume cell.
+    ZeroGridStep(
+        /// Axis whose adjacent layers coincide.
+        SdfDualGridEdgeAxis,
+    ),
+    /// Strict replay could not establish whether successive layers coincide.
+    UndecidedGridStep {
+        /// Axis whose spacing needs a nonzero proof.
+        axis: SdfDualGridEdgeAxis,
+        /// Further work requested by the strict comparison.
+        needed: hyperlimit::RefinementNeed,
+        /// Stage at which the comparison stopped.
+        stage: hyperlimit::Escalation,
+    },
     /// A sample sign was unavailable or uncertified.
     UnknownSampleSign,
     /// Primitive sample lowering failed or produced a non-finite value.
@@ -158,9 +173,9 @@ pub struct SdfDualGridSampleRecord {
 pub struct SdfDualEdgeCrossingRecord {
     /// Crossing-row index in the report.
     pub index: usize,
-    /// Lower grid coordinate of the positive-axis edge.
+    /// Starting grid indices, before advancing one index on the named axis.
     pub lower_grid_index: [u32; 3],
-    /// Upper grid coordinate of the positive-axis edge.
+    /// Ending grid indices, after advancing one index on the named axis.
     pub upper_grid_index: [u32; 3],
     /// Axis direction of the edge.
     pub axis: SdfDualGridEdgeAxis,
@@ -364,6 +379,8 @@ impl SdfDualContouringReport {
     /// resolved topology and every active cell needs its affine candidate and
     /// matching Hermite constraints. The check visits the stored rows and grid
     /// edges without rebuilding the field or proving the proposed topology.
+    /// Each axis needs a nonzero exact step. Either direction is valid.
+    /// Rechecking an opaque step can require strict scalar refinement.
     /// After edits or interchange, replay the original field to authenticate
     /// the sample signs, roots, normals and interior exclusions.
     pub fn is_validation_ready(&self) -> bool {
@@ -374,6 +391,7 @@ impl SdfDualContouringReport {
             || self.metric_status != preview.metric_status
             || [nx, ny, nz].into_iter().any(|n| n < 2)
             || !self.is_self_consistent()
+            || grid_step_blocker(&self.grid_samples.grid.step).is_some()
             // A consistent grid has a representable point count, which bounds its cell count.
             || self.cells.len() != (nx - 1) * (ny - 1) * (nz - 1)
         {
@@ -605,6 +623,14 @@ fn build_dual_contouring_report(
         }
     }
 
+    if expr.is_some()
+        && !invalid_sample_count
+        && !grid_too_small
+        && let Some(blocker) = grid_step_blocker(&grid_samples.grid.step)
+    {
+        push_blocker(&mut blockers, blocker);
+    }
+
     SdfDualContouringReport {
         source,
         metric_status,
@@ -614,6 +640,37 @@ fn build_dual_contouring_report(
         cells,
         blockers,
     }
+}
+
+/// Return the first axis that lacks a nonzero spacing proof in x, y, z order.
+/// Structural nonzero evidence suffices even when the sign is unavailable.
+/// Refine an unresolved step strictly, without converting it to a preview float.
+fn grid_step_blocker(step: &Point3) -> Option<SdfDualContouringBlocker> {
+    use SdfDualGridEdgeAxis::{X, Y, Z};
+    use hyperlimit::PredicateOutcome;
+    use hyperreal::ZeroKnowledge;
+
+    for (axis, value) in [(X, &step.x), (Y, &step.y), (Z, &step.z)] {
+        match value.zero_status() {
+            ZeroKnowledge::NonZero => continue,
+            ZeroKnowledge::Zero => return Some(SdfDualContouringBlocker::ZeroGridStep(axis)),
+            ZeroKnowledge::Unknown => {}
+        }
+        match crate::policy::compare_reals_for_construction(value, &Real::zero()) {
+            PredicateOutcome::Decided { value, .. } if value.is_eq() => {
+                return Some(SdfDualContouringBlocker::ZeroGridStep(axis));
+            }
+            PredicateOutcome::Decided { .. } => {}
+            PredicateOutcome::Unknown { needed, stage } => {
+                return Some(SdfDualContouringBlocker::UndecidedGridStep {
+                    axis,
+                    needed,
+                    stage,
+                });
+            }
+        }
+    }
+    None
 }
 
 /// Attach linear and Cartesian indices to available rows up to the declared count. Only

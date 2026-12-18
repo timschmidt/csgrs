@@ -5,6 +5,16 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypersdf dual contour grids (2026-12-17)
+
+Exhaustive matches on `SdfDualContouringBlocker` need two new arms.
+For `ZeroGridStep(axis)`, choose distinct grid layers before requesting
+volume validation. For `UndecidedGridStep { axis, needed, stage }`,
+retain the comparison diagnostic and obtain a nonzero proof before
+retrying. The report identifies the first blocked axis in x, y, z order.
+Either step direction is valid. Preview point sampling still allows
+repeated positions.
+
 ## Hyperparts query scores (2026-12-17)
 
 `QueryCandidate::rank` now uses `isize` to hold the score of any

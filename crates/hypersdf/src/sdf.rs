@@ -307,12 +307,15 @@ impl Sdf {
 
     /// Build a dual-contouring proposal report from a regular exact grid.
     ///
-    /// The report follows the Dual Contouring Hermite/QEF shape, but keeps the
-    /// exact-computation boundary explicit:
-    /// sampled scalar values are retained as adapter data, while endpoint
-    /// signs, affine edge roots, and normals replay through the retained SDF
-    /// where the current expression can certify them. The output is a mesh
-    /// validation handoff candidate, not an accepted mesh.
+    /// Sampled values remain preview data. The field supplies endpoint signs,
+    /// affine edge roots and symbolic normals where it can certify them.
+    /// An active affine cell proposes the mean of its Hermite points.
+    /// Mesh validation still has to establish topology.
+    ///
+    /// Each volume cell requires three nonzero exact grid steps. Negative
+    /// steps reverse the corresponding traversal in world coordinates.
+    /// A zero or undecided step blocks handoff and leaves the diagnostic
+    /// rows available. Grid sampling errors propagate before report assembly.
     pub fn dual_contouring_report_from_grid(
         &self,
         grid: SdfPreviewGrid,

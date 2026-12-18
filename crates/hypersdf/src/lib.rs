@@ -55,7 +55,7 @@ pub use dual_contour::SdfDualEdgeCrossingRecord;
 /// Distinguishes proved roots and uniqueness from sample signs and unresolved edges.
 ///
 pub use dual_contour::SdfDualEdgeRootEvidence;
-/// Names the positive coordinate direction of a grid edge.
+/// Names the axis of increasing grid index along an edge.
 ///
 pub use dual_contour::SdfDualGridEdgeAxis;
 /// Retains grid indices, location, available scalar values and the reported sign.

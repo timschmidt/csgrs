@@ -56649,6 +56649,42 @@ Local evidence branch `rustdoc-sdf-adversarial-20261217` at
 `7e4226319bc4c5503c017f89ae08d8315bbd2ef8` retains `docs/evidence/2026-12-17-sdf-adversarial`
 (41 files, 569,859 bytes, digest `9f275826751a55b9ec979e09318aac61293c61b5fadc074926686b16de4fda36`).
 
+## Dual contour grid steps (17 December 2026)
+
+At `f524316520f973e3a249856f20f99dc2dfa8e330` a grid collapsed along y
+reported four exact edge crossings for the plane x = 1 with only
+two distinct positions. It had no blockers and passed validation
+readiness. For P6, P8, P9, P19 and P37 reviewed
+`crates/hypersdf/src/dual_contour.rs`, `crates/hypersdf/src/sdf.rs`
+and the index direction in `crates/hypersdf/src/lib.rs`.
+
+With a retained field on a complete grid large enough for cells,
+record the first step lacking a nonzero proof after the existing
+queries. Recheck the mutable step at handoff. Structural nonzero
+knowledge suffices, with strict comparison for unknowns. Preserve
+axis, refinement request and stage for undecided steps. Retain
+descending grids and positive pitches below binary32 range. Updated
+`crates/hypersdf/README.md`, `crates/hypersdf/CHANGELOG.md` and
+`docs/MIGRATIONS.md`. Exhaustive blocker matches need
+`ZeroGridStep` and `UndecidedGridStep`.
+
+`crates/hypersdf/tests/contour_evidence.rs` covers all three cases.
+`crates/hypersdf/tests/dispatch_trace.rs` counts three structural
+nonzero checks at integer handoff and one nonzero then one zero on
+collapse, without a numerical comparison. All 20 expanded tests
+and their ordinary private harness items have direct descriptions.
+Default and all-feature tests passed (187 and 254), with 139 WASI
+tests. Both all-target Clippy runs, public and private docs, 74 and
+95 export checks, fuzz Clippy and 256 instrumented runs per contour
+target passed. The 238 and 265 direct derived member gaps include
+one extra compiler-generated `Eq::assert_fields_are_eq` for the
+blocker payloads. Formatting, 115 review hashes, 19 audit tests
+and staged replay passed. Full workflows were waived.
+
+Local evidence branch `rustdoc-contour-grid-step-20261217` at
+`e2f853d739fdda883800c75a3d3dc73f0fdef14e` retains `docs/evidence/2026-12-17-contour-grid-step`
+(35 files, 858,657 bytes, digest `206ce616c985506f0106ad2c1dfe7d81d5c325813acbb2c8e2c13b60461006f0`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
