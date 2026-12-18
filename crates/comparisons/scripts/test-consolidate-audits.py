@@ -4,6 +4,7 @@ import contextlib
 import importlib.util
 import io
 import os
+import shutil
 from pathlib import Path
 import tempfile
 import unittest
@@ -69,17 +70,60 @@ class MigrationTests(unittest.TestCase):
         self.assertEqual(old.read_bytes(), b'original\n')
         self.assertEqual(new.read_bytes(), b'another experiment')
 
+    def test_mode_drift_is_rejected_before_any_source_is_replaced(self):
+        """An interrupted copy or a changed source must preserve every original file."""
+        first, _ = self.source("first")
+        old, new = self.source("second", mode=0o750)
+        new.parent.mkdir(parents=True)
+        shutil.copy2(old, new)
+        for changed in (new, old):
+            with self.subTest(path=changed):
+                changed.chmod(0o700)
+                with self.assertRaisesRegex(RuntimeError, "mode"):
+                    self.apply()
+                for path in (first, old):
+                    self.assertFalse(path.is_symlink())
+                    self.assertEqual(path.read_bytes(), b"original\n")
+                changed.chmod(0o750)
+
+    def test_unrelated_identical_link_is_not_a_resumed_copy(self):
+        """Matching bytes cannot substitute for the intended link destination."""
+        first, _ = self.source("first")
+        old, new = self.source("second")
+        old.unlink()
+        old.symlink_to(first)
+        with self.assertRaisesRegex(RuntimeError, "source changed"):
+            self.apply()
+        self.assertFalse(first.is_symlink())
+        self.assertEqual(old.resolve(), first)
+        self.assertFalse(new.exists())
+        old.unlink()
+        shutil.copy2(first, old)
+        new.parent.mkdir(parents=True, exist_ok=True)
+        new.symlink_to(first)
+        with self.assertRaisesRegex(RuntimeError, "destination outside archive"):
+            self.apply()
+        self.assertFalse(first.is_symlink())
+        new.unlink()
+        other = self.archive / "other"
+        shutil.copy2(first, other)
+        new.symlink_to(other)
+        with self.assertRaisesRegex(RuntimeError, "destination conflict"):
+            self.apply()
+        self.assertFalse(first.is_symlink())
+        self.assertFalse(old.is_symlink())
+
     def test_resumes_after_copy_before_link(self):
         old, new = self.source('probe')
         new.parent.mkdir(parents=True)
-        new.write_bytes(old.read_bytes())
+        shutil.copy2(old, new)
         self.apply()
         self.assertTrue(old.is_symlink())
 
     def test_resumes_after_temporary_link_before_replace(self):
         old, new = self.source('probe')
         new.parent.mkdir(parents=True)
-        new.write_bytes(old.read_bytes())
+        shutil.copy2(old, new)
         alias = old.with_name(old.name + '.audit-migration-link')
         alias.symlink_to(os.path.relpath(new, old.parent))
         self.apply()

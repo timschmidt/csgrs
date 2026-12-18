@@ -45,6 +45,11 @@ jobs:
         run: python3 -B scripts/test-representation-drivers.py
       - name: Verify size reports against current Cargo outputs
         run: python3 -B scripts/test-size-artifacts.py
+      - name: Check historical comparison imports on disposable fixtures
+        run: |
+          bash -n crates/comparisons/scripts/replay-import.sh
+          python3 -B crates/comparisons/scripts/test-verify-import.py
+          python3 -B crates/comparisons/scripts/test-consolidate-audits.py
       - name: Check atlas outcomes and resource reports
         run: python3 -B -m unittest discover -s scripts/perf-atlas
       - name: Check HyperBREP benchmark receipt coverage

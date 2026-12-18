@@ -5,6 +5,8 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -73,6 +75,50 @@ class ImportTests(unittest.TestCase):
         self.save([{"path": "audits/probe", "sha256": "irrelevant"}])
         with self.assertRaisesRegex(ValueError, "historical archive cannot be adapted"):
             verify_import.verify(self.root)
+
+    def test_split_import_uses_the_supplied_tree_and_index(self):
+        """Verify a reassembled tree, then change only the staged bytes."""
+        def git(*args):
+            """Use only the disposable repository for the fixture."""
+            subprocess.run(["git", *args], cwd=self.root, check=True)
+
+        git("init", "--quiet", "--object-format=sha1")
+        git("add", "-f", "audits/probe")
+        command = [sys.executable, "-B", str(Path(verify_import.__file__)),
+                   "--root", str(self.root), "--staged"]
+        result = json.loads(subprocess.check_output(command))
+        self.assertEqual(result["verified"]["files"], 1)
+        self.assertTrue(result["staged_blobs_verified"])
+        file = self.root / "audits/probe"
+        file.write_bytes(b"different staged data")
+        git("add", "audits/probe")
+        file.write_bytes(self.payload)
+        failed = subprocess.run(command, capture_output=True, text=True)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn("staged blob or mode differs", failed.stderr)
+
+    def test_no_aliases_or_duplicate_adaptations(self):
+        """A historical file must not become adaptable through an alternate spelling."""
+        self.records[0]["path"] = "./audits/probe"
+        self.save([{"path": "./audits/probe", "sha256": hashlib.sha256(self.payload).hexdigest()}])
+        with self.assertRaisesRegex(ValueError, "unsafe or repeated"):
+            verify_import.verify(self.root)
+        (self.root / "audits/probe").rename(self.root / "source")
+        self.records[0]["path"] = "source"
+        row = {"path": "source", "sha256": hashlib.sha256(self.payload).hexdigest()}
+        self.save([row, row])
+        with self.assertRaisesRegex(ValueError, "repeated adaptation"):
+            verify_import.verify(self.root)
+
+    def test_staged_adaptation_must_be_a_regular_file(self):
+        """An adaptation may have new contents but must still represent a regular file."""
+        file = self.root / "source"
+        file.symlink_to("missing")
+        self.records[0]["path"] = "source"
+        self.save([{"path": "source", "sha256": hashlib.sha256(self.payload).hexdigest()}])
+        subprocess.run(["git", "init", "--quiet"], cwd=self.root, check=True)
+        with self.assertRaisesRegex(ValueError, "expected regular file for adaptation"):
+            verify_import.verify(self.root, staged=True)
 
     def test_inventory_drift_and_parent_traversal_are_rejected(self):
         (self.root / "integration/upstream-tree.jsonl").write_text("changed")

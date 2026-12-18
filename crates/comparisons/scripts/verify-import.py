@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def digest_file(path, algorithm="sha256", prefix=b""):
+    """Stream the payload, optionally hashing a Git object header first."""
     digest = hashlib.new(algorithm)
     digest.update(prefix)
     with path.open("rb") as stream:
@@ -27,6 +28,7 @@ def digest_file(path, algorithm="sha256", prefix=b""):
 
 
 def staged_entries(root):
+    """Read stage-zero modes and object IDs relative to the comparison subtree."""
     prefix = subprocess.check_output(["git", "rev-parse", "--show-prefix"], cwd=root, text=True).strip()
     records = subprocess.check_output(
         ["git", "ls-files", "--stage", "--full-name", "-z", "--", "."], cwd=root
@@ -44,11 +46,14 @@ def staged_entries(root):
 
 
 def verify(root, staged=False):
+    """Check every inventoried entry against pinned metadata and optionally the Git index."""
     provenance = json.loads((root / "integration/provenance.json").read_text())
     inventory = root / "integration/upstream-tree.jsonl"
     if digest_file(inventory) != provenance["inventory_sha256"]:
         raise ValueError("upstream inventory digest changed")
     adaptations = {row["path"]: row for row in provenance["adaptations"]}
+    if len(adaptations) != len(provenance["adaptations"]):
+        raise ValueError("repeated adaptation")
     if any(path.startswith("audits/") for path in adaptations):
         raise ValueError("historical archive cannot be adapted")
     index = staged_entries(root) if staged else None
@@ -59,7 +64,8 @@ def verify(root, staged=False):
         for line in stream:
             row = json.loads(line)
             relative = Path(row["path"])
-            if relative.is_absolute() or ".." in relative.parts or row["path"] in seen:
+            if (not relative.parts or relative.is_absolute() or ".." in relative.parts
+                    or relative.as_posix() != row["path"] or row["path"] in seen):
                 raise ValueError("unsafe or repeated inventory path")
             seen.add(row["path"])
             path = root / relative
@@ -67,13 +73,15 @@ def verify(root, staged=False):
                 failures.append(row["path"] + ": symlink ancestor")
                 continue
             try:
+                mode = path.lstat().st_mode
+                if row["path"] in adaptations and not stat.S_ISREG(mode):
+                    raise ValueError("expected regular file for adaptation")
                 if index is not None:
                     expected = row["git_oid"]
                     if row["path"] in adaptations:
                         expected = digest_file(path, "sha1", f"blob {path.stat().st_size}\0".encode())
                     if index.get(row["path"]) != (row["mode"], expected):
                         raise ValueError("staged blob or mode differs from verified import")
-                mode = path.lstat().st_mode
                 if row["mode"] == "120000":
                     if not stat.S_ISLNK(mode):
                         raise ValueError("expected symlink")
@@ -121,11 +129,13 @@ def verify(root, staged=False):
 
 
 def main():
+    """Verify a complete import, including a temporary reconstruction of the split tree."""
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, default=ROOT, help="directory containing the complete comparison import")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--staged", action="store_true", help="also verify index blobs, modes, and LFS pointers")
     args = parser.parse_args()
-    result = json.dumps(verify(ROOT, args.staged), indent=2) + "\n"
+    result = json.dumps(verify(args.root, args.staged), indent=2) + "\n"
     print(result, end="")
     if args.output:
         args.output.write_text(result)

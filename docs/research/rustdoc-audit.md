@@ -59034,6 +59034,43 @@ Local evidence branch `rustdoc-voxel-debug-20261218` at
 `6fde0d624c4b0c130e31099111d5c0bbae632f40` retains `docs/evidence/2026-12-18-voxel-debug`
 (42 files, 695,614 bytes, digest `2e57e78662946d4e9c3bec67211f23a1f73e7143b0e48b969352be1875f57c87`).
 
+## Reconstruct the historical comparison import (18 December 2026)
+
+At `dfc851ccff83abad91cfdddccf39428155592370`, the evidence checkout alone had 51
+integrity failures including five unmaterialized LFS pointers. Reviewed
+`crates/comparisons/scripts/verify-import.py` against the split tree,
+staged mode and blob identity, link bytes, materialized payloads and
+source adaptations. Added an explicit import root. Reject duplicate
+adaptations, noncanonical inventory paths and nonregular adaptations.
+Corrected the replay instructions in `crates/comparisons/INTEGRATION.md`.
+`crates/comparisons/scripts/replay-import.sh` combines two pinned
+Git trees in a disposable index with three excluded packages. Online
+and offline runs both matched the original staged report byte for byte
+over 74,821 regular files (3,779,236,823 bytes) and 44 links. Confirmed
+cleanup after success and missing input. No numerical revalidation
+or historical performance claim (P6, P35–P38).
+
+Reviewed selection, dependencies, planning, copy, restart, relative links,
+verification and staging in `crates/comparisons/scripts/consolidate-audits.py`.
+Two restart tests depended on the umask. Reproduced replacement of
+an earlier source before detecting mode drift in a later copy. Validate
+original and existing copy modes and link identity before replacement,
+and check modes after copying. Migration remains a sequence of file
+operations requiring exclusive access. Ran no destructive historical
+migration. Archive-only verification retains the one known ledger
+digest mismatch.
+
+All eight `crates/comparisons/scripts/test-verify-import.py` tests
+and ten `crates/comparisons/scripts/test-consolidate-audits.py` tests
+passed under normal and optimized Python with masks 002, 022 and 077.
+Added disposable tests to `.github/workflows/workspace.yml`. ShellCheck,
+workflow paths, strict zizmor, formatting, 22 inventory tests and 115
+review digests passed. Full workflows waived.
+
+Local evidence branch `rustdoc-comparison-integrity-20261218` at
+`488ebf90e2b5f449a8401db25e07350b13227e6e` retains `docs/evidence/2026-12-18-comparison-integrity`
+(40 files, 537,711 bytes, digest `f4fbc845f221153092bd7685b36b35229371da12037b52570f73fbc5ec5c3d2e`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

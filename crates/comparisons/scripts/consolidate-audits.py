@@ -154,13 +154,23 @@ def verify(m, require_links=True, git_modes=False):
 
 
 def apply(m):
+    """Check original bytes and modes before replacing files with relative links.
+
+    An existing destination must already be a complete copy. A resumed source
+    link is valid only if it names that copy. The sequence is not atomic across
+    files and assumes exclusive access during the migration.
+    """
     # Validate the entire selection before changing any source location.
     for f in m['files']:
         old, new = checked_paths(f)
-        if new.exists() and digest(new) != f['sha256']:
+        if new.is_symlink() or (new.exists() and (not new.is_file() or digest(new) != f['sha256'])):
             raise RuntimeError('destination conflict: ' + str(new))
-        if not old.is_file() or digest(old) != f['sha256']:
+        if new.exists() and stat.S_IMODE(new.stat().st_mode) != f['mode']:
+            raise RuntimeError('destination mode changed: ' + str(new))
+        if (old.is_symlink() and old.resolve() != new) or not old.is_file() or digest(old) != f['sha256']:
             raise RuntimeError('source changed: ' + str(old))
+        if stat.S_IMODE(old.stat().st_mode) != f['mode']:
+            raise RuntimeError('source mode changed: ' + str(old))
     for f in m['files']:
         old, new = checked_paths(f)
         if old.is_symlink() and old.resolve() == new:
@@ -168,7 +178,7 @@ def apply(m):
         new.parent.mkdir(parents=True, exist_ok=True)
         if not new.exists():
             shutil.copy2(old, new)
-        if digest(new) != f['sha256']:
+        if digest(new) != f['sha256'] or stat.S_IMODE(new.stat().st_mode) != f['mode']:
             raise RuntimeError('copy verification failed: ' + str(new))
         # Replace the original only after the complete copy has been verified.
         alias = old.with_name(old.name + '.audit-migration-link')

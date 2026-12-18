@@ -11,10 +11,10 @@ Licenses and notices remain with their original sources.
 The historical `audits/` tree and the `integration/` import inventory are
 immutable evidence. Both live in the
 [evidence repository](../../docs/evidence-archive.md) at their original paths,
-together with a copy of the verification scripts. Run
-`scripts/verify-import.py` and `scripts/consolidate-audits.py` from
-`crates/comparisons` in a checkout of that repository. The script self-tests
-run here. The archived corpus's scripts, absolute paths,
+together with copies of the historical verification scripts. The
+[import check](#verify-the-original-import) needs both repositories and
+three excluded packages. The script self-tests run here.
+The archived corpus's scripts, absolute paths,
 dependency links, and recorded results describe their original environment.
 Read the corresponding record before running a historical campaign. New runs
 belong in a separate output directory and must identify the current source,
@@ -29,7 +29,7 @@ to the full security audit.
 ## Reproduce current checks
 
 The [validation record](https://github.com/timschmidt/csgrs-evidence/blob/b20000e377626a41b6ff8e6f87aee2b20ebd7865/crates/comparisons/integration/validation/manifest.json) retains command
-outputs for the current import: 78 passing native tests, 19 existing ignored
+outputs for the original import, including 78 passing native tests, 19 existing ignored
 tests, and 480 successful Criterion fixture executions in `--test` mode.
 These smoke executions supply no new comparative timing claim. The external
 oracle's [source/header hashes](https://github.com/timschmidt/csgrs-evidence/blob/b20000e377626a41b6ff8e6f87aee2b20ebd7865/crates/comparisons/integration/exactcore-inputs.json) identify the
@@ -46,7 +46,6 @@ exactCorelib source. Set `EXACTCORE_ROOT` to its `trunk` directory; the default 
 `crates/comparisons`:
 
 ```sh
-python3 scripts/verify-import.py
 python3 -B scripts/test-verify-import.py
 python3 -B scripts/test-consolidate-audits.py
 cargo fmt -- --check
@@ -60,15 +59,36 @@ concurrent deallocation failure. The `memory-profile` feature remains separate
 from timed Criterion measurements. Existing ignored tests are retained known
 contract differences or failures; they do not count as passing comparisons.
 
-The archive contains five LFS payloads. Fetch those payloads when checking out
-the evidence repository; `verify-import.py` rejects a pointer in place of its
-full content.
-Git retains executable bits but does not retain owner/group permission bits.
-The legacy migration verifier's `--git-modes` option checks that portable
-contract without relaxing content hashes.
-After staging, `python3 scripts/verify-import.py --staged` additionally checks
-every imported index blob and mode, including the canonical LFS pointers, so
-line-ending or filter transformations cannot silently alter the stored archive.
+## Verify the original import
+
+From `crates/comparisons` in the CSGRS checkout, pass a local clone of
+the evidence repository to the [replay script](scripts/replay-import.sh).
+
+```sh
+bash scripts/replay-import.sh /path/to/csgrs-evidence
+```
+
+The script reads the comparison sources from CSGRS commit
+`dcaad2168134fdb25dba2ec6c5418dabd30812a4` and the historical archive and
+inventory from evidence commit `b20000e377626a41b6ff8e6f87aee2b20ebd7865`.
+Both commits must be available locally. It uses a temporary Git index and
+working tree with symlink support. Allow about 4 GiB of temporary space.
+It uses curl to download five LFS payloads and the three comparison
+[package archives](../../docs/evidence-archive.md#excluded-third-party-archives).
+For offline use, pass a second directory containing all eight files
+under their original base names. No package is added to either checkout.
+
+The current verifier checks every inventory entry in that temporary tree,
+including 13 recorded source adaptations. It checks the payload bytes
+on disk and the original Git blobs, LFS pointers and executable bits in
+the index. The resulting report must match the archived staged report
+byte for byte. The script removes its temporary directory on exit.
+For an already reconstructed import, run
+`python3 -B scripts/verify-import.py --root /path/to/complete-import --staged`.
+Neither checkout alone is a complete import. The separate
+[legacy migration check](#historical-manifest-discrepancy) uses a different
+manifest. Its `--git-modes` option checks the executable bit Git retains
+while preserving the content checks.
 
 ## Memory scaling checks
 
