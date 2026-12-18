@@ -56685,6 +56685,43 @@ Local evidence branch `rustdoc-contour-grid-step-20261217` at
 `e2f853d739fdda883800c75a3d3dc73f0fdef14e` retains `docs/evidence/2026-12-17-contour-grid-step`
 (35 files, 858,657 bytes, digest `206ce616c985506f0106ad2c1dfe7d81d5c325813acbb2c8e2c13b60461006f0`).
 
+## Hypervoxel export introductions (17 December 2026)
+
+At `d87f746fbd85399c0c598b81015f97c04e0368d1`, revisited the flat vocabulary in
+`crates/hypervoxel/src/lib.rs` against the earlier carrier, query and
+scheduler reviews. P37 covers every individual export in the combined
+build. Checked address levels, sparse and compressed storage, material
+and field lookup, integer paths, half-space and triangle intake, prepared
+parity schedules, boundary policy and output qualifications. The signed
+distance adapter uses signed storage for a nearest-site distance, zero
+at occupied sites. Direct tests of that convention remain to add.
+
+| Build | Named exports | Direct derived member gaps | Tests passed |
+| --- | ---: | ---: | ---: |
+| Default | 172 | 584 | 145 |
+| Hypermesh adapter | 173 | 584 | 150 |
+| Interval enclosure | 173 | 586 | 150 |
+| Legacy Voxelis | 174 | 584 | 150 |
+| All | 176 | 586 | 161 |
+
+All 868 binding instances lacked summaries and failed the rendered
+introduction check. Attached and rendered summaries now pass. Compared
+every public page body for these bindings after removing the added
+paragraph, and every page path. Ten public and private JSON indexes
+matched apart from source positions and import documentation. Local
+path IDs and all path description multisets matched.
+
+All five builds passed all-target Clippy, public and private docs.
+Cargo emitted existing warnings about unused workspace entries and
+duplicate homepage URLs. WASI passed 59 tests and downstream Hypersdf
+passed 23 voxel adapter tests. Workspace and nested formatting, 115
+review hashes, 19 audit tests and staged replay passed. Full workflows
+were waived.
+
+Local evidence branch `rustdoc-voxel-exports-20261217` at
+`d4c0e9ef100d414b1baf192f28e63d6e22c8e7f6` retains `docs/evidence/2026-12-17-voxel-exports`
+(51 files, 3,034,779 bytes, digest `76cc3868a5834b1620bbc635054d9d648137d995edec06a2b67b4ff2bf88e109`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
