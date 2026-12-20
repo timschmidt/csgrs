@@ -1,7 +1,7 @@
 {
   "source": "properties.md",
   "base_revision": "0c5508b89",
-  "scope": "All 39 properties, all 14 known open targets, and crate-specific future work remain in scope. Inventory and documentation alone do not prove implementation.",
+  "scope": "All properties and numbered review targets in properties.md and crate-specific future work remain in scope. Requirements follow the source, including its dated review observations. Status, evidence and remaining work describe the recorded reviews. Synchronizing the wording does not revalidate their conclusions on a later revision.",
   "current_work": {
   "updated_on": "2026-10-19",
   "existing_worktree_changes_in_scope": true,
@@ -33948,7 +33948,7 @@
     },
     {
       "id": "P4",
-      "requirement": "Monotone refinement caches. Cached approximations and facts must preserve mathematical semantics and never weaken a later request, at any precision. Warming may strengthen Unknown into Certified and reuse prior proofs, including proofs obtained at higher precision; it must never introduce contradictions or weaken an available certificate. *Criterion:* cold and warm queries preserve the same value and error contracts; every definite fact agrees, and warming retains or strengthens all available facts.",
+      "requirement": "Monotone refinement caches. Cached approximations and facts must preserve mathematical semantics and never weaken a later request, at any precision. Warming may strengthen Unknown into Certified and reuse prior proofs, including proofs obtained at higher precision; it must never introduce contradictions or weaken an available certificate. Reuse accounts for geometry identity, mutation, policy admissibility, precision, and proof scope; an approximate fact is never a strict proof. Exhaustion is not permanent evidence of undecidability. *Criterion:* cold, warm, evicted, disabled, mutated, and concurrent states, where applicable, preserve value and error contracts and agree on definite facts, including strict\u2192approximate\u2192strict and low\u2192high\u2192low precision sequences. Execution paths and failure histories need not be identical.",
       "status": "in-progress",
       "evidence": [
         "src/solid/cache.rs",
@@ -34293,7 +34293,7 @@
     },
     {
       "id": "P5",
-      "requirement": "Bounded explosion. Growth is prevented at the earliest layer with enough information: dyadic recognition, shared-denominator reducers, product-sum shapes, perfect-root collapsing. `Computable` is the fallback, never the default container. *Criterion:* repeated operand chains do not force GCD work per term or build avoidable expression trees.",
+      "requirement": "Bounded explosion. Growth is prevented at the earliest layer with enough information: dyadic recognition, shared-denominator reducers, product-sum shapes, perfect-root collapsing. `Computable` is the fallback, never the default container. Input-controlled work has an explicit resource contract: precision, total work, retained memory, and cancellation are distinct. *Criterion:* repeated operand chains do not force GCD work per term or build avoidable expression trees; adversarial compositions exercise typed exhaustion, cleanup, and recovery. Missing internal bounds are disclosed and dangerous tests use external containment, not an unsupported claim of bounded execution.",
       "status": "unverified",
       "evidence": [
         "docs/evidence/2026-10-09-hyperdrc-native-linear-strokes/diagnostics-26.json",
@@ -34316,7 +34316,7 @@
     },
     {
       "id": "P6",
-      "requirement": "Typed failure, never silent wrongness. All known domain errors return `Problem`; `expect` only for invariants proven by construction; invalid float imports (NaN/Inf) are rejected at conversion. *Criterion:* no public API can panic on ordinary numeric domain failure.",
+      "requirement": "Typed failure, never silent wrongness. All known scalar domain errors return `Problem`; `expect` only for invariants proven by construction; invalid float imports (NaN/Inf) are rejected at conversion. Across the stack, successful empty geometry, invalid input, unsupported representation, undecided predicate, exhausted budget, and unbounded result are distinct outcomes. *Criterion:* ordinary domain failures neither panic nor become empty meshes, zero coordinates, false classifications, unchanged inputs, or incomplete successes; typed diagnostics survive the public API, wrappers, and bindings.",
       "status": "in-progress",
       "evidence": [
         "docs/evidence/2026-10-08-hyperdrc-native-geometry/circle-manifest.json",
@@ -34358,7 +34358,7 @@
     },
     {
       "id": "P8",
-      "requirement": "Policy-explicit decisions. Every predicate-bearing operation receives an explicit policy (`STRICT`, `APPROXIMATE_512`); no internal default changes predicate semantics. *Criterion:* the same query under the same policy always answers through the same decision stratum.",
+      "requirement": "Policy-explicit decisions. Every predicate-bearing operation receives an explicit policy (`STRICT`, `APPROXIMATE_512`); no internal default changes predicate semantics. *Criterion:* every consumed fact is admissible under the selected policy and proof scope. A reusable strict proof may satisfy multiple policies; P4 permits a stronger cached proof to change the decision path without changing meaning.",
       "status": "in-progress",
       "evidence": [
         "crates/hypercurve/src/policy.rs",
@@ -34388,7 +34388,7 @@
     },
     {
       "id": "P9",
-      "requirement": "Certainty receipts. Results carry `Certified` vs. `Approximate512Consumed` \u2014 the *cost class of the proof* is a return value. *Criterion:* a consumer can always distinguish exact from fallback-decided without inspecting internals.",
+      "requirement": "Certainty receipts. Results carry `Certified` vs. `Approximate512Consumed`, bound to the claim and the evidence actually consumed. Selecting an approximate policy does not itself make an answer approximate. Keep operation-local certainty separate from end-to-end provenance: a later strict operation does not certify the intent of an earlier approximate construction. *Criterion:* a consumer can distinguish local proof from inherited qualification, and upgrading a claim requires a new proof of that claim, never a wrapper conversion, cache hit alone, serialization step, or discarded outcome object.",
       "status": "unverified",
       "evidence": [],
       "remaining": "Audit production behavior and gather evidence at the full scope of this property."
@@ -34534,7 +34534,7 @@
     },
     {
       "id": "P17",
-      "requirement": "Semantic closure: every supported operation returns the intended exact regularized set, with consistent winding, boundary ownership, tangency, overlap, and degeneracy semantics.",
+      "requirement": "Semantic closure. Every supported exact operation returns the intended exact regularized set, with consistent winding, boundary ownership, tangency, overlap, and degeneracy semantics. Policy-qualified outcomes retain their declared uncertainty and do not replace a required exact success. *Criterion:* valid-set identities and independently derived expectations establish equality of represented sets, not just triangle counts, checksums, or agreement between wrappers of one kernel. Preconditions and the equality criterion are explicit.",
       "status": "in-progress",
       "evidence": [
         "docs/evidence/2026-10-08-hyperdrc-native-distance/manifest.json",
@@ -34553,7 +34553,7 @@
     },
     {
       "id": "P18",
-      "requirement": "Representational closure: every exact result needed by the next operation remains representable.",
+      "requirement": "Representational closure. The output of a supported operation remains valid input to the next supported operation whenever the mathematical composition is defined, including empty results, disconnected components, holes, symbolic coordinates, and qualified uncertainty. The public modeling layer bridges documented kernel restrictions without changing meaning. *Criterion:* exercise empty-set identities, union accumulation from empty, and subtraction chains that remove everything, then consume their results in further operations. Canonical empty geometry remains distinct from malformed operands; identity shortcuts must not conceal invalid input.",
       "status": "in-progress",
       "evidence": [
         "docs/evidence/2026-10-09-hypercurve-retained-circular-area/manifest.json",
@@ -34572,7 +34572,7 @@
     },
     {
       "id": "P19",
-      "requirement": "Evidentiary closure: roots, selected fibers, parameters, signs, and topology decisions retain enough identity and proof information to be reused or replayed.",
+      "requirement": "Evidentiary closure. Roots, selected fibers, parameters, signs, and topology decisions retain enough identity and proof information to be reused or replayed. Every claim carries the certainty of its dependencies. *Criterion:* approximate construction \u2192 transform \u2192 Boolean \u2192 export \u2192 import \u2192 validation never silently promotes the original claim to certified. A proof about a reimported quantized mesh is distinct from preservation of the original exact geometry.",
       "status": "in-progress",
       "evidence": [
         "docs/evidence/2026-10-09-hypercurve-retained-circular-area/manifest.json",
@@ -34587,7 +34587,7 @@
     },
     {
       "id": "P20",
-      "requirement": "Computational closure: the output may be mathematically valid, but repeated operations must not cause uncontrolled expression depth, coefficient growth, redundant refinement, allocation traffic, or reconstruction cost",
+      "requirement": "Computational closure. A mathematically valid output must remain consumable under the declared resource contract through repeated operations. Precision limits do not bound total computation or expression growth; cache entry limits do not bound heap bytes. Exhaustion is typed before publishing a complete result; useful partial results have a separate provisional contract. *Criterion:* small-budget compositions test exhaustion, cancellation, retained-state cleanup, and recovery, with expression depth, coefficient growth, allocation, and peak-memory evidence where affected.",
       "status": "in-progress",
       "evidence": [
         "docs/evidence/2026-10-09-hypercurve-retained-circular-area/manifest.json",
@@ -34689,14 +34689,14 @@
     },
     {
       "id": "P25",
-      "requirement": "Vocabulary, not a second kernel. CSGRS composes native Hyper types \u2014 it never introduces another mesh, region, or polygon carrier. *Criterion:* every public type is a re-export or adapter of a kernel type.",
+      "requirement": "Vocabulary, not a second kernel. CSGRS composes native Hyper types \u2014 it never introduces another mesh, region, or polygon carrier. Enforce each invariant in its lowest owning layer and share that implementation across public entry points; modeling composition belongs here, scalar identities and predicate proofs in their respective layers, topology in the mesh kernel, and quantization at format boundaries. The primary modeling interface preserves typed failure; deliberately lossy convenience interfaces require explicit, intentional use. *Criterion:* adapters bridge documented representation restrictions without duplicated formulas, caller-specific tolerances, a hidden second kernel, or forcing applications to reconstruct discarded evidence.",
       "status": "unverified",
       "evidence": [],
       "remaining": "Audit production behavior and gather evidence at the full scope of this property."
     },
     {
       "id": "P26",
-      "requirement": "Intent-preserving interchange. IO and scalar adapters are lossy only at their documented boundaries; floats appear only at explicit rendering, serialization, adapter, FFI, and wasm edges. *Criterion:* round-trips through every supported format preserve exact geometry where the format allows.",
+      "requirement": "Intent-preserving interchange. IO and scalar adapters are lossy only at their documented boundaries; floats appear only at explicit rendering, serialization, adapter, FFI, and wasm edges. Lossless interchange preserves representable values. Lossy interchange exposes its loss model and validates any topology or error bound it promises. *Criterion:* format-specific round trips distinguish numerical certainty, topology, and fidelity to the source; reimport cannot certify preservation of exact source geometry merely by validating the quantized mesh.",
       "status": "in-progress",
       "evidence": [
         "docs/evidence/2026-10-08-hyperdrc-native-geometry/manifest.json",
@@ -34727,7 +34727,7 @@
     },
     {
       "id": "P27",
-      "requirement": "Deterministic, checksum-auditable outputs. Repeated serialized runs are deterministic for geometry and checksums; performance changes must preserve rows, output size, and checksums to be retained. *Criterion:* every retained optimization in PERFORMANCE.md cites its preserved evidence.",
+      "requirement": "Deterministic, checksum-auditable outputs. Repeated serialized runs are deterministic for geometry and checksums; performance-only changes must preserve the declared rows, output size, and checksum contracts to be retained. Intentional representation or serialization changes require a separately identified migration. *Criterion:* every retained optimization in PERFORMANCE.md cites its preserved evidence; semantic equality is tested separately from deterministic serialization.",
       "status": "in-progress",
       "evidence": [
         "docs/evidence/2026-10-08-hyperdrc-bounds/manifest.json",
@@ -34810,7 +34810,7 @@
     },
     {
       "id": "P30",
-      "requirement": "The certainty receipt survives every boundary. `Certified`/`Uncertain`/`Unknown` must remain queryable at each ABI \u2014 including wasm/JS. *Target:* any boundary that currently flattens certainty (e.g. JS) should surface it.",
+      "requirement": "The certainty receipt survives every boundary. `Certified`/`Uncertain`/`Unknown`, typed failures, and the provenance needed to interpret each claim remain queryable at each ABI \u2014 including wasm/JS. *Criterion:* real binding consumers can distinguish successful empty geometry from failure and inspect certainty through a downstream pipeline. Any boundary that currently flattens this evidence remains an open target.",
       "status": "in-progress",
       "evidence": [
         "src/wasm/context_js.rs",
@@ -34869,7 +34869,7 @@
     },
     {
       "id": "P35",
-      "requirement": "Failure promotion. Every minimized, license-clean fuzz/adversarial failure becomes a deterministic regression fixture; full-resolution hard cases are never replaced with reduced proxies. *Criterion:* no fixture shrinks without explicit justification.",
+      "requirement": "Failure promotion. Every minimized, license-clean fuzz/adversarial failure becomes a deterministic regression fixture alongside the original full-scale hard case. *Criterion:* no passing result is obtained by weakening policies, accepting a new Unknown, removing difficult geometry, or reducing fixture resolution; an intentional contract change is explicitly recorded as a migration, not a fix or optimization.",
       "status": "in-progress",
       "evidence": [
         "docs/evidence/2026-10-08-hyperdrc-native-geometry/measurement-manifest.json",
@@ -34924,7 +34924,7 @@
     },
     {
       "id": "P36",
-      "requirement": "Evidence-gated retention. A change is retained only after focused correctness tests plus proportionate benchmark/allocation/size evidence; rejected experiments are recorded with decisive data. *Criterion:* the ledgers name kept, rejected, already-satisfied, or architecture-inapplicable for every idea.",
+      "requirement": "Evidence-gated retention. A change is retained only after focused correctness tests plus proportionate benchmark/allocation/size evidence for the same completed contract. A faster error, lower resolution, missing provenance, weaker certainty, skipped validation, or omitted output materialization changes the workload. *Criterion:* ledgers name kept, rejected, already-satisfied, or architecture-inapplicable for every idea; retained source/dependency/toolchain/hardware/input/policy/cache/timing records and raw samples report completion and certainty beside cost. Keep unfavorable results and supported-corpus regressions, not only favorable isolated measurements. Retention has a budget: raw samples and other bulky records live in the evidence repository, and this repository keeps their digests under the [retention budget](docs/admission.md#retention-budget).",
       "status": "in-progress",
       "evidence": [
         "docs/evidence/2026-10-08-hyperdrc-native-geometry/measurement-manifest.json",
@@ -35022,7 +35022,7 @@
     },
     {
       "id": "P37",
-      "requirement": "No overclaiming. Completion claims state their coverage precisely; inventory is not credited as reading; probes are not claimed as matched benchmarks. *Criterion:* every public claim names its evidence artifact.",
+      "requirement": "No overclaiming. Completion claims state their coverage precisely; inventory is not credited as reading; probes are not claimed as matched benchmarks; a specification or ledger update does not establish implementation compliance. The shipped user path is the final acceptance boundary. *Criterion:* every public claim names its evidence artifact; a clean external project exercises the documented package through construction, transform, composition, certainty inspection, required topology validation, export, reimport, and format-specific checks. Releases, dependencies, examples, API docs, features, minimum supported compiler, and affected bindings describe one coherent system without hidden workspace patches, local paths, undeclared assets, or development-only configuration.",
       "status": "in-progress",
       "evidence": [
         "docs/evidence/2026-10-09-hypercurve-demo-retained-results/manifest.json",
@@ -35113,7 +35113,7 @@
     },
     {
       "id": "P39",
-      "requirement": "Legible frontier. The completeness boundary is typed (Unknown, blockers, receipts), the admission protocol for new certificates/families is written in one normative place, and the open-problem list is a published, queryable corpus. *Target:* extensions convert Unknowns to Certified; nothing else changes.",
+      "requirement": "Legible frontier. Capability is measured by completed, validated workflows in a named corpus: drilled bodies, transformed primitives, profile extrusion, holes, repeated cuts, touching and coplanar surfaces, and supported symbolic representations. Record certified completion, qualified approximate completion, undecided, unsupported, invalid input, resource exhaustion, and incorrect result separately. The strict supported domain and open problems are explicit and queryable; [`docs/admission.md`](docs/admission.md) defines how extensions earn acceptance. *Criterion:* preserve the certified-success corpus while resolving unsupported or undecided cases and add regressions for expanded capability. Counts of constructors, tests, and API entries do not establish completeness. Chains that feed results back into further operations are measured in [`docs/successive-operations.md`](docs/successive-operations.md).",
       "status": "in-progress",
       "evidence": [
         "docs/admission.md",
@@ -35160,8 +35160,8 @@
     {
       "id": "T2",
       "title": "JS certainty surface",
-      "requirement": "wasm boundary currently flattens `MeshCertainty`/`Classification`; expose it (P26).",
-      "status": "verified",
+      "requirement": "audit the target revision for flattened `MeshCertainty`/`Classification` and expose any missing receipt and provenance through real consumers (P9/P19/P30).",
+      "status": "in-progress",
       "evidence": [
         "src/wasm/context_js.rs",
         "src/wasm/curve_js.rs",
@@ -35173,8 +35173,12 @@
         "bindings/js/WASM.md",
         "docs/evidence/2026-10-08-properties/manifest.json"
       ],
-      "remaining": "",
-      "verification": "All existing WASM result wrappers and curve array/profile projections expose named certainty. Point queries distinguish boundary from curve uncertainty and unknown mesh classification; unresolved results have no certified receipt. Real generated Node bindings, exhaustive TypeScript enum consumers, and native exact-expression regressions pass. Other language boundaries remain under T7 and P30."
+      "remaining": "Check the current JavaScript consumer paths for retained certainty, provenance and typed failures under P9, P19 and P30.",
+      "previous_verification": {
+        "requirement": "wasm boundary currently flattens `MeshCertainty`/`Classification`; expose it (P26).",
+        "status": "verified",
+        "verification": "All existing WASM result wrappers and curve array/profile projections expose named certainty. Point queries distinguish boundary from curve uncertainty and unknown mesh classification; unresolved results have no certified receipt. Real generated Node bindings, exhaustive TypeScript enum consumers, and native exact-expression regressions pass. Other language boundaries remain under T7 and P30."
+      }
     },
     {
       "id": "T3",
@@ -35230,8 +35234,8 @@
     {
       "id": "T4",
       "title": "One normative admission spec",
-      "requirement": "consolidate the distributed invariants (P1\u2013P35) into the single documented protocol future extenders program against.",
-      "status": "verified",
+      "requirement": "keep [`docs/admission.md`](docs/admission.md) aligned with P1\u2013P39 and apply its acceptance evidence to each change; documenting the protocol does not discharge implementation gaps.",
+      "status": "in-progress",
       "evidence": [
         "docs/admission.md",
         "docs/properties-status.json",
@@ -35241,8 +35245,12 @@
         "crates/hypercurve/README.md",
         "crates/hypermesh/README.md"
       ],
-      "remaining": "",
-      "verification": "The normative protocol maps all P1\u2013P39 requirements, defines admission inputs/witnesses/closure/cache/boundary/evidence gates, and is linked from the root and all 19 main crate README files. All relative links in the protocol resolve. This proves the documentation deliverable only."
+      "remaining": "Check the current admission protocol against all properties and audit how each change applies it.",
+      "previous_verification": {
+        "requirement": "consolidate the distributed invariants (P1\u2013P35) into the single documented protocol future extenders program against.",
+        "status": "verified",
+        "verification": "The normative protocol maps all P1\u2013P39 requirements, defines admission inputs/witnesses/closure/cache/boundary/evidence gates, and is linked from the root and all 19 main crate README files. All relative links in the protocol resolve. This proves the documentation deliverable only."
+      }
     },
     {
       "id": "T5",
@@ -35427,10 +35435,10 @@
     {
       "id": "T12",
       "title": "Release",
-      "requirement": "All crates in the monorepo should be prepared for release.  With all that entails.",
+      "requirement": "All crates in the monorepo should be prepared for release, including the clean external consumer pipeline, documented feature configurations, minimum supported compiler, package dependencies, examples, and real affected bindings required by P37 and the admission protocol. *Status (2026-10-20):* [`docs/RELEASE.md`](docs/RELEASE.md) prepares 18 crates; hypervoxel, hyperbrep, hyperbrep-io and hyperspatial are deferred. `scripts/release-check.sh` packages them, builds each package and its docs.rs documentation, then runs a consumer outside the repository against the unpacked packages. The consumer runs the csgrs user path, every README quick start, and C, C++, Python, Go and TypeScript binding checks, on stable and on the declared 1.95.0. Every crate declares that compiler, a semver-checked version and a changelog. Preparing this found and fixed a representation-dependent float conversion in hyperreal and two dependency advisories. Every example now completes under `STRICT` (target 15), and the [successive-operations corpus](docs/successive-operations.md) stays exact and certified; its growth and cost limits are listed under known limitations in `docs/RELEASE.md`. Still open: publishing `hypersdf`, `csgrs`, `csgrs-ffi`, `hyperdrc` and `hypercircuit` waits on `hypervoxel` and its vendored `voxelis` reaching crates.io, and publication and the docs.rs builds stay unverified until the crates are published.",
       "status": "open",
       "evidence": [],
-      "remaining": "All crates in the monorepo should be prepared for release.  With all that entails."
+      "remaining": "Verify the current release checklist, external consumer and published documentation for every release crate."
     },
     {
       "id": "T13",
@@ -35466,6 +35474,112 @@
         "docs/evidence/2026-10-09-hypercurve-demo-retained-results/manifest.json"
       ],
       "remaining": "each crate may have documentation discussing crate-specific future work which is also in scope. Hypercurve future-work section 6 now records both demo failures repaired without claiming general exact restricted-fragment control points or exact archives. All crate-specific future-work scope remains active. See docs/evidence/2026-10-09-hypercurve-demo-retained-results/manifest.json."
+    },
+    {
+      "id": "T15",
+      "title": "Strict completion of the shipped examples",
+      "requirement": "Strict mode refused the repository's own examples; all of them now complete under `STRICT`, and `scripts/run-examples.sh` has no known failures. `boolean_operations` and `convex_hull` stopped on exact zeros of the 32\u00d716 sampled sphere: collinear plane crossings of one quad, and four coplanar vertices that are not a quad (`cot(pi/16) = tan(7 pi/16)`). `hyperreal`'s cyclotomic zero proof now decides them; [`crates/hypermesh/FUTURE_WORK.md`](crates/hypermesh/FUTURE_WORK.md#convex-hulls-of-sampled-spheres) records the causes, the remaining cost and the hull row instability. `extrude` stopped because `try_sweep` reported an undecided frame-transport rotation as `InvalidArguments`, which also violated P6. The rotation was valid: its axis only lacked a structural nonzero certificate. `Matrix4::rotation_between_unit_vectors` now builds that minimal rotation algebraically, without normalizing the axis. The sweep decides path reversal and the initial axis alignment under the policy. It reports `PredicateUndecided` naming the sweep step, or the scalar cause, instead of `InvalidArguments`. A sweep with rational frames composes with a strict Boolean ([`tests/sweep_frames.rs`](tests/sweep_frames.rs)). Still open: the exact frames of a general sampled path lie in a tower of nested square roots. A strict Boolean on such a tube meets an exact zero it cannot prove; for the example's helix it ends `PredicateUndecided` after 37 to 48 s in release builds.",
+      "status": "unverified",
+      "evidence": [],
+      "review_sources": [
+        "scripts/run-examples.sh",
+        "tests/sweep_frames.rs",
+        "crates/hypermesh/FUTURE_WORK.md"
+      ],
+      "remaining": "Exercise the shipped strict examples and track the general sampled sweep through a subsequent Boolean."
+    },
+    {
+      "id": "T16",
+      "title": "Evidence retention",
+      "requirement": "Resolved in tree. Generated evidence (14 GB in 552,370 files) moved to the evidence repository with per-record digests ([`docs/evidence-archive.md`](docs/evidence-archive.md)) and was removed from history, with a commit map for old IDs. P36 now has a retention budget, and CI enforces it with `scripts/check-repository-budget.sh`.",
+      "status": "unverified",
+      "evidence": [],
+      "review_sources": [
+        "docs/evidence-archive.md",
+        "scripts/check-repository-budget.sh"
+      ],
+      "remaining": "Check archived digests and the repository budget on the target revision before carrying the reported resolution forward."
+    },
+    {
+      "id": "T17",
+      "title": "Dependency direction",
+      "requirement": "`hyperdrc` (PCB design-rule checks) and `hypercircuit` (circuit simulation) are applications that depend upward on `csgrs`. Move them to an application area outside the core release graph, so no core crate's workspace build or release depends on them.",
+      "status": "unverified",
+      "evidence": [],
+      "review_sources": [
+        "Cargo.toml",
+        "crates/hypercircuit/Cargo.toml",
+        "crates/hyperdrc/Cargo.toml"
+      ],
+      "remaining": "Check application dependency direction against the build and release graphs."
+    },
+    {
+      "id": "T18",
+      "title": "Reviewable size",
+      "requirement": "The stack has about 1.43 million lines of first-party Rust across 22 crates, excluding vendored code and the comparison harness. `hypercurve` alone has 476k lines. That includes the 58k-line `crates/hypercurve/src/bezier_offset/conversion_tests.rs` and identifiers such as `projected_selected_trivariate_candidate_has_subresultant_root_with_resultant_limit`. The month to 2026-10-20 had 1,367 commits; 246 of them begin with \"Record\" or \"Freeze\". At that rate no person can review the code. Add a per-file line budget enforced in CI (with target 13), an identifier naming rule (with target 5), and change sets small enough to review. Ledger-only commits do not advance a target (P37).",
+      "status": "unverified",
+      "evidence": [],
+      "review_sources": [
+        "scripts/check-repository-budget.sh"
+      ],
+      "remaining": "Check current file and identifier sizes and the coverage of the review gates."
+    },
+    {
+      "id": "T19",
+      "title": "One owner per core type",
+      "requirement": "`Point2` is defined in `hypercurve`, `hyperlattice` and `hypersolve`. `Aabb` is in `hyperlattice` and `hypermesh`, `Sign` in `hyperlimit` and `hypertri`, and `Classification` twice in `hypersolve` and once in `hypermesh`. This contradicts target 5. Keep each concept in its lowest sufficient layer and re-export it elsewhere, with explicit migrations.",
+      "status": "unverified",
+      "evidence": [],
+      "review_sources": [
+        "docs/MIGRATIONS.md"
+      ],
+      "remaining": "Distinguish shared mathematical concepts from representation-specific types and verify ownership and migrations."
+    },
+    {
+      "id": "T20",
+      "title": "API surface",
+      "requirement": "110 public `*_with_context` functions pair with context-free twins, doubling the surface. Choose one convention, such as one entry point taking the context plus a documented convenience layer, and migrate to it.",
+      "status": "unverified",
+      "evidence": [],
+      "review_sources": [
+        "docs/research/simplification-and-api-program.md",
+        "docs/MIGRATIONS.md"
+      ],
+      "remaining": "Inventory the remaining public method pairs and verify migrations preserve policy choice and certainty."
+    },
+    {
+      "id": "T21",
+      "title": "README as a migration log",
+      "requirement": "Resolved: the README describes current behavior, and its accumulated migration and serialization-change notes moved to [`docs/MIGRATIONS.md`](docs/MIGRATIONS.md). New migrations are recorded there. Restructuring the README as target 9 describes remains open.",
+      "status": "unverified",
+      "evidence": [],
+      "review_sources": [
+        "readme.md",
+        "docs/MIGRATIONS.md"
+      ],
+      "remaining": "Check the README and migration guide against the documentation requirement in T9."
+    },
+    {
+      "id": "T22",
+      "title": "Pre-existing CI gates",
+      "requirement": "`hypersolve`'s production line coverage gate requires 85%. It measured 76.24% on `main` before the merge and 77.52% after. Closing it needs new tests, not a lower threshold. Separately, `hypercurve.yml` runs only on `main` and pull requests, and on `main` its tests were skipped because the Clippy step failed first. Regressions from both merged branches therefore reached `hypercurve` without any CI run of its tests. Run the dependent crates' suites on every branch that changes a lower layer.",
+      "status": "unverified",
+      "evidence": [],
+      "review_sources": [
+        ".github/workflows/hypercurve.yml"
+      ],
+      "remaining": "Reproduce coverage and dependent-crate CI on the target revision before claiming the historical failures are closed."
+    },
+    {
+      "id": "T23",
+      "title": "HyperBREP generality",
+      "requirement": "Admission is by shape-family recognizers, and surface intersection is a pairwise table. See the findings and acceptance gates in [`crates/hyperbrep/docs/DEVELOPMENT_PLAN.md`](crates/hyperbrep/docs/DEVELOPMENT_PLAN.md#review-findings-2026-10-20).",
+      "status": "unverified",
+      "evidence": [],
+      "review_sources": [
+        "crates/hyperbrep/docs/DEVELOPMENT_PLAN.md"
+      ],
+      "remaining": "Verify the implemented construction and surface-intersection domains with composed workloads."
     }
   ],
   "future_work": {

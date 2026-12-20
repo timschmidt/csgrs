@@ -61482,6 +61482,35 @@ Local evidence branch `rustdoc-circular-reduction-20261220` at
 `4cdb9c00f991609f7839a76b9698801be1423a25` retains `docs/evidence/2026-12-20-circular-reduction`
 (34 files, 1,208,277 bytes, digest `e41e0aa9f0a34da02d136081f61a45ad5dbe8d9dd76bc1a6b379a5a0d1790e83`).
 
+## Property and target coverage in the execution ledger (20 December 2026)
+
+At `12e11ca28fee09140256645d9d68b2d484899f4f`, `docs/properties-status.json`
+disagreed with 17 of the 39 properties in `properties.md`. Its
+14 targets omitted T15–T23 and used older wording for T2, T4 and
+T12. The JavaScript and admission results covered narrower requirements.
+The ledger retains those verifications against their original text.
+The wider targets are in progress. T15–T23 identify review sources
+without current verification credit. Dated observations in the source
+remain historical (P8, P9, P19, P30, P35–P37, T4, T9).
+
+`scripts/test-properties-ledger.py` compares ordered identifiers,
+property paragraphs and targets including wrapped lines. It checks
+status and evidence fields and the existence of review sources.
+`docs/admission.md` describes the scope and
+`.github/workflows/workspace.yml` runs the test. This check cannot
+confirm the truth of a reported result or replace the Rustdoc review.
+
+The parent failed 17 property comparisons and the target list check.
+Three tests passed in both Python modes. Seven disposable mutations
+failed as expected. All 53 prior evidence lists were unchanged.
+Private field, scope and expanded test tooling passed 14, 16 and
+six tests. Workflow paths, strict pedantic zizmor, formatting and
+115 integration digests passed. Full workflows waived.
+
+Local evidence branch `rustdoc-admission-ledger-20261220` at
+`24feeac18fdadffd58e0a9354c0d5a79d7332282` retains `docs/evidence/2026-12-20-admission-ledger`
+(22 files, 558,983 bytes, digest `397f940e77d707adcbdfc6b5d3ea0ba758998932b0656ea74144c1a7fba939bd`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

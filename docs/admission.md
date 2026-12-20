@@ -10,6 +10,12 @@ This protocol specifies admission criteria, not a claim that all existing
 implementations already satisfy them. Outstanding work is tracked in the
 [execution ledger](properties-status.json).
 
+Run `python3 scripts/test-properties-ledger.py` to compare the ledger with
+the property and target text in `properties.md`. The check covers identifiers,
+wording and status records. It does not rerun the evidence. A target whose
+scope grew can retain its earlier result under `previous_verification`.
+Paths in `review_sources` identify where to start checking a target.
+
 > A result is not complete until the next supported operation can consume it
 > without losing mathematical meaning, evidence, or control of resources.
 
