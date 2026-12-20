@@ -84,7 +84,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 (&self.data.first, CurveRegionBooleanOperand2::First)
             }
         };
-        if self.carrier_bounds_are_outside_other_region(carrier_index) {
+        if self.carrier_bounds_are_outside_other_region(carrier_index)? {
             return Ok(RegionPointLocation::Outside);
         }
         let classification = if let BezierSplitFragment2::Polynomial(branch) = fragment {
@@ -987,7 +987,11 @@ impl<'a> CurveRegionBooleanContext<'a> {
 
     /// Prove a carrier disjoint from the other operand’s bounds using cached strict enclosures.
     /// An inconclusive comparison leaves classification to the point and arrangement predicates.
-    pub(super) fn carrier_bounds_are_outside_other_region(&self, carrier_index: usize) -> bool {
+    /// Stop on resource refusal before publishing an incomplete union or trying finer boxes.
+    pub(super) fn carrier_bounds_are_outside_other_region(
+        &self,
+        carrier_index: usize,
+    ) -> ExactCurveResult<bool> {
         // This entire path is an optional fragment-classification shortcut.
         // If exact bounds cannot separate the operands, the authoritative
         // point/region classifier below must get the decision.
@@ -1011,66 +1015,54 @@ impl<'a> CurveRegionBooleanContext<'a> {
                         .filter(|other| other.operand != carrier.operand)
                         .all(carrier_bounds_refinement_invariant)
                 });
-            // Set once a decided comparison has overlapped; refined levels of
-            // invariant envelopes would repeat it.
-            let mut decided_overlap = false;
-            CARRIER_BOUND_REFINEMENTS
-                .into_iter()
-                .enumerate()
-                .any(|(level, refinement_steps)| {
-                    if invariant && decided_overlap {
-                        return false;
-                    }
-                    let Classification::Decided(carrier_bounds) =
-                        carrier_optional_outer_bounds_refined(
-                            carrier,
-                            refinement_steps,
-                            &self.data.policy,
-                        )
-                    else {
-                        return false;
-                    };
-                    let cell = &other_bounds.refinements[level];
-                    let other_bounds = if let Some(bounds) = cell.get() {
-                        bounds
-                    } else {
-                        let mut accumulated = None::<Aabb2>;
-                        for other in &self.data.carriers {
-                            if other.operand == carrier.operand {
-                                continue;
-                            }
-                            let bounds = match carrier_optional_outer_bounds_refined(
-                                other,
-                                refinement_steps,
-                                &self.data.policy,
-                            ) {
-                                Classification::Decided(bounds) => bounds,
-                                Classification::Uncertain(_) => {
-                                    // Unavailable evidence may become decidable
-                                    // after another exact kernel refines it.
-                                    return false;
-                                }
-                            };
-                            accumulated = Some(match accumulated {
-                                None => bounds,
-                                Some(previous) => match previous.union(&bounds) {
-                                    Classification::Decided(bounds) => bounds,
-                                    Classification::Uncertain(_) => {
-                                        return false;
-                                    }
-                                },
-                            });
+            'levels: for (level, steps) in CARRIER_BOUND_REFINEMENTS.into_iter().enumerate() {
+                let Some(carrier_bounds) = carrier.optional_bounds(steps, &self.data.policy)?
+                else {
+                    continue;
+                };
+                let cell = &other_bounds.refinements[level];
+                let envelope = if let Some(bounds) = cell.get() {
+                    bounds
+                } else {
+                    let mut accumulated = None::<Aabb2>;
+                    for other in &self.data.carriers {
+                        if other.operand == carrier.operand {
+                            continue;
                         }
-                        let _ = cell.set(accumulated);
-                        cell.get().expect("the exact operand envelope was retained")
-                    };
-                    let disjoint = other_bounds.as_ref().is_none_or(|other_bounds| {
-                        carrier_bounds.overlaps_with_policy(other_bounds, &self.data.policy)
-                            == Classification::Decided(false)
-                    });
-                    decided_overlap = !disjoint;
-                    disjoint
-                })
+                        let Some(bounds) = other.optional_bounds(steps, &self.data.policy)? else {
+                            continue 'levels;
+                        };
+                        accumulated = Some(match accumulated {
+                            None => bounds,
+                            Some(previous) => {
+                                match crate::policy::optional_predicate(previous.union(&bounds)) {
+                                    Classification::Decided(Some(bounds)) => bounds,
+                                    Classification::Decided(None) => continue 'levels,
+                                    Classification::Uncertain(reason) => {
+                                        return Err(self.blocked(carrier_index, reason));
+                                    }
+                                }
+                            }
+                        });
+                    }
+                    let _ = cell.set(accumulated);
+                    cell.get().expect("the exact operand envelope was retained")
+                };
+                let Some(envelope) = envelope else {
+                    return Ok(true);
+                };
+                match crate::policy::optional_predicate(
+                    carrier_bounds.overlaps_with_policy(envelope, &self.data.policy),
+                ) {
+                    Classification::Decided(Some(false)) => return Ok(true),
+                    Classification::Decided(_) if invariant => break,
+                    Classification::Decided(_) => {}
+                    Classification::Uncertain(reason) => {
+                        return Err(self.blocked(carrier_index, reason));
+                    }
+                }
+            }
+            Ok(false)
         })
     }
 

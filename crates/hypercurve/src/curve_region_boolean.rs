@@ -295,9 +295,33 @@ impl RegionCarrier {
     /// during this arrangement. A denied attempt leaves the cell available.
     fn coarse_bounds(&self, policy: &CurveContext) -> Classification<&Aabb2> {
         cached_carrier_bounds(&self.bounds, || {
+            #[cfg(test)]
+            if let Some((index, reason)) = certified_successor_tests::INJECTED_BOUND_FAILURE.get()
+                && index == self.loop_index
+            {
+                certified_successor_tests::INJECTED_BOUND_FAILURE.set(None);
+                return Classification::Uncertain(reason);
+            }
             self.geometry
                 .certified_outer_bounds(&self.range(), 0, policy)
         })
+    }
+
+    /// Request a rejection box outside an individual carrier pair. A
+    /// geometric decline permits another proof. Attribute resource refusal
+    /// to the support whose enclosure failed.
+    fn optional_bounds(
+        &self,
+        steps: usize,
+        policy: &CurveContext,
+    ) -> ExactCurveResult<Option<Aabb2>> {
+        ExactCurveError::decided_for(
+            CurveOperation2::Boolean,
+            self.family,
+            crate::policy::optional_predicate(carrier_optional_outer_bounds_refined(
+                self, steps, policy,
+            )),
+        )
     }
 
     /// Reassembles the increasing chart interval independently of boundary traversal.
@@ -4815,21 +4839,18 @@ fn prepared_carrier_curve<'a>(
         .expect("the carrier curve was prepared above"))
 }
 
-/// Collects strict outer boxes for pair scheduling. An undecided box keeps its candidates.
+/// Collect strict boxes in input order. An undecided enclosure retains
+/// its candidates. A work or storage refusal stops the sweep before pairing.
 fn carrier_scheduling_bounds(
     carriers: &[RegionCarrier],
     policy: &CurveContext,
-) -> Vec<Option<Aabb2>> {
+) -> ExactCurveResult<Vec<Option<Aabb2>>> {
     policy.strict_predicate_pass(|| {
-        carriers
-            .iter()
-            .map(
-                |carrier| match carrier_optional_outer_bounds_refined(carrier, 0, policy) {
-                    Classification::Decided(bounds) => Some(bounds),
-                    Classification::Uncertain(_) => None,
-                },
-            )
-            .collect()
+        let mut boxes = Vec::with_capacity(carriers.len());
+        for carrier in carriers {
+            boxes.push(carrier.optional_bounds(0, policy)?);
+        }
+        Ok(boxes)
     })
 }
 
@@ -4862,7 +4883,7 @@ fn build_unary_carrier_pairs(
     // binary Booleans. Query the same envelopes on both sides and visit each
     // unordered pair once. Unknown envelopes retain the complete fallback.
     let scheduled = if count.saturating_mul(count) >= MIN_AABB_SWEEP_PAIR_COUNT {
-        let bounds = carrier_scheduling_bounds(carriers, policy);
+        let bounds = carrier_scheduling_bounds(carriers, policy)?;
         visit_aabb_pair_candidates(
             &bounds,
             &bounds,
@@ -4944,7 +4965,7 @@ fn build_cross_operand_carrier_pairs(
         // Retain one optional envelope per carrier, not one per Cartesian
         // pair. Only the rejection proof suppresses terminal approximation;
         // surviving pairs still enter their kernel with the original policy.
-        let bounds = carrier_scheduling_bounds(carriers, policy);
+        let bounds = carrier_scheduling_bounds(carriers, policy)?;
         let (first_bounds, second_bounds) = bounds.split_at(first_carrier_count);
         if let Some(result) = visit_aabb_pair_candidates(
             first_bounds,
@@ -4983,10 +5004,19 @@ fn build_candidate_carrier_pair(
     // They therefore cannot be rejected by bounds, and asking an algebraic
     // endpoint for a box here can be much more expensive than admitting the
     // pair to the authoritative exact kernel.
-    if !authored_carriers_are_adjacent_in_set(carriers, first_carrier, second_carrier)
-        && carrier_bounds_decided_disjoint(first_carrier, second_carrier, policy)
-    {
-        return Ok(None);
+    if !authored_carriers_are_adjacent_in_set(carriers, first_carrier, second_carrier) {
+        match carrier_bounds_decided_disjoint(first_carrier, second_carrier, policy) {
+            Classification::Decided(true) => return Ok(None),
+            Classification::Decided(false) => {}
+            Classification::Uncertain(reason) => {
+                return Err(ExactCurveError::blocked_pair(
+                    CurveOperation2::Boolean,
+                    first_carrier.family,
+                    second_carrier.family,
+                    reason,
+                ));
+            }
+        }
     }
     let context = match (&first_carrier.geometry, &second_carrier.geometry) {
         (CurveSupport2::Polynomial(_), _) | (_, CurveSupport2::Polynomial(_)) => {
@@ -5243,30 +5273,32 @@ fn boolean_trivial_region(
     Ok(Some(region.with_consumed_topology_policy(policy)))
 }
 
-/// Try coarse and twice-refined strict enclosures. Reject the pair only on decided
-/// separation, leaving inconclusive boxes to the contact kernel.
+/// Try coarse and twice-refined strict enclosures. A false result leaves
+/// the pair for the contact kernel. Only resource refusals block the pair.
+/// Suppress terminal approximation throughout this optional rejection proof.
 fn carrier_bounds_decided_disjoint(
     first: &RegionCarrier,
     second: &RegionCarrier,
     policy: &CurveContext,
-) -> bool {
-    // Bounds are an optional rejection proof. They must never consume the
-    // APPROXIMATE_512 terminal or weaken the certainty of an operation whose
-    // authoritative carrier kernel can decide the pair exactly.
+) -> Classification<bool> {
     policy.strict_predicate_pass(|| {
-        for refinement_steps in [0, 2] {
-            let first_bounds =
-                carrier_optional_outer_bounds_refined(first, refinement_steps, policy);
-            let second_bounds =
-                carrier_optional_outer_bounds_refined(second, refinement_steps, policy);
-            if let (Classification::Decided(first), Classification::Decided(second)) =
-                (first_bounds, second_bounds)
-                && first.overlaps_with_policy(&second, policy) == Classification::Decided(false)
+        for steps in [0, 2] {
+            let bounds = |carrier| {
+                crate::policy::optional_predicate(carrier_optional_outer_bounds_refined(
+                    carrier, steps, policy,
+                ))
+            };
+            let first_bounds = decided!(bounds(first));
+            let second_bounds = decided!(bounds(second));
+            if let (Some(first), Some(second)) = (first_bounds, second_bounds)
+                && decided!(crate::policy::optional_predicate(
+                    first.overlaps_with_policy(&second, policy)
+                )) == Some(false)
             {
-                return true;
+                return Classification::Decided(true);
             }
         }
-        false
+        Classification::Decided(false)
     })
 }
 

@@ -61329,6 +61329,41 @@ Local evidence branch `rustdoc-tangent-witness-20261220` at
 `2063b0dc3ef00b4090339228ece1057b3ea6ab50` retains `docs/evidence/2026-12-20-tangent-witness`
 (20 files, 1,103,067 bytes, digest `d87670a917e4065b5ca9561074ed9c9a94e2f28f4fa992490da6eea3d664474e`).
 
+## Boolean scheduling boxes and fragment rejection (20 December 2026)
+
+At `5f4ed25c733cd1f5481b18b4c7f51d3b1b2eba02` after a single simulated storage
+refusal the ordinary pair filter, unary sweep and binary sweep all
+continued. The fragment classifier also reported separation using
+another refinement. None of the cases needed an actual host allocation
+failure (P6, P11, P13, P17, P35–P37).
+
+In `crates/hypercurve/src/curve_region_boolean.rs`, a refusal
+during sweep preparation names the carrier. The two-level pair test
+instead retains both families. The operand envelope in
+`crates/hypercurve/src/curve_region_boolean/fragment_location.rs`
+stops before installing a partial union or trying a new proof.
+Geometric uncertainty still admits refinement and the general kernel.
+
+`crates/hypercurve/src/curve_region_boolean/certified_successor_tests.rs`
+covers one pair, both sweeps at the 256-pair threshold and disjoint
+squares with failure on either side. Both policies check the reason,
+cache state and a new successful attempt. The cases exercise typed
+work and storage refusals, with a geometric decline as a control.
+
+All six focused cases passed. Both configurations passed eight
+library tests each. All 2,850 default and 2,918 all-feature
+test registrations have documentation. Each affected private
+inventory counted 497 documented items and 79 derived items. All-feature Clippy and
+private HTML and JSON passed. Downstream checks passed 70 integration
+and six library cases, six retained extrusions and three board cases.
+Both debug batch paths returned checksum 20 in one iteration. This
+checks results only. Formatting, 22 inventory tests and 115 integration
+digests passed. Full workflows waived.
+
+Local evidence branch `rustdoc-carrier-scheduling-20261220` at
+`364c757b4e1e94f73fa33a0f6bdab8431941536b` retains `docs/evidence/2026-12-20-carrier-scheduling`
+(20 files, 1,150,866 bytes, digest `597be203efde09cad03105debd02356ff65cdf7192dd97ada5845b209ef79527`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

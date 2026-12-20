@@ -7498,7 +7498,7 @@ fn operand_bounds_are_lazy_shared_and_policy_neutral() {
         );
         for index in 0..context.data.carriers.len() {
             let result = resolve_certified_operation(&policy, |_| {
-                Ok::<_, ExactCurveError>(context.carrier_bounds_are_outside_other_region(index))
+                context.carrier_bounds_are_outside_other_region(index)
             })
             .unwrap();
             assert!(result.value);
@@ -7517,7 +7517,11 @@ fn operand_bounds_are_lazy_shared_and_policy_neutral() {
         let mut unresolved = CurveRegionBooleanContext::try_new(&first, &second, &policy).unwrap();
         unresolved.data.carriers[unresolved.data.first_carrier_count].bounds =
             OnceLock::from(Classification::Uncertain(UncertaintyReason::Unsupported));
-        assert!(unresolved.carrier_bounds_are_outside_other_region(0));
+        assert!(
+            unresolved
+                .carrier_bounds_are_outside_other_region(0)
+                .unwrap()
+        );
         assert!(unresolved.data.operand_bounds[0].get().is_none());
         let bounds = unresolved.data.operand_bounds[1].get().unwrap();
         assert!(bounds.refinements[0].get().is_none());
@@ -7528,7 +7532,11 @@ fn operand_bounds_are_lazy_shared_and_policy_neutral() {
                 .all(|bounds| bounds.get().is_none())
         );
         unresolved.data.carriers[unresolved.data.first_carrier_count].bounds = OnceLock::new();
-        assert!(unresolved.carrier_bounds_are_outside_other_region(0));
+        assert!(
+            unresolved
+                .carrier_bounds_are_outside_other_region(0)
+                .unwrap()
+        );
         assert!(matches!(
             unresolved.data.operand_bounds[1].get().unwrap().refinements[0].get(),
             Some(Some(_))
@@ -7541,7 +7549,7 @@ fn operand_bounds_are_lazy_shared_and_policy_neutral() {
         // Both operands are exact straight chords, so refinement cannot
         // tighten either envelope after the decided level-zero overlap.
         for _ in 0..2 {
-            assert!(!context.carrier_bounds_are_outside_other_region(1));
+            assert!(!context.carrier_bounds_are_outside_other_region(1).unwrap());
         }
         let refinements = &context.data.operand_bounds[1].get().unwrap().refinements;
         assert!(matches!(refinements[0].get(), Some(Some(_))));
@@ -7549,7 +7557,7 @@ fn operand_bounds_are_lazy_shared_and_policy_neutral() {
 
         let empty = CurveRegion2::default();
         let context = CurveRegionBooleanContext::try_new(&first, &empty, &policy).unwrap();
-        assert!(context.carrier_bounds_are_outside_other_region(0));
+        assert!(context.carrier_bounds_are_outside_other_region(0).unwrap());
         assert!(matches!(
             context.data.operand_bounds[1].get().unwrap().refinements[0].get(),
             Some(None)
@@ -9259,5 +9267,147 @@ fn exterior_probe_fragment_location_preserves_denial() {
             );
         });
         assert_eq!(query().unwrap(), RegionPointLocation::Inside);
+    }
+}
+
+thread_local! {
+    /// Fail one uncached coarse enclosure on the selected loop. A retry
+    /// can prove separation unless scheduling preserves the original error.
+    pub(super) static INJECTED_BOUND_FAILURE: std::cell::Cell<Option<(usize, UncertaintyReason)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Schedule disjoint rational unit segments separated by two units.
+/// Below the sweep threshold the failure belongs to the pair. At the
+/// threshold it belongs to the one carrier being prepared. A geometric
+/// decline allows fallback. A resource refusal leaves the failed box
+/// uncached and a new attempt can reject every pair by exact separation.
+fn check_scheduling_refusal(count: usize, unary: bool) {
+    let swept = count * count >= MIN_AABB_SWEEP_PAIR_COUNT;
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for reason in [
+            UncertaintyReason::Predicate,
+            UncertaintyReason::StorageUnavailable,
+            UncertaintyReason::BudgetExhausted,
+        ] {
+            let carriers: Vec<_> = (0..if unary { count } else { 2 * count })
+                .map(|index| {
+                    let x = 3 * i32::try_from(index).unwrap();
+                    RegionCarrier {
+                        operand: if index < count {
+                            CurveRegionBooleanOperand2::First
+                        } else {
+                            CurveRegionBooleanOperand2::Second
+                        },
+                        loop_index: index,
+                        geometry: CurveSupport2::Bezier(BezierSubcurve2::Rational(rational_line(
+                            x,
+                            x + 1,
+                        ))),
+                        ..injective_test_carrier()
+                    }
+                })
+                .collect();
+            let schedule = || {
+                if unary {
+                    build_unary_carrier_pairs(&carriers, &policy)
+                } else {
+                    build_cross_operand_carrier_pairs(&carriers, count, &policy)
+                }
+            };
+            let failed = if unary { 1 } else { count };
+            INJECTED_BOUND_FAILURE.set(Some((failed, reason)));
+            let outcome = schedule();
+            assert_eq!(INJECTED_BOUND_FAILURE.get(), None);
+            if reason.is_resource_failure() {
+                let Err(ExactCurveError::Blocked(blocker)) = outcome else {
+                    panic!("scheduling did not preserve {reason:?}");
+                };
+                assert_eq!(blocker.operation(), CurveOperation2::Boolean);
+                assert_eq!(blocker.family(), Some(CurveFamily2::RationalBezier));
+                assert_eq!(
+                    blocker.counterpart_family(),
+                    (!swept).then_some(CurveFamily2::RationalBezier)
+                );
+                assert_eq!(blocker.reason(), reason);
+                assert!(carriers[failed].bounds.get().is_none());
+                assert!(
+                    carriers[failed]
+                        .refined_bounds
+                        .iter()
+                        .all(|cell| cell.get().is_none())
+                );
+                assert!(
+                    carriers[failed + 1..]
+                        .iter()
+                        .all(|carrier| carrier.bounds.get().is_none())
+                );
+            } else {
+                assert!(outcome.unwrap().is_empty());
+            }
+            assert!(schedule().unwrap().is_empty());
+        }
+    }
+}
+
+/// A single disjoint pair reaches the ordinary two-level rejection proof.
+#[test]
+fn pair_scheduling_preserves_one_shot_box_failure() {
+    check_scheduling_refusal(1, false);
+}
+
+/// The binary sweep prepares all first-operand boxes before the second.
+#[test]
+fn cross_sweep_preserves_one_shot_box_failure() {
+    check_scheduling_refusal(16, false);
+}
+
+/// Unary self-intersection discovery must also stop when a sweep box fails.
+#[test]
+fn unary_sweep_preserves_one_shot_box_failure() {
+    check_scheduling_refusal(16, true);
+}
+
+/// A refused carrier or operand box cannot become an outside proof at
+/// the next level. Preserve all empty union slots until a fresh attempt.
+#[test]
+fn outside_proof_preserves_one_shot_box_failure() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let first = square_region(0, 0, 4, 4);
+        let second = square_region(10, 10, 14, 14);
+        for other in [false, true] {
+            for reason in [
+                UncertaintyReason::StorageUnavailable,
+                UncertaintyReason::BudgetExhausted,
+            ] {
+                let mut context =
+                    CurveRegionBooleanContext::try_new(&first, &second, &policy).unwrap();
+                let index = if other {
+                    context.data.first_carrier_count + 1
+                } else {
+                    0
+                };
+                let target = &mut context.data.carriers[index];
+                let family = target.family;
+                target.bounds = OnceLock::new();
+                INJECTED_BOUND_FAILURE.set(Some((target.loop_index, reason)));
+                let query = || context.carrier_bounds_are_outside_other_region(0);
+                let result = query();
+                assert_eq!(INJECTED_BOUND_FAILURE.get(), None);
+                let Err(ExactCurveError::Blocked(blocker)) = result else {
+                    panic!("lost box refusal {reason:?}");
+                };
+                assert_eq!(blocker.reason(), reason);
+                assert_eq!(blocker.operation(), CurveOperation2::Boolean);
+                assert_eq!(blocker.family(), Some(family));
+                let bounds = context.data.operand_bounds[1].get().unwrap();
+                assert!(
+                    bounds.refinements.iter().all(|slot| slot.get().is_none()),
+                    "{family:?}"
+                );
+                assert!(query().unwrap());
+                assert!(matches!(bounds.refinements[0].get(), Some(Some(_))));
+            }
+        }
     }
 }
