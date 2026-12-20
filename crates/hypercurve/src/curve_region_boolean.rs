@@ -6055,6 +6055,8 @@ fn split_algebraic_chord_carrier(
 /// coordinate. Contact kernels may construct equivalent parameters through
 /// different retained chord domains; comparing those domains pairwise is not
 /// a valid total order even when all represented points share this support.
+/// A geometric decline permits finer enclosures or a different order
+/// proof. Work and storage refusals preclude each of those retries.
 fn algebraic_chord_carrier_parameter_cmp(
     chord: &crate::BezierAlgebraicChord2,
     first_parameter: &CurveParameter2,
@@ -6104,20 +6106,22 @@ fn algebraic_chord_carrier_parameter_cmp(
         .ok_or_else(|| {
             CurveError::Topology("an algebraic chord lost its monotone parameter axis".into())
         })?;
-    for refinement_steps in [0, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
+    for refinement_steps in CARRIER_BOUND_REFINEMENTS {
         let first_bounds = crate::bezier_offset::algebraic_chord_endpoint_bounds_refined(
             first.point(),
             refinement_steps,
             policy,
         );
+        #[cfg(test)]
+        let first_bounds = certified_successor_tests::cut_proof(first_bounds);
+        let first_bounds = decided!(crate::policy::optional_predicate(first_bounds), Ok);
         let second_bounds = crate::bezier_offset::algebraic_chord_endpoint_bounds_refined(
             second.point(),
             refinement_steps,
             policy,
         );
-        let (Classification::Decided(first_bounds), Classification::Decided(second_bounds)) =
-            (first_bounds, second_bounds)
-        else {
+        let second_bounds = decided!(crate::policy::optional_predicate(second_bounds), Ok);
+        let (Some(first_bounds), Some(second_bounds)) = (first_bounds, second_bounds) else {
             continue;
         };
         let (Some(first_bounds), Some(second_bounds)) = (
@@ -6170,8 +6174,10 @@ fn algebraic_chord_carrier_parameter_cmp(
             CurvePoint2(CurvePointData2::AlgebraicChordPair(_))
                 | CurvePoint2(CurvePointData2::AlgebraicCuspChord(_)),
         )
-    ) && let Classification::Decided(order) = first.cmp_by_refinement(second, policy)?
-    {
+    ) && let Some(order) = decided!(
+        crate::policy::optional_predicate(first.cmp_by_refinement(second, policy)?),
+        Ok
+    ) {
         // Correlated chord-pair and selected-circle contacts retain support
         // side/branch certificates that are stronger than reconstructing a
         // common Cartesian projective coordinate.
@@ -6192,7 +6198,8 @@ fn algebraic_chord_carrier_parameter_cmp(
 
 /// Preserve the original semicircle when only its endpoints occur. Use certified
 /// interior incidence when available or refine cut order, then retain each nonempty
-/// interval with the corresponding traversal and vertices.
+/// interval with the corresponding traversal and vertices. A refused
+/// incidence proof stops the split before the parameter-order fallback.
 fn split_algebraic_cusp_carrier(
     carrier: &RegionCarrier,
     fragment: &crate::BezierAlgebraicCuspSemicircleFragment2,
@@ -6232,9 +6239,14 @@ fn split_algebraic_cusp_carrier(
             .iter()
             .filter(|contact| contact.topology_vertex == vertex)
             .find_map(|contact| contact.point.as_ref())
-        && fragment.certified_incident_point_evidence_is_strict_interior(point, policy)?
-            == Classification::Decided(true)
-    {
+        && {
+            let proof =
+                fragment.certified_incident_point_evidence_is_strict_interior(point, policy)?;
+            #[cfg(test)]
+            let proof = certified_successor_tests::cut_proof(proof);
+            crate::policy::require_projection(crate::policy::optional_predicate(proof))?
+                == Some(true)
+        } {
         // The pair kernel has already certified the only nonendpoint event
         // as strict interior. Its finite-domain order is therefore exactly
         // start, cut, end; rebuilding two independent angular comparisons

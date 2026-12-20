@@ -61364,6 +61364,37 @@ Local evidence branch `rustdoc-carrier-scheduling-20261220` at
 `364c757b4e1e94f73fa33a0f6bdab8431941536b` retains `docs/evidence/2026-12-20-carrier-scheduling`
 (20 files, 1,150,866 bytes, digest `597be203efde09cad03105debd02356ff65cdf7192dd97ada5845b209ef79527`).
 
+## Boolean ordering on finite chords and cusp semicircles (20 December 2026)
+
+At `f3c7c7e12f0ef01e5c7e988ad2f1242bfed40080` a one-shot storage refusal
+during endpoint enclosure led to a finer chord box. The same refusal
+during the cusp incidence test led to ordinary parameter ordering.
+Both attempts published split pieces (P6, P11, P13, P14, P17,
+P35–P37).
+
+In `crates/hypercurve/src/curve_region_boolean.rs` the two endpoint
+enclosures, correlated order and strict-interior probe distinguish
+a geometric decline from a work or storage refusal. The latter ends
+the split. `crates/hypercurve/src/curve_region_boolean/certified_successor_tests.rs`
+injects the reason at the first enclosure or the incidence proof.
+The fixtures use shuffled cuts at x = 1 and 3 on [0,4] and a
+semicircle midpoint. Both policies and traversal directions check
+the blocker, ordinary fallback and the vertex sequence on retry.
+These tests simulate returned refusals, without host allocation failure.
+
+Five focused tests passed. Default and all-feature checks each passed
+six library cases, all 2,852 and 2,920 test registrations respectively,
+private HTML, JSON and expanded helper checks. Each affected inventory
+counted 487 documented and 79 derived items. All-feature Clippy,
+78 downstream integration and 11 library cases passed. Both debug
+batch paths returned checksum 20 for a single iteration. No timing
+claim. Formatting, 22 inventory tests and 115 integration digests
+passed. Full workflows waived.
+
+Local evidence branch `rustdoc-carrier-cut-order-20261220` at
+`dfd55b239dc0749a9babb2482266066b0c69b737` retains `docs/evidence/2026-12-20-carrier-cut-order`
+(18 files, 1,121,103 bytes, digest `08ea2905bc0672fbdae522fbe9f56021c33cdf20035e5f90588f648b27325dd9`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

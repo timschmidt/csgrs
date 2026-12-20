@@ -9411,3 +9411,130 @@ fn outside_proof_preserves_one_shot_box_failure() {
         }
     }
 }
+
+thread_local! {
+    /// Replace the next interior-order proof only. Later proof attempts
+    /// have all their original information for the same pair of cuts.
+    static CUT_REFUSAL: std::cell::Cell<Option<UncertaintyReason>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Return the original order evidence outside the one-shot failure scope.
+pub(super) fn cut_proof<T>(proof: Classification<T>) -> Classification<T> {
+    CUT_REFUSAL.take().map_or(proof, Classification::Uncertain)
+}
+
+/// Check both traversal directions with shuffled events. A denied order
+/// proof must publish no pieces. A fresh call must restore every assigned
+/// vertex and preserve the support family on both sides of each cut.
+fn check_cut_retry(
+    mut carrier: RegionCarrier,
+    events: &[CarrierEvent],
+    contacts: &[ContactVertex],
+    vertices: &[usize],
+    policy: &CurveContext,
+) {
+    for reversed in [false, true] {
+        carrier.reversed = reversed;
+        if reversed && let CurveSupport2::Circle(arc) = &mut carrier.geometry {
+            *arc = arc.reversed();
+        }
+        let split = || split_carrier(&carrier, events, contacts, &[], policy);
+        for reason in [
+            UncertaintyReason::Predicate,
+            UncertaintyReason::StorageUnavailable,
+            UncertaintyReason::BudgetExhausted,
+        ] {
+            CUT_REFUSAL.set(Some(reason));
+            let result = split();
+            assert_eq!(CUT_REFUSAL.get(), None);
+            let pieces = if reason.is_resource_failure() {
+                assert!(
+                    matches!(result, Err(CurveError::UncertainFiniteCurveProjection { reason: r }) if r == reason),
+                    "cut order lost {reason:?}"
+                );
+                split().unwrap()
+            } else {
+                result.unwrap()
+            };
+            let mut expected = vertices.to_vec();
+            if reversed {
+                expected.reverse();
+            }
+            assert_eq!(pieces.len(), expected.len() - 1);
+            for (piece, ends) in pieces.iter().zip(expected.windows(2)) {
+                assert_eq!(
+                    (piece.start_topology_vertex, piece.end_topology_vertex),
+                    (Some(ends[0]), Some(ends[1]))
+                );
+                assert_eq!(
+                    CurveSupport2::from_fragment(&piece.fragment).family(),
+                    carrier.family
+                );
+            }
+        }
+    }
+}
+
+/// Two interior cuts on a horizontal chord require an order proof in
+/// addition to the known endpoint ranks. Finer boxes could otherwise
+/// recover the answer and mask a failed coarse enclosure.
+#[test]
+fn chord_cut_order_preserves_refusal() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let chord = decided(
+            crate::BezierAlgebraicChord2::try_new(pt!(0, 0).into(), pt!(4, 0).into(), &policy)
+                .unwrap(),
+        );
+        let events = [4, 1, 0, 3].map(|x: i32| CarrierEvent {
+            parameter: CurveParameter2::from_algebraic_chord(
+                decided(
+                    chord
+                        .parameter_at_certified_point(pt!(x, 0).into(), &policy)
+                        .unwrap(),
+                )
+                .unwrap(),
+            ),
+            topology_vertex: Some(x as usize),
+        });
+        let carrier = algebraic_chord_carrier(CurveRegionBooleanOperand2::First, chord);
+        check_cut_retry(carrier, &events, &[], &[0, 1, 3, 4], &policy);
+    }
+}
+
+/// A midpoint contact on a selected cusp semicircle has scalar order
+/// available as a fallback. Refusal of its incident-side proof must stop
+/// the current split before scalar comparison can certify two pieces.
+#[test]
+fn cusp_cut_order_preserves_refusal() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let semicircle = cusp_test_semicircle(&policy);
+        let point = decided(semicircle.point_at(&r!(1 / 2), &policy).unwrap());
+        let carrier = cusp_test_carrier(
+            semicircle,
+            r!(0),
+            r!(1),
+            CurveRegionBooleanOperand2::First,
+            &policy,
+        );
+        let midpoint = CurveParameter2::from_algebraic_cusp(
+            BezierAlgebraicCuspSemicircleParameter2::Exact(r!(1 / 2)),
+        );
+        let contacts = [ContactVertex {
+            point: Some(point.into()),
+            topology_vertex: 1,
+            carrier_indices: [0, 1],
+            parameters: [midpoint.clone(), midpoint.clone()],
+        }];
+        let events = [
+            (carrier.end.clone(), 2),
+            (midpoint, 1),
+            (carrier.start.clone(), 0),
+        ]
+        .map(|(parameter, v)| CarrierEvent {
+            parameter,
+            topology_vertex: Some(v),
+        });
+        check_cut_retry(carrier, &events, &contacts, &[0, 1, 2], &policy);
+    }
+}
