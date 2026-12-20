@@ -1296,10 +1296,24 @@ impl Pair<'_> {
             evidence,
             RationalBezierIntersectionContacts2::Incomplete { .. }
                 | RationalBezierIntersectionContacts2::DegenerateResultant
-        ) || (evidence.overlap().is_some()
-            && !first.has_certified_injective_union(second, false, self.policy))
-        {
+        ) {
             return self.finite_rational(first, second, false, result);
+        }
+        if evidence.overlap().is_some() {
+            match first.has_certified_injective_union(second, false, self.policy) {
+                Classification::Decided(true) => {}
+                Classification::Decided(false) => {
+                    return self.finite_rational(first, second, false, result);
+                }
+                Classification::Uncertain(reason) => {
+                    return Err(ExactCurveError::blocked_pair(
+                        CurveOperation2::Intersection,
+                        self.first.support.family(),
+                        self.second.support.family(),
+                        reason,
+                    ));
+                }
+            }
         }
 
         // Scalar formulas may evaluate a contact without retaining the field

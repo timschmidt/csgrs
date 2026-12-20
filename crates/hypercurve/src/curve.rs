@@ -1594,7 +1594,7 @@ impl Curve2 {
         {
             return Ok(self.clone());
         }
-        self.retain_root_image_injectivity(policy);
+        self.retain_root_image_injectivity(policy)?;
         let lineage = self.lineage_subrange(&start, &end)?;
         let geometry = match self.geometry() {
             None => {
@@ -1771,7 +1771,7 @@ impl Curve2 {
 
     /// Cache a positive proof only for a full-domain quadratic or cubic Bézier with a
     /// certified injective axis. A shorter restriction cannot establish injectivity of its root.
-    fn retain_root_image_injectivity(&self, policy: &CurveContext) {
+    fn retain_root_image_injectivity(&self, policy: &CurveContext) -> ExactCurveResult<()> {
         let root = &self.data.lineage.as_ref().expect("native lineage").root;
         if root.image_is_injective.get().is_some()
             || !matches!(
@@ -1779,7 +1779,7 @@ impl Curve2 {
                 CurveFamily2::QuadraticBezier | CurveFamily2::CubicBezier
             )
         {
-            return;
+            return Ok(());
         }
         let range = &self.data.lineage.as_ref().expect("native lineage").range;
         let certified = policy.strict_predicate_pass(|| {
@@ -1796,18 +1796,31 @@ impl Curve2 {
                             policy,
                         ) == Some(std::cmp::Ordering::Equal));
             if !covers_root_domain {
-                return false;
+                return Ok(false);
             }
-            let Ok(Classification::Decided(evaluators)) =
-                self.rational_evaluators_with_policy(policy)
+            let Some(evaluators) =
+                crate::error::optional_exact_proof(self.rational_evaluators_with_policy(policy))?
             else {
-                return false;
+                return Ok(false);
             };
-            evaluators.len() == 1 && evaluators[0].has_certified_injective_axis(policy)
-        });
+            let Some([span]) = ExactCurveError::decided_for(
+                CurveOperation2::Subdivision,
+                self.family(),
+                crate::policy::optional_predicate(evaluators),
+            )?
+            else {
+                return Ok(false);
+            };
+            ExactCurveError::decided_for(
+                CurveOperation2::Subdivision,
+                self.family(),
+                span.has_certified_injective_axis(policy),
+            )
+        })?;
         if certified {
             let _ = root.image_is_injective.set(true);
         }
+        Ok(())
     }
 
     /// Recognize a common injective chart only when both native curves also share its image
@@ -3923,6 +3936,8 @@ impl NativeBezierFragment2 {
     /// that require simple-path topology must retain that distinction instead
     /// of assuming the fragment self-intersects. Cancellation or exhausted
     /// work blocks classification even if the span has a cached proof.
+    /// A refused coordinate workspace also blocks the query before another
+    /// coordinate is tried.
     pub fn has_certified_injective_axis(&self) -> crate::ExactCurveResult<bool> {
         self.has_certified_injective_axis_with_policy(&crate::policy::principal_context())
     }
@@ -3934,7 +3949,11 @@ impl NativeBezierFragment2 {
     ) -> ExactCurveResult<bool> {
         let family = crate::curve_support::subcurve_family(&self.curve);
         curve_operation_with_work(CurveOperation2::Classification, Some(family), || {
-            Ok(rationalize_subcurve(&self.curve, family)?.has_certified_injective_axis(policy))
+            ExactCurveError::decided_for(
+                CurveOperation2::Classification,
+                family,
+                rationalize_subcurve(&self.curve, family)?.has_certified_injective_axis(policy),
+            )
         })
     }
 

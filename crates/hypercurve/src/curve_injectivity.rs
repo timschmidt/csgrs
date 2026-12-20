@@ -20,7 +20,8 @@ impl Curve2 {
     /// `false` means no certificate was established, never that the curve
     /// self-intersects. All decisions are strict, even inside a provisional
     /// scope. This query does not cache negative results. Exhausted work
-    /// or cancellation blocks classification even on a prepared curve.
+    /// or cancellation blocks classification even on a prepared curve. A
+    /// refused coordinate workspace also stops the search immediately.
     pub fn has_certified_injective_image(&self) -> ExactCurveResult<bool> {
         curve_operation_with_work(CurveOperation2::Classification, Some(self.family()), || {
             self.strict_injective_image()
@@ -34,10 +35,14 @@ impl Curve2 {
             return source.strict_injective_image();
         }
         let policy = CurveContext::STRICT;
+        let axis_proof = |value| {
+            ExactCurveError::decided_for(CurveOperation2::Classification, self.family(), value)
+        };
         if let Some(view) = self.analytic_parallel() {
-            return Ok(view
-                .parallel()
-                .range_has_certified_injective_axis(view.range(), &policy));
+            return axis_proof(
+                view.parallel()
+                    .range_has_certified_injective_axis(view.range(), &policy),
+            );
         }
         let Some(spans) = ExactCurveError::decided_for(
             CurveOperation2::Classification,
@@ -51,7 +56,7 @@ impl Curve2 {
             return Ok(false);
         };
         if rest.is_empty() {
-            return Ok(first.has_certified_injective_axis(&policy));
+            return axis_proof(first.has_certified_injective_axis(&policy));
         }
         // Local injectivity alone cannot rule out overlap between different
         // spans. Exact joins and one common coordinate make their ordered
@@ -68,7 +73,7 @@ impl Curve2 {
                 }
             }
         }
-        for axis in [Axis2::X, Axis2::Y] {
+        'axes: for axis in [Axis2::X, Axis2::Y] {
             let Some(direction @ (Ordering::Less | Ordering::Greater)) = compare_reals(
                 coordinate(first.start(), axis),
                 coordinate(first.end(), axis),
@@ -76,16 +81,18 @@ impl Curve2 {
             ) else {
                 continue;
             };
-            if spans.iter().all(|span| {
-                span.has_certified_injective_axis_on(axis, &policy)
-                    && compare_reals(
+            for span in spans {
+                if !axis_proof(span.has_certified_injective_axis_on(axis, &policy))?
+                    || compare_reals(
                         coordinate(span.start(), axis),
                         coordinate(span.end(), axis),
                         &policy,
-                    ) == Some(direction)
-            }) {
-                return Ok(true);
+                    ) != Some(direction)
+                {
+                    continue 'axes;
+                }
             }
+            return Ok(true);
         }
         Ok(false)
     }

@@ -174,62 +174,75 @@ impl BezierParallel2 {
     /// The caller may ask about a larger range than a previously certified
     /// fragment, so regularity is proved here rather than inferred from the
     /// carrier's history. The native source coordinate certificate covers
-    /// only the unit chart. Unresolved proofs leave complete incidence live.
+    /// only the unit chart. Geometric uncertainty leaves full incidence
+    /// available. A resource refusal ends the query before trying another axis.
     pub(crate) fn range_has_certified_injective_axis(
         &self,
         range: &CurveParameterRange2,
         policy: &CurveContext,
-    ) -> bool {
-        [Axis2::X, Axis2::Y]
-            .into_iter()
-            .any(|axis| self.range_has_certified_injective_axis_on(axis, range, policy))
+    ) -> Classification<bool> {
+        for axis in [Axis2::X, Axis2::Y] {
+            if decided!(self.range_has_certified_injective_axis_on(axis, range, policy)) {
+                return Classification::Decided(true);
+            }
+        }
+        Classification::Decided(false)
     }
 
-    /// Require strict unit-chart containment and monotonicity of the chosen source
-    /// coordinate. For a nonzero distance also require a regular source and no interior
-    /// parallel cusps. A declined proof leaves general incidence enabled.
+    /// Require unit-chart containment and monotonicity of the chosen source
+    /// coordinate. A nonzero distance also needs a regular source and no interior
+    /// parallel cusps. Preserve refusal at every step, including cusp comparison.
     pub(crate) fn range_has_certified_injective_axis_on(
         &self,
         axis: Axis2,
         range: &CurveParameterRange2,
         policy: &CurveContext,
-    ) -> bool {
+    ) -> Classification<bool> {
+        use crate::policy::{decided_after_work, optional_coordinate_proof};
         policy.bounded_exact_predicate_pass(|| {
-            if !matches!(
-                CurveParameterDomain2::new(&CurveParameterRange2::unit(), None)
-                    .contains_finite_range(range, &policy.strict_counterpart()),
-                Ok(Classification::Decided(true))
-            ) {
-                return false;
-            }
+            decided!(decided_after_work(()));
             let strict = policy.strict_counterpart();
-            if !self
-                .source()
-                .to_rational_bezier()
-                .is_ok_and(|source| source.has_certified_injective_axis_on(axis, &strict))
+            if decided!(optional_coordinate_proof(
+                CurveParameterDomain2::new(&CurveParameterRange2::unit(), None)
+                    .contains_finite_range(range, &strict)
+            )) != Some(true)
             {
-                return false;
+                return Classification::Decided(false);
+            }
+            let Some(source) = decided!(optional_coordinate_proof(
+                self.source()
+                    .to_rational_bezier()
+                    .map(Classification::Decided)
+            )) else {
+                return Classification::Decided(false);
+            };
+            if !decided!(source.has_certified_injective_axis_on(axis, &strict)) {
+                return Classification::Decided(false);
             }
             if real_sign(self.distance(), &strict) == Some(RealSign::Zero) {
-                return true;
+                return decided_after_work(true);
             }
-            let Ok(Classification::Decided(analysis)) =
+            let Some(analysis) = decided!(optional_coordinate_proof(
                 self.singularity_analysis_with_policy(range, &strict)
-            else {
-                return false;
+            )) else {
+                return Classification::Decided(false);
             };
-            analysis.source_is_regular()
-                && analysis.parallel_cusps().iter().all(|cusp| {
-                    // An endpoint cusp does not change monotonicity on the
-                    // open interval. Interior cusps require the general path.
-                    let parameter = CurveParameter2::from(cusp.clone());
-                    [range.start(), range.end()].into_iter().any(|endpoint| {
-                        matches!(
-                            parameter.cmp_by_refinement(endpoint, &strict),
-                            Ok(Classification::Decided(std::cmp::Ordering::Equal))
-                        )
-                    })
-                })
+            if !analysis.source_is_regular() {
+                return Classification::Decided(false);
+            }
+            for cusp in analysis.parallel_cusps() {
+                // Endpoint cusps do not change monotonicity on the open interval.
+                let parameter = CurveParameter2::from(cusp.clone());
+                let at = |endpoint| {
+                    optional_coordinate_proof(parameter.cmp_by_refinement(endpoint, &strict))
+                };
+                if decided!(at(range.start())) != Some(std::cmp::Ordering::Equal)
+                    && decided!(at(range.end())) != Some(std::cmp::Ordering::Equal)
+                {
+                    return Classification::Decided(false);
+                }
+            }
+            decided_after_work(true)
         })
     }
 

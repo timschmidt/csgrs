@@ -61762,6 +61762,62 @@ Local evidence branch `rustdoc-fuzz-guides-20261220` at
 `657b64a9317030b5b0fcd97185fa790744652b9f` retains `docs/evidence/2026-12-20-fuzz-guides`
 (33 files, 530,199 bytes, digest `0551ba96f13a3d2a2701f6af32000532edd57af8e60afe3fd390347e72ffa94c`).
 
+## Resource refusals in coordinate proofs (20 December 2026)
+
+At `81ff7864844d25df0b20dd3207458b54865350f2` a refused four-slot power
+basis row could still produce an injectivity certificate, a subdivision,
+an empty self-contact result or a successful parallel proof. The x and y
+coordinates of the mixed-weight cubic both equal t. Each numerator
+is t times the positive weight 3 + 48(t − 1/2)². Trying the other
+axis could hide a one-shot denial. The Boolean pair regression also
+reproduced `Ok(false)` after work denial (P4, P6, P11, P13, P17,
+P35–P37).
+
+- `crates/hypercurve/src/rational_bezier_general.rs` separates
+  optional axis evidence from required decisions. Refusal stops
+  the search before populating root lineage or returning children.
+  `crates/hypercurve/src/bezier_split.rs` still requires a decision.
+  `crates/hypercurve/src/rational_bezier_general/intersections.rs`
+  and `crates/hypercurve/src/rational_bezier_general/parameter_images.rs`
+  carry the outcome into self-contact and retained image queries.
+- `crates/hypercurve/src/curve.rs`,
+  `crates/hypercurve/src/curve_injectivity.rs` and
+  `crates/hypercurve/src/curve_rational_location.rs` keep the
+  original query when certifying spans and inverting endpoints.
+  `crates/hypercurve/src/curve_support.rs` and
+  `crates/hypercurve/src/curve_support_intersection.rs` preserve
+  the family context of a declined parallel or rational union proof.
+- `crates/hypercurve/src/bezier_offset/parallel.rs` checks the
+  retained range, source coordinate and, at nonzero distance,
+  regularity and interior cusps. See the range controls in
+  `crates/hypercurve/src/bezier_offset/conversion_tests.rs`.
+  `crates/hypercurve/src/bezier_offset/algebraic_chord/chord_kernel.rs`
+  and `crates/hypercurve/src/bezier_algebraic_image.rs` propagate
+  refused coordinate evidence.
+- `crates/hypercurve/src/curve_region_boolean.rs` and
+  `crates/hypercurve/src/curve_region_boolean/pair_kernels.rs`
+  distinguish absent scalar endpoints from refused evaluations.
+  `crates/hypercurve/src/curve_region_boolean/certified_successor_tests.rs`
+  checks both Boolean families under denial and still compares the
+  completed shortcuts with full discovery.
+
+All seven focused tests passed after a test compilation fix.
+Private HTML, JSON, expansion and Clippy passed. Each feature
+selection passed 14 cases. The edited files had 2,178 documented
+items by default and 2,180 with all features. Both had 260 derived
+members without direct prose. All 2,868 and 2,936 expanded tests
+had documentation. Downstream runs passed 138 library tests, 212
+Hypercurve integration cases including the NURBS fillet, 40
+Hyperbrep cases and three HyperDRC cases. Independent and shared
+debug Boolean workloads each returned checksum 20. No timing
+claim. Formatting, 22 inventory cases and 115 integration digests
+passed. Full workflows waived. Coefficient row storage inside
+the Bernstein derivative still requires separate review here.
+
+Local evidence branch `rustdoc-axis-refusal-20261220` at
+`7e5fea4de1215ce40b093975a4dc014057e7f9ef` retains `docs/evidence/2026-12-20-axis-refusal`
+(24 files, 1,366,595 bytes, digest `ce95b79fb20a053fbe3781c5b3908add7b9b4a3951cc139f0f3a8b527a4f372b`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

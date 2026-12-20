@@ -3049,7 +3049,7 @@ impl RationalBezier2 {
         {
             return Ok(Classification::Decided(incidence));
         }
-        if unit_covers_range && self.has_certified_injective_axis(policy) {
+        if unit_covers_range && decided!(self.has_certified_injective_axis(policy), Ok) {
             for (parameter, endpoint) in [(Real::zero(), self.start()), (Real::one(), self.end())] {
                 if is_zero(&endpoint.distance_squared(point), policy) == Some(true) {
                     let parameter = BezierParameter2::Exact(parameter);
@@ -3190,7 +3190,7 @@ impl RationalBezier2 {
             if in_closed_unit_interval(parameter, policy) != Some(true) {
                 return Ok(Classification::Uncertain(UncertaintyReason::Ordering));
             }
-            self.retain_root_image_injectivity(policy);
+            decided!(self.retain_root_image_injectivity(policy), Ok);
             if self.degree() == 2 {
                 let _ = self.implicit_quadratic_conic(policy);
             }
@@ -3281,7 +3281,7 @@ impl RationalBezier2 {
                 }
                 Some(std::cmp::Ordering::Equal) => {
                     let point = decided!(self.point_at_classified(start, policy), Ok);
-                    self.retain_root_image_injectivity(policy);
+                    decided!(self.retain_root_image_injectivity(policy), Ok);
                     decided!(decided_after_work(()), Ok);
                     let len = self.homogeneous_controls().len();
                     let mut points = decided!(crate::storage::workspace(len), Ok);
@@ -4670,8 +4670,8 @@ impl RationalBezier2 {
         if !Arc::ptr_eq(&self.data.lineage.root, &other.data.lineage.root) {
             return Classification::Decided(None);
         }
-        self.retain_root_image_injectivity(policy);
-        other.retain_root_image_injectivity(policy);
+        decided!(self.retain_root_image_injectivity(policy));
+        decided!(other.retain_root_image_injectivity(policy));
         if !self.has_injective_root_chart(policy) || !other.has_injective_root_chart(policy) {
             return Classification::Decided(None);
         }
@@ -4712,7 +4712,7 @@ impl RationalBezier2 {
 
     /// Cache a positive strict injectivity proof on the lineage only for a span
     /// covering the entire original unit domain, in either direction.
-    fn retain_root_image_injectivity(&self, policy: &CurveContext) {
+    fn retain_root_image_injectivity(&self, policy: &CurveContext) -> Classification<()> {
         if self
             .data
             .lineage
@@ -4721,7 +4721,7 @@ impl RationalBezier2 {
             .get()
             .is_some()
         {
-            return;
+            return decided_after_work(());
         }
         let range = &self.data.lineage.range;
         let certified = policy.strict_predicate_pass(|| {
@@ -4730,11 +4730,14 @@ impl RationalBezier2 {
                 && compare_reals(range.end(), &Real::one(), policy) == Some(Ordering::Equal))
                 || (compare_reals(range.start(), &Real::one(), policy) == Some(Ordering::Equal)
                     && compare_reals(range.end(), &Real::zero(), policy) == Some(Ordering::Equal));
-            covers_root_domain && self.has_certified_injective_axis(policy)
+            decided_after_work(
+                covers_root_domain && decided!(self.has_certified_injective_axis(policy)),
+            )
         });
-        if certified {
+        if decided!(certified) {
             let _ = self.data.lineage.root.unit_image_is_injective.set(true);
         }
+        Classification::Decided(())
     }
 
     /// The root theorem covers its original unit domain. A restricted
@@ -4937,7 +4940,9 @@ impl RationalBezier2 {
         if let Some(overlap) = overlap {
             return Classification::Decided(RationalBezierSharedComponentReplay::Overlap(overlap));
         }
-        if self.has_certified_injective_axis(policy) && other.has_certified_injective_axis(policy) {
+        if decided!(self.has_certified_injective_axis(policy))
+            && decided!(other.has_certified_injective_axis(policy))
+        {
             let represented = contacts
                 .iter()
                 .map(|(first, second)| Some((first.scalar()?.clone(), second.scalar()?.clone())))
@@ -4982,7 +4987,8 @@ impl RationalBezier2 {
             }
             _ => return Classification::Decided(None),
         };
-        if !self.has_certified_injective_axis(policy) || !other.has_certified_injective_axis(policy)
+        if !decided!(self.has_certified_injective_axis(policy))
+            || !decided!(other.has_certified_injective_axis(policy))
         {
             return Classification::Decided(None);
         }
@@ -5058,16 +5064,24 @@ impl RationalBezier2 {
     }
 
     /// Accept an injective root chart or a strictly monotone local axis.
-    /// A false result includes declined proofs and cannot establish a retrace.
-    pub(crate) fn has_certified_injective_axis(&self, policy: &CurveContext) -> bool {
+    /// A negative answer lacks a certificate. A refusal stops the search
+    /// before a second coordinate can supply a different answer.
+    pub(crate) fn has_certified_injective_axis(
+        &self,
+        policy: &CurveContext,
+    ) -> Classification<bool> {
+        decided!(decided_after_work(()));
         if self.has_injective_root_chart(policy) {
-            return true;
+            return decided_after_work(true);
         }
         // Local axis facts belong to this curve. Only the complete-domain
         // check in retain_root_image_injectivity may certify the root.
-        [Axis2::X, Axis2::Y]
-            .into_iter()
-            .any(|axis| self.has_certified_injective_axis_on(axis, policy))
+        for axis in [Axis2::X, Axis2::Y] {
+            if decided!(self.has_certified_injective_axis_on(axis, policy)) {
+                return Classification::Decided(true);
+            }
+        }
+        Classification::Decided(false)
     }
 
     /// Check the unit parameter and finite denominator before looking for
@@ -5170,25 +5184,35 @@ impl RationalBezier2 {
     }
 
     /// Require monotonicity and distinct endpoint coordinates on this axis.
-    /// A missing comparison or failed classification supplies no certificate.
-    pub(crate) fn has_certified_injective_axis_on(
+    /// Retain geometric uncertainty for callers that require a decision.
+    pub(crate) fn injective_axis_proof(
         &self,
         axis: Axis2,
         policy: &CurveContext,
-    ) -> bool {
+    ) -> CurveResult<Classification<bool>> {
+        if !decided!(self.axis_monotonicity_classified(axis, policy)?, Ok) {
+            return Ok(Classification::Decided(false));
+        }
         let (start, end) = match axis {
             Axis2::X => (self.start().x(), self.end().x()),
             Axis2::Y => (self.start().y(), self.end().y()),
         };
-        if !matches!(
-            self.axis_monotonicity_classified(axis, policy),
-            Ok(Classification::Decided(true))
-        ) {
-            return false;
-        }
-        // A one-signed Bernstein derivative with distinct endpoint coordinates
-        // is strictly monotone on the open domain.
-        compare_reals(start, end, policy).is_some_and(|ordering| !ordering.is_eq())
+        Ok(match compare_reals(start, end, policy) {
+            Some(order) => Classification::Decided(!order.is_eq()),
+            None => Classification::Uncertain(UncertaintyReason::Ordering),
+        })
+    }
+
+    /// Use the local axis as optional evidence. A geometrically unresolved
+    /// coordinate allows another proof. A resource refusal must propagate.
+    pub(crate) fn has_certified_injective_axis_on(
+        &self,
+        axis: Axis2,
+        policy: &CurveContext,
+    ) -> Classification<bool> {
+        decided!(decided_after_work(()));
+        crate::policy::optional_coordinate_proof(self.injective_axis_proof(axis, policy))
+            .map(|proof| proof == Some(true))
     }
 
     /// Certifies that the union of two arcs is injective, so a shared
@@ -5207,12 +5231,13 @@ impl RationalBezier2 {
         other: &Self,
         meet_at_most_once: bool,
         policy: &CurveContext,
-    ) -> bool {
+    ) -> Classification<bool> {
+        decided!(decided_after_work(()));
         if Arc::ptr_eq(&self.data.lineage.root, &other.data.lineage.root)
             && self.has_injective_root_chart(policy)
             && other.has_injective_root_chart(policy)
         {
-            return true;
+            return decided_after_work(true);
         }
         let coordinate = |point: &Point2, axis| match axis {
             Axis2::X => point.x().clone(),
@@ -5228,23 +5253,27 @@ impl RationalBezier2 {
                 _ => Some((start, end)),
             }
         };
-        [Axis2::X, Axis2::Y].into_iter().any(|axis| {
-            if !(self.has_certified_injective_axis_on(axis, policy)
-                && other.has_certified_injective_axis_on(axis, policy))
+        for axis in [Axis2::X, Axis2::Y] {
+            if !(decided!(self.has_certified_injective_axis_on(axis, policy))
+                && decided!(other.has_certified_injective_axis_on(axis, policy)))
             {
-                return false;
+                continue;
             }
             if !meet_at_most_once {
-                return true;
+                return decided_after_work(true);
             }
             let (Some((first_low, first_high)), Some((second_low, second_high))) =
                 (interval(self, axis), interval(other, axis))
             else {
-                return false;
+                continue;
             };
-            compare_reals(&first_high, &second_low, policy).is_some_and(Ordering::is_le)
+            if compare_reals(&first_high, &second_low, policy).is_some_and(Ordering::is_le)
                 || compare_reals(&second_high, &first_low, policy).is_some_and(Ordering::is_le)
-        })
+            {
+                return decided_after_work(true);
+            }
+        }
+        decided_after_work(false)
     }
 
     /// With a common weight sign and finite controls, check that successive
@@ -5298,7 +5327,7 @@ impl RationalBezier2 {
                         return Ok(Classification::Uncertain(reason));
                     }
                 };
-                if !candidate.has_certified_injective_axis_on(axis, policy) {
+                if !decided!(candidate.has_certified_injective_axis_on(axis, policy), Ok) {
                     continue;
                 }
                 match graph.contains_curve(candidate, policy)? {
@@ -7220,6 +7249,176 @@ mod circle_incidence_tests;
 /// denominator guards across different weight signs.
 #[cfg(test)]
 mod tests {
+    /// Both homogeneous numerators equal t W(t), with W = 3 + 48(t − 1/2)².
+    /// Neither weight hull alone nor a single control polygon proves monotonicity.
+    fn mixed_weight_diagonal() -> RationalBezier2 {
+        RationalBezier2::try_new(
+            [0, -5, 6, 1].map(|n| Point2::from_values(n, n)).to_vec(),
+            [15, -1, -1, 15].map(Real::from).to_vec(),
+        )
+        .unwrap()
+    }
+
+    /// A fresh y proof would succeed after a one-shot x refusal. Neither
+    /// public query may use that fallback or report a missing certificate.
+    #[test]
+    fn public_axes_preserve_storage_refusal() {
+        for fragment in [false, true] {
+            let source = mixed_weight_diagonal();
+            let curve = crate::Curve2::from(source.clone());
+            let span = fragment.then(|| &curve.native_bezier_fragments().unwrap()[0]);
+            let query = || match span {
+                Some(span) => span.has_certified_injective_axis(),
+                None => curve.has_certified_injective_image(),
+            };
+            let denied = crate::storage::with_refused_workspace(4, 0, query);
+            assert!(
+                matches!(denied,Err(ExactCurveError::Blocked(b)) if b.reason()==UncertaintyReason::StorageUnavailable && b.operation()==CurveOperation2::Classification && b.family()==Some(CurveFamily2::RationalBezier)),
+                "lost public axis refusal {denied:?}"
+            );
+            assert!(source.data.homogeneous_power_basis.get().is_none());
+            assert!(query().unwrap());
+            assert!(query().unwrap());
+        }
+    }
+
+    /// A failed proof must not install the root certificate or produce
+    /// children. The original diagonal splits at the same point on retry.
+    #[test]
+    fn split_axes_preserve_storage_refusal() {
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let source = mixed_weight_diagonal();
+            let split = || {
+                source
+                    .split_at_exact_with_policy(&r!(1 / 2), &policy)
+                    .unwrap()
+            };
+            let denied = crate::storage::with_refused_workspace(4, 0, split);
+            assert!(
+                matches!(
+                    denied,
+                    Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                ),
+                "lost split axis refusal"
+            );
+            assert_eq!(source.data.lineage.root.unit_image_is_injective.get(), None);
+            let (a, b) = crate::test_support::decided(split());
+            let middle = Point2::new(r!(1 / 2), r!(1 / 2));
+            assert_eq!(a.end(), &middle);
+            assert_eq!(b.start(), &middle);
+            assert_eq!(
+                source.data.lineage.root.unit_image_is_injective.get(),
+                Some(&true)
+            );
+        }
+    }
+
+    /// No self-contact result may escape when the first axis refused storage.
+    #[test]
+    fn self_contact_axes_preserve_storage_refusal() {
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let source = mixed_weight_diagonal();
+            let contacts = || {
+                source
+                    .self_intersection_contacts_classified(&policy)
+                    .unwrap()
+            };
+            let denied = crate::storage::with_refused_workspace(4, 0, contacts);
+            assert!(
+                matches!(
+                    denied,
+                    Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                ),
+                "lost self-contact axis refusal"
+            );
+            assert!(matches!(
+                contacts(),
+                Classification::Decided(RationalBezierIntersectionContacts2::NoIntersection)
+            ));
+        }
+    }
+
+    /// A zero-distance parallel must preserve a failed source-axis proof
+    /// rather than retrying with a second coordinate or a rational image.
+    #[test]
+    fn parallel_axes_preserve_storage_refusal() {
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let source = mixed_weight_diagonal();
+            let support = crate::curve_support::CurveSupport2::Parallel(
+                source.parallel_left(Real::zero()).unwrap(),
+            );
+            let query =
+                || support.certified_injective_image(&CurveParameterRange2::unit(), &policy);
+            assert_eq!(
+                crate::storage::with_refused_workspace(4, 0, query),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+            assert_eq!(query(), Classification::Decided(true));
+        }
+    }
+
+    /// The two diagonal intervals meet only at (1,1). A positive-length
+    /// overlap fails the endpoint-only condition even though both spans
+    /// are individually injective. Neither answer may hide a work refusal.
+    #[test]
+    fn union_axes_preserve_storage_refusal() {
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for start in [0, 1] {
+                let first = mixed_weight_diagonal();
+                let second = RationalBezier2::try_new(
+                    [start, start + 1]
+                        .map(|v| Point2::from_values(v, v))
+                        .to_vec(),
+                    vec![Real::one(); 2],
+                )
+                .unwrap();
+                let query = || first.has_certified_injective_union(&second, true, &policy);
+                assert_eq!(
+                    crate::storage::with_refused_workspace(4, 0, query),
+                    Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                );
+                assert_eq!(query(), Classification::Decided(start == 1));
+                crate::test_support::after_denial(|| {
+                    assert_eq!(
+                        query(),
+                        Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                    )
+                });
+                assert_eq!(query(), Classification::Decided(start == 1));
+            }
+        }
+    }
+
+    /// Positive weights let the axis pass by control order. The nonzero
+    /// offset still needs its own regularity proof. A translated straight
+    /// diagonal is regular and increasing on the entire source interval.
+    #[test]
+    fn offset_axes_preserve_storage_refusal() {
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let source = RationalBezier2::try_new(
+                [0, 1, 2, 3].map(|v| Point2::from_values(v, v)).to_vec(),
+                vec![Real::one(); 4],
+            )
+            .unwrap();
+            let parallel = source.parallel_left(Real::one()).unwrap();
+            let query = || {
+                parallel.range_has_certified_injective_axis(&CurveParameterRange2::unit(), &policy)
+            };
+            assert_eq!(
+                crate::storage::with_refused_workspace(4, 0, query),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+            assert_eq!(query(), Classification::Decided(true));
+            crate::test_support::after_denial(|| {
+                assert_eq!(
+                    query(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                )
+            });
+            assert_eq!(query(), Classification::Decided(true));
+        }
+    }
+
     /// For weights 1,2,3,4 the denominator is 1+3t. At zero the
     /// numerator derivatives are (6,18) and (30,-18). Each failed
     /// conversion must leave the shared power table cold for the retry.

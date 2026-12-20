@@ -1996,17 +1996,7 @@ fn rational_curve_has_injective_axis(
     curve: &RationalBezier2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<bool>> {
-    prove_on_either_axis(|axis| {
-        if !decided!(curve.axis_monotonicity_classified(axis, policy)?, Ok) {
-            return Ok(Classification::Decided(false));
-        }
-        let start = point_coordinate(curve.start(), axis);
-        let end = point_coordinate(curve.end(), axis);
-        Ok(match compare_reals(start, end, policy) {
-            Some(order) => Classification::Decided(!order.is_eq()),
-            None => Classification::Uncertain(UncertaintyReason::Ordering),
-        })
-    })
+    prove_on_either_axis(|axis| curve.injective_axis_proof(axis, policy))
 }
 
 /// For a nonempty control polygon, seek one coordinate that changes

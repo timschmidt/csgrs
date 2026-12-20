@@ -6951,9 +6951,34 @@ fn assert_monotone_parallel_pair_proofs_match_complete_solver(
     filled_side_is_left: bool,
 ) {
     assert_eq!(context.data.pairs.len(), 6);
+    // Even a cached endpoint comparison must report the original denied
+    // pair. Adjacent edges exercise the shared-vertex shortcut as well.
+    crate::test_support::after_denial(|| {
+        let mut adjacent = 0;
+        for pair in &context.data.pairs {
+            let check = |result: ExactCurveResult<bool>| {
+                assert!(
+                    matches!(result, Err(ExactCurveError::Blocked(blocker))
+                    if blocker.reason() == UncertaintyReason::BudgetExhausted
+                    && blocker.operation() == CurveOperation2::Boolean
+                    && blocker.family() == Some(CurveFamily2::AnalyticParallel)
+                    && blocker.counterpart_family() == Some(CurveFamily2::AnalyticParallel)),
+                    "lost denied parallel pair {result:?}"
+                );
+            };
+            check(context.parallel_pair_is_coordinate_disjoint(pair));
+            if pair.first_carrier_index.abs_diff(pair.second_carrier_index) != 2 {
+                adjacent += 1;
+                check(context.adjacent_parallel_pair_is_endpoint_only(pair));
+            }
+        }
+        assert_eq!(adjacent, 4);
+    });
     assert!(context.data.pairs.iter().all(|pair| {
-        context.parallel_pair_is_coordinate_disjoint(pair)
-            || context.adjacent_parallel_pair_is_endpoint_only(pair)
+        context.parallel_pair_is_coordinate_disjoint(pair).unwrap()
+            || context
+                .adjacent_parallel_pair_is_endpoint_only(pair)
+                .unwrap()
     }));
     assert!(
         context
@@ -6982,8 +7007,10 @@ fn assert_monotone_parallel_pair_proofs_match_complete_solver(
         for pair in &context.data.pairs {
             let first = &context.data.carriers[pair.first_carrier_index];
             let second = &context.data.carriers[pair.second_carrier_index];
-            let coordinate_disjoint = context.parallel_pair_is_coordinate_disjoint(pair);
-            let adjacent_endpoint = context.adjacent_parallel_pair_is_endpoint_only(pair);
+            let coordinate_disjoint = context.parallel_pair_is_coordinate_disjoint(pair).unwrap();
+            let adjacent_endpoint = context
+                .adjacent_parallel_pair_is_endpoint_only(pair)
+                .unwrap();
             assert!(coordinate_disjoint || adjacent_endpoint);
             let intersections = first
                 .geometry

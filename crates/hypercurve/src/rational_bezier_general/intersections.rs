@@ -589,7 +589,7 @@ impl RationalBezier2 {
         ) -> CurveResult<Option<CurvePoint2>>,
     ) -> CurveResult<Classification<RationalBezierIntersectionContacts2>> {
         decided!(decided_after_work(()), Ok);
-        if self.has_certified_injective_axis(policy) {
+        if decided!(self.has_certified_injective_axis(policy), Ok) {
             return Ok(decided_after_work(
                 RationalBezierIntersectionContacts2::NoIntersection,
             ));
@@ -652,8 +652,11 @@ impl RationalBezier2 {
         {
             return Ok(None);
         }
-        self.retain_root_image_injectivity(policy);
-        other.retain_root_image_injectivity(policy);
+        for curve in [self, other] {
+            if let Classification::Uncertain(reason) = curve.retain_root_image_injectivity(policy) {
+                return Ok(Some(Classification::Uncertain(reason)));
+            }
+        }
         if self.has_injective_root_chart(policy) && other.has_injective_root_chart(policy) {
             return Ok(None);
         }
@@ -1605,13 +1608,14 @@ impl RationalBezier2 {
                         // union must be injective. Both branches through a
                         // node may lie on different individually injective
                         // arcs.
-                        let node_free = self.has_certified_injective_union(other, true, policy)
-                            || decided!(
-                                optional_predicate(
-                                    self.shares_implicit_quadratic_conic(other, policy)
-                                ),
-                                Ok
-                            ) == Some(true);
+                        let node_free =
+                            decided!(self.has_certified_injective_union(other, true, policy), Ok)
+                                || decided!(
+                                    optional_predicate(
+                                        self.shares_implicit_quadratic_conic(other, policy)
+                                    ),
+                                    Ok
+                                ) == Some(true);
                         if !node_free {
                             return Ok(Classification::Decided(
                                 RationalBezierIntersectionContacts2::DegenerateResultant,

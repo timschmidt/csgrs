@@ -175,10 +175,12 @@ impl<'a> CurveRegionBooleanContext<'a> {
 
     /// Exact endpoint images supplied by adjacent affine-line carriers of a
     /// certified loop, paired with this carrier's original trim parameters.
+    /// A refused endpoint blocks this pair before another image can replace it.
     fn authored_neighbor_endpoint_images(
         &self,
+        pair: &RegionCarrierPair,
         carrier_index: usize,
-    ) -> Vec<(CurveParameter2, crate::Point2)> {
+    ) -> ExactCurveResult<Vec<(CurveParameter2, crate::Point2)>> {
         let carrier = &self.data.carriers[carrier_index];
         let mut result = Vec::new();
         for (neighbor_index, neighbor) in self.data.carriers.iter().enumerate() {
@@ -199,11 +201,17 @@ impl<'a> CurveRegionBooleanContext<'a> {
             } else {
                 carrier_traversal_end(neighbor)
             };
-            let Some(endpoint) = exact_carrier_point(
-                neighbor,
-                neighbor_parameter,
-                &self.data.policy.strict_counterpart(),
-            ) else {
+            let Some(endpoint) = self
+                .optional_pair_decision(
+                    pair,
+                    exact_carrier_point(
+                        neighbor,
+                        neighbor_parameter,
+                        &self.data.policy.strict_counterpart(),
+                    ),
+                )?
+                .flatten()
+            else {
                 continue;
             };
             let parameter = if at_start {
@@ -213,7 +221,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
             };
             result.push((parameter.clone(), endpoint));
         }
-        result
+        Ok(result)
     }
 
     /// The certified loop equates adjacent traversal endpoints. Recover the
@@ -221,11 +229,12 @@ impl<'a> CurveRegionBooleanContext<'a> {
     /// a newly materialized point at the same vertex.
     fn authored_neighbor_parameter_at_point(
         &self,
+        pair: &RegionCarrierPair,
         carrier_index: usize,
         point: &crate::Point2,
-    ) -> Option<CurveParameter2> {
+    ) -> ExactCurveResult<Option<CurveParameter2>> {
         let mut result = None;
-        for (parameter, endpoint) in self.authored_neighbor_endpoint_images(carrier_index) {
+        for (parameter, endpoint) in self.authored_neighbor_endpoint_images(pair, carrier_index)? {
             if endpoint != *point {
                 continue;
             }
@@ -233,11 +242,11 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 .as_ref()
                 .is_some_and(|previous| previous != &parameter)
             {
-                return None;
+                return Ok(None);
             }
             result = Some(parameter);
         }
-        result
+        Ok(result)
     }
 
     /// Preserve geometric classifications for the caller's fallback rules. A refused
@@ -337,7 +346,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
         let line = source
             .offset_left(parallel.distance().clone())
             .map_err(|cause| self.invalid(parallel_index, cause))?;
-        let endpoints = self.authored_neighbor_endpoint_images(parallel_index);
+        let endpoints = self.authored_neighbor_endpoint_images(pair, parallel_index)?;
         let endpoint = |parameter: &CurveParameter2, scalar: &Real| {
             endpoints
                 .iter()
@@ -513,9 +522,13 @@ impl<'a> CurveRegionBooleanContext<'a> {
                             continue;
                         }
                         let mut evidence = RegionPairContactEvidence::from_intersection(contact);
-                        if let Some(parameter) = contact.point().coordinates().and_then(|point| {
-                            self.authored_neighbor_parameter_at_point(parallel_index, point)
-                        }) {
+                        if let Some(point) = contact.point().coordinates()
+                            && let Some(parameter) = self.authored_neighbor_parameter_at_point(
+                                pair,
+                                parallel_index,
+                                point,
+                            )?
+                        {
                             if parallel_is_first {
                                 evidence.first_parameter = parameter;
                             } else {
@@ -3467,8 +3480,8 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
             }
             RegionCarrierPairContext::ParallelPair
             | RegionCarrierPairContext::ParallelSameImage => {
-                if self.parallel_pair_is_coordinate_disjoint(pair)
-                    || self.adjacent_parallel_pair_is_endpoint_only(pair)
+                if self.parallel_pair_is_coordinate_disjoint(pair)?
+                    || self.adjacent_parallel_pair_is_endpoint_only(pair)?
                 {
                     // A shared strictly monotone coordinate either separates
                     // the complete images or reduces them to one already
@@ -4137,16 +4150,8 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                         });
                         if subcurve_is_strict_line_image(curve)
                             && let (Some(start), Some(end)) = (
-                                exact_carrier_point(
-                                    other_carrier,
-                                    &other_carrier.start,
-                                    &self.data.policy,
-                                ),
-                                exact_carrier_point(
-                                    other_carrier,
-                                    &other_carrier.end,
-                                    &self.data.policy,
-                                ),
+                                self.pair_endpoint(pair, other_carrier, &other_carrier.start)?,
+                                self.pair_endpoint(pair, other_carrier, &other_carrier.end)?,
                             )
                             && let Ok(line) = LineSeg2::try_new(start, end)
                             && chord
@@ -4169,16 +4174,8 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                             )?
                             && subcurve_is_strict_line_image(curve)
                             && let (Some(start), Some(end)) = (
-                                exact_carrier_point(
-                                    other_carrier,
-                                    &other_carrier.start,
-                                    &self.data.policy,
-                                ),
-                                exact_carrier_point(
-                                    other_carrier,
-                                    &other_carrier.end,
-                                    &self.data.policy,
-                                ),
+                                self.pair_endpoint(pair, other_carrier, &other_carrier.start)?,
+                                self.pair_endpoint(pair, other_carrier, &other_carrier.end)?,
                             )
                             && let Ok(line) = LineSeg2::try_new(start, end)
                         {
@@ -4251,16 +4248,18 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                             return Ok(RegionPairResult::empty());
                         }
                         if let Some(chord_precedes_other) = chord_precedes_other
-                            && adjacent_axis_algebraic_chord_circular_curve_is_endpoint_only(
-                                chord,
-                                chord_carrier,
-                                curve,
-                                other_carrier,
-                                chord_precedes_other,
-                                &self.data.policy,
-                            )
-                            .map_err(|cause| self.invalid(other_index, cause))?
-                                == Classification::Decided(true)
+                            && self.optional_carrier_predicate(
+                                pair,
+                                other_index,
+                                adjacent_axis_algebraic_chord_circular_curve_is_endpoint_only(
+                                    chord,
+                                    chord_carrier,
+                                    curve,
+                                    other_carrier,
+                                    chord_precedes_other,
+                                    &self.data.policy,
+                                ),
+                            )? == Some(true)
                         {
                             #[cfg(feature = "dispatch-trace")]
                             hyperreal::dispatch_trace::record(
@@ -4842,49 +4841,84 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
         }
     }
 
+    /// Read one endpoint for a shortcut, attributing resource denial to both
+    /// original operands even if only one point has been requested so far.
+    fn pair_endpoint(
+        &self,
+        pair: &RegionCarrierPair,
+        carrier: &RegionCarrier,
+        parameter: &CurveParameter2,
+    ) -> ExactCurveResult<Option<crate::Point2>> {
+        Ok(self
+            .optional_pair_decision(
+                pair,
+                exact_carrier_point(carrier, parameter, &self.data.policy),
+            )?
+            .flatten())
+    }
+
+    /// Require strict coordinate monotonicity on both retained parallel
+    /// ranges in operand order. A geometric miss permits another axis,
+    /// while a refused proof ends discovery for this pair.
+    fn parallel_pair_has_injective_axis(
+        &self,
+        pair: &RegionCarrierPair,
+        axis: Axis2,
+    ) -> ExactCurveResult<bool> {
+        for index in [pair.first_carrier_index, pair.second_carrier_index] {
+            let carrier = &self.data.carriers[index];
+            let CurveSupport2::Parallel(parallel) = &carrier.geometry else {
+                return Ok(false);
+            };
+            if self.optional_pair_decision(
+                pair,
+                parallel.range_has_certified_injective_axis_on(
+                    axis,
+                    &carrier.range(),
+                    &self.data.policy,
+                ),
+            )? != Some(true)
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     /// Try to separate two retained parallels along a common strictly monotone coordinate.
     /// If their projected intervals touch, injectivity on that axis makes each extremum
     /// unique, so distinct endpoint points still prove disjointness. A false result
-    /// leaves intersection discovery to the caller.
-    pub(super) fn parallel_pair_is_coordinate_disjoint(&self, pair: &RegionCarrierPair) -> bool {
+    /// leaves intersection discovery to the caller. A refused endpoint or axis blocks the pair.
+    pub(super) fn parallel_pair_is_coordinate_disjoint(
+        &self,
+        pair: &RegionCarrierPair,
+    ) -> ExactCurveResult<bool> {
         let first = &self.data.carriers[pair.first_carrier_index];
         let second = &self.data.carriers[pair.second_carrier_index];
-        let (CurveSupport2::Parallel(first_parallel), CurveSupport2::Parallel(second_parallel)) =
+        let (CurveSupport2::Parallel(_), CurveSupport2::Parallel(_)) =
             (&first.geometry, &second.geometry)
         else {
-            return false;
+            return Ok(false);
         };
-        let Some(first_start) =
-            exact_carrier_point(first, carrier_traversal_start(first), &self.data.policy)
+        let Some(first_start) = self.pair_endpoint(pair, first, carrier_traversal_start(first))?
         else {
-            return false;
+            return Ok(false);
         };
-        let Some(first_end) =
-            exact_carrier_point(first, carrier_traversal_end(first), &self.data.policy)
-        else {
-            return false;
+        let Some(first_end) = self.pair_endpoint(pair, first, carrier_traversal_end(first))? else {
+            return Ok(false);
         };
         let Some(second_start) =
-            exact_carrier_point(second, carrier_traversal_start(second), &self.data.policy)
+            self.pair_endpoint(pair, second, carrier_traversal_start(second))?
         else {
-            return false;
+            return Ok(false);
         };
-        let Some(second_end) =
-            exact_carrier_point(second, carrier_traversal_end(second), &self.data.policy)
+        let Some(second_end) = self.pair_endpoint(pair, second, carrier_traversal_end(second))?
         else {
-            return false;
+            return Ok(false);
         };
 
         for axis in [Axis2::X, Axis2::Y] {
-            if !first_parallel.range_has_certified_injective_axis_on(
-                axis,
-                &first.range(),
-                &self.data.policy,
-            ) || !second_parallel.range_has_certified_injective_axis_on(
-                axis,
-                &second.range(),
-                &self.data.policy,
-            ) {
+            if !self.parallel_pair_has_injective_axis(pair, axis)? {
                 continue;
             }
             let Some((first_minimum, first_maximum)) =
@@ -4906,7 +4940,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                     point_coordinate(upper_minimum, axis),
                     &self.data.policy,
                 ) {
-                    Some(Ordering::Less) => return true,
+                    Some(Ordering::Less) => return Ok(true),
                     Some(Ordering::Equal)
                         if points_are_decided_distinct(
                             lower_maximum,
@@ -4917,32 +4951,35 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                         // Strict coordinate monotonicity makes this boundary
                         // value unique on each carrier.  Distinct endpoint
                         // points therefore exclude even a tangential contact.
-                        return true;
+                        return Ok(true);
                     }
                     Some(Ordering::Equal | Ordering::Greater) | None => {}
                 }
             }
         }
-        false
+        Ok(false)
     }
 
     /// Certify that adjacent parallel fragments in one loop meet only at their shared
     /// traversal endpoint. Their other endpoints must project to opposite sides on an axis
     /// that is injective on both ranges. Missing endpoints or ordering evidence decline
-    /// this proof, including at the last-to-first seam.
-    pub(super) fn adjacent_parallel_pair_is_endpoint_only(&self, pair: &RegionCarrierPair) -> bool {
+    /// this proof, including at the last-to-first seam. Endpoint and axis refusals block the pair.
+    pub(super) fn adjacent_parallel_pair_is_endpoint_only(
+        &self,
+        pair: &RegionCarrierPair,
+    ) -> ExactCurveResult<bool> {
         if pair.first_carrier_index == pair.second_carrier_index {
-            return false;
+            return Ok(false);
         }
         let first = &self.data.carriers[pair.first_carrier_index];
         let second = &self.data.carriers[pair.second_carrier_index];
         if first.operand != second.operand || first.loop_index != second.loop_index {
-            return false;
+            return Ok(false);
         }
-        let (CurveSupport2::Parallel(first_parallel), CurveSupport2::Parallel(second_parallel)) =
+        let (CurveSupport2::Parallel(_), CurveSupport2::Parallel(_)) =
             (&first.geometry, &second.geometry)
         else {
-            return false;
+            return Ok(false);
         };
         let boundary = match first.operand {
             CurveRegionBooleanOperand2::First => self.data.first.boundary_loops(),
@@ -4950,7 +4987,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
         }
         .get(first.loop_index);
         let Some(boundary) = boundary else {
-            return false;
+            return Ok(false);
         };
         let fragment_count = boundary.fragments().len();
         let first_start = carrier_traversal_start(first);
@@ -4965,40 +5002,30 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
             {
                 (first_end, first_start, second_end, second_start)
             } else {
-                return false;
+                return Ok(false);
             };
-        let Some(first_other) = exact_carrier_point(first, first_other, &self.data.policy) else {
-            return false;
+        let Some(first_other) = self.pair_endpoint(pair, first, first_other)? else {
+            return Ok(false);
         };
-        let Some(first_shared) = exact_carrier_point(first, first_shared, &self.data.policy) else {
-            return false;
+        let Some(first_shared) = self.pair_endpoint(pair, first, first_shared)? else {
+            return Ok(false);
         };
-        let Some(second_shared) = exact_carrier_point(second, second_shared, &self.data.policy)
-        else {
-            return false;
+        let Some(second_shared) = self.pair_endpoint(pair, second, second_shared)? else {
+            return Ok(false);
         };
-        let Some(second_other) = exact_carrier_point(second, second_other, &self.data.policy)
-        else {
-            return false;
+        let Some(second_other) = self.pair_endpoint(pair, second, second_other)? else {
+            return Ok(false);
         };
         if compare_reals(first_shared.x(), second_shared.x(), &self.data.policy)
             != Some(Ordering::Equal)
             || compare_reals(first_shared.y(), second_shared.y(), &self.data.policy)
                 != Some(Ordering::Equal)
         {
-            return false;
+            return Ok(false);
         }
 
         for axis in [Axis2::X, Axis2::Y] {
-            if !first_parallel.range_has_certified_injective_axis_on(
-                axis,
-                &first.range(),
-                &self.data.policy,
-            ) || !second_parallel.range_has_certified_injective_axis_on(
-                axis,
-                &second.range(),
-                &self.data.policy,
-            ) {
+            if !self.parallel_pair_has_injective_axis(pair, axis)? {
                 continue;
             }
             let first_order = compare_reals(
@@ -5016,10 +5043,10 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                 (Some(Ordering::Less), Some(Ordering::Greater))
                     | (Some(Ordering::Greater), Some(Ordering::Less))
             ) {
-                return true;
+                return Ok(true);
             }
         }
-        false
+        Ok(false)
     }
 
     /// Keeps overlap endpoint incidence independent of the pair kernel's range

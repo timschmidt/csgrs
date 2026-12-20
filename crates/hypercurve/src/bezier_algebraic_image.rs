@@ -1193,7 +1193,7 @@ impl RationalBezierAlgebraicPointImage2 {
             compare_reals(second_interval.end(), first_interval.start(), policy),
             Some(Ordering::Less | Ordering::Equal)
         );
-        if intervals_disjoint && first.curve.has_certified_injective_axis(policy) {
+        if intervals_disjoint && decided!(first.curve.has_certified_injective_axis(policy), Some) {
             Some(Classification::Decided(false))
         } else {
             None

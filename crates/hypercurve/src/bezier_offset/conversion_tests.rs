@@ -7420,10 +7420,14 @@ fn native_pruning_certificates_require_the_consumed_parameter_range() {
     .unwrap();
     let exterior = CurveParameterRange2::new_validated(Real::from(-2).into(), Real::from(3).into());
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        assert!(
-            parallel.range_has_certified_injective_axis(&CurveParameterRange2::unit(), &policy,)
+        assert_eq!(
+            parallel.range_has_certified_injective_axis(&CurveParameterRange2::unit(), &policy),
+            Classification::Decided(true)
         );
-        assert!(!parallel.range_has_certified_injective_axis(&exterior, &policy));
+        assert_eq!(
+            parallel.range_has_certified_injective_axis(&exterior, &policy),
+            Classification::Decided(false)
+        );
         let first = parallel
             .point_at_with_policy(&Real::from(-1), &policy)
             .unwrap();

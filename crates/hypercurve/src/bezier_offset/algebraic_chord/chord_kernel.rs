@@ -880,7 +880,7 @@ impl BezierAlgebraicChord2 {
         }
         let axis = self.data.parameter_axis.axis;
         if range != &CurveParameterRange2::unit()
-            || !source.has_certified_injective_axis_on(axis, policy)
+            || !decided!(source.has_certified_injective_axis_on(axis, policy), Ok)
         {
             return self.collinear_partitioned_rational_intersections(
                 source,

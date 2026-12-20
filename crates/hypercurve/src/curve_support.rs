@@ -586,12 +586,15 @@ impl CurveSupport2 {
                 )) == Some(true)
             }
             Self::Parallel(parallel) => {
-                parallel.range_has_certified_injective_axis(range, policy)
-                    || decided!(optional_coordinate_proof(
+                decided!(parallel.range_has_certified_injective_axis(range, policy))
+                    || match decided!(optional_coordinate_proof(
                         parallel.exact_rational_parallel_component(policy)
                     ))
                     .flatten()
-                    .is_some_and(|curve| curve.has_certified_injective_axis(policy))
+                    {
+                        Some(curve) => decided!(curve.has_certified_injective_axis(policy)),
+                        None => false,
+                    }
             }
             Self::Line(_) | Self::Circle(_) | Self::Polynomial(_) => {
                 unreachable!("injectivity handled above")

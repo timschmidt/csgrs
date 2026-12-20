@@ -20,12 +20,15 @@ fn decide<T>(value: Classification<T>) -> ExactCurveResult<T> {
 fn retained_zero_distance_parameter(
     source: &RationalBezier2,
     point: &CurvePoint2,
-) -> Option<CurveParameter2> {
+) -> Classification<Option<CurveParameter2>> {
+    use crate::policy::{decided_after_work, optional_coordinate_proof, optional_predicate};
     let resolved;
     let point = if let CurvePointData2::Endpoint(endpoint) = &point.0 {
-        let Classification::Decided(Some(image)) = endpoint.resolve(&CurveContext::STRICT).ok()?
-        else {
-            return None;
+        let Some(image) = decided!(optional_coordinate_proof(
+            endpoint.resolve(&CurveContext::STRICT)
+        ))
+        .flatten() else {
+            return Classification::Decided(None);
         };
         resolved = image;
         &resolved
@@ -33,52 +36,62 @@ fn retained_zero_distance_parameter(
         point
     };
     let CurvePointData2::AnalyticParallel(image) = &point.0 else {
-        return None;
+        return decided_after_work(None);
     };
-    let (parallel, parameter) = image.native_parallel_evaluation()?;
+    let Some((parallel, parameter)) = image.native_parallel_evaluation() else {
+        return decided_after_work(None);
+    };
     let BezierParallelSource2::Rational(original) = parallel.source() else {
-        return None;
+        return decided_after_work(None);
     };
-    (source == original && parallel.strict_distance_is_zero() == Classification::Decided(true))
-        .then_some(parameter)
+    decided_after_work(
+        (source == original
+            && decided!(optional_predicate(parallel.strict_distance_is_zero())) == Some(true))
+        .then_some(parameter),
+    )
 }
 
 /// Use a unique retained visit only if the source is defined and injective on the unit chart and both
-/// the query parameter and requested range lie in that chart. Otherwise defer to general root isolation.
+/// the query parameter and requested range lie in that chart. Missing evidence permits general root
+/// isolation, while a resource refusal stops the inverse query.
 fn retained_injective_preimages(
     source: &RationalBezier2,
     range: &CurveParameterRange2,
     point: &CurvePoint2,
-) -> Option<SpanPreimages> {
-    let parameter = retained_zero_distance_parameter(source, point)?;
+) -> Classification<Option<SpanPreimages>> {
+    use crate::policy::{optional_coordinate_proof, optional_predicate};
+    let Some(parameter) = decided!(retained_zero_distance_parameter(source, point)) else {
+        return Classification::Decided(None);
+    };
     let strict = &CurveContext::STRICT;
     let unit = CurveParameterRange2::unit();
     let unit_domain = CurveParameterDomain2::new(&unit, None);
-    // The injectivity certificate covers the native unit chart. Both the
-    // known image and the requested range must lie in it to exclude other visits.
-    if unit_domain.contains_finite_range(range, strict).ok()? != Classification::Decided(true)
-        || unit_domain
-            .contains_finite_parameter(&parameter, strict)
-            .ok()?
-            != Classification::Decided(true)
+    if decided!(optional_coordinate_proof(
+        unit_domain.contains_finite_range(range, strict)
+    )) != Some(true)
+        || decided!(optional_coordinate_proof(
+            unit_domain.contains_finite_parameter(&parameter, strict)
+        )) != Some(true)
         || !matches!(
-            source.denominator_sign(&unit),
-            Classification::Decided(RealSign::Positive | RealSign::Negative)
+            decided!(optional_predicate(source.denominator_sign(&unit))),
+            Some(RealSign::Positive | RealSign::Negative)
         )
-        || !source.has_certified_injective_axis(strict)
+        || !decided!(source.has_certified_injective_axis(strict))
     {
-        return None;
+        return Classification::Decided(None);
     }
-    match CurveParameterDomain2::new(range, None)
-        .contains_finite_parameter(&parameter, strict)
-        .ok()?
-    {
-        Classification::Decided(true) => {
-            Some(vec![(CurveParameterSet2::Single(parameter), [true; 2])])
-        }
-        Classification::Decided(false) => Some(Vec::new()),
-        Classification::Uncertain(_) => None,
-    }
+    optional_coordinate_proof(
+        CurveParameterDomain2::new(range, None).contains_finite_parameter(&parameter, strict),
+    )
+    .map(|inside| {
+        inside.map(|inside| {
+            if inside {
+                vec![(CurveParameterSet2::Single(parameter), [true; 2])]
+            } else {
+                Vec::new()
+            }
+        })
+    })
 }
 
 /// Complete local preimages, with open ends at original denominator zeros.
@@ -91,7 +104,11 @@ pub(super) fn parameters(
     family: CurveFamily2,
     policy: &CurveContext,
 ) -> ExactCurveResult<SpanPreimages> {
-    if let Some(preimages) = retained_injective_preimages(source, range, point) {
+    if let Some(preimages) = ExactCurveError::decided_for(
+        CurveOperation2::Intersection,
+        family,
+        retained_injective_preimages(source, range, point),
+    )? {
         #[cfg(feature = "dispatch-trace")]
         hyperreal::dispatch_trace::record(
             "hypercurve",

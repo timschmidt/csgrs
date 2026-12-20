@@ -300,7 +300,7 @@ pub(super) fn overlap_parameter_on_curve(
         }
     }
     for axis in [Axis2::X, Axis2::Y] {
-        if !target.has_certified_injective_axis_on(axis, policy) {
+        if !decided!(target.has_certified_injective_axis_on(axis, policy), Ok) {
             continue;
         }
         match overlap_parameter_through_injective_axis(

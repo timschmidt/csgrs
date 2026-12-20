@@ -6697,7 +6697,12 @@ fn adjacent_axis_algebraic_chord_circular_curve_is_endpoint_only(
     } else {
         carrier_traversal_end(curve_carrier)
     };
-    let Some(curve_point) = exact_carrier_point(curve_carrier, curve_parameter, policy) else {
+    let Some(curve_point) = crate::policy::require_projection(exact_carrier_point(
+        curve_carrier,
+        curve_parameter,
+        policy,
+    ))?
+    else {
         return Ok(Classification::Decided(false));
     };
     if real_sign(&chord_point.distance_squared(&curve_point), policy) != Some(RealSign::Zero)
@@ -8445,7 +8450,11 @@ fn contacts_decided_distinct_from_carriers(
                 existing.parameters[existing_slot].clone(),
                 parameters[current_slot].clone(),
             );
-            if existing_parallel.range_has_certified_injective_axis(&joining_range, policy) {
+            if ExactCurveError::decided_for(
+                CurveOperation2::Boolean,
+                carriers[existing_carrier].family,
+                existing_parallel.range_has_certified_injective_axis(&joining_range, policy),
+            )? {
                 return Ok(true);
             }
         }
@@ -9256,18 +9265,18 @@ const fn action_from_result_sides(left: bool, right: bool) -> RegionFragmentActi
     }
 }
 
-/// Evaluate a scalar parameter for coordinate-based carrier shortcuts. A parameter
-/// without a scalar, an evaluation error or an undecided point yields no coordinates.
+/// Evaluate a scalar endpoint for coordinate shortcuts. Missing scalar charts
+/// and inconclusive projections leave the general solver in charge. A denied
+/// evaluation must reach the Boolean pair even when no point was produced.
 fn exact_carrier_point(
     carrier: &RegionCarrier,
     parameter: &CurveParameter2,
     policy: &CurveContext,
-) -> Option<crate::Point2> {
-    let parameter = parameter.scalar()?;
-    match carrier.geometry.point_at(parameter, policy) {
-        Ok(Classification::Decided(point)) => Some(point),
-        Ok(Classification::Uncertain(_)) | Err(_) => None,
-    }
+) -> Classification<Option<crate::Point2>> {
+    let Some(parameter) = parameter.scalar() else {
+        return crate::policy::decided_after_work(None);
+    };
+    crate::policy::optional_coordinate_proof(carrier.geometry.point_at(parameter, policy))
 }
 
 /// Borrow the coordinate used by an axis projection without changing the exact scalar.
