@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check benchmark target selection, runner arguments and reported fixture identities."""
 
+import csv
 from fractions import Fraction
 import json
 import os
@@ -277,6 +278,41 @@ class RetainedInputs(unittest.TestCase):
             self.assertEqual(value, ("-" if expected < 0 else "") + magnitude, source)
             label = value.replace("-", "neg_").replace(" ", "_").replace("/", "_")
             self.assertEqual(name, f"{op.split('_')[0]}_generated_{seed}_{label}_p96")
+
+
+class SpatialRecords(unittest.TestCase):
+    """Keep smoke processes distinct from the archived five-trial time series."""
+
+    def check_rows(self, text, operations, trials, count):
+        """Check the complete measured work in order, leaving timings machine-specific."""
+        rows = csv.reader(text.splitlines())
+        self.assertEqual(next(rows), ["operation", "trial", "iterations", "elapsed_ns",
+                                      "completed", "certainty"])
+        actual = []
+        for operation, trial, iterations, nanos, completed, certainty in rows:
+            self.assertGreater(int(nanos), 0)
+            actual.append((operation, trial, iterations, completed, certainty))
+        self.assertEqual(actual, [(operation, str(trial), str(count), str(count), "Exact")
+                                  for trial in range(trials) for operation in operations])
+
+    def test_spatial_completion(self):
+        """Match the command, named workflow and exact receipt for each retained probe."""
+        root = ROOT / "crates/hyperspatial/benchmarks"
+        for stem, bench, operations, series in [
+            ("smoke", "forward_local", ["prepare", "forward_local_display"], "forward-local"),
+            ("inverse", "inverse", ["inverse_receipt_display"], "inverse"),
+            ("mercator", "mercator", ["mercator_inverse_local_display"], None),
+            ("isometric", "inverse_isometric", ["inverse_isometric_ecef_local"], None),
+        ]:
+            with self.subTest(probe=stem):
+                record = json.loads((root / f"2026-10-18-{stem}-resources.json").read_text())
+                executable, flag = record["command"]
+                self.assertEqual(flag, "--test")
+                self.assertEqual(Path(executable).name.rsplit("-", 1)[0], bench)
+                self.check_rows(record["stdout"], operations, 1, 1)
+                if series:
+                    self.check_rows((root / f"2026-10-18-{series}.csv").read_text(),
+                                    operations, 5, 100)
 
 
 class PrismExchange(unittest.TestCase):

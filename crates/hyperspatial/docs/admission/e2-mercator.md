@@ -127,7 +127,11 @@ Xeon E5-2680 v2 @ 2.80 GHz. This is a native cost observation under concurrent
 validation, not an optimization or cross-library performance result.
 A separate fresh-process smoke recorded 16,620 KiB peak RSS and a 2,712,424-byte
 executable; its [resource record](../../benchmarks/2026-10-18-mercator-resources.json)
-retains the actual command, compiler and source/binary digests. These numbers
+retains the actual command, compiler and source/binary digests.
+The recorded `source_revision` identifies the parent checkout before the
+[history rewrite](../../../../docs/evidence-archive.md#history-rewrite).
+The 11 measured source and lockfile digests match the files in
+`d2a87c25b147d86c20d1d3e8530aa6691520ff1d`. These numbers
 are not allocation counts or native heap/time bounds.
 
 ## Directed and sanitized campaigns

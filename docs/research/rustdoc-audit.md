@@ -60748,6 +60748,46 @@ Local evidence branch `rustdoc-package-notices-20261220` at
 `4551ffaa383fa69ba130073a23ed301ba5579b1b` retains `docs/evidence/2026-12-20-package-notices`
 (17 files, 625,476 bytes, digest `630e3301c7f637d62fb3f8a39bf5ef533ac136d4b5221b32279f23180480f36e`).
 
+## Hyperspatial cost records and commit translations (20 December 2026)
+
+At `7b114977c80d0416fb3ee9cf9f7411291b8a71f0` the retained-input tests missed a short
+completion count, duplicate trial, downgraded certainty and misnamed
+executable. The new check in `scripts/test-benchmark-driver.py` caught
+all four controls. It compares each process with its command and
+operation names, trial ordering, positive durations, completion counts
+and exact results. The four fresh smoke invocations completed all five
+operations. The historical series separately contain 15 rows of 100
+completions. No timing comparison or heap bound follows (P35–P37).
+All 13 driver tests passed.
+
+- `crates/hyperspatial/benchmarks/2026-10-18-forward-local.csv`
+- `crates/hyperspatial/benchmarks/2026-10-18-smoke-resources.json`
+- `crates/hyperspatial/benchmarks/2026-10-18-inverse.csv`
+- `crates/hyperspatial/benchmarks/2026-10-18-inverse-resources.json`
+- `crates/hyperspatial/benchmarks/2026-10-18-mercator-resources.json`
+- `crates/hyperspatial/benchmarks/2026-10-18-isometric-resources.json`
+
+Matched the six files to their introducing revisions and all 19
+source and lockfile digests there. Both recorded base IDs map to
+the respective parent. Clarified that distinction in
+`crates/hyperspatial/docs/admission/e2-mercator.md`.
+Checked every row in `docs/history-rewrite-2026-10-20.tsv`.
+All 2,033 nonzero destinations are reachable, with 218 dropped
+entries. Author, committer and message agreed for 1,257 available
+originals. The other 994 originals were unavailable.
+
+All 161 pairs in `docs/evidence-lfs-rewrite-2026-11-21.tsv`
+matched those metadata fields with reachable replacements. Each
+tree difference was the same attributes addition and conversion
+of the 134,258,687-byte coverage archive to an LFS pointer.
+Verified its size and digest against the original blob. Formatting,
+22 inventory tests and 115 integration digests passed. Full workflows
+waived.
+
+Local evidence branch `rustdoc-spatial-resources-20261220` at
+`28497df85a79b4b6116cc1e481bfd87747c91d92` retains `docs/evidence/2026-12-20-spatial-resources`
+(16 files, 516,968 bytes, digest `b3cb62e78e8299ffa650eb478a457baf3810c227e98a043437f8093a90d30cf6`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
