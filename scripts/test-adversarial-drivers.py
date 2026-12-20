@@ -69,20 +69,39 @@ if "fuzz" in args and "run" in args and os.getenv("FAIL_TARGET") in args:
         self.assertCountEqual(re.findall(r"`(fuzz_[^`]+)`", groups),
                               [item["name"] for item in manifest["bin"]])
 
-    def test_hypervoxel_targets(self):
-        """Root commands must choose the nested package and its six documented binaries."""
-        directory = Path("crates/hypervoxel/fuzz")
+    def check_guide_runs(self, directory):
+        """Resolve root-level run examples against the guide's own fuzz package."""
         manifest = tomllib.loads((ROOT / directory / "Cargo.toml").read_text())
         targets = {item["name"] for item in manifest["bin"]}
         guide = (ROOT / directory / "README.md").read_text()
         commands = re.findall(r"^cargo (?:\+nightly )?fuzz run (.+)$", guide, re.MULTILINE)
+        self.assertTrue(commands, directory)
         examples = set()
         for command in commands:
             target, *options = command.split(" -- ", 1)[0].split()
             examples.add(target)
-            with self.subTest(target=target):
+            with self.subTest(directory=directory, target=target):
                 self.assertIn(target, targets)
                 self.assertEqual(options, ["--fuzz-dir", str(directory)])
+        return guide, targets, examples
+
+    def test_nested_guide_commands(self):
+        """Both Cargo and cargo-fuzz should target the package named by each guide."""
+        for crate in ("hyperevolution", "hypergraphics", "hyperpack", "hyperparts",
+                      "hyperphysics", "hypersdf"):
+            directory = Path("crates") / crate / "fuzz"
+            guide, _, _ = self.check_guide_runs(directory)
+            with self.subTest(directory=directory):
+                manifests = re.findall(r"^cargo check .*?--manifest-path (\S+) --bins$",
+                                       guide, re.MULTILINE)
+                self.assertEqual(manifests, [str(directory / "Cargo.toml")])
+                if crate == "hyperparts":
+                    # This standalone package ignores its generated lockfile.
+                    self.assertNotRegex(guide, r"(?m)^cargo check .*--locked\b")
+
+    def test_hypervoxel_targets(self):
+        """Check the three examples and the complete inventory of HyperVoxel binaries."""
+        guide, targets, examples = self.check_guide_runs(Path("crates/hypervoxel/fuzz"))
         self.assertTrue({"grid_address", "triangle_solid_voxelization", "hypermesh_adapter"} <= examples)
         inventory = guide.split("## Targets\n", 1)[1].split("\n## ", 1)[0]
         self.assertCountEqual(re.findall(r"^- `(\w+)`", inventory, re.MULTILINE), targets)

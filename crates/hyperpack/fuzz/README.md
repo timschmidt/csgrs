@@ -7,7 +7,10 @@ bounds, model export, analysis, objectives, snapshots, and all ten constructive
 do not choose dimensions or proposals. The assertions cover accounting, check
 counts, structural kind and snapshot presence.
 
+Run from the repository root. The second command uses nightly Rust and
+`cargo-fuzz` to start a bounded campaign in this package.
+
 ```sh
-cargo check --manifest-path fuzz/Cargo.toml --bins
-cargo +nightly fuzz run packing_invariants --fuzz-dir fuzz -- -max_total_time=30
+cargo check --locked --manifest-path crates/hyperpack/fuzz/Cargo.toml --bins
+cargo +nightly fuzz run packing_invariants --fuzz-dir crates/hyperpack/fuzz -- -max_total_time=30
 ```

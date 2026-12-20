@@ -61726,6 +61726,42 @@ Local evidence branch `rustdoc-voxel-guide-20261220` at
 `2e7fd2267893f772daec3d41e485f38d2d621dbf` retains `docs/evidence/2026-12-20-voxel-guide`
 (22 files, 528,817 bytes, digest `8e7fa42795386f7280c377abe40c78ed851cc67a3269b38b3d87711106b34dcd`).
 
+## Fuzz guide working directories (20 December 2026)
+
+At `512066bb98e7e21b458bda21bde988c6f3828737` six guides gave paths
+relative to individual crates without naming the starting directory.
+From the repository root all six check commands selected the root
+package. The corresponding run commands selected that same directory.
+`scripts/test-adversarial-drivers.py` now checks the chosen manifest
+and target. The initial 12 directory checks failed (P37).
+
+- `crates/hyperevolution/fuzz/README.md` separates the 64 fixed
+  pairs from the byte-selected crossover split.
+- `crates/hypergraphics/fuzz/README.md`,
+  `crates/hyperpack/fuzz/README.md` and
+  `crates/hyperphysics/fuzz/README.md` give repository-root commands
+  for the scene, packing and physics targets.
+- `crates/hyperparts/fuzz/README.md` names both entry points.
+  Adding `--locked` to every command failed here on a fresh checkout.
+  The ignored lockfile must be generated before locked checks.
+  The regression covers that first command.
+- `crates/hypersdf/fuzz/README.md` distinguishes the two contour
+  targets and the fixed representation matrix.
+
+Nine driver tests passed in both Python modes. Cargo-fuzz 0.13.2
+listed all nine binaries. All six check commands, private HTML, JSON
+and rendered introductions passed. Package-specific output directories
+keep both representation targets distinct. The five members without
+direct prose are derived on Hypergraphics' `SceneInput` for decoding,
+size hints and debug formatting. This does not inventory all anonymous
+callback items. No campaigns were run for these six guides. Three
+ledger tests, five evidence tests, formatting, 22 inventory cases and
+115 integration digests passed. Full workflows waived.
+
+Local evidence branch `rustdoc-fuzz-guides-20261220` at
+`657b64a9317030b5b0fcd97185fa790744652b9f` retains `docs/evidence/2026-12-20-fuzz-guides`
+(33 files, 530,199 bytes, digest `0551ba96f13a3d2a2701f6af32000532edd57af8e60afe3fd390347e72ffa94c`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

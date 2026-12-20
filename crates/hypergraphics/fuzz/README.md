@@ -7,7 +7,10 @@ conditioned approximate unprojection, and exact polygon triangulation. This
 keeps input mutations coverage-relevant instead of repeating the same full
 cross-product for every byte string.
 
+Run from the repository root. The second command uses nightly Rust and
+`cargo-fuzz` to start a bounded campaign in this package.
+
 ```sh
-cargo check --manifest-path fuzz/Cargo.toml --bins
-cargo +nightly fuzz run scene_invariants --fuzz-dir fuzz -- -max_total_time=30
+cargo check --locked --manifest-path crates/hypergraphics/fuzz/Cargo.toml --bins
+cargo +nightly fuzz run scene_invariants --fuzz-dir crates/hypergraphics/fuzz -- -max_total_time=30
 ```
