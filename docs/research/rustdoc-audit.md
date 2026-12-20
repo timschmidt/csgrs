@@ -62017,6 +62017,39 @@ Local evidence branch `rustdoc-dynamics-causes-20261220` at
 `b838799a9ff8d47958d6c821110d2ac2acea2992` retains `docs/evidence/2026-12-20-dynamics-causes`
 (34 files, 1,312,087 bytes, digest `67cf40aa78f4a996bb9a08913279f9cc42ef15489d8219b18c82f1f6781fd56f`).
 
+## Hyperdynamics retained requests and local maps (20 December 2026)
+
+At `7625b6f7b463f32621ab273d512610e131474887` the all-feature run left 17 public accessors
+uncalled. Reviewed their implementations and extended these five
+consumer tests (P6, P30, P35–P37).
+
+- `crates/hyperdynamics/tests/flow_sensitivity.rs` checks the
+  shear derivative I + tJ with J² = 0 on each 1/8 segment. Both the
+  local endpoint and the entire local tube restart from the identity.
+- `crates/hyperdynamics/tests/flow_noise_evolution.rs` checks both
+  shear directions, the retained search and candidate, shared evidence
+  and the outer polynomial used in substitution. A stopped request
+  for 3/8 reaches 1/4 before resumption.
+- `crates/hyperdynamics/tests/field_taylor_model.rs` distinguishes
+  physical state order from the polynomial binding order.
+- `crates/hyperdynamics/tests/reachability.rs` uses the retained
+  policy for the one-short retry.
+- `crates/hyperdynamics/tests/rk_proposal.rs` checks the proposer’s
+  field identity and compiled source before certification.
+
+Updated two digests in `docs/research/rustdoc-integration-status.json`.
+All 65 affected cases passed with Clippy, private HTML, JSON and
+expanded test checks. Both instrumented runs passed 224 tests and
+exited 1 on incomplete coverage. Lines rose from 5,276 to 5,328 of
+5,473, regions from 4,933 to 4,986 of 5,641 and functions from 644
+to 661 of 665. All 17 signatures left the uncovered span list.
+Branches were unmeasured. Formatting, 22 inventory regressions
+and 115 integration digests passed. Full workflows waived.
+
+Local evidence branch `rustdoc-dynamics-retention-20261220` at
+`c94239090ee67271df6fa074d0e1fb70d231d0f7` retains `docs/evidence/2026-12-20-dynamics-retention`
+(36 files, 2,861,766 bytes, digest `5cdceda8f9d64e52b12bf81840542848d0322036d4701c6fa019d364c2fcae7c`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

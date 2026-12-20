@@ -4,7 +4,7 @@ use hyperdynamics::field::{
     EnclosureBudget, EnclosurePolicy, ExpressionField, FieldDefinition,
     evolution::EvolutionOptions,
     taylor_flow::noise::{
-        FlowNoiseState,
+        FlowNoiseState, FlowNoiseStatus,
         evolution::{FlowNoiseEvolutionOptions, FlowNoiseEvolutionStatus},
     },
 };
@@ -51,7 +51,7 @@ fn automatic_horizons_preserve_reversible_shear_correlation_and_exact_time() {
             .flow_taylor(1, &mut budget)
             .unwrap();
         let report = program.integrate_noise(
-            state,
+            state.clone(),
             d(end, end, -3),
             FlowNoiseEvolutionOptions {
                 maximum_noise: 2,
@@ -70,13 +70,43 @@ fn automatic_horizons_preserve_reversible_shear_correlation_and_exact_time() {
             "{:?}",
             report.status()
         );
+        assert!(Arc::ptr_eq(report.initial(), &state));
+        assert_eq!(report.program().identity(), program.identity());
+        assert_eq!(report.program().order(), 1);
+        assert_eq!(report.requested_end(), &d(end, end, -3));
+        assert_eq!(report.reached_time(), report.requested_end());
+        assert_eq!(report.options().maximum_noise, 2);
+        assert!(!report.options().round_coefficients);
+        assert_eq!(report.options().native.maximum_step, Some(d(1, 1, -2)));
+        assert_eq!(report.policy(), budget.policy());
+        assert_eq!(report.attempts().len(), 2);
         assert_eq!(report.segments().len(), 2);
         let next = report.end_state().unwrap().clone();
         assert_eq!(next.time(), &d(end, end, -3));
         assert!(next.evidence().is_some());
-        for segment in report.segments() {
-            assert!(segment.end_state().is_some());
+        let mut prior = &state;
+        for (attempt, segment) in report.attempts().iter().zip(report.segments()) {
+            let search = attempt.search();
+            assert_eq!(search.request().start, *prior.time());
+            assert_eq!(search.request().end, *report.requested_end());
+            assert_eq!(search.request().initial, *prior.enclosure());
+            assert_eq!(search.segments().len(), 1);
+            let proposal = search.segment(0).unwrap().proposal();
+            let evidence = segment.evidence();
+            assert!(Arc::ptr_eq(evidence.initial(), prior));
+            assert!(matches!(evidence.status(), FlowNoiseStatus::Certified));
+            assert_eq!(evidence.request().end, proposal.end);
+            assert_eq!(evidence.request().candidate, proposal.candidate);
+            assert_eq!(evidence.request().maximum_noise, 2);
+            assert!(!evidence.request().round_coefficients);
+            assert_eq!(
+                evidence.composition().unwrap().outer().definition(),
+                evidence.polynomial().unwrap().definition()
+            );
+            prior = segment.end_state().unwrap();
+            assert!(Arc::ptr_eq(prior.evidence().unwrap(), evidence));
         }
+        assert!(Arc::ptr_eq(prior, &next));
         state = next;
     }
     // Exact composition (x + 3*y/8) - 3*y/8 = x for every initial pair.
@@ -205,6 +235,8 @@ fn stopped_prefix_is_explicit_and_can_seed_a_later_horizon() {
     ));
     assert!(report.end_state().is_none());
     assert_eq!(report.segments().len(), 1);
+    assert_eq!(report.requested_end(), &d(3, 3, -3));
+    assert_eq!(report.reached_time(), &d(1, 1, -2));
     let prefix = report.prefix_end_state().unwrap().clone();
     assert_eq!(prefix.time(), &d(1, 1, -2));
     let resumed = program.integrate_noise(prefix, d(3, 3, -3), Default::default(), &mut budget);

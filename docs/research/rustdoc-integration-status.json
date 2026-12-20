@@ -335,8 +335,8 @@
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "6af73c2ead87d8e85c8fd39b430a016d88fb6875a5213fc8a74199b14663c517",
       "review_base_revision": "cc91d1610",
-      "reviewed_sha256": "e0479f206d9e7fba7a16555ee740c233cf894c8e421c6b8e4d318ae221600e03",
-      "generated_scope": "Reviewed all fixtures and support declarations. Fifteen tests registered in the expanded native harness and passed, including fresh-process replay, omitted policy fields, maximum cutoff and exact rational endpoint containment."
+      "reviewed_sha256": "8f732f021e0dfbbf9a044ef8ce9747dffabc8352acbc7b6385b8b378a38f0466",
+      "generated_scope": "Reviewed all fixtures and support declarations. Fifteen tests registered in the expanded native harness and passed, including fresh-process replay, omitted policy fields, maximum cutoff and exact rational endpoint containment. Reviewed the retained search requests, shared prior states, endpoint polynomial substitution, horizon policy and distinct reached and requested times for the segment-limited run."
     },
     {
       "path": "crates/hyperdynamics/tests/flow_noise_witness.rs",
@@ -353,8 +353,8 @@
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "27300f72ea147834f4e30ea9209fb048d35871611fdb1420791822efbe597e6a",
       "review_base_revision": "3598a9cc1",
-      "reviewed_sha256": "cfc2530c7a159124328729a8861b7e7d25a1a6dcc5eb08869fcd2171ee21d9d8",
-      "generated_scope": "Reviewed all source-specific derivative assertions, analytic series brackets, conjugations, budget boundaries and fresh replays. Exclusion tests now compare the complete closed rational reference interval with the exact dyadic output. Verified all-feature and minimal sensitivity harnesses. Checked the fixed-grid shear regression at three horizons. It requires the exact dyadic numerator to grow from one to four bits at a fixed binary exponent."
+      "reviewed_sha256": "791eb4c3666be8c64cbbd0b60cf43a2c8da8852e8cf04e7d1761c543337d0224",
+      "generated_scope": "Reviewed all source-specific derivative assertions, analytic series brackets, conjugations, budget boundaries and fresh replays. Exclusion tests now compare the complete closed rational reference interval with the exact dyadic output. Verified all-feature and minimal sensitivity harnesses. Checked the fixed-grid shear regression at three horizons. It requires the exact dyadic numerator to grow from one to four bits at a fixed binary exponent. Checked each local shear endpoint and full time tube against the finite derivative series on one eighth-unit step."
     },
     {
       "path": "crates/hyperdynamics/tests/qr_evolution.rs",

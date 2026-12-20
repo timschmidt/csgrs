@@ -238,6 +238,12 @@ fn uncertain_constant_flows_keep_exact_inputs_and_feed_subsequent_operations() {
             let candidate = prepared
                 .propose(req.clone(), Default::default(), &mut b())
                 .unwrap();
+            let proposer = candidate.proposer();
+            assert_eq!(proposer.field().identity(), source.identity());
+            assert_eq!(
+                proposer.program().source().definition(),
+                source.identity().source()
+            );
             assert_eq!(candidate.proposal().start, req.start);
             assert_eq!(candidate.proposal().end, req.end);
             assert_eq!(candidate.proposal().initial, req.initial);

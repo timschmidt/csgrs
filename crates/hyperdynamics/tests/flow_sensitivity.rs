@@ -209,7 +209,14 @@ fn uncertain_shear_composes_the_exact_derivative_and_tube() {
     let expected = IntervalMatrix::new([[d(1, 1), scaled(1, 1, -1)], [d(0, 0), d(1, 1)]]).unwrap();
     assert_eq!(result.end_matrix(), Some(&expected));
     assert_eq!(result.prefix_end_matrix(), Some(&expected));
+    // The local map restarts at I on every eighth-unit segment.
+    // For J² = 0 its exact derivative I + tJ is affine in elapsed time.
+    let local_end = IntervalMatrix::new([[d(1, 1), scaled(1, 1, -3)], [d(0, 0), d(1, 1)]]).unwrap();
+    let local_tube =
+        IntervalMatrix::new([[d(1, 1), scaled(0, 1, -3)], [d(0, 0), d(1, 1)]]).unwrap();
     for (step, (a, z)) in result.steps().iter().zip(segment_times(&source)) {
+        assert_eq!(step.local_end(), &local_end);
+        assert_eq!(step.local_tube(), &local_tube);
         // The second product is exactly zero, so the series ends with no tail.
         assert_eq!(step.terms().len(), 3);
         assert_eq!(step.tail_norm_bound(), &d(0, 0));

@@ -127,6 +127,9 @@ fn exact_constant_cover_final_allowed_contribution_and_composition() {
     };
     let r = f.reach(req.clone(), options.clone(), &mut b());
     check(&r);
+    assert_eq!(r.policy().maximum_cells, options.maximum_cells);
+    assert_eq!(r.policy().maximum_evolutions, options.maximum_evolutions);
+    assert_eq!(r.policy().maximum_depth, options.maximum_depth);
     assert_eq!(r.cells().len(), 7);
     assert_eq!(r.attempts().len(), 7);
     let cover = r.end_cover().unwrap();
@@ -152,7 +155,7 @@ fn exact_constant_cover_final_allowed_contribution_and_composition() {
         req,
         ReachabilityPolicy {
             maximum_evolutions: 6,
-            ..options
+            ..r.policy().clone()
         },
         &mut b(),
     );

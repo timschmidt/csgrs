@@ -101,7 +101,12 @@ fn mixed_time_state_terms_and_native_output_composition_keep_the_binding_map() {
         state: BoxN::new([d(1, 3, 0), d(3, 5, 0)]).unwrap(),
         order: 2,
     };
-    let model = field.taylor_model(request, &mut budget()).unwrap();
+    let model = field.taylor_model(request.clone(), &mut budget()).unwrap();
+    // The field request retains physical coordinate order even though the
+    // polynomial binds its inputs as (y, time, x).
+    assert_eq!(model.request().time, request.time);
+    assert_eq!(model.request().state, request.state);
+    assert_eq!(model.request().order, request.order);
     assert_eq!(
         model.model().unwrap().request().center,
         vec![d(4, 4, 0), d(1, 1, 0), d(2, 2, 0)]
