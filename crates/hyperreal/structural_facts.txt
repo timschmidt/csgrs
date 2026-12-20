@@ -1,9 +1,42 @@
-# Candidate structural facts for hyperreal
+# Structural facts in Hyperreal
 
-This note collects inexpensive facts that could be exposed by `hyperreal`
-without forcing approximation. The goal is to help callers choose fast paths,
-domain checks, simplifications, solver predicates, and matrix/vector kernels
-without paying for high-precision evaluation.
+## Using the current API
+
+Call `Real::structural_facts` for sign, zero status, stored rational
+availability and optional magnitude evidence. Check `exact_msd` before
+using the reported exponent as an exact value. An unknown sign can
+coexist with a proof that the value is nonzero.
+
+`Real::detailed_facts` includes this base snapshot plus identity,
+rational, primitive, ordering, domain and symbolic facts. See
+`RealDetailedFacts` in src/structural.rs and the producer in
+src/real/arithmetic/facts.rs. Both queries can visit the graph and
+populate caches. Detailed facts can also normalize a lazy rational.
+Neither query requests new numerical refinement or promises a bound
+on total work.
+
+- Treat recognition flags as positive evidence. For example,
+  `exact_small_integer_i64` excludes i64::MIN. A missing rational view
+  uses false flags and a VeryLarge placeholder for storage.
+- The closed and open unit intervals here are [-1, 1] and (-1, 1).
+  Unknown domain status calls for another decision before proceeding.
+- `primitive.f32` and `primitive.f64` describe exponent ranges.
+  NormalFinite includes the highest normal exponent. Rounding the
+  significand can still overflow there. SubnormalOrUnderflows includes
+  values that round to zero. Check the actual conversion at the output
+  boundary. Keep the exact scalar for predicates.
+- Symbolic dependency flags describe the retained class. A true
+  `computable_required` can simply reflect an attached payload, even
+  for a rational with a cancellation flag.
+
+The boundary tests in tests/real_representations.rs compare exact
+dyadics with the same exponent category and different rounded results.
+
+## May 2026 design notes
+
+The remaining sections list proposed facts, uses and cost targets.
+Some became public queries. Others remain ideas for future work.
+The cost targets describe design goals for the implementation.
 
 ## Strict rule
 
@@ -28,36 +61,6 @@ Avoid in structural facts:
 
 If a query needs those costs, keep it as an explicit method rather than adding
 it to always-computed structural facts.
-
-## Existing public facts
-
-Current `RealStructuralFacts` includes:
-
-- known sign: positive, negative, zero, or unknown
-- zero status: zero, nonzero, or unknown
-- exact rational availability
-- magnitude bits for known nonzero values
-
-These should remain the minimal fast fact set.
-
-## Recommended shape
-
-Avoid bloating `RealStructuralFacts` if all callers do not need the extra data.
-Prefer a second detailed structure:
-
-```rust
-pub struct RealDetailedFacts {
-    pub base: RealStructuralFacts,
-    pub identity: IdentityFacts,
-    pub rational: RationalFacts,
-    pub domains: DomainFacts,
-    pub ordering: OrderingFacts,
-    pub symbolic: SymbolicFacts,
-}
-```
-
-The minimal facts stay cheap for hot predicates. Detailed facts can be requested
-by solvers, matrix kernels, and diagnostic tooling.
 
 ## Identity facts
 
@@ -623,7 +626,7 @@ wrong shape can slow hot paths by making every structural query heavier.
 Recommended approach:
 
 1. Keep `RealStructuralFacts` small and stable.
-2. Add `RealDetailedFacts` or targeted explicit queries for richer facts.
+2. Put richer facts in `RealDetailedFacts` or targeted queries.
 3. Derive detailed facts lazily and benchmark callers that use them.
 4. Add trace counters for detailed-fact requests.
 5. Keep a fact only if targeted benches show it prevents more expensive work

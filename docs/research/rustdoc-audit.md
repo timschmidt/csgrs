@@ -61045,6 +61045,40 @@ Local evidence branch `rustdoc-drc-example-20261220` at
 `9bdafb8b9a2f80edcf778f5d950d8939e1974980` retains `docs/evidence/2026-12-20-drc-example`
 (99 files, 6,049,609 bytes, digest `fdae74fbf5ba10a6f90b18c2c545db992fd43ec3f5ed6c31dc3159acc7c860da`).
 
+## Exact rational overflow at the finite export boundary (20 December 2026)
+
+At `f16971ea6877cab5d16e7fee982e8679439b74e0` a rational exactly halfway from
+binary64 MAX to the next power of two could export as finite. The
+rational owner already declined this value. The generic estimate
+truncated it on retry. With an attached idle cancellation flag the
+binary32 tie could also saturate (P1, P3, P4, P6, P26, P29, P35–P37).
+
+- `crates/hyperreal/src/real/convert.rs` preserves nearest-even
+  overflow for the unit basis, keeping the tiny-exponent fallback
+  and existing abort handling. `docs/MIGRATIONS.md` records the change.
+- `crates/hyperreal/tests/real_representations.rs` covers both signs,
+  MAX, the midpoint and neighbors, subnormal ties, repeated reads and
+  structural facts with and without the flag.
+- `crates/hyperreal/structural_facts.txt` separates the proposal from
+  current storage, accessors and cache behavior.
+
+Five feature selections passed 36/38/42/46/46 library and 9/9/9/9/11
+integration cases, plus four rounding cases, 20 acceptance tests, Clippy
+and private docs. The default and full inventories found descriptions for
+33 conversion items and all 9 and 11 tests. Both pinned verifier gates
+reported 614 units and zero errors. Thirteen groups remain open and
+baseline qualification is pending. These subproofs do not cover rounding.
+
+Downstream passes include 20 Hyperlattice library cases, a disposable
+point export regression and 21 vector cases, 258 Hyperlimit tests,
+15 Hypercurve projection tests and 45 HyperDRC cases on final inputs. Formatting,
+22 inventory tests and 115 integration digests passed. Full workflows
+waived.
+
+Local evidence branch `rustdoc-primitive-facts-20261220` at
+`6b210b21fe34863f69e3eee8d55a231b166135e0` retains `docs/evidence/2026-12-20-primitive-facts`
+(37 files, 882,966 bytes, digest `cf34d120d835e4936e42ff96d37b07cea51cca346f9be5efee3eabfb8befcd86`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

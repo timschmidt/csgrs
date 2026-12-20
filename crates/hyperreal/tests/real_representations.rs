@@ -1175,3 +1175,69 @@ fn definition_debug_tracks_recipes_without_runtime_state() {
         recipe
     );
 }
+
+/// The highest normal exponent also contains values that round to infinity.
+/// At the other end, the tie at half a least subnormal rounds to even zero.
+#[test]
+fn primitive_exponent_bands_do_not_decide_rounding() {
+    let power = |exponent| Real::from(2).powi_i64(exponent).unwrap();
+    for (top, precision, least) in [(128, 24, -149), (1024, 53, -1074)] {
+        let limit = power(top);
+        let ulp = power(top - precision);
+        let maximum = &limit - &ulp;
+        let halfway = &limit - power(top - precision - 1);
+        let subnormal = power(least);
+        let half_subnormal = power(least - 1);
+        for (sign, attached) in [(-1, false), (1, false), (-1, true), (1, true)] {
+            let signed = |x: &Real| {
+                let mut value = x * Real::from(sign);
+                if attached {
+                    value.abort(Arc::new(AtomicBool::new(false)));
+                }
+                value
+            };
+            let maximum = signed(&maximum);
+            let below = signed(&(&halfway - Real::one()));
+            let above = signed(&(&halfway + Real::one()));
+            let halfway = signed(&halfway);
+            let subnormal = signed(&subnormal);
+            let half_subnormal = signed(&half_subnormal);
+            let status = |x: &Real| {
+                let facts = x.detailed_facts().primitive;
+                if top == 128 { facts.f32 } else { facts.f64 }
+            };
+            assert_eq!(status(&maximum), PrimitiveFloatStatus::NormalFinite);
+            assert_eq!(status(&halfway), PrimitiveFloatStatus::NormalFinite);
+            assert_eq!(status(&signed(&limit)), PrimitiveFloatStatus::Overflows);
+            for tiny in [&subnormal, &half_subnormal] {
+                assert_eq!(status(tiny), PrimitiveFloatStatus::SubnormalOrUnderflows);
+            }
+            if top == 128 {
+                let sign = sign as f32;
+                assert_eq!(maximum.to_f32_lossy(), Some(sign * f32::MAX));
+                assert_eq!(below.to_f32_lossy(), Some(sign * f32::MAX));
+                assert_eq!(halfway.to_f32_lossy(), None);
+                assert_eq!(above.to_f32_lossy(), None);
+                assert_eq!(halfway.to_f32_lossy(), None, "warm overflow");
+                assert_eq!(subnormal.to_f32_lossy(), Some(sign * f32::from_bits(1)));
+                assert_eq!(
+                    half_subnormal.to_f32_lossy().unwrap().to_bits(),
+                    (sign * 0.0).to_bits()
+                );
+            } else {
+                let sign = f64::from(sign);
+                assert_eq!(maximum.to_f64_lossy(), Some(sign * f64::MAX));
+                assert_eq!(halfway.exact_rational().unwrap().to_f64_lossy(), None);
+                assert_eq!(below.to_f64_lossy(), Some(sign * f64::MAX));
+                assert_eq!(halfway.to_f64_lossy(), None);
+                assert_eq!(above.to_f64_lossy(), None);
+                assert_eq!(halfway.to_f64_lossy(), None, "warm overflow");
+                assert_eq!(subnormal.to_f64_lossy(), Some(sign * f64::from_bits(1)));
+                assert_eq!(
+                    half_subnormal.to_f64_lossy().unwrap().to_bits(),
+                    (sign * 0.0).to_bits()
+                );
+            }
+        }
+    }
+}

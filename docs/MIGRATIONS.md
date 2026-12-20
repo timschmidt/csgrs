@@ -5,6 +5,17 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperreal borrowed rational float overflow (2026-12-20)
+
+Handle `None` at the overflow midpoint and above for exact rational
+`Real` values. The binary64 midpoint is 2^1024 − 2^970 and the binary32
+midpoint is 2^128 − 2^103. The same magnitude limits apply to negative
+values. A generic estimate could previously return a signed maximum,
+including for binary32 with a cancellation flag attached. An unset flag
+now retains rational rounding. Review cached exports near the limits.
+The structural `NormalFinite` category still describes the exponent
+alone. Symbolic approximations have separate rounding limitations.
+
 ## HyperDRC straight KiCad tracks (2026-12-20)
 
 Regenerate version 22 board reports, compare findings and review waivers

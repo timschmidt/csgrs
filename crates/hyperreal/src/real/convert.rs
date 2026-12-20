@@ -343,8 +343,9 @@ impl Real {
     ///
     /// Some(0.0) can mean unresolved sign rather than a proved zero. The generic
     /// route searches sign/magnitude to -150 and uses unguarded significand bits;
-    /// a plain rational uses a binary64 shortcut only away from binary32 ties,
-    /// otherwise the rational owner's correctly-rounded conversion. There is no
+    /// a plain rational can reuse a binary64 result away from binary32 ties.
+    /// Near ties the rational owner rounds directly. A rational with an
+    /// attached, unset cancellation flag also uses direct rounding. There is no
     /// universal directed-error or correctly-rounded guarantee for symbolic inputs.
     ///
     /// With either cache feature, read reusable F64 views; cached-f32-approx also
@@ -381,7 +382,8 @@ impl Real {
     }
 
     /// Compute a binary32 projection without consulting the primitive cache first.
-    /// Plain nonzero rationals attempt binary64 narrowing then exact rational tie
+    /// An exact rational with a materialized unit basis rounds directly unless
+    /// already aborted. Plain nonzero rationals try binary64 narrowing and tie
     /// resolution. In the f64-only feature configuration this can still store a
     /// proposal: "uncached" does not mean cache-pure. The generic path folds before
     /// sign refinement, preserves known underflow sign, maps unknown sign to +0,
@@ -391,6 +393,12 @@ impl Real {
         const NEG_BITS: u32 = 0x8000_0000;
         /// Primitive IEEE exponent-field mask; trailing zeros locate its packing shift.
         const EXP_BITS: u32 = 0x7f80_0000;
+
+        // Attaching a cancellation flag materializes the unit basis.
+        // It does not change the exact rational or its rounding at a tie.
+        if matches!(self.class, Class::One) && self.computable.is_some() && !self.is_aborted() {
+            return self.rational.to_f32_correctly_rounded();
+        }
 
         if matches!(self.class, Class::One)
             && self.computable.is_none()
@@ -627,6 +635,11 @@ impl Real {
     /// exact-computation rule that approximate values are views with proof
     /// obligations, not replacements for exact decisions.
     ///
+    /// An exact rational uses nearest-even rounding unless already aborted.
+    /// At the midpoint above the largest finite value, rounding overflows
+    /// even though the input exponent still lies in the normal range.
+    /// The same rule applies with an attached, unset cancellation flag.
+    ///
     /// F64 cache lookup and storage occur even without cached-f64-approx. A miss
     /// can upgrade an F32 entry; store finite/overflow results only when not aborted.
     /// Symbolic shortcuts use ordinary host floating arithmetic. The generic path
@@ -647,7 +660,7 @@ impl Real {
         value
     }
 
-    /// Try plain rational conversion, unit-scale symbolic constants, then scaled
+    /// Try exact rational conversion, unit-scale symbolic constants, then scaled
     /// symbolic host-float formulas before the generic folded graph. Failed or
     /// nonfinite shortcuts fall through. Generic sign/magnitude searches stop at
     /// -1075; missing sign/magnitude returns +0, while overflow returns None.
@@ -661,15 +674,15 @@ impl Real {
 
         use crate::real::Class;
 
-        if matches!(self.class, Class::One)
-            && self.computable.is_none()
-            && self.abort_signal().is_none()
-            && let fast @ Some(_) = self.rational.to_f64_lossy()
-        {
-            // Exact rationals can often be rounded to f64 without touching the
-            // lazy computable tree. This matters for matrix/predicate code that
-            // asks for approximate centers of plain scalar data.
-            return fast;
+        if matches!(self.class, Class::One) && !self.is_aborted() {
+            // Retain the rational owner's nearest-even overflow decision.
+            // A generic significand estimate can truncate the midpoint to MAX.
+            // Only an out-of-range negative exponent can make a tiny rational
+            // decline this conversion. Preserve its existing underflow fallback.
+            let rounded = self.rational.to_f64_lossy();
+            if rounded.is_some() || !self.rational.abs_cmp_one_structural().is_lt() {
+                return rounded;
+            }
         }
 
         if self.rational.is_one() {
