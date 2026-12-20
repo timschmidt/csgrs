@@ -2,6 +2,7 @@
 
 Status: Accepted
 Date: 2026-07-29
+Amended: 2026-12-20 (strict scopes and certified comparison)
 
 ## Context
 
@@ -15,9 +16,9 @@ topological decision. Vertex incidence, edge closure, loop nesting, surface
 membership, orientation, and Boolean classification all depend on mathematical
 predicates.
 
-The existing HyperBREP implementation contains direct point equality and
-`Real::partial_cmp` in authoritative paths. The clean-break rebuild needs one
-contract before it introduces final geometry and topology types.
+The pre-rebuild kernel used direct point equality and `Real::partial_cmp`
+in authoritative paths. This decision establishes the predicate contract
+for the geometry and topology APIs.
 
 ## Decision
 
@@ -34,15 +35,16 @@ comparison is fallible and strictly certified. Generic polynomial arithmetic
 remains in Hypersolve; Hypercurve owns the reused root/chart evidence. HyperBREP
 composes this authority into spatial incidence without a second solver.
 
-The current retained-parameter API covers spatial inverse queries and
-comparison. `GeometricPoint3` retains selected images of lines, rational
-Béziers and finite NURBS, with exact comparison, bounds and invertible affine
-transforms. Topological vertices store these points; `ParameterRange` retains
+The retained-parameter API covers spatial inverse queries and comparison.
+`GeometricPoint3` can retain selected curve and surface images. The available
+comparison, bounds and affine operations depend on the carrier. Topological
+vertices store these points. `ParameterRange` retains
 canonical selected edge trims separately from authored `ParameterDomain`
 coefficients. Exact edge subdivision retains every incident pcurve's source
-chart and correspondence. Full selected archive replay and arbitrary selected
-surface/contact validation remain open. Existing materialization requirements
-remain explicit typed blockers at those consumers. Selected conic angles return
+chart and correspondence. [Selected archive replay](../SELECTED_ARCHIVE.md)
+covers the versioned record grammar. General selected surface and contact
+validation remains open. Consumers that require independent coordinates
+must report their absence explicitly. Selected conic angles return
 `UnsupportedSelectedEvaluation`; they are never reinterpreted as rational
 chart coordinates. See the
 [current contract](../ARCHITECTURE.md#retained-inverse-parameters).
@@ -83,10 +85,11 @@ The only allowed structural-fact use in HyperBREP is conservative scheduling:
 selecting a certified fast path, eliminating work already proved irrelevant, or
 choosing an arithmetic kernel. Missing structural facts cannot decide geometry.
 
-Fallible public BREP entry points enter the crate's strict operation scope.
-It calls `hypercurve::evaluate_under(PredicatePolicy::STRICT, ...)` so an
-enclosing Hypercurve provisional or display-preview scope cannot authorize a
-BREP decision. The caller's scope is restored on return and unwinding. Scalar
+Predicate-bearing BREP entry points use the crate's
+[strict operation scope](../../src/context.rs). It calls
+`hypercurve::with_strict_topology` so ambient and nested provisional or
+display-preview callbacks cannot authorize an approximate principal curve
+decision. The caller's scope is restored on return and unwinding. Scalar
 and spatial predicates continue to receive Hyperlimit's explicit strict policy.
 New predicate-bearing entry points must establish this authority before any
 principal Hypercurve call. Reading immutable records and metadata requires no
@@ -154,8 +157,9 @@ work accept a named resource/refinement policy. The policy controls time,
 refinement, expression growth, or fallback availability; it does not redefine
 geometric equality.
 
-The default policy must preserve exact semantics by returning an unresolved
-error when its resource bound is reached.
+A reached resource limit must produce a typed resource failure. A predicate
+that cannot decide within its supported methods retains its uncertainty.
+The two outcomes have different recovery paths.
 
 Derivative jet storage checks both the entry count and its byte layout before
 allocation. An unaddressable buffer returns `Numeric(OutOfRange)`; allocator
@@ -189,7 +193,10 @@ operations such as tessellation.
 - Point evaluation and topological correspondence borrow `&Parameter` when
   ownership is unnecessary. Native coefficient algorithms borrow `&Real` and
   report an explicit blocker if the required stored view is unavailable.
-- IDs and direction/role enums implement `Eq`, `Ord`, and `Hash`.
+- The trait target for IDs and direction/role enums is `Eq`, `Ord` and
+  `Hash`. Typed slot IDs implement all three. `Direction` and `Orientation`
+  currently implement `Eq` and `Hash`. Use their explicit reversal rules
+  to change traversal or orientation.
 - Geometry records keep fields private.
 - Constructors return `Result`; geometric input never causes a public panic.
 - A successful `Model` guarantees its documented invariants.
@@ -210,20 +217,20 @@ The test suite must include:
 - exact loop closure across distinct coordinate representations;
 - vertex classification using semantic rather than structural equality.
 
-The canonical representation-distinct equality fixture is:
+The [executable example on `STRICT_PREDICATES`](../../src/lib.rs)
+compares `Real::pi() + Real::e()` with `Real::e() + Real::pi()`.
+Their stored representations differ. Passing the strict policy as the
+third argument to `hyperlimit::compare_reals` gives a decided
+`Ordering::Equal` with `Certainty::Exact`. The example carries both values
+into `Parameter::compare` and requires the same mathematical order.
 
-```rust
-let left = Real::pi() + Real::e();
-let right = Real::e() + Real::pi();
-
-assert_ne!(left, right); // representation relation
-assert_eq!(compare_reals(&left, &right).value(), None);
-```
-
-The expressions are mathematically equal by commutativity, but the current
-bounded predicate implementation does not certify that identity. The required
-kernel behavior is therefore `Unknown`, not `false`. Separate fixtures cover
-certified equality when the scalar layer has a proof route.
+The [retained parameter tests](../../tests/retained_parameters.rs) exercise
+an undecided order separately. For a small positive difference of
+exponentials, the strict comparison of one with one plus that difference
+returns `GeometryError::PredicateUnresolved` even inside a provisional
+callback. That failure cannot justify merging the parameters. The
+[work budget tests](../../tests/work_budget.rs) separately check exhaustion,
+retry and restoration of strict scopes.
 
 ## Consequences
 

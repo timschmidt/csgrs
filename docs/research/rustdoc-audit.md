@@ -62119,6 +62119,46 @@ Local evidence branch `rustdoc-brep-surface-domain-20261220` at
 `7287fb046a0b8c7e5166a6209b49976e9b00a8ce` retains `docs/evidence/2026-12-20-brep-surface-domain`
 (32 files, 605,522 bytes, digest `aaf72e33317a177df459acc9e23df08f4cef5bbb79c74193c919dc859d5e77ec`).
 
+## HyperBRep decision and ownership records (20 December 2026)
+
+Reviewed `crates/hyperbrep/docs/architecture/0001-exact-decision-contract.md`
+and `crates/hyperbrep/docs/architecture/0002-model-ownership-and-validity.md`
+in full (P6, P19, P20, P30, P37). At `efe29913ba1b60b8c443facea614fa9e5289abb4` the comparison
+example lacked the required policy argument (E0061). With the strict
+policy, π + e and e + π are structurally unequal but compare exactly
+equal. The new doctest in `crates/hyperbrep/src/lib.rs` checks certainty
+and the corresponding parameter comparison. The separate positive
+exponential difference still gives a typed undecided comparison even
+inside an ambient provisional call. The strict scope uses
+`with_strict_topology`. Recorded the direction and orientation trait
+gap separately from the target.
+
+Checked builder publication, key lifetime, face boundaries, operation
+scopes and version 17 replay. The keys’ construction scope holds a
+weak reference to the published arena. The second record had required
+an outer wire for every face and described selected replay as absent.
+A doctest on `FaceRef::outer` in
+`crates/hyperbrep/src/ownership/references.rs` constructs a sphere,
+checks the boundaryless face and repeats the checks after JSON
+validation under a new revision identity.
+
+All 37 ownership, selected replay, retained parameter and work budget
+integration cases passed, plus the sphere and weak publication unit
+tests. Six runnable and two compile-fail doctests passed under both
+default and all features. Private HTML and JSON passed with warnings denied.
+The two source files had 290 and 292 documented items respectively
+by configuration, plus ten derived clone and ten derived formatting
+methods without direct prose. Crate-wide ordinary private pages linked
+all 781 and 804 derived methods to trait documentation. Matching
+hidden-item checks exited 1 with 35 and 37 unmatched compiler-generated
+`Eq::assert_fields_are_eq` methods respectively. These remain separate
+findings. Focused Clippy, local links, formatting, 22 inventory
+regressions and 115 review digests passed. Full workflows waived.
+
+Local evidence branch `rustdoc-brep-decision-contract-20261220` at
+`6d5a969bb9d28f1731de4922e9e251e4dc5194c5` retains `docs/evidence/2026-12-20-brep-decision-contract`
+(36 files, 569,332 bytes, digest `18975f795c69da310c881297cbe66ab717207c624adc52125dd5225bf7729034`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

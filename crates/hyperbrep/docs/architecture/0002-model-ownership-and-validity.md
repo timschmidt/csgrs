@@ -3,14 +3,14 @@
 Status: Accepted
 Date: 2026-07-29
 Amended: 2026-10-14 (model-bound public references)
+Amended: 2026-12-20 (publication, boundaryless faces and replay)
 
 ## Context
 
-The old API exposes mutable topology records and vectors. Edges have no curve,
-edge uses have no pcurve, loops are nested values, and most operations rebuild
-identifier maps before they can query adjacency. Invalid state is normal, so
-ordinary callers must ask a family of readiness reports whether a value is
-usable.
+The old API exposed mutable topology records and vectors. Edges lacked
+curves, edge uses lacked pcurves, and most operations rebuilt identifier maps
+to query adjacency. Callers needed readiness reports to determine whether
+they could use a value.
 
 The replacement needs stable identity, compact lookup, immutable sharing,
 transactional editing, and validity guarantees strong enough for conventional
@@ -52,10 +52,12 @@ Applying those contracts to immutable, borrowed revisions is this design's
 ownership argument; neither operation establishes geometric equality.
 
 `ModelBuilder` issues typed keys carrying an `Arc` construction scope. It
-checks every input key before mutating its staged arenas. Finishing consumes
-the builder and retains that scope in the published model, so keys can resolve
-there and in clones. They do not resolve after transform, edit commit or
-decode. Ordinary arena records remain compact and do not carry scope tokens.
+checks every input key before mutating its staged arenas. A successful
+`finish` consumes the builder and binds the scope once to a weak reference
+to the [published arena](../../src/topology/model.rs). Keys resolve in that
+model and its clones. Keeping a key reserves the allocation identity without
+keeping the model data or its caches alive. The key cannot resolve in a
+transformed, edited or decoded revision.
 
 The [public ownership layer](../../src/ownership/mod.rs) is the sole exported
 topology API. The private arena algorithms retain their compact indexing;
@@ -72,8 +74,12 @@ results own `BodySet` or `SheetSet`; their iterators return bound references.
 - `EdgeUse` references an edge, direction, face-local `Pcurve`, and exact
   parameter correspondence.
 - `Wire` owns an ordered sequence of edge uses.
-- `Face` references one surface, one outer wire, and zero or more inner wires.
-- `Shell` owns oriented faces.
+- A trimmed `Face` references one surface, one outer wire and zero or more
+  inner wires. A whole-surface face has no wires. The
+  [builder](../../src/ownership/staging.rs) admits this second form for a
+  sphere. `FaceRef::outer()` returns `None` and `FaceRef::inner()` is empty.
+- A `Shell` owns oriented faces. Open sheets may be published without
+  claiming that they enclose a solid.
 - `Solid` owns one outer shell and zero or more void shells.
 
 Model indexes retain all reverse adjacency required by ordinary queries.
@@ -120,7 +126,11 @@ connectivity, ownership and the actual parameter correspondence. Replacing a
 vertex, carrier or topology record invalidates those inherited proofs.
 Selected points and ranges remain exact through subdivision and transforms;
 unavailable stored views produce typed blockers in scalar-only consumers.
-Selected graph archives and their untrusted replay are not yet implemented.
+The [native archive](../SELECTED_ARCHIVE.md) supports selected definitions
+within its versioned grammar. `RawModel::from_json` checks input limits
+and decodes an untrusted archive. `validate` reconstructs the admitted
+geometry and checks the topology before publishing an independent revision.
+Neither the input limits nor successful decoding certify geometric validity.
 
 ### Invariants
 
@@ -134,8 +144,9 @@ A `Model` guarantees:
 - the edge curve and surface-evaluated pcurve have a certified identical image
   over the edge-use domain;
 - face boundaries have certified orientation and nesting;
-- manifold shell edges have two opposite uses;
-- shell and solid orientation/nesting are certified;
+- each regular edge of a solid shell has two opposite uses and the vertex
+  links satisfy the manifold checks;
+- solid boundaries have certified orientation and cavity nesting;
 - unsupported geometry is not present as a supported canonical record.
 
 During staged implementation, `finish()` rejects combinations for which these
@@ -148,10 +159,10 @@ or operation returns the conventional model object or measurement. Detailed
 evidence is retained by validation and operation errors and may be requested
 for diagnostics.
 
-Explicit shared operation contexts, bounded resource accounting, detailed
-decision receipts, mandatory boundary provenance and generated host-handle
-registries remain unfinished WP01/WP17 work. This ownership amendment does not
-claim those contracts are implemented.
+[OperationContext](../ARCHITECTURE.md#operation-scopes) shares instrumented
+root refinements and algebraic promotions across a synchronous evaluation.
+Total work and memory bounds, detailed decision receipts, mandatory boundary
+provenance and generated host-handle registries remain open.
 
 ## Consequences
 

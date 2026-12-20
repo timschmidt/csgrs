@@ -291,7 +291,31 @@ impl<'a> FaceRef<'a> {
     pub fn orientation(self) -> Orientation {
         self.record().orientation()
     }
-    /// Returns the outer trim, absent for a whole closed support.
+    /// Return the outer trim of this face in its own model revision.
+    ///
+    /// A whole sphere has no boundary wires. In that case this returns
+    /// `None`, [`Self::inner`] is empty and [`Self::is_whole_surface`] is true.
+    /// Trimmed faces on a sphere still have an outer wire.
+    ///
+    /// ```
+    /// use hyperbrep::{ArchiveLimits, RawModel, Real, builder};
+    ///
+    /// let model = builder::sphere(Real::one())?.into_model();
+    /// let face = model.faces().next().unwrap();
+    /// assert!(face.is_whole_surface());
+    /// assert!(face.outer().is_none());
+    /// assert_eq!(face.inner().len(), 0);
+    ///
+    /// let raw = RawModel::from_json(&model.to_json()?, &ArchiveLimits::default())?;
+    /// let replay = raw.validate()?;
+    /// let restored = replay.faces().next().unwrap();
+    /// assert_ne!(restored, face); // Different revisions.
+    /// assert!(restored.is_whole_surface());
+    /// assert!(restored.outer().is_none());
+    /// assert_eq!(restored.inner().len(), 0);
+    /// assert_eq!(replay.counts().edges, 0);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn outer(self) -> Option<WireRef<'a>> {
         self.record().outer().map(|id| WireRef {
             model: self.model,

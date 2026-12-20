@@ -36,6 +36,33 @@ mod meshing;
 /// HyperBREP does not reinterpret an unresolved predicate as equality. Derived
 /// approximate products such as chordal tessellations remain outside the
 /// authoritative BREP topology.
+///
+/// Two different expression trees can represent the same real number.
+/// Inspect the predicate's certainty before using the result. For a pair
+/// of represented [`Parameter`] values, [`Parameter::compare`] propagates
+/// an undecided order as [`GeometryError::PredicateUnresolved`].
+///
+/// ```
+/// use hyperbrep::{Parameter, Real, STRICT_PREDICATES};
+/// use hyperlimit::{Certainty, PredicateOutcome, compare_reals};
+/// use std::cmp::Ordering;
+///
+/// let left = Real::pi() + Real::e();
+/// let right = Real::e() + Real::pi();
+/// assert_ne!(left, right); // Different stored representations.
+/// assert!(matches!(
+///     compare_reals(&left, &right, STRICT_PREDICATES),
+///     PredicateOutcome::Decided {
+///         value: Ordering::Equal,
+///         certainty: Certainty::Exact,
+///         ..
+///     }
+/// ));
+/// let a = Parameter::from_real(left);
+/// let b = Parameter::from_real(right);
+/// assert_eq!(a.compare(&b)?, Ordering::Equal);
+/// # Ok::<(), hyperbrep::GeometryError>(())
+/// ```
 pub const STRICT_PREDICATES: hyperlimit::PredicatePolicy = hyperlimit::PredicatePolicy::STRICT;
 
 /// Explicit finite-refinement policy for test oracles that compare independently
