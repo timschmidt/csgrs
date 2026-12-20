@@ -61295,6 +61295,40 @@ Local evidence branch `rustdoc-manuscript-tables-20261220` at
 `0bb4ab59d742953a6bf9f50dfb5e4f01740022d5` retains `docs/evidence/2026-12-20-manuscript-tables`
 (24 files, 581,281 bytes, digest `7ddd3baab5fe7d07441cef40d9c7715cfa7405ff9b89ba9571a4f0c79eb67c7e`).
 
+## Scalar tangent witnesses for Boolean cusp decisions (20 December 2026)
+
+At `147af30b98b58043dc0be0114ba822f09f148d74` an optional vector query returned the
+cached second derivative (0, 4) after denied work. It could also turn a
+refused source projection into a missing vector. This reproduces the
+helper failure separately from the enclosing operation's budget check.
+
+In `crates/hypercurve/src/bezier_algebraic_image.rs` the private
+query now returns a classified optional vector, checks the active
+scope and preserves the source promotion result. In
+`crates/hypercurve/src/curve_region_boolean/regularization.rs`
+the cusp decision consumes both the point and vector witnesses without
+hiding a refusal from either. Absent coordinates still permit a
+selected-field proof (P6, P11, P14, P17, P35–P37).
+
+`crates/hypercurve/src/bezier_algebraic_image/quotient_tests.rs`
+checks an irrational first derivative with one scalar witness, a
+fully represented second derivative and joint projection of retained
+expressions at rational and irrational parameters. Both policies
+preserve denial and fresh retry.
+
+Seventeen focused cases per configuration passed. Private Rustdoc
+counted 206 documented items and 32 derived members in the three
+files per inventory. All 2,846 default and 2,914 full test registrations
+had descriptions. Strict all-feature library and test Clippy passed.
+Downstream checks passed three cusp promotion, 41 Boolean, 11 work
+budget, one circular SVG replay and seven internal cusp cases,
+including another offset of a split parallel. Formatting, 22 inventory
+tests and 115 integration digests passed. Full workflows waived.
+
+Local evidence branch `rustdoc-tangent-witness-20261220` at
+`2063b0dc3ef00b4090339228ece1057b3ea6ab50` retains `docs/evidence/2026-12-20-tangent-witness`
+(20 files, 1,103,067 bytes, digest `d87670a917e4065b5ca9561074ed9c9a94e2f28f4fa992490da6eea3d664474e`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -61540,9 +61574,7 @@ lineage retention. Trace the final sign checks in optional Bernstein
 isolation. Check the
 remaining split denominator diagnostics for poles versus missing signs
 and the ordering of duplicate cuts that become comparable during sorting.
-Check failures inside specialized carrier
-restriction after event ordering and the optional access to an exact tangent when only one component
-is available.
+Check failures inside specialized carrier restriction after event ordering.
 In `crates/hypercurve/src/bezier_arrangement.rs`, audit storage growth
 in endpoint, adjacency and traversal index collections.
 Follow resource refusals through the remaining parallel endpoint and

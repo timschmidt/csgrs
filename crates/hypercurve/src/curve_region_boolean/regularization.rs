@@ -2055,9 +2055,17 @@ impl<'a> CurveRegionBooleanContext<'a> {
             Classification::Decided(tangent) => tangent,
             Classification::Uncertain(reason) => return Err(self.blocked(carrier_index, reason)),
         };
+        let invalid = |cause| self.invalid(carrier_index, cause);
         let (Some(representative_point), Some((mut tangent_x, mut tangent_y))) = (
-            representative.exact_point(&self.data.policy),
-            tangent.exact_vector(&self.data.policy),
+            representative
+                .scalar_point_witness(&self.data.policy)
+                .map(crate::policy::optional_specialization)
+                .and_then(crate::policy::require_projection)
+                .map_err(invalid)?,
+            tangent
+                .scalar_vector_witness(&self.data.policy)
+                .and_then(crate::policy::require_projection)
+                .map_err(invalid)?,
         ) else {
             match self.regularized_algebraic_cusp_fragment_decision_in_selected_field(
                 carrier_index,

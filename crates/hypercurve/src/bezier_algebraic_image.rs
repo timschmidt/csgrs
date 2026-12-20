@@ -2415,33 +2415,43 @@ impl RationalBezierAlgebraicTangentImage2 {
         ))
     }
 
-    /// Returns the derivative as two represented [`Real`] values when both
-    /// exact point witnesses are already present in the retained image.
+    /// Return both scalar components together or decline the scalar chart.
     ///
-    /// This is deliberately not an approximation or a request to construct a
-    /// larger algebraic-number tower. Retained Real-coefficient expressions
-    /// are evaluated directly when their shared source root has materialized
-    /// as an exact point; otherwise only exact point witnesses already proved
-    /// by Hypersolve are accepted.
-    pub(crate) fn exact_vector(&self, policy: &CurveContext) -> Option<(Real, Real)> {
-        if let Some(expression) = self.retained_expression()
-            && let Ok(Classification::Decided(Some(parameter))) = expression
-                .parameter
-                .represented_exact_point_with_policy(policy)
-        {
-            let denominator = Real::eval_poly(&expression.denominator, &parameter);
-            if let (Ok(dx), Ok(dy)) = (
-                Real::eval_poly(&expression.dx_numerator, &parameter) / &denominator,
-                Real::eval_poly(&expression.dy_numerator, &parameter) / denominator,
-            ) {
-                return Some((dx, dy));
+    /// Evaluate retained numerators only at a represented source parameter.
+    /// Otherwise use existing exact coordinate witnesses, without projecting
+    /// a new root. If either witness is absent the selected-field derivative
+    /// remains available. Work and storage refusals stop the attempt even
+    /// when both coordinate witnesses were cached.
+    pub(crate) fn scalar_vector_witness(
+        &self,
+        policy: &CurveContext,
+    ) -> CurveResult<Classification<Option<(Real, Real)>>> {
+        classify_result_with_work(|| {
+            if let Some(expression) = self.retained_expression() {
+                let Some(parameter) = decided!(
+                    optional_specialization(
+                        expression
+                            .parameter
+                            .represented_exact_point_with_policy(policy)?
+                    ),
+                    Ok
+                ) else {
+                    return Ok(Classification::Decided(None));
+                };
+                let denominator = Real::eval_poly(&expression.denominator, &parameter);
+                let dx = Real::eval_poly(&expression.dx_numerator, &parameter) / &denominator;
+                let dy = Real::eval_poly(&expression.dy_numerator, &parameter) / denominator;
+                return Ok(Classification::Decided(dx.ok().zip(dy.ok())));
             }
-        }
-
-        Some((
-            self.dx()?.representation()?.exact_point_witness()?.clone(),
-            self.dy()?.representation()?.exact_point_witness()?.clone(),
-        ))
+            let witness = |axis: &BezierAlgebraicRationalCoordinateImage| {
+                axis.representation()?.exact_point_witness().cloned()
+            };
+            Ok(Classification::Decided(
+                self.dx()
+                    .and_then(witness)
+                    .and_then(|dx| self.dy().and_then(witness).map(|dy| (dx, dy))),
+            ))
+        })
     }
 }
 

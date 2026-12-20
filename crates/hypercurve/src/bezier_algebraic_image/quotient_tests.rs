@@ -291,7 +291,10 @@ fn cached_prefix() {
         let root = sqrt_half_parameter();
         let derivatives = |n| curve.derivatives_at_algebraic_parameter(&root, n, &policy);
         let initial = decided_ok(derivatives(2));
-        assert_eq!(initial[1].exact_vector(&policy), Some((r!(4), r!(8))));
+        assert_eq!(
+            decided_ok(initial[1].scalar_vector_witness(&policy)),
+            Some((r!(4), r!(8)))
+        );
         let prefix = decided_ok(derivatives(1));
         assert_eq!(prefix, initial[..1]);
         assert_eq!(
@@ -304,8 +307,83 @@ fn cached_prefix() {
         );
         assert!(decided(root.cached_rational_quadratic_derivative_images(&curve, 3)).is_none());
         assert_eq!(
-            decided_ok(derivatives(3))[2].exact_vector(&policy),
+            decided_ok(decided_ok(derivatives(3))[2].scalar_vector_witness(&policy)),
             Some((r!(0), r!(0)))
         );
+    }
+}
+
+/// At t = sqrt(1/2), (2t, 2t²) has velocity (2, 4t). A single
+/// scalar coordinate cannot stand in for a vector. With both
+/// witnesses present a prior denial still precludes publication.
+#[test]
+fn optional_velocity_requires_both_coordinates_and_live_work() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let root = sqrt_half_parameter();
+        let curve =
+            RationalQuadraticBezier2::try_new(pt!(0, 0), pt!(1, 0), pt!(2, 2), r!(1), r!(1), r!(1))
+                .unwrap();
+        let partial = decided_ok(curve.derivatives_at_algebraic_parameter(&root, 1, &policy));
+        let velocity = &partial[0];
+        assert_eq!(
+            velocity
+                .dx()
+                .unwrap()
+                .representation()
+                .unwrap()
+                .exact_point_witness(),
+            Some(&r!(2))
+        );
+        assert!(
+            velocity
+                .dy()
+                .unwrap()
+                .representation()
+                .unwrap()
+                .exact_point_witness()
+                .is_none()
+        );
+        assert_eq!(decided_ok(velocity.scalar_vector_witness(&policy)), None);
+        let full = decided_ok(curve.derivatives_at_algebraic_parameter(&root, 2, &policy));
+        after_denial(|| {
+            for tangent in [velocity, &full[1]] {
+                assert_eq!(
+                    tangent.scalar_vector_witness(&policy),
+                    Ok(Classification::Uncertain(BudgetExhausted))
+                );
+            }
+        });
+        assert_eq!(
+            decided_ok(full[1].scalar_vector_witness(&policy)),
+            Some((r!(0), r!(4)))
+        );
+    }
+}
+
+/// Project ((1 + 2t)/2, 3t²) jointly at the selected source. The
+/// rational midpoint gives (1, 3/4). At sqrt(1/2) the scalar chart
+/// can decline, even though its second coordinate alone is rational.
+#[test]
+fn retained_velocity_needs_a_shared_scalar_parameter() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let midpoint = crate::test_support::strict_parameter(vec![r!(-1), r!(2)], r!(0), r!(1));
+        for (parameter, expected) in [
+            (midpoint, Some((r!(1), r!(3 / 4)))),
+            (sqrt_half_parameter(), None),
+        ] {
+            let tangent = RationalBezierAlgebraicTangentImage2::new(
+                parameter_representation(&parameter, &policy),
+                RationalTangentDefinition::Expression(RetainedRationalTangentExpression {
+                    parameter,
+                    dx_numerator: vec![r!(1), r!(2)],
+                    dy_numerator: vec![r!(0), r!(0), r!(6)],
+                    denominator: vec![r!(2)],
+                }),
+            );
+            let query = || tangent.scalar_vector_witness(&policy);
+            after_denial(|| assert_eq!(query(), Ok(Classification::Uncertain(BudgetExhausted))));
+            assert_eq!(decided_ok(query()), expected);
+            check_cache(query);
+        }
     }
 }
