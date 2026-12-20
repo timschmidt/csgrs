@@ -61511,6 +61511,27 @@ Local evidence branch `rustdoc-admission-ledger-20261220` at
 `24feeac18fdadffd58e0a9354c0d5a79d7332282` retains `docs/evidence/2026-12-20-admission-ledger`
 (22 files, 558,983 bytes, digest `397f940e77d707adcbdfc6b5d3ea0ba758998932b0656ea74144c1a7fba939bd`).
 
+## Evidence destinations for performance and research (20 December 2026)
+
+At `896b7f40e27a458c3941130ecb9d8d30492db936` eight links still named the old
+local heading. `PERFORMANCE.md` had two, `crates/hyperreal/PERFORMANCE.md`
+one and `docs/research-program.md` five. All now resolve to
+[Follow-on records](../evidence-archive.md#follow-on-records).
+No measurements were repeated or performance claims changed (P35–P37).
+
+`scripts/test-evidence-archive.py` checks the relative paths and
+plain second-level headings and requires the follow-on destination.
+Five archive tests passed under both normal and optimized Python.
+A supplemental scan found no unmatched fragments among 555 local
+inline Markdown heading links. It does not cover every Markdown
+construct or external destination. Three ledger tests, formatting,
+22 inventory tests and 115 integration digests passed. Full workflows
+waived.
+
+Local evidence branch `rustdoc-evidence-links-20261220` at
+`719f17532be9e8822593ea3712a8a89d5840619f` retains `docs/evidence/2026-12-20-evidence-links`
+(12 files, 497,041 bytes, digest `a3195fd9189b969c7dbcd6d8963182681b11f6f6e689f0f5b396d9bf8eee7fa7`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

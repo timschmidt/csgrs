@@ -47,7 +47,7 @@ Retained for scoped exact completion under P1–P6, P8–P11, P18–P20 and
 P26–P27 after all 20 final primary/downstream checks pass on 2,354 unchanged
 source/manifests. Performance-only admission fails. Evidence record
 `2026-10-25-research-r19` retains the failed prototypes and adverse costs;
-see the [archive ledger](../../docs/evidence-archive.md#local-follow-on-records).
+see the [archive ledger](../../docs/evidence-archive.md#follow-on-records).
 No release or complete pre-push claim is made.
 
 Native rational cotangents immediately around pi already retain a nonzero

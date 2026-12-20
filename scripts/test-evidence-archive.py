@@ -5,6 +5,7 @@ from contextlib import redirect_stdout
 import hashlib
 import io
 from pathlib import Path
+import re
 import shlex
 import subprocess
 from tempfile import TemporaryDirectory
@@ -15,6 +16,23 @@ import evidence_archive as archive
 
 class EvidenceArchiveTests(unittest.TestCase):
     """Check the independent digest framing, package exclusion and Git stream contracts."""
+
+    def test_follow_on_record_links(self):
+        """Resolve guide links to plain second-level headings in the evidence archive."""
+        root = Path(__file__).resolve().parents[1]
+        archive_path = root / "docs/evidence-archive.md"
+        headings = {
+            re.sub(r"[^\w -]", "", title.lower()).replace(" ", "-")
+            for title in re.findall(r"^## (.+)$", archive_path.read_text(), re.M)
+        }
+        for name in ("PERFORMANCE.md", "crates/hyperreal/PERFORMANCE.md", "docs/research-program.md"):
+            guide = root / name
+            links = re.findall(r"\]\(([^)\s]*evidence-archive\.md)#([^)]+)\)", guide.read_text())
+            self.assertIn("follow-on-records", [section for _, section in links], name)
+            for path, section in links:
+                with self.subTest(guide=name, section=section):
+                    self.assertEqual((guide.parent / path).resolve(), archive_path)
+                    self.assertIn(section, headings)
 
     def test_historical_verification_commands(self):
         """Pair each published example or local replay with its contemporary source index."""

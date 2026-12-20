@@ -1235,7 +1235,7 @@ This is an exactness/composition change, with an intentional odd-lattice
 geometry migration, rather than a speed optimization. The baseline is
 `3cca6a894858c8b98497a3cfe81cff5e17e1a7f2`; the production patch, commands,
 build/binary hashes, exact outputs and raw samples are in the
-[local evidence record](docs/evidence-archive.md#local-follow-on-records).
+[local evidence record](docs/evidence-archive.md#follow-on-records).
 `tests/exact_profile_sweeps.rs` independently checks polygon half-space
 membership and winding, including a mutation with overlapping winding-two
 shells. The admission and remaining scope are in the
@@ -1293,7 +1293,7 @@ profiles across five operations run in three alternating process pairs,
 with five samples per process (1,350 results). The first sample is cold;
 four more reuse the source. Construction precedes timing; validation,
 exact-coordinate serialization and destruction follow it. Host affinity and
-all samples are retained in the [evidence archive](docs/evidence-archive.md#local-follow-on-records).
+all samples are retained in the [evidence archive](docs/evidence-archive.md#follow-on-records).
 
 All 45 candidate cases complete with certified local decisions and the
 expected exact native vertex. The baseline completes 15 correctly, rounds

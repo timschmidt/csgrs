@@ -14,7 +14,7 @@ The milestone narratives below describe their original validation checkpoints;
 publication status is maintained in the [evidence index](evidence-archive.md).
 The repository-wide closeout passed all 129 locally executable workflow steps
 and 196 strict Clippy checks, with final-source attribution recorded in the
-[evidence index](evidence-archive.md#local-follow-on-records). This includes
+[evidence index](evidence-archive.md#follow-on-records). This includes
 stable/MSRV package consumers, coverage, sanitizer campaigns and WASM demos.
 Four hosted configuration/upload/deployment actions were inspected and remain
 outside local execution. Registry publication, broad operation closure and the
@@ -259,7 +259,7 @@ Evidence record: `docs/evidence/2026-10-25-research` in the evidence repository,
 commit `2f08663201ff859be36eeeabf5745d5916d2a555`, SHA-256
 `7e9cd5280eefa5160ee60801ff2cb4efd7d1a2ae90d300db0f7a74c42d800643`.
 It is retained on a local archive branch; publication status and replay
-instructions are in [evidence-archive.md](evidence-archive.md#local-follow-on-records).
+instructions are in [evidence-archive.md](evidence-archive.md#follow-on-records).
 The same record preserves the R02 failing gate and its passing control.
 
 R25 recovered the actual H13–H15 coefficients, factors, probes and historical
@@ -442,7 +442,7 @@ Evidence: `docs/evidence/2026-10-25-research-r04`, local archive commit
 `349cfa2256f7d156d1efd0629b1a3d4ef959b05734e8198a7e82c3aba5a67cb9`.
 Raw baselines, prototype failures, final commands, exact output rows and
 adverse resource measurements are retained; publication status is in
-[evidence-archive.md](evidence-archive.md#local-follow-on-records).
+[evidence-archive.md](evidence-archive.md#follow-on-records).
 
 
 Renewed admission evidence: `docs/evidence/2026-10-25-research-r04-followup`,
@@ -540,7 +540,7 @@ polynomial binding API changed; this is not full pre-push or release validation.
 
 Evidence record: `docs/evidence/2026-10-25-research-r05` in the local evidence
 repository; digest and publication status are in
-[evidence-archive.md](evidence-archive.md#local-follow-on-records).
+[evidence-archive.md](evidence-archive.md#follow-on-records).
 
 ### R08 replay, affine continuation and PCB receipt milestone
 
@@ -601,7 +601,7 @@ complete pre-push/release matrix was run.
 
 Evidence record: `docs/evidence/2026-10-25-research-r08` in the local evidence
 repository; digest and publication status are in
-[evidence-archive.md](evidence-archive.md#local-follow-on-records).
+[evidence-archive.md](evidence-archive.md#follow-on-records).
 
 ### R13 successor complement evaluation
 
