@@ -14,6 +14,33 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypercurve straight butt strokes (20 December 2026)
+
+Keep the [direct rectangle proof](rustdoc-audit.md#straight-butt-stroke-regularization-20-december-2026).
+For a directed nonzero segment with certified positive half-width,
+the constructed traversal already proves a simple filled-left
+rectangle. Reusing it preserves the four sources and avoids unary
+arrangement. Round ends still use their existing construction.
+The production change adds 19 lines and 834 bytes including the proof.
+
+The x86-64 Linux development board executable went from 47,537,464
+to 47,532,544 bytes. Text decreased from 36,592,314 to 36,590,910 bytes.
+Static disassembly rows with mnemonics increased by 36 to 6,448,165.
+These are development measurements. They do not bound shipped code,
+executed instructions, stack use or total memory.
+
+Compared with the preceding exact stroke implementation, six alternating
+fresh processes per revision loaded 768 disjoint tracks split equally
+among horizontal, 3–4–5 and unit diagonal directions and measured every
+area. Median elapsed time fell from 724.34 to 191.80 ms. Median process
+peak RSS fell from 27,046 to 21,812 KiB. For 768 unit diagonals alone,
+a single run on each revision took 1,846 then 510 ms.
+
+The two-board gate took 129.964 then 111.853 s, with process peak RSS
+420,980 then 407,960 KiB. The 213 displayed diagnostic headers matched.
+Concurrent work and host load varied. Recheck the margin against the
+120 s gate with large oblique boards at the next release or phase close.
+
 ### HyperDRC decimal straight tracks (20 December 2026)
 
 Keep the [exact butt stroke](rustdoc-audit.md#kicad-track-bodies-and-inherited-usb-limits-20-december-2026).

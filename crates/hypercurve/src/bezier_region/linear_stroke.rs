@@ -46,6 +46,25 @@ pub(super) fn native_line_stroke(
         start_cap,
     ])
     .map_err(error)?;
-    CurveRegion2::try_from_native_contours_raw(vec![contour], vec![], policy)?
-        .finish_construction(policy)
+    let mut region = CurveRegion2::try_from_native_contours_raw(vec![contour], vec![], policy)?;
+    if cap == OffsetCap::Butt
+        && !policy.is_edge_preview()
+        && !policy.retained_object_policy().selects_approximate_512()
+    {
+        // In the directed orthonormal frame of the source, the four
+        // vertices are (0,-h), (length,-h), (length,h), (0,h).
+        // Both dimensions are strictly positive. The single traversal is
+        // simple and counterclockwise, so no intersection or winding
+        // selection can change it. Keep the four original source indices.
+        region = region
+            .with_regularized_filled_left_topology(policy)
+            .map_err(error)?;
+        #[cfg(feature = "dispatch-trace")]
+        hyperreal::dispatch_trace::record(
+            "hypercurve",
+            "curve-region-stroke",
+            "butt-rectangle-certificate",
+        );
+    }
+    region.finish_construction(policy)
 }

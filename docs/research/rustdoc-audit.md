@@ -61079,6 +61079,50 @@ Local evidence branch `rustdoc-primitive-facts-20261220` at
 `6b210b21fe34863f69e3eee8d55a231b166135e0` retains `docs/evidence/2026-12-20-primitive-facts`
 (37 files, 882,966 bytes, digest `cf34d120d835e4936e42ff96d37b07cea51cca346f9be5efee3eabfb8befcd86`).
 
+## Straight butt stroke regularization (20 December 2026)
+
+At `98610be5e9cb2e52f3307c923bf457e7c333ece5` an exact strip still prepared
+a unary arrangement after constructing its corners. With a unit
+diagonal and a half-width of 11/200 the construction recorded 4,356
+dispatch events. It now records 604, including a single certificate.
+Seven diagnostic inputs each retained graph provenance.
+
+`crates/hypercurve/src/bezier_region/linear_stroke.rs` uses the
+positive dimensions in the directed source frame. The checked path runs
+along the right side, crosses the end, returns along the left side and
+closes at the start. The resulting rectangle has no crossings or seams.
+Publish filled-left topology with the four source indices and retain
+the normal work and policy checks. Round caps, edge preview and consumed
+approximation still take the general route (P4, P6, P10, P13, P15–P17,
+P35–P37).
+
+`crates/hypercurve/tests/native_linear_stroke.rs` checks one direct
+certificate and no Boolean carrier preparations per qualifying stroke.
+Across both policies it checks exact corner coordinates, sources,
+roles, reconstruction and symmetric difference against a reversed
+stroke. A fresh process replays a diagonal through native SVG and
+consumes it again. Default and full private docs and expansions found
+all 9 and 10 test descriptions and both production items.
+
+
+Both stroke suites passed in both configurations. The three ignored
+cusp cases passed separately in release. All-feature Boolean, replay,
+qualified query, dispatch, budget checks and focused Clippy passed.
+HyperDRC passed 106 release integration cases and 318 selected library
+tests. The board fixture exceeded its 120 s limit on the parent at
+129.964 s. It passed twice after the change at 111.853 and 109.112 s.
+The first comparison matched 213 diagnostic headers. Six alternating
+runs per revision on 768 strokes gave median elapsed times of 724 and
+192 ms. See `docs/research/feature-tradeoffs.md` for memory, code
+size, and limits on comparing times under variable load.
+
+Formatting, 22 inventory tests and 115 integration digests passed.
+Full workflows waived.
+
+Local evidence branch `rustdoc-stroke-certificate-20261220` at
+`1acdddfc00c8798b44d446feafd92c936ea74d52` retains `docs/evidence/2026-12-20-stroke-certificate`
+(42 files, 3,337,090 bytes, digest `84ee85cd4defa679b45896d5068fbcbe9d80ed4c522f812b32e12abe40a8534f`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

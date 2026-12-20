@@ -3,6 +3,11 @@
 
 mod support;
 
+/// Transfer the stroke to a fresh native document reader.
+#[cfg(feature = "svg")]
+#[path = "support/svg_replay.rs"]
+mod svg_replay;
+
 use hypercurve::{
     BezierParameterPolynomial, CurvePath2, CurveRegion2, ExactCurveError, FillRule, LineSeg2,
     OffsetCap, OffsetCornerStyle2, Point2, PredicatePolicy, Real, RegionPointLocation,
@@ -264,5 +269,128 @@ fn native_stroke_and_warm_measurements_cannot_publish_an_exhausted_budget_result
     equal(
         &region.filled_area().unwrap().unwrap(),
         &(Real::from(10) + Real::pi()),
+    );
+}
+
+/// A positive butt stroke has four ordered sides with a source each.
+/// Check the normal projections without using the stroke offset implementation,
+/// then consume the boundary through reconstruction and a reversed stroke.
+#[test]
+fn butt_stroke_has_a_direct_filled_left_certificate() {
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for [dx, dy] in [[1, 1], [-1, 1], [1, -1], [-1, -1], [3, 4], [0, -2]] {
+            let source = path([dx, dy]);
+            let build = || evaluate_under(policy, || stroke(&source, OffsetCap::Butt));
+            #[cfg(feature = "dispatch-trace")]
+            let outcome = {
+                hyperreal::dispatch_trace::reset();
+                hyperreal::dispatch_trace::with_recording(build)
+            };
+            #[cfg(not(feature = "dispatch-trace"))]
+            let outcome = build();
+            let region = outcome.certified().unwrap();
+            #[cfg(feature = "dispatch-trace")]
+            let dispatch = hyperreal::dispatch_trace::take_trace().dispatch;
+            let [boundary] = region.boundary_loops() else {
+                panic!("expected one closed stroke");
+            };
+            assert_eq!(boundary.len(), 4);
+            assert!(boundary.has_arrangement_sources());
+            assert_eq!(region.loop_role_counts().unwrap(), (1, 0));
+            assert_eq!(region.filled_side_is_left().unwrap(), &[true]);
+            let native = region.native_contours_fast_path().unwrap().unwrap();
+            let sides = native.material_contours()[0].segments();
+            assert_eq!(sides.len(), 4);
+            let length = Real::from(dx * dx + dy * dy).sqrt().unwrap();
+            let nx = (Real::from(-dy) / &length).unwrap();
+            let ny = (Real::from(dx) / &length).unwrap();
+            for (edge, (x, y, sign)) in
+                sides
+                    .iter()
+                    .zip([(0, 0, -1), (dx, dy, -1), (dx, dy, 1), (0, 0, 1)])
+            {
+                equal(edge.start().x(), &(Real::from(x) + &nx * Real::from(sign)));
+                equal(edge.start().y(), &(Real::from(y) + &ny * Real::from(sign)));
+            }
+            let rebuilt = CurveRegion2::try_from_boundary_paths(
+                &region.boundary_paths().unwrap(),
+                FillRule::NonZero,
+            )
+            .unwrap();
+            equal(
+                &rebuilt.filled_area().unwrap().unwrap(),
+                &(Real::from(2) * length),
+            );
+            let reverse =
+                LineSeg2::try_new(Point2::from_values(dx, dy), Point2::from_values(0, 0)).unwrap();
+            let reversed = stroke(
+                &CurvePath2::try_new(vec![reverse.into()]).unwrap(),
+                OffsetCap::Butt,
+            );
+            assert!(
+                rebuilt
+                    .boolean_region(&reversed, hypercurve::BooleanOp::Xor)
+                    .unwrap()
+                    .is_empty()
+            );
+            #[cfg(feature = "dispatch-trace")]
+            {
+                let count = |operation, path| {
+                    dispatch
+                        .iter()
+                        .filter(|v| {
+                            v.layer == "hypercurve" && v.operation == operation && v.path == path
+                        })
+                        .map(|v| v.count)
+                        .sum::<u64>()
+                };
+                assert_eq!(
+                    count("curve-region-stroke", "butt-rectangle-certificate"),
+                    1
+                );
+                assert_eq!(count("boolean-carrier-preparation", "prepared"), 0);
+            }
+        }
+    }
+}
+
+/// Compare the imported diagonal with an independently constructed
+/// reversed stroke. The file crosses a process boundary before import.
+#[cfg(feature = "svg")]
+#[test]
+fn diagonal_butt_stroke_replays_before_boolean() {
+    use hypercurve::{BooleanOp, SvgGeometry2, export_svg_document, import_svg_document};
+    svg_replay::in_fresh_process(
+        "diagonal_butt_stroke_replays_before_boolean",
+        || {
+            let region = stroke(&path([1, 1]), OffsetCap::Butt);
+            export_svg_document(&SvgGeometry2::new(region, vec![], vec![])).unwrap()
+        },
+        |text| {
+            for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+                let outcome = evaluate_under(policy, || {
+                    let received = import_svg_document(text).unwrap();
+                    let region = received.region();
+                    equal(
+                        &region.filled_area().unwrap().unwrap(),
+                        &(Real::from(2) * Real::from(2).sqrt().unwrap()),
+                    );
+                    let line =
+                        LineSeg2::try_new(Point2::from_values(1, 1), Point2::from_values(0, 0))
+                            .unwrap();
+                    let reverse = stroke(
+                        &CurvePath2::try_new(vec![line.into()]).unwrap(),
+                        OffsetCap::Butt,
+                    );
+                    assert!(
+                        region
+                            .boolean_region(&reverse, BooleanOp::Xor)
+                            .unwrap()
+                            .is_empty()
+                    );
+                });
+                assert!(outcome.certified().is_some());
+            }
+        },
     );
 }
