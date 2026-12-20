@@ -281,14 +281,68 @@ pub fn band() -> u64 {
     receipt
 }
 
-/// Validate the originally rejected native partition and check byte-stable JSON replay.
-pub fn original_partition() {
-    let json = include_str!("../fixtures/cone-rational-partition.json");
+/// Validate a cold archive against its intended portion of the positive
+/// half-frustum. Check the retained subdivision separately from the geometry
+/// and from byte-stable serialization.
+fn archived_part(json: &str, part: Part, heights: &[i32]) {
     let model = hyperbrep::RawModel::from_json(json, &hyperbrep::ArchiveLimits::default())
         .unwrap()
         .validate()
         .unwrap();
+    let counts = model.counts();
+    let topology = match part {
+        Part::Positive => (12, 20, 10),
+        Part::Band | Part::Lower => (8, 12, 6),
+        _ => unreachable!("archive fixtures cover the positive half only"),
+    };
+    assert_eq!(
+        (counts.vertices, counts.edges, counts.faces),
+        topology,
+        "{part:?}"
+    );
+    // Each section has two axis intercepts and two ends of the rotated
+    // diameter. Compare by exact incidence even for computed coordinates.
+    assert_eq!(counts.vertices, 4 * heights.len());
+    for &z in heights {
+        let radius = q(10 - z, 2);
+        for (x, y) in [(5, 0), (0, 5), (-4, 3), (4, -3)] {
+            let point = Point3::new(&radius * q(x, 5), &radius * q(y, 5), z.into()).into();
+            assert!(
+                model
+                    .vertices()
+                    .any(|v| v.point().coincides_with(&point).unwrap()),
+                "{part:?} at {x},{y},{z}"
+            );
+        }
+    }
+    measures(&model, part);
+    locations(&model, part);
     assert_eq!(model.to_json().unwrap(), json);
+}
+
+/// The original rejected partition spans both height intervals. Its split
+/// at z = 1 remains in the topology without removing interior material.
+pub fn original_partition() {
+    archived_part(
+        include_str!("../fixtures/cone-rational-partition.json"),
+        Part::Positive,
+        &[0, 1, 6],
+    );
+}
+
+/// The two imported portions share the section at z = 1. Reuniting them
+/// in either order cannot detect exchanged source files.
+pub fn imported_parts() {
+    archived_part(
+        include_str!("../fixtures/cone-imported-band.json"),
+        Part::Band,
+        &[1, 6],
+    );
+    archived_part(
+        include_str!("../fixtures/cone-imported-lower.json"),
+        Part::Lower,
+        &[0, 1],
+    );
 }
 
 /// Recover the clockwise arc in the upper-left quadrant and exclude (5, 0).

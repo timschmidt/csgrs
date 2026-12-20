@@ -26,10 +26,16 @@ fn swapped_rationally_rotated_cone_reconstruction_continues() {
     acceptance::reconstruction(true);
 }
 
-/// Validate the original partition archive and require byte-identical JSON on re-encoding.
+/// Validate the partitioned positive half, its retained split and byte-identical JSON replay.
 #[test]
 fn original_rejected_cone_partition_replays_cold() {
     acceptance::original_partition();
+}
+
+/// Check each imported half-frustum interval against its own measures and material before reunion.
+#[test]
+fn imported_cone_sections_keep_their_individual_height_ranges() {
+    acceptance::imported_parts();
 }
 
 /// Verify that a point on the supporting circle lies outside the captured bounded arc.

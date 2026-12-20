@@ -60460,6 +60460,48 @@ Local evidence branch `rustdoc-step-assets-20261220` at
 - `crates/hyperbrep-io/tests/fixtures/spline-extrusion.step`
 - `crates/hyperbrep-io/tests/fixtures/supplied-cylinder.step`
 
+## Individual cone archive geometry and range traces (20 December 2026)
+
+At `d1b1272a491752a7cc03ff74aed8f8c48f07eea6` the reunion in
+`crates/hyperbrep/tests/closed_cones.rs` accepted the exchanged
+`crates/hyperbrep/tests/fixtures/cone-imported-band.json` and
+`crates/hyperbrep/tests/fixtures/cone-imported-lower.json`.
+The original byte replay also accepted an upper band substituted for
+`crates/hyperbrep/tests/fixtures/cone-rational-partition.json`.
+Keep the existing checks. In
+`crates/hyperbrep/tests/cone_continuation.rs` and
+`crates/hyperbrep/tests/support/cone_continuation.rs` separately
+require the expected split topology, all four exact vertices of each
+section, integrated area and volume, paired edge uses, 16 material
+probes and stable bytes. Both substitutions failed. All three originals
+passed. Of the 28 vertex records, 26 have directly rational coordinates.
+The incidence checks include both computed positions at height one.
+The two suites passed 10 tests in each configuration. Expanded
+registrations matched 7/7. Default and all-feature private HTML and
+hidden JSON covered 25 documented items across the two changed
+sources and 24 in the shared benchmark source. Clone and Debug
+supply two derived members per build (P19, P30, P35–P37).
+
+Separately reviewed the four snapshots consumed by
+`crates/hyperbrep/src/geometry/interval_ranges/tests.rs` (P4, P10).
+Preparation changes only the first-observation counter on the strict
+line (8 to 7 cold, 6 to 5 warm). The second policy line stays identical
+within each pair. All four all-feature range tests passed, including
+the eight fresh-process combinations of cold or warm state with
+baseline, preparation, exhaustion or cancellation.
+
+- `crates/hyperbrep/src/geometry/interval_ranges/trace-cold-baseline.txt`
+- `crates/hyperbrep/src/geometry/interval_ranges/trace-cold-prepare.txt`
+- `crates/hyperbrep/src/geometry/interval_ranges/trace-warm-baseline.txt`
+- `crates/hyperbrep/src/geometry/interval_ranges/trace-warm-prepare.txt`
+
+Targeted Clippy, formatting, 22 inventory tests and 115 integration
+hashes passed. Full workflows waived.
+
+Local evidence branch `rustdoc-cone-replay-20261220` at
+`560121c4b33ba03eac4c3b235d50c74ab530c403` retains `docs/evidence/2026-12-20-cone-replay`
+(27 files, 525,327 bytes, digest `e31d2191d5a3756e479ad4e7b7778a55b1d4df818256cfb15a0841bb504f3b90`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
