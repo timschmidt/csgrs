@@ -60854,6 +60854,40 @@ Local evidence branch `rustdoc-regularization-probes-20261220` at
 `7d4b5ad6dad6d1f16392dfb72260a68360381366` retains `docs/evidence/2026-12-20-regularization-probes`
 (40 files, 1,217,704 bytes, digest `eb19d21e104e42e9f5f45267fd2ba4f73f11ff1b9ab40ea0af6daa21c784d700`).
 
+## Hyperreal empty products (20 December 2026)
+
+Reviewed the October checks and restored the rewritten commit IDs in
+`crates/hyperreal/docs/admission-inverse-isometric-latitude.md` and
+`crates/hyperreal/verification/2026-10-18-empty-products/README.md`.
+Checked the retained blobs and matched every recorded test by name.
+
+- `crates/hyperreal/verification/2026-10-18-empty-products/baseline.log`
+- `crates/hyperreal/verification/2026-10-18-empty-products/focused.log`
+- `crates/hyperreal/verification/2026-10-18-empty-products/downstream.log`
+
+Discarded a stale result from sharing one target across extractions.
+With separate builds on rustc 1.100.0, d2a87c25b failed the positive
+factor count assertion (seven passed). On 423b83d8e all nine focused,
+19 Hyperlattice and 252 Hyperlimit tests passed. No timing comparison.
+For Hyperlattice, rechecked the previously reviewed placeholder in
+`crates/hyperlattice/.symbolica-license.example` against the ignored
+runtime filename and the environment-first mathbench lookup.
+
+At `0fca4dd3ac2f5e67c94a92858aee93db30aa369f`, returning zero for four empty products
+on the prepared shared-denominator path passed all nine tests.
+`crates/hyperreal/tests/determinant_product_cancellation.rs` now
+catches zero in place of −4. An independent signed-unit sum checks
+all 127 patterns through six terms on three Rational and five Real
+paths, including the empty sum, ordering and exact recovery (P6, P11).
+With default and all features, ten determinant tests, 10 and 11
+inverse latitude tests and focused Clippy passed. All ten expanded
+tests had descriptions in both configurations. Formatting, 22 inventory
+tests and 115 integration digests passed. Full workflows waived.
+
+Local evidence branch `rustdoc-empty-products-20261220` at
+`a64d346fca9922ef308058fa4d37d6f69805902a` retains `docs/evidence/2026-12-20-empty-products`
+(31 files, 603,114 bytes, digest `bb9b6c6eefa2daadd10423cad8ddd071db217f012da7e7c3c1801f24a24404ef`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

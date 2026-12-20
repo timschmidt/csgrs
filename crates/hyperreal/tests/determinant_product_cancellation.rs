@@ -211,3 +211,54 @@ fn empty_product_identity_is_shared_by_all_rational_entry_points() {
         Ordering::Equal
     );
 }
+
+/// Check every choice of signs through six terms, including both determinant
+/// shapes, exact cancellation and the empty sum. No factor needs a class or
+/// denominator check, so the prepared and checked Real paths must agree.
+#[test]
+fn empty_products_are_signed_units_for_every_small_sign_pattern() {
+    /// Sum signed units independently of the reducers' count and ordering rules.
+    fn check<const TERMS: usize>() {
+        for mask in 0..(1_usize << TERMS) {
+            let signs: [bool; TERMS] = std::array::from_fn(|i| mask & (1 << i) != 0);
+            let sum: i64 = signs
+                .iter()
+                .map(|&positive| if positive { 1 } else { -1 })
+                .sum();
+            let expected = Rational::new(sum);
+            let rationals: [[&Rational; 0]; TERMS] = [[]; TERMS];
+            assert_eq!(Rational::signed_product_sum(signs, rationals), expected);
+            assert_eq!(
+                Rational::signed_product_sum_shared_denominator(signs, rationals).as_ref(),
+                Some(&expected)
+            );
+            assert_eq!(
+                Rational::signed_product_sum_ordering(signs, rationals),
+                sum.cmp(&0)
+            );
+
+            let reals: [[&Real; 0]; TERMS] = [[]; TERMS];
+            for result in [
+                Real::signed_product_sum(signs, reals),
+                Real::active_signed_product_sum(signs, reals),
+                Real::exact_rational_signed_product_sum(signs, reals).unwrap(),
+                Real::exact_rational_signed_product_sum_known_exact(signs, reals),
+                Real::exact_rational_signed_product_sum_known_shared_denominator(signs, reals),
+            ] {
+                assert_eq!(
+                    result.exact_rational().as_ref(),
+                    Some(&expected),
+                    "{signs:?}"
+                );
+            }
+        }
+    }
+
+    check::<0>();
+    check::<1>();
+    check::<2>();
+    check::<3>();
+    check::<4>();
+    check::<5>();
+    check::<6>();
+}

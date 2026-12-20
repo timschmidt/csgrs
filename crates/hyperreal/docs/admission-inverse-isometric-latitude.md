@@ -1,8 +1,11 @@
 # Inverse isometric latitude admission
 
-Status: native implementation and the checks below completed on branch
-`hyperspatial`, starting at `33dd55ccc`. This is the scalar prerequisite for E2 ellipsoidal
-Mercator, not completion of that projection or the full Hyperspatial plan.
+This record describes the scalar implementation and checks on 18 October
+2026. Counts and performance observations refer to that revision.
+The `hyperspatial` branch started at `33dd55ccc`, now
+`d2a87c25b147d86c20d1d3e8530aa6691520ff1d` in the rewritten history.
+The scalar supplies a prerequisite for E2 ellipsoidal Mercator. The
+projection and later Hyperspatial stages require separate admission.
 
 The owner is Hyperreal (P1–P7, P17–P20, P26–P27, P35–P39): only it can construct
 a new exact, refinable scalar. The missing acceptance test is an independently
@@ -123,8 +126,9 @@ configuration. Completed checks on stable Rust 1.99.0 include:
   --strict-collection .` with no findings (offline audits).
 
 The broad run also reproduced a preexisting empty-product panic on the untouched
-base revision. Commit `456586bce` repairs it at the Rational owner; the unchanged
-failing test, added zero-factor cases and native downstream results are in its
+base revision. The Rational repair at `456586bce` is now
+`423b83d8e1919444d664275af8fa393084971e08`. The unchanged failing test,
+added zero-factor cases and native downstream results are in its
 [separate record](../verification/2026-10-18-empty-products/README.md).
 
 Coverage is measured by the extended Hyperspatial gate. Hyperspatial retains
