@@ -61532,6 +61532,45 @@ Local evidence branch `rustdoc-evidence-links-20261220` at
 `719f17532be9e8822593ea3712a8a89d5840619f` retains `docs/evidence/2026-12-20-evidence-links`
 (12 files, 497,041 bytes, digest `a3195fd9189b969c7dbcd6d8963182681b11f6f6e689f0f5b396d9bf8eee7fa7`).
 
+## Interval dot initialization and execution counters (20 December 2026)
+
+At `d0d6ca9d7f60e78218463f16f4b749dc51595d44` 25 distinct unexecuted spans
+in the all-feature Hyperlattice interval function export pointed at
+`?`. The scalar zero in `crates/hyperlattice-interval/src/lib.rs`
+can fail even with no input values. The new test in
+`crates/hyperlattice-interval/src/tests.rs` supplies invalid fixed
+scales 32 and 64 to the private helper. Both return `InvalidScale`
+before polling a term. The adjacent valid scales give zero on the
+empty iterator (P3, P6, P35–P37).
+
+Both new error instantiations hit the previously missed region.
+The other 24 distinct spans involve empty or zero construction,
+revalidation or capacity checks. A sealed scalar family validated
+on ingress cannot acquire a different fixed scale in a later copy.
+Restriction copies the occupied map prefix into an equally sized
+chain. This review does not establish unreachability across targets.
+
+All 115 parent tests and 116 revised tests passed. The coverage
+commands still exited 1 with 1,387/1,412 lines, 1,366/1,444 regions
+and 270/270 functions. Branches were unmeasured by default. Rust
+1.100.0 with the unstable branch flag and bootstrap measured 97/108.
+Across functions, all 54 source conditions had both outcomes.
+At 11 positions each instantiation only took one side of a const
+dimension or column choice. Taking the maximum number of outcomes
+per position reproduced each file's total. This observation does
+not replace the gate. `crates/hyperlattice-interval/README.md`
+explains the distinction.
+
+Default, fixed and all-feature Clippy, private HTML and JSON and
+2/3/3 expanded test descriptions passed. Each affected inventory
+had 39 documented items and four derived members. Passed 13 fixed
+consumer tests, nine doctests, eight coverage tool cases, formatting,
+22 inventory tests and 115 integration digests. Full workflows waived.
+
+Local evidence branch `rustdoc-cartesian-regions-20261220` at
+`a5f476aad4de97c2211e1a7c0f347d4062d27d9b` retains `docs/evidence/2026-12-20-cartesian-regions`
+(42 files, 1,795,975 bytes, digest `482ca35efd0cd94a76705d44146f85488c14f1ef731442dd5d551bb6a360912f`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

@@ -249,6 +249,6 @@ fn dot<'a, I: IntervalArithmetic + 'a>(
 #[cfg(feature = "dyadic")]
 mod subdivision;
 
-/// Ordered construction/failure cleanup witnesses for the private array builder.
+/// Check array cleanup order and scalar initialization in the private dot product.
 #[cfg(test)]
 mod tests;

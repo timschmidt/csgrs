@@ -1,4 +1,4 @@
-//! Owned-prefix cleanup witnesses for the shared fallible array constructor.
+//! Array cleanup and dot-product initialization across fallible scalar operations.
 //!
 //! Records callback attempts and ordinary drops, including nested failures and the
 //! zero-dimensional unit array. The event log allocates; these tests do not measure
@@ -98,5 +98,36 @@ fn nested_failure_drops_partial_row_before_completed_rows() {
             (false, 1),
             (false, 2)
         ]
+    );
+}
+
+/// The accumulator must start at zero before any term is requested.
+/// Directly call the private helper so an invalid fixed scale can reach
+/// it without constructing an invalid Cartesian product. The last valid
+/// scale still represents zero, even though it cannot represent one.
+#[cfg(feature = "fixed")]
+#[test]
+fn dot_validates_zero_before_polling_terms() {
+    use super::dot;
+    use core::iter;
+    use hyperinterval::{FixedInterval, IntervalError};
+
+    let terms = iter::from_fn(|| panic!("invalid i32 scale reached the iterator"));
+    assert_eq!(
+        dot::<FixedInterval<i32, 32>>(terms, &mut ()),
+        Err(IntervalError::InvalidScale)
+    );
+    let terms = iter::from_fn(|| panic!("invalid i64 scale reached the iterator"));
+    assert_eq!(
+        dot::<FixedInterval<i64, 64>>(terms, &mut ()),
+        Err(IntervalError::InvalidScale)
+    );
+    assert_eq!(
+        dot::<FixedInterval<i32, 31>>(iter::empty(), &mut ()),
+        FixedInterval::point(0)
+    );
+    assert_eq!(
+        dot::<FixedInterval<i64, 63>>(iter::empty(), &mut ()),
+        FixedInterval::point(0)
     );
 }

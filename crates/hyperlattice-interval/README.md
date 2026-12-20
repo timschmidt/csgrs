@@ -63,6 +63,12 @@ the revision being measured. This measures native test execution, not Rustdoc
 coverage or all configurations. Zero branch counts mean unmeasured. A written
 `summary.json` can accompany a failing run; check the exit status and diagnostics.
 
+When a generic function has hits on every source line, check the individual
+regions and instantiations in `uncovered.txt` as well. For example, a matrix
+with zero columns and one with three columns exercise opposite sides of
+`C == 0` in separate instantiations. Neither instantiation can take both
+paths. Keep the reported coverage and exit status when recording this evidence.
+
 The `float-enclosure-aarch64-linux-gnu` feature enables strict scalar and
 Cartesian floating-point enclosures on little-endian LP64 AArch64 GNU/Linux.
 
