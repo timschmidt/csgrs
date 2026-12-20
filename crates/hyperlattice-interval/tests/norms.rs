@@ -614,13 +614,13 @@ fn zero_dimensional_matrix_norms_need_no_reduction_work() {
 #[test]
 /// Exercise shared dyadic work/size limits across eleven reduction operations.
 ///
-/// Measured exact work admits a retry and one fewer unit fails; low coefficient
+/// Measured exact work admits a retry and every smaller allowance fails. Low coefficient
 /// capacity fails separately. Sources remain unchanged. A dominance-to-norm chain
 /// shares one context and checks literal endpoints; empty/unit shortcuts are
 /// checked with zero work. These are resource witnesses, not cancellation tests.
 fn all_reductions_share_budget_and_allow_retry() {
     use hyperlattice_interval::hyperinterval::{DyadicBudget, DyadicInterval as I};
-    /// Measure one operation, then check work exhaustion, size exhaustion and retry.
+    /// Measure one operation, then test every smaller work budget, size exhaustion and retry.
     /// The initial successful result is reused to test budget admission, not offered
     /// as an independent geometry oracle. Exactly the measured work must suffice
     /// with none remaining; each failed or successful attempt uses a fresh budget.
@@ -631,10 +631,12 @@ fn all_reductions_share_budget_and_allow_retry() {
         let expected = operation(&mut context).unwrap();
         let used = 1_000_000 - context.remaining_work();
         assert!(used > 0);
-        assert_eq!(
-            operation(&mut DyadicBudget::new(256, used - 1)),
-            Err(IntervalLatticeError::Scalar(IntervalError::WorkExhausted))
-        );
+        for work in 0..used {
+            assert_eq!(
+                operation(&mut DyadicBudget::new(256, work)),
+                Err(IntervalLatticeError::Scalar(IntervalError::WorkExhausted))
+            );
+        }
         let mut exact = DyadicBudget::new(256, used);
         assert_eq!(operation(&mut exact).unwrap(), expected);
         assert_eq!(exact.remaining_work(), 0);

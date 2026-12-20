@@ -403,8 +403,8 @@ fn invalid_maps_empty_units_and_singular_outputs_are_distinct() {
 #[cfg(feature = "dyadic")]
 #[test]
 /// Check the retained map 30*x+42, ordered restriction copies and shared dyadic budgets.
-/// Literal full/selected bounds supply independent expectations. One fewer work
-/// unit fails, the measured allowance succeeds and a one-bit size cap fails distinctly.
+/// Literal full/selected bounds supply independent expectations. Every smaller
+/// work limit fails, the measured allowance succeeds and a one-bit size cap fails distinctly.
 /// Queries leave the original domain reusable; an already restricted empty image
 /// projects without work. Measured admission is not an independent geometry oracle.
 fn nested_queries_and_owned_restrictions_share_budget_and_retry() {
@@ -418,10 +418,13 @@ fn nested_queries_and_owned_restrictions_share_budget_and_retry() {
     let expected = image.enclosure(&mut budget).unwrap();
     assert_eq!(expected.lanes(), Some(&[scalar(12, 102)])); // 30*x+42
     let spent = 1_000_000 - budget.remaining_work();
-    assert_eq!(
-        image.enclosure(&mut DyadicBudget::new(256, spent - 1)),
-        Err(IntervalLatticeError::Scalar(IntervalError::WorkExhausted))
-    );
+    assert!(spent > 0);
+    for work in 0..spent {
+        assert_eq!(
+            image.enclosure(&mut DyadicBudget::new(256, work)),
+            Err(IntervalLatticeError::Scalar(IntervalError::WorkExhausted))
+        );
+    }
     let mut exact = DyadicBudget::new(256, spent);
     assert_eq!(image.enclosure(&mut exact).unwrap(), expected);
     assert_eq!(exact.remaining_work(), 0);
@@ -440,10 +443,13 @@ fn nested_queries_and_owned_restrictions_share_budget_and_retry() {
         Some(&[scalar(42, 72)])
     );
     let spent = 1_000_000 - budget.remaining_work();
-    assert_eq!(
-        image.restrict_parameters(&selection, &mut DyadicBudget::new(256, spent - 1)),
-        Err(IntervalLatticeError::Scalar(IntervalError::WorkExhausted))
-    );
+    assert!(spent > 0);
+    for work in 0..spent {
+        assert_eq!(
+            image.restrict_parameters(&selection, &mut DyadicBudget::new(256, work)),
+            Err(IntervalLatticeError::Scalar(IntervalError::WorkExhausted))
+        );
+    }
     assert_eq!(
         image
             .restrict_parameters(&selection, &mut DyadicBudget::new(256, spent))

@@ -153,3 +153,31 @@ fn replay_checks_capacity_shapes_and_all_maps_even_on_empty_source() {
         AffineChain<FixedInterval<i32, 32>, IntervalVector<FixedInterval<i32, 32>, 0>, 0, 0>;
     assert!(serde_json::from_str::<Invalid>("[[],[]]").is_err());
 }
+
+/// A short JSON sink may retain a prefix but must report an I/O failure.
+/// No proper prefix can replay as a chain. Retry at the exact length and
+/// consume both maps to recover the original half-unit point.
+#[test]
+fn interrupted_chain_writes_and_reads_never_report_success() {
+    let mut chain = Chain::<2>::new(IntervalVector::new([I::point(1).unwrap()]).unwrap());
+    chain.push(scale(1)).unwrap();
+    chain.push(scale(4)).unwrap();
+    let wire = serde_json::to_vec(&chain).unwrap();
+    let mut bytes = vec![0; wire.len()];
+    for end in 0..wire.len() {
+        let error = serde_json::to_writer(&mut bytes[..end], &chain).unwrap_err();
+        assert!(error.is_io(), "length {end}: {error}");
+        assert!(
+            serde_json::from_slice::<Chain<2>>(&wire[..end]).is_err(),
+            "length {end}"
+        );
+    }
+    serde_json::to_writer(&mut bytes[..], &chain).unwrap();
+    assert_eq!(bytes, wire);
+    let replay: Chain<2> = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(replay, chain);
+    assert_eq!(
+        replay.enclosure(&mut ()).unwrap().lanes(),
+        Some(&[I::point(1).unwrap()])
+    );
+}

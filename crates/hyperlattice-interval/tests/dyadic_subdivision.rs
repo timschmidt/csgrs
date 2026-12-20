@@ -132,3 +132,30 @@ fn one_axis_bisection_fits_the_scalar_partition_budget() {
     );
     assert_eq!(enough.remaining_work(), 0);
 }
+
+/// A split must admit both retained copies of the unchanged lane before
+/// publishing either child. Fail at every smaller work limit and retry.
+#[test]
+fn split_accounts_for_the_sibling_coordinate_in_each_child() {
+    let source = BoxN::new([d(-7, 9, 0), d(3, 8, -3)]).unwrap();
+    let expected = [
+        BoxN::new([d(-7, 9, 0), d(6, 11, -4)]).unwrap(),
+        BoxN::new([d(-7, 9, 0), d(11, 16, -4)]).unwrap(),
+    ];
+    let mut measured = DyadicBudget::new(64, 1000);
+    assert_eq!(
+        source.bisect_axis(1, &mut measured).unwrap(),
+        Some(expected.clone())
+    );
+    let used = 1000 - measured.remaining_work();
+    assert!(used > 0);
+    for work in 0..used {
+        assert_eq!(
+            source.bisect_axis(1, &mut DyadicBudget::new(64, work)),
+            Err(IntervalLatticeError::Scalar(IntervalError::WorkExhausted))
+        );
+    }
+    let mut exact = DyadicBudget::new(64, used);
+    assert_eq!(source.bisect_axis(1, &mut exact).unwrap(), Some(expected));
+    assert_eq!(exact.remaining_work(), 0);
+}

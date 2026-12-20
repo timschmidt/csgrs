@@ -301,7 +301,7 @@ fn off_grid_and_failed_projections_preserve_exact_maps() {
 #[cfg(feature = "dyadic")]
 #[test]
 /// Check literal 30*x+42 bounds, restricted copies and an outer static map under one budget.
-/// Measured work admits exact retry while one fewer unit fails; a one-bit size cap
+/// Measured work admits exact retry while each smaller limit fails. A one-bit size cap
 /// fails distinctly. Original parameters remain unchanged. Restricted empty projection
 /// needs no work, while a zero-map Cartesian chain still pays for its source copy.
 /// Measured admission is not an independent endpoint oracle or cancellation test.
@@ -317,10 +317,13 @@ fn runtime_budget_is_shared_with_sources_copies_and_outer_maps() {
     let expected = chain.enclosure(&mut budget).unwrap();
     assert_eq!(expected.lanes(), Some(&[scalar(12, 102)])); // 30x+42
     let spent = 1_000_000 - budget.remaining_work();
-    assert_eq!(
-        chain.enclosure(&mut DyadicBudget::new(256, spent - 1)),
-        Err(IntervalLatticeError::Scalar(IntervalError::WorkExhausted))
-    );
+    assert!(spent > 0);
+    for work in 0..spent {
+        assert_eq!(
+            chain.enclosure(&mut DyadicBudget::new(256, work)),
+            Err(IntervalLatticeError::Scalar(IntervalError::WorkExhausted))
+        );
+    }
     let mut exact = DyadicBudget::new(256, spent);
     assert_eq!(chain.enclosure(&mut exact).unwrap(), expected);
     assert_eq!(exact.remaining_work(), 0);
@@ -339,10 +342,13 @@ fn runtime_budget_is_shared_with_sources_copies_and_outer_maps() {
             .lanes(),
         Some(&[scalar(42, 72)])
     );
-    assert_eq!(
-        chain.restrict_parameters(&selection, &mut DyadicBudget::new(256, spent - 1)),
-        Err(IntervalLatticeError::Scalar(IntervalError::WorkExhausted))
-    );
+    assert!(spent > 0);
+    for work in 0..spent {
+        assert_eq!(
+            chain.restrict_parameters(&selection, &mut DyadicBudget::new(256, work)),
+            Err(IntervalLatticeError::Scalar(IntervalError::WorkExhausted))
+        );
+    }
     assert_eq!(
         chain
             .restrict_parameters(&selection, &mut DyadicBudget::new(256, spent))
@@ -357,10 +363,13 @@ fn runtime_budget_is_shared_with_sources_copies_and_outer_maps() {
         Some(&[scalar(25, 205)])
     );
     let spent = 1_000_000 - budget.remaining_work();
-    assert_eq!(
-        outer.enclosure(&mut DyadicBudget::new(256, spent - 1)),
-        Err(IntervalLatticeError::Scalar(IntervalError::WorkExhausted))
-    );
+    assert!(spent > 0);
+    for work in 0..spent {
+        assert_eq!(
+            outer.enclosure(&mut DyadicBudget::new(256, work)),
+            Err(IntervalLatticeError::Scalar(IntervalError::WorkExhausted))
+        );
+    }
     let mut exact = DyadicBudget::new(256, spent);
     assert_eq!(
         outer.enclosure(&mut exact).unwrap().lanes(),

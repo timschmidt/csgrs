@@ -61202,6 +61202,39 @@ Local evidence branch `rustdoc-release-snippets-20261220` at
 `82cc174db2e1ec0beced562c565b5743fd580da5` retains `docs/evidence/2026-12-20-release-snippets`
 (16 files, 500,527 bytes, digest `5621cfc26b551ae0bd23175c14c0f70e0e72d8d7e0081eb2da2cbcd00b0d6b4d`).
 
+## Cartesian interval retries and replay (20 December 2026)
+
+At `56cc24ae01e0565a4585937b1c29572a50da3206` the all-feature Hyperlattice interval
+execution check missed empty vector scaling and empty scalar width.
+Under `crates/hyperlattice-interval/tests/` reviewed and extended
+the following tests (P1, P3, P6, P11, P35–P37).
+
+- `cartesian.rs` and `widths.rs` distinguish empty operands and
+  the zero-dimensional unit product at zero work.
+- `dyadic_subdivision.rs`, `norms.rs`, `widths.rs`, `affine.rs`,
+  `affine_chain.rs` and `centered_affine.rs` check every smaller
+  work allowance for selected splits, reductions, projections and
+  restrictions. Even a disjoint restriction retains a copied center.
+- `affine_chain_replay.rs` exercises every shorter JSON sink and
+  input prefix, exact-length retry and consumption of both maps.
+
+All 115 instrumented tests passed. Both coverage commands exited 1.
+Lines rose from 1,385 to 1,387 of 1,412 and regions from 1,348 to
+1,366 of 1,444. All 270 functions executed. Branches were unmeasured.
+No complete source row shows zero hits in the final text report.
+The summary still counts missed lines and regions, including error
+paths around repeated scalar validation. Their reachability remains
+under review. No production or threshold change.
+
+Private docs, 64 expanded test descriptions across eight targets,
+26 dyadic and three fixed replay cases with Serde, focused Clippy,
+formatting, 22 inventory tests and 115 integration digests passed.
+Full workflows waived.
+
+Local evidence branch `rustdoc-cartesian-coverage-20261220` at
+`eb497f214575b940d9b95037f5e87510e68a52bc` retains `docs/evidence/2026-12-20-cartesian-coverage`
+(50 files, 2,505,533 bytes, digest `16d1dbe9846a1172f40ca97079200fdc5bdf149052f018019cd8acf57ad770b6`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

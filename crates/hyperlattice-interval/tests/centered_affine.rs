@@ -538,3 +538,48 @@ fn translated_unit_projects_with_one_copy() {
             .is_empty()
     );
 }
+
+/// Restriction spends work intersecting offsets before copying the center.
+/// Even disjoint offsets retain that center. Check every smaller budget,
+/// then project the exact retry and reuse the unrestricted source.
+#[cfg(feature = "dyadic")]
+#[test]
+fn translated_restriction_accounts_for_empty_and_retained_offsets() {
+    use hyperlattice_interval::hyperinterval::{DyadicBudget, DyadicInterval as I, IntervalError};
+    let interval =
+        |a: i32, b: i32| IntervalVector::new([I::new(a.into(), b.into(), 0).unwrap()]).unwrap();
+    let center = interval(5, 5);
+    let source = CenteredVector::new(center.clone(), interval(2, 2))
+        .unwrap()
+        .affine_source(&mut DyadicBudget::new(128, 10000))
+        .unwrap();
+    let empty = IntervalVector::empty().unwrap();
+    for (restriction, offsets, projected) in [
+        (interval(1, 4), interval(1, 2), interval(6, 7)),
+        (interval(3, 4), empty.clone(), empty.clone()),
+        (empty.clone(), empty.clone(), empty),
+    ] {
+        let mut ample = DyadicBudget::new(128, 10000);
+        let selected = source
+            .restrict_parameters(&restriction, &mut ample)
+            .unwrap();
+        let cost = 10000 - ample.remaining_work();
+        assert!(cost > 0);
+        for work in 0..cost {
+            assert_eq!(
+                source.restrict_parameters(&restriction, &mut DyadicBudget::new(128, work)),
+                Err(IntervalLatticeError::Scalar(IntervalError::WorkExhausted))
+            );
+        }
+        let mut exact = DyadicBudget::new(128, cost);
+        let retry = source
+            .restrict_parameters(&restriction, &mut exact)
+            .unwrap();
+        assert_eq!(exact.remaining_work(), 0);
+        assert_eq!(retry, selected);
+        assert_eq!(retry.center(), Some(&center));
+        assert_eq!(retry.parameter_domain(), &offsets);
+        assert_eq!(retry.enclosure(&mut ample).unwrap(), projected);
+        assert_eq!(source.enclosure(&mut ample).unwrap(), interval(3, 7));
+    }
+}

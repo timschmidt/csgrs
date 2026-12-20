@@ -231,7 +231,8 @@ fn full_range_widths_remain_ordered() {
 /// A one-lane box selects axis zero with no budget even when measuring its width
 /// exceeds the bit cap. The returned axis drives an exact bisection with a fresh
 /// budget. The three-lane fixture has widths 10, 20 and 16 and a norm-one sum of 46.
-/// Measured work completes exactly, one fewer unit fails, and unchanged operands retry.
+/// Axis selection and width collection succeed on retry at the measured work
+/// limit. Every smaller allowance fails.
 /// An extreme exponent gap orders under a small bit cap without materializing alignment;
 /// empty/unit queries also succeed with zero budgets. These are accounting witnesses,
 /// not CPU, heap-byte or cancellation measurements.
@@ -240,6 +241,12 @@ fn widths_and_selection_share_budget_and_retry() {
     use hyperlattice_interval::hyperinterval::{DyadicBudget, DyadicInterval as I, IntervalError};
     let only = IntervalVector::new([I::new((-127).into(), 127.into(), i32::MAX).unwrap()]).unwrap();
     let mut zero_budget = DyadicBudget::new(0, 0);
+    // The scalar adapter must handle empty directly. A box constructor
+    // collapses empty lanes before the vector query reaches this path.
+    assert_eq!(
+        IntervalArithmetic::width(&I::empty(), &mut zero_budget),
+        Ok(None)
+    );
     let axis = only.widest_axis(&mut zero_budget).unwrap().unwrap();
     assert_eq!(axis, 0);
     assert_eq!(
@@ -274,10 +281,13 @@ fn widths_and_selection_share_budget_and_retry() {
     let mut budget = DyadicBudget::new(64, 10_000);
     assert_eq!(source.widest_axis(&mut budget).unwrap(), Some(1));
     let used = 10_000 - budget.remaining_work();
-    assert_eq!(
-        source.widest_axis(&mut DyadicBudget::new(64, used - 1)),
-        Err(IntervalLatticeError::Scalar(IntervalError::WorkExhausted))
-    );
+    assert!(used > 0);
+    for work in 0..used {
+        assert_eq!(
+            source.widest_axis(&mut DyadicBudget::new(64, work)),
+            Err(IntervalLatticeError::Scalar(IntervalError::WorkExhausted))
+        );
+    }
     let mut budget = DyadicBudget::new(64, used);
     assert_eq!(source.widest_axis(&mut budget).unwrap(), Some(1));
     assert_eq!(budget.remaining_work(), 0);
@@ -288,10 +298,13 @@ fn widths_and_selection_share_budget_and_retry() {
     let mut budget = DyadicBudget::new(64, 10_000);
     let widths = source.widths(&mut budget).unwrap().unwrap();
     let used = 10_000 - budget.remaining_work();
-    assert_eq!(
-        source.widths(&mut DyadicBudget::new(64, used - 1)),
-        Err(IntervalLatticeError::Scalar(IntervalError::WorkExhausted))
-    );
+    assert!(used > 0);
+    for work in 0..used {
+        assert_eq!(
+            source.widths(&mut DyadicBudget::new(64, work)),
+            Err(IntervalLatticeError::Scalar(IntervalError::WorkExhausted))
+        );
+    }
     assert_eq!(
         source.widths(&mut DyadicBudget::new(64, used)).unwrap(),
         Some(widths.clone())

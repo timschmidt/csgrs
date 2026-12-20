@@ -521,6 +521,24 @@ fn shared_budget_copies_exhaustion_and_retry() {
 }
 
 #[cfg(feature = "dyadic")]
+/// Scaling an empty product never visits a coordinate. With no coordinates,
+/// a nonempty scalar preserves the unit product while an empty scalar erases it.
+#[test]
+fn empty_scale_preserves_empty_and_distinguishes_the_unit_product() {
+    use hyperlattice_interval::hyperinterval::{DyadicBudget, DyadicInterval as I};
+    let mut budget = DyadicBudget::new(0, 0);
+    let scalar = I::point(5.into(), 0).unwrap();
+    let empty = IntervalVector::<I, 2>::empty().unwrap();
+    assert_eq!(empty.scale(&scalar, &mut budget).unwrap(), empty);
+    let unit = IntervalVector::<I, 0>::new([]).unwrap();
+    let void = IntervalVector::<I, 0>::empty().unwrap();
+    assert_eq!(unit.scale(&scalar, &mut budget).unwrap(), unit);
+    assert_eq!(unit.scale(&I::empty(), &mut budget).unwrap(), void);
+    assert_eq!(void.scale(&scalar, &mut budget).unwrap(), void);
+    assert_ne!(unit, void);
+}
+
+#[cfg(feature = "dyadic")]
 #[test]
 /// Check exact work-boundary behavior for a two-coordinate dyadic scaling fixture.
 /// Measured work completes with zero remaining; one fewer unit fails and a fresh larger
