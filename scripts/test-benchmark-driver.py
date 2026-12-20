@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Check benchmark target selection, runner arguments and reported fixture identities."""
 
+from fractions import Fraction
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -219,6 +221,62 @@ class MathbenchReports(unittest.TestCase):
                              mode="trace", check=False)
         self.assertNotEqual(failed.returncode, 0)
         self.assertTrue(path.is_dir())
+
+
+class RetainedInputs(unittest.TestCase):
+    """Cross-check the committed promotions without regenerating timing observations."""
+
+    def roster(self, crate):
+        """Verify the row format, identities and descending historical durations."""
+        path = ROOT / "crates" / crate / "promoted_slow_offenders.txt"
+        cases = set()
+        names = set()
+        previous = 2**128 - 1
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            operation, source, nanos, name = line.split("\t")
+            self.assertNotIn((operation, source), cases)
+            self.assertNotIn(name, names)
+            self.assertRegex(nanos, r"^[0-9]+$")
+            self.assertLessEqual(int(nanos), previous)
+            previous = int(nanos)
+            cases.add((operation, source))
+            names.add(name)
+            yield operation, source, name
+        self.assertEqual(len(cases), 100, crate)
+
+    def test_retained_fuzz_names(self):
+        """Each saved target must exist and its Criterion label must select the same seed."""
+        for crate in ("hyperlattice", "hyperlimit"):
+            with self.subTest(crate=crate):
+                manifest = ROOT / "crates" / crate / "fuzz" / "Cargo.toml"
+                targets = {row["name"] for row in tomllib.loads(manifest.read_text())["bin"]}
+                for target, source, name in self.roster(crate):
+                    self.assertIn(target, targets)
+                    self.assertRegex(source, r"^seed\[[0-9]+\]$")
+                    seed = int(source[5:-1])
+                    self.assertLess(seed, 2**64)
+                    self.assertEqual(name, f"{re.sub('[^a-zA-Z0-9_]', '_', target)}_seed_{seed}")
+
+    def test_promoted_scalar_inputs(self):
+        """Recover the exact bounded rational and operation from each Hyperreal seed."""
+        # The historical logarithm key denotes ln(x² + 1).
+        operations = {4: "sin", 5: "cos", 6: "tan", 7: "ln_abs_plus_one", 9: "atan"}
+        for operation, source, name in self.roster("hyperreal"):
+            self.assertRegex(source, r"^generated\[[0-9]+\] ")
+            prefix, value = source.split(" ", 1)
+            seed = int(prefix[10:-1])
+            self.assertLess(seed, 2**64)
+            op = operations[seed % 15]
+            self.assertEqual(operation, f"generated_{op}_p96", source)
+            expected = Fraction((73 * seed % 2**64) % 1999 - 999,
+                                (97 * seed % 2**64) % 997 + 1)
+            whole, rest = divmod(abs(expected), 1)
+            magnitude = f"{whole} {rest}" if whole and rest else str(abs(expected))
+            self.assertEqual(value, ("-" if expected < 0 else "") + magnitude, source)
+            label = value.replace("-", "neg_").replace(" ", "_").replace("/", "_")
+            self.assertEqual(name, f"{op.split('_')[0]}_generated_{seed}_{label}_p96")
 
 
 class PrismExchange(unittest.TestCase):

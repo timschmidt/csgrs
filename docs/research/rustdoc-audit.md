@@ -60611,6 +60611,49 @@ Local evidence branch `rustdoc-voxel-project-20261220` at
 `bd6523236637ca54737ce069c2a9fea862e7cb50` retains `docs/evidence/2026-12-20-voxel-project`
 (12 files, 498,819 bytes, digest `b8a53db23f1bc64553b6af39f3b6340f2e795197b9723f09d5ca94d2ba806008`).
 
+## Saved performance inputs and shear dispatch (20 December 2026)
+
+At `afb9a925abaa447841b6f0e6199d14da2d011aab` all ten driver tests accepted a duplicated
+Hyperlattice row, an incorrect Hyperlimit Criterion name and a
+changed Hyperreal seed. New cases in `scripts/test-benchmark-driver.py`
+detected all three. Validate unique inputs and labels, durations
+in descending order, manifest targets, and the generated rational,
+operation and benchmark name for each scalar seed. The historical
+logarithm key denotes the logarithm of one plus the square.
+
+Read the three histories and their separate promotion lists. All
+3,000 history rows had distinct keys within their respective files
+and descending times. Checked 2,974 generated rows and reviewed
+the other 26 named computable rows. Differences in historical
+timings are expected as the retained lists rotate and take separate
+samples. Two lattice cases and 13 scalar cases have different times
+in the two files. Another 66 scalar promotions lie outside the
+retained history. Kept these records unchanged.
+
+- `crates/hyperlattice/promoted_slow_offenders.txt`
+- `crates/hyperlattice/slow_performers.txt`
+- `crates/hyperlimit/promoted_slow_offenders.txt`
+- `crates/hyperlimit/slow_performers.txt`
+- `crates/hyperreal/promoted_slow_offenders.txt`
+- `crates/hyperreal/slow_performers.txt`
+
+Temporary Rust entry points ran 200 target/seed pairs and each
+of the 100 scalar promotions through both readers. Compared all
+400 labels. This is replay and identity evidence only (P35–P38).
+All 11 retained-fuzz tests and 12 final driver tests passed.
+
+Also checked `crates/hyperdynamics/tests/fixtures/flow_noise_trace.txt`
+against `crates/hyperdynamics/tests/flow_noise_trace.rs` and
+`crates/hyperdynamics/examples/flow_noise.rs`. The two certified
+opposite shear steps recovered the initial enclosure and reproduced
+the complete trace with flow noise and dispatch tracing, then with
+all features (P4, P10). Formatting, 22 inventory tests and 115
+integration digests passed. Full workflows waived.
+
+Local evidence branch `rustdoc-retained-replay-20261220` at
+`32697a3eabe235ee430fef989dd6b044fbc7a306` retains `docs/evidence/2026-12-20-retained-replay`
+(19 files, 552,507 bytes, digest `33dc6c2704ba3cf083551c16ca3e277eb73fbe69b20f9d71d4591df44b5dc1ae`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
