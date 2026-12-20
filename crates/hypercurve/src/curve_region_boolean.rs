@@ -5738,7 +5738,7 @@ fn split_carrier_with_refinement(
             contact_points,
             exact_contact_point_index_by_vertex,
             policy,
-        );
+        )?;
         let fragment = compact_retained_line_fragment(
             &fragment,
             carrier,
@@ -5747,7 +5747,7 @@ fn split_carrier_with_refinement(
             contact_points,
             exact_contact_point_index_by_vertex,
             policy,
-        )
+        )?
         .unwrap_or(fragment);
         output.push(SplitCarrierFragment {
             fragment: if carrier.reversed {
@@ -6423,7 +6423,8 @@ fn split_analytic_carrier(
 }
 
 /// Materializes a retained piece of a straight carrier cut at exact
-/// parameters, or returns `None` when the piece is not one.
+/// parameters, or returns `Ok(None)` when no line is certified.
+/// Resource refusals from endpoint evaluation stop the split.
 ///
 /// An irrational cut keeps a general Bezier piece retained because its
 /// controls would be nested surds, but a straight piece's controls are its
@@ -6440,7 +6441,7 @@ fn compact_retained_line_fragment(
     contact_points: &[ContactVertex],
     exact_contact_point_index_by_vertex: &[usize],
     policy: &CurveContext,
-) -> Option<BezierSplitFragment2> {
+) -> CurveResult<Option<BezierSplitFragment2>> {
     let BezierSplitFragment2::RetainedBezier {
         reversed: false,
         start: start @ BezierParameter2::Exact(_),
@@ -6449,40 +6450,49 @@ fn compact_retained_line_fragment(
         ..
     } = fragment
     else {
-        return None;
+        return Ok(None);
     };
     if !source.retained_parallel_line_tangent_contacts().is_empty() {
-        return None;
+        return Ok(None);
     }
-    let image = source.retained_exact_line_image()?;
-    let [start_point, end_point] = [(start, start_topology_vertex), (end, end_topology_vertex)]
-        .map(|(parameter, vertex)| {
-            exact_split_endpoint_point(
-                parameter,
-                vertex,
-                carrier,
-                contact_points,
-                exact_contact_point_index_by_vertex,
-                policy,
-            )
-        });
-    let (start_point, end_point) = (start_point?, end_point?);
-    LineSeg2::try_new(start_point.clone(), end_point.clone()).ok()?;
+    let Some(image) = source.retained_exact_line_image() else {
+        return Ok(None);
+    };
+    let endpoint = |parameter, vertex| {
+        exact_split_endpoint_point(
+            parameter,
+            vertex,
+            carrier,
+            contact_points,
+            exact_contact_point_index_by_vertex,
+            policy,
+        )
+    };
+    let (Some(start_point), Some(end_point)) = (
+        endpoint(start, start_topology_vertex)?,
+        endpoint(end, end_topology_vertex)?,
+    ) else {
+        return Ok(None);
+    };
+    if LineSeg2::try_new(start_point.clone(), end_point.clone()).is_err() {
+        return Ok(None);
+    }
     let line = image.fragment_between_after_distinct_endpoints(
         start_point,
         end_point,
         image.fragment_support(),
     );
-    Some(BezierSplitFragment2::Materialized {
+    Ok(Some(BezierSplitFragment2::Materialized {
         start: start.clone(),
         end: end.clone(),
         curve: BezierSubcurve2::Quadratic(QuadraticBezier2::from_line_segment(line)),
-    })
+    }))
 }
 
 /// Reduce an exactly quadratic chart, or rebuild a proved minor subarc from
 /// its ordered split vertices. Keep the parameterization when the selected
-/// sweep or its traversal cannot be certified.
+/// sweep or its traversal cannot be certified. A refused control-net
+/// reduction stops the split even when the original chart is available.
 fn compact_retained_circular_fragment(
     fragment: &BezierSplitFragment2,
     carrier: &RegionCarrier,
@@ -6491,7 +6501,9 @@ fn compact_retained_circular_fragment(
     contact_points: &[ContactVertex],
     exact_contact_point_index_by_vertex: &[usize],
     policy: &CurveContext,
-) -> BezierSplitFragment2 {
+) -> CurveResult<BezierSplitFragment2> {
+    use crate::policy::{optional_coordinate_proof, require_projection};
+
     let strict = &policy.strict_counterpart();
     if let BezierSplitFragment2::Materialized {
         start,
@@ -6499,13 +6511,13 @@ fn compact_retained_circular_fragment(
         curve: BezierSubcurve2::Rational(curve),
     } = fragment
         && curve.retained_circular_conic().is_some()
-        && let Some(curve) = retained_circular_quadratic(curve, strict)
+        && let Some(curve) = retained_circular_quadratic(curve, strict)?
     {
-        return BezierSplitFragment2::Materialized {
+        return Ok(BezierSplitFragment2::Materialized {
             start: start.clone(),
             end: end.clone(),
             curve: BezierSubcurve2::RationalQuadratic(curve),
-        };
+        });
     }
     let BezierSplitFragment2::RetainedBezier {
         start,
@@ -6514,13 +6526,13 @@ fn compact_retained_circular_fragment(
         ..
     } = fragment
     else {
-        return fragment.clone();
+        return Ok(fragment.clone());
     };
     let CurveSupport2::Bezier(carrier_curve) = &carrier.geometry else {
-        return fragment.clone();
+        return Ok(fragment.clone());
     };
     let Some((implicit_conic, circular_conic)) = retained_circular_support(carrier_curve) else {
-        return fragment.clone();
+        return Ok(fragment.clone());
     };
     // The native circular span may certify a minor arc while an exterior
     // restriction traverses its major complement. Endpoint coordinates alone
@@ -6533,7 +6545,7 @@ fn compact_retained_circular_fragment(
         ),
         Ok(Classification::Decided(true))
     ) {
-        return fragment.clone();
+        return Ok(fragment.clone());
     }
     let Some(start_point) = exact_split_endpoint_point(
         start,
@@ -6542,8 +6554,9 @@ fn compact_retained_circular_fragment(
         contact_points,
         exact_contact_point_index_by_vertex,
         strict,
-    ) else {
-        return fragment.clone();
+    )?
+    else {
+        return Ok(fragment.clone());
     };
     let Some(end_point) = exact_split_endpoint_point(
         end,
@@ -6552,8 +6565,9 @@ fn compact_retained_circular_fragment(
         contact_points,
         exact_contact_point_index_by_vertex,
         strict,
-    ) else {
-        return fragment.clone();
+    )?
+    else {
+        return Ok(fragment.clone());
     };
     // A circular quadratic with finite controls of like-signed weights has
     // sweep below pi on its unit chart. Higher-degree positive weights alone
@@ -6579,10 +6593,11 @@ fn compact_retained_circular_fragment(
             BezierSubcurve2::Rational(curve) => {
                 crate::arc_bezier::rational_bezier_circular_arc(curve, strict)
             }
-            _ => return fragment.clone(),
+            _ => return Ok(fragment.clone()),
         };
-        let Ok(Classification::Decided(Some(source_arc))) = source_arc else {
-            return fragment.clone();
+        let Some(source_arc) = require_projection(optional_coordinate_proof(source_arc))?.flatten()
+        else {
+            return Ok(fragment.clone());
         };
         let selected = crate::CircularArc2::new_with_certified_radius(
             start_point.clone(),
@@ -6598,35 +6613,37 @@ fn compact_retained_circular_fragment(
                 crate::arc_bezier::ArcSweepKind::Minor
             ))
         ) {
-            return fragment.clone();
+            return Ok(fragment.clone());
         }
     }
     let endpoints = [start_point, end_point];
     let Ok(curve) =
         crate::arc_bezier::rational_minor_arc_span(implicit_conic, circular_conic, &endpoints)
     else {
-        return fragment.clone();
+        return Ok(fragment.clone());
     };
-    BezierSplitFragment2::Materialized {
+    Ok(BezierSplitFragment2::Materialized {
         start: start.clone(),
         end: end.clone(),
         curve: BezierSubcurve2::RationalQuadratic(curve),
-    }
+    })
 }
 
 /// Recover finite quadratic controls carrying both the implicit equation and
-/// circle provenance. An unavailable reduction leaves the original chart in use.
+/// circle provenance. A geometric decline leaves the original chart in
+/// use. Resource denial propagates before any alternative is considered.
 fn retained_circular_quadratic(
     curve: &RationalBezier2,
     policy: &CurveContext,
-) -> Option<crate::RationalQuadraticBezier2> {
-    let curve = match curve.materialized_quadratic_representative(policy).ok()? {
-        Classification::Decided(Some(curve)) => curve,
-        Classification::Decided(None) | Classification::Uncertain(_) => return None,
-    };
-    (curve.retained_implicit_quadratic_conic().is_some()
-        && curve.retained_circular_conic().is_some())
-    .then_some(curve)
+) -> CurveResult<Option<crate::RationalQuadraticBezier2>> {
+    let representative =
+        crate::policy::require_projection(crate::policy::optional_coordinate_proof(
+            curve.materialized_quadratic_representative(policy),
+        ))?;
+    Ok(representative.flatten().filter(|curve| {
+        curve.retained_implicit_quadratic_conic().is_some()
+            && curve.retained_circular_conic().is_some()
+    }))
 }
 
 /// Under strict predicates, prove a shared endpoint is the only contact by checking
@@ -6695,7 +6712,8 @@ fn adjacent_axis_algebraic_chord_circular_curve_is_endpoint_only(
 }
 
 /// Reuse the exact contact vertex when present, otherwise evaluate a scalar
-/// cut on the carrier. A cut without either Cartesian witness stays retained.
+/// cut on the carrier. A geometric decline keeps the original chart.
+/// Work or storage denial stops both line and circular compaction.
 fn exact_split_endpoint_point(
     parameter: &BezierParameter2,
     topology_vertex: Option<usize>,
@@ -6703,21 +6721,25 @@ fn exact_split_endpoint_point(
     contact_points: &[ContactVertex],
     exact_contact_point_index_by_vertex: &[usize],
     policy: &CurveContext,
-) -> Option<crate::Point2> {
+) -> CurveResult<Option<crate::Point2>> {
     if let Some(contact_index) = topology_vertex
         .and_then(|vertex| exact_contact_point_index_by_vertex.get(vertex))
         .copied()
         .filter(|index| *index != usize::MAX)
-        && let Some(CurvePoint2(CurvePointData2::Exact(point))) =
-            &contact_points.get(contact_index)?.point
     {
-        return Some(point.clone());
+        let Some(contact) = contact_points.get(contact_index) else {
+            return Ok(None);
+        };
+        if let Some(CurvePoint2(CurvePointData2::Exact(point))) = &contact.point {
+            return Ok(Some(point.clone()));
+        }
     }
-    let parameter = parameter.scalar()?;
-    match carrier.geometry.point_at(parameter, policy).ok()? {
-        Classification::Decided(point) => Some(point),
-        Classification::Uncertain(_) => None,
-    }
+    let Some(parameter) = parameter.scalar() else {
+        return Ok(None);
+    };
+    crate::policy::require_projection(crate::policy::optional_coordinate_proof(
+        carrier.geometry.point_at(parameter, policy),
+    ))
 }
 
 /// Link transverse crossings and unambiguous authored continuations first.

@@ -61433,6 +61433,55 @@ Local evidence branch `rustdoc-support-restriction-20261220` at
 `67efad0a0bb04bc607860aed3d3e1267df79bafc` retains `docs/evidence/2026-12-20-support-restriction`
 (20 files, 1,124,762 bytes, digest `84262d0b671b586432a452516e192e7162d13c9f372ef23dd0b852201269c585`).
 
+## Circular split refusal and affine evaluation (20 December 2026)
+
+At `eaae18574468adf36ede3086170bd50245ec69fe` denying the copy of the four
+homogeneous controls during degree reduction did not stop a Boolean
+split. On a retraced quartic the first five-slot refusal actually
+occurred earlier, during endpoint conversion. A separate arc test
+showed loss during injectivity recovery too (P6, P11, P13, P17,
+P35–P37). The retained trace identifies the cold endpoint call.
+
+- `crates/hypercurve/src/rational_bezier_general.rs` reserves
+  the three Bernstein input rows through the same fallible storage
+  layer as conversion. Affine points, tangents and higher derivatives
+  preserve the projection reason. The weighted cubic test denies each
+  of six reservations in turn and checks that no partial table appears.
+  The retry checks the midpoint and derivatives at zero.
+- `crates/hypercurve/src/arc_bezier.rs` distinguishes a refused
+  injectivity or denominator check from geometric uncertainty before
+  reduction. `crates/hypercurve/src/curve_region_boolean.rs` also
+  preserves refusal during endpoint evaluation and both forms of
+  chart recovery. An unavailable geometric proof can still leave the
+  retained curve in use.
+- `crates/hypercurve/src/storage.rs` supplies a test-only one-shot
+  refusal for a chosen length and occurrence. This simulates a failed
+  reservation without host memory pressure.
+  `crates/hypercurve/src/curve_region_boolean/certified_successor_tests.rs`
+  checks the hand-elevated quarter circle at (3/5,4/5) on retry and
+  retains the turn through (0,1) between equal endpoints of the
+  retraced chart.
+
+Eight focused cases passed. Private HTML, JSON, expansions, all-feature
+Clippy and 11 cases per feature selection passed. Test descriptions
+covered all 2,857 default and 2,925 all-feature registrations.
+The affected private inventories counted 869 and 870 documented
+items respectively, with 121 derived items each.
+
+Passed 111 integration and 22 additional library tests in Hypercurve,
+six HyperBREP extrusion and three HyperDRC tests. The 22 fragment
+tests took 1,871.96 seconds in debug. The 512-case radial stress
+property excludes a radius mismatch during intersection and slicing.
+It allows other declines. Both one-iteration debug Boolean runs
+returned checksum 20, with no performance claim. A whitespace fix
+in the refusal helper resolved the first formatting failure.
+Formatting, 22 inventory cases and 115 integration review hashes
+passed. Full workflows waived.
+
+Local evidence branch `rustdoc-circular-reduction-20261220` at
+`4cdb9c00f991609f7839a76b9698801be1423a25` retains `docs/evidence/2026-12-20-circular-reduction`
+(34 files, 1,208,277 bytes, digest `e41e0aa9f0a34da02d136081f61a45ad5dbe8d9dd76bc1a6b379a5a0d1790e83`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

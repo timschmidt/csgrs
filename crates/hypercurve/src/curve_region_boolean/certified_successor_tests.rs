@@ -153,22 +153,20 @@ fn split_circle_interval(
     end: &Real,
     reversed: bool,
     policy: &CurveContext,
-) -> SplitCarrierFragment {
+) -> CurveResult<SplitCarrierFragment> {
     let range = CurveParameterRange2::new_validated(start.clone().into(), end.clone().into());
     let events = [range.start(), range.end()].map(|parameter| CarrierEvent {
         parameter: parameter.clone(),
         topology_vertex: None,
     });
-    let fragment = CurveSupport2::Bezier(source.clone())
-        .restrict_certified(range, None, reversed, policy)
-        .unwrap();
+    let fragment =
+        CurveSupport2::Bezier(source.clone()).restrict_certified(range, None, reversed, policy)?;
     let carrier =
         build_parameterized_carrier(&fragment, CurveRegionBooleanOperand2::First, 0, 0, true);
-    let [split] = split_carrier(&carrier, &events, &[], &[], policy)
-        .unwrap()
+    let [split] = split_carrier(&carrier, &events, &[], &[], policy)?
         .try_into()
         .expect("two endpoint events select one interval");
-    split
+    Ok(split)
 }
 
 /// A rational quadratic with a negative middle weight traverses the far side
@@ -208,7 +206,8 @@ fn interior_circular_split_preserves_major_sweep_through_native_recovery() {
                     (end.clone(), pt!(-5, 0), pt!(5, 0)),
                     (&start + &start, near, pt!(-5, 0)),
                 ] {
-                    let split = split_circle_interval(&source, &start, &cut, reversed, &policy);
+                    let split =
+                        split_circle_interval(&source, &start, &cut, reversed, &policy).unwrap();
                     let Segment2::Arc(recovered) = decided(
                         crate::bezier_region::retained_native_fragment_segment(
                             &split.fragment,
@@ -257,7 +256,21 @@ fn retraced_circular_split_preserves_the_turn_between_equal_endpoints() {
     let end = Real::one() - &start;
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         for reversed in [false, true] {
-            let split = split_circle_interval(&source, &start, &end, reversed, &policy);
+            let split = || split_circle_interval(&source, &start, &end, reversed, &policy);
+            // A cold chart needs five coefficients for its endpoint.
+            // After the retry, the warm chart needs five controls for
+            // the injectivity proof. Neither refusal permits fallback.
+            let denied = crate::storage::with_refused_workspace(5, 0, split);
+            assert!(
+                matches!(
+                    denied,
+                    Err(CurveError::UncertainFiniteCurveProjection {
+                        reason: UncertaintyReason::StorageUnavailable
+                    })
+                ),
+                "lost retraced chart storage refusal"
+            );
+            let split = split().unwrap();
             let BezierSplitFragment2::RetainedBezier {
                 start: a,
                 end: b,
@@ -9536,5 +9549,67 @@ fn cusp_cut_order_preserves_refusal() {
             topology_vertex: Some(v),
         });
         check_cut_retry(carrier, &events, &contacts, &[0, 1, 2], &policy);
+    }
+}
+
+/// Elevate the homogeneous quarter circle (1-t²,2t,1+t²) once by
+/// hand so no retained quadratic frame can bypass the reduction workspace.
+#[test]
+fn circular_split_preserves_reduction_storage_refusal() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let arc =
+            crate::CircularArc2::try_from_center(pt!(1, 0), pt!(0, 1), pt!(0, 0), false).unwrap();
+        let (implicit, circle) = crate::arc_bezier::circular_conic_provenance(&arc);
+        let source = RationalBezier2::try_new(
+            vec![
+                pt!(1, 0),
+                Point2::new(r!(1), r!(2 / 3)),
+                Point2::new(r!(1 / 2), r!(1)),
+                pt!(0, 1),
+            ],
+            vec![r!(3), r!(3), r!(4), r!(6)],
+        )
+        .unwrap()
+        .with_implicit_quadratic_conic(implicit, Some(circle));
+        let range = CurveParameterRange2::unit();
+        let events = [range.start(), range.end()].map(|parameter| CarrierEvent {
+            parameter: parameter.clone(),
+            topology_vertex: None,
+        });
+        let fragment = CurveSupport2::Bezier(BezierSubcurve2::Rational(source))
+            .restrict_certified(range, None, false, &policy)
+            .unwrap();
+        let carrier =
+            build_parameterized_carrier(&fragment, CurveRegionBooleanOperand2::First, 0, 0, true);
+        let split = || split_carrier(&carrier, &events, &[], &[], &policy);
+        let denied = crate::storage::with_refused_workspace(4, 0, split);
+        assert!(
+            matches!(
+                denied,
+                Err(CurveError::UncertainFiniteCurveProjection {
+                    reason: UncertaintyReason::StorageUnavailable
+                })
+            ),
+            "lost quadratic reduction storage refusal"
+        );
+        let pieces = split().unwrap();
+        let [piece] = pieces.as_slice() else {
+            panic!("quarter circle has no interior events")
+        };
+        let BezierSplitFragment2::Materialized {
+            curve: BezierSubcurve2::RationalQuadratic(curve),
+            ..
+        } = &piece.fragment
+        else {
+            panic!("missing quadratic on retry")
+        };
+        assert_eq!(curve.start(), arc.start());
+        assert_eq!(curve.end(), arc.end());
+        assert_eq!(
+            decided(curve.point_at_with_policy(r!(1 / 2), &policy)),
+            Point2::new(r!(3 / 5), r!(4 / 5))
+        );
+        assert!(curve.retained_implicit_quadratic_conic().is_some());
+        assert!(curve.retained_circular_conic().is_some());
     }
 }

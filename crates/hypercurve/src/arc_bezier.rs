@@ -420,7 +420,8 @@ pub(crate) fn circular_conic_provenance(
 
 /// Recover a directed arc from an admissible rational chart. A retained circle needs a
 /// pole-free domain and a quadratic chart or certified injectivity. Otherwise try exact
-/// quadratic reduction.
+/// quadratic reduction. A work or storage refusal in the injectivity
+/// or denominator proof precludes a second reduction attempt.
 pub(crate) fn rational_bezier_circular_arc(
     curve: &RationalBezier2,
     policy: &CurveContext,
@@ -432,11 +433,21 @@ pub(crate) fn rational_bezier_circular_arc(
     // The ordered homogeneous controls determine its traversal orientation.
     if let Some(circle) = curve.retained_circular_conic()
         && (curve.degree() == 2
-            || crate::BezierSubcurve2::Rational(curve.clone())
-                .has_certified_injective_image(&policy.strict_counterpart()))
+            || decided!(
+                crate::policy::optional_coordinate_proof(
+                    crate::BezierSubcurve2::Rational(curve.clone())
+                        .certified_injective_image(&policy.strict_counterpart())
+                ),
+                Ok
+            ) == Some(true))
         && matches!(
-            curve.denominator_sign(&crate::CurveParameterRange2::unit()),
-            Classification::Decided(RealSign::Positive | RealSign::Negative)
+            decided!(
+                crate::policy::optional_predicate(
+                    curve.denominator_sign(&crate::CurveParameterRange2::unit())
+                ),
+                Ok
+            ),
+            Some(RealSign::Positive | RealSign::Negative)
         )
     {
         let clockwise = match decided!(retained_chart_orientation(curve, circle, policy), Ok) {
@@ -795,6 +806,20 @@ mod tests {
                                     Some(true)
                                 );
                             }
+                            let denied = crate::storage::with_refused_workspace(
+                                curve.degree() + 1,
+                                0,
+                                || super::rational_bezier_circular_arc(&curve, &policy),
+                            );
+                            assert!(
+                                matches!(
+                                    denied,
+                                    Ok(Classification::Uncertain(
+                                        crate::UncertaintyReason::StorageUnavailable
+                                    ))
+                                ),
+                                "lost arc recovery storage refusal"
+                            );
                             assert!(matches!(
                                 super::rational_bezier_circular_arc(&curve, &policy).unwrap(),
                                 Classification::Decided(None)

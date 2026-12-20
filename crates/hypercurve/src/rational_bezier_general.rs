@@ -2137,9 +2137,7 @@ impl RationalBezier2 {
                 Classification::Uncertain(reason) => Classification::Uncertain(reason),
             };
         }
-        let Ok(power_basis) = self.homogeneous_power_basis() else {
-            return Classification::Uncertain(UncertaintyReason::Unsupported);
-        };
+        let power_basis = decided!(self.classified_power_basis());
         project_homogeneous(
             &Real::eval_poly(&power_basis.weight, parameter),
             || {
@@ -2260,9 +2258,7 @@ impl RationalBezier2 {
         parameter: &Real,
         policy: &CurveContext,
     ) -> Classification<CurveDerivative2> {
-        let Ok(power_basis) = self.homogeneous_power_basis() else {
-            return Classification::Uncertain(UncertaintyReason::Unsupported);
-        };
+        let power_basis = decided!(self.classified_power_basis());
         let (x, dx) =
             evaluate_power_polynomial_value_and_derivative(&power_basis.x_numerator, parameter);
         let (y, dy) =
@@ -3465,9 +3461,7 @@ impl RationalBezier2 {
         endpoint: Option<bool>,
         policy: &CurveContext,
     ) -> Classification<Vec<(Real, Real)>> {
-        let Ok(power_basis) = self.homogeneous_power_basis() else {
-            return Classification::Uncertain(UncertaintyReason::Unsupported);
-        };
+        let power_basis = decided!(self.classified_power_basis());
         let evaluate = |coefficients: &[Real]| match endpoint {
             Some(at_end) => {
                 evaluate_power_polynomial_endpoint_derivatives(coefficients, at_end, max_order)
@@ -3655,25 +3649,36 @@ impl RationalBezier2 {
         self.data.homogeneous_power_basis.get()
     }
 
+    /// Preserve a refused coefficient workspace when an affine point,
+    /// first derivative or higher jet has only a classification channel.
+    fn classified_power_basis(&self) -> Classification<&RationalParametricCurve2> {
+        match self.homogeneous_power_basis() {
+            Ok(basis) => Classification::Decided(basis),
+            Err(CurveError::UncertainFiniteCurveProjection { reason }) => {
+                Classification::Uncertain(reason)
+            }
+            Err(_) => Classification::Uncertain(UncertaintyReason::Unsupported),
+        }
+    }
+
     /// Convert both weighted coordinates and the weight to ascending powers.
-    /// Share the first complete map across clones. Conversion errors leave it retryable.
+    /// Reserve each input row and convert it before starting the next.
+    /// Share only a complete map across clones. A refused row or conversion
+    /// leaves the cache unset by this attempt and allows retry.
     pub(crate) fn homogeneous_power_basis(&self) -> CurveResult<&RationalParametricCurve2> {
         if let Some(power_basis) = self.data.homogeneous_power_basis.get() {
             return Ok(power_basis);
         }
-        let x = bernstein_to_power_coefficients(
-            self.homogeneous_controls()
-                .iter()
-                .map(|control| control.x.clone())
-                .collect(),
-        )?;
-        let y = bernstein_to_power_coefficients(
-            self.homogeneous_controls()
-                .iter()
-                .map(|control| control.y.clone())
-                .collect(),
-        )?;
-        let weight = bernstein_to_power_coefficients(self.weights().to_vec())?;
+        let controls = self.homogeneous_controls();
+        let convert = |coordinate: fn(&HomogeneousControl2) -> &Real| {
+            let mut row =
+                crate::policy::require_projection(crate::storage::workspace(controls.len()))?;
+            row.extend(controls.iter().map(coordinate).cloned());
+            bernstein_to_power_coefficients(row)
+        };
+        let x = convert(|p| &p.x)?;
+        let y = convert(|p| &p.y)?;
+        let weight = convert(|p| &p.weight)?;
         let _ = self
             .data
             .homogeneous_power_basis
@@ -7215,6 +7220,44 @@ mod circle_incidence_tests;
 /// denominator guards across different weight signs.
 #[cfg(test)]
 mod tests {
+    /// For weights 1,2,3,4 the denominator is 1+3t. At zero the
+    /// numerator derivatives are (6,18) and (30,-18). Each failed
+    /// conversion must leave the shared power table cold for the retry.
+    #[test]
+    fn affine_projections_preserve_power_storage_refusal() {
+        use crate::storage::with_refused_workspace;
+        use crate::test_support::{decided, weighted_cubic};
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let curve = weighted_cubic();
+            let point = || curve.point_at_affine_classified(&r!(1 / 2), &policy);
+            let derivative = || curve.derivative_at_affine_classified(&Real::zero(), &policy);
+            let jet = || curve.support_derivative_values_at(&Real::zero(), 2, &policy);
+            // Refuse both the input row and the power coefficients
+            // in turn for x, y and the common denominator.
+            for skip in 0..6 {
+                for denied in [
+                    with_refused_workspace(4, skip, point).map(|_| ()),
+                    with_refused_workspace(4, skip, derivative).map(|_| ()),
+                    with_refused_workspace(4, skip, jet).map(|_| ()),
+                ] {
+                    assert_eq!(
+                        denied,
+                        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                    );
+                }
+                assert!(curve.data.homogeneous_power_basis.get().is_none());
+            }
+            assert_eq!(decided(point()), Point2::new(r!(49 / 20), r!(9 / 4)));
+            assert!(curve.data.homogeneous_power_basis.get().is_some());
+            let d = decided(derivative());
+            assert_eq!((d.dx(), d.dy()), (&r!(6), &r!(18)));
+            assert_eq!(
+                decided(jet()),
+                vec![(r!(0), r!(0)), (r!(6), r!(18)), (r!(-6), r!(-126))]
+            );
+        }
+    }
+
     /// An exhausted scope may neither create nor read an elevation as a
     /// success. Retry with the same source and check the midpoint and
     /// cached prefix, including an unchanged-degree request.
