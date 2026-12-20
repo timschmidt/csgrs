@@ -15,6 +15,8 @@ REVIEWED_EXPORTS = {
     "CurveFillet2", "CurveFilletContact2", "CurveParallelFidelity2",
     "CurveParallelFidelityMetric2", "CurveParallelFidelityTransform2",
     "CurvePoint2", "CurvePointAffineForm2", "CurvePointDefinition2",
+    "CurveRegion2", "CurveRegionBoundaryLoop2", "CurveRegionLoopRole",
+    "CurveRegionNativeContourView2", "CurveRegionProfile2",
     "CurvePointRationalForm2", "PolynomialCurveBranch2", "PolynomialCurveSet2",
 }
 

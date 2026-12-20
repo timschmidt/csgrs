@@ -353,11 +353,33 @@ impl Default for CurveRegion2 {
     }
 }
 
-/// Borrowed exact line/arc output adapter for a [`CurveRegion2`].
+/// Borrow the exact line and arc contours recognized for a [`CurveRegion2`].
 ///
-/// This exposes zero-copy specialized geometry without transferring ownership
-/// of the kernel's private native-region carrier or creating another operation
-/// authority. Higher-order regions return explicit `Unsupported` uncertainty.
+/// [`CurveRegion2::native_contours_fast_path`] returns `Ok(Some(view))`
+/// even for the empty region. It returns `Ok(None)` when the recognizers
+/// decline the complete boundary. A blocked predicate or resource refusal
+/// remains an error. The view borrows the region's native storage without
+/// sampling its curves or transferring ownership.
+///
+/// ```
+/// use hypercurve::{Curve2, CurvePath2, CurveRegion2, CurveRegionLoopRole,
+///                  FillRule, Point2, QuadraticBezier2};
+///
+/// let empty = CurveRegion2::default();
+/// assert!(empty.native_contours_fast_path().unwrap().unwrap().is_empty());
+///
+/// // The arch has y = x(2 - x) for 0 <= x <= 2. Its chord closes the cap.
+/// let p = |x: i32, y: i32| Point2::new(x.into(), y.into());
+/// let path = CurvePath2::try_new(vec![
+///     QuadraticBezier2::new(p(0, 0), p(1, 2), p(2, 0)).into(),
+///     Curve2::try_line(p(2, 0).into(), p(0, 0).into()).unwrap(),
+/// ]).unwrap();
+/// let cap = CurveRegion2::try_from_boundary_paths_with_loop_semantics(
+///     &[path], &[CurveRegionLoopRole::Material], &[FillRule::EvenOdd],
+/// ).unwrap();
+/// assert!(cap.native_contours_fast_path().unwrap().is_none());
+/// assert_eq!(cap.boundary_loops().len(), 1);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CurveRegionNativeContourView2<'a> {
     /// Borrowed material boundaries in the native carrier's order, excluding holes.

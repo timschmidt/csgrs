@@ -60916,6 +60916,39 @@ Local evidence branch `rustdoc-proof-scope-20261220` at
 `7a13f91ebe66e0c567baffbd467d56fea6d26824` retains `docs/evidence/2026-12-20-proof-scope`
 (24 files, 848,513 bytes, digest `234708b974d4f84a22376a293b1ed04276227bf311f8d3d1e29885d1b1bf8fbd`).
 
+## Hypercurve public region views (20 December 2026)
+
+At `ec8a4c970890de8204e4f0c1661e66b5edbcb946`, reviewed the 134-line
+`crates/hypercurve/audit.txt` and 240-line `crates/hypercurve/plan.txt`.
+Verified 137 files and 129,700 newlines at 12e64b17d, the original
+texts at 3687c2bc5 and 7ae1d1c97 and the old region exports. Identified
+the historical scope and directed callers to the current carrier and
+borrowed boundaries. These early recommendations do not establish
+current implementation coverage. Also checked the two lines in
+`crates/hypercurve/examples/hypercurve_ui/Trunk.toml`. The UI uses
+unhashed asset names and the HTML takes the public base path from
+the Pages build. This static comparison did not run Trunk.
+
+The view description in `crates/hypercurve/src/bezier_region.rs`
+mistook the private unsupported result for the public outcome.
+The new executable example distinguishes a borrowed empty view
+from a parabolic cap with no recognized native view and one retained
+boundary. Both outcomes reproduced before the edit. Errors still
+propagate (P6, P13, P19). In both configurations the example and
+14 qualification tests passed.
+
+Extended `scripts/test-hypercurve-rustdoc.py` to require five region
+exports. For each, removing its page and separately clearing its binding
+description passed the old checks and failed the new ones per build.
+Public pages and private Rustdoc passed. The region source had 312
+documented items by default and 313 with all features, plus 33 derived
+members each. Formatting, 22 inventory tests and 115 integration
+digests passed. Full workflows waived.
+
+Local evidence branch `rustdoc-region-guidance-20261220` at
+`679500d591b0531c161ff64d89f36e64b42fa572` retains `docs/evidence/2026-12-20-region-guidance`
+(28 files, 538,842 bytes, digest `a6d9bc75ebaa7e52ac18d57be843f0135318231f9a7f17a78a39f99693197879`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

@@ -1,6 +1,12 @@
 hypercurve kernel audit
 =======================
 
+Historical review of the June 2026 kernel. The file counts and API
+recommendations below refer to that snapshot. For the current public
+API see README.md under Primary types and the exports in src/lib.rs.
+CurveRegion2 owns filled geometry. Its boundary_loops method borrows
+the retained loops, including boundaries with higher-order curves.
+
 Scope
 -----
 

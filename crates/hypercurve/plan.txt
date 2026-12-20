@@ -1,6 +1,14 @@
 hypercurve revision plan
 ========================
 
+Historical proposal from July 2026. Region2 and RegionView2 below
+belong to the earlier API. See README.md under Primary types for the
+current interface. Use CurveRegion2 for filled geometry and its
+boundary_profiles method to group material loops with their holes.
+The native_contours_fast_path method can borrow a recognized line/arc
+boundary. It returns Ok(None) when recognition declines. See
+qualification/README.md for the scope of the closure tests.
+
 Goal
 ----
 
