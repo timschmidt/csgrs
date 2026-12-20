@@ -24,6 +24,7 @@ fn bad_array(n: usize) -> Value {
 fn rejected(raw: &Value, limits: &ArchiveLimits, resource: ArchiveResource, observed: usize) {
     let allowance = match resource {
         ArchiveResource::Records => limits.records,
+        ArchiveResource::DependencyDepth => limits.dependency_depth,
         ArchiveResource::Degree => limits.degree,
         ArchiveResource::GeometryElements => limits.geometry_elements,
         ArchiveResource::TopologyReferences => limits.topology_references,
@@ -494,4 +495,303 @@ fn topology_reference_errors_preserve_the_original_index() {
             );
         }
     }
+}
+
+/// A non-object cannot supply an archive version, even if Serde could read a
+/// one-field struct positionally.
+#[test]
+fn archive_version_requires_an_object() {
+    for input in ["[8]", "[16]", "[17]", "[18]"] {
+        assert!(
+            matches!(
+                RawModel::from_json(input, &ArchiveLimits::default()),
+                Err(PersistenceError::Json(_))
+            ),
+            "{input}"
+        );
+    }
+}
+
+/// Only a complete envelope can identify an unsupported version. Exercise
+/// both the main pass and recovery when an obsolete record comes first.
+#[test]
+fn archive_version_requires_the_end_of_the_input() {
+    let limits = ArchiveLimits::default();
+    for (input, version) in [
+        (r#"{"version":16,"curves":["obsolete"]}"#, 16),
+        (r#"{"curves":["obsolete"],"version":16}"#, 16),
+        (r#"{"version":18}"#, 18),
+    ] {
+        assert_eq!(
+            RawModel::from_json(&format!("{input} \n\t"), &limits).unwrap_err(),
+            PersistenceError::UnsupportedVersion(version),
+        );
+        for tail in [" false", "{}", "]"] {
+            let error = RawModel::from_json(&format!("{input}{tail}"), &limits).unwrap_err();
+            assert!(
+                matches!(error, PersistenceError::Json(_)),
+                "{input}{tail}: {error:?}"
+            );
+        }
+    }
+}
+
+/// A recovered version supersedes a record refusal only if the entire
+/// envelope identifies a different schema. Syntax limits always run first.
+#[test]
+fn archive_version_recovery_preserves_resource_diagnostics() {
+    let input = r#"{"curves":[null],"version":16}"#;
+    let limits = ArchiveLimits {
+        records: 0,
+        ..Default::default()
+    };
+    assert_eq!(
+        RawModel::from_json(input, &limits).unwrap_err(),
+        PersistenceError::UnsupportedVersion(16)
+    );
+    assert_eq!(
+        RawModel::from_json(&format!("{input} []"), &limits).unwrap_err(),
+        PersistenceError::ResourceLimit(ArchiveLimitExceeded {
+            resource: ArchiveResource::Records,
+            limit: 0,
+            observed: 1
+        })
+    );
+    assert_eq!(
+        RawModel::from_json(
+            input,
+            &ArchiveLimits {
+                tokens: 0,
+                ..limits
+            }
+        )
+        .unwrap_err(),
+        PersistenceError::ResourceLimit(ArchiveLimitExceeded {
+            resource: ArchiveResource::Tokens,
+            limit: 0,
+            observed: 1
+        })
+    );
+}
+
+/// Locate (1,0) on the oriented chord between (4,0) and (0,0), then use
+/// its point-order parameter to evaluate the same chord in a spatial frame.
+fn chord_location() -> Value {
+    let r = Real::from;
+    let mut raw = empty();
+    raw["selection"]["parameters"] = json!([
+        {"PlanarPoint":{"Coordinates":[r(1),r(0)]}},
+        {"Chord":[{"Coordinates":[r(4),r(0)]},{"Coordinates":[r(0),r(0)]}]},
+        {"PointOnChord":{"chord":1,"point":{"Reference":0}}}
+    ]);
+    raw["curves"] = json!([{"PlanarImage":{
+        "source":{"ChordReference":1},
+        "origin":[r(0),r(0),r(3)],"u":[r(2),r(0),r(0)],"v":[r(0),r(1),r(0)],
+        "source_chart":[r(1),r(0)]
+    }}]);
+    raw["vertices"] = json!([{"CurveImage":{"source":{"Model":0},"parameter":{"Selected":2}}}]);
+    raw
+}
+
+/// The chord contributes one level and its location another. Count the
+/// query point reference once and recover the oriented parameter on retry.
+#[test]
+fn chord_location_retries_at_inclusive_depth_and_record_limits() {
+    let mut raw = chord_location();
+    let limits = ArchiveLimits {
+        // One point, chord and endpoints, location and query, curve, source and vertex.
+        records: 9,
+        dependency_depth: 2,
+        ..Default::default()
+    };
+    for reversed in [false, true] {
+        if reversed {
+            raw["selection"]["parameters"][1]["Chord"]
+                .as_array_mut()
+                .unwrap()
+                .reverse();
+        }
+        rejected(
+            &raw,
+            &ArchiveLimits {
+                records: 8,
+                ..limits
+            },
+            ArchiveResource::Records,
+            9,
+        );
+        rejected(
+            &raw,
+            &ArchiveLimits {
+                dependency_depth: 1,
+                ..limits
+            },
+            ArchiveResource::DependencyDepth,
+            2,
+        );
+        let model = RawModel::from_json(&raw.to_string(), &limits)
+            .unwrap()
+            .validate()
+            .unwrap();
+        let text = model.to_json().unwrap();
+        // Export also interns the two inline endpoint definitions.
+        let encoded: Value = serde_json::from_str(&text).unwrap();
+        let selector = usize::try_from(
+            encoded["vertices"][0]["CurveImage"]["parameter"]["Selected"]
+                .as_u64()
+                .unwrap(),
+        )
+        .unwrap();
+        let location = &encoded["selection"]["parameters"][selector]["PointOnChord"];
+        assert!(location["point"]["Reference"].is_u64());
+        assert_eq!(
+            location["chord"],
+            encoded["curves"][0]["PlanarImage"]["source"]["ChordReference"]
+        );
+        rejected(
+            &encoded,
+            &ArchiveLimits {
+                records: 10,
+                ..limits
+            },
+            ArchiveResource::Records,
+            11,
+        );
+        let normalized = ArchiveLimits {
+            records: 11,
+            ..limits
+        };
+        let replay = RawModel::from_json(&text, &normalized)
+            .unwrap()
+            .validate()
+            .unwrap();
+        let expected = Point3::new(2.into(), 0.into(), 3.into()).into();
+        for result in [&model, &replay] {
+            assert_eq!(result.counts().vertices, 1);
+            assert!(
+                result
+                    .vertices()
+                    .next()
+                    .unwrap()
+                    .point()
+                    .coincides_with(&expected)
+                    .unwrap()
+            );
+            assert_eq!(result.to_json().unwrap(), text);
+        }
+    }
+}
+
+/// A deep query point can dominate the chord's own depth. Both limits
+/// apply to unused selections before the malformed coordinate is decoded.
+#[test]
+fn chord_location_charges_the_query_before_decoding_scalars() {
+    let mut raw = chord_location();
+    raw["vertices"] = json!([]);
+    raw["curves"] = json!([]);
+    let parameters = &mut raw["selection"]["parameters"];
+    let r = Real::from;
+    let identity = |source: Value| {
+        json!({"Similarity":{
+            "source":source,
+            "coefficients":[r(1),r(0),r(0),r(1),r(0),r(0)]
+        }})
+    };
+    parameters[2]["PointOnChord"]["point"] = identity(identity(json!({"Reference":0})));
+    let limits = ArchiveLimits {
+        records: 8,
+        dependency_depth: 3,
+        ..Default::default()
+    };
+    let mut invalid = raw.clone();
+    invalid["selection"]["parameters"][0]["PlanarPoint"]["Coordinates"][0] = json!("invalid");
+    for input in [&invalid, &raw] {
+        rejected(
+            input,
+            &ArchiveLimits {
+                records: 7,
+                ..limits
+            },
+            ArchiveResource::Records,
+            8,
+        );
+        rejected(
+            input,
+            &ArchiveLimits {
+                dependency_depth: 2,
+                ..limits
+            },
+            ArchiveResource::DependencyDepth,
+            3,
+        );
+    }
+    assert!(matches!(
+        RawModel::from_json(&invalid.to_string(), &limits),
+        Err(PersistenceError::Json(_))
+    ));
+    RawModel::from_json(&raw.to_string(), &limits)
+        .unwrap()
+        .validate()
+        .unwrap();
+}
+
+/// Replay must resolve both inputs to their declared kinds and find the
+/// point on the finite segment, including when no vertex consumes the query.
+#[test]
+fn unused_chord_location_rechecks_references_incidence_and_range() {
+    use hyperbrep::{BuildError, GeometryError};
+    let mut raw = chord_location();
+    raw["vertices"] = json!([]);
+    raw["curves"] = json!([]);
+    let validate = |input: &Value| {
+        RawModel::from_json(&input.to_string(), &ArchiveLimits::default())
+            .unwrap()
+            .validate()
+    };
+    validate(&raw).unwrap();
+    for (path, kind, indices) in [
+        ("/chord", "chord", [0, 2, 3]),
+        ("/point/Reference", "planar point", [1, 2, 3]),
+    ] {
+        for index in indices {
+            let mut forged = raw.clone();
+            *forged["selection"]["parameters"][2]["PointOnChord"]
+                .pointer_mut(path)
+                .unwrap() = json!(index);
+            assert_eq!(
+                validate(&forged).err(),
+                Some(PersistenceError::InvalidReference { kind, index })
+            );
+        }
+    }
+    for (x, y) in [(1, 1), (-1, 0), (5, 0)] {
+        raw["selection"]["parameters"][0]["PlanarPoint"]["Coordinates"] =
+            json!([Real::from(x), Real::from(y)]);
+        assert_eq!(
+            validate(&raw).err(),
+            Some(PersistenceError::Build(BuildError::Geometry(
+                GeometryError::PointNotOnCurve
+            )))
+        );
+    }
+}
+
+/// A point-order selector cannot supply a scalar parameter on an
+/// independent line, even when both segments have rational endpoints.
+#[test]
+fn chord_location_rejects_an_unrelated_scalar_chart() {
+    let mut raw = chord_location();
+    let r = Real::from;
+    raw["curves"] = json!([{"Line":{"start":[r(0),r(0),r(0)],"end":[r(8),r(0),r(0)]}}]);
+    assert!(matches!(
+        RawModel::from_json(&raw.to_string(), &ArchiveLimits::default())
+            .unwrap()
+            .validate(),
+        Err(PersistenceError::Build(hyperbrep::BuildError::Geometry(
+            hyperbrep::GeometryError::PlanarCurve(hypercurve::ExactCurveError::Invalid {
+                cause: hypercurve::CurveError::Topology(_),
+                ..
+            })
+        )))
+    ));
 }

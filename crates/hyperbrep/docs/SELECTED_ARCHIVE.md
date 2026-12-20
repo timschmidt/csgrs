@@ -1,13 +1,16 @@
 # Selected geometry in archive version 17
 
 Version 17 adds `PointOnChord { chord, point }` to the selected-definition
-DAG. The chord is a typed backward reference to an oriented finite line; the
+DAG. The chord is a typed backward reference to an oriented segment. The
 point retains its defining selected fields. Replay reconstructs that line,
 checks complete point incidence and finite-domain membership, and requires one
-preimage. A point-order parameter is not an independently materialized scalar.
-Input admission charges the point record and the logical depth of both the
-chord and point dependencies before exact decoding. Forward, cyclic, wrong-kind,
-off-support and out-of-domain selectors are invalid.
+preimage. The result orders points on that oriented chord. It can evaluate the
+same chord in a spatial frame. An unrelated line with a scalar parameter
+cannot consume this selector, even when all coordinates are rational.
+Input admission charges the query point record and computes one plus
+the greater of the chord and point dependency depths before exact decoding.
+Forward, cyclic, wrong-kind, off-support and out-of-domain selectors are
+invalid.
 
 Version 16 documents require an explicit structural migration: preserve the
 original document, change only its `version` field from 16 to 17, then parse and
@@ -91,12 +94,12 @@ The caller passes `ArchiveLimits` explicitly. Its defaults and units are:
 | --- | ---: | --- |
 | `input_bytes` | 16 MiB | All UTF-8 bytes, including whitespace and ignored fields |
 | `nesting_depth` | 1,024 | Simultaneously open JSON objects and arrays |
-| `dependency_depth` | 64 | Maximum logical depth within `selection.parameters`: leaves have depth zero; point constructions, queries and chords add one; references reuse the earlier definition's depth |
+| `dependency_depth` | 64 | Maximum logical depth in `selection.parameters` and embedded native fidelity graphs. Leaves have depth zero. Point constructions, queries and chords add one. References reuse the earlier definition's depth |
 | `tokens` | 1,000,000 | Opening containers, quoted strings (including keys), and primitive lexemes |
-| `records` | 250,000 | Topology/geometry arena entries, selected definitions and encoded point/chord reference occurrences, detached point/pcurve and polynomial sources, inline extrusion/revolution profiles, planar-image sources, rational maps and their nested point sources, translation/rotation origins and their embedded carriers, affine-form point definitions and analytic-parallel sources |
+| `records` | 250,000 | Topology/geometry arena entries, selected definitions and encoded point/chord reference occurrences, detached point/pcurve and polynomial sources, inline extrusion/revolution profiles, planar-image sources, rational maps and their nested point sources, translation/rotation origins and their embedded carriers, affine-form point definitions, analytic-parallel sources, embedded affine and tensor image sources, native fidelity definitions and references |
 | `degree` | 256 | Each declared NURBS axis degree, inferred Bezier axis degree, stored polynomial axis degree, or declared polynomial decomposition axis/projection degree limit |
-| `geometry_elements` | 1,000,000 | Aggregate controls (including polynomial parallel sources), weights, knots, root/point/branch-source and rational-map coefficients, and tensor or polynomial row headers |
-| `solver_steps` | 1,024 | Each declared polynomial-source refinement-round, fiber subdivision-depth or fiber refinement-step limit, considered individually |
+| `geometry_elements` | 1,000,000 | Aggregate controls (including polynomial parallel sources), weights, knots, root/point/branch-source and rational-map coefficients, tensor or polynomial row headers and native fidelity geometry entries |
+| `solver_steps` | 1,024 | Each declared polynomial-source refinement-round, fiber subdivision-depth, fiber refinement-step or native fidelity verification-depth limit, considered individually |
 | `topology_references` | 1,000,000 | Aggregate wire edge uses, face inner wires, shell faces and solid void shells |
 
 Byte admission runs first. A constant-storage iterative scan then counts depth
@@ -115,10 +118,15 @@ by one polynomial root consumes four records. The sweep, origin, line and
 root each count once. A curve-image vertex instead refers to a curve in
 the model or detached source table, where that curve is already counted.
 
-Successful inputs combine version and metadata admission in one pass. On a
-metadata failure, a separate header read can still diagnose an unsupported
-version regardless of field order. It never migrates an older schema. Duplicate
-or absent versions are invalid JSON-model envelopes.
+Successful inputs combine version and metadata admission in one pass.
+An unsupported version requires a single JSON object with one unsigned
+32-bit `version` and only whitespace after the object. If an obsolete
+record precedes the version, the reader checks the envelope again while
+skipping record payloads. Both passes reject positional arrays, duplicate
+or absent versions and trailing values as evidence of a schema version.
+If recovery cannot establish an unsupported version, the original error
+stands, including a record limit already reached. The syntax limits always
+apply first. See the [envelope and quota tests](../tests/archive_structure.rs).
 
 A control point counts once, not once per coordinate. Every tensor row also
 counts, including an empty row. Bezier degrees are control counts minus one
@@ -201,10 +209,14 @@ maps, split/reflection and forged-record rejection are covered in the
   be `Reference(index)` naming an earlier point definition.
 - `Chord([start, end])` contains two retained point definitions or references.
   Generated-line pcurves use `ChordReference(index)` naming a chord definition.
+- `PointOnChord { chord, point }` selects a location on an earlier chord.
+  The chord index is a fixed field. The point recipe or reference costs
+  one record plus any nested records. Replay checks even unused definitions.
 - `RationalForm { point, numerator, denominator }` retains a point query and
   its original denominator, which must be nonzero at the selected point.
 - `Root { polynomial, interval }` supplies ascending power-basis coefficients
-  and a singleton isolating interval. It does not supply a trusted root count.
+  and bounds strictly enclosing one distinct root. Neither endpoint may
+  be a root. Repeated roots count once. Replay checks the count.
 - `Image { root, numerator, denominator }` supplies a flattened projective map
   `(n0 + n1*t) / (d0 + d1*t)` of an earlier root. Images cannot reference other
   images, themselves, later nodes or missing nodes.
@@ -220,8 +232,11 @@ maps, split/reflection and forged-record rejection are covered in the
 
 Missing, forward, cyclic and wrong-type references fail with typed
 `InvalidReference` errors. A parameter cannot substitute for a point or chord.
-Inline point and chord syntax remains valid within version 15 and is normalized
-to shared definitions on export.
+Version 17 still accepts inline points and chords. Re-exporting a validated
+model can add shared definitions for inline endpoints. For example, the
+[spatial chord test](../tests/archive_structure.rs) admits nine records
+and replays the normalized model with space for two additional definitions.
+Unused selections need not survive export from the validated model.
 
 The encoder interns definitions by their exact serialized contents and memoizes
 owned immutable point identities during one export.
@@ -239,8 +254,9 @@ contains an exact bivariate `equation`, rectangular `domain`, `construction`
 controls and `evaluation` controls. Construction retains
 `BivariateTopologyConfig`: axis/projection degree limits, refinement rounds and
 fiber controls. Evaluation retains the separate
-`AlgebraicFiberRootIsolationConfig`. Equal serialized source definitions share
-one reconstructed source; definitions with different controls remain distinct.
+`AlgebraicFiberRootIsolationConfig`. The encoder interns byte-identical
+source definitions, including their controls. Replay reconstructs each
+table entry once. Repeated references to that entry share its source.
 Input admission charges stored dimensions, every row and coefficient, and each
 declared control before scalar reconstruction.
 
@@ -353,9 +369,11 @@ change; exact coefficients, topology/source records, deterministic repeats and
 all observed size/time regressions are audited separately. This is a correctness
 repair, not a byte-preserving performance change.
 
-Load order is selected roots/charts, authored pcurve sources, detached spatial
-point sources, model spatial curves, then point images and topology. Pcurve
-sources cannot refer to spatial sources or other pcurve restrictions, so the
+Validation rebuilds shared polynomial sources first, then selected
+definitions in table order, authored pcurve sources, detached spatial
+point sources and model spatial curves. It resolves vertex images before
+registering model curves, pcurves, surfaces and topology.
+Pcurve sources cannot refer to spatial sources or other pcurve restrictions, so the
 new dependency is acyclic. Every inline planar source consumes a record and its
 source-specific metadata budget before scalar decoding. This is not a bound
 on scalar reconstruction or subsequent geometric validation. The
@@ -465,8 +483,10 @@ One spatial seam can have two opposite uses on the same face. Replay preserves
 every authored record and reconstructs the one-period coverage proof; no stored
 validity flag or constructor patch count authorizes the solid. Exact area,
 volume, classification, seam subdivision, reflection and coincident-cylinder
-Boolean reuse are exercised. General nonrectangular periodic trims and native
-single-edge closed circles are separate unfinished capabilities.
+Boolean reuse are exercised. The [closed-edge tests](../tests/closed_edges.rs)
+also replay cylinders with a single edge per circular cap, split a cap and
+seam, and reuse the solid in Booleans. A separate full ellipse survives
+replay and subdivision. General nonrectangular periodic trims remain open.
 
 Prism extraction projects authored cap sources while retaining exact trim
 ranges. Convex planar validation compares every vertex to the oriented face
@@ -520,9 +540,10 @@ affine reflection/shear, holes, disconnected components, reversed contours,
 repeated slab operations, both directed set identities and empty recovery.
 Malformed maps, displacements, selected references, point expressions and scalar
 records must fail with typed diagnostics. Strict/approximate/strict reuse and
-budget exhaustion/recovery preserve the certainty contract. The full clipped
-profile currently reaches the STEP writer's attributed
-`UnsupportedCurve(PlanarImage)` frontier; native replay remains separate.
+budget exhaustion/recovery preserve the certainty contract. For the full clipped
+profile, the [STEP regression](../../hyperbrep-io/tests/selected_procedural_profiles.rs)
+expects `UnsupportedCurve(PlanarImage)` with the body and edge identified.
+It also reloads the native model and checks an interior point.
 Qualification and its remaining limits are tracked in the
 [selected procedural-profile evidence](https://github.com/timschmidt/csgrs-evidence/blob/b20000e377626a41b6ff8e6f87aee2b20ebd7865/crates/hyperbrep/docs/evidence/2026-10-18-selected-procedural-profiles/contract.md).
 

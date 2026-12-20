@@ -18,9 +18,12 @@ pub struct ArchiveLimits {
     pub input_bytes: usize,
     /// Maximum simultaneous open JSON objects and arrays; the root counts as one.
     pub nesting_depth: usize,
-    /// Maximum logical dependency depth within the selected-definition graph.
-    /// Leaves have depth zero. Point constructions, queries and chords add one;
-    /// references reuse the referenced depth. This differs from JSON nesting.
+    /// Maximum logical dependency depth in the selected-definition graph
+    /// and in embedded native parallel fidelity graphs. Leaves have depth
+    /// zero. References reuse the earlier depth. Point constructions, queries
+    /// and chords add one to the deepest input. For a location on a chord,
+    /// both the oriented segment and the query point contribute.
+    /// This limit is independent of JSON nesting.
     pub dependency_depth: usize,
     /// Maximum opening containers, strings (including keys), and primitive values.
     ///
@@ -28,10 +31,11 @@ pub struct ArchiveLimits {
     /// string or a number/boolean/null lexeme counts once, regardless of length.
     pub tokens: usize,
     /// Total topology/geometry records, selected parameters and source records.
-    /// Shared point/chord definitions and their encoded reference occurrences count.
-    /// Inline extrusion and revolution profiles, translation and rotation origins,
-    /// their embedded curve or surface definitions and analytic-parallel
-    /// sources each count as additional geometry records.
+    /// Each point or chord recipe counts even when encoded as a reference.
+    /// For a location on a chord the query point is a separate record.
+    /// The chord index is a fixed field of the location record.
+    /// Inline profiles, sweep origins, embedded curve and surface definitions
+    /// and analytic-parallel sources also consume this allowance.
     /// Each rational image in a polynomial branch’s map chain counts as a record.
     /// Native fidelity graph definitions and each encoded reference also count.
     pub records: usize,
@@ -87,7 +91,7 @@ pub enum ArchiveResource {
     InputBytes,
     /// Simultaneously open JSON containers.
     NestingDepth,
-    /// Longest logical dependency path in the selected-definition graph.
+    /// Logical depth in a selected definition or native parallel fidelity graph.
     DependencyDepth,
     /// JSON containers, strings and primitive lexemes.
     Tokens,
@@ -95,9 +99,10 @@ pub enum ArchiveResource {
     Records,
     /// Authored degree, stored axis power or declared construction degree limit.
     Degree,
-    /// An individual declared solver refinement or subdivision control.
+    /// An individual solver refinement, subdivision or fidelity verification limit.
     SolverSteps,
-    /// Controls, weights, knots, root coefficients and tensor row headers.
+    /// Variable geometry storage, including controls, polynomial coefficients
+    /// and row headers. See [`ArchiveLimits::geometry_elements`].
     GeometryElements,
     /// Variable topology-list entries.
     TopologyReferences,
@@ -110,8 +115,9 @@ pub struct ArchiveLimitExceeded {
     pub resource: ArchiveResource,
     /// Caller-selected allowance.
     pub limit: usize,
-    /// Observed length, first disallowed depth/token/record count, declared
-    /// degree, or aggregate entry count after the current record summary.
+    /// Observed length, depth, token or record count, degree, solver control
+    /// or aggregate entry count at the first failed check. A record summary
+    /// can increase an aggregate by more than one.
     pub observed: usize,
 }
 

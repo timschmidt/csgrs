@@ -62356,6 +62356,70 @@ Local evidence branch `rustdoc-step-header-sites-20261220` at
 `6692751ac0fb78c7406f92a28b4454e6c699f5fa` retains `docs/evidence/2026-12-20-step-header-sites`
 (73 files, 973,828 bytes, digest `e6c90eb32566912e6dadac510be5e175452ecdf83025bbdfc6eb55fad511de41`).
 
+## HyperBREP archive envelopes and chord locations (20 December 2026)
+
+At `caec450f533702b79ed7c172248b1b57306e00b0`, the public reader interpreted
+`[8]` as an unsupported archive. An obsolete record before or after
+the version also yielded `UnsupportedVersion(16)` despite a second JSON
+value. Two new tests failed. Reviewed
+`crates/hyperbrep/src/persistence/admission.rs` under P5, P6, P19, P30
+and P37. Metadata admission and version recovery now read the same
+single object through the end of input. Recovery skips payloads and
+cannot charge the budget again. A complete unknown version still
+takes precedence over a record error. If recovery fails, the original
+diagnostic survives. Byte, token and nesting limits still run first.
+
+Reviewed `crates/hyperbrep/src/persistence/limits.rs` and
+`crates/hyperbrep/src/persistence/admission/shapes/dependency_depth.rs`.
+Clarified the resource counters and the affected entry points in
+`crates/hyperbrep/src/ownership/mod.rs` and
+`crates/hyperbrep/src/persistence.rs`. Traced selected chord references
+through the relevant cases of
+`crates/hyperbrep/src/persistence/admission/shapes.rs`,
+`crates/hyperbrep/src/persistence/selection.rs`,
+`crates/hyperbrep/src/persistence/planar_points.rs` and
+`crates/hypercurve/src/bezier_split.rs`.
+
+Reviewed `crates/hyperbrep/tests/archive_structure.rs` and
+`crates/hyperbrep/tests/support/archive_quota_inputs.rs`. Seven new
+tests cover envelope diagnosis and chord replay. An initial attempt
+to evaluate the selector on an independent scalar line failed with
+a typed chart mismatch, now a regression. In both chord orientations
+the matching planar lift takes (1,0) to (2,0,3). Exact coincidence and
+stable bytes survived replay. The inline example requires nine records.
+Export adds two shared endpoint definitions. A deeper query needs
+depth three even with a malformed coordinate. Unused definitions still
+reject incorrect indices, an off-line point and points beyond either end.
+
+Reviewed `crates/hyperbrep/docs/SELECTED_Local evidence branch `rustdoc-archive-version-envelope-20261220` at
+`8a7145ea0473a8a06c6b76fffe3d0439b4d94eaf` retains `docs/evidence/2026-12-20-archive-version-envelope`
+(73 files, 2,686,626 bytes, digest `33fb87acb48f6ebf2a65418c6b542ce46372757772196e5fbc890e506bb38191`)..md` and corrected
+the version-17 graph list, validation order, root selection and resource notes,
+source sharing and scope of closed circular edges. Checked six local
+links and 20 evidence paths in the pinned local Git archive. Historical
+measurements and the external algorithm reference were not requalified.
+
+Passed 89 tests in 13 all-feature HyperBREP integration binaries,
+11 persistence unit tests, one fresh-process selected face case, eight
+doctests, 22 default-feature admission tests and the HyperBRep IO
+procedural profile test. The test-profile archive benchmark exercised
+native replay and seven typed refusals. Byte, depth and token rejection
+reported zero allocation calls. No timing or retained-memory conclusion.
+All 30 WASI admission and closed-edge cases passed under Node 24.21.0
+with experimental WASI warnings. Focused Clippy, workspace formatting,
+22 scope and harness regressions and 115 integration review hashes passed.
+
+Warning-denied public, private, hidden and WASI private documentation
+built. The native and WASI private inventories matched on 4,854
+declarations, 191 named and nine unnamed re-exports and 170 non-derived
+trait members with prose. Both ordinary HTML checks found 804 derived
+methods on 343 pages. Hidden HTML still lacks prose on 37 generated
+`Eq::assert_fields_are_eq` methods (exit 1). The admission integration
+root rendered with its private helpers. Expanded harnesses matched 443
+library and 17 integration tests with documentation. Full workflows waived.
+
+ARCHIVE
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

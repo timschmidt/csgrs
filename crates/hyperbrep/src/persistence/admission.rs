@@ -16,8 +16,8 @@ mod shapes;
 use shapes::{Curve, Face, Pcurve, Selection, Solid, Surface, Vertex, Wire};
 
 /// Checks the archive version, record counts and per-shape limits before exact
-/// scalar decoding. On a structural error, an independently readable unsupported
-/// version takes precedence. A successful pass must consume the entire document.
+/// scalar decoding. Only a single complete object with one version field
+/// can override a metadata error with an unsupported version diagnosis.
 pub(super) fn check_records(json: &str, limits: &ArchiveLimits) -> Result<(), PersistenceError> {
     let mut budget = Budget {
         limits,
@@ -27,40 +27,23 @@ pub(super) fn check_records(json: &str, limits: &ArchiveLimits) -> Result<(), Pe
         topology_references: 0,
         exceeded: None,
     };
-    let mut decoder = serde_json::Deserializer::from_str(json);
-    decoder.disable_recursion_limit();
-    let result = Envelope(&mut budget).deserialize(serde_stacker::Deserializer::new(&mut decoder));
-    let version = match result {
-        Ok(version) => version,
+    match Envelope(Some(&mut budget)).read(json) {
+        Ok(FORMAT_VERSION) => Ok(()),
+        Ok(version) => Err(PersistenceError::UnsupportedVersion(version)),
         Err(error) => {
-            // A record may precede `version` and belong to an unsupported schema.
-            // Only on failure, diagnose the envelope independently; the admitted
-            // path reads version and structure together in one pass.
-            /// Reads the version independently when field order exposed a record error first.
-            #[derive(Deserialize)]
-            struct Header {
-                /// Schema identifier used to classify the failed admission.
-                version: u32,
-            }
-            let mut header = serde_json::Deserializer::from_str(json);
-            header.disable_recursion_limit();
-            if let Ok(header) = Header::deserialize(serde_stacker::Deserializer::new(&mut header))
-                && header.version != FORMAT_VERSION
+            // A record before the version may belong to an older schema. Retry
+            // just the envelope, with the same object and end-of-input checks.
+            if let Ok(version) = Envelope(None).read(json)
+                && version != FORMAT_VERSION
             {
-                return Err(PersistenceError::UnsupportedVersion(header.version));
+                return Err(PersistenceError::UnsupportedVersion(version));
             }
-            return Err(match budget.exceeded {
+            Err(match budget.exceeded {
                 Some(exceeded) => PersistenceError::ResourceLimit(exceeded),
                 None => PersistenceError::Json(error.to_string()),
-            });
+            })
         }
-    };
-    if version != FORMAT_VERSION {
-        return Err(PersistenceError::UnsupportedVersion(version));
     }
-    decoder
-        .end()
-        .map_err(|e| PersistenceError::Json(e.to_string()))
 }
 
 /// State shared by every visited record during one archive admission.
@@ -69,7 +52,7 @@ struct Budget<'a> {
     limits: &'a ArchiveLimits,
     /// Longest dependency chain for each previously admitted selected definition, in archive order.
     dependency_depths: Vec<usize>,
-    /// Total top-level and selected-graph records visited so far.
+    /// Records charged so far, including inline sources and selected graph entries.
     records: usize,
     /// Cumulative geometry entries charged by the individual record shapes.
     geometry_elements: usize,
@@ -100,7 +83,7 @@ impl Budget<'_> {
         }
     }
 
-    /// Charges one array entry before its payload is inspected.
+    /// Charge one record, before reading a streamed entry or when processing an inline summary.
     fn record<E: Error>(&mut self) -> Result<(), E> {
         self.records += 1;
         self.check(ArchiveResource::Records, self.records, self.limits.records)
@@ -249,8 +232,9 @@ enum Field {
 
 /// Reads the format version and routes top-level arrays to their admission shapes.
 struct Envelope<'a, 'b>(
-    /// Shared counts and depth information for this archive.
-    &'a mut Budget<'b>,
+    /// The metadata pass charges this budget. Version-only recovery skips all
+    /// payloads, as does the first pass after reading an unsupported version.
+    Option<&'a mut Budget<'b>>,
 );
 /// Streams the selected geometry tables into the enclosing archive budget.
 struct Graph<'a, 'b>(
@@ -258,12 +242,15 @@ struct Graph<'a, 'b>(
     &'a mut Budget<'b>,
 );
 
-impl<'de> DeserializeSeed<'de> for Envelope<'_, '_> {
-    /// Schema version read alongside the resource counts.
-    type Value = u32;
-    /// Requires the outer archive to be a JSON object.
-    fn deserialize<D: Deserializer<'de>>(self, decoder: D) -> Result<u32, D::Error> {
-        decoder.deserialize_map(self)
+impl Envelope<'_, '_> {
+    /// Read exactly one JSON object. A positional array or trailing value
+    /// cannot establish the schema, even when only checking the version.
+    fn read(self, json: &str) -> serde_json::Result<u32> {
+        let mut decoder = serde_json::Deserializer::from_str(json);
+        decoder.disable_recursion_limit();
+        let version = serde_stacker::Deserializer::new(&mut decoder).deserialize_map(self)?;
+        decoder.end()?;
+        Ok(version)
     }
 }
 impl<'de> DeserializeSeed<'de> for Graph<'_, '_> {
@@ -283,33 +270,48 @@ impl<'de> Visitor<'de> for Envelope<'_, '_> {
     }
     /// Reads exactly one version and streams recognized records. Once an unsupported
     /// version is known, skips later payloads for version diagnosis.
-    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<u32, A::Error> {
+    fn visit_map<A: MapAccess<'de>>(mut self, mut map: A) -> Result<u32, A::Error> {
         let mut version = None;
         while let Some(field) = map.next_key::<Field>()? {
-            match field {
-                Field::Version => {
+            match (field, self.0.as_deref_mut()) {
+                (Field::Version, _) => {
                     if version.is_some() {
                         return Err(A::Error::duplicate_field("version"));
                     }
-                    version = Some(map.next_value()?);
+                    let found = map.next_value()?;
+                    if found != FORMAT_VERSION {
+                        self.0 = None;
+                    }
+                    version = Some(found);
                 }
-                _ if version.is_some_and(|version| version != FORMAT_VERSION) => {
-                    map.next_value::<IgnoredAny>()?;
+                (Field::Selection, Some(budget)) => map.next_value_seed(Graph(budget))?,
+                (Field::Vertices, Some(budget)) => {
+                    map.next_value_seed(Records::<Vertex>(budget, PhantomData))?
                 }
-                Field::Selection => map.next_value_seed(Graph(self.0))?,
-                Field::Vertices => map.next_value_seed(Records::<Vertex>(self.0, PhantomData))?,
-                Field::Edges | Field::EdgeUses => {
-                    map.next_value_seed(Records::<IgnoredAny>(self.0, PhantomData))?
+                (Field::Edges | Field::EdgeUses, Some(budget)) => {
+                    map.next_value_seed(Records::<IgnoredAny>(budget, PhantomData))?
                 }
-                Field::Curves => map.next_value_seed(Records::<Curve>(self.0, PhantomData))?,
-                Field::Pcurves => map.next_value_seed(Records::<Pcurve>(self.0, PhantomData))?,
-                Field::Surfaces => map.next_value_seed(Records::<Surface>(self.0, PhantomData))?,
-                Field::Wires => map.next_value_seed(Records::<Wire>(self.0, PhantomData))?,
-                Field::Faces => map.next_value_seed(Records::<Face>(self.0, PhantomData))?,
-                Field::Shells => {
-                    map.next_value_seed(Records::<shapes::Count>(self.0, PhantomData))?
+                (Field::Curves, Some(budget)) => {
+                    map.next_value_seed(Records::<Curve>(budget, PhantomData))?
                 }
-                Field::Solids => map.next_value_seed(Records::<Solid>(self.0, PhantomData))?,
+                (Field::Pcurves, Some(budget)) => {
+                    map.next_value_seed(Records::<Pcurve>(budget, PhantomData))?
+                }
+                (Field::Surfaces, Some(budget)) => {
+                    map.next_value_seed(Records::<Surface>(budget, PhantomData))?
+                }
+                (Field::Wires, Some(budget)) => {
+                    map.next_value_seed(Records::<Wire>(budget, PhantomData))?
+                }
+                (Field::Faces, Some(budget)) => {
+                    map.next_value_seed(Records::<Face>(budget, PhantomData))?
+                }
+                (Field::Shells, Some(budget)) => {
+                    map.next_value_seed(Records::<shapes::Count>(budget, PhantomData))?
+                }
+                (Field::Solids, Some(budget)) => {
+                    map.next_value_seed(Records::<Solid>(budget, PhantomData))?
+                }
                 _ => {
                     map.next_value::<IgnoredAny>()?;
                 }

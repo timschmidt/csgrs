@@ -269,10 +269,17 @@ pub struct RawModel {
 impl RawModel {
     /// Parses JSON under explicit input limits without asserting topology validity.
     ///
-    /// Byte, nesting and token admission precedes version decoding. A metadata
-    /// pass checks records, degree, geometry arrays and topology lists before
-    /// exact scalar decoding. Exhaustion returns [`PersistenceError::ResourceLimit`].
-    /// These limits do not bound scalar reconstruction or geometric validation work.
+    /// Byte, nesting and token limits apply before version decoding.
+    /// [`PersistenceError::UnsupportedVersion`] requires one complete JSON
+    /// object with a single version field. A positional array or trailing
+    /// value cannot establish the version. The reader can recover an older
+    /// version even when an obsolete record precedes the field.
+    ///
+    /// Metadata checks cover records, dependency depth, degree, solver
+    /// controls, geometry arrays and topology lists before exact scalar
+    /// decoding. Exhaustion returns [`PersistenceError::ResourceLimit`].
+    /// These limits do not bound reconstruction or validation work.
+    /// Call [`Self::validate`] to replay selected definitions and build a model.
     pub fn from_json(json: &str, limits: &crate::ArchiveLimits) -> Result<Self, PersistenceError> {
         ImportedModel::from_json(json, limits).map(|inner| Self { inner })
     }

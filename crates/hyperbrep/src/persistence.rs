@@ -53,7 +53,7 @@ pub enum PersistenceError {
         /// Exceeded input resource, allowance and observed count.
         ArchiveLimitExceeded,
     ),
-    /// JSON syntax or exact-scalar decoding failed.
+    /// JSON syntax, archive structure, exact-scalar decoding or encoding failed.
     Json(
         /// Deserializer or encoder diagnostic, including rejected exact scalars.
         String,
@@ -63,7 +63,8 @@ pub enum PersistenceError {
         /// Underlying native definition or verification error.
         hypercurve::SvgError,
     ),
-    /// The encoded format version is not supported.
+    /// A complete archive object declares a version this reader cannot decode.
+    /// The reader checks the envelope without validating that version's records.
     UnsupportedVersion(
         /// Schema number read from the archive envelope.
         u32,
@@ -181,7 +182,9 @@ pub struct ImportedModel {
 }
 
 impl ImportedModel {
-    /// Admits JSON syntax and record structure before decoding exact scalar data.
+    /// Check syntax limits and record metadata before decoding exact scalars.
+    /// Version diagnosis requires a single object with no trailing value.
+    /// Even successful decoding leaves selected references and geometry untrusted.
     pub fn from_json(json: &str, limits: &ArchiveLimits) -> Result<Self, PersistenceError> {
         limits.admit_json(json)?;
         crate::context::strict(|| {
