@@ -145,9 +145,14 @@ assign meaning.
 
 <!-- quickstart:start -->
 ```rust
+//! Check the sign set and square of the exact interval [−1/2, 1/2].
+
 use hyperinterval::{FixedInterval, IntervalError, SignSet};
 
+/// Propagate construction or arithmetic failures. Check the raw square
+/// bounds and require a reversed input to return the endpoint error.
 fn main() -> Result<(), IntervalError> {
+    /// Signed 32-bit endpoints with 30 fractional bits. One raw step is 2⁻³⁰.
     type Q30Bounds = FixedInterval<i32, 30>;
     let range = Q30Bounds::new(-(1 << 29), 1 << 29)?;
     assert_eq!(range.signs(), SignSet::Mixed);

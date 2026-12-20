@@ -155,6 +155,9 @@ EOF
   fi
 done
 
+# Include generated consumer programs in the private documentation check.
+python3 scripts/check-release-quickstarts.py "${consumer}/src/bin"/quickstart_*.rs
+
 # Exercise the shipped optional API with the example from the actual archive.
 cp "${work}/packages/hypercurve-${version[hypercurve]}/examples/interval_ranges.rs" \
   "${consumer}/src/bin/curve_interval_ranges.rs"

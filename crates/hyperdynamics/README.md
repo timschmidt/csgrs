@@ -11,6 +11,8 @@ Interval with `dyadic`, and Hypersolve with `interval-program`.
 
 <!-- quickstart:start -->
 ```rust
+//! Continue the scalar field dx/dt = 2 across two adjacent unit intervals.
+
 use hyperdynamics::field::{
     EnclosedVectorField, EnclosureBudget, EnclosurePolicy, ExpressionField, FieldDefinition,
     evolution::{EvolutionOptions, EvolutionRequest, EvolutionStatus},
@@ -22,6 +24,9 @@ use hypersolve::{
     expression_program::{ExpressionBudget, ExpressionProgram},
 };
 
+/// Start at zero and reuse the completed endpoint box and shared budget.
+/// Propagate setup errors and require both horizons to complete with the
+/// original field identity and the exact singleton endpoint.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let time = SymbolId(0);
     let state = SymbolId(1);

@@ -61167,6 +61167,41 @@ Local evidence branch `rustdoc-finite-array-exports-20261220` at
 `b2051976fc2cae98913f0deb8838971077176bcc` retains `docs/evidence/2026-12-20-finite-array-exports`
 (34 files, 574,603 bytes, digest `39671bc0e683ffba34ec1e8a085b50a7e6847b2019361b1b20ffabff8e20b302`).
 
+## Release quick-start sources (20 December 2026)
+
+At `a59db7175b6c6267cb5ed7b11cd77b39f1f89fbd` three README blocks became consumer
+binaries without introductions or function documentation. The two
+fixed-point programs also declared undocumented local aliases.
+
+- `crates/hyperinterval/README.md` explains the Q30 scale and checks
+  for mixed signs, squaring and reversed endpoints.
+- `crates/hyperlattice-interval/README.md` gives the unit grid and
+  extrema of each successive image. Reviewed its feature selection,
+  retained affine definitions, Cartesian limitations and
+  `crates/hyperlattice-interval/CHANGELOG.md` against the manifest,
+  examples and named test targets.
+- `crates/hyperdynamics/README.md` explains the field identity and
+  reuse of the end enclosure and budget over two horizons.
+
+`scripts/release-check.sh` now sends the extracted programs to
+`scripts/check-release-quickstarts.py`. The check reuses the outer
+attribute pattern from `scripts/check_rustdoc_tests.py` and covers
+introductions and simple function and alias declarations. Its scope
+excludes arbitrary syntax and macro expansion (P35–P37).
+
+All 20 extracted programs passed this source check. Omitting their
+introductions or function comments failed 40 controls and both local
+alias omissions were detected. The three changed programs differed
+only in documentation and spacing. They built and ran against local
+dependencies with the release features, with private docs and Clippy.
+Two rectangular replay tests, both fixed examples and six Rustdoc
+checker tests passed. Formatting, 22 inventory tests and 115 integration
+digests passed. The package release workflow was waived.
+
+Local evidence branch `rustdoc-release-snippets-20261220` at
+`82cc174db2e1ec0beced562c565b5743fd580da5` retains `docs/evidence/2026-12-20-release-snippets`
+(16 files, 500,527 bytes, digest `5621cfc26b551ae0bd23175c14c0f70e0e72d8d7e0081eb2da2cbcd00b0d6b4d`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

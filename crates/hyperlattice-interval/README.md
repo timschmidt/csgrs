@@ -10,10 +10,15 @@ Preview 1 qualification to Hyperinterval for floating-point lattice operations.
 
 <!-- quickstart:start -->
 ```rust
+//! Enclose 2x − y for independent x in [1, 3] and y in [4, 5], then double it.
+
 use hyperlattice_interval::hyperinterval::FixedInterval;
 use hyperlattice_interval::{IntervalLatticeError, IntervalMatrix, IntervalVector};
 
+/// Check both images against the extrema at opposite corners. These
+/// integer products fit exactly. Propagate construction and arithmetic errors.
 fn main() -> Result<(), IntervalLatticeError> {
+    /// Whole-unit signed endpoints with no fractional bits.
     type I = FixedInterval<i32, 0>;
     let matrix = IntervalMatrix::new([[I::point(2)?, I::point(-1)?]])?;
     let vector = IntervalVector::new([I::new(1, 3)?, I::new(4, 5)?])?;
