@@ -35,9 +35,10 @@ This README describes crate version `0.3.0`.
 
 ## Install
 
-Add hyperpath 0.3.0 to a project with `cargo add hyperpath`; it requires Rust
-1.95 or newer. The examples below are checked in; from the root of a
-[CSGRS source checkout](../../readme.md), run:
+Hyperpath 0.3.0 requires Rust 1.95 or newer. For the quick start, add
+`hyperpath`, `hyperlimit` and `hyperreal` as direct dependencies.
+The published package includes the schedule example. Run both examples
+from a [CSGRS source checkout](../../readme.md).
 
 ```sh
 cargo run -p hyperpath --example basic
@@ -86,12 +87,6 @@ fn main() -> Result<(), String> {
 }
 ```
 <!-- quickstart:end -->
-
-Run it with:
-
-```sh
-cargo run -p hyperpath --example basic
-```
 
 The lookahead example plans two straight spans. The shorter second span
 limits the join feed so the route can stop at its endpoint. It replays a
@@ -154,8 +149,13 @@ them carry no import provenance.
 - `classify_tangent_alignment`, `classify_tangent_join`,
   `classify_tangent_chain`, and `certify_g1_chain` report direction and G1
   evidence.
-- Pythagorean-hodograph and quintic PH smoothing APIs retain exact hodograph,
-  feed, and endpoint-tangent evidence where supported.
+- `CubicPythagoreanHodograph` and `QuinticPythagoreanHodograph`
+  integrate polynomial speed. Positive total length allows isolated
+  zero speed. For example, the cubic generator with real part
+  `2t - 1` and imaginary part zero gives speed `(2t - 1)^2`.
+  The midpoint has length 1/6 from the start and zero speed.
+  Inverse-length replay can verify this parameter even though the
+  usual unit-normal formula divides by zero there.
 
 ### PCB geometry and rules
 
@@ -170,8 +170,13 @@ them carry no import provenance.
   `certify_via_fabrication_policy` and the via annular-ring, aspect-ratio,
   drill-policy, layer-span, transition, and acceptance reports keep fabrication
   checks distinct.
-- Same-net identity does not silently waive geometric or fabrication checks;
-  callers select the policy represented by the requested report.
+- For straight traces, `check_trace_clearance` exempts same-net pairs
+  and pairs on different layers. `NotApplicable` says nothing about their
+  geometric separation. For different nets on the same layer, copper
+  contact, including tangency, violates the no-short rule
+  (`NoShortViolation`). A strictly positive gap equal to the requested
+  clearance passes. `Unknown` means the check could not decide. Use a
+  nonnegative clearance and check fabrication requirements separately.
 
 ### CAM and additive planning
 
@@ -235,20 +240,58 @@ search.
   from_records, from_trace_and_via_records,
   from_trace_via_and_arc_records}` retains traces, exact arcs, and cubic
   Béziers.
-- `import_specctra_text_route` parses the supported route surface. Quoted
-  aliases and source-grid coordinates remain explicit.
+- Keep the result of `parse_specctra_grid_route_records` for net and layer
+  aliases, integer coordinates, grid denominators, keepouts and rules.
+  `import_specctra_text_route` returns traces, vias and circular arcs
+  with numeric identifiers and exact coordinates. It validates keepout
+  geometry but does not check the route against keepouts or apply rules.
 - `PcbConstraintSet::push` and `ToolpathConstraintSet::push` retain
   domain-owned constraints.
 - Solver helpers cover center clearance, differential-pair skew, length
   matching, constant and jerk-limited feed time, sampled Bézier offset,
   rectangular containment, area, and difference-area equations.
 
+### Checking imported trace spacing
+
+Each path below gives the layer, width and two endpoints in grid units.
+Divide the width and coordinates by two. The file requests a clearance
+of two model units.
+
+<!-- route:start -->
+```text
+(routes
+  (net 7 "Data out")
+  (layer 3 "Top copper")
+  (wire (net 7) (path 3 2 0 0 10 0) (grid 2))
+  (wire (net 7) (path 3 2 0 0 10 0) (grid 2))
+  (wire (net 8) (path 4 2 0 0 10 0) (grid 2))
+  (wire (net 8) (path 3 2 0 2 10 2) (grid 2))
+  (wire (net 8) (path 3 2 0 4 10 4) (grid 2))
+  (keepout (circle 5 0 1) (grid 2))
+  (rule (clearance 4) (width 2) (grid 2)))
+```
+<!-- route:end -->
+
+Compare the first wire with the others using `check_trace_clearance`.
+The second shares its net and the third lies on another layer, so both
+pairs are exempt. The fourth just touches the first. Even a zero spacing
+request gives `NoShortViolation`. The fifth has a centerline separation
+of two and a copper gap of one. A caller requesting one gets
+`CertifiedClear`, even though the file requires two.
+
+To check the file rule, convert the retained wires and rules with
+`specctra_grid_trace_record` and `specctra_grid_route_rule_record`,
+then call `audit_specctra_trace_rule_clearances`. The first and fifth
+wires give `ClearanceViolation`. The circular keepout lies on the first
+wire and needs its own check.
+
 ## Guarantees and boundaries
 
-- Coordinates, widths, distances, offsets, lengths, areas, and timing values
-  use `hyperreal::Real`.
-- Fixed-grid or decimal import should lift source tokens directly to rationals;
-  no primitive-float round trip is required.
+- Exact path geometry uses `hyperreal::Real`. Fixed-grid records store
+  integer tokens. A retained real expression can still require a
+  predicate decision that exceeds the available resources.
+- Lift source tokens directly to rationals. Converting a decimal through
+  a primitive float preserves only the resulting binary value.
 - Clearance, tangency, containment, length, skew, and manufacturing reports
   return certified status, failure, or explicit uncertainty.
 - Source-grid records, tangent records, and low-degree residuals stay
@@ -269,10 +312,10 @@ full autorouting remain outside the current API.
 
 ```sh
 cargo fmt --all -- --check
-cargo test --all-features --all-targets
-cargo clippy --all-targets --all-features -- -D warnings
-RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features
-cargo check --examples --benches --all-features
+cargo test -p hyperpath --all-features --all-targets
+cargo clippy -p hyperpath --all-targets --all-features -- -D warnings
+RUSTDOCFLAGS="-D warnings" cargo doc -p hyperpath --no-deps --all-features --document-private-items
+cargo check -p hyperpath --examples --benches --all-features
 ```
 
 The reference-to-implementation audit, benchmark definitions, measured

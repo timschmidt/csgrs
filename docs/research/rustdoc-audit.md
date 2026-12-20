@@ -61235,6 +61235,36 @@ Local evidence branch `rustdoc-cartesian-coverage-20261220` at
 `eb497f214575b940d9b95037f5e87510e68a52bc` retains `docs/evidence/2026-12-20-cartesian-coverage`
 (50 files, 2,505,533 bytes, digest `16d1dbe9846a1172f40ca97079200fdc5bdf149052f018019cd8acf57ad770b6`).
 
+## Hyperpath route import and stationary parameters (20 December 2026)
+
+At `adab491010dd3b89c7d20c879c8550e593ae0042` the guide implied same-net spacing
+was always checked and aliases survived route import. Reviewed
+`crates/hyperpath/README.md` against the package inventory, record
+parser, import, pair checks, rule audit and PH APIs (P6, P8, P9, P11,
+P17, P19). Clarified the scalar and normal assumptions in
+`crates/hyperpath/resources.txt`. The reading list remains historical.
+No external bibliography verification.
+
+- `crates/hyperpath/tests/readme.rs` reads the actual five-wire
+  fixture. Retained records include aliases, raw grid values, a keepout
+  and a rule. Both policies exempt same-net and cross-layer pairs,
+  report contact at zero required spacing, accept a unit gap at equality
+  and reject it under the retained two-unit rule.
+- `crates/hyperpath/tests/ph_certainty.rs` exercises speeds
+  `(2t-1)^2` and `(2t-1)^4` on the unit interval. Both vanish
+  at the midpoint. Both policies retained the exact endpoints, speed
+  coefficients, total and partial lengths, and accepted the supplied
+  midpoint during inverse-length replay.
+
+Both examples ran. Eight focused tests, their expanded descriptions, private
+docs and library export checks passed in each configuration. The 64
+selected all-feature primitive tests, focused Clippy, formatting,
+22 inventory tests and 115 integration digests passed. Full workflows waived.
+
+Local evidence branch `rustdoc-path-documentation-20261220` at
+`b411dd18eca63eb8ea997f64d2de0801f8da8952` retains `docs/evidence/2026-12-20-path-documentation`
+(36 files, 554,862 bytes, digest `e7cda8c6592d71a2403007b1c84fbd1414dde992cbec71e34d304eaef60ee570`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

@@ -127,3 +127,55 @@ fn rational_quadratic_weight_requires_a_certified_sign() {
         );
     }
 }
+
+/// With v = 0 and u = 2t - 1 or its square, the horizontal speed
+/// vanishes at the midpoint. The two power integrals give lengths
+/// 1/3 and 1/5, split equally at that same parameter. Both exact
+/// inverse-length replays must accept it without dividing by speed.
+#[test]
+fn isolated_zero_speed_preserves_partial_length_and_replay() {
+    let half = BezierParameter::new(1, 2).unwrap();
+    let reciprocal = |d: i32| (Real::from(1) / Real::from(d)).unwrap();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let cubic = CubicPythagoreanHodograph::new(
+            axial(0.into()),
+            (-1).into(),
+            0.into(),
+            1.into(),
+            0.into(),
+            policy,
+        )
+        .unwrap();
+        assert_eq!(
+            cubic.speed_polynomial_coefficients(),
+            (1.into(), (-4).into(), 4.into())
+        );
+        assert_eq!(cubic.end(), &axial(reciprocal(3)));
+        assert_eq!(cubic.exact_length(), reciprocal(3));
+        assert_eq!(cubic.partial_length(half).unwrap(), reciprocal(6));
+        let replay = certify_cubic_ph_inverse_length(&cubic, reciprocal(6), half, policy).unwrap();
+        assert!(replay.certification.all_satisfied());
+
+        let quintic = QuinticPythagoreanHodograph::new(
+            axial(0.into()),
+            1.into(),
+            (-4).into(),
+            4.into(),
+            0.into(),
+            0.into(),
+            0.into(),
+            policy,
+        )
+        .unwrap();
+        assert_eq!(
+            quintic.speed_polynomial_coefficients(),
+            [1, -8, 24, -32, 16].map(Real::from)
+        );
+        assert_eq!(quintic.end(), &axial(reciprocal(5)));
+        assert_eq!(quintic.exact_length(), reciprocal(5));
+        assert_eq!(quintic.partial_length(half).unwrap(), reciprocal(10));
+        let replay =
+            certify_quintic_ph_inverse_length(&quintic, reciprocal(10), half, policy).unwrap();
+        assert!(replay.certification.all_satisfied());
+    }
+}

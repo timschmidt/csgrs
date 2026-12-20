@@ -3,10 +3,14 @@ Curated: 2026-05-18
 
 Context for this workspace
 --------------------------
-The hyper geometry stack is unusual in ways that should shape hyperpath:
+This reading list records research directions as of the date above.
+See README.md and the crate documentation for the supported operations.
 
-- Infinite / exact scalar arithmetic is available through hyperreal.
-- Exact geometric predicates and structural predicate dispatch are available through hyperlimit.
+- Hyperreal retains exact rationals and computable real expressions. A finite
+  computation may be unable to prove a sign or equality.
+- Hyperlimit dispatches geometric predicates using available structure and
+  the selected policy. Preserve uncertainty, resource failures and any
+  approximation explicitly admitted by the operation.
 - The stack already values retained structure, cached facts, and fast exact decisions before
   falling back to more expensive refinement.
 - Toolpathing should preserve exact geometry as long as possible: line segments, circular arcs,
@@ -541,8 +545,11 @@ and additive/subtractive toolpath planning where exact or precisely defined geom
 - Watch the exact-construction boundary. CGAL's EPIC/EPEC distinction is a useful warning: exact
   predicates over inexact constructed points are not exact topology. Hyperpath should keep exact
   constructed geometry when those constructions feed later predicates.
-- Treat PH curves as a high-value research track. They offer exact/rational offsets and polynomial
-  arc length, which is rare among smooth curves and highly relevant to precise motion.
+- For planar polynomial PH spans with speed u^2 + v^2, integrating the speed
+  gives polynomial arc length. Where speed is positive, divide the rotated
+  derivative by speed to obtain a rational unit normal and hence a rational
+  constant-distance offset. At zero speed, resolve the branch and its limit
+  separately. This observation supplies no trimming or clearance guarantee.
 - Compare, but do not blindly copy, integer polygon libraries. Clipper-style integer robustness is
   practical, but hyperpath can preserve more mathematical structure via hyperreal.
 - For additive paths, start with exact planar slicing/contours, then add continuous graph traversal
