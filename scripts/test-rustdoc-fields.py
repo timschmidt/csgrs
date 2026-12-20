@@ -112,6 +112,142 @@ class DerivedMethodTests(unittest.TestCase):
                     page.write_text(broken + other)
                     self.assertEqual(len(check_pages(pages, directory)), 1)
 
+    def test_hidden_signature_has_no_description(self):
+        """A hidden compiler method with only a stability notice remains undocumented."""
+        self.report["paths"]["7"]["path"][-1] = "Eq"
+        member = self.report["index"]["3"]
+        member["name"] = "assert_fields_are_eq"
+        member["attrs"] = [{"other": "#[doc(hidden)]"}]
+        pages = derived_methods(self.report)
+        method = self.method.split("</summary>")[0].replace(
+            "trait.PartialEq.html#tymethod.eq", "trait.Eq.html#method.assert_fields_are_eq"
+        ).replace(">eq<", ">assert_fields_are_eq<")
+        method += ('</summary><span class="item-info"><div class="stab unstable">'
+                   'Nightly-only <code>derive_eq_internals</code></div></span></details>')
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder)
+            page = directory / "root/enum.Root.html"
+            page.parent.mkdir()
+            page.write_text(method)
+            error, = check_pages(pages, directory)
+            self.assertIn("core::cmp::Eq::assert_fields_are_eq", error)
+            self.assertIn("1 matching signature", error)
+            self.assertIn("1 without prose", error)
+            page.write_text(self.method)
+            error, = check_pages(pages, directory)
+            self.assertIn("0 matching signatures", error)
+
+    def test_bare_signature_cannot_borrow_adjacent_prose(self):
+        """Rustdoc emits a bare trait section for some generated WASM methods."""
+        pages = derived_methods(self.report)
+        bare = self.method[self.method.index("<section"):self.method.index("</summary>")]
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder)
+            page = directory / "root/enum.Root.html"
+            page.parent.mkdir()
+            page.write_text(bare + '<div class="docblock">Neighbor.</div>')
+            error, = check_pages(pages, directory)
+            self.assertIn("1 matching signature", error)
+            self.assertIn("1 without prose", error)
+            page.write_text(self.method + bare)
+            error, = check_pages(pages, directory)
+            self.assertIn("2 matching signatures", error)
+            page.write_text(self.method + bare.replace("trait.PartialEq", "trait.Other"))
+            self.assertEqual(check_pages(pages, directory), [])
+
+    def test_duplicate_signature_with_only_one_description(self):
+        """A documented copy must not conceal a second toggle without prose."""
+        pages = derived_methods(self.report)
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder)
+            page = directory / "root/enum.Root.html"
+            page.parent.mkdir()
+            without_prose = self.method.replace("Equality <code>==</code>. ", "")
+            page.write_text(self.method + without_prose)
+            error, = check_pages(pages, directory)
+            self.assertIn("2 matching signatures", error)
+            self.assertIn("1 without prose", error)
+
+    def test_description_belongs_to_the_method_body(self):
+        """Neither navigation text nor signature markup is a method description."""
+        pages = derived_methods(self.report)
+        empty = self.method.replace("Equality <code>==</code>. ", "")
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder)
+            page = directory / "root/enum.Root.html"
+            page.parent.mkdir()
+            for broken in [
+                empty.replace("Read more", "Read <span>more</span>"),
+                empty.replace("</section>", '<div class="docblock">header</div></section>'),
+                empty.replace('<a href="#">Read more</a>', self.method),
+            ]:
+                with self.subTest(broken=broken):
+                    page.write_text(broken)
+                    self.assertEqual(len(check_pages(pages, directory)), 1)
+            page.write_text(self.method.replace("Equality", "Read more about equality"))
+            self.assertEqual(check_pages(pages, directory), [])
+
+    def test_associated_type_needs_its_own_defining_link_and_description(self):
+        """A reference in the type expression cannot certify the definition."""
+        self.report["paths"]["7"]["path"] = ["wasm_bindgen", "convert", "traits", "IntoWasmAbi"]
+        self.report["index"]["3"]["name"] = "into_abi"
+        trait = "wasm_bindgen/convert/traits/trait.IntoWasmAbi"
+        method = self.method.replace("core/cmp/trait.PartialEq", trait)
+        method = method.replace("tymethod.eq", "tymethod.into_abi").replace(">eq<", ">into_abi<")
+        impl = self.report["index"]["2"]["inner"]["impl"]
+        impl["items"].append(4)
+        self.report["index"]["4"] = dict(
+            self.report["index"]["3"], name="Abi", inner={"assoc_type": {}}
+        )
+        link = f'<a class="associatedtype" href="../{trait}.html#associatedtype.Abi">'
+        section = (
+            '<section class="associatedtype trait-impl">'
+            '<a class="src" href="../../src/geometry/root.rs.html#12">Source</a>'
+            f'type {link}Abi</a> = u32</section>'
+        )
+        body = '<div class="docblock">Representation for transport.</div>'
+        item = f'<details class="toggle"><summary>{section}</summary>{body}</details>'
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder)
+            page = directory / "root/enum.Root.html"
+            page.parent.mkdir()
+            inventory = directory / "fixture.json"
+            inventory.write_text(json.dumps(self.report))
+
+            def run(html):
+                """Invoke the same complete check used on compiler output."""
+                page.write_text(method + html)
+                return subprocess.run(
+                    [sys.executable, str(Path(__file__).with_name("check_rustdoc_derived.py")),
+                     str(inventory), str(directory)],
+                    capture_output=True, text=True,
+                )
+
+            good = run(item.replace("= u32", "= " + link.replace("Abi", "Other") + "Other</a>"))
+            self.assertEqual(good.returncode, 0, good.stderr)
+            self.assertIn("1 derived associated type", good.stdout)
+            for broken in [
+                section,
+                item.replace(body, ""),
+                item.replace("#12", "#13"),
+                item.replace(link, '<a class="associatedtype">').replace("= u32", f"= {link}Abi</a>"),
+                item.replace(link, link.replace("IntoWasmAbi", "Other")).replace("= u32", f"= {link}Abi</a>"),
+                item + section,
+            ]:
+                with self.subTest(broken=broken):
+                    result = run(broken)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn("wasm_bindgen::convert::traits::IntoWasmAbi::Abi", result.stdout)
+
+            # An associated type can be the only generated member in the inventory.
+            impl["items"] = [4]
+            inventory.write_text(json.dumps(self.report))
+            self.assertEqual(run(item).returncode, 0)
+            self.assertEqual(run(section).returncode, 1)
+            impl["items"] = []
+            inventory.write_text(json.dumps(self.report))
+            self.assertEqual(run(item).returncode, 2)
+
     def test_foreign_from_uses_local_argument_page(self):
         """A derived conversion to an external type belongs on its local input's page."""
         impl = self.report["index"]["2"]["inner"]["impl"]

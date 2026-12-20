@@ -1,14 +1,20 @@
 #!/usr/bin/env python3
-"""Check derived methods in matching private Rustdoc JSON and HTML builds.
+"""Check derived methods and associated types in matching private Rustdoc builds.
 
 Pass the JSON file and its crate's HTML directory. Check the defining type
-page, including private modules, for each automatically derived method.
+page, including private modules, for each automatically derived method
+and associated type. A link inside a type expression cannot document the
+associated type being defined.
 For From<Local> on an external type, check the local argument's page
 and require both type paths in the enclosing implementation header.
-Match the source location and the external trait link before counting
-rendered prose. This does not change the direct-doc counts in check_rustdoc_items.py
+Require the expected number of matching trait signatures and a description
+on each. The source location and trait link identify the signature even
+when its body has no prose. This keeps hidden compiler methods visible
+as gaps and detects duplicate signatures with a single description.
+This does not change the direct-doc counts in check_rustdoc_items.py
 or assess whether the type explains the semantics of the derived operation.
-Exit 1 for missing documentation and 2 for an unusable inventory.
+Exit 1 for missing pages, mismatched signature counts or missing prose.
+Exit 2 for an unusable inventory.
 """
 
 import argparse
@@ -19,20 +25,24 @@ from pathlib import Path
 import sys
 
 
-class MethodDocs(HTMLParser):
-    """Collect trait links and prose within individual Rustdoc method toggles."""
+class MemberDocs(HTMLParser):
+    """Collect linked trait signatures and prose, including bare sections."""
 
-    def __init__(self):
-        """Start outside any method and keep repeated links distinct."""
+    def __init__(self, *, associated_types):
+        """Rustdoc wraps associated types in generic toggles and functions in method toggles."""
         super().__init__()
-        self.methods = Counter()
+        self.section_class = "associatedtype" if associated_types else "method"
+        self.name_class = "associatedtype" if associated_types else "fn"
+        self.toggle = "toggle" if associated_types else "method-toggle"
+        self.members = Counter()
+        self.signature = False
         self.depth = 0
         self.impl_depth = 0
         self.heading = False
         self.types = []
 
     def handle_starttag(self, tag, attrs):
-        """Bind the signature link and docblock to the same method."""
+        """Bind the defining link and docblock to the same trait member."""
         attrs = dict(attrs)
         classes = attrs.get("class", "").split()
         if tag == "details":
@@ -42,10 +52,11 @@ class MethodDocs(HTMLParser):
                 self.impl_depth = 1
             if self.depth:
                 self.depth += 1
-            elif "method-toggle" in classes:
+            elif self.toggle in classes and "implementors-toggle" not in classes:
                 self.depth = 1
                 self.link = self.source = None
                 self.signature = False
+                self.in_summary = False
                 self.block = 0
                 self.text = []
         if self.impl_depth == 1:
@@ -56,43 +67,57 @@ class MethodDocs(HTMLParser):
                 title = attrs["title"]
                 if title.startswith(("struct ", "enum ", "union ")):
                     self.types.append(title)
-        if self.depth != 1:
+        if self.depth > 1:
             return
-        if tag == "section" and "trait-impl" in classes and "method" in classes:
-            self.signature = True
+        if self.depth and tag == "summary":
+            self.in_summary = True
+        if tag == "section" and "trait-impl" in classes and self.section_class in classes:
+            # Rustdoc can omit the entire toggle for a member without prose.
+            self.signature = not self.depth or self.in_summary
+            self.saw_name = False
+            self.link = self.source = None
         if self.signature and tag == "a":
-            if "fn" in classes:
+            if self.name_class in classes and not self.saw_name:
+                # A missing href on the definition cannot be repaired by a
+                # later link, e.g. the right-hand side of type Abi = T::Abi.
+                self.saw_name = True
                 self.link = attrs.get("href")
             if "src" in classes:
                 self.source = attrs.get("href")
-        if tag == "div" and (self.block or "docblock" in classes):
+        if self.depth and not self.in_summary and tag == "div" and (self.block or "docblock" in classes):
             self.block += 1
 
     def handle_data(self, data):
-        """A navigation link by itself supplies no description."""
-        if self.depth == 1 and self.block and data.strip() not in ("", "Read more"):
+        """Accumulate the whole description so nested markup cannot split a navigation label."""
+        if self.depth == 1 and self.block:
             self.text.append(data)
 
     def handle_endtag(self, tag):
-        """Only complete methods with nonempty documentation count."""
+        """Record each matched signature separately from its description."""
+        if tag == "summary" and self.depth == 1:
+            self.in_summary = False
         if tag == "section":
             self.heading = False
         if tag == "details" and self.impl_depth:
             self.impl_depth -= 1
             if not self.impl_depth:
                 self.types = []
-        if tag == "section" and self.depth == 1:
+        if tag == "section" and self.depth <= 1:
+            if not self.depth and self.signature and self.link and self.source:
+                self.members[self.source, self.link, tuple(self.types), False] += 1
             self.signature = False
         if tag == "div" and self.depth == 1 and self.block:
             self.block -= 1
         if tag == "details" and self.depth:
             self.depth -= 1
-            if not self.depth and self.link and self.source and self.text and not self.block:
-                self.methods[self.source, self.link, tuple(self.types)] += 1
+            if not self.depth and self.link and self.source:
+                text = " ".join("".join(self.text).split())
+                documented = not self.block and text not in ("", "Read more")
+                self.members[self.source, self.link, tuple(self.types), documented] += 1
 
 
-def derived_methods(report):
-    """Resolve local derived functions through impl, trait and type IDs."""
+def derived_members(report, kind):
+    """Group one Rustdoc member kind by owner page, source, trait and name."""
     if report["includes_private"] is not True:
         raise ValueError("build with --document-private-items")
     index = report["index"]
@@ -107,7 +132,7 @@ def derived_methods(report):
         impl = item["inner"]["impl"]
         for key in impl["items"]:
             member = index[str(key)]
-            if "function" not in member["inner"]:
+            if kind not in member["inner"]:
                 continue
             owner = report["paths"][str(impl["for"]["resolved_path"]["id"])]
             trait = report["paths"][str(impl["trait"]["id"])]
@@ -119,10 +144,10 @@ def derived_methods(report):
                 types = tuple(t["kind"] + " " + "::".join(t["path"]) for t in (local, owner))
                 owner = local
             if owner["crate_id"] != root["crate_id"] or trait["kind"] != "trait":
-                raise ValueError(f"unresolved type or trait for method {key}")
+                raise ValueError(f"unresolved type or trait for member {key}")
             crate, *modules, name = owner["path"]
             if crate != root["name"]:
-                raise ValueError(f"unexpected owner path for method {key}")
+                raise ValueError(f"unexpected owner path for member {key}")
             page = Path(*modules, f"{owner['kind']}.{name}.html")
             span = member["span"]
             file = Path(span["filename"]).relative_to(source_root).as_posix()
@@ -130,31 +155,49 @@ def derived_methods(report):
             lines = str(start) if start == end else f"{start}-{end}"
             source = f"/src/{crate}/{file}.html#{lines}"
             pages[page][source, "::".join(trait["path"]), member["name"], types] += 1
+    return pages
+
+
+def derived_methods(report):
+    """Return the nonempty function inventory used by method-only audits."""
+    pages = derived_members(report, "function")
     if not pages:
         raise ValueError("no automatically derived methods in this build")
     return pages
 
 
-def check_pages(pages, directory):
-    """Check each defining page once, requiring a distinct link per method."""
+def check_pages(pages, directory, *, associated_types=False):
+    """Require a distinct defining link and description for every selected member."""
+    anchors = ("associatedtype",) if associated_types else ("tymethod", "method")
     errors = []
     for page, expected in sorted(pages.items()):
         path = directory / page
         if not path.is_file():
             errors.append(f"{page} missing owner page")
             continue
-        parser = MethodDocs()
+        parser = MemberDocs(associated_types=associated_types)
         parser.feed(path.read_text(encoding="utf-8"))
         parser.close()
         for (source, trait, method, types), count in sorted(expected.items()):
             *modules, name = trait.split("::")
             target = "/".join([*modules, f"trait.{name}.html"])
-            suffixes = tuple(f"/{target}#{kind}.{method}" for kind in ("tymethod", "method"))
-            found = sum(n for (location, link, header), n in parser.methods.items()
-                        if location.endswith(source) and link.endswith(suffixes)
-                        and (not types or types == header))
-            if found != count:
-                errors.append(f"{page} {trait}::{method} at {source} expected {count} documented, found {found}")
+            suffixes = tuple(f"/{target}#{kind}.{method}" for kind in anchors)
+            signatures = documented = 0
+            for (location, link, header, prose), n in parser.members.items():
+                if not location.endswith(source) or not link.endswith(suffixes):
+                    continue
+                if types and types != header:
+                    continue
+                signatures += n
+                if prose:
+                    documented += n
+            if signatures != count or documented != count:
+                noun = "signature" if signatures == 1 else "signatures"
+                errors.append(
+                    f"{page} {trait}::{method} at {source} expected {count} documented, "
+                    f"found {documented} ({signatures} matching {noun} by source and trait, "
+                    f"{signatures - documented} without prose)"
+                )
     return errors
 
 
@@ -165,16 +208,28 @@ def main():
     parser.add_argument("directory", type=Path)
     args = parser.parse_args()
     try:
-        pages = derived_methods(json.loads(args.inventory.read_text(encoding="utf-8")))
+        report = json.loads(args.inventory.read_text(encoding="utf-8"))
+        pages = derived_members(report, "function")
+        types = derived_members(report, "assoc_type")
+        if not pages and not types:
+            raise ValueError("no automatically derived methods or associated types in this build")
         errors = check_pages(pages, args.directory)
+        type_errors = check_pages(types, args.directory, associated_types=True)
     except (OSError, KeyError, TypeError, ValueError) as error:
         print(f"cannot check derived methods ({error})", file=sys.stderr)
         return 2
-    for error in errors:
-        print(error)
-    total = sum(methods.total() for methods in pages.values())
-    print(f"checked {total} derived methods on {len(pages)} defining pages, {len(errors)} errors")
-    return int(bool(errors))
+    for label, groups, failures in (
+        ("methods", pages, errors),
+        ("associated types", types, type_errors),
+    ):
+        if not groups:
+            continue
+        for error in failures:
+            print(error)
+        total = sum(entries.total() for entries in groups.values())
+        print(f"checked {total} derived {label} on {len(groups)} defining pages, "
+              f"{len(failures)} errors")
+    return int(bool(errors or type_errors))
 
 
 if __name__ == "__main__":

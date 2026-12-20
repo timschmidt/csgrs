@@ -135,10 +135,16 @@ Generate both artifacts with the same hidden-item setting. If adding
 `RUSTDOCFLAGS="--document-hidden-items -Zunstable-options"`
 on the HTML command. A build that includes hidden compiler methods can
 report gaps absent from ordinary private HTML. Keep those results separate.
-The checker expects source links, external trait links, and defining pages
-for local types. It checks functions in automatically derived impls.
-An exit of 1 reports missing pages or unmatched method descriptions.
-An exit of 2 indicates unusable inputs or no derived methods.
+The checker reports methods and associated types in automatically
+derived impls separately. Each signature needs a source link and a link
+from the member name to its trait definition. Compare the signature count
+with the expected count before interpreting missing prose. An unlinked
+signature may have a description. When an external trait link is absent,
+rebuild both artifacts with the dependency's documentation root set.
+
+Exit 1 reports a missing owner page, a signature count mismatch or a
+missing description. Exit 2 indicates unusable inputs or an inventory
+containing neither derived methods nor derived associated types.
 Check inlined aliases, other generated items and semantic coverage separately.
 
 ### Checking expanded test functions
@@ -62158,6 +62164,43 @@ regressions and 115 review digests passed. Full workflows waived.
 Local evidence branch `rustdoc-brep-decision-contract-20261220` at
 `6d5a969bb9d28f1731de4922e9e251e4dc5194c5` retains `docs/evidence/2026-12-20-brep-decision-contract`
 (36 files, 569,332 bytes, digest `18975f795c69da310c881297cbe66ab717207c624adc52125dd5225bf7729034`).
+
+## Derived signatures and associated types across 25 libraries (20 December 2026)
+
+At `632b658282b135511df87f523e67a3c5fbced58e` the P37 checker accepted a duplicate
+`PartialEq::eq` signature without prose beside a documented one on a
+real private Rustdoc page. It also missed bare associated type sections.
+`scripts/check_rustdoc_derived.py` now compares the number of matching
+signatures and descriptions independently. A reference on the right of
+a type definition cannot stand in for the defining link. The checker
+ignores summary text and a split “Read more” label. Added regression
+cases in `scripts/test-rustdoc-fields.py` and updated the usage notes.
+
+Both private HTML and JSON builds passed with warnings denied for the
+25 primary workspace libraries on x86_64 Linux, all features, Rust 1.100.0.
+With and without hidden items, direct prose covered 60,807 declarations,
+4,456 named re-exports, 33 glob or underscore bindings and 2,154 members
+of non-derived trait impls. These counts exclude derived members. They
+do not establish semantic review or cover other targets, feature sets
+or nested workspaces.
+
+Ordinary private pages without dependency docs had 81 method findings on
+4,564 pages. All 17 unlinked HyperDRC methods matched on a separate build
+with the locked Clap documentation root, bringing confirmed descriptions
+to 13,153 of 13,217 methods. Of 148 derived associated types, 116 had
+descriptions. The remaining 64 methods and 32 vector ABI types had linked
+signatures without descriptions across 16 WebAssembly exports. Including
+hidden items added 994 compiler-generated `Eq::assert_fields_are_eq`
+methods without descriptions. The checker still exits 1 for these gaps.
+Owner documentation does not count as member prose.
+
+All 19 field and derivation tests passed in ordinary and optimized Python.
+The 22 scope and expanded-test regressions, 115 maintained review digests
+and workspace formatting passed. Full workflows waived.
+
+Local evidence branch `rustdoc-rustdoc-method-evidence-20261220` at
+`e63727408221223f6209afbfd8dd653693d0df2a` retains `docs/evidence/2026-12-20-rustdoc-method-evidence`
+(108 files, 1,456,299 bytes, digest `35d801b691611eeee24b0138278e35f1ada5f9dcdb6bfe862f087eb13298e0e0`).
 
 ## Next work
 
