@@ -61265,6 +61265,36 @@ Local evidence branch `rustdoc-path-documentation-20261220` at
 `b411dd18eca63eb8ea997f64d2de0801f8da8952` retains `docs/evidence/2026-12-20-path-documentation`
 (36 files, 554,862 bytes, digest `e7cda8c6592d71a2403007b1c84fbd1414dde992cbec71e34d304eaef60ee570`).
 
+## Manuscript data and reproduction (20 December 2026)
+
+At `99cb58ce18d2ab13e7a6487d91a7ad90695bbd14` the manuscript referred to a
+preparation helper tied to the original workspace. Rechecked the
+arithmetic and rendering instructions in `docs/paper/README.md`
+and the reproduction and results sections of
+`docs/paper/hyper-stack.tex`. Both TeX files, including
+`docs/paper/results.tex`, matched the archived third render sources.
+This was a partial review of the scientific text (P35–P37).
+
+`docs/paper/check_tables.py` reads the pinned E46 and E51 archives
+from a local evidence clone. It checks selected member digests and
+recorded terminal outcomes, then uses decimal times to compute all
+ten small-batch rows and three grouped rows. Both overlapping library
+runs matched their separate entries. All 476 process records passed.
+The check rejected altered medians, positive pair counts, ignored
+counts, missing and duplicate rows, an uncertain receipt, interrupted
+process and missing phases. The original geometry binaries were not
+rerun.
+
+Both guide commands passed. The final nine-page render resolved ten
+citation keys and three cross-references. Two underfull bibliography
+paragraphs remain at lines 496–500 and 507–513. No overfull boxes or
+missing characters were reported. Formatting, 22 inventory tests and
+115 integration digests passed. Full workflows waived.
+
+Local evidence branch `rustdoc-manuscript-tables-20261220` at
+`0bb4ab59d742953a6bf9f50dfb5e4f01740022d5` retains `docs/evidence/2026-12-20-manuscript-tables`
+(24 files, 581,281 bytes, digest `7ddd3baab5fe7d07441cef40d9c7715cfa7405ff9b89ba9571a4f0c79eb67c7e`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
