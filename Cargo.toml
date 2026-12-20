@@ -327,6 +327,7 @@ required-features = [
   "curve",
   "image-io",
   "truetype-text",
+  "hershey-text",
   "metaballs",
   "sdf",
   "offset",

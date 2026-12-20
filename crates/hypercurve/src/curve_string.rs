@@ -1786,7 +1786,7 @@ fn connected_curve_string(
 
 /// Reverse both segment order and each individual traversal so adjacent pieces still
 /// meet.
-fn reversed_segments(segments: &[Segment2]) -> Vec<Segment2> {
+pub(crate) fn reversed_segments(segments: &[Segment2]) -> Vec<Segment2> {
     segments
         .iter()
         .rev()

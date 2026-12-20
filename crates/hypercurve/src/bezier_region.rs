@@ -2396,10 +2396,12 @@ impl CurveRegion2 {
 
     /// Constructs a unified region directly from explicit native contour roles.
     ///
-    /// The contour carrier is retained as the certified line/arc fast path, but
-    /// the returned authoritative object is `CurveRegion2`. This is the direct
-    /// migration constructor for callers that already know which contours are
-    /// material and which are holes.
+    /// Regularization resolves crossings and canceled seams after compacting
+    /// codirected line runs. When the arrangement certifies one simple material
+    /// loop with every span intact under strict predicates, the native view
+    /// can retain arcs that span multiple rational charts. Traversal places
+    /// material on the left. In general the result can have different loops
+    /// and junctions from the supplied contours.
     pub fn try_from_native_contours(
         material_contours: Vec<Contour2>,
         hole_contours: Vec<Contour2>,
@@ -4086,6 +4088,42 @@ impl CurveRegion2 {
         Ok(Classification::Decided(profiles))
     }
 
+    /// Reuse the coarser native junctions of an authored material loop.
+    /// The caller must prove that all source charts survived unsplit in one
+    /// simple cycle, with the supplied material side. A global reversal then
+    /// preserves every junction. Leave qualified results to policy-aware
+    /// reconstruction and keep the arrangement charts as boundary authority.
+    pub(crate) fn retain_simple_native_contour(&self, source: &Self, filled_side_is_left: bool) {
+        if self.data.normalized_policy() != Some(CurveContext::STRICT)
+            || source.data.authored_fill_rules().is_none()
+        {
+            return;
+        }
+        let Some(Some(native)) = source.data.line_image_region.certified() else {
+            return;
+        };
+        let [contour] = native.material_contours() else {
+            return;
+        };
+        let segments = contour.segments();
+        if segments.len() >= source.boundary_loops()[0].len() {
+            return;
+        }
+        let directed = if filled_side_is_left {
+            segments.to_vec()
+        } else {
+            crate::curve_string::reversed_segments(segments)
+        };
+        let contour = self.boundary_loops()[0].native_contour_from_segments(
+            directed,
+            FillRule::NonZero,
+            &CurveContext::STRICT,
+        );
+        self.data
+            .line_image_region
+            .certify(Some(LineArcRegion2::new(vec![contour], Vec::new())));
+    }
+
     /// Returns the certified internal line/arc accelerator when this region has one.
     pub(crate) fn native_line_arc_region(
         &self,
@@ -4151,6 +4189,8 @@ impl CurveRegion2 {
     }
 
     /// Borrows the recognized line/arc representation of the complete boundary.
+    /// One native arc may span several retained rational charts. Native segment
+    /// indices therefore need not match boundary curve indices.
     /// Returns `None` when the available recognizers decline that specialization.
     /// Unresolved predicates and resource failures retain their typed diagnostics.
     ///

@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import tomllib
 import unittest
 
 
@@ -12,6 +13,13 @@ RUNNER = Path(__file__).resolve().with_name("run-examples.sh")
 
 class ExampleArtifacts(unittest.TestCase):
     """Check discovery, executable selection and output isolation through the shell entry point."""
+
+    def test_readme_renderer_declares_both_fonts(self):
+        """Building without default features still needs both text renderers."""
+        manifest = RUNNER.parents[1] / "Cargo.toml"
+        examples = tomllib.loads(manifest.read_text())["example"]
+        renderer, = (item for item in examples if item["name"] == "readme_renders")
+        self.assertLessEqual({"truetype-text", "hershey-text"}, set(renderer["required-features"]))
 
     def test_renamed_and_nested_targets_with_relative_build_directory(self):
         """A required feature, renamed example and nested target all reach their scratch cwd."""

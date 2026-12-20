@@ -6,9 +6,9 @@
 //! Several fixtures permit approximate predicates and extract their outcomes
 //! without reporting receipts. PNGs are illustrations, not geometry certificates.
 //!
-//! Requires `curve,image-io,truetype-text,metaballs,sdf,offset,hershey-text`;
-//! the last feature is used by the text renderer even though the manifest's
-//! required-feature list omits it. Default features currently supply it.
+//! Requires `curve,image-io,truetype-text,hershey-text,metaballs,sdf,offset`.
+//! Both the full catalog and the text-only run use the TrueType and
+//! Hershey renderers. Cargo requires both font features for this example.
 //! `README_RENDER_OUTPUT_DIR` overrides the working-directory-relative `docs`
 //! destination. Presence of `README_RENDER_TEXT_ONLY` selects only two text
 //! images. Files are replaced individually; failures panic and earlier writes remain.
@@ -461,19 +461,8 @@ fn render_readme_meshes() {
         &solid::inverse(&solid::sphere(1.0, 32, 16).expect("valid primitive fixture")),
     );
     render_mesh("csg", &cube_minus_translated_sphere());
-    render_mesh(
-        "convex_hull",
-        &solid::convex_hull(&solid::cube(1.2).expect("valid primitive fixture"))
-            .expect("convex hull"),
-    );
-    render_mesh(
-        "minkowski_sum",
-        &solid::minkowski_sum(
-            &solid::cube(1.1).expect("valid primitive fixture"),
-            &solid::octahedron(0.45).expect("valid primitive fixture"),
-        )
-        .expect("Minkowski sum"),
-    );
+    render_mesh("convex_hull", &readme_cube_hull());
+    render_mesh("minkowski_sum", &readme_cube_octahedron_sum());
     let projection_source =
         solid::frustum(0.65, 1.05, 2.0, 12).expect("valid primitive fixture");
     render_curve(
@@ -484,6 +473,23 @@ fn render_readme_meshes() {
     render_curve("slice_z", &slice);
 
     render_implicit_meshes();
+}
+
+/// Hull of the eight corners of the positive-octant cube. The renderer
+/// shows the chosen triangulation of its six square faces.
+fn readme_cube_hull() -> TriangleMesh {
+    solid::convex_hull(&solid::cube(1.2).expect("valid primitive fixture"))
+        .expect("convex hull")
+}
+
+/// Add the origin-centered axial octahedron to the cube as closed solids.
+/// The strict sum must succeed before any display projection.
+fn readme_cube_octahedron_sum() -> TriangleMesh {
+    solid::minkowski_sum(
+        &solid::cube(1.1).expect("valid primitive fixture"),
+        &solid::octahedron(0.45).expect("valid primitive fixture"),
+    )
+    .expect("Minkowski sum")
 }
 
 /// Runs metaball, quadratic-field and six TPMS illustration builders in that order.
@@ -1414,10 +1420,64 @@ fn v3(x: f64, y: f64, z: f64) -> Vector3 {
 }
 
 #[cfg(test)]
-/// Witness for retaining authored arc endpoints separately from display subdivision vertices.
+/// Check native arc junctions and exact convex boundaries before rasterization.
 mod tests {
     use super::*;
     use hypercurve::{BulgeVertex2, Contour2};
+
+    /// A cube corner contributes one extreme per outward axial shift in
+    /// the octahedral sum. Check all extreme coordinates, indexed closure
+    /// and outward supporting triangles independently of raster diagonals.
+    #[test]
+    fn hull_renderings_keep_the_exact_extreme_points_and_supports() {
+        let context = hypermesh::MeshContext::new(hypermesh::PredicatePolicy::STRICT);
+        for (mesh, width, radius) in [
+            (readme_cube_hull(), r(1.2), None),
+            (readme_cube_octahedron_sum(), r(1.1), Some(r(0.45))),
+        ] {
+            let mut expected = Vec::new();
+            for bits in 0..8 {
+                let corner = [1, 2, 4].map(|mask| {
+                    if bits & mask == 0 {
+                        Real::zero()
+                    } else {
+                        width.clone()
+                    }
+                });
+                if let Some(radius) = &radius {
+                    for axis in 0..3 {
+                        let mut point = corner.clone();
+                        point[axis] = if bits & (1 << axis) == 0 {
+                            -radius
+                        } else {
+                            &width + radius
+                        };
+                        let [x, y, z] = point;
+                        expected.push(Point3::new(x, y, z));
+                    }
+                } else {
+                    let [x, y, z] = corner;
+                    expected.push(Point3::new(x, y, z));
+                }
+            }
+            assert_eq!(mesh.positions.len(), expected.len());
+            assert!(expected.iter().all(|p| mesh.positions.contains(p)));
+            assert!(mesh.is_closed_manifold());
+            assert_eq!(
+                mesh.validate_closed_pwn(&context).unwrap().certainty,
+                hypermesh::MeshCertainty::Certified
+            );
+            assert_eq!(mesh.triangles.len(), 2 * expected.len() - 4);
+            for face in mesh.triangles.iter() {
+                let [a, b, c] = face.indices().map(|i| &mesh.positions[i]);
+                let normal = (b - a).cross(&(c - a));
+                for p in &expected {
+                    let side = normal.dot(&(p - a)).exact_rational_normal_form().unwrap();
+                    assert!(!side.is_positive(), "extreme point outside a rendered face");
+                }
+            }
+        }
+    }
 
     #[test]
     /// Requires two semicircle endpoints despite more than two projected boundary fragments.

@@ -1731,3 +1731,123 @@ fn projected_short_line_has_one_centroid_vertex() {
         (Some(expected), Some(expected))
     );
 }
+
+/// Two authored semicircles and four quarter arcs enclose the same disk.
+/// Keep their distinct junctions in the native view even when both require
+/// four rational charts. Reversing the input must leave material on the left.
+#[test]
+fn native_arc_junctions_survive_simple_loop_normalization() {
+    use crate::test_support::decided;
+    let quarters = [p(2, 0), p(0, 2), p(-2, 0), p(0, -2)];
+    let halves = [p(2, 0), p(-2, 0)];
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for starts in [&halves[..], &quarters[..]] {
+            let forward = starts
+                .iter()
+                .zip(starts.iter().cycle().skip(1))
+                .map(|(a, b)| {
+                    Segment2::Arc(
+                        CircularArc2::try_from_center(a.clone(), b.clone(), p(0, 0), false)
+                            .unwrap(),
+                    )
+                })
+                .collect::<Vec<_>>();
+            for segments in [
+                forward.clone(),
+                crate::curve_string::reversed_segments(&forward),
+            ] {
+                let contour =
+                    Contour2::try_new_with_fill_rule(segments, FillRule::EvenOdd).unwrap();
+                let disk = certified(
+                    CurveRegion2::try_from_native_material_contours_with_policy(
+                        vec![contour],
+                        &policy,
+                    )
+                    .unwrap(),
+                );
+                assert_eq!(disk.boundary_loops()[0].len(), 4);
+                let view = decided(certified(
+                    disk.native_contours_fast_path_with_policy(&policy).unwrap(),
+                ));
+                assert!(view.hole_contours().is_empty());
+                let [ring] = view.material_contours() else {
+                    panic!("one material loop")
+                };
+                assert_eq!(ring.fill_rule(), FillRule::NonZero);
+                assert_eq!(ring.segments().len(), starts.len());
+                for segment in ring.segments() {
+                    assert!(starts.contains(segment.start()));
+                    assert!(matches!(segment, Segment2::Arc(arc) if !arc.is_clockwise()));
+                }
+                assert_eq!(
+                    classify(&disk, &p(0, 0)),
+                    Classification::Decided(RegionPointLocation::Inside)
+                );
+                assert_eq!(
+                    classify(&disk, &p(0, 2)),
+                    Classification::Decided(RegionPointLocation::Boundary)
+                );
+                assert_eq!(
+                    classify(&disk, &p(0, 3)),
+                    Classification::Decided(RegionPointLocation::Outside)
+                );
+                assert!(
+                    certified(
+                        disk.boolean_region_with_policy(&disk, crate::BooleanOp::Xor, &policy)
+                            .unwrap()
+                    )
+                    .is_empty()
+                );
+            }
+        }
+    }
+}
+
+/// Preserve the diameter and semicircle in a simple half-disk. A retraced
+/// spur changes the walk, so no native query may recover its discarded tip.
+#[test]
+fn native_arc_junctions_exclude_canceled_spurs() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for spur in [false, true] {
+            let mut segments = vec![Segment2::Arc(arc_bulge(-2, 0, 2, 0, 1))];
+            if spur {
+                segments.extend([
+                    Segment2::Line(line(2, 0, 3, 1)),
+                    Segment2::Line(line(3, 1, 2, 0)),
+                ]);
+            }
+            segments.push(Segment2::Line(line(2, 0, -2, 0)));
+            let region = certified(
+                CurveRegion2::try_from_native_material_contours_with_policy(
+                    vec![Contour2::try_new(segments).unwrap()],
+                    &policy,
+                )
+                .unwrap(),
+            );
+            let view = crate::test_support::decided(certified(
+                region
+                    .native_contours_fast_path_with_policy(&policy)
+                    .unwrap(),
+            ));
+            let [ring] = view.material_contours() else {
+                panic!("one material loop")
+            };
+            if !spur {
+                assert_eq!(ring.segments().len(), 2);
+            }
+            assert!(
+                ring.segments()
+                    .iter()
+                    .all(|segment| segment.start() != &p(3, 1))
+            );
+            assert_eq!(
+                classify(&region, &p(3, 1)),
+                Classification::Decided(RegionPointLocation::Outside)
+            );
+            assert_eq!(
+                classify(&region, &p(0, -1)),
+                Classification::Decided(RegionPointLocation::Inside)
+            );
+        }
+    }
+}

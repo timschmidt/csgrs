@@ -3943,7 +3943,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
         if affine_line_output || self.strict_line_image_only() {
             return self.compact_line_image_result_or_retain(region);
         }
-        if simple_loop_filled_side.is_some() {
+        if let Some(filled_side_is_left) = simple_loop_filled_side {
             if traversal.chains().len() != 1 {
                 return Err(self.invalid(
                     0,
@@ -3955,6 +3955,12 @@ impl<'a> CurveRegionBooleanContext<'a> {
             region = region
                 .with_certified_loop_roles(vec![CurveRegionLoopRole::Material])
                 .map_err(|cause| self.invalid(0, cause))?;
+            // Unary preparation emits one carrier per source chart, then
+            // drops symmetric retracings. Simplicity alone only covers the
+            // surviving walk, so require the original count as well.
+            if self.data.carriers.len() == self.data.first.boundary_loops()[0].len() {
+                region.retain_simple_native_contour(self.data.first, filled_side_is_left);
+            }
         }
         Ok(region)
     }

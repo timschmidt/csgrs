@@ -60045,6 +60045,200 @@ No current performance claim or line-by-line narrative review.
 - `crates/hypertri/benchmarks/baselines/policy-context-2026-07-30.md` and `crates/hypertri/benchmarks/baselines/policy-context-2026-07-30.toml`
 - `crates/hypertri/benchmarks/baselines/sparse-cdt-adjacency-2026-08-03.md` and `crates/hypertri/benchmarks/baselines/sparse-cdt-adjacency-2026-08-03.toml`
 
+## Native arc junctions and the README renderer (20 December 2026)
+
+At `19e6f93d6da0f0d957076dff0276d23dbc30a219`, the renderer's existing two-semicircle
+test observed four native starts. The simple loop still contained
+all four rational charts. In `crates/hypercurve/src/curve_region_boolean.rs`
+require every original carrier and the existing unsplit simple-cycle
+proof before transferring junctions. In `crates/hypercurve/src/bezier_region.rs`
+use only the certified, coarser authored contour for a strictly
+normalized result. Reverse its order and traversal when needed.
+Keep the filled-left arrangement and its source indices authoritative.
+Reviewed the shared reversal in `crates/hypercurve/src/curve_string.rs`
+and certified cache access in `crates/hypercurve/src/policy.rs`.
+These are focused change reviews (P8, P12–P19).
+
+Both new `crates/hypercurve/src/native_region_tests.rs` cases
+failed on the parent. Checked both policies, the two traversals,
+two semicircles versus four authored quarters, membership,
+self-XOR and a half-disk with and without a canceled spur.
+All 47 native tests, 466 adjacent Hypercurve tests, 81 HyperDRC
+checks and two HyperBREP consumers passed. Repeated two long chamfer
+checks with optimization. The private HTML and
+hidden JSON checks covered the five changed Hypercurve sources
+(1,075 and 1,076 documented items, plus 172 derived members per
+configuration). Expanded registrations matched 2,840 default and
+2,908 all-feature tests. This counts registrations separately from
+execution.
+
+The old six-feature example check failed with E0433 and E0425.
+`Cargo.toml` now requires both fonts. Updated `examples/README.md`,
+`examples/readme_renders.rs` and `scripts/test-run-examples.py`.
+The manifest assertion failed first. Both script tests passed.
+Rechecked `tests/readme_render_regression.rs` throughout. The ordinary
+test decodes all 73 referenced images and checks dimensions and alpha.
+Empty, truncated and wrong-sized controls failed separately. A
+disposable child verified isolation and cleanup on match and mismatch.
+The parent renderer reproduced two differences in three processes.
+Removing just the eye tie break from `628ede94d` in a temporary
+build recovered both previous PNGs. The displayed vertex sets
+matched, with 3 and 10 exchanged diagonals. Refreshed only the
+convex hull and Minkowski sum images using the repository renderer.
+The new fixture test checks the exact extreme sets (8 and 24),
+certified closed meshes, directed edge pairing, 12 and 44 triangles
+and outward supports. Hypermesh production code is unchanged.
+
+All 73 PNGs matched byte for byte in debug and optimized runs with
+the inherited text-only switch cleared by the test. Verified all
+17 table checksums and the file checksum for `asar.ttf` (Asar
+Regular 1.003). All seven `tests/text_contracts.rs` cases and
+both renderer tests passed in both profiles. Private inventories
+matched the example (85 documented items plus two derived) and
+integration test (four documented) with two registered tests each
+in both feature sets. Targeted Clippy passed.
+Formatting, 22 inventory tests and 115 integration digests passed.
+Full workflows waived.
+
+Local evidence branch `rustdoc-render-tests-20261220` at
+`b411f6505ce47275155b550169aa2a6f2aa59063` retains `docs/evidence/2026-12-20-render-tests`
+(78 files, 1,623,374 bytes, digest `9665363e569f6d483c9a635e8a1283bb3a803ffa88be7747e5bf2cd4040d234a`).
+
+### PNG inventory
+
+Decoded all tracked PNGs and recorded dimensions, channel extrema and
+digests in `assets.tsv` and `final-assets.tsv` (P37). The 73 README images are 768 by 768 RGBA.
+The other 40 docs images and 12 crate images had no renderer comparison.
+Equal bytes for flatten/slice_z, from_image/square and inverse/sphere
+do not prove geometric identity. This review covers image data and
+references only. No visual or mathematical certification.
+
+- `crates/hypercurve/doc/hypercurve.png`
+- `crates/hyperdrc/docs/hyperdrc.png`
+- `crates/hyperlattice/doc/hyperlattice.png`
+- `crates/hyperlimit/doc/hyperlimit.png`
+- `crates/hyperpack/doc/hyperpack.png`
+- `crates/hyperparts/doc/hyperparts.png`
+- `crates/hyperpath/doc/hyperpath.png`
+- `crates/hyperphysics/doc/hyperphysics.png`
+- `crates/hyperreal/doc/hyper.png`
+- `crates/hypersolve/doc/hypersolve.png`
+- `crates/hypertri/doc/hypertri.png`
+- `crates/hypervoxel/docs/voxelis_logo.png`
+- `docs/airfoil.png`
+- `docs/airfoil_naca4.png`
+- `docs/arrow_2d.png`
+- `docs/arrow_away.png`
+- `docs/arrow_to.png`
+- `docs/bezier.png`
+- `docs/bezier_extruded.png`
+- `docs/bezier_path.png`
+- `docs/bspline.png`
+- `docs/bspline_path.png`
+- `docs/circle.png`
+- `docs/circle_with_flat.png`
+- `docs/circle_with_keyway.png`
+- `docs/circle_with_two_flats.png`
+- `docs/convex_hull.png`
+- `docs/convex_hull_before.png`
+- `docs/convex_hull_before_nobackground.png`
+- `docs/convex_hull_nobackground.png`
+- `docs/crescent.png`
+- `docs/csg.png`
+- `docs/cube.png`
+- `docs/cube_sphere_difference.png`
+- `docs/cuboid.png`
+- `docs/curve_arrow.png`
+- `docs/curve_egg.png`
+- `docs/cycloidal_gear.png`
+- `docs/cycloidal_rack.png`
+- `docs/cylinder.png`
+- `docs/d.png`
+- `docs/distribute_arc.png`
+- `docs/distribute_grid.png`
+- `docs/distribute_line.png`
+- `docs/distribute_linear.png`
+- `docs/double_flat.png`
+- `docs/egg.png`
+- `docs/egg_outline.png`
+- `docs/ellipse.png`
+- `docs/ellipsoid.png`
+- `docs/extrude.png`
+- `docs/extrude_twisted.png`
+- `docs/extrude_vector.png`
+- `docs/flatten.png`
+- `docs/from_image.png`
+- `docs/frustum.png`
+- `docs/frustum_between.png`
+- `docs/frustum_ptp.png`
+- `docs/gear_involute.png`
+- `docs/gyroid.png`
+- `docs/gyroid_surface.png`
+- `docs/heart.png`
+- `docs/helical_involute_gear.png`
+- `docs/hershey_strings.png`
+- `docs/hilbert.png`
+- `docs/hilbert_curve.png`
+- `docs/hilbert_strings.png`
+- `docs/icosahedron.png`
+- `docs/inverse.png`
+- `docs/inverse_sphere.png`
+- `docs/involute_gear.png`
+- `docs/involute_rack.png`
+- `docs/keyhole.png`
+- `docs/loft.png`
+- `docs/mesh_arrow.png`
+- `docs/mesh_egg.png`
+- `docs/mesh_teardrop.png`
+- `docs/metaballs.png`
+- `docs/metaballs_2d.png`
+- `docs/metaballs_3d.png`
+- `docs/metaballs_nobackground.png`
+- `docs/minkowski.png`
+- `docs/minkowski_sum.png`
+- `docs/ngon.png`
+- `docs/octahedron.png`
+- `docs/pie_slice.png`
+- `docs/polygon.png`
+- `docs/polyhedron.png`
+- `docs/rectangle.png`
+- `docs/regular_ngon.png`
+- `docs/reuleaux.png`
+- `docs/reuleaux3.png`
+- `docs/reuleaux4.png`
+- `docs/reuleaux5.png`
+- `docs/revolve.png`
+- `docs/right_triangle.png`
+- `docs/ring.png`
+- `docs/rotate_extrude.png`
+- `docs/rounded_rectangle.png`
+- `docs/schwarz_d.png`
+- `docs/schwarz_d_surface.png`
+- `docs/schwarz_p.png`
+- `docs/schwarz_p_surface.png`
+- `docs/schwarzd.png`
+- `docs/schwarzp.png`
+- `docs/sdf-sphere.png`
+- `docs/sdf.png`
+- `docs/slice_z.png`
+- `docs/sphere.png`
+- `docs/spur_gear_cycloid.png`
+- `docs/spur_gear_involute.png`
+- `docs/square.png`
+- `docs/squircle.png`
+- `docs/star.png`
+- `docs/subdivide_triangles.png`
+- `docs/subdivided.png`
+- `docs/supershape.png`
+- `docs/sweep.png`
+- `docs/teardrop.png`
+- `docs/teardrop3d.png`
+- `docs/teardrop_cylinder.png`
+- `docs/text.png`
+- `docs/torus.png`
+- `docs/trapezoid.png`
+- `docs/truetype.png`
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

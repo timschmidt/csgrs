@@ -1039,7 +1039,6 @@ impl<T> PolicyClassificationCache<T> {
         let _ = self.certified.set(value);
     }
 
-    #[cfg(test)]
     /// Borrow a retained certified value, if one has been published.
     pub(crate) fn certified(&self) -> Option<&T> {
         self.certified.get()
