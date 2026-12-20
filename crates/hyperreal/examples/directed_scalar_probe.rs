@@ -321,9 +321,11 @@ mod tests {
 
     #[test]
     /// Retain the original eight-byte input and historical mixed-number response.
-    /// Run the probe, then compare zipped old/new reference endpoints using independent
-    /// Rug fraction arithmetic, including negative mixed-number subtraction. Require
-    /// new text to contain / and no spaces; this is not full-response or array-length equality.
+    /// Bind the archived response to its recipe input. Require exactly two
+    /// reference endpoints in each response and compare both with independent
+    /// Rug arithmetic, subtracting the fractional part for negative mixed
+    /// numbers. The new endpoints must use fraction syntax without spaces.
+    /// Timings and dispatch traces can vary and are outside this check.
     fn original_mixed_number_failure_uses_exact_fraction_wire_output() {
         mpfr::cleanup_on_thread_exit();
         let input: Input = serde_json::from_str(include_str!(
@@ -335,13 +337,24 @@ mod tests {
             "directed_scalar_probe/regressions/mixed_number_v2.response.json"
         ))
         .unwrap();
+        assert_eq!(
+            previous["recipe"]["input"],
+            serde_json::to_value(&input).unwrap()
+        );
         let response = probe(input).unwrap();
-        for (old, new) in previous["oracle"]["interval"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .zip(response["oracle"]["interval"].as_array().unwrap())
-        {
+        let old_interval = previous["oracle"]["interval"].as_array().unwrap();
+        let new_interval = response["oracle"]["interval"].as_array().unwrap();
+        assert_eq!(
+            old_interval.len(),
+            2,
+            "archived interval must have both endpoints"
+        );
+        assert_eq!(
+            new_interval.len(),
+            2,
+            "current interval must have both endpoints"
+        );
+        for (old, new) in old_interval.iter().zip(new_interval) {
             let old = old.as_str().unwrap();
             let new = new.as_str().unwrap();
             assert!(old.contains(' ') && !new.contains(' ') && new.contains('/'));

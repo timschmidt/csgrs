@@ -216,7 +216,8 @@ fn legacy_bounds(n: i64, sine: bool) -> [Rational; 2] {
     if sine && n < 0 { [-hi, -lo] } else { [lo, hi] }
 }
 
-/// Replay the 24 historical graphs in both encodings and enclose the independent
+/// Check the signed denominator and native or unit-scale Real source of each
+/// archived row. Replay the 24 derived graphs in both encodings and enclose the independent
 /// signed root at coarse and fine precision before checking stable JSON.
 #[test]
 fn prior_integral_atan_trig_graphs_remain_consumable() {
@@ -240,6 +241,15 @@ fn prior_integral_atan_trig_graphs_remain_consumable() {
             seen.insert((mode, n, op)),
             "duplicate legacy case {mode} {n} {op}"
         );
+        let graph = json!({"internal": {"IntegralAtan": BigInt::from(n)}});
+        let source = match mode {
+            "native" => graph,
+            "real" => {
+                json!({"rational": Rational::one(), "class": "Irrational", "computable": graph})
+            }
+            _ => panic!("unknown legacy mode {mode}"),
+        };
+        assert_eq!(row["source_json"], source, "legacy source {mode} {n} {op}");
         let bounds = legacy_bounds(n, op == "sin");
         let wire = &row["derived_json"];
         let encoded: Vec<u8> = serde_json::from_value(row["derived_cbor"].clone()).unwrap();

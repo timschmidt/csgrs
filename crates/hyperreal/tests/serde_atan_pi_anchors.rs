@@ -209,7 +209,9 @@ fn bounds(square: &Rational, negative: bool) -> [Rational; 2] {
 }
 
 #[test]
-/// Replay all 48 checked-in legacy trig rows through JSON and CBOR with independent signed-root enclosures.
+/// Require each combination of three denominators, two signs, four compositions
+/// and two functions once. Replay all 48 legacy graphs through JSON and CBOR
+/// with independent signed-root enclosures.
 /// Reconstruct each authored source and require its JSON value to match source_wire
 /// separately from output validation. At precisions 0,-128,0, require the legacy
 /// approximation interval to contain the reference enclosure and preserve output
@@ -221,13 +223,22 @@ fn prior_atan_pi_anchor_graphs_remain_consumable() {
     let rows: Vec<Value> =
         serde_json::from_str(include_str!("fixtures/atan_pi_anchor_legacy_trig.json")).unwrap();
     assert_eq!(rows.len(), 48);
-    for row in rows {
+    let mut seen = std::collections::BTreeSet::new();
+    for row in &rows {
         let d = row["denominator"].as_u64().unwrap();
         let sign = row["sign"].as_i64().unwrap();
-        let sine = row["function"] == "sin";
+        let composition = row["composition"].as_str().unwrap();
+        let function = row["function"].as_str().unwrap();
+        assert!(matches!(sign, -1 | 1));
+        assert!(matches!(function, "sin" | "cos"));
+        assert!(
+            seen.insert((d, sign, composition, function)),
+            "duplicate legacy case {d} {sign} {composition} {function}"
+        );
+        let sine = function == "sin";
         let s2 = sine_square(d);
         let c2 = Rational::one() - s2.clone();
-        let (squares, signs) = match row["composition"].as_str().unwrap() {
+        let (squares, signs) = match composition {
             "direct" => ([s2, c2], [sign, 1]),
             "pi-plus" => ([s2, c2], [-sign, -1]),
             "half-minus" => ([c2, s2], [1, sign]),
@@ -244,7 +255,7 @@ fn prior_atan_pi_anchor_graphs_remain_consumable() {
         }
         .multiply(Computable::rational(Rational::new(sign)))
         .atan();
-        let source = match row["composition"].as_str().unwrap() {
+        let source = match composition {
             "direct" => argument,
             "pi-plus" => Computable::pi().add(argument),
             "half-minus" => Computable::pi()

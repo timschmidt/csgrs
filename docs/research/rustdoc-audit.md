@@ -60315,6 +60315,41 @@ Local evidence branch `rustdoc-scalar-seeds-20261220` at
 - `crates/hyperreal/fuzz/corpus/structural_representations/stride_20`
 - `crates/hyperreal/fuzz/corpus/structural_representations/stride_21`
 
+## Scalar replay fixture completeness (20 December 2026)
+
+At `2bfee496f8b6001d4274a1568b4c0cb494afe244`, a missing endpoint, a duplicated
+trigonometric row replacing a distinct case and a substituted source
+each passed their respective tests. Each mutation now fails. Reviewed
+the regression assertions against the retained data (P4, P15, P19,
+P37). No production or historical fixture changes.
+
+- `crates/hyperreal/examples/directed_scalar_probe.rs` checks the
+  archived recipe input and both interval lengths before comparing
+  signed mixed numbers with current fraction output. Independently
+  verified that all six historical sample intervals enclose both
+  reference endpoints and that six score medians match their samples.
+  Checked `crates/hyperreal/examples/directed_scalar_probe/regressions/mixed_number_v2.input.json`,
+  `crates/hyperreal/examples/directed_scalar_probe/regressions/mixed_number_v2.response.json`
+  and `crates/hyperreal/examples/directed_scalar_probe/regressions/near_pi_v1.json`.
+- `crates/hyperreal/tests/serde_atan_pi_anchors.rs` requires each
+  combination of denominator, sign, function and composition once in
+  `crates/hyperreal/tests/fixtures/atan_pi_anchor_legacy_trig.json` (48 rows).
+- `crates/hyperreal/tests/serde_integral_atan_facts.rs` reconstructs
+  the source for all 24 native and Real rows of
+  `crates/hyperreal/tests/fixtures/integral_atan_legacy_trig.json`.
+  The independent signed-root bounds and JSON/CBOR replay remain.
+
+Both feature sets passed the 19 tests across the two examples and
+two integration targets. Rechecked the two integral tests after
+strengthening source validation. Private HTML, hidden JSON (32 named
+items across the three changed files), 14 expanded registrations per
+configuration, Clippy, formatting, 22 inventory tests and 115 integration
+digests passed. Full workflows waived.
+
+Local evidence branch `rustdoc-scalar-transport-20261220` at
+`fa23af83ecab61c2ca68b0b9f5894237f63313e7` retains `docs/evidence/2026-12-20-scalar-transport`
+(28 files, 527,933 bytes, digest `cef0d081bc40b7cfbd8ec8550783c9415e092ccde8d561770b47b8085b5184e5`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
