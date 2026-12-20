@@ -353,8 +353,8 @@
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "27300f72ea147834f4e30ea9209fb048d35871611fdb1420791822efbe597e6a",
       "review_base_revision": "3598a9cc1",
-      "reviewed_sha256": "791eb4c3666be8c64cbbd0b60cf43a2c8da8852e8cf04e7d1761c543337d0224",
-      "generated_scope": "Reviewed all source-specific derivative assertions, analytic series brackets, conjugations, budget boundaries and fresh replays. Exclusion tests now compare the complete closed rational reference interval with the exact dyadic output. Verified all-feature and minimal sensitivity harnesses. Checked the fixed-grid shear regression at three horizons. It requires the exact dyadic numerator to grow from one to four bits at a fixed binary exponent. Checked each local shear endpoint and full time tube against the finite derivative series on one eighth-unit step."
+      "reviewed_sha256": "a34a0c35164af4cc0a6d6a9aa4afc559182f2cb3b11db52107f761b3b2b37adb",
+      "generated_scope": "Reviewed all source-specific derivative assertions, analytic series brackets, conjugations, budget boundaries and fresh replays. Exclusion tests now compare the complete closed rational reference interval with the exact dyadic output. Verified all-feature and minimal sensitivity harnesses. Checked the fixed-grid shear regression at three horizons. It requires the exact dyadic numerator to grow from one to four bits at a fixed binary exponent. Checked each local shear endpoint and full time tube against the finite derivative series on one eighth-unit step. Checked zero scalar work at the first inverse chart coefficient, typed exhaustion, release of the borrowed source and retry against the complete reference."
     },
     {
       "path": "crates/hyperdynamics/tests/qr_evolution.rs",

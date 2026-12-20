@@ -1301,6 +1301,18 @@ fn qr_sensitivity_exhaustion_is_exact_and_retry_is_unchanged() {
             &mut EnclosureBudget::new(policy),
         )
     };
+    // Before the first step, even the initial inverse chart needs
+    // scalar work to enclose its first coefficient on the dyadic grid.
+    assert!(matches!(
+        run(EnclosurePolicy {
+            scalar_work: 0,
+            ..policy
+        }),
+        Err(SensitivityError::Field(FieldError::Scalar(
+            IntervalError::WorkExhausted
+        )))
+    ));
+    assert_eq!(Arc::strong_count(&source), 1);
     let exact = |policy| format!("{:?}", run(policy).unwrap().steps());
     assert_eq!(
         exact(EnclosurePolicy {

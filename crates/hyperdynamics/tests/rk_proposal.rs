@@ -604,6 +604,75 @@ fn endpoint_overflow_keeps_the_coordinate_prefix_and_exact_fallback() {
     );
 }
 
+/// Reject a nonsingleton time at either boundary before taking the empty shortcut.
+#[test]
+fn time_domains_are_validated_even_for_empty_initial_states() {
+    let proposer = field::<1>(&[Expr::int(0)]).rk4_proposer(&mut b()).unwrap();
+    for (start, end) in [(d(-1, 0), d(1, 1)), (d(0, 0), d(1, 2))] {
+        let request = EvolutionRequest {
+            start,
+            end,
+            initial: BoxN::empty().unwrap(),
+        };
+        let failure = proposer
+            .propose(request.clone(), Default::default(), &mut b())
+            .unwrap_err();
+        assert!(matches!(failure.error(), Rk4Error::NonPointTime));
+        assert_eq!(failure.request().start, request.start);
+        assert_eq!(failure.request().end, request.end);
+        assert!(failure.request().initial.is_empty());
+        assert!(failure.trace().stages().is_empty());
+        assert!(failure.trace().end_estimate().is_none());
+        assert!(failure.trace().bounds().is_empty());
+    }
+}
+
+/// A finite relative pad can overflow on the second span after four finite stages.
+/// Keep the completed prefix and reuse the original request for exact certification.
+#[test]
+fn padding_overflow_keeps_finite_stages_and_allows_a_certified_retry() {
+    let proposer = field::<2>(&[Expr::int(0), Expr::int(2)])
+        .rk4_proposer(&mut b())
+        .unwrap();
+    let req = request(d(1, 1), [d(0, 0), d(0, 0)]);
+    // The first span has zero width. The second has width two, so its
+    // padding alone exceeds the largest finite binary64 number.
+    let options = Rk4Options {
+        relative_padding: f64::MAX,
+        absolute_padding: 0.0,
+    };
+    let failure = proposer
+        .propose(req.clone(), options, &mut b())
+        .unwrap_err();
+    assert!(matches!(
+        failure.error(),
+        Rk4Error::Candidate {
+            coordinate: 1,
+            source: IntervalError::NonFiniteEndpoint
+        }
+    ));
+    let trace = failure.trace();
+    assert_eq!(trace.options(), options);
+    assert_eq!(trace.stages().len(), 4);
+    for stage in trace.stages() {
+        assert_eq!(stage.derivative(), Some(&[0.0, 2.0]));
+    }
+    assert_eq!(trace.end_estimate(), Some(&[0.0, 2.0]));
+    assert_eq!(trace.bounds().len(), 1);
+    assert_eq!(trace.bounds()[0].estimates(), Some((0.0, 0.0)));
+    assert_eq!(failure.request().initial, req.initial);
+    let retry = failure
+        .proposer()
+        .propose(failure.request().clone(), Default::default(), &mut b())
+        .unwrap()
+        .certify(&mut b());
+    certified(&retry);
+    assert_eq!(
+        retry.proof().end_enclosure().unwrap().lanes(),
+        Some(&[d(0, 0), d(2, 2)])
+    );
+}
+
 /// Separate empty and zero-dimensional successes from invalid requests, cancellation and exhaustion.
 #[test]
 fn empty_unit_invalid_inputs_and_shared_budget_exhaustion_remain_distinct() {

@@ -62050,6 +62050,39 @@ Local evidence branch `rustdoc-dynamics-retention-20261220` at
 `c94239090ee67271df6fa074d0e1fb70d231d0f7` retains `docs/evidence/2026-12-20-dynamics-retention`
 (36 files, 2,861,766 bytes, digest `5cdceda8f9d64e52b12bf81840542848d0322036d4701c6fa019d364c2fcae7c`).
 
+## RK4 and sensitivity failures before publication (20 December 2026)
+
+At `e78221d194d9120f2786f5e748adbf62e18e3ce3` the production profile missed nonpoint RK4
+times, rejection of padded bounds and the inverse chart coefficient
+failure in sensitivity (P6, P30, P35–P37). Reviewed the affected
+paths and added two cases to `crates/hyperdynamics/tests/rk_proposal.rs`.
+An interval in either time slot fails even with an empty initial box.
+For the constant field (0, 2) over one unit, a finite relative pad of
+binary64 MAX overflows on the second span. The error identifies the
+second coordinate and preserves all four finite derivatives and the
+first bound. Retrying the stored request with ordinary padding gives
+the certified point (0, 2).
+
+In `crates/hyperdynamics/tests/flow_sensitivity.rs` zero scalar
+work stops the initial inverse chart conversion. The test checks
+the typed cause and source reference count before the measured
+budget and retry checks. Updated the reviewed digest in
+`docs/research/rustdoc-integration-status.json`.
+
+The 226 instrumented cases passed. Production coverage rose from
+5,328 to 5,342 of 5,473 lines, 4,986 to 4,997 of 5,641 regions
+and 661 to 663 of 665 functions. The gate still exited 1. The two
+remaining functions handle unexpected lane counts in field and
+Taylor images. No invalid program was fabricated. Branches were
+unmeasured. Clippy, private HTML, JSON and expanded tests passed
+with rk-proposal, flow-sensitivity and qr-evolution together (12
+and 16 tests) and all features (16 and 17). Formatting, 22 inventory
+regressions and 115 integration digests passed. Full workflows waived.
+
+Local evidence branch `rustdoc-dynamics-failures-20261220` at
+`6318ae060e983224ba99f99a98fa3d3db3f594c7` retains `docs/evidence/2026-12-20-dynamics-failures`
+(32 files, 1,213,508 bytes, digest `c41097a34807fa99f2ce8d0e8189ca31da83e7b703575a49e5cad8a100232bef`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
