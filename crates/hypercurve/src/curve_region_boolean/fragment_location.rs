@@ -68,6 +68,8 @@ impl<'a> CurveRegionBooleanContext<'a> {
 
     /// Locate an open split fragment in the other operand using certified separation or an interior witness.
     /// Complete pair incidence must already split it wherever it could change faces.
+    /// Alternate witnesses can resolve geometric ambiguity. Resource refusal
+    /// at the interior witness, endpoints or alternate parameters ends the query.
     pub(super) fn fragment_location(
         &self,
         carrier_index: usize,
@@ -127,6 +129,9 @@ impl<'a> CurveRegionBooleanContext<'a> {
                     Ok(classification)
                 };
                 let interior_classification = classify_interior()?;
+                if let Classification::Uncertain(reason) = interior_classification {
+                    self.retryable_witness_reason(carrier_index, reason)?;
+                }
                 if let Classification::Decided(
                     location @ (RegionPointLocation::Inside | RegionPointLocation::Outside),
                 ) = interior_classification
@@ -211,6 +216,9 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 representative.into(),
                 other_operand,
             )?;
+            if let Classification::Uncertain(reason) = classification {
+                self.retryable_witness_reason(carrier_index, reason)?;
+            }
             if matches!(
                 classification,
                 Classification::Decided(RegionPointLocation::Inside | RegionPointLocation::Outside)
@@ -234,7 +242,10 @@ impl<'a> CurveRegionBooleanContext<'a> {
                         .map_err(|cause| self.invalid(carrier_index, cause))?
                     {
                         Classification::Decided(witness) => witness,
-                        Classification::Uncertain(_) => continue,
+                        Classification::Uncertain(reason) => {
+                            self.retryable_witness_reason(carrier_index, reason)?;
+                            continue;
+                        }
                     };
                     let point = match carrier
                         .geometry
@@ -242,7 +253,10 @@ impl<'a> CurveRegionBooleanContext<'a> {
                         .map_err(|cause| self.invalid(carrier_index, cause))?
                     {
                         Classification::Decided(point) => point,
-                        Classification::Uncertain(_) => continue,
+                        Classification::Uncertain(reason) => {
+                            self.retryable_witness_reason(carrier_index, reason)?;
+                            continue;
+                        }
                     };
                     match self.classify_point_evidence_off_boundary(
                         carrier_index,
@@ -264,8 +278,10 @@ impl<'a> CurveRegionBooleanContext<'a> {
                             Some(_) => {}
                             None => decided = Some(location),
                         },
-                        Classification::Decided(RegionPointLocation::Boundary)
-                        | Classification::Uncertain(_) => {}
+                        Classification::Decided(RegionPointLocation::Boundary) => {}
+                        Classification::Uncertain(reason) => {
+                            self.retryable_witness_reason(carrier_index, reason)?;
+                        }
                     }
                 }
                 decided.map_or(classification, Classification::Decided)
@@ -279,6 +295,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
 
     /// Use an endpoint off the other boundary to locate a split chord. A retained endpoint box
     /// can supply a representative only after every opposite boundary enclosure is disjoint.
+    /// Propagate storage or work refusal before trying the next box or endpoint.
     pub(super) fn classify_chord_endpoint_off_other_boundary(
         &self,
         carrier_index: usize,
@@ -318,7 +335,9 @@ impl<'a> CurveRegionBooleanContext<'a> {
                     Classification::Decided(RegionPointLocation::Boundary) => {
                         last_reason = Some(UncertaintyReason::Boundary);
                     }
-                    Classification::Uncertain(reason) => last_reason = Some(reason),
+                    Classification::Uncertain(reason) => {
+                        last_reason = Some(self.retryable_witness_reason(carrier_index, reason)?)
+                    }
                 }
                 continue;
             }
@@ -354,23 +373,28 @@ impl<'a> CurveRegionBooleanContext<'a> {
                     CurvePoint2(CurvePointData2::Exact(_))
                     | CurvePoint2(CurvePointData2::Algebraic(_)) => unreachable!(),
                 };
-                let Classification::Decided(bounds) = bounds else {
-                    continue;
+                let bounds = match bounds {
+                    Classification::Decided(bounds) => bounds,
+                    Classification::Uncertain(reason) => {
+                        self.retryable_witness_reason(carrier_index, reason)?;
+                        continue;
+                    }
                 };
                 let mut separated_from_boundary = true;
                 for boundary in &self.data.carriers {
                     if boundary.operand == self.data.carriers[carrier_index].operand {
                         continue;
                     }
-                    let Classification::Decided(boundary_bounds) =
-                        boundary.coarse_bounds(&self.data.policy)
-                    else {
-                        separated_from_boundary = false;
-                        break;
+                    let overlap = match boundary.coarse_bounds(&self.data.policy) {
+                        Classification::Decided(boundary_bounds) => {
+                            bounds.overlaps_with_policy(boundary_bounds, &self.data.policy)
+                        }
+                        Classification::Uncertain(reason) => Classification::Uncertain(reason),
                     };
-                    if bounds.overlaps_with_policy(boundary_bounds, &self.data.policy)
-                        != Classification::Decided(false)
-                    {
+                    if let Classification::Uncertain(reason) = overlap {
+                        self.retryable_witness_reason(carrier_index, reason)?;
+                    }
+                    if overlap != Classification::Decided(false) {
                         separated_from_boundary = false;
                         break;
                     }
@@ -395,7 +419,9 @@ impl<'a> CurveRegionBooleanContext<'a> {
                     Classification::Decided(RegionPointLocation::Boundary) => {
                         last_reason = Some(UncertaintyReason::Boundary);
                     }
-                    Classification::Uncertain(reason) => last_reason = Some(reason),
+                    Classification::Uncertain(reason) => {
+                        last_reason = Some(self.retryable_witness_reason(carrier_index, reason)?)
+                    }
                 }
                 break;
             }
@@ -410,6 +436,10 @@ impl<'a> CurveRegionBooleanContext<'a> {
         point: CurvePoint2,
         boundary_operand: CurveRegionBooleanOperand2,
     ) -> ExactCurveResult<Classification<RegionPointLocation>> {
+        #[cfg(test)]
+        if let Some(reason) = certified_successor_tests::INJECTED_LOCATION_FAILURE.take() {
+            return Ok(Classification::Uncertain(reason));
+        }
         let (boundary_region, slot) = match boundary_operand {
             CurveRegionBooleanOperand2::First => (self.data.first, 0),
             CurveRegionBooleanOperand2::Second => (self.data.second, 1),
@@ -463,18 +493,14 @@ impl<'a> CurveRegionBooleanContext<'a> {
         };
         match direct {
             Some(decided @ Classification::Decided(_)) => Ok(decided),
-            Some(Classification::Uncertain(UncertaintyReason::BudgetExhausted)) => Ok(
-                Classification::Uncertain(UncertaintyReason::BudgetExhausted),
-            ),
+            Some(result) if result.is_resource_failure() => Ok(result),
             Some(Classification::Uncertain(_)) | None => {
                 match boundary_region
                     .classify_point_evidence_by_ray(&point, &self.data.policy)
                     .map_err(|cause| self.invalid(owner_carrier_index, cause))?
                 {
                     decided @ Classification::Decided(_) => Ok(decided),
-                    Classification::Uncertain(UncertaintyReason::BudgetExhausted) => Ok(
-                        Classification::Uncertain(UncertaintyReason::BudgetExhausted),
-                    ),
+                    result if result.is_resource_failure() => Ok(result),
                     Classification::Uncertain(_) => self
                         .classify_retained_point_off_boundary_by_probe(
                             owner_carrier_index,
@@ -499,6 +525,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
     /// target coordinate. Other boundaries try the four corners and `2n+1`
     /// points on an exterior line first, where `n` is the carrier count.
     /// If every direction is degenerate or undecidable the result is uncertain.
+    /// Work or storage refusal ends both direction and policy retries.
     pub(super) fn classify_retained_point_off_boundary_by_probe(
         &self,
         owner_carrier_index: usize,
@@ -520,8 +547,11 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 )
             }) {
                 Ok(decided @ Classification::Decided(_)) => return Ok(decided),
-                Ok(Classification::Uncertain(_)) | Err(ExactCurveError::Blocked(_)) => {}
-                Err(error @ ExactCurveError::Invalid { .. }) => return Err(error),
+                Ok(result) if result.is_resource_failure() => return Ok(result),
+                Ok(Classification::Uncertain(_)) => {}
+                Err(ExactCurveError::Blocked(blocker))
+                    if !blocker.reason().is_resource_failure() => {}
+                Err(error) => return Err(error),
             }
         }
         self.classify_retained_point_off_boundary_by_probe_once(
@@ -626,13 +656,8 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 .map_err(|cause| self.invalid(owner_carrier_index, cause))?
                 {
                     Classification::Decided(candidate) => candidate,
-                    Classification::Uncertain(UncertaintyReason::BudgetExhausted) => {
-                        return Err(
-                            self.blocked(owner_carrier_index, UncertaintyReason::BudgetExhausted)
-                        );
-                    }
                     Classification::Uncertain(reason) => {
-                        last_reason = reason;
+                        last_reason = self.retryable_witness_reason(owner_carrier_index, reason)?;
                         continue;
                     }
                 }
@@ -647,7 +672,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
             ) {
                 Ok(Classification::Decided(probe)) => probe,
                 Ok(Classification::Uncertain(reason)) => {
-                    last_reason = reason;
+                    last_reason = self.retryable_witness_reason(owner_carrier_index, reason)?;
                     continue;
                 }
                 // This candidate lies strictly outside the certified boundary
@@ -666,20 +691,16 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 None,
             ) {
                 Ok(evidence) => evidence,
-                Err(ExactCurveError::Blocked(blocker)) => {
+                Err(ExactCurveError::Blocked(blocker))
+                    if !blocker.reason().is_resource_failure() =>
+                {
                     last_reason = blocker.reason();
                     continue;
                 }
-                Err(error @ ExactCurveError::Invalid { .. }) => return Err(error),
+                Err(error) => return Err(error),
             };
-            if !evidence.overlaps().is_empty() {
-                last_reason = UncertaintyReason::Boundary;
-                continue;
-            }
-            if let Some(blocker) = evidence.blockers().first() {
-                last_reason = blocker
-                    .uncertainty_reason()
-                    .unwrap_or(UncertaintyReason::Unsupported);
+            if let Some(reason) = evidence.probe_obstruction() {
+                last_reason = self.retryable_witness_reason(owner_carrier_index, reason)?;
                 continue;
             }
 
@@ -708,7 +729,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                         ));
                     }
                     Classification::Uncertain(reason) => {
-                        last_reason = reason;
+                        last_reason = self.retryable_witness_reason(owner_carrier_index, reason)?;
                         comparison_blocked = true;
                         break;
                     }
@@ -835,7 +856,8 @@ impl<'a> CurveRegionBooleanContext<'a> {
                                     break;
                                 }
                                 Classification::Uncertain(reason) => {
-                                    last_reason = reason;
+                                    last_reason =
+                                        self.retryable_witness_reason(owner_carrier_index, reason)?;
                                     ambiguous = true;
                                     break;
                                 }
@@ -879,7 +901,8 @@ impl<'a> CurveRegionBooleanContext<'a> {
                                     break;
                                 }
                                 Classification::Uncertain(reason) => {
-                                    last_reason = reason;
+                                    last_reason =
+                                        self.retryable_witness_reason(owner_carrier_index, reason)?;
                                     ambiguous = true;
                                     break;
                                 }
@@ -914,7 +937,8 @@ impl<'a> CurveRegionBooleanContext<'a> {
                                     ));
                                 }
                                 Classification::Uncertain(reason) => {
-                                    last_reason = reason;
+                                    last_reason =
+                                        self.retryable_witness_reason(owner_carrier_index, reason)?;
                                     ambiguous = true;
                                     break;
                                 }

@@ -6254,6 +6254,20 @@ fn unary_cusp_regularization_samples_sides_in_the_selected_field() {
                 else {
                     panic!("the selected-field disk must retain both cusp carriers");
                 };
+                let half = (Real::one() / Real::from(2)).unwrap();
+                let probe = || {
+                    context.regularized_algebraic_cusp_fragment_decision_by_probe(
+                        carrier_index,
+                        fragment,
+                        &half,
+                    )
+                };
+                crate::test_support::after_denial(|| {
+                    assert!(
+                        matches!(probe(), Err(ExactCurveError::Blocked(blocker)) if blocker.reason() == UncertaintyReason::BudgetExhausted)
+                    );
+                });
+                assert_eq!(probe().unwrap().action, expected_action);
                 assert_eq!(
                     context
                         .regularized_algebraic_cusp_fragment_decision(carrier_index, fragment)
@@ -9078,5 +9092,172 @@ fn empty_result_construction_does_not_invent_a_line() {
     });
     for result in results() {
         assert_eq!(result.unwrap(), empty);
+    }
+}
+
+thread_local! {
+    /// Refuse the next probe intersection only. A later direction can then
+    /// decide, exposing any retry that silently discards the first refusal.
+    pub(super) static INJECTED_PROBE_FAILURE: std::cell::Cell<Option<UncertaintyReason>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Use coincident square edges to retain an overlap alongside independent
+/// pair blockers. A later allocation or work refusal takes precedence.
+#[test]
+fn exterior_probe_obstruction_checks_all_pairs() {
+    let region = square_region(0, 0, 4, 4);
+    let mut report = region
+        .intersect_region_with_policy(&region, &CurveContext::STRICT)
+        .unwrap()
+        .value;
+    assert!(report.is_complete());
+    assert_eq!(
+        report.probe_obstruction(),
+        Some(UncertaintyReason::Boundary)
+    );
+    let overlap = &report.overlaps()[0];
+    let first = overlap.first().clone();
+    let second = overlap.second().clone();
+    let blocker = |reason| CurveRegionIntersectionBlocker2 {
+        first: first.clone(),
+        second: second.clone(),
+        blocker: RegionPairBlocker::Uncertain(reason),
+    };
+    for reason in [
+        UncertaintyReason::BudgetExhausted,
+        UncertaintyReason::StorageUnavailable,
+    ] {
+        Arc::get_mut(&mut report.data).unwrap().blockers =
+            Arc::from([blocker(UncertaintyReason::Ordering), blocker(reason)]);
+        assert_eq!(report.probe_obstruction(), Some(reason));
+    }
+}
+
+/// A second direction can resolve a boundary ambiguity on the lower edge.
+/// Work and allocation refusals must end the current attempt.
+#[test]
+fn exterior_probe_edge_stops_on_resource_failure() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let region = square_region(0, 0, 4, 4);
+        let context = CurveRegionBooleanContext::try_new_unary(&region, &policy).unwrap();
+        let half = (Real::one() / Real::from(2)).unwrap();
+        let parameter = carrier_parameter(BezierParameter2::Exact(half));
+        let query = || {
+            context.regularized_fragment_decision_by_boundary_probe(
+                0,
+                pt!(2, 0).into(),
+                Some(&parameter),
+            )
+        };
+        for reason in [
+            UncertaintyReason::Boundary,
+            UncertaintyReason::StorageUnavailable,
+            UncertaintyReason::BudgetExhausted,
+        ] {
+            INJECTED_PROBE_FAILURE.set(Some(reason));
+            let decision = query();
+            assert_eq!(INJECTED_PROBE_FAILURE.get(), None);
+            if reason != UncertaintyReason::Boundary {
+                match decision {
+                    Err(ExactCurveError::Blocked(blocker)) => assert_eq!(blocker.reason(), reason),
+                    Err(e) => panic!("unexpected error: {e:?}"),
+                    Ok(result) => panic!("action after {reason:?}: {:?}", result.action),
+                }
+            } else {
+                assert_eq!(decision.unwrap().action, RegionFragmentAction::Keep);
+            }
+            assert_eq!(query().unwrap().action, RegionFragmentAction::Keep);
+        }
+    }
+}
+
+/// A declined strict direction may try another exterior chord. Work and storage
+/// failures must escape before any second direction or terminal policy pass.
+#[test]
+fn exterior_probe_point_stops_on_resource_failure() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let region = square_region(0, 0, 4, 4);
+        let context = CurveRegionBooleanContext::try_new_unary(&region, &policy).unwrap();
+        for kind in [
+            RetainedPointProbeClassification::FilledRegion,
+            RetainedPointProbeClassification::LoopParity,
+        ] {
+            let query = || {
+                context.classify_retained_point_off_boundary_by_probe(
+                    0,
+                    pt!(2, 1).into(),
+                    CurveRegionBooleanOperand2::First,
+                    kind,
+                )
+            };
+            for reason in [
+                UncertaintyReason::Boundary,
+                UncertaintyReason::BudgetExhausted,
+                UncertaintyReason::StorageUnavailable,
+            ] {
+                INJECTED_PROBE_FAILURE.set(Some(reason));
+                let result = query();
+                assert_eq!(INJECTED_PROBE_FAILURE.get(), None);
+                if reason != UncertaintyReason::Boundary {
+                    assert!(
+                        matches!(result, Err(ExactCurveError::Blocked(ref blocker)) if blocker.reason()==reason),
+                        "{result:?}"
+                    );
+                } else {
+                    assert_eq!(decided(result.unwrap()), RegionPointLocation::Inside);
+                }
+                assert_eq!(decided(query().unwrap()), RegionPointLocation::Inside);
+            }
+        }
+    }
+}
+
+thread_local! {
+    /// Decline only the first point witness. Endpoints and alternate
+    /// parameters then give an independent opportunity to decide the face.
+    pub(super) static INJECTED_LOCATION_FAILURE: std::cell::Cell<Option<UncertaintyReason>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// A split edge and its retained midpoint belong strictly inside the larger
+/// square. Check that denied work cannot be replaced by a different witness.
+#[test]
+fn exterior_probe_fragment_location_preserves_denial() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let inner = square_region(0, 0, 4, 4);
+        let outer = square_region(-1, -1, 5, 5);
+        let context = CurveRegionBooleanContext::try_new(&inner, &outer, &policy).unwrap();
+        let chord = decided(
+            crate::BezierAlgebraicChord2::try_new(pt!(0, 0).into(), pt!(4, 0).into(), &policy)
+                .unwrap(),
+        );
+        let fragment = BezierSplitFragment2::AlgebraicChord(chord);
+        let query = || context.fragment_location(0, &fragment);
+        for reason in [
+            UncertaintyReason::Boundary,
+            UncertaintyReason::StorageUnavailable,
+            UncertaintyReason::BudgetExhausted,
+        ] {
+            INJECTED_LOCATION_FAILURE.set(Some(reason));
+            let result = query();
+            assert_eq!(INJECTED_LOCATION_FAILURE.get(), None);
+            if reason != UncertaintyReason::Boundary {
+                assert!(
+                    matches!(result,Err(ExactCurveError::Blocked(ref blocker)) if blocker.reason() == reason),
+                    "{result:?}"
+                );
+            } else {
+                assert_eq!(result.unwrap(), RegionPointLocation::Inside);
+            }
+        }
+        crate::test_support::after_denial(|| {
+            let result = query();
+            assert!(
+                matches!(result, Err(ExactCurveError::Blocked(ref blocker)) if blocker.reason() == UncertaintyReason::BudgetExhausted),
+                "{result:?}"
+            );
+        });
+        assert_eq!(query().unwrap(), RegionPointLocation::Inside);
     }
 }

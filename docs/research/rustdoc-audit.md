@@ -60817,6 +60817,43 @@ Local evidence branch `rustdoc-historical-manifests-20261220` at
 `6cea5475144eb09d1ff45a8e332f11b61dda1d46` retains `docs/evidence/2026-12-20-historical-manifests`
 (34 files, 675,290 bytes, digest `4f2aaf14798900bd276a106fe883aae96a0b1a826bef44643e9a840c4025e3b9`).
 
+## Retained Boolean probe retries (20 December 2026)
+
+At `da7def1c58ffc2f756215a334da3d81dacdbaa4e` the sticky work limit often preserved
+a refusal. A single simulated storage refusal instead let a subsequent
+direction keep an edge or classify a point inside. After refusal at a
+retained chord interior an endpoint supplied the inside result.
+
+- `crates/hypercurve/src/curve_region_boolean.rs` stops outer box
+  refinement on refusal and checks every pair blocker for work or
+  storage failure before considering overlap or geometric blockers.
+- `crates/hypercurve/src/curve_region_boolean/regularization.rs` uses
+  the shared enclosure and preserves refusal through cusp and exterior
+  probes.
+- `crates/hypercurve/src/curve_region_boolean/fragment_location.rs`
+  checks witnesses, boxes, endpoints, directions and policy retries.
+  A geometric ambiguity can still admit another witness.
+- `crates/hypercurve/src/curve_region_boolean/certified_successor_tests.rs`
+  covers both policies, both winding directions on the cusp, a real
+  work limit and fresh retry, square probes for filled and parity
+  queries, and a later refusal behind an overlap and ordering blocker.
+  Single-use test injections model typed errors without exhausting the
+  host (P6, P11, P13, P17, P35–P37).
+
+Ten focused tests passed per configuration, with 2,844 default and
+2,912 all-feature test descriptions. The four sources had 511 documented
+items and 79 derived members per inventory. Private Rustdoc and
+all-feature library and test Clippy passed. The eight downstream Hypercurve
+suites passed 221 cases, including 109 promotion and 23 SVG replay
+cases. Both Boolean batches returned checksum 20 on one debug iteration.
+That comparison makes no speed claim. Six HyperBREP extrusion and
+three HyperDRC outline and cutout cases passed. Formatting, 22 inventory
+tests and 115 integration digests passed. Full workflows waived.
+
+Local evidence branch `rustdoc-regularization-probes-20261220` at
+`7d4b5ad6dad6d1f16392dfb72260a68360381366` retains `docs/evidence/2026-12-20-regularization-probes`
+(40 files, 1,217,704 bytes, digest `eb19d21e104e42e9f5f45267fd2ba4f73f11ff1b9ab40ea0af6daa21c784d700`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -61062,9 +61099,7 @@ lineage retention. Trace the final sign checks in optional Bernstein
 isolation. Check the
 remaining split denominator diagnostics for poles versus missing signs
 and the ordering of duplicate cuts that become comparable during sorting.
-In `crates/hypercurve/src/curve_region_boolean/regularization.rs`, trace
-resource refusals inside the semicircle and exterior probe loops before
-they return to the seed selector. Check failures inside specialized carrier
+Check failures inside specialized carrier
 restriction after event ordering and the optional access to an exact tangent when only one component
 is available.
 In `crates/hypercurve/src/bezier_arrangement.rs`, audit storage growth

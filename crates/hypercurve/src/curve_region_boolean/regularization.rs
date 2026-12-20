@@ -2015,8 +2015,9 @@ impl<'a> CurveRegionBooleanContext<'a> {
     /// Choose a strict interior semicircle parameter and orient its tangent
     /// along the fragment. Prefer scalar side rays when both images resolve.
     /// Otherwise try signs in the selected field, then probe the retained
-    /// point on a blocker. Unsupported point evaluation goes directly to
-    /// that probe. Other evaluation failures propagate.
+    /// point on geometric uncertainty. Unsupported point evaluation goes
+    /// directly to that probe. Resource refusals and other evaluation
+    /// failures propagate.
     pub(super) fn regularized_algebraic_cusp_fragment_decision(
         &self,
         carrier_index: usize,
@@ -2065,14 +2066,16 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 &tangent,
             ) {
                 Ok(decision) => return Ok(decision),
-                Err(ExactCurveError::Blocked(_)) => {
+                Err(ExactCurveError::Blocked(blocker))
+                    if !blocker.reason().is_resource_failure() =>
+                {
                     return self.regularized_algebraic_cusp_fragment_decision_by_probe(
                         carrier_index,
                         fragment,
                         &parameter,
                     );
                 }
-                Err(error @ ExactCurveError::Invalid { .. }) => return Err(error),
+                Err(error) => return Err(error),
             }
         };
         if fragment.is_reversed() {
@@ -2105,7 +2108,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
 
     /// Use component signs of the selected tangent to choose rays from the
     /// algebraic point image. Reverse both signs for reverse traversal.
-    /// A blocked side lets the caller retry by retained boundary incidence.
+    /// A geometric blocker permits retry by retained boundary incidence.
     pub(super) fn regularized_algebraic_cusp_fragment_decision_in_selected_field(
         &self,
         carrier_index: usize,
@@ -2257,7 +2260,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 Ok(decision) => return Ok(decision),
                 Err(error @ ExactCurveError::Invalid { .. }) => return Err(error),
                 Err(ExactCurveError::Blocked(blocker))
-                    if blocker.reason() == UncertaintyReason::BudgetExhausted =>
+                    if blocker.reason().is_resource_failure() =>
                 {
                     return Err(ExactCurveError::Blocked(blocker));
                 }
@@ -2266,45 +2269,10 @@ impl<'a> CurveRegionBooleanContext<'a> {
         }
 
         let mut last_reason = UncertaintyReason::Unsupported;
-        let mut outer_bounds = None;
-        for refinement_steps in [0, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
-            let mut accumulated = None::<Aabb2>;
-            let mut complete = true;
-            for carrier in &self.data.carriers {
-                let bounds = match carrier.geometry.certified_outer_bounds(
-                    &carrier.range(),
-                    refinement_steps,
-                    &self.data.policy,
-                ) {
-                    Classification::Decided(bounds) => bounds,
-                    Classification::Uncertain(reason) => {
-                        last_reason = reason;
-                        complete = false;
-                        break;
-                    }
-                };
-                let bounds = bounds
-                    .certified_rational_outer_envelope(refinement_steps)
-                    .unwrap_or(bounds);
-                accumulated = Some(match accumulated {
-                    None => bounds,
-                    Some(ref accumulated) => match accumulated.union(&bounds) {
-                        Classification::Decided(bounds) => bounds,
-                        Classification::Uncertain(reason) => {
-                            last_reason = reason;
-                            complete = false;
-                            break;
-                        }
-                    },
-                });
-            }
-            if complete {
-                outer_bounds = accumulated;
-                break;
-            }
-        }
-        let Some(outer_bounds) = outer_bounds else {
-            return Err(self.blocked(carrier_index, last_reason));
+        let outer_bounds = match retained_probe_outer_bounds(&self.data.carriers, &self.data.policy)
+        {
+            Classification::Decided(bounds) => bounds,
+            Classification::Uncertain(reason) => return Err(self.blocked(carrier_index, reason)),
         };
         let one = Real::one();
         let outside_points = [
@@ -2324,27 +2292,23 @@ impl<'a> CurveRegionBooleanContext<'a> {
             {
                 Classification::Decided(probe) => probe,
                 Classification::Uncertain(reason) => {
-                    last_reason = reason;
+                    last_reason = self.retryable_witness_reason(carrier_index, reason)?;
                     continue;
                 }
             };
             let probe_end = CurveParameter2::from_algebraic_chord(probe.end_parameter());
             let evidence = match self.intersect_algebraic_probe_boundary(probe, None) {
                 Ok(evidence) => evidence,
-                Err(ExactCurveError::Blocked(blocker)) => {
+                Err(ExactCurveError::Blocked(blocker))
+                    if !blocker.reason().is_resource_failure() =>
+                {
                     last_reason = blocker.reason();
                     continue;
                 }
-                Err(error @ ExactCurveError::Invalid { .. }) => return Err(error),
+                Err(error) => return Err(error),
             };
-            if !evidence.overlaps().is_empty() {
-                last_reason = UncertaintyReason::Boundary;
-                continue;
-            }
-            if let Some(blocker) = evidence.blockers().first() {
-                last_reason = blocker
-                    .uncertainty_reason()
-                    .unwrap_or(UncertaintyReason::Unsupported);
+            if let Some(reason) = evidence.probe_obstruction() {
+                last_reason = self.retryable_witness_reason(carrier_index, reason)?;
                 continue;
             }
 
@@ -2359,7 +2323,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 {
                     Classification::Decided(order) => order,
                     Classification::Uncertain(reason) => {
-                        last_reason = reason;
+                        last_reason = self.retryable_witness_reason(carrier_index, reason)?;
                         ambiguous = true;
                         break;
                     }
@@ -2424,7 +2388,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                         }
                         Classification::Decided(Ordering::Less | Ordering::Greater) => {}
                         Classification::Uncertain(reason) => {
-                            last_reason = reason;
+                            last_reason = self.retryable_witness_reason(carrier_index, reason)?;
                             ambiguous = true;
                             break;
                         }
@@ -2708,8 +2672,9 @@ impl<'a> CurveRegionBooleanContext<'a> {
     /// other side, using the source sign to identify left and right.
     ///
     /// A retained axis probe can supply its constructed interior endpoint
-    /// jump if replay misses that contact. Unordered or ambiguous evidence
-    /// causes a retry. Invalid references and winding overflow are errors.
+    /// jump if replay misses that contact. Only geometric ambiguity permits a
+    /// retry. A resource refusal ends the search. Invalid references and
+    /// winding overflow are errors.
     #[cold]
     pub(super) fn regularized_fragment_decision_by_boundary_probe(
         &self,
@@ -2793,7 +2758,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 {
                     Classification::Decided(probe) => probe,
                     Classification::Uncertain(reason) => {
-                        last_reason = reason;
+                        last_reason = self.retryable_witness_reason(carrier_index, reason)?;
                         continue;
                     }
                 }
@@ -2804,20 +2769,16 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 source_parameter.map(|parameter| (carrier_index, parameter)),
             ) {
                 Ok(evidence) => evidence,
-                Err(ExactCurveError::Blocked(blocker)) => {
+                Err(ExactCurveError::Blocked(blocker))
+                    if !blocker.reason().is_resource_failure() =>
+                {
                     last_reason = blocker.reason();
                     continue;
                 }
-                Err(error @ ExactCurveError::Invalid { .. }) => return Err(error),
+                Err(error) => return Err(error),
             };
-            if !evidence.overlaps().is_empty() {
-                last_reason = UncertaintyReason::Boundary;
-                continue;
-            }
-            if let Some(blocker) = evidence.blockers().first() {
-                last_reason = blocker
-                    .uncertainty_reason()
-                    .unwrap_or(UncertaintyReason::Unsupported);
+            if let Some(reason) = evidence.probe_obstruction() {
+                last_reason = self.retryable_witness_reason(carrier_index, reason)?;
                 continue;
             }
 
@@ -2842,7 +2803,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                         ));
                     }
                     Classification::Uncertain(reason) => {
-                        last_reason = reason;
+                        last_reason = self.retryable_witness_reason(carrier_index, reason)?;
                         continue 'candidate;
                     }
                 }
@@ -2900,7 +2861,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                         }
                         Classification::Decided(Ordering::Equal | Ordering::Greater) => break,
                         Classification::Uncertain(reason) => {
-                            last_reason = reason;
+                            last_reason = self.retryable_witness_reason(carrier_index, reason)?;
                             continue 'candidate;
                         }
                     }
@@ -2929,7 +2890,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                             ));
                         }
                         Classification::Uncertain(reason) => {
-                            last_reason = reason;
+                            last_reason = self.retryable_witness_reason(carrier_index, reason)?;
                             continue 'candidate;
                         }
                     }
@@ -2951,7 +2912,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                         ));
                     }
                     Classification::Uncertain(reason) => {
-                        last_reason = reason;
+                        last_reason = self.retryable_witness_reason(carrier_index, reason)?;
                         continue 'candidate;
                     }
                 };
@@ -2992,14 +2953,14 @@ impl<'a> CurveRegionBooleanContext<'a> {
                     let at_start = match endpoint_role(start)? {
                         Classification::Decided(at_start) => at_start,
                         Classification::Uncertain(reason) => {
-                            last_reason = reason;
+                            last_reason = self.retryable_witness_reason(carrier_index, reason)?;
                             continue 'candidate;
                         }
                     };
                     let at_end = match endpoint_role(end)? {
                         Classification::Decided(at_end) => at_end,
                         Classification::Uncertain(reason) => {
-                            last_reason = reason;
+                            last_reason = self.retryable_witness_reason(carrier_index, reason)?;
                             continue 'candidate;
                         }
                     };

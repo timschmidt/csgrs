@@ -1436,8 +1436,9 @@ mod regularized_face_winding_tests {
     }
 }
 
-/// Enclose all active carrier ranges at one refinement level. Retry incomplete
-/// bounds through 512 refinement steps. An empty carrier list has no outer box.
+/// Enclose all active carrier ranges at one refinement level. Refine uncertain
+/// geometry up to 512 steps. A resource refusal stops the search immediately.
+/// An empty carrier list has no outer box.
 fn retained_probe_outer_bounds(
     carriers: &[RegionCarrier],
     policy: &CurveContext,
@@ -1453,6 +1454,9 @@ fn retained_probe_outer_bounds(
                 policy,
             ) {
                 Classification::Decided(bounds) => bounds,
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Classification::Uncertain(reason);
+                }
                 Classification::Uncertain(reason) => {
                     last_reason = reason;
                     complete = false;
@@ -1466,6 +1470,9 @@ fn retained_probe_outer_bounds(
                 None => bounds,
                 Some(ref accumulated) => match accumulated.union(&bounds) {
                     Classification::Decided(bounds) => bounds,
+                    Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                        return Classification::Uncertain(reason);
+                    }
                     Classification::Uncertain(reason) => {
                         last_reason = reason;
                         complete = false;
@@ -1783,6 +1790,28 @@ impl CurveRegionIntersectionResult2 {
     /// Returns incomplete carrier pairs with retained exact evidence.
     pub fn blockers(&self) -> &[CurveRegionIntersectionBlocker2] {
         &self.data.blockers
+    }
+
+    /// Select the reason a probe cannot count crossings. A resource failure
+    /// anywhere in the report takes priority over an overlap or earlier
+    /// geometric blocker. Otherwise preserve the usual overlap-first order.
+    fn probe_obstruction(&self) -> Option<UncertaintyReason> {
+        if let Some(reason) = self
+            .blockers()
+            .iter()
+            .filter_map(CurveRegionIntersectionBlocker2::uncertainty_reason)
+            .find(|reason| reason.is_resource_failure())
+        {
+            return Some(reason);
+        }
+        if !self.overlaps().is_empty() {
+            return Some(UncertaintyReason::Boundary);
+        }
+        self.blockers().first().map(|blocker| {
+            blocker
+                .uncertainty_reason()
+                .unwrap_or(UncertaintyReason::Unsupported)
+        })
     }
 
     /// Returns true when every retained carrier pair completed exact replay.
@@ -2240,11 +2269,7 @@ pub(crate) fn classify_retained_point_evidence_against_region_by_probe<'a>(
 ) -> CurveResult<Classification<RegionPointLocation>> {
     match region.classify_point_evidence_by_ray(&point, policy)? {
         decided @ Classification::Decided(_) => return Ok(decided),
-        Classification::Uncertain(UncertaintyReason::BudgetExhausted) => {
-            return Ok(Classification::Uncertain(
-                UncertaintyReason::BudgetExhausted,
-            ));
-        }
+        refusal if refusal.is_resource_failure() => return Ok(refusal),
         Classification::Uncertain(_) => {}
     }
     if prepared.is_none() {
@@ -2485,6 +2510,10 @@ impl<'a> CurveRegionBooleanContext<'a> {
         boundary_carriers: &[RegionCarrier],
         endpoint_incidence: Option<(usize, &CurveParameter2)>,
     ) -> ExactCurveResult<CurveRegionIntersectionResult2> {
+        #[cfg(test)]
+        if let Some(reason) = certified_successor_tests::INJECTED_PROBE_FAILURE.take() {
+            return Err(self.blocked(0, reason));
+        }
         let start = probe.start_parameter();
         let end = probe.end_parameter();
         // The caller evaluated this source chart to construct the probe end.
@@ -4632,6 +4661,22 @@ impl<'a> CurveRegionBooleanContext<'a> {
     fn invalid(&self, carrier_index: usize, cause: CurveError) -> ExactCurveError {
         let carrier = &self.data.carriers[carrier_index];
         ExactCurveError::invalid(CurveOperation2::Boolean, carrier.family, cause)
+    }
+
+    /// A geometric ambiguity permits another witness. Preserve a failed
+    /// allocation or work refusal before a later candidate can mask it.
+    fn retryable_witness_reason(
+        &self,
+        carrier_index: usize,
+        reason: UncertaintyReason,
+    ) -> ExactCurveResult<UncertaintyReason> {
+        if reason.is_resource_failure() {
+            return Err(self.blocked(carrier_index, reason));
+        }
+        match crate::policy::decided_after_work(reason) {
+            Classification::Decided(reason) => Ok(reason),
+            Classification::Uncertain(reason) => Err(self.blocked(carrier_index, reason)),
+        }
     }
 
     /// Report a single carrier whose unresolved predicate prevents Boolean reconstruction.
