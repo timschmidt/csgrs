@@ -544,52 +544,59 @@ impl CurveSupport2 {
     /// Chords and selected semicircles rely on their admitted local charts.
     /// A graph branch requires containment and an injective image. Bézier and
     /// parallel certificates additionally require containment in the native unit chart.
-    pub(crate) fn has_certified_injective_image(
+    /// A geometric decline keeps self-incidence discovery enabled.
+    /// A refused proof blocks discovery before it can be cached as a miss.
+    pub(crate) fn certified_injective_image(
         &self,
         range: &CurveParameterRange2,
         policy: &CurveContext,
-    ) -> bool {
+    ) -> Classification<bool> {
+        use crate::policy::{decided_after_work, optional_coordinate_proof};
+        decided!(decided_after_work(()));
+        let contained = |domain| {
+            optional_coordinate_proof(
+                CurveParameterDomain2::new(domain, None)
+                    .contains_finite_range(range, &policy.strict_counterpart()),
+            )
+        };
         if let Self::Polynomial(branch) = self {
             // A selected graph is injective in its source abscissa. Its
             // admitted similarities, including retained rational maps certified
             // as exact similarities, are invertible; a general image map needs
             // its own injectivity proof on the source domain rectangle, which
             // contains every source point, before suppressing self events.
-            return (branch.similarity_view().is_some()
-                || branch.has_injective_affine_view()
-                || branch.injective_image_orientation().is_some()
-                || branch.has_injective_parameter_coordinate())
-                && matches!(
-                    CurveParameterDomain2::new(branch.parameter_range(), None)
-                        .contains_finite_range(range, &policy.strict_counterpart()),
-                    Ok(Classification::Decided(true))
-                );
+            return decided_after_work(
+                (branch.similarity_view().is_some()
+                    || branch.has_injective_affine_view()
+                    || branch.injective_image_orientation().is_some()
+                    || branch.has_injective_parameter_coordinate())
+                    && decided!(contained(branch.parameter_range())) == Some(true),
+            );
         }
         if matches!(self, Self::Line(_) | Self::Circle(_)) {
-            return true;
+            return Classification::Decided(true);
         }
-        let unit = CurveParameterRange2::unit();
-        if !matches!(
-            CurveParameterDomain2::new(&unit, None)
-                .contains_finite_range(range, &policy.strict_counterpart()),
-            Ok(Classification::Decided(true))
-        ) {
-            return false;
+        if decided!(contained(&CurveParameterRange2::unit())) != Some(true) {
+            return Classification::Decided(false);
         }
-        match self {
-            Self::Bezier(curve) => curve.has_certified_injective_image(policy),
+        decided_after_work(match self {
+            Self::Bezier(curve) => {
+                decided!(optional_coordinate_proof(
+                    curve.certified_injective_image(policy)
+                )) == Some(true)
+            }
             Self::Parallel(parallel) => {
                 parallel.range_has_certified_injective_axis(range, policy)
-                    || matches!(
-                        parallel.exact_rational_parallel_component(policy),
-                        Ok(Classification::Decided(Some(curve)))
-                            if curve.has_certified_injective_axis(policy)
-                    )
+                    || decided!(optional_coordinate_proof(
+                        parallel.exact_rational_parallel_component(policy)
+                    ))
+                    .flatten()
+                    .is_some_and(|curve| curve.has_certified_injective_axis(policy))
             }
             Self::Line(_) | Self::Circle(_) | Self::Polynomial(_) => {
                 unreachable!("injectivity handled above")
             }
-        }
+        })
     }
 
     /// Returns a rational span for a Bézier or a recognized rational parallel.
@@ -768,21 +775,23 @@ mod tests {
                     );
                 }
                 let support = CurveSupport2::Parallel(parallel);
-                assert!(
-                    !support.has_certified_injective_image(&CurveParameterRange2::unit(), &policy)
-                );
+                assert!(!decided(support.certified_injective_image(
+                    &CurveParameterRange2::unit(),
+                    &policy
+                )));
                 // Both exterior branches and the oppositely oriented middle
                 // branch remain injective on their actual cusp-free ranges.
                 for (lower, upper) in [(q(0, 1), q(1, 8)), (q(3, 8), q(5, 8)), (q(7, 8), q(1, 1))] {
                     let range = CurveParameterRange2::new_validated(lower.into(), upper.into());
-                    assert!(support.has_certified_injective_image(&range, &policy));
+                    assert!(decided(support.certified_injective_image(&range, &policy)));
                 }
             }
             for distance in [Real::zero(), -Real::one()] {
                 let support = CurveSupport2::Parallel(source.parallel_left(distance).unwrap());
-                assert!(
-                    support.has_certified_injective_image(&CurveParameterRange2::unit(), &policy)
-                );
+                assert!(decided(support.certified_injective_image(
+                    &CurveParameterRange2::unit(),
+                    &policy
+                )));
             }
         }
     }
@@ -970,7 +979,10 @@ mod tests {
                 Point2::new(q(-2, 3), q(-2, 3)),
                 Point2::from_values(0, 0),
             )));
-            assert!(cubic.has_certified_injective_image(&CurveParameterRange2::unit(), &policy));
+            assert!(decided(cubic.certified_injective_image(
+                &CurveParameterRange2::unit(),
+                &policy
+            )));
             for t in [-2, -1, 0, 1, 2] {
                 let derivative = decided_ok(cubic.derivative_at(&Real::from(t), &policy));
                 assert_eq!(derivative.dx(), &Real::from(2 * t));
@@ -982,7 +994,7 @@ mod tests {
                     Real::from(start).into(),
                     Real::from(end).into(),
                 );
-                assert!(!cubic.has_certified_injective_image(&range, &policy));
+                assert!(!decided(cubic.certified_injective_image(&range, &policy)));
             }
             let arc = crate::CircularArc2::try_from_center(
                 Point2::from_values(1, 0),

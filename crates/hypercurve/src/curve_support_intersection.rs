@@ -462,7 +462,7 @@ impl Pair<'_> {
                 let domain = crate::bezier_split::CurveParameterDomain2::new(&unit, None);
                 // Point equality identifies a parameter only in an injective
                 // chart containing both the contact and retained endpoints.
-                if !span.support.has_certified_injective_image(&unit, &strict) {
+                if !decided!(span.support.certified_injective_image(&unit, &strict), Ok) {
                     return Ok(Classification::Decided(None));
                 }
                 match domain.contains_finite_range(&span.range, &strict)? {
@@ -2457,10 +2457,11 @@ fn span_self_intersections(
     let mut result = Evidence::default();
     let incidence = match &span.support {
         CurveSupport2::Polynomial(_) => {
-            if span
-                .support
-                .has_certified_injective_image(&span.range, policy)
-            {
+            if ExactCurveError::decided_for(
+                CurveOperation2::Intersection,
+                span.support.family(),
+                span.support.certified_injective_image(&span.range, policy),
+            )? {
                 return Ok(());
             }
             Err(ExactCurveError::blocked(

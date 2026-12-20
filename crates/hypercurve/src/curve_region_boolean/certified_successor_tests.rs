@@ -6848,7 +6848,8 @@ fn noninjective_carrier_retains_distinct_branches_at_one_topology_vertex() {
         &mut all_events,
         std::slice::from_ref(&carrier),
         &policy,
-    );
+    )
+    .unwrap();
     assert_eq!(all_events[0].len(), 2);
 }
 
@@ -6936,7 +6937,7 @@ fn transitive_topology_merge_canonicalizes_deferred_injective_aliases() {
         },
     ];
     replace_topology_vertex(&mut events, &mut contacts, 2, 1);
-    canonicalize_injective_topology_events(&mut events, &carriers, &policy);
+    canonicalize_injective_topology_events(&mut events, &carriers, &policy).unwrap();
     validate_carrier_event_separation(&events, &carriers, &policy).unwrap();
     assert_eq!(events[0].len(), 1);
     assert!(contacts.iter().all(|contact| contact.topology_vertex == 1));
@@ -6965,7 +6966,9 @@ fn assert_monotone_parallel_pair_proofs_match_complete_solver(
         .build_split_topology()
         .expect("the monotone loop topology must complete");
     assert_eq!(
-        context.certified_simple_single_loop_filled_side(&topology),
+        context
+            .certified_simple_single_loop_filled_side(&topology)
+            .unwrap(),
         Some(filled_side_is_left)
     );
 
@@ -7201,7 +7204,7 @@ fn cusp_separated_parallel_contacts_are_not_declared_distinct() {
                     .unwrap(),
             );
             assert!(analysis.source_is_regular() && analysis.parallel_is_cusp_free());
-            assert!(carrier_has_certified_injective_image(carrier, &policy));
+            assert!(carrier_has_certified_injective_image(carrier, &policy).unwrap());
         }
         let half = CurveParameter2::from(q(1, 2));
         let existing = ContactVertex {
@@ -7662,7 +7665,9 @@ fn retained_aabb_candidates_match_cartesian_pairs_in_authored_order() {
                     complete_unary.push((pair.first_carrier_index, pair.second_carrier_index));
                 }
             }
-            if !carrier_has_certified_injective_image(&unary_carriers[first_index], &policy) {
+            if !carrier_has_certified_injective_image(&unary_carriers[first_index], &policy)
+                .unwrap()
+            {
                 complete_unary.push((first_index, first_index));
             }
         }
@@ -8846,20 +8851,28 @@ fn carrier_bounds_preserve_refusal_and_do_not_cache_it() {
     }
 }
 
-/// A denied optional injectivity proof must leave self-pair discovery
-/// enabled and cannot memoize a miss for the next arrangement.
+/// Work denial blocks the attempt on cold and warm injectivity queries.
+/// It cannot memoize a miss for the next arrangement.
 #[test]
 fn carrier_injectivity_retries_after_denial() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let carrier = injective_test_carrier();
         let proof = || carrier_has_certified_injective_image(&carrier, &policy);
+        let denied = || {
+            let Err(ExactCurveError::Blocked(blocker)) = proof() else {
+                panic!("injectivity proof escaped a denied work scope")
+            };
+            assert_eq!(blocker.reason(), UncertaintyReason::BudgetExhausted);
+            assert_eq!(blocker.family(), Some(carrier.family));
+            assert_eq!(blocker.operation(), CurveOperation2::Boolean);
+        };
         crate::test_support::after_denial(|| {
-            assert!(!proof());
+            denied();
             assert_eq!(carrier.image_is_injective.get(), None);
         });
-        assert!(proof());
-        crate::test_support::after_denial(|| assert!(!proof()));
-        assert!(proof());
+        assert!(proof().unwrap());
+        crate::test_support::after_denial(denied);
+        assert!(proof().unwrap());
     }
 }
 /// A denied line recognizer cannot permanently disable line reconstruction
@@ -9554,33 +9567,80 @@ fn cusp_cut_order_preserves_refusal() {
 
 /// Elevate the homogeneous quarter circle (1-t²,2t,1+t²) once by
 /// hand so no retained quadratic frame can bypass the reduction workspace.
+fn cubic_quarter_carrier(arc: &crate::CircularArc2, policy: &CurveContext) -> RegionCarrier {
+    let (implicit, circle) = crate::arc_bezier::circular_conic_provenance(arc);
+    let source = RationalBezier2::try_new(
+        vec![
+            pt!(1, 0),
+            Point2::new(r!(1), r!(2 / 3)),
+            Point2::new(r!(1 / 2), r!(1)),
+            pt!(0, 1),
+        ],
+        vec![r!(3), r!(3), r!(4), r!(6)],
+    )
+    .unwrap()
+    .with_implicit_quadratic_conic(implicit, Some(circle));
+    let range = CurveParameterRange2::unit();
+    let fragment = CurveSupport2::Bezier(BezierSubcurve2::Rational(source))
+        .restrict_certified(range, None, false, policy)
+        .unwrap();
+
+    build_parameterized_carrier(&fragment, CurveRegionBooleanOperand2::First, 0, 0, true)
+}
+
+/// A denied proof of injectivity cannot schedule a self-pair or cache
+/// the decline. The same cubic has a monotone quadratic chart on retry.
+#[test]
+fn unary_injectivity_preserves_workspace_refusal() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let arc =
+            crate::CircularArc2::try_from_center(pt!(1, 0), pt!(0, 1), pt!(0, 0), false).unwrap();
+        let carriers = [cubic_quarter_carrier(&arc, &policy)];
+        let discover = || build_unary_carrier_pairs(&carriers, &policy);
+        let denied = crate::storage::with_refused_workspace(4, 0, discover);
+        let cached = carriers[0].image_is_injective.get().copied();
+        let Err(ExactCurveError::Blocked(blocker)) = denied else {
+            panic!("lost unary injectivity storage refusal, cached {cached:?}")
+        };
+        assert_eq!(blocker.reason(), UncertaintyReason::StorageUnavailable);
+        assert_eq!(blocker.family(), Some(carriers[0].family));
+        assert_eq!(blocker.operation(), CurveOperation2::Boolean);
+        assert_eq!(cached, None);
+        assert!(discover().unwrap().is_empty());
+        assert_eq!(carriers[0].image_is_injective.get(), Some(&true));
+        assert!(discover().unwrap().is_empty());
+    }
+}
+
+/// Both halves of the retracing quadratic must still be compared.
+#[test]
+fn unproved_injectivity_keeps_the_self_pair() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let carriers = [noninjective_test_carrier()];
+        for _ in 0..2 {
+            let pairs = build_unary_carrier_pairs(&carriers, &policy).unwrap();
+            assert_eq!(pairs.len(), 1);
+            assert_eq!(
+                (pairs[0].first_carrier_index, pairs[0].second_carrier_index),
+                (0, 0)
+            );
+            assert_eq!(carriers[0].image_is_injective.get(), Some(&false));
+        }
+    }
+}
+
+/// On retry the cubic reduces to the original quarter with both conic witnesses.
 #[test]
 fn circular_split_preserves_reduction_storage_refusal() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let arc =
             crate::CircularArc2::try_from_center(pt!(1, 0), pt!(0, 1), pt!(0, 0), false).unwrap();
-        let (implicit, circle) = crate::arc_bezier::circular_conic_provenance(&arc);
-        let source = RationalBezier2::try_new(
-            vec![
-                pt!(1, 0),
-                Point2::new(r!(1), r!(2 / 3)),
-                Point2::new(r!(1 / 2), r!(1)),
-                pt!(0, 1),
-            ],
-            vec![r!(3), r!(3), r!(4), r!(6)],
-        )
-        .unwrap()
-        .with_implicit_quadratic_conic(implicit, Some(circle));
         let range = CurveParameterRange2::unit();
         let events = [range.start(), range.end()].map(|parameter| CarrierEvent {
             parameter: parameter.clone(),
             topology_vertex: None,
         });
-        let fragment = CurveSupport2::Bezier(BezierSubcurve2::Rational(source))
-            .restrict_certified(range, None, false, &policy)
-            .unwrap();
-        let carrier =
-            build_parameterized_carrier(&fragment, CurveRegionBooleanOperand2::First, 0, 0, true);
+        let carrier = cubic_quarter_carrier(&arc, &policy);
         let split = || split_carrier(&carrier, &events, &[], &[], &policy);
         let denied = crate::storage::with_refused_workspace(4, 0, split);
         assert!(

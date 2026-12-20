@@ -61571,6 +61571,50 @@ Local evidence branch `rustdoc-cartesian-regions-20261220` at
 `a5f476aad4de97c2211e1a7c0f347d4062d27d9b` retains `docs/evidence/2026-12-20-cartesian-regions`
 (42 files, 1,795,975 bytes, digest `482ca35efd0cd94a76705d44146f85488c14f1ef731442dd5d551bb6a360912f`).
 
+## Boolean injectivity refusal and self contacts (20 December 2026)
+
+At `d7a2e058325252d3f23c5932bc15b252b0c278a5` refusal of a four-control
+workspace during unary discovery installed `false` in the carrier's
+injectivity cache. Self-contact scheduling continued despite
+`StorageUnavailable` (P4, P6, P11, P13, P17, P35–P37).
+
+The private query in `crates/hypercurve/src/curve_support.rs`
+distinguishes a missing injectivity proof from a refusal in domain
+containment, Bézier chart recovery or rational component selection.
+`crates/hypercurve/src/bezier_split.rs` restricts its lossy convenience
+check to tests. `crates/hypercurve/src/curve_support_intersection.rs`
+keeps the reason during point admission and polynomial self queries.
+
+In `crates/hypercurve/src/curve_region_boolean.rs` only decided
+certificates enter the cache. Discovery, event insertion, vertex
+comparison and canonicalization propagate blockers with the carrier
+family. `crates/hypercurve/src/curve_region_boolean/pair_kernels.rs`
+preserves refusals in overlap and adjacency checks.
+`crates/hypercurve/src/curve_region_boolean/regularization.rs`
+requires admitted proofs before using a simple loop to select the
+material side. This does not certify every upstream axis recognizer.
+
+`crates/hypercurve/src/curve_region_boolean/certified_successor_tests.rs`
+checks one-shot storage refusal, a fresh and cached successful
+quarter-circle query, cold and warm work denial and the single
+self-pair retained for a retracing quadratic under both policies.
+
+The six initial and 17 extended cases passed. Both default and
+all-feature runs passed eight focused cases, private HTML, JSON
+and expanded test checks. All 2,859 and 2,927 tests had descriptions.
+Each seven-file inventory counted 846 documented items and 109
+derived members. All-feature Clippy passed.
+
+Passed 163 Hypercurve integration and 40 library tests, six HyperBREP
+extrusion and three HyperDRC tests. Both one-iteration debug Boolean
+runs returned checksum 20. This checks the workload, with no performance
+claim. Formatting, 22 inventory cases and 115 integration review hashes
+passed. Full workflows waived.
+
+Local evidence branch `rustdoc-injectivity-replay-20261220` at
+`d3d77d8a63340e43603205524ffac5aa164909e3` retains `docs/evidence/2026-12-20-injectivity-replay`
+(24 files, 1,260,676 bytes, digest `23c85d9dd36dbbbfbe608b306d0eb9bd74d243cd8f94b98aea35f41ac7de47ab`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

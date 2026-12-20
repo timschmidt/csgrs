@@ -3291,7 +3291,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
         };
         let structurally_injective =
             self.data.regularization_fill_rule.is_none() && first.operand != second.operand;
-        if !structurally_injective && !carrier_has_certified_injective_image(outer, &strict) {
+        if !structurally_injective && !carrier_has_certified_injective_image(outer, &strict)? {
             return Ok(None);
         }
         Ok(Some(
@@ -4166,7 +4166,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                             && carrier_has_certified_injective_image(
                                 other_carrier,
                                 &self.data.policy,
-                            )
+                            )?
                             && subcurve_is_strict_line_image(curve)
                             && let (Some(start), Some(end)) = (
                                 exact_carrier_point(

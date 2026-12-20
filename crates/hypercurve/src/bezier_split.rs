@@ -1811,7 +1811,8 @@ impl BezierSubcurve2 {
         })
     }
 
-    /// Use only a positive injectivity proof. False also covers a declined
+    #[cfg(test)]
+    /// Test for a positive injectivity proof. False also covers a declined
     /// proof or an error and cannot establish that the image retraces.
     pub(crate) fn has_certified_injective_image(&self, policy: &CurveContext) -> bool {
         matches!(

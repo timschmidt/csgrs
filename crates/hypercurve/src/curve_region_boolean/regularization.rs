@@ -1609,31 +1609,41 @@ impl<'a> CurveRegionBooleanContext<'a> {
     /// Return whether the material lies to the left of the authored walk.
     /// Require one decided material role, a decided side and a simple cyclic
     /// walk. Missing evidence declines this shortcut and leaves both faces
-    /// for the general winding classifier.
+    /// for the general winding classifier. Resource denial during a
+    /// carrier, role or side proof stops the arrangement.
     pub(super) fn certified_simple_single_loop_filled_side(
         &self,
         topology: &CurveRegionSplitTopology,
-    ) -> Option<bool> {
-        if !self.has_simple_single_loop_carriers(topology) {
-            return None;
+    ) -> ExactCurveResult<Option<bool>> {
+        if !self.has_simple_single_loop_carriers(topology)? {
+            return Ok(None);
         }
-        let Ok(Classification::Decided(roles)) = self.data.first.loop_roles_raw(&self.data.policy)
+        use crate::policy::{optional_coordinate_proof, require_projection};
+        let blocked =
+            |cause| ExactCurveError::invalid_unattributed(CurveOperation2::Arrangement, cause);
+        let Some(roles) = require_projection(optional_coordinate_proof(
+            self.data.first.loop_roles_raw(&self.data.policy),
+        ))
+        .map_err(blocked)?
         else {
-            return None;
+            return Ok(None);
         };
         if roles.as_slice() != [CurveRegionLoopRole::Material] {
-            return None;
+            return Ok(None);
         }
-        let Ok(Classification::Decided(filled_sides)) =
-            self.data.first.filled_side_is_left_raw(&self.data.policy)
+        let Some(filled_sides) = require_projection(optional_coordinate_proof(
+            self.data.first.filled_side_is_left_raw(&self.data.policy),
+        ))
+        .map_err(blocked)?
         else {
-            return None;
+            return Ok(None);
         };
         let [filled_side_is_left] = filled_sides else {
-            return None;
+            return Ok(None);
         };
-        self.has_simple_single_loop_vertex_walk(topology)
-            .then_some(*filled_side_is_left)
+        Ok(self
+            .has_simple_single_loop_vertex_walk(topology)
+            .then_some(*filled_side_is_left))
     }
 
     /// Prove simplicity of the prepared carrier walk after complete pair replay.
@@ -1642,32 +1652,35 @@ impl<'a> CurveRegionBooleanContext<'a> {
     pub(super) fn has_certified_simple_single_loop_topology(
         &self,
         topology: &CurveRegionSplitTopology,
-    ) -> bool {
-        self.has_simple_single_loop_carriers(topology)
-            && self.has_simple_single_loop_vertex_walk(topology)
+    ) -> ExactCurveResult<bool> {
+        Ok(self.has_simple_single_loop_carriers(topology)?
+            && self.has_simple_single_loop_vertex_walk(topology))
     }
 
     /// Require one nonempty first-operand loop of injective carriers, one
     /// split list per carrier and no recorded overlap. Vertex identity and
     /// the number of splits per list are checked separately.
-    #[allow(
-        clippy::needless_bool,
-        reason = "Clippy 1.100 extended this lint; the early return is kept so generated code is unchanged"
-    )]
-    fn has_simple_single_loop_carriers(&self, topology: &CurveRegionSplitTopology) -> bool {
+    /// A refused injectivity proof cannot authorize a winding fallback.
+    fn has_simple_single_loop_carriers(
+        &self,
+        topology: &CurveRegionSplitTopology,
+    ) -> ExactCurveResult<bool> {
         if self.data.first.boundary_loops().len() != 1
             || self.data.carriers.is_empty()
             || topology.split_fragments.len() != self.data.carriers.len()
             || !topology.overlaps.is_empty()
-            || self.data.carriers.iter().any(|carrier| {
-                carrier.operand != CurveRegionBooleanOperand2::First
-                    || carrier.loop_index != 0
-                    || !carrier_has_certified_injective_image(carrier, &self.data.policy)
-            })
         {
-            return false;
+            return Ok(false);
         }
-        true
+        for carrier in &self.data.carriers {
+            if carrier.operand != CurveRegionBooleanOperand2::First
+                || carrier.loop_index != 0
+                || !carrier_has_certified_injective_image(carrier, &self.data.policy)?
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// Check the nonempty carrier list in traversal order. Every unsplit

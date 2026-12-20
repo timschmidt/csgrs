@@ -2156,7 +2156,7 @@ pub(crate) fn simple_loop_orientation(
     // removal is valid set normalization, but does not prove the authored path
     // itself is simple. Preserve every original boundary span for this query.
     if context.data.carriers.len() != raw.boundary_loops()[0].len()
-        || !context.has_certified_simple_single_loop_topology(&topology)
+        || !context.has_certified_simple_single_loop_topology(&topology)?
     {
         return Err(ExactCurveError::blocked(
             CurveOperation2::Classification,
@@ -2951,17 +2951,25 @@ impl<'a> CurveRegionBooleanContext<'a> {
                                 distinct_vertices.resize(next_topology_vertex, None);
                             }
                             let vertex = existing.topology_vertex;
-                            *distinct_vertices[vertex].get_or_insert_with(|| {
-                                contact_lookup.incidences(vertex).iter().any(|&index| {
-                                    contact_decided_distinct_from_carrier_endpoint_vertex(
+                            if let Some(answer) = distinct_vertices[vertex] {
+                                answer
+                            } else {
+                                let mut distinct = false;
+                                for &index in contact_lookup.incidences(vertex) {
+                                    if contact_decided_distinct_from_carrier_endpoint_vertex(
                                         &contact_points[index],
                                         current_vertex,
                                         &events,
                                         &self.data.carriers,
                                         &self.data.policy,
-                                    )
-                                })
-                            })
+                                    )? {
+                                        distinct = true;
+                                        break;
+                                    }
+                                }
+                                distinct_vertices[vertex] = Some(distinct);
+                                distinct
+                            }
                         }
                     {
                         continue;
@@ -3384,7 +3392,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 &mut events,
                 &self.data.carriers,
                 &self.data.policy,
-            );
+            )?;
         }
         for (first_index, second_index, reason) in deferred_contact_matches {
             let first = &contact_points[first_index];
@@ -3829,7 +3837,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 return Err(error);
             }
         };
-        let simple_loop_filled_side = self.certified_simple_single_loop_filled_side(&topology);
+        let simple_loop_filled_side = self.certified_simple_single_loop_filled_side(&topology)?;
         let fragment_selection =
             match self.regularized_fragment_actions(&topology, simple_loop_filled_side) {
                 Ok(selection) => selection,
@@ -4330,18 +4338,20 @@ impl<'a> CurveRegionBooleanContext<'a> {
     /// Cache whether every carrier is a represented chord or a Bézier span with a
     /// strict line-image certificate. Other supports use general reconstruction.
     fn strict_line_image_only(&self) -> bool {
-        cached_carrier_certificate(&self.data.strict_line_image_only, || {
-            self.data
-                .carriers
-                .iter()
-                .all(|carrier| match &carrier.geometry {
-                    CurveSupport2::Bezier(curve) => subcurve_is_strict_line_image(curve),
-                    CurveSupport2::Line(chord) => chord.exact_line().is_some(),
-                    CurveSupport2::Parallel(_)
-                    | CurveSupport2::Circle(_)
-                    | CurveSupport2::Polynomial(_) => false,
-                })
-        })
+        matches!(
+            cached_carrier_certificate(&self.data.strict_line_image_only, || {
+                Classification::Decided(self.data.carriers.iter().all(|carrier| {
+                    match &carrier.geometry {
+                        CurveSupport2::Bezier(curve) => subcurve_is_strict_line_image(curve),
+                        CurveSupport2::Line(chord) => chord.exact_line().is_some(),
+                        CurveSupport2::Parallel(_)
+                        | CurveSupport2::Circle(_)
+                        | CurveSupport2::Polynomial(_) => false,
+                    }
+                }))
+            }),
+            Classification::Decided(true)
+        )
     }
 
     /// Turn an inconclusive line test into a declined merge. Exhaustion or
@@ -4908,7 +4918,7 @@ fn build_unary_carrier_pairs(
     }
     let pair_count = pairs.len();
     for (index, carrier) in carriers.iter().enumerate() {
-        if !carrier_has_certified_injective_image(carrier, policy) {
+        if !carrier_has_certified_injective_image(carrier, policy)? {
             pairs.push(RegionCarrierPair {
                 first_carrier_index: index,
                 second_carrier_index: index,
@@ -6660,7 +6670,9 @@ fn adjacent_axis_algebraic_chord_circular_curve_is_endpoint_only(
     // This optional shortcut may decline to the complete contact kernel.
     // Its reconstructed scalar probes cannot consume terminal approximation.
     let policy = &policy.strict_counterpart();
-    if !carrier_has_certified_injective_image(curve_carrier, policy) {
+    if !crate::policy::require_projection(ExactCurveError::classify_result(
+        carrier_has_certified_injective_image(curve_carrier, policy),
+    )?)? {
         return Ok(Classification::Decided(false));
     }
     let Some((_, circle)) = retained_circular_support(curve) else {
@@ -7847,7 +7859,7 @@ fn push_carrier_event_internal(
         // proved the vertex identity geometrically, so it is both stronger
         // and cheaper than rejoining two independently retained scalar
         // fields merely to rediscover parameter equality.
-        if same_topology_vertex && carrier_has_certified_injective_image(carrier, policy) {
+        if same_topology_vertex && carrier_has_certified_injective_image(carrier, policy)? {
             return Ok((deferred_ordering, event_index));
         }
         let comparison = if defer_unordered {
@@ -8021,27 +8033,34 @@ fn locally_decidable_contact_parameter_cmp(
 /// A missing optional proof keeps the full arrangement path enabled.
 /// Poll before reusing the answer and before caching a newly computed
 /// result so denied work cannot become a durable negative certificate.
-fn cached_carrier_certificate(cell: &OnceLock<bool>, prove: impl FnOnce() -> bool) -> bool {
-    if crate::policy::decided_after_work(()).is_uncertain() {
-        return false;
-    }
+fn cached_carrier_certificate(
+    cell: &OnceLock<bool>,
+    prove: impl FnOnce() -> Classification<bool>,
+) -> Classification<bool> {
+    decided!(crate::policy::decided_after_work(()));
     if let Some(&answer) = cell.get() {
-        return answer;
+        return Classification::Decided(answer);
     }
-    let Classification::Decided(answer) = crate::policy::decided_after_work(prove()) else {
-        return false;
-    };
-    *cell.get_or_init(|| answer)
+    let answer = decided!(crate::policy::classification_after_work(prove()));
+    Classification::Decided(*cell.get_or_init(|| answer))
 }
 
-/// Omit self-incidence processing only with a certificate for this
-/// carrier's complete retained parameter range.
-fn carrier_has_certified_injective_image(carrier: &RegionCarrier, policy: &CurveContext) -> bool {
-    cached_carrier_certificate(&carrier.image_is_injective, || {
-        carrier
-            .geometry
-            .has_certified_injective_image(&carrier.range(), policy)
-    })
+/// Only a positive proof on the complete retained range permits omitting
+/// self contacts. A refused proof blocks the Boolean on this family and
+/// leaves the shared cache available for a fresh attempt.
+fn carrier_has_certified_injective_image(
+    carrier: &RegionCarrier,
+    policy: &CurveContext,
+) -> ExactCurveResult<bool> {
+    ExactCurveError::decided_for(
+        CurveOperation2::Boolean,
+        carrier.family,
+        cached_carrier_certificate(&carrier.image_is_injective, || {
+            carrier
+                .geometry
+                .certified_injective_image(&carrier.range(), policy)
+        }),
+    )
 }
 
 /// On each certified injective carrier, retain only the first event for every assigned
@@ -8050,9 +8069,9 @@ fn canonicalize_injective_topology_events(
     events: &mut [Vec<CarrierEvent>],
     carriers: &[RegionCarrier],
     policy: &CurveContext,
-) {
+) -> ExactCurveResult<()> {
     for (carrier_events, carrier) in events.iter_mut().zip(carriers) {
-        if !carrier_has_certified_injective_image(carrier, policy) {
+        if !carrier_has_certified_injective_image(carrier, policy)? {
             continue;
         }
         let mut index = 0;
@@ -8068,6 +8087,7 @@ fn canonicalize_injective_topology_events(
             }
         }
     }
+    Ok(())
 }
 
 /// Revisit every pair of cuts after deferred contact ordering. Block on an unresolved
@@ -8450,7 +8470,7 @@ fn contacts_decided_distinct_from_carriers(
     }
     for (existing_slot, existing_carrier) in existing.carrier_indices.iter().copied().enumerate() {
         let carrier = &carriers[existing_carrier];
-        if !carrier_has_certified_injective_image(carrier, policy) {
+        if !carrier_has_certified_injective_image(carrier, policy)? {
             continue;
         }
         for (current_slot, current_carrier) in carrier_indices.iter().copied().enumerate() {
@@ -8490,27 +8510,26 @@ fn contact_decided_distinct_from_carrier_endpoint_vertex(
     events: &[Vec<CarrierEvent>],
     carriers: &[RegionCarrier],
     policy: &CurveContext,
-) -> bool {
-    existing
-        .carrier_indices
-        .iter()
-        .copied()
-        .enumerate()
-        .any(|(slot, carrier_index)| {
-            let carrier = &carriers[carrier_index];
-            let CurveSupport2::Line(chord) = &carrier.geometry else {
-                return false;
-            };
-            let Some(parameter) = existing.parameters[slot].as_algebraic_chord() else {
-                return false;
-            };
-            parameter.is_certified_strict_interior_of(chord)
-                && carrier_has_certified_injective_image(carrier, policy)
-                && events[carrier_index].iter().any(|event| {
-                    event.topology_vertex == Some(current_vertex)
-                        && (event.parameter == carrier.start || event.parameter == carrier.end)
-                })
-        })
+) -> ExactCurveResult<bool> {
+    for (slot, &carrier_index) in existing.carrier_indices.iter().enumerate() {
+        let carrier = &carriers[carrier_index];
+        let CurveSupport2::Line(chord) = &carrier.geometry else {
+            continue;
+        };
+        let Some(parameter) = existing.parameters[slot].as_algebraic_chord() else {
+            continue;
+        };
+        if parameter.is_certified_strict_interior_of(chord)
+            && carrier_has_certified_injective_image(carrier, policy)?
+            && events[carrier_index].iter().any(|event| {
+                event.topology_vertex == Some(current_vertex)
+                    && (event.parameter == carrier.start || event.parameter == carrier.end)
+            })
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Use certified chord contacts or matching parallel parameters and normal sheets to
