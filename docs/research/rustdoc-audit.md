@@ -60350,6 +60350,54 @@ Local evidence branch `rustdoc-scalar-transport-20261220` at
 `fa23af83ecab61c2ca68b0b9f5894237f63313e7` retains `docs/evidence/2026-12-20-scalar-transport`
 (28 files, 527,933 bytes, digest `cef0d081bc40b7cfbd8ec8550783c9415e092ccde8d561770b47b8085b5184e5`).
 
+## Historical Hypermesh inputs and five-operation expectations (20 December 2026)
+
+At `8e7ac342fde16a8023f49490cea769a3f4640baa`, transferring one test between the first
+two source counts preserved the sum and passed. Pin all eight paths
+and counts in `crates/hypermesh/tests/corpus_manifest.rs` (P35–P37).
+The original revision named by
+`crates/hypermesh/benchmarks/corpus/implementation-test-migration.toml`
+was unavailable locally. Preserved that attribution. The parent of
+the workspace cutover supplied byte matches for all eight SHA-256
+digests and 1,113 standalone test attributes.
+`crates/hypermesh/benchmarks/corpus/check_migration.py` now supports
+the optional history check described in
+`crates/hypermesh/benchmarks/corpus/README.md`. Rejected altered
+counts and digests. Both modes found 41 registered tests across
+five harnesses for seven mappings. Registration alone cannot
+establish behavioral equivalence.
+
+Checked the 59 records in `crates/hypermesh/benchmarks/corpus/fixtures.toml`
+for the tested registry constraints. The old manifest suite missed
+a reversed face and an altered XOR volume. The new row comparisons
+against the generator caught the face change and the independent
+volume check caught the second change. Reviewed both inputs
+`crates/hypermesh/benchmarks/corpus/exact/overlapping-boxes-left.off`
+and `crates/hypermesh/benchmarks/corpus/exact/overlapping-boxes-right.off`.
+The tetrahedra row named five operations with only three volumes.
+Two checks failed before completing the table. The intersection has
+one unit of signed six-volume. Each difference has 63 and XOR has 126.
+
+Decoded three 32-byte seeds against the matching contact boxes and
+their analytic volumes. Replayed the four Boolean roots for each
+under AddressSanitizer with the existing certified volume oracle.
+This was fixed-input replay only.
+
+- `crates/hypermesh/fuzz/seeds/boolean_box_oracle/edge_touching_boxes`
+- `crates/hypermesh/fuzz/seeds/boolean_box_oracle/vertex_touching_boxes`
+- `crates/hypermesh/fuzz/seeds/boolean_box_oracle/face_tangent_containment_boxes`
+
+Passed 19 manifest tests and expanded documentation checks under
+both feature sets. Private HTML and hidden JSON covered four named
+items in the harness in each build. The shared competitive corpus,
+lower-dimensional contacts, overlapping boxes and both exporter
+tests passed. Targeted Clippy, formatting, 22 inventory tests and
+115 integration hashes passed. Full workflows waived.
+
+Local evidence branch `rustdoc-mesh-migration-20261220` at
+`8f1e2880eca42013cb40f3428a65009c0c895efc` retains `docs/evidence/2026-12-20-mesh-migration`
+(33 files, 573,861 bytes, digest `0acf1d73f7b4446159f85eba043641d4afc42769b2dba78eafd6bc141540763b`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

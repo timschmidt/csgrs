@@ -23,14 +23,30 @@ Current tiers are intentionally explicit:
 
 `tests/corpus_manifest.rs` rejects duplicate/incomplete records, missing exact
 assets, generated competitive cases absent from the registry, and heap rows
-without a large size tier. `implementation-test-migration.toml` records the
+without a large size tier. For `overlapping_boxes`, it compares each integer
+OFF vertex and oriented triangle against the in-process generator and
+checks all five operation labels and analytic volumes in order. The `overlapping_tetrahedra`
+record gives signed six-volumes for all five operations. Dividing by six
+and rounding to binary64 gives the corresponding `expected_volumes` entries.
+
+`implementation-test-migration.toml` records the
 committed historical source snapshot and maps the removed engine-specific test
 families to current public behavior cases or stronger arrangement invariants.
-The manifest test resolves each mapped fixture ID. From the Hypermesh crate,
+The manifest test pins the per-file test counts and resolves each mapped
+fixture ID. From the Hypermesh crate,
 `python3 benchmarks/corpus/check_migration.py` checks every replacement name
 against its compiled all-feature test harness, including macro-generated and
 opt-in tests. The check lists the cases. Their ordinary and opt-in runs
 supply the behavioral evidence.
+
+In a checkout with the pre-cutover history, run
+`python3 benchmarks/corpus/check_migration.py --check-sources`.
+This also verifies each SHA-256 digest and counts standalone `#[test]`
+attributes in the eight blobs at `workspace_source_commit`, the parent of
+the replacement commit in this workspace. The original `source_commit`
+is retained for historical attribution. The default check works in a
+shallow checkout. Neither the counts nor registration proves that the
+replacements exercise every retired behavior.
 
 `tests/intersection_corpus.rs` permanently exercises every public pairwise
 intersection class in 20 named cases across both predicate policies, both operand

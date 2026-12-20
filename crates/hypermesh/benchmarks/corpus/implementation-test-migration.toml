@@ -1,6 +1,8 @@
 schema = 1
 status = "cutover-mapped"
 source_commit = "f56371ec7eda83518c3960792a42a27a5634f2a4"
+# The parent of the cutover in the workspace has identical source bytes.
+workspace_source_commit = "df8fe45ff97470bffa9615029f72bb975c408fb6"
 mapping_rule = "Every #[test] in each pinned source is covered by that source's catch_all_mapping; preserved semantic families additionally name current tests and fixture IDs."
 compatibility_code = false
 

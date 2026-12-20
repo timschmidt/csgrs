@@ -208,7 +208,8 @@ tiers = ["micro", "competitive", "fuzz-seed"]
 size = "small"
 cgal_eligible = true
 expected_certainty = "Certified"
-expected_volumes = [21.166666666666668, 0.16666666666666666, 10.5]
+expected_signed_six_volumes = [127, 1, 63, 63, 126]
+expected_volumes = [21.166666666666668, 0.16666666666666666, 10.5, 10.5, 21.0]
 
 [[fixture]]
 id = "crossing_octahedra"

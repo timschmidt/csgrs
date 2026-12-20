@@ -41,7 +41,8 @@ fn string_array<'a>(fixture: &'a Value, field: &str) -> Vec<&'a str> {
 }
 
 #[test]
-/// Require unique permanent IDs, descriptive fields, exact asset paths and heap-tier selectors.
+/// Require unique permanent IDs, descriptive fields, one result per operation,
+/// exact asset paths and heap-tier selectors.
 fn fixture_manifest_is_complete_unique_and_reproducible() {
     let manifest = manifest();
     assert_eq!(manifest["schema"].as_integer(), Some(1));
@@ -89,6 +90,20 @@ fn fixture_manifest_is_complete_unique_and_reproducible() {
             fixture["cgal_eligible"].as_bool().is_some(),
             "fixture {id} requires cgal_eligible"
         );
+        for field in [
+            "expected_volumes",
+            "expected_signed_six_volumes",
+            "expected_normalized_signed_six_volumes",
+            "expected_output_triangles",
+        ] {
+            if let Some(values) = fixture.get(field).and_then(Value::as_array) {
+                assert_eq!(
+                    values.len(),
+                    string_array(fixture, "operations").len(),
+                    "{id} {field}"
+                );
+            }
+        }
         if fixture["source_kind"].as_str() == Some("exact-asset-pair") {
             for side in ["left", "right"] {
                 let relative = fixture[side]
@@ -111,6 +126,108 @@ fn fixture_manifest_is_complete_unique_and_reproducible() {
             );
         }
     }
+}
+
+/// Two axis-aligned simplices with intercept four and relative shift (1,1,1)
+/// overlap in a simplex with intercept one. Compare exact six-volumes before
+/// checking the binary64 table used for competitive measurements.
+#[test]
+fn overlapping_tetrahedra_cover_both_differences_and_xor() {
+    let registry = manifest();
+    let fixture = registry["fixture"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"].as_str() == Some("overlapping_tetrahedra"))
+        .unwrap();
+    assert_eq!(
+        string_array(fixture, "operations"),
+        [
+            "union",
+            "intersection",
+            "difference",
+            "reverse-difference",
+            "xor"
+        ]
+    );
+    let six_volumes = [127, 1, 63, 63, 126];
+    assert_eq!(
+        fixture["expected_signed_six_volumes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_integer().unwrap())
+            .collect::<Vec<_>>(),
+        six_volumes
+    );
+    assert_eq!(
+        fixture["expected_volumes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_float().unwrap())
+            .collect::<Vec<_>>(),
+        six_volumes.map(|value| value as f64 / 6.0)
+    );
+}
+
+/// Compare the integer OFF pair row by row with the two generated boxes.
+/// Their volumes are 64 and 32, with a 2 × 2 × 3 overlap. Preserve the
+/// operation order so reversed difference cannot borrow the left volume.
+#[test]
+fn overlapping_box_assets_match_the_generated_operands_and_analytic_volumes() {
+    let registry = manifest();
+    let case = support::overlapping_boxes_case();
+    let fixture = registry["fixture"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"].as_str() == Some(case.name))
+        .unwrap();
+    assert_eq!(fixture["source_kind"].as_str(), Some("exact-asset-pair"));
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    for (side, mesh) in [("left", case.left), ("right", case.right)] {
+        let relative = format!("benchmarks/corpus/exact/overlapping-boxes-{side}.off");
+        assert_eq!(fixture[side].as_str(), Some(relative.as_str()));
+        let input = std::fs::read_to_string(root.join(relative)).unwrap();
+        let mut rows = input.lines();
+        assert_eq!(rows.next(), Some("OFF"));
+        assert_eq!(rows.next(), Some("8 12 0"));
+        assert_eq!((mesh.positions.len(), mesh.triangles.len()), (8, 12));
+        for [x, y, z] in mesh.positions {
+            assert_eq!(
+                rows.next().unwrap(),
+                format!("{x} {y} {z}"),
+                "{side} vertex"
+            );
+        }
+        for [a, b, c] in mesh.triangles {
+            assert_eq!(
+                rows.next().unwrap(),
+                format!("3 {a} {b} {c}"),
+                "{side} face"
+            );
+        }
+        assert_eq!(rows.next(), None);
+    }
+    assert_eq!(
+        string_array(fixture, "operations"),
+        [
+            "union",
+            "intersection",
+            "difference",
+            "reverse-difference",
+            "xor"
+        ]
+    );
+    let volumes = fixture["expected_volumes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| value.as_float().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(volumes, [84.0, 12.0, 52.0, 20.0, 72.0]);
+    assert_eq!(case.expected_volumes, volumes[..3]);
 }
 
 #[test]
@@ -918,7 +1035,9 @@ fn lower_dimensional_contact_seed_paths_and_bytes_are_pinned() {
 }
 
 #[test]
-/// Check the cutover revision, historical counts, catch-all mappings and current fixture references.
+/// Pin both historical revisions, each source count and the aggregate. Verify
+/// digest syntax, catch-all mappings and current fixture references without Git.
+/// The optional Python source check reads the actual historical blobs.
 fn removed_engine_tests_have_complete_pinned_migration_coverage() {
     let ledger = migration_ledger();
     assert_eq!(ledger["schema"].as_integer(), Some(1));
@@ -926,6 +1045,11 @@ fn removed_engine_tests_have_complete_pinned_migration_coverage() {
     assert_eq!(
         ledger["source_commit"].as_str(),
         Some("f56371ec7eda83518c3960792a42a27a5634f2a4")
+    );
+
+    assert_eq!(
+        ledger["workspace_source_commit"].as_str(),
+        Some("df8fe45ff97470bffa9615029f72bb975c408fb6")
     );
 
     let mappings = ledger["mapping"]
@@ -952,10 +1076,31 @@ fn removed_engine_tests_have_complete_pinned_migration_coverage() {
             .sum::<i64>(),
         1_113
     );
+    let expected_counts = std::collections::BTreeMap::from([
+        ("src/subdivision/tests.rs", 464),
+        ("src/segment_trace/tests.rs", 437),
+        ("tests/core.rs", 64),
+        ("tests/regression.rs", 49),
+        ("src/operations.rs", 42),
+        ("src/output.rs", 53),
+        ("src/local_bsp.rs", 4),
+        ("src/halfspace.rs", 0),
+    ]);
+    let mut seen = BTreeSet::new();
     for source in sources {
         let path = source["path"].as_str().expect("removed source path");
+        assert!(seen.insert(path), "duplicate removed source {path}");
+        assert_eq!(
+            source["test_count"].as_integer(),
+            Some(expected_counts[path]),
+            "{path}"
+        );
         let hash = source["sha256"].as_str().expect("removed source hash");
         assert_eq!(hash.len(), 64, "invalid source hash for {path}");
+        assert!(
+            hash.bytes().all(|byte| byte.is_ascii_hexdigit()),
+            "invalid SHA-256 for {path}"
+        );
         let catch_all = source["catch_all_mapping"]
             .as_str()
             .expect("removed source catch-all mapping");
