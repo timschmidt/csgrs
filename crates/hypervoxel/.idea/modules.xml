@@ -2,7 +2,7 @@
 <project version="4">
   <component name="ProjectModuleManager">
     <modules>
-      <module fileurl="file://$PROJECT_DIR$/.idea/ad-altum.iml" filepath="$PROJECT_DIR$/.idea/ad-altum.iml" />
+      <module fileurl="file://$PROJECT_DIR$/.idea/voxelis.iml" filepath="$PROJECT_DIR$/.idea/voxelis.iml" />
     </modules>
   </component>
 </project>

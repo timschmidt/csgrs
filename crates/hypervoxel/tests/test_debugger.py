@@ -1,10 +1,11 @@
-"""Verify the nested workspace's launch targets and LLDB summary callbacks."""
+"""Verify the nested workspace's source roots, launch targets and LLDB summaries."""
 import importlib.util
 import json
 from pathlib import Path
 import subprocess
 import sys
 import unittest
+from xml.etree import ElementTree
 from unittest.mock import Mock, patch
 
 
@@ -19,6 +20,38 @@ def cargo(*args):
 
 class Launch(unittest.TestCase):
     """Resolve each configured package, target and argument against the workspace."""
+
+    def test_project_roots(self):
+        """Resolve the checked-in IntelliJ module and compare its source roots with Cargo."""
+        project = ElementTree.parse(ROOT / ".idea/modules.xml")
+        module, = project.findall(".//module")
+        path = module.attrib["filepath"]
+        self.assertEqual(module.attrib["fileurl"], "file://" + path)
+        file = Path(path.replace("$PROJECT_DIR$", str(ROOT)))
+        self.assertTrue(file.is_file(), path)
+        content, = ElementTree.parse(file).findall(".//content")
+
+        def local(folder):
+            """Resolve a module-relative file URL using the actual .iml directory."""
+            url = folder.attrib["url"]
+            self.assertTrue(url.startswith("file://$MODULE_DIR$"))
+            return Path(url.removeprefix("file://").replace("$MODULE_DIR$", str(file.parent))).resolve()
+
+        self.assertEqual(local(content), ROOT)
+        self.assertIn(ROOT / "target", [local(f) for f in content.findall("excludeFolder")])
+        metadata = json.loads(cargo("metadata", "--locked", "--no-deps", "--format-version=1"))
+        expected = set()
+        for package in metadata["packages"]:
+            directory = Path(package["manifest_path"]).parent
+            for target in package["targets"]:
+                if "custom-build" in target["kind"]:
+                    continue
+                source = Path(target["src_path"]).relative_to(directory)
+                test = bool({"test", "bench"}.intersection(target["kind"]))
+                expected.add((directory / source.parts[0], str(test).lower()))
+        actual = [(local(f), f.attrib["isTestSource"]) for f in content.findall("sourceFolder")]
+        self.maxDiff = None
+        self.assertCountEqual(actual, expected)
 
     def test_profiles(self):
         """Check the Cargo selectors and require the test profile to select actual tests."""

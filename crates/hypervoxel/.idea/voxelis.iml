@@ -1,15 +1,30 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <module type="EMPTY_MODULE" version="4">
   <component name="NewModuleRootManager">
-    <content url="file://$MODULE_DIR$">
-      <sourceFolder url="file://$MODULE_DIR$/ad-altum/src" isTestSource="false" />
-      <sourceFolder url="file://$MODULE_DIR$/voxelis/src" isTestSource="false" />
-      <sourceFolder url="file://$MODULE_DIR$/meshing-debugger/src" isTestSource="false" />
-      <sourceFolder url="file://$MODULE_DIR$/voxelis/benches" isTestSource="true" />
-      <sourceFolder url="file://$MODULE_DIR$/vtm-export/src" isTestSource="false" />
-      <sourceFolder url="file://$MODULE_DIR$/vtm-viewer/src" isTestSource="false" />
-      <sourceFolder url="file://$MODULE_DIR$/vtm-voxelize/src" isTestSource="false" />
-      <excludeFolder url="file://$MODULE_DIR$/target" />
+    <content url="file://$MODULE_DIR$/..">
+      <sourceFolder url="file://$MODULE_DIR$/../src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/../examples" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/../tests" isTestSource="true" />
+      <sourceFolder url="file://$MODULE_DIR$/../benches" isTestSource="true" />
+      <sourceFolder url="file://$MODULE_DIR$/../voxelis/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/../voxelis/tests" isTestSource="true" />
+      <sourceFolder url="file://$MODULE_DIR$/../voxelis/benches" isTestSource="true" />
+      <sourceFolder url="file://$MODULE_DIR$/../voxelis-bevy/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/../voxelis-bevy/examples" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/../voxelis-math/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/../voxelis-math/tests" isTestSource="true" />
+      <sourceFolder url="file://$MODULE_DIR$/../voxelis-math/benches" isTestSource="true" />
+      <sourceFolder url="file://$MODULE_DIR$/../voxelis-memory/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/../voxelis-memory/tests" isTestSource="true" />
+      <sourceFolder url="file://$MODULE_DIR$/../voxelis-voxelize/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/../voxelis-voxelize/tests" isTestSource="true" />
+      <sourceFolder url="file://$MODULE_DIR$/../voxelis-voxelize/benches" isTestSource="true" />
+      <sourceFolder url="file://$MODULE_DIR$/../vtm-export/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/../vtm-export/tests" isTestSource="true" />
+      <sourceFolder url="file://$MODULE_DIR$/../vtm-viewer/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/../vtm-viewer/tests" isTestSource="true" />
+      <sourceFolder url="file://$MODULE_DIR$/../vtm-voxelize/src" isTestSource="false" />
+      <excludeFolder url="file://$MODULE_DIR$/../target" />
     </content>
     <orderEntry type="inheritedJdk" />
     <orderEntry type="sourceFolder" forTests="false" />

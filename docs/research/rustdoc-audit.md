@@ -60588,6 +60588,29 @@ Local evidence branch `rustdoc-fixture-checkout-20261220` at
 - `scripts/validated-dynamics/.gitignore`
 - `tests/wasm/.gitignore`
 
+## Hypervoxel IDE source roots (20 December 2026)
+
+At `2994007f1aa1d5836d542cdb71779b4aa874819f`,
+`crates/hypervoxel/.idea/modules.xml` named a missing module.
+`crates/hypervoxel/.idea/voxelis.iml` used the editor metadata
+directory as the content root and referenced removed packages.
+Point the project at the tracked module and resolve sources and
+the target exclusion from the workspace. Verified the existing
+Git mapping in `crates/hypervoxel/.idea/vcs.xml`.
+
+The new `crates/hypervoxel/tests/test_debugger.py` case caught
+the missing module, misplaced root and stale source list in turn.
+Compared the 22 directories and test flags with the 47 Cargo
+targets across nine packages. All six editor checks passed with
+and without Python optimization. Static metadata and debugger
+tests only. No IDE session or Rust implementation change.
+Formatting, 22 inventory tests and 115 integration digests passed.
+Full workflows waived (P35–P37).
+
+Local evidence branch `rustdoc-voxel-project-20261220` at
+`bd6523236637ca54737ce069c2a9fea862e7cb50` retains `docs/evidence/2026-12-20-voxel-project`
+(12 files, 498,819 bytes, digest `b8a53db23f1bc64553b6af39f3b6340f2e795197b9723f09d5ca94d2ba806008`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
