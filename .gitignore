@@ -10,6 +10,7 @@ prompt.txt
 *.ply
 *.amf
 *.svg
+!/tests/fixtures/selected_circle_source.svg
 stl
 
 # Editor-specific files

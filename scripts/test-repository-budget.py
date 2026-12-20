@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check repository retention limits with isolated Git indexes and shared test blobs."""
+"""Check staged repository size and fixture retention with isolated Git indexes."""
 
 import os
 from pathlib import Path
@@ -17,7 +17,7 @@ BOARD = "crates/hyperdrc/docs/HVP109A.zip"
 
 
 class RepositoryBudget(unittest.TestCase):
-    """Exercise the checked-in shell command on staged paths without a checkout."""
+    """Exercise the checked-in budget and fixture rules in disposable repositories."""
 
     def setUp(self):
         """Keep all synthetic objects, paths and repository state in a temporary directory."""
@@ -53,6 +53,35 @@ class RepositoryBudget(unittest.TestCase):
             self.assertEqual(result.returncode, status, result.stdout)
         self.assertEqual("repository budget:" in result.stdout, status == 0, result.stdout)
         return result.stdout
+
+    def test_fixture_checkout_preserves_bytes(self):
+        """A Windows-style checkout must leave saved seeds and exchange inputs intact."""
+        for name in (".gitattributes", ".gitignore", "crates/hyperreal/fuzz/.gitignore",
+                     "crates/hyperbrep-io/tests/fixtures/.gitattributes"):
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes((CHECK.parent.parent / name).read_bytes())
+        fixtures = [
+            "crates/hypermesh/fuzz/seeds/boolean_box_oracle/edge_touching_boxes",
+            "crates/hyperpath/fuzz/seeds/schedule_equivalence/interior_stop",
+            "crates/hyperreal/fuzz/corpus/string_parsing/decimal",
+            "crates/hyperreal/fuzz/corpus/real_elementary/fractional_eighth_root_precision",
+            "crates/hyperbrep-io/tests/fixtures/occt-advanced-box.step",
+            "crates/hyperbrep/tests/fixtures/cone-circle-point-query.json",
+            "crates/hyperbrep/src/geometry/interval_ranges/trace-cold-prepare.txt",
+            "crates/hypermesh/benchmarks/corpus/exact/overlapping-boxes-left.off",
+            "tests/fixtures/selected_circle_source.svg",
+        ]
+        # A printable 32-byte corpus input is eligible for Git's text detection.
+        data = b"A" * 31 + b"\n"
+        oid = self.git("hash-object", "-w", "--stdin", data=data)
+        entries = b"".join(f"100644 {oid}\t{name}\0".encode() for name in fixtures)
+        self.git("update-index", "-z", "--index-info", data=entries)
+        self.git("-c", "core.autocrlf=true", "checkout-index", "--all")
+        for name in fixtures:
+            with self.subTest(path=name):
+                self.assertEqual((self.root / name).read_bytes(), data)
+        self.assertEqual(self.git("ls-files", "-ci", "--exclude-per-directory=.gitignore"), "")
 
     def test_empty_and_unusual_paths(self):
         """An empty index counts zero paths. Newlines and spaces remain part of names."""

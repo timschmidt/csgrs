@@ -2,3 +2,13 @@
 * text=auto
 
 *.stl binary
+
+# Fuzz targets consume bytes, including newline bytes in otherwise printable inputs.
+crates/*/fuzz/corpus/** -text
+crates/*/fuzz/seeds/** -text
+
+# Preserve LF for archived text and exact exchange fixtures on every checkout.
+crates/hyperbrep/tests/fixtures/*.json text eol=lf
+crates/hyperbrep/src/geometry/interval_ranges/trace-*.txt text eol=lf
+crates/hypermesh/benchmarks/corpus/exact/*.off text eol=lf
+tests/fixtures/selected_circle_source.svg text eol=lf

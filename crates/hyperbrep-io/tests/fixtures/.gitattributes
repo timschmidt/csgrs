@@ -1,2 +1,3 @@
 # Keep independently generated STEP input bytes, including exporter whitespace.
+*.step text eol=lf
 occt-advanced-*.step -whitespace

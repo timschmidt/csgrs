@@ -60502,6 +60502,92 @@ Local evidence branch `rustdoc-cone-replay-20261220` at
 `560121c4b33ba03eac4c3b235d50c74ab530c403` retains `docs/evidence/2026-12-20-cone-replay`
 (27 files, 525,327 bytes, digest `e31d2191d5a3756e479ad4e7b7778a55b1d4df818256cfb15a0841bb504f3b90`).
 
+## Fixture checkout bytes and ignored paths (20 December 2026)
+
+At `e43cd6960c6c0c1489e8791eec9bc006a800a512` a disposable Git checkout with
+`core.autocrlf=true` changed 68 of 93 saved inputs. Each of the
+three 32-byte Hypermesh contact cases grew to 33 bytes. The new
+`scripts/test-repository-budget.py` test caught all nine synthetic
+byte substitutions and the ignored-path conflict. Specify raw bytes
+for seeds and LF for text fixtures. Exempt only the retained SVG
+and named scalar inputs from their respective ignore rules. New
+generated SVGs and unsaved corpus cases remain ignored (P35–P38).
+
+All six repository tests passed. Compared two Git checkout modes
+against the 58 retained fuzz inputs, 24 STEP files, four native JSON
+fixtures, four surface traces, two OFF files and
+`tests/fixtures/selected_circle_source.svg`. No input bytes changed
+in Git. All eight `tests/svg_region_replay.rs` cases passed, including
+the version-four selected circle, its explicit diameter, exact
+fillet contacts and subsequent offsets. The checkout comparison
+used Linux Git with both line-ending settings.
+
+Reviewed all 53 tracked attribute and ignore files, including
+generated evidence, build products, editor files, fuzz corpora and
+size harnesses. Table in `rules.json`. Eight tracked paths still
+match editor or local-state rules. They are the empty
+`crates/hyperlattice/.codex` and seven Hypervoxel editor files.
+Left them tracked. Formatting, 22 inventory tests and 115 integration
+hashes passed. Full workflows waived.
+
+Local evidence branch `rustdoc-fixture-checkout-20261220` at
+`f067e827414edcd49ac5f98041e54af381179a78` retains `docs/evidence/2026-12-20-fixture-checkout`
+(17 files, 533,593 bytes, digest `1a4d5613c73ca1b9fa7a18e2c8a4e7a3c6304f99e79030ff4045f035ea360056`).
+
+- `.gitattributes`
+- `.gitignore`
+- `benchmarks/results/.gitignore`
+- `benchmarks/size-harness/.gitignore`
+- `crates/comparisons/.gitattributes`
+- `crates/comparisons/.gitignore`
+- `crates/csgrs-ffi/.gitignore`
+- `crates/hyperbrep-io/tests/fixtures/.gitattributes`
+- `crates/hyperbrep/.gitignore`
+- `crates/hyperbrep/fuzz/.gitignore`
+- `crates/hypercircuit/.gitignore`
+- `crates/hypercurve/.gitignore`
+- `crates/hypercurve/examples/hypercurve_ui/.gitignore`
+- `crates/hypercurve/fuzz/.gitignore`
+- `crates/hyperdrc/.gitignore`
+- `crates/hyperevolution/.gitignore`
+- `crates/hyperevolution/fuzz/.gitignore`
+- `crates/hypergraphics/.gitignore`
+- `crates/hypergraphics/fuzz/.gitignore`
+- `crates/hyperinterval/fuzz/.gitignore`
+- `crates/hyperlattice/.gitignore`
+- `crates/hyperlattice/fuzz/.gitignore`
+- `crates/hyperlimit/.gitignore`
+- `crates/hypermesh/.gitignore`
+- `crates/hypermesh/benchmarks/size-harness/.gitignore`
+- `crates/hypermesh/examples/hypermesh_ui/.gitignore`
+- `crates/hypermesh/fuzz/.gitignore`
+- `crates/hyperpack/.gitignore`
+- `crates/hyperpack/fuzz/.gitignore`
+- `crates/hyperparts/.gitignore`
+- `crates/hyperparts/fuzz/.gitignore`
+- `crates/hyperpath/.gitignore`
+- `crates/hyperpath/fuzz/.gitignore`
+- `crates/hyperphysics/.gitignore`
+- `crates/hyperphysics/fuzz/.gitignore`
+- `crates/hyperreal/.gitignore`
+- `crates/hyperreal/fuzz/.gitignore`
+- `crates/hypersdf/.gitignore`
+- `crates/hypersdf/fuzz/.gitignore`
+- `crates/hypersolve/.gitignore`
+- `crates/hypersolve/fuzz/.gitignore`
+- `crates/hyperspatial/fuzz/.gitignore`
+- `crates/hypertri/.gitignore`
+- `crates/hypertri/benchmarks/size-harness/.gitignore`
+- `crates/hypertri/examples/hypertri_ui/.gitignore`
+- `crates/hypertri/fuzz/.gitignore`
+- `crates/hypervoxel/.gitignore`
+- `crates/hypervoxel/.idea/.gitignore`
+- `crates/hypervoxel/fuzz/.gitignore`
+- `examples/wasm-nuxt4/.gitignore`
+- `scripts/openscad-corpus/.gitignore`
+- `scripts/validated-dynamics/.gitignore`
+- `tests/wasm/.gitignore`
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
