@@ -291,14 +291,11 @@ budget exhaustion, unsupported finite geometry, or native geometry failure.
 No partial board is returned. The CLI reports the source path and diagnosis
 with exit status 1, including with `--allow-findings`.
 
-This is a failure-contract migration; readiness implementation version 21
-invalidates version-20 check evidence. Coincident exact endpoints now produce
-a native disk with radius width/2; these tracks were previously omitted, so
-their geometry and resulting findings intentionally change. Previously
-materialized finite track bodies retain their geometry and metadata. Those
-bodies still come from the legacy finite rectangular adapter: exact round
-caps, exact coordinate fidelity, and extreme source ranges remain open work. Rejecting a positive-width track that collapses
-in this adapter makes failure visible; it does not complete that geometry.
+Coincident endpoints give a disk of radius half the width. Distinct
+endpoints give a rectangle with perpendicular ends. Its sides follow
+the exact source coordinates and width. The importer still requires a
+finite projection without collapsed edges. Round caps on distinct
+endpoints and extreme source ranges remain open work.
 Other KiCad object families retain their existing contracts. Shared refinement
 budgets do not bound source parsing, total work, heap bytes, or cancellation.
 
@@ -711,9 +708,9 @@ Extensions follow the stack-wide [admission protocol](../../docs/admission.md).
 It defines the exactness, certainty, boundary, cache, validation, and evidence
 requirements shared by the Hyper crates.
 
-Native copper aggregation retains checked source owners and their diagnostic
-history without requiring finite report coordinates. Readiness implementation
-version 22 identifies this aggregation and uncertainty-reporting correction.
-Finite report projection remains a separate fallible operation; authored
-report order is preserved. Existing version 21 readiness artifacts describe
+Native copper aggregation keeps checked source geometry and diagnostics
+independent of report coordinates. Readiness implementation version 23
+includes the straight-track correction. Recompute older board reports
+and review changed findings and waivers. Finite report projection
+remains fallible. Version 22 reports describe
 the earlier implementation and must be recomputed to claim the new behavior.

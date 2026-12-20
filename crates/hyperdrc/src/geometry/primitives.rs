@@ -164,11 +164,9 @@ fn stroke_report(native: &hypercurve::CurveRegion2) -> Option<LineString> {
     Some(LineString(points))
 }
 
-/// Preserve the binary64 corner convention for the two finite adapters:
-/// sampled curve drawings and noncoincident KiCad tracks. Inputs have
-/// already passed finite and positive-width checks. A zero computed
-/// norm returns `None`. Overflow can yield coincident or invalid corners.
-/// Each adapter decides how to handle a failed projection.
+/// Project a finite positive-width stroke for a sampled drawing or
+/// KiCad import range check. Decline a zero computed length, a nonfinite
+/// corner or a collapsed edge. KiCad copper uses the exact source stroke.
 pub(crate) fn projected_stroke_corners(
     start: [f64; 2],
     end: [f64; 2],
@@ -183,12 +181,16 @@ pub(crate) fn projected_stroke_corners(
 
     let nx = -dy / length * width / 2.0;
     let ny = dx / length * width / 2.0;
-    Some([
+    let corners = [
         [start[0] + nx, start[1] + ny],
         [end[0] + nx, end[1] + ny],
         [end[0] - nx, end[1] - ny],
         [start[0] - nx, start[1] - ny],
-    ])
+    ];
+    (corners.iter().copied().all(all_finite)
+        && corners.windows(2).all(|pair| pair[0] != pair[1])
+        && corners[0] != corners[3])
+        .then_some(corners)
 }
 
 /// Retain the original finite corners of the sampled curve screen.
@@ -199,11 +201,7 @@ fn sampled_chord(start: [f64; 2], end: [f64; 2], width: f64) -> Option<Polygon> 
     if start == end {
         return None;
     }
-    if let Some(corners) = projected_stroke_corners(start, end, width)
-        && corners.iter().copied().all(all_finite)
-        && corners.windows(2).all(|pair| pair[0] != pair[1])
-        && corners[0] != corners[3]
-    {
+    if let Some(corners) = projected_stroke_corners(start, end, width) {
         return Some(polygon_from_points(corners.to_vec()));
     }
     line_polygon(start, end, width)

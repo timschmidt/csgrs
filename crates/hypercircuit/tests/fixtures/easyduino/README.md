@@ -87,6 +87,11 @@ in the fast run. RP2040 also lost an uncertain front-mask projection
 when the three lands moved to the rear. The other four boards matched
 the pre-change run byte for byte. Every board retains release blockers.
 
+On 2026-12-20 HyperDRC advanced to check version 23 for exact
+straight-track bodies in KiCad imports. The EasyDuino runs use native
+HyperCircuit boards. Only the 160 check versions per board in each
+plan changed. All six boards still have release blockers.
+
 An unfiltered full-pipeline run compares ordinary `release_report` coverage,
 finding counts, typed blockers, and independent round-trip dispositions against
 `ordinary-release.json`. Regenerate it only after reviewing an intentional

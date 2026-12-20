@@ -23,6 +23,18 @@ changes implementation coverage or future work, update the documents here.
 - [`hyperdrc.png`](hyperdrc.png) is the project image used by the root
   [README](../README.md).
 
+## Board fixtures
+
+The [fixture benchmark](../benches/fixture_smoke.rs) loads the root
+KiCad boards from [CPArti](CPArti%20FPGA%20dev%20board.zip) and
+[HVP109A](HVP109A.zip). It also reads the CPArti Gerber outline.
+The benchmark checks ingestion and elapsed time. It permits findings
+and incomplete coverage. See the [benchmark guide](../benches/README.md)
+for the selected checks.
+
+For a small input with a rule configuration, follow the
+[via example](../examples/README.md).
+
 ## How This Folder Is Used
 
 The root README stays focused on using and navigating `hyperdrc`. Details that

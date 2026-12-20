@@ -60949,6 +60949,102 @@ Local evidence branch `rustdoc-region-guidance-20261220` at
 `679500d591b0531c161ff64d89f36e64b42fa572` retains `docs/evidence/2026-12-20-region-guidance`
 (28 files, 538,842 bytes, digest `a6d9bc75ebaa7e52ac18d57be843f0135318231f9a7f17a78a39f99693197879`).
 
+## KiCad track bodies and inherited USB limits (20 December 2026)
+
+At `33c851e9c9826d3d79ae020f4a6d81b633acb54c` the two USB classes shadowed
+11 shared constraints each. Removing those copies preserved the
+expanded example, but editing the shared minimum to 0.11 mm then
+rejected only the translated 0.11 mm track. The finite corners also
+underestimated a diagonal area. The loader now keeps exact decimal
+points and width for distinct admitted endpoints. It uses the existing
+native stroke with perpendicular ends. It still rejects a failed finite
+projection, retains disks at coincident endpoints and omits validated
+zero width. This does not add round ends or make a box span a general
+width measurement (P6, P8, P13, P17, P26, P29, P35–P37).
+
+The regression exercises both USB selectors. Native bounds, area and
+boundary checks cover translation, reversal and rational and irrational
+normals through individual and aggregate copper under both policies.
+The example CLI retained all 16 findings across 160 checks. Two archive
+inventories checked 99 and 9 members, including the intended board
+selections. Both large-board runs matched the parent on 213 diagnostic
+headers, including displayed aggregate areas. The 120 s limit failed
+at 166.151 s on the parent and 275.744 and 215.586 s on the candidate.
+The mixed 768-track comparison and cost of exact diagonals are recorded
+in the feature ledger. No speed or complete geometry equivalence claim.
+
+Check version 23 changes 1,920 version fields across the two EasyDuino
+plans. Eighteen source and native digests and the semantic counts match
+the pinned manifest. The manufacturing ZIP changed 160 versions and
+dependent digests alone. Verified its 21 catalog entries, lengths and
+hashes, schema bytes and top-level and core required keys. This checks
+the envelope and fixture, without a general JSON Schema validation claim.
+All 14 workflow and nine manufacturing unit tests passed.
+
+Reviewed code, guidance and structured evidence include these paths.
+Board and archive data received inventory, integrity and consumer checks.
+
+- `crates/hyperdrc/examples/hyperdrc-config.json`
+- `crates/hyperdrc/examples/README.md`
+- `crates/hyperdrc/tests/readme.rs`
+- `crates/hyperdrc/docs/README.md`
+- `crates/hyperdrc/src/kicad/tracks.rs`
+- `crates/hyperdrc/src/kicad.rs`
+- `crates/hyperdrc/src/kicad/README.md`
+- `crates/hyperdrc/README.md`
+- `crates/hyperdrc/src/readiness.rs`
+- `crates/hyperdrc/src/geometry/primitives.rs`
+- `crates/hyperdrc/tests/kicad_track_failures.rs`
+- `docs/MIGRATIONS.md`
+- `crates/hypercircuit/tests/fixtures/easyduino/ordinary-release.json`
+- `crates/hypercircuit/tests/fixtures/easyduino/fast-drc/esp32.json`
+- `crates/hypercircuit/tests/fixtures/easyduino/fast-drc/esp32s3.json`
+- `crates/hypercircuit/tests/fixtures/easyduino/fast-drc/nano.json`
+- `crates/hypercircuit/tests/fixtures/easyduino/fast-drc/rp2040.json`
+- `crates/hypercircuit/tests/fixtures/easyduino/fast-drc/stm32f103.json`
+- `crates/hypercircuit/tests/fixtures/easyduino/fast-drc/uno.json`
+- `crates/hypercircuit/tests/fixtures/easyduino/README.md`
+- `crates/hypercircuit/tests/fixtures/manufacturing-release/release-board-v1.zip`
+- `crates/hyperdrc/src/geometry/README.md`
+- `docs/research/feature-tradeoffs.md`
+- `crates/hyperdrc/docs/CPArti FPGA dev board.zip`
+- `crates/hyperdrc/docs/HVP109A.zip`
+- `crates/hyperdrc/tests/fixtures/native-circle-via.kicad_pcb`
+- `crates/hypercircuit/schemas/manufacturing-release-v1.schema.json`
+- `crates/hypercircuit/tests/fixtures/easyduino/native/nano.hypercircuit.json`
+- `crates/hypercircuit/tests/fixtures/easyduino/upstream/nano/board.kicad_pcb`
+- `crates/hypercircuit/tests/fixtures/easyduino/upstream/nano/board.kicad_pro`
+- `crates/hypercircuit/tests/fixtures/easyduino/native/uno.hypercircuit.json`
+- `crates/hypercircuit/tests/fixtures/easyduino/upstream/uno/board.kicad_pcb`
+- `crates/hypercircuit/tests/fixtures/easyduino/upstream/uno/board.kicad_pro`
+- `crates/hypercircuit/tests/fixtures/easyduino/native/esp32.hypercircuit.json`
+- `crates/hypercircuit/tests/fixtures/easyduino/upstream/esp32/board.kicad_pcb`
+- `crates/hypercircuit/tests/fixtures/easyduino/upstream/esp32/board.kicad_pro`
+- `crates/hypercircuit/tests/fixtures/easyduino/native/esp32s3.hypercircuit.json`
+- `crates/hypercircuit/tests/fixtures/easyduino/upstream/esp32s3/board.kicad_pcb`
+- `crates/hypercircuit/tests/fixtures/easyduino/upstream/esp32s3/board.kicad_pro`
+- `crates/hypercircuit/tests/fixtures/easyduino/native/rp2040.hypercircuit.json`
+- `crates/hypercircuit/tests/fixtures/easyduino/upstream/rp2040/board.kicad_pcb`
+- `crates/hypercircuit/tests/fixtures/easyduino/upstream/rp2040/board.kicad_pro`
+- `crates/hypercircuit/tests/fixtures/easyduino/native/stm32f103.hypercircuit.json`
+- `crates/hypercircuit/tests/fixtures/easyduino/upstream/stm32f103/board.kicad_pcb`
+- `crates/hypercircuit/tests/fixtures/easyduino/upstream/stm32f103/board.kicad_pro`
+
+The initial 127 integration and 318 filtered library cases passed.
+After adding the irrational case, all 41 track tests passed in release
+and debug. The final private docs and expansion inventory found 134
+authored items and 37 derived members in four production modules, with
+all 44 affected test descriptions present. Clippy passed for the
+library and tests. The 12 EasyDuino integrations passed in release.
+The unfiltered pipeline compared all six ordinary release reports
+in 1,887.55 s with no typed terminations. Each board still has four or
+five blockers. Formatting, 22 inventory tests and 115 integration digests
+passed. Full workflows waived.
+
+Local evidence branch `rustdoc-drc-example-20261220` at
+`9bdafb8b9a2f80edcf778f5d950d8939e1974980` retains `docs/evidence/2026-12-20-drc-example`
+(99 files, 6,049,609 bytes, digest `fdae74fbf5ba10a6f90b18c2c545db992fd43ec3f5ed6c31dc3159acc7c860da`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

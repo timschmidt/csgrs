@@ -141,37 +141,15 @@
       "name": "usb positive",
       "extends": ["controlled signal defaults"],
       "nets": ["USB_D+"],
-      "min_width": 0.12,
-      "min_clearance": 0.12,
-      "max_layer_count": 2,
-      "min_via_count": 1,
-      "requires_reference_plane": true,
-      "requires_impedance_control": true,
-      "target_impedance_ohms": 90.0,
-      "impedance_tolerance_ohms": 10.0,
       "differential_pair": "usb",
-      "differential_role": "positive",
-      "min_pair_spacing": 0.12,
-      "max_pair_spacing": 0.22,
-      "max_pair_skew": 0.15
+      "differential_role": "positive"
     },
     {
       "name": "usb negative",
       "extends": ["controlled signal defaults"],
       "nets": ["USB_D-"],
-      "min_width": 0.12,
-      "min_clearance": 0.12,
-      "max_layer_count": 2,
-      "min_via_count": 1,
-      "requires_reference_plane": true,
-      "requires_impedance_control": true,
-      "target_impedance_ohms": 90.0,
-      "impedance_tolerance_ohms": 10.0,
       "differential_pair": "usb",
-      "differential_role": "negative",
-      "min_pair_spacing": 0.12,
-      "max_pair_spacing": 0.22,
-      "max_pair_skew": 0.15
+      "differential_role": "negative"
     }
   ]
 }

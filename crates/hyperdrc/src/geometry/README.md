@@ -35,8 +35,14 @@ Footprint and custom-pad lines retain decimal endpoints and widths.
 Filled circles use the source center and the distance to the specified
 point. The footprint transform acts on local geometry and its anchor
 in the same direction as pad placement. Some local shapes, including
-text boxes, still start with finite coordinates. The separate KiCad
-track loader retains its finite rectangular body for distinct endpoints.
+text boxes, still start with finite coordinates.
+
+The [KiCad track loader](../kicad/tracks.rs) validates the endpoints
+and width before omitting a zero-width segment. A positive width at
+coincident endpoints gives a disk. For distinct endpoints the finite
+projection must still have four finite corners and no collapsed edge.
+The native butt stroke uses the decimal endpoints and width directly.
+Its perpendicular ends omit any round cap beyond the endpoints.
 
 ## Decimal outlines and source grids
 

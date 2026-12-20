@@ -140,10 +140,12 @@ subtractive custom pad primitive semantics, glyph-accurate text rendering,
 remaining non-copper KiCad graphical variants, full material stackup/rule
 parsing beyond copper-layer wildcard expansion, and schematic/PCB parity.
 Footprint graphics and custom pads use their parsed placement frames.
-Arcs and cubic curves still use finite samples, and straight tracks with
-distinct endpoints use projected rectangular bodies. Incomplete objects
-in these paths, including malformed drill fields, can still be skipped
-or defaulted. A failed pad placement retains failed copper geometry and does
+Arcs and cubic curves still use finite samples and can skip or default
+incomplete records. Straight tracks with distinct endpoints keep the
+exact source rectangle, including algebraic corners on oblique tracks.
+The finite adapter still limits admission. Round end caps remain outside
+this model. Malformed drill fields can still be skipped or defaulted.
+A failed pad placement retains failed copper geometry and does
 not emit a drill with a fabricated center. Complete source diagnostics and
 exact routed-slot geometry remain open.
 

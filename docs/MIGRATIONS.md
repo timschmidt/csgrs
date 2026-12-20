@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperDRC straight KiCad tracks (2026-12-20)
+
+Regenerate version 22 board reports, compare findings and review waivers
+before using version 23. Noncoincident straight tracks now use the exact
+source coordinates and width to construct perpendicular end caps.
+A horizontal 0.11 mm track at y = 1 mm spans 0.945 through 1.055 mm.
+The previous projected corners could trigger a width violation at the
+0.11 mm limit. Diagonal tracks can now have algebraic corners. Projection
+for reports can lose distinctions present in the copper.
+
+The loader retains its finite input range checks and rejects collapsed
+projections. Coincident endpoints still give a disk. Review round end
+effects separately. The example configuration now inherits its eleven
+shared USB constraints, so changing the parent affects both pair members.
+
 ## Performance atlas initial-call outcomes (2026-12-18)
 
 In `perf-atlas/1`, treat both `ok-ceiling` and `error-ceiling` as time

@@ -325,7 +325,7 @@ fn valid_source_controls_preserve_metadata_and_known_membership() {
     assert_eq!(feature.layer, "F.Cu");
     assert_eq!(feature.net.as_deref(), Some("signal"));
     assert_eq!(feature.location, [Scalar::from(11), Scalar::from(20)]);
-    // Both the finite legacy body and the intended round stroke contain this
+    // Both the exact rectangle and the intended round stroke contain this
     // central point and exclude this distant point. This is not full fidelity.
     for region in [
         feature.region.clone(),
@@ -550,5 +550,95 @@ fn coincident_tracks_are_exact_disks_including_decimal_source_precision() {
             });
             assert!(outcome.certified().is_some());
         }
+    }
+}
+
+/// Translation and reversal preserve the exact decimal width. The diagonal
+/// uses a 3-4-5 direction, so its half-width displacement is (-0.044, 0.033).
+#[test]
+fn admitted_decimal_tracks_keep_the_source_rectangle() {
+    let q = |n| (Scalar::from(n) / Scalar::from(1000)).unwrap();
+    for (fields, bounds, area, boundary) in [
+        (
+            "(start 0 1) (end 2 1) (width 0.11)",
+            [0, 945, 2000, 1055],
+            220,
+            [1000, 1055],
+        ),
+        (
+            "(start 2 1) (end 0 1) (width 0.11)",
+            [0, 945, 2000, 1055],
+            220,
+            [1000, 945],
+        ),
+        (
+            "(start 0 0) (end 3 4) (width 0.11)",
+            [-44, -33, 3044, 4033],
+            550,
+            [1456, 2033],
+        ),
+    ] {
+        for policy in [
+            hyperlimit::PredicatePolicy::STRICT,
+            hyperlimit::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            let model = hypercurve::evaluate_under(policy, || board(fields))
+                .certified()
+                .unwrap()
+                .unwrap();
+            for region in [&model.copper[0].region, &model.all_copper().unwrap()] {
+                let b = region
+                    .clone()
+                    .try_into_native()
+                    .unwrap()
+                    .bounds()
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(
+                    [b.min_x(), b.min_y(), b.max_x(), b.max_y()],
+                    bounds.map(q).each_ref(),
+                    "{fields}"
+                );
+                assert_eq!(region.try_area().unwrap(), q(area));
+                assert_eq!(
+                    region.classify_xy(q(boundary[0]), q(boundary[1])),
+                    Ok(RegionPointLocation::Boundary)
+                );
+            }
+        }
+    }
+}
+
+/// A 45-degree stroke of width 11/100 has area 11√2/100 and
+/// half-width projections 11√2/400 along both coordinate axes.
+#[test]
+fn diagonal_track_keeps_irrational_normal_displacement() {
+    let root = Scalar::from(2).sqrt().unwrap();
+    let area = (&root * Scalar::from(11) / Scalar::from(100)).unwrap();
+    let offset = (&area / Scalar::from(4)).unwrap();
+    let half = (Scalar::from(1) / Scalar::from(2)).unwrap();
+    for policy in [
+        hyperlimit::PredicatePolicy::STRICT,
+        hyperlimit::PredicatePolicy::APPROXIMATE_512,
+    ] {
+        let outcome = hypercurve::evaluate_under(policy, || {
+            let model = board("(start 0 0) (end 1 1) (width 0.11)").unwrap();
+            for region in [&model.copper[0].region, &model.all_copper().unwrap()] {
+                assert_eq!(
+                    hyperlimit::compare_reals(
+                        &region.try_area().unwrap(),
+                        &area,
+                        hyperlimit::PredicatePolicy::STRICT,
+                    )
+                    .value(),
+                    Some(std::cmp::Ordering::Equal)
+                );
+                assert_eq!(
+                    region.classify_xy(&half - &offset, &half + &offset),
+                    Ok(RegionPointLocation::Boundary)
+                );
+            }
+        });
+        assert!(outcome.certified().is_some());
     }
 }

@@ -1,4 +1,4 @@
-//! Checked source fields at the legacy finite straight-track boundary.
+//! Exact straight-track bodies within the supported KiCad import range.
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -9,7 +9,7 @@ use hypersolve::work_budget::{self, BudgetExceeded};
 
 use super::{CopperFeature, CopperKind, midpoint_scalar, net_name};
 use crate::geometry::{
-    SourceScalar, SourceUnit, polygon_from_points, polygons_to_profile, projected_stroke_corners,
+    SourceScalar, SourceUnit, polygons_to_profile, projected_stroke_corners, stroke_polygon,
 };
 use crate::sexp::Sexp;
 use crate::{LayerMetadata, PcbGeometryUncertainty, PcbRegion, Scalar};
@@ -181,7 +181,7 @@ fn finite_point(source: &[SourceScalar; 2]) -> Result<[f64; 2], TrackLoadFailure
 }
 
 /// Validate both points and the width before omitting a zero-width track.
-/// Use a native disk for exact coincidence and a finite butt rectangle
+/// Use a native disk for exact coincidence and an exact butt rectangle
 /// otherwise. Require nonempty material and preserve the exact midpoint.
 /// A missing layer becomes `unknown` and an absent net stays unassigned.
 fn parse_segment(
@@ -218,20 +218,27 @@ fn parse_segment(
     } else {
         let start_finite = finite_point(&start)?;
         let end_finite = finite_point(&end)?;
-        // Preserve the existing width conversion for admitted ordinary tracks.
-        // Its round-cap and coordinate-fidelity limitations remain explicit.
-        let width = width_field
+        // Preserve the finite import domain, including refusals when the
+        // projected stroke collapses. Only the source defines the copper.
+        let width_finite = width_field
             .f64_at(1)
-            .filter(|width| width.is_finite() && *width > 0.0)
+            .filter(|w| w.is_finite() && *w > 0.0)
             .ok_or(TrackLoadFailure::UnsupportedGeometry {
                 detail: "positive width is outside the finite adapter range",
             })?;
-        let polygon = projected_stroke_corners(start_finite, end_finite, width)
-            .map(|corners| polygon_from_points(corners.to_vec()));
+        let corners = projected_stroke_corners(start_finite, end_finite, width_finite);
         check_budget()?;
-        let polygon = polygon.ok_or(TrackLoadFailure::UnsupportedGeometry {
-            detail: "positive-width track collapsed in the finite adapter",
-        })?;
+        if corners.is_none() {
+            return Err(TrackLoadFailure::UnsupportedGeometry {
+                detail: "positive-width track collapsed in the finite adapter",
+            });
+        }
+        let polygon = stroke_polygon(
+            &start.each_ref().map(|v| v.value.clone()),
+            &end.each_ref().map(|v| v.value.clone()),
+            &width.value,
+        );
+        check_budget()?;
         polygons_to_profile(vec![polygon], metadata)
     };
     let empty = region.try_is_empty();

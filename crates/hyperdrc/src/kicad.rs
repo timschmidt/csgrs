@@ -90,8 +90,9 @@ use crate::{LayerMetadata, PcbGeometryUncertainty, Scalar};
 /// the path context. Validated zero-width tracks denote the empty set.
 ///
 /// Coincident exact endpoints produce a native disk with radius `width / 2`.
-/// Other straight-track bodies still use the legacy finite rectangular adapter;
-/// their success does not certify round caps or exact source-stroke fidelity.
+/// Distinct endpoints give a rectangle with perpendicular ends constructed
+/// from the source coordinates and width. The importer still requires a
+/// finite projection with noncollapsed edges. It does not add round caps.
 /// Other KiCad object families retain their existing validation contracts.
 /// No total source-size, parsing-work, memory, or cancellation bound is added.
 pub fn load_kicad_pcb(path: &Path) -> Result<BoardModel> {

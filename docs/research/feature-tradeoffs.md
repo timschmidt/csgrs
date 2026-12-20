@@ -14,6 +14,33 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperDRC decimal straight tracks (20 December 2026)
+
+Keep the [exact butt stroke](rustdoc-audit.md#kicad-track-bodies-and-inherited-usb-limits-20-december-2026).
+A translated 0.11 mm track used to violate a 0.11 mm threshold and a
+unit diagonal had too little area. The importer now pays for native
+offsets and their proofs. The four HyperDRC production sources grew
+by six lines and 129 bytes including docs.
+
+On x86-64 Linux the release development fixture executable grew from
+47,484,520 to 47,537,352 bytes. GNU size reported 36,538,514 then
+36,592,206 text bytes. Static objdump rows with mnemonics increased
+from 6,437,714 to 6,448,104. These counts do not measure executed
+instructions or shipped binaries.
+
+Six alternating fresh processes per revision loaded 768 disjoint tracks
+in equal numbers of horizontal, 3–4–5 and 45° directions. They measured
+each native area and kept the board alive. The median elapsed time was
+252 then 1,317 ms, with median process peak RSS of 23,980 then 26,940 KiB.
+In separate single-direction runs the extra time concentrated in the
+irrational normal. The original runs used rounded bodies. These costs
+compare different source fidelity under concurrent host work.
+
+Both revisions exceeded the 120 s two-board limit. Reconsider redundant
+arrangement work for proved rectangular boundaries at phase close and
+measure the complete gate on an idle host. Keep the source precision,
+diagnostics, thresholds and next-operation evidence.
+
 ### Hyperpath unresolved walks (17 December 2026)
 
 Retain the [walk evidence](rustdoc-audit.md#hyperpath-unresolved-walks-17-december-2026)
