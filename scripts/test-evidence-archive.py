@@ -5,6 +5,7 @@ from contextlib import redirect_stdout
 import hashlib
 import io
 from pathlib import Path
+import shlex
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
@@ -14,6 +15,28 @@ import evidence_archive as archive
 
 class EvidenceArchiveTests(unittest.TestCase):
     """Check the independent digest framing, package exclusion and Git stream contracts."""
+
+    def test_historical_verification_commands(self):
+        """Pair each published example or local replay with its contemporary source index."""
+        guide = Path(__file__).resolve().parents[1] / "docs/evidence-archive.md"
+        pairs = []
+        for block in guide.read_text().split("```sh\n")[1:]:
+            command = block.split("```", 1)[0].replace("\\\n", " ")
+            if "scripts/evidence_archive.py verify" not in command:
+                continue
+            argv = shlex.split(command)
+            self.assertEqual(len(argv), 10, argv)
+            source, path = argv[2].split(":")
+            self.assertEqual(path, "docs/evidence-archive.tsv")
+            self.assertEqual(argv, ["git", "show", argv[2], "|", "python3",
+                                    "scripts/evidence_archive.py", "verify",
+                                    "../csgrs-evidence.git", argv[8], "/dev/stdin"])
+            pairs.append((source, argv[8]))
+        self.assertCountEqual(pairs, [
+            ("f612fbfe134053f3e55eb8184151c3c6f8941879", "cd8bf060aa577231f84fffd7cf21e15127c028b0"),
+            ("8470a2b206d215d75e34c4fb10074f93e4cf7599", "f9373479078afb36b85094ee23402696d83bf191"),
+            ("8931c4261e2006a36cf1e722aa511c26397284e4", "a5623e1bcc778d462080cdeb1b746e5b3be8d09a"),
+        ])
 
     def test_package_receipts_describe_removed_files(self):
         """Keep the original digest in the manifest and require the distributed package to be absent."""

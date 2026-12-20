@@ -16,7 +16,7 @@ This repository keeps a digest for each archived record in
 | Research closeout commit | `cd8bf060aa577231f84fffd7cf21e15127c028b0` |
 | Integration closeout branch | [`integration-closeout-20261105`](https://github.com/timschmidt/csgrs-evidence/tree/integration-closeout-20261105) |
 | Last verified published commit | `f9373479078afb36b85094ee23402696d83bf191` (435 records) |
-| Local manifest commit | `00bedad0ad295181cbde735e13f3328fa6d4d492` (468 records) |
+| Local manifest on 11 November 2026 | `00bedad0ad295181cbde735e13f3328fa6d4d492` (468 records) |
 | Local research branch | `research-parallel-normal-circle-contact-replay-20261111` |
 | Interval refactor branch | [`interval-refactor`](https://github.com/timschmidt/csgrs-evidence/tree/interval-refactor) at `5a482fc8805b3ea36a949d0ab8ed2ba8d941fe69` |
 
@@ -27,7 +27,7 @@ and retired historical/prototype aliases. All 468 actual local records verify;
 prior record bytes and all four excluded-package rows are preserved. This
 source index does not upload the evidence repository.
 
-The local manifest includes thirty-three unpublished descendants. The existing
+At that checkpoint the local manifest included thirty-three unpublished descendants. The existing
 `integration-closeout-20261105` payload remains at
 `a5623e1bcc778d462080cdeb1b746e5b3be8d09a`; the spatial component record is a
 separate local descendant. Publishing to the separate evidence repository is
@@ -192,14 +192,27 @@ maps each old ID to its new one.
 
 ## Verifying a record
 
-`evidence_archive.py` computes one SHA-256 per record from git objects, so
-no working-tree checkout is needed. A record digest covers the content digest,
-file type and relative path of every file in the record:
+Each record's SHA-256 covers a sorted listing of content digests, file
+types and paths relative to the record. The verifier compares **all records** at an evidence revision with the
+selected manifest. By default it reads the current source checkout's
+`docs/evidence-archive.tsv`. For an older archive, supply the matching
+manifest from CSGRS history. A newer index can include additional records
+and updated digests.
+
+Run these commands from a CSGRS checkout with the indicated source
+commits available. The examples use a Unix shell with `/dev/stdin`.
+A bare clone suffices because the verifier reads Git objects directly.
 
 ```sh
-git clone --bare https://github.com/timschmidt/csgrs-evidence.git
-python3 scripts/evidence_archive.py verify csgrs-evidence.git \
-  cd8bf060aa577231f84fffd7cf21e15127c028b0
+git clone --bare https://github.com/timschmidt/csgrs-evidence.git ../csgrs-evidence.git
+```
+
+Verify the research closeout's 327 records.
+
+```sh
+git show f612fbfe134053f3e55eb8184151c3c6f8941879:docs/evidence-archive.tsv | \
+  python3 scripts/evidence_archive.py verify ../csgrs-evidence.git \
+  cd8bf060aa577231f84fffd7cf21e15127c028b0 /dev/stdin
 ```
 
 The verifier reads the Git tree directly and checks each blob’s object ID,
@@ -1437,13 +1450,8 @@ admission claims are likewise superseded by the reconciliation in
 Their original archive records remain unchanged.
 
 All eight commits only add their own records; historical paths and published
-`main` are unchanged. They were unpublished at this checkpoint. Verify the
-current expanded manifest using:
-
-```sh
-python3 scripts/evidence_archive.py verify ../csgrs-evidence.git \
-  cd8bf060aa577231f84fffd7cf21e15127c028b0
-```
+`main` are unchanged. They were unpublished at this checkpoint. For the
+later research closeout, use its [matching manifest](#verifying-a-record).
 
 Commit `5f5b31ac82d32f32ec004a901080de54b8693d9a` adds
 `docs/evidence/2026-10-25-research-r14` (96 files, 5,893,560 bytes), with
@@ -1519,9 +1527,12 @@ local candidates without merging or publishing unqualified code branches.
 The large rejected debug log is retained losslessly as gzip with original and
 compressed digests; no failed attempt is credited as geometric completion.
 
+Verify the 435 records with the integration closeout manifest.
+
 ```sh
-python3 scripts/evidence_archive.py verify ../csgrs-evidence.git \
-  f9373479078afb36b85094ee23402696d83bf191
+git show 8470a2b206d215d75e34c4fb10074f93e4cf7599:docs/evidence-archive.tsv | \
+  python3 scripts/evidence_archive.py verify ../csgrs-evidence.git \
+  f9373479078afb36b85094ee23402696d83bf191 /dev/stdin
 ```
 
 ## BRep continuation qualification (2026-11-05)
@@ -1529,8 +1540,8 @@ python3 scripts/evidence_archive.py verify ../csgrs-evidence.git \
 Commit `a5623e1bcc778d462080cdeb1b746e5b3be8d09a` adds only
 `docs/evidence/2026-11-05-brep-continuation-qualification` to the previous
 `f9373479078afb36b85094ee23402696d83bf191` archive. Its 1,249 files and
-44,935,928 bytes have SHA-256 `8f2fbf9e23521eb3688db272cea76fda831e514b44c1020f1b3722c20d8f59e4`. All 436 records verify;
-every earlier record and all four historical excluded-package digest rows remain.
+44,935,928 bytes have SHA-256 `8f2fbf9e23521eb3688db272cea76fda831e514b44c1020f1b3722c20d8f59e4`. The original verification covered 436 records.
+Every earlier record and all four historical excluded-package digest rows remain.
 The [admission](research/brep-continuation-2026-11-05.md) and existing BRep
 capability/implementation records distinguish finite completion from open gaps.
 
@@ -1546,9 +1557,14 @@ Compiled binaries and third-party package bytes are excluded; source, locks,
 full logs, selected native models and digests remain. Hosted deployment and
 secret-dependent publication were inspected rather than executed locally.
 
+This replay requires an evidence repository containing the local BRep
+commit. The published integration branch ends at its parent. A fresh
+clone of that branch cannot reproduce this check.
+
 ```sh
-python3 scripts/evidence_archive.py verify ../csgrs-evidence.git \
-  a5623e1bcc778d462080cdeb1b746e5b3be8d09a
+git show 8931c4261e2006a36cf1e722aa511c26397284e4:docs/evidence-archive.tsv | \
+  python3 scripts/evidence_archive.py verify ../csgrs-evidence.git \
+  a5623e1bcc778d462080cdeb1b746e5b3be8d09a /dev/stdin
 ```
 
 

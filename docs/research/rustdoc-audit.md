@@ -60788,6 +60788,35 @@ Local evidence branch `rustdoc-spatial-resources-20261220` at
 `28497df85a79b4b6116cc1e481bfd87747c91d92` retains `docs/evidence/2026-12-20-spatial-resources`
 (16 files, 516,968 bytes, digest `b3cb62e78e8299ffa650eb478a457baf3810c227e98a043437f8093a90d30cf6`).
 
+## Verifying historical archive snapshots (20 December 2026)
+
+At `19f0cd3598c683c95c032a9079db6a41e0b31299` four commands in `docs/evidence-archive.md`
+implicitly compared older archive trees with the growing current index.
+The new check in `scripts/test-evidence-archive.py` failed on the
+guide. Pin each source manifest alongside its evidence revision,
+pass it on standard input and link to the first example from the
+duplicate. Four archive tests passed in each Python mode and six
+repository budget tests passed (P35–P37).
+
+The partial evidence checkout lacked 164,966 blobs for the larger
+published snapshot. Stopped on-demand reads and completed the
+object set in a temporary bare repository. With further fetching
+disabled the documented pipelines verified 327 research records
+(661,053 files) and 435 integration records (848,445 files), each
+against the matching historical manifest. Removed the temporary
+object cache after verification.
+
+The 436-record local BRep manifest adds just one 1,249-file row
+and preserves all four exclusion receipts. Its evidence commit
+was unavailable locally and the remote refused that object.
+Documented this prerequisite and kept the original verification
+separate from the two reproduced runs. Formatting, 22 inventory
+tests and 115 integration digests passed. Full workflows waived.
+
+Local evidence branch `rustdoc-historical-manifests-20261220` at
+`6cea5475144eb09d1ff45a8e332f11b61dda1d46` retains `docs/evidence/2026-12-20-historical-manifests`
+(34 files, 675,290 bytes, digest `4f2aaf14798900bd276a106fe883aae96a0b1a826bef44643e9a840c4025e3b9`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
