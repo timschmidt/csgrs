@@ -62486,6 +62486,73 @@ Local evidence branch `rustdoc-periodic-shell-diagnostics-20261220` at
 `d77aa632c0d10618136ba0f9f937be3341d987c8` retains `docs/evidence/2026-12-20-periodic-shell-diagnostics`
 (62 files, 1,786,054 bytes, digest `7256895786f797e06dbc81d83efa85594da0c8e6b7211d3a775a87fae483f2f0`).
 
+## HyperBREP independent polar charts (20 December 2026)
+
+On `243fbd7f820939432096686c29d6a05c5a72c69b`, changing just one
+spherical chart rejected ten complete spheres with
+`DegenerateShellVolume` and four cylinder intersections with
+`UnsupportedSolidShell`. All the spatial edges were unchanged.
+The earlier five wall tests passed. The ownership and failure
+obligations are P6, P17–P20, P30 and P35–P37.
+
+Reviewed the affected paths under `crates/hyperbrep/src`.
+
+- `topology/validation/sphere.rs` and
+  `topology/validation/sphere_cylinder.rs` now share the pole and
+  latitude transport. The cap pair must have one center and radius,
+  coincident polar axis lines and opposite retained poles in a common
+  frame. Paired edges prove the shared rim of a closed two-cap shell.
+  With a cylinder, each separate rim must meet its wall exactly.
+- Traced full turns through `topology/validation/wire.rs` and band
+  order through `topology/builder.rs`. For a subdivided sphere,
+  compare each distinct support with the first one. An opposed axis
+  maps the latitude interval to the ordered negatives of its two
+  endpoints in reverse order. Require exact adjacency after sorting.
+  This keeps the original charts, edge uses and parameter maps.
+- Checked the public solid contract in `ownership/staging.rs`, the
+  strict nesting path in `topology/validation/shell.rs` and whole-ball
+  profile use in `topology/query.rs` and `boolean_kernel.rs`. This is
+  a focused review of consumers. No general oblique trims, arbitrary
+  chart changes or multi-band performance bound follow from it.
+
+Reviewed the updated fixtures in
+`crates/hyperbrep/tests/spherical_wall_frames.rs`. All 14 parent
+failures now pass. Rotating shell order gives 26 complete-ball cases
+with exact area, volume, point and replay checks. The four additional
+mixed wall cases check both rims. A shared rim on two different
+spheres gives the correct lens and union volumes. Inward partitions
+admit a positive clearance and reject zero clearance. A swapped band
+fails trim order. Byte admission fails one below the required length
+and retries at equality. A fresh process reloads two changed frames,
+reflects the sphere and subtracts a unit ball before another replay.
+
+Updated `crates/hyperbrep/docs/ARCHITECTURE.md`,
+`crates/hyperbrep/docs/SUPPORT_MATRIX.md` and `docs/MIGRATIONS.md`.
+The [development comparison](feature-tradeoffs.md#hyperbrep-independent-polar-charts-20-december-2026)
+records 18 matching archive, volume and dispatch controls across
+revisions under STRICT and APPROXIMATE_512. Both receipts certified.
+The common-frame regression pins comparison counts on all three
+additional controls.
+
+Native sphere and spherical filters passed 31 and four library tests
+with two overlaps. Eight doctests passed. The two integration suites
+passed 20 tests with all features, 19 with defaults and 18 with all
+features on WASI. Fresh processes are native only. Focused Clippy
+passed after fixing the wire-pair fixture. Workspace formatting,
+22 audit tests and 115 integration hashes passed. Full workflows waived.
+
+Warning-denied public and private Rustdoc rendered. Native and WASI
+private inventories agree on 4,859 declarations, 191 named exports,
+nine documented unnamed exports and 170 authored trait members.
+Ordinary HTML documents 804 derived methods on 343 pages. Hidden HTML
+still lacks prose for 37 generated `Eq::assert_fields_are_eq` methods
+(exit 1). The integration root rendered its private helpers. Expanded
+inventories matched 443 documented library and 11 integration tests.
+
+Local evidence branch `rustdoc-polar-shell-charts-20261220` at
+`897324fead86c867e0888f49ec00091c83c3e959` retains `docs/evidence/2026-12-20-polar-shell-charts`
+(65 files, 1,777,198 bytes, digest `b787773ca2140d9bdd0fdb9c13f78c45b23daa923c51e31972beff7f7fbd6598`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -62495,7 +62562,8 @@ Review incidence proofs for nearest represented parameters.
 Finish the line-by-line pass over embedded construction tests and
 check the cost of Sturm fallback as frame degree increases.
 Review fallback orientation diagnostics outside the certified ring
-torus grid and investigate independent polar axes on paired caps.
+torus grid. Check longer spherical band chains and measure repeated
+cap validation for distinct spheres sharing a rim.
 Check repeated folds and holes in planar
 revolution charts beyond the rectangular regression cases.
 Reproduce each diagnostic on the target before changing it.

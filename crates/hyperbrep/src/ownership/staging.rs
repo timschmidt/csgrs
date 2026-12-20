@@ -271,6 +271,11 @@ impl ModelBuilder {
     /// circular link per incident vertex. Cavities must lie strictly inside
     /// the exterior and be pairwise disjoint, including their boundaries.
     ///
+    /// A sphere can consist of two caps and intervening latitude bands
+    /// with independent longitude origins and opposite polar directions.
+    /// Each rim must make a full turn. Validation compares the complete
+    /// latitude intervals in one frame and preserves the stored charts.
+    ///
     /// A pinched vertex returns [`BuildError::NonManifoldSolidVertex`].
     /// A coincident planar overlap can take precedence as a shell error.
     /// Two rectangular torus patches proved to cover the same open cell

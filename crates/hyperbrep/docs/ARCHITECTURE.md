@@ -668,8 +668,23 @@ circle halves and two complementary periodic spherical-cap faces; no
 always-present pole or longitude seam is introduced. A second latitude splits
 only its containing cap and represents the intervening material as one
 periodic spherical-band face with two latitude loops. Full-sphere
-recertification proves the lower-cap/band/upper-cap latitude chain. Selected
-one-cap and two-cap results validate every exact circle, full angular coverage,
+recertification proves the lower-cap/band/upper-cap latitude chain.
+
+Each face may use a different longitude origin. Its rim must still
+make exactly one turn in the authored chart. Validation requires the
+same center and radius and either direction of the same polar axis.
+Reversing that direction sends latitude `v` to `−v`, exchanges the
+retained pole and takes a band `[a,b]` to `[−b,−a]`. This preserves
+material orientation. The stored trims stay in their original charts.
+
+Two caps on a closed sphere share their rim through the paired edge
+uses. With intervening bands the validator sorts the intervals in
+the first face's frame and checks every adjacency exactly. With a
+cylindrical wall it checks the two separate rim heights and radii
+against the wall. A shared circle alone cannot identify the sphere.
+Two distinct balls can meet along it and enclose a lens.
+
+Selected one-cap and two-cap results validate every exact circle, full angular coverage,
 and outward planar-cap normal. Volume integrates the exact cross-section
 `pi*(r²-h²)` over the retained axial interval, and classification combines
 that interval with the radial sphere predicate.

@@ -2,40 +2,6 @@
 
 use crate::topology::*;
 
-/// Determine whether increasing axial parameters traverse the reference
-/// axis forward or backward. Both axes are certified unit vectors. A
-/// transverse axis gives no match. Unresolved comparisons propagate.
-pub(super) fn axis_direction(
-    axis: &Vector3,
-    reference: &Vector3,
-) -> Result<Option<Direction>, BuildError> {
-    if vectors_equal(axis, reference)? {
-        Ok(Some(Direction::Forward))
-    } else if vectors_equal(axis, &-reference.clone())? {
-        Ok(Some(Direction::Reversed))
-    } else {
-        Ok(None)
-    }
-}
-
-impl CertifiedSphericalCapFace {
-    /// Express this cap in the wall's axial direction. Reversing the poles
-    /// negates latitude and exchanges the retained pole. It preserves the
-    /// circle radius and the material orientation of the spherical face.
-    pub(super) fn in_axis(mut self, axis: &Vector3) -> Result<Option<Self>, BuildError> {
-        match axis_direction(&self.axis, axis)? {
-            Some(Direction::Forward) => {}
-            Some(Direction::Reversed) => {
-                self.axis = axis.clone();
-                self.latitude = -self.latitude;
-                self.upper = !self.upper;
-            }
-            None => return Ok(None),
-        }
-        Ok(Some(self))
-    }
-}
-
 impl ArenaModelBuilder {
     /// Verify a forward spherical cap and a coaxial wall. The first wall
     /// chart fixes the axial direction. The wall proof checks coincidence

@@ -14,6 +14,26 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperBREP independent polar charts (20 December 2026)
+
+Keep the [polar coverage proof](rustdoc-audit.md#hyperbrep-independent-polar-charts-20-december-2026).
+It admits complete spherical caps and latitude bands across changes of
+frame without replacing their authored trims. The three production files
+grew by 53 lines and 1,816 bytes including Rustdoc. Different surface IDs
+can require additional exact comparisons and copies of frame data. Review
+those costs for longer band chains and distinct spheres sharing a rim at
+the next phase close.
+
+On x86-64 Linux the development replay executable grew from 79,699,144
+to 79,705,960 bytes and its text from 45,840,910 to 45,845,050 bytes.
+Three fresh processes per revision constructed and replayed a split
+sphere, a banded sphere and a cylinder intersection in their original
+frames under both policies. All 18 archive, volume and dispatch outputs
+matched, with certified receipts. Median elapsed time went from 0.908 s
+to 0.924 s and median process peak RSS from 36,396 to 36,652 KiB. The
+short development runs shared a host with builds. They establish neither
+a performance trend nor a bound on shipped code or memory.
+
 ### HyperBREP coaxial walls and torus multiplicity (20 December 2026)
 
 Keep the [periodic shell changes](rustdoc-audit.md#hyperbrep-periodic-wall-frames-and-repeated-torus-sheets-20-december-2026).

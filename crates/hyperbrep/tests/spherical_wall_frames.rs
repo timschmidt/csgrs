@@ -1,4 +1,4 @@
-//! Replay exact sphere/cylinder Boolean shells with independent wall charts.
+//! Replay partitioned spheres and sphere/cylinder shells in independent charts.
 use hyperbrep::*;
 use serde_json::{Value, json};
 
@@ -22,7 +22,6 @@ fn change_wall_frames(model: &Model, first: bool) -> Value {
     cylinder["y"] = json!([r(1), r(0), r(0)]);
     cylinder["axis"] = json!([r(0), r(0), r(-1)]);
     surfaces.push(shifted);
-    let index = |id: &Value| usize::try_from(id.as_u64().unwrap()).unwrap();
     let mut wall = 0;
     for i in 0..raw["faces"].as_array().unwrap().len() {
         let face = &mut raw["faces"][i];
@@ -36,18 +35,12 @@ fn change_wall_frames(model: &Model, first: bool) -> Value {
         }
         face["surface"] = json!(alternate);
         let wire = index(&face["outer"]);
-        let uses = raw["wires"][wire]["edge_uses"].as_array().unwrap().clone();
-        for usage in uses {
-            let pcurve = index(&raw["edge_uses"][index(&usage)]["pcurve"]);
-            let line = &mut raw["pcurves"][pcurve]["Line"];
-            for endpoint in ["start", "end"] {
-                let [u, v]: [Real; 2] = serde_json::from_value(line[endpoint].clone()).unwrap();
-                line[endpoint] = json!([
-                    (Real::pi() / r(2)).unwrap() - u + Real::tau() * r(3),
-                    r(7) - v
-                ]);
-            }
-        }
+        map_wire(&mut raw, wire, |u, v| {
+            [
+                (Real::pi() / r(2)).unwrap() - u + Real::tau() * r(3),
+                r(7) - v,
+            ]
+        });
     }
     assert!(wall >= 4);
     raw
@@ -59,8 +52,13 @@ fn equal_volume(model: &Model, expected: &Real) {
         .solids()
         .map(|s| s.volume().unwrap())
         .fold(Real::zero(), |a, b| a + b);
+    equal_measure(&actual, expected);
+}
+
+/// Check a measured area or volume with strict mathematical equality.
+fn equal_measure(actual: &Real, expected: &Real) {
     assert_eq!(
-        hyperlimit::compare_reals(&actual, expected, STRICT_PREDICATES).value(),
+        hyperlimit::compare_reals(actual, expected, STRICT_PREDICATES).value(),
         Some(std::cmp::Ordering::Equal)
     );
 }
@@ -258,8 +256,9 @@ fn cold_cap_replay_and_reflection() {
     );
 }
 
-/// Pin real comparisons for the original common-frame cap and two-ended
-/// union. Record only archive admission, measurement and reserialization.
+/// Pin real comparisons for the original common-frame caps, band,
+/// cylinder intersection and two-ended union. Record only archive
+/// admission, measurement and reserialization.
 #[cfg(feature = "dispatch-trace")]
 #[test]
 fn common_frame_replay_keeps_exact_comparisons() {
@@ -280,10 +279,21 @@ fn common_frame_replay_keeps_exact_comparisons() {
                 ]))
                 .unwrap();
             for (body, certified, rational) in [
-                (boolean::intersection(&sphere, &short), 765, 417),
-                (boolean::union(&sphere, &long), 1607, 733),
+                (
+                    boolean::intersection(&sphere, &short).unwrap().into_model(),
+                    765,
+                    417,
+                ),
+                (
+                    boolean::union(&sphere, &long).unwrap().into_model(),
+                    1607,
+                    733,
+                ),
+                (partitioned_ball(false), 172, 69),
+                (partitioned_ball(true), 261, 122),
+                (clipped_ball(), 654, 566),
             ] {
-                let text = body.unwrap().model().to_json().unwrap();
+                let text = body.to_json().unwrap();
                 dispatch_trace::reset();
                 dispatch_trace::with_recording(|| {
                     let model = RawModel::from_json(&text, &ArchiveLimits::default())
@@ -303,4 +313,391 @@ fn common_frame_replay_keeps_exact_comparisons() {
         });
         assert_eq!(receipt.certainty(), hypercurve::CurveCertainty::Certified);
     }
+}
+
+/// Split a radius-five ball at z=3 alone or z=−4 and 3, retaining
+/// every face. These non-symmetric cuts detect swapped band bounds.
+fn partitioned_ball(band: bool) -> Model {
+    let ball = builder::sphere(5.into()).unwrap();
+    let z = if band { -4 } else { -6 };
+    let slab = builder::cuboid(
+        Point3::new((-6).into(), (-6).into(), z.into()),
+        Point3::new(6.into(), 6.into(), 3.into()),
+    )
+    .unwrap();
+    let graph =
+        boolean::intersection_graph(ball.bodies().next().unwrap(), slab.bodies().next().unwrap())
+            .unwrap();
+    let result = graph.partition_first_faces().unwrap().into_model();
+    assert_eq!(result.faces().count(), if band { 3 } else { 2 });
+    result
+}
+
+/// Re-express both endpoints of each linear pcurve in one wire.
+/// The correspondence to its spatial edge is unchanged.
+fn map_wire(raw: &mut Value, wire: usize, map: impl Fn(Real, Real) -> [Real; 2]) {
+    let uses: Vec<usize> = serde_json::from_value(raw["wires"][wire]["edge_uses"].clone()).unwrap();
+    for usage in uses {
+        let pcurve = index(&raw["edge_uses"][usage]["pcurve"]);
+        let line = &mut raw["pcurves"][pcurve]["Line"];
+        for endpoint in ["start", "end"] {
+            let [u, v]: [Real; 2] = serde_json::from_value(line[endpoint].clone()).unwrap();
+            line[endpoint] = json!(map(u, v));
+        }
+    }
+}
+
+/// Read an archive index without truncating on 32-bit targets.
+fn index(id: &Value) -> usize {
+    usize::try_from(id.as_u64().unwrap()).unwrap()
+}
+
+/// Move one spherical face to a new frame. With the same pole take
+/// (y,−x,z), with opposite poles (y,x,−z). Both preserve orientation.
+/// A reversed band exchanges its lower and upper wires.
+fn change_poles(raw: &mut Value, face: usize, reverse: bool) {
+    let source = index(&raw["faces"][face]["surface"]);
+    let mut carrier = raw["surfaces"][source].clone();
+    let sphere = &mut carrier["Sphere"];
+    let negate = |axis: &Value| {
+        let v: [Real; 3] = serde_json::from_value(axis.clone()).unwrap();
+        json!(v.map(|x| -x))
+    };
+    let x = sphere["x"].clone();
+    sphere["x"] = sphere["y"].clone();
+    if reverse {
+        sphere["y"] = x;
+        sphere["axis"] = negate(&sphere["axis"]);
+    } else {
+        sphere["y"] = negate(&x);
+    }
+    let dest = raw["surfaces"].as_array().unwrap().len();
+    raw["surfaces"].as_array_mut().unwrap().push(carrier);
+    let record = &mut raw["faces"][face];
+    record["surface"] = json!(dest);
+    let outer = index(&record["outer"]);
+    let inner = record["inner"].get(0).map(index);
+    if let Some(top) = inner
+        && reverse
+    {
+        record["outer"] = json!(top);
+        record["inner"][0] = json!(outer);
+    }
+    for wire in [Some(outer), inner].into_iter().flatten() {
+        map_wire(raw, wire, |u, v| {
+            let phase = (Real::pi() / Real::from(2)).unwrap();
+            if reverse {
+                [phase - u + Real::tau(), -v]
+            } else {
+                [u - phase - Real::tau(), v]
+            }
+        });
+    }
+}
+
+/// The same public archive admission used after deserializing a model.
+fn replay_chart(raw: &Value) -> Result<Model, PersistenceError> {
+    RawModel::from_json(&raw.to_string(), &ArchiveLimits::default())?.validate()
+}
+
+/// The two cap areas and any intervening band sum to 4πR².
+/// The probes include the two poles and both possible trim circles.
+fn check_ball(model: &Model) {
+    use SolidPointLocation::*;
+    let r = Real::from;
+    assert_eq!(model.counts().solids, 1);
+    equal_volume(model, &(r(500) * Real::pi() / r(3)).unwrap());
+    let area = model
+        .faces()
+        .map(|f| f.area().unwrap())
+        .fold(Real::zero(), |a, b| a + b);
+    equal_measure(&area, &(r(100) * Real::pi()));
+    for (x, z, expected) in [
+        (0, -5, Boundary),
+        (0, 5, Boundary),
+        (4, 3, Boundary),
+        (3, -4, Boundary),
+        (3, 3, Inside),
+        (4, -4, Outside),
+    ] {
+        assert_eq!(location(model, r(x), r(z)), expected);
+    }
+}
+
+/// A change to any single cap or band must preserve the complete ball.
+/// Rotate the face order to use each chart as the shell reference.
+#[test]
+fn independent_sphere_charts() {
+    for band in [false, true] {
+        let ball = partitioned_ball(band);
+        let data: Value = serde_json::from_str(&ball.to_json().unwrap()).unwrap();
+        for face in 0..ball.faces().count() {
+            for reverse in [false, true] {
+                let mut raw = data.clone();
+                change_poles(&mut raw, face, reverse);
+                for _ in 0..ball.faces().count() {
+                    let model = replay_chart(&raw).unwrap_or_else(|e| {
+                        panic!("band={band} face={face} reverse={reverse}: {e:?}")
+                    });
+                    check_ball(&model);
+                    let bytes = model.to_json().unwrap();
+                    assert_eq!(
+                        replay_chart(&serde_json::from_str(&bytes).unwrap())
+                            .unwrap()
+                            .to_json()
+                            .unwrap(),
+                        bytes
+                    );
+                    raw["shells"][0].as_array_mut().unwrap().rotate_left(1);
+                }
+            }
+        }
+    }
+}
+
+/// Clip a radius-five sphere by a radius-three cylinder extending
+/// past both poles. Their common rims are at z=±4.
+fn clipped_ball() -> Model {
+    let ball = builder::sphere(5.into()).unwrap();
+    let tube = builder::cylinder(3.into(), 12.into())
+        .unwrap()
+        .transformed(&Matrix4::affine_translation([
+            0.into(),
+            0.into(),
+            (-6).into(),
+        ]))
+        .unwrap();
+    boolean::intersection(&ball, &tube).unwrap().into_model()
+}
+
+/// Two caps of height one plus the central cylinder give
+/// 2π(5−1/3) + 72π = 244π/3, with either pole as reference.
+#[test]
+fn independent_sphere_charts_with_walls() {
+    use SolidPointLocation::*;
+    let lens = clipped_ball();
+    for first in [true, false] {
+        let data = change_wall_frames(&lens, first);
+        let mut count = 0;
+        for (face, record) in data["faces"].as_array().unwrap().iter().enumerate() {
+            if data["surfaces"][index(&record["surface"])]
+                .get("Sphere")
+                .is_none()
+            {
+                continue;
+            }
+            count += 1;
+            let mut raw = data.clone();
+            change_poles(&mut raw, face, true);
+            let model = replay_chart(&raw).unwrap();
+            equal_volume(
+                &model,
+                &(Real::from(244) * Real::pi() / Real::from(3)).unwrap(),
+            );
+            for (x, z, expected) in [
+                (0, 0, Inside),
+                (3, 4, Boundary),
+                (3, -4, Boundary),
+                (4, 0, Outside),
+                (0, -5, Boundary),
+                (1, 5, Outside),
+            ] {
+                assert_eq!(location(&model, x.into(), z.into()), expected);
+            }
+        }
+        assert_eq!(count, 2);
+    }
+}
+
+/// Reversing an entire band's chart requires exchanging the boundary
+/// roles. A chart with the old wire order is invalid even on a sphere
+/// whose spatial edges and edge correspondences still match.
+#[test]
+fn reversed_band_requires_ordered_trims() {
+    let mut raw: Value = serde_json::from_str(&partitioned_ball(true).to_json().unwrap()).unwrap();
+    let band = raw["faces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|f| f["inner"].get(0).is_some())
+        .unwrap();
+    let original = raw["faces"][band].clone();
+    change_poles(&mut raw, band, true);
+    let mut bad = raw.clone();
+    for field in ["outer", "inner"] {
+        bad["faces"][band][field] = original[field].clone();
+    }
+    let error = replay_chart(&bad).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            PersistenceError::Build(BuildError::InvalidSphericalTrim(_))
+        ),
+        "{error:?}"
+    );
+    let text = raw.to_string();
+    let mut limits = ArchiveLimits {
+        input_bytes: text.len() - 1,
+        ..ArchiveLimits::default()
+    };
+    assert!(matches!(
+        RawModel::from_json(&text, &limits),
+        Err(PersistenceError::ResourceLimit(ArchiveLimitExceeded {
+            resource: ArchiveResource::InputBytes,
+            ..
+        }))
+    ));
+    limits.input_bytes = text.len();
+    check_ball(
+        &RawModel::from_json(&text, &limits)
+            .unwrap()
+            .validate()
+            .unwrap(),
+    );
+}
+
+/// Reverse the partition into a void by exchanging the two opposite
+/// wire traversals of each rim. A concentric radius-six sphere bounds
+/// the material. The radius-five version has no strict clearance.
+#[test]
+fn mixed_poles_on_a_reversed_void() {
+    use SolidPointLocation::*;
+    for band in [false, true] {
+        let mut raw: Value =
+            serde_json::from_str(&partitioned_ball(band).to_json().unwrap()).unwrap();
+        let wires = raw["wires"].as_array_mut().unwrap();
+        // The partitioner emits the two traversals of each rim together.
+        assert_eq!(wires.len(), if band { 4 } else { 2 });
+        let (pairs, remainder) = wires.as_chunks_mut::<2>();
+        assert!(remainder.is_empty());
+        for pair in pairs {
+            pair.swap(0, 1);
+        }
+        for face in raw["faces"].as_array_mut().unwrap() {
+            face["orientation"] = json!("Reversed");
+        }
+        change_poles(&mut raw, 0, true);
+        let surface = raw["surfaces"].as_array().unwrap().len();
+        let outer = raw["surfaces"][0].clone();
+        raw["surfaces"].as_array_mut().unwrap().push(outer);
+        let faces = raw["faces"].as_array_mut().unwrap();
+        let id = faces.len();
+        faces.push(json!({"surface":surface,"orientation":"Forward","outer":null,"inner":[]}));
+        raw["shells"].as_array_mut().unwrap().push(json!([id]));
+        raw["solids"] = json!([{"outer":1,"voids":[0]}]);
+        let error = replay_chart(&raw).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                PersistenceError::Build(BuildError::VoidShellOutside(_))
+            ),
+            "{error:?}"
+        );
+        raw["surfaces"][surface]["Sphere"]["radius"] = json!(Real::from(6));
+        let model = replay_chart(&raw).unwrap();
+        equal_volume(
+            &model,
+            &(Real::from(364) * Real::pi() / Real::from(3)).unwrap(),
+        );
+        assert_eq!(location(&model, 0.into(), 0.into()), Outside);
+        assert_eq!(location(&model, 4.into(), 3.into()), Boundary);
+        assert_eq!(location(&model, 4.into(), 4.into()), Inside);
+        assert_eq!(location(&model, 0.into(), 6.into()), Boundary);
+    }
+}
+
+/// Start in a fresh process with one changed cap and band. Reflect
+/// across the equator, subtract a unit ball and verify both boundaries.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn cold_polar_chart_subtraction() {
+    model_replay::in_both(
+        "cold_polar_chart_subtraction",
+        "HYPERBREP_POLAR_RECEIVER",
+        || {
+            let mut raw: Value =
+                serde_json::from_str(&partitioned_ball(true).to_json().unwrap()).unwrap();
+            change_poles(&mut raw, 0, true);
+            change_poles(&mut raw, 1, false);
+            raw.to_string()
+        },
+        |text| {
+            let model = RawModel::from_json(text, &ArchiveLimits::default())
+                .unwrap()
+                .validate()
+                .unwrap();
+            let reflected = model
+                .transformed(&Matrix4::affine_nonuniform_scale([
+                    1.into(),
+                    1.into(),
+                    (-1).into(),
+                ]))
+                .unwrap();
+            check_ball(&reflected);
+            let ball = BodySet::from_solid(reflected.solids().next().unwrap());
+            let cut = boolean::difference(&ball, &builder::sphere(1.into()).unwrap()).unwrap();
+            let cold =
+                RawModel::from_json(&cut.model().to_json().unwrap(), &ArchiveLimits::default())
+                    .unwrap()
+                    .validate()
+                    .unwrap();
+            equal_volume(
+                &cold,
+                &(Real::from(496) * Real::pi() / Real::from(3)).unwrap(),
+            );
+            use SolidPointLocation::*;
+            for (x, expected) in [
+                (0, Outside),
+                (1, Boundary),
+                (2, Inside),
+                (5, Boundary),
+                (6, Outside),
+            ] {
+                assert_eq!(location(&cold, x.into(), 0.into()), expected);
+            }
+        },
+    );
+}
+
+/// The z=3 rim belongs to radius-five spheres centered at z=0 and
+/// z=6. Moving one cap to the other sphere keeps all the same edges
+/// but produces a lens or a union. Each lens cap has height two and
+/// volume 4π(5−2/3), so neither result has the original ball volume.
+#[test]
+fn a_shared_rim_does_not_prove_coincident_spheres() {
+    use SolidPointLocation::*;
+    let data: Value = serde_json::from_str(&partitioned_ball(false).to_json().unwrap()).unwrap();
+    let mut seen = [false; 2];
+    for face in 0..2 {
+        let mut raw = data.clone();
+        change_poles(&mut raw, face, false);
+        let cap = &raw["faces"][face];
+        let wire = index(&cap["outer"]);
+        let surface = index(&cap["surface"]);
+        let uses = raw["wires"][wire]["edge_uses"].as_array().unwrap();
+        let line = &raw["pcurves"][index(&raw["edge_uses"][index(&uses[0])]["pcurve"])]["Line"];
+        let u = |key: &str| serde_json::from_value::<Real>(line[key][0].clone()).unwrap();
+        let upper = hyperlimit::compare_reals(&u("end"), &u("start"), STRICT_PREDICATES)
+            .value()
+            .unwrap()
+            == std::cmp::Ordering::Greater;
+        seen[usize::from(upper)] = true;
+        raw["surfaces"][surface]["Sphere"]["center"][2] = json!(Real::from(6));
+        map_wire(&mut raw, wire, |u, v| [u, -v]);
+        let model = replay_chart(&raw).unwrap();
+        let numerator = if upper { 896 } else { 104 };
+        equal_volume(
+            &model,
+            &(Real::from(numerator) * Real::pi() / Real::from(3)).unwrap(),
+        );
+        assert_eq!(location(&model, 4.into(), 3.into()), Boundary);
+        assert_eq!(location(&model, 0.into(), 3.into()), Inside);
+        for z in [0, 6] {
+            assert_eq!(
+                location(&model, 0.into(), z.into()),
+                if upper { Inside } else { Outside }
+            );
+        }
+    }
+    assert_eq!(seen, [true, true]);
 }

@@ -5,6 +5,40 @@
 
 use crate::topology::*;
 
+/// Determine whether increasing axial parameters traverse the reference
+/// axis forward or backward. Both axes are certified unit vectors. A
+/// transverse axis gives no match. Unresolved comparisons propagate.
+fn axis_direction(axis: &Vector3, reference: &Vector3) -> Result<Option<Direction>, BuildError> {
+    if vectors_equal(axis, reference)? {
+        Ok(Some(Direction::Forward))
+    } else if vectors_equal(axis, &-reference.clone())? {
+        Ok(Some(Direction::Reversed))
+    } else {
+        Ok(None)
+    }
+}
+
+impl CertifiedSphericalCapFace {
+    /// Exchange the poles and negate latitude in the opposite frame.
+    /// The retained image, radius and material orientation stay fixed.
+    fn reversed_poles(mut self) -> Self {
+        self.axis = -self.axis;
+        self.latitude = -self.latitude;
+        self.upper = !self.upper;
+        self
+    }
+
+    /// Align the pole selection with another cap or a cylindrical wall.
+    /// A transverse axis gives no match. Numeric errors propagate.
+    pub(super) fn in_axis(self, axis: &Vector3) -> Result<Option<Self>, BuildError> {
+        Ok(match axis_direction(&self.axis, axis)? {
+            Some(Direction::Forward) => Some(self),
+            Some(Direction::Reversed) => Some(self.reversed_poles()),
+            None => None,
+        })
+    }
+}
+
 impl ArenaModelBuilder {
     /// Require a hole-free spherical face bounded by one complete
     /// latitude circuit. Increasing longitude keeps the upper pole on a
@@ -559,6 +593,42 @@ impl ArenaModelBuilder {
         Ok(outward.map(|outward| (height, outward)))
     }
 
+    /// Check two caps of one sphere in the first cap's polar frame.
+    /// They must retain opposite poles. Closed incidence supplies the
+    /// common rim for a whole sphere. A cylindrical wall instead needs
+    /// separate checks on both latitudes and their intersection radii.
+    fn paired_spherical_caps(
+        &self,
+        first_id: FaceId,
+        second_id: FaceId,
+        orientation: Orientation,
+    ) -> Result<Option<(CertifiedSphericalCapFace, CertifiedSphericalCapFace)>, BuildError> {
+        for id in [first_id, second_id] {
+            let face = self.face_ref(id)?;
+            if face.orientation != orientation
+                || self.surface_ref(face.surface)?.kind() != SurfaceKind::Sphere
+            {
+                return Ok(None);
+            }
+        }
+        let Some(first) = self.certified_spherical_cap_face(first_id)? else {
+            return Ok(None);
+        };
+        let Some(second) = self.certified_spherical_cap_face(second_id)? else {
+            return Ok(None);
+        };
+        if !points_equal(&first.center, &second.center)? {
+            return Ok(None);
+        }
+        let Some(second) = second.in_axis(&first.axis)? else {
+            return Ok(None);
+        };
+        if first.upper == second.upper || !real_values_equal(&first.radius, &second.radius)? {
+            return Ok(None);
+        }
+        Ok(Some((first, second)))
+    }
+
     /// Recognize coaxial radial clipping without planar ends. Two
     /// opposite caps plus an outward wall retain the inner cylinder.
     /// One band with a reversed wall retains the material outside it.
@@ -579,21 +649,11 @@ impl ArenaModelBuilder {
             cylinder_orientation,
         ) = match sphere_faces {
             [first_id, second_id] => {
-                let Some(first) = self.certified_spherical_cap_face(*first_id)? else {
+                let Some((first, second)) =
+                    self.paired_spherical_caps(*first_id, *second_id, Orientation::Forward)?
+                else {
                     return Ok(None);
                 };
-                let Some(second) = self.certified_spherical_cap_face(*second_id)? else {
-                    return Ok(None);
-                };
-                if first.orientation != Orientation::Forward
-                    || second.orientation != Orientation::Forward
-                    || first.upper == second.upper
-                    || !points_equal(&first.center, &second.center)?
-                    || !vectors_equal(&first.axis, &second.axis)?
-                    || !real_values_equal(&first.radius, &second.radius)?
-                {
-                    return Ok(None);
-                }
                 let (lower, upper) = if first.upper {
                     (second, first)
                 } else {
@@ -650,7 +710,7 @@ impl ArenaModelBuilder {
         };
         // The two latitudes must have equal and opposite heights below.
         // Reversing the common axis therefore preserves the whole interval.
-        if super::sphere_cylinder::axis_direction(&axis, &cylinder.axis)?.is_none()
+        if axis_direction(&axis, &cylinder.axis)?.is_none()
             || decided_model_order(compare_reals(
                 &cylinder.radius,
                 &radius,
@@ -751,7 +811,7 @@ impl ArenaModelBuilder {
         else {
             return Ok(None);
         };
-        if super::sphere_cylinder::axis_direction(&axis, &cylinder_axis)?.is_none()
+        if axis_direction(&axis, &cylinder_axis)?.is_none()
             || decided_model_order(compare_reals(
                 &cylinder_radius,
                 &radius,
@@ -896,7 +956,7 @@ impl ArenaModelBuilder {
     }
 
     /// Recognize a sphere with the requested orientation as one whole
-    /// face, two complementary caps on the same surface, or caps joined
+    /// face, two complementary caps on the same sphere, or caps joined
     /// by bands. For the two-cap case, closed shell incidence and the
     /// validated boundary images already establish the common rim.
     pub(in crate::topology) fn certified_oriented_sphere_shell(
@@ -918,36 +978,52 @@ impl ArenaModelBuilder {
                 };
                 Ok(Some((center, radius)))
             }
-            [first_id, second_id] => {
-                let first_face = self.face_ref(*first_id)?;
-                let second_face = self.face_ref(*second_id)?;
-                if first_face.orientation != orientation
-                    || second_face.orientation != orientation
-                    || first_face.surface != second_face.surface
-                {
-                    return Ok(None);
-                }
-                let Some(first) = self.certified_spherical_cap_face(*first_id)? else {
-                    return Ok(None);
-                };
-                let Some(second) = self.certified_spherical_cap_face(*second_id)? else {
-                    return Ok(None);
-                };
-                if first.upper == second.upper
-                    || !points_equal(&first.center, &second.center)?
-                    || !vectors_equal(&first.axis, &second.axis)?
-                    || !real_values_equal(&first.radius, &second.radius)?
-                {
-                    return Ok(None);
-                }
-                Ok(Some((first.center, first.radius)))
-            }
+            [first_id, second_id] => Ok(self
+                .paired_spherical_caps(*first_id, *second_id, orientation)?
+                .map(|(first, _)| (first.center, first.radius))),
             _ => self.certified_subdivided_sphere_shell(shell, orientation),
         }
     }
 
-    /// Require one cap at each pole and at least one band on the same
-    /// oriented support. Order bands by lower latitude and require exact
+    /// Compare two validated spherical supports for latitude coverage.
+    /// Return the polar direction only for an exact center and radius
+    /// match. Longitude phase is immaterial for complete turns.
+    fn spherical_chart_direction(
+        &self,
+        source: SurfaceId,
+        reference: SurfaceId,
+    ) -> Result<Option<Direction>, BuildError> {
+        if source == reference {
+            return Ok(Some(Direction::Forward));
+        }
+        let SurfaceExactData::Sphere {
+            center,
+            radius,
+            axis,
+            ..
+        } = self.surface_ref(source)?.exact_data()
+        else {
+            return Ok(None);
+        };
+        let SurfaceExactData::Sphere {
+            center: origin,
+            radius: r,
+            axis: pole,
+            ..
+        } = self.surface_ref(reference)?.exact_data()
+        else {
+            return Ok(None);
+        };
+        if !points_equal(&center, &origin)? || !real_values_equal(&radius, &r)? {
+            return Ok(None);
+        }
+        axis_direction(&axis, &pole)
+    }
+
+    /// Require a cap at each pole and at least one band on one sphere.
+    /// Measure latitudes in the first face's polar direction. Longitude
+    /// phase drops out for complete turns. Opposite poles exchange and
+    /// negate the band limits. Sort by lower latitude and require exact
     /// adjacency from cap to cap. Insertion can take quadratic work.
     pub(in crate::topology) fn certified_subdivided_sphere_shell(
         &self,
@@ -955,7 +1031,7 @@ impl ArenaModelBuilder {
         orientation: Orientation,
     ) -> Result<Option<(Point3, Real)>, BuildError> {
         let faces = &self.shell_ref(shell)?.faces;
-        let mut surface_id = None;
+        let mut reference_id = None;
         let mut lower_cap = None;
         let mut upper_cap = None;
         let mut bands: Vec<(Real, Real)> = Vec::new();
@@ -966,15 +1042,17 @@ impl ArenaModelBuilder {
             {
                 return Ok(None);
             }
-            match surface_id {
-                Some(expected) if expected != face.surface => return Ok(None),
-                Some(_) => {}
-                None => surface_id = Some(face.surface),
-            }
+            let reference = *reference_id.get_or_insert(face.surface);
+            let Some(direction) = self.spherical_chart_direction(face.surface, reference)? else {
+                return Ok(None);
+            };
             if face.inner().is_empty() {
-                let Some(cap) = self.certified_spherical_cap_face(*face_id)? else {
+                let Some(mut cap) = self.certified_spherical_cap_face(*face_id)? else {
                     return Ok(None);
                 };
+                if direction == Direction::Reversed {
+                    cap = cap.reversed_poles();
+                }
                 let slot = if cap.upper {
                     &mut upper_cap
                 } else {
@@ -994,6 +1072,10 @@ impl ArenaModelBuilder {
                 {
                     return Ok(None);
                 }
+                let (lower, upper) = match direction {
+                    Direction::Forward => (lower, upper),
+                    Direction::Reversed => (-upper, -lower),
+                };
                 let mut insertion = bands.len();
                 while insertion > 0
                     && decided_model_order(compare_reals(

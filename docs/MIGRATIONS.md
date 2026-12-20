@@ -5,6 +5,14 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperBREP spherical latitude charts (2026-12-20)
+
+Revalidate partitioned spheres and coaxial cylinder intersections
+previously rejected as `DegenerateShellVolume` or `UnsupportedSolidShell`
+when their caps or bands used different longitude origins or opposite
+poles. The validator can now establish coverage across those charts.
+Keep the original pcurves and traversal. No archive conversion is needed.
+
 ## HyperBREP periodic shell admission (2026-12-20)
 
 Handle `BuildError::SelfIntersectingSolidShell` when two rectangular

@@ -22,15 +22,18 @@ released-package qualification is inferred from the carrier inventory.
 | Geometry | Certified cases | Limits |
 | --- | --- | --- |
 | Finite cylinder | Independently shifted longitude bands and coincident wall frames, including an opposed axis, translated origin and T-junction. Subtract a strictly interior sphere and replay the cavity. | Different charts must describe the same cylinder and cover each required wall exactly once. |
-| Coaxial sphere and cylinder | One or two intersection latitudes, with coincident wall charts that can differ in origin, phase, whole turns and axis direction. Replay intersection, union and both differences, including two disjoint ends. | Requires the exact latitude, pole and disk tests for the selected shell. Paired spherical caps still need a common directed polar axis. |
+| Coaxial sphere and cylinder | One or two intersection latitudes, with coincident wall charts that can differ in origin, phase, whole turns and axis direction. Replay intersection, union and both differences, including two disjoint ends. | Requires the exact latitude, pole and disk tests for the selected shell. The two spherical caps can use opposite polar directions on the same axis line. |
 | Ring torus | One face with two closed seam edges, unequal columns and independent whole turns on either axis. A half ring can use one 180° column and two disks. | Rectangular patches in the same parameterization. Gaps fail. A repeated open cell gives `SelfIntersectingSolidShell`. The constructor still produces its usual grid. |
+| Partitioned sphere | Two complete polar caps, optionally separated by latitude bands. Each chart can shift longitude and swap poles. Outward shells and strictly contained reversed cavities replay. | All faces must lie on one sphere with a common polar axis line. Bands must cover the interval between caps exactly once. |
 | Spherical cap | One complete, consistently directed latitude loop strictly between the poles. | A regular spherical chart rectangle remains a patch. Its first edge cannot certify a cap. |
 
 The [coverage proof](ARCHITECTURE.md#coverage-in-periodic-charts) preserves
 the stored charts and shared edges. See the [regressions and limits](../../../docs/research/rustdoc-audit.md#hyperbrep-periodic-shell-validation-16-december-2026)
 for the tested partitions, replay and downstream operations. The
 [wall and torus tests](../../../docs/research/rustdoc-audit.md#hyperbrep-periodic-wall-frames-and-repeated-torus-sheets-20-december-2026)
-cover changes of reference chart and repeated sheets.
+cover changes of reference chart and repeated sheets. The
+[polar chart tests](../../../docs/research/rustdoc-audit.md#hyperbrep-independent-polar-charts-20-december-2026)
+also cover a shared rim on distinct spheres, reflection and subtraction.
 
 ## Circular revolution patch area
 
