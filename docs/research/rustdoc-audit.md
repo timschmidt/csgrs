@@ -61655,6 +61655,46 @@ Local evidence branch `rustdoc-public-injectivity-20261220` at
 `12aeee6442846c5410d1127aae7a8e2a6bba61ea` retains `docs/evidence/2026-12-20-public-injectivity`
 (24 files, 1,133,797 bytes, digest `132f6ec9ff69eb8f1daafc7544bbfc15cac05e24115693aea5eb8a3d67129084`).
 
+## Refused storage while walking retained fragments (20 December 2026)
+
+At `6e939d8bba4dc3fc35e964d890f52031f1cdaa02` neither the two-edge walk
+nor indexed adjacency reached a fallible slot reservation. The tests
+failed on an unconsumed refusal. They do not require host memory
+pressure (P6, P11, P13, P17, P35–P37).
+
+- `crates/hypercurve/src/storage.rs` shares one fallible reservation
+  path for exact vector lengths and incremental collection growth.
+  A spare vector slot needs no reservation.
+- `crates/hypercurve/src/bezier_arrangement.rs` checks reservations
+  for endpoint data, candidate maps and buckets, adjacency and chain
+  construction. It checks the sum of chain lengths and reserves all
+  indices before the final duplicate check. Storage failure remains
+  distinct from invalid traversal. This does not account for all
+  allocations inside coordinates and tangent evidence.
+- `crates/hypercurve/src/bezier_arrangement/work_tests.rs` denies
+  each of five two-slot requests, the first outgoing edge and both
+  the first vertex table and bucket reservations. It checks order,
+  counts and closure on retry with both predicate policies.
+- `crates/hypercurve/src/curve_region_boolean/certified_successor_tests.rs`
+  denies the four-index check for the intersection of two squares.
+  The dispatch trace shows a single walk. Retrying the same topology
+  gives the four directed line segments of the square [1,2]².
+
+Nine work tests and then ten tests including Boolean reconstruction
+passed. Both feature selections passed 16 focused tests and private
+HTML, JSON and expanded checks. All-feature Clippy passed.
+Descriptions covered 2,862 default and 2,930 all-feature tests.
+Each four-file inventory counted 219 documented items and 38 derived
+members. Passed 70 Hypercurve library and 70 integration cases,
+six HyperBREP extrusion tests and three HyperDRC tests. Both
+one-iteration debug Boolean runs returned checksum 20, with no
+performance claim. Formatting, 22 inventory tests and 115 integration
+digests passed. Full workflows waived.
+
+Local evidence branch `rustdoc-arrangement-storage-20261220` at
+`e7883069a0c4209983df7b364d25e13b0850fa1d` retains `docs/evidence/2026-12-20-arrangement-storage`
+(20 files, 1,139,968 bytes, digest `99fcf8036a3c575c60f06b1ed5aa179d87339edc0a20a2869d7b6a64ca3647cf`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

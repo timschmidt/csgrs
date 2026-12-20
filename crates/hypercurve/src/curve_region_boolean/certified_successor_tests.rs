@@ -9673,3 +9673,68 @@ fn circular_split_preserves_reduction_storage_refusal() {
         assert!(curve.retained_circular_conic().is_some());
     }
 }
+
+/// Intersect two squares. Denial at the final four-index uniqueness
+/// check must stop reconstruction before another walk can replace it.
+/// On retry the four directed line segments bound [1,2]² with material left.
+#[test]
+fn boolean_walk_preserves_traversal_storage_refusal() {
+    let left = square_region(0, 0, 2, 2);
+    let right = square_region(1, 1, 3, 3);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let context = CurveRegionBooleanContext::try_new(&left, &right, &policy).unwrap();
+        let topology = context.build_boolean_topology().unwrap();
+        let intersect =
+            || context.build_boolean_region_from_topology(BooleanOp::Intersection, &topology);
+        let denied = || crate::storage::with_refused_workspace(4, 4, intersect);
+        #[cfg(feature = "dispatch-trace")]
+        let result = {
+            use hyperreal::dispatch_trace;
+            dispatch_trace::reset();
+            let result = dispatch_trace::with_recording(denied);
+            let trace = dispatch_trace::take_trace();
+            assert_eq!(
+                trace.operation_count("hypercurve", "retained-endpoint-scope"),
+                1
+            );
+            result
+        };
+        #[cfg(not(feature = "dispatch-trace"))]
+        let result = denied();
+        assert!(
+            matches!(result,Err(ExactCurveError::Blocked(blocker))
+            if blocker.operation() == CurveOperation2::Boolean
+                && blocker.reason()==UncertaintyReason::StorageUnavailable),
+            "{result:?}"
+        );
+        let region = intersect().unwrap();
+        let paths = decided(crate::test_support::certified(
+            region.boundary_paths_with_policy(&policy).unwrap(),
+        ));
+        assert_eq!(paths.len(), 1);
+        let edges = paths[0].curves();
+        let corners = [pt!(1, 1), pt!(2, 1), pt!(2, 2), pt!(1, 2)];
+        assert_eq!(edges.len(), corners.len());
+        let first = edges
+            .iter()
+            .position(|edge| {
+                edge.start()
+                    .coincides_with(&corners[0].clone().into())
+                    .unwrap()
+            })
+            .unwrap();
+        for (i, corner) in corners.iter().enumerate() {
+            let edge = &edges[(first + i) % edges.len()];
+            assert!(matches!(
+                edge.geometry(),
+                Some(crate::CurveGeometry2::Line(_))
+            ));
+            assert!(edge.start().coincides_with(&corner.clone().into()).unwrap());
+            assert!(
+                edge.end()
+                    .coincides_with(&corners[(i + 1) % corners.len()].clone().into())
+                    .unwrap()
+            );
+        }
+    }
+}

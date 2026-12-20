@@ -5,10 +5,8 @@ use crate::bezier_tangent_order::{tangent_cross_sign, tangent_dot_sign};
 use crate::test_support::{after_denial, decided, sqrt_half_parameter};
 use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
 
-/// A labelled two-edge cycle needs no refinement. Distinguish a fresh zero
-/// allowance from a refusal already recorded by an enclosing operation.
-#[test]
-fn certified_cycle() {
+/// A pair of oppositely directed quadratic fragments with certified vertex IDs.
+fn two_edge_cycle() -> BezierArrangementGraph2 {
     let edge = |index, a, b| {
         BezierArrangementFragment2::new(
             index,
@@ -21,10 +19,17 @@ fn certified_cycle() {
         )
         .with_topology_vertices(Some(index), Some(1 - index))
     };
-    let graph = BezierArrangementGraph2::from_certified_fragments(vec![
+    BezierArrangementGraph2::from_certified_fragments(vec![
         edge(0, pt!(0, 0), pt!(2, 0)),
         edge(1, pt!(2, 0), pt!(0, 0)),
-    ]);
+    ])
+}
+
+/// A labelled two-edge cycle needs no refinement. Distinguish a fresh zero
+/// allowance from a refusal already recorded by an enclosing operation.
+#[test]
+fn certified_cycle() {
+    let graph = two_edge_cycle();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         for filled in [false, true] {
             let walk = || {
@@ -215,5 +220,62 @@ fn projection_refusals() {
             ),
             Classification::Uncertain(fallback)
         );
+    }
+}
+
+/// Each of the five two-slot workspaces can fail independently, including
+/// validation after both edges were walked. The first one-slot allocation
+/// grows an outgoing edge list. No attempt may change the next traversal.
+#[test]
+fn cycle_storage_refusal() {
+    let graph = two_edge_cycle();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for filled in [false, true] {
+            let walk = || {
+                graph.traverse_retained_with_successor_rule(&[Some(1), Some(0)], filled, &policy)
+            };
+            for (slots, skip) in (0..5).map(|i| (2, i)).chain([(1, 0)]) {
+                assert!(matches!(
+                    crate::storage::with_refused_workspace(slots, skip, walk),
+                    Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                ));
+                let traversal = decided(walk());
+                assert_eq!(traversal.chains().len(), 1);
+                assert!(traversal.chains()[0].is_closed());
+                assert_eq!(traversal.chains()[0].fragment_indices(), [0, 1]);
+            }
+        }
+    }
+}
+
+/// Repeat labelled edges up to the indexing threshold. Refuse the first
+/// vertex entry and the first bucket separately. Retry must preserve every
+/// opposite edge in fragment order, with its complete predecessor count.
+#[test]
+fn indexed_adjacency_storage_refusal() {
+    let graph = two_edge_cycle();
+    let endpoints: Vec<_> = graph
+        .fragments()
+        .iter()
+        .cycle()
+        .take(EXACT_ENDPOINT_BUCKET_MIN_COUNT)
+        .map(retained_topology_endpoint_data)
+        .collect();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let adjacency = || retained_tangent_adjacency(&endpoints, &policy);
+        for skip in 0..2 {
+            assert_eq!(
+                crate::storage::with_refused_workspace(1, skip, adjacency),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+            let (outgoing, predecessors) = decided(adjacency());
+            assert_eq!(outgoing.len(), endpoints.len());
+            assert_eq!(predecessors.len(), endpoints.len());
+            for i in 0..endpoints.len() {
+                let opposite: Vec<_> = (0..endpoints.len()).filter(|j| j % 2 != i % 2).collect();
+                assert_eq!(predecessors[i], opposite.len());
+                assert_eq!(outgoing[i], opposite);
+            }
+        }
     }
 }

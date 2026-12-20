@@ -5,9 +5,12 @@
 //! A branch can use a certified successor or compare outgoing derivatives,
 //! including higher-order contact at a common tangent. The result refers back
 //! to the supplied fragments. Missing evidence can leave traversal uncertain.
+//! Refusal to reserve endpoint records, adjacency or chain indices stops
+//! the walk with storage uncertainty. These checks cover collection slots.
+//! They do not bound the cost of coordinates or derivative evidence.
 
-use crate::CurvePointData2;
 use crate::policy::{classification_after_work, decided_after_work};
+use crate::{CurvePointData2, storage};
 use std::{borrow::Cow, cmp::Ordering, collections::HashMap};
 
 use crate::bezier_tangent_order::{
@@ -213,7 +216,7 @@ impl BezierArrangementGraph2 {
                 "tangent-order-immediate"
             },
         );
-        let mut endpoints = Vec::with_capacity(self.fragments.len());
+        let mut endpoints = decided!(storage::workspace(self.fragments.len()));
         for fragment in &self.fragments {
             let endpoints_for_fragment = if complete_topology_vertices {
                 retained_topology_endpoint_data(fragment)
@@ -263,7 +266,8 @@ impl BezierArrangementGraph2 {
             }
         }
 
-        let mut used = vec![false; self.fragments.len()];
+        let mut used = decided!(storage::workspace(self.fragments.len()));
+        used.resize(self.fragments.len(), false);
         let mut chains = Vec::new();
         for index in 0..self.fragments.len() {
             if predecessors[index] == 0 && !used[index] {
@@ -277,7 +281,7 @@ impl BezierArrangementGraph2 {
                     &mut used,
                     policy,
                 ) {
-                    Classification::Decided(chain) => chains.push(chain),
+                    Classification::Decided(chain) => decided!(storage::push(&mut chains, chain)),
                     Classification::Uncertain(reason) => {
                         return Classification::Uncertain(reason);
                     }
@@ -296,7 +300,7 @@ impl BezierArrangementGraph2 {
                     &mut used,
                     policy,
                 ) {
-                    Classification::Decided(chain) => chains.push(chain),
+                    Classification::Decided(chain) => decided!(storage::push(&mut chains, chain)),
                     Classification::Uncertain(reason) => {
                         return Classification::Uncertain(reason);
                     }
@@ -338,6 +342,7 @@ impl BezierArrangementChain2 {
 impl BezierArrangementTraversal2 {
     /// Collect walks after checking that each index occurs at most once across
     /// all chains. An empty collection represents a traversal with no fragments.
+    /// Storage refusal while collecting indices is distinct from a repeated index.
     pub fn new(chains: Vec<BezierArrangementChain2>) -> CurveResult<Self> {
         validate_arrangement_traversal_indices(&chains)?;
         Ok(Self { chains })
@@ -373,9 +378,16 @@ fn validate_arrangement_chain_indices(fragment_indices: &[usize]) -> CurveResult
 /// Validate each chain and reject any shared fragment index across chains. An empty set of
 /// chains is valid.
 fn validate_arrangement_traversal_indices(chains: &[BezierArrangementChain2]) -> CurveResult<()> {
-    let mut indices = Vec::new();
-    for chain in chains {
+    let count = chains.iter().try_fold(0usize, |total, chain| {
         validate_arrangement_chain_indices(chain.fragment_indices())?;
+        total
+            .checked_add(chain.len())
+            .ok_or(CurveError::UncertainFiniteCurveProjection {
+                reason: UncertaintyReason::StorageUnavailable,
+            })
+    })?;
+    let mut indices = crate::policy::require_projection(storage::workspace(count))?;
+    for chain in chains {
         indices.extend_from_slice(chain.fragment_indices());
     }
     indices.sort_unstable();
@@ -400,13 +412,16 @@ fn decided_arrangement_chain(
     }
 }
 
-/// Publish the chains after validating index uniqueness, or return an unsupported
-/// classification.
+/// Publish only after validating index uniqueness. Preserve a refused
+/// reservation separately from an unsupported chain topology.
 fn decided_arrangement_traversal(
     chains: Vec<BezierArrangementChain2>,
 ) -> Classification<BezierArrangementTraversal2> {
     match BezierArrangementTraversal2::new(chains) {
         Ok(traversal) => Classification::Decided(traversal),
+        Err(CurveError::UncertainFiniteCurveProjection { reason }) => {
+            Classification::Uncertain(reason)
+        }
         Err(_) => Classification::Uncertain(UncertaintyReason::Unsupported),
     }
 }
@@ -465,48 +480,48 @@ struct RetainedEndpointStartIndex {
     without_vertex_unkeyed: Vec<usize>,
 }
 
+/// Append in fragment order. Only a new key can require another table slot.
+/// A failed bucket allocation discards the still-private start index.
+fn push_start_index<K: Eq + std::hash::Hash>(
+    buckets: &mut HashMap<K, Vec<usize>>,
+    key: K,
+    fragment: usize,
+) -> Classification<()> {
+    if buckets.len() == buckets.capacity() && !buckets.contains_key(&key) {
+        decided!(storage::reserve(1, |count| buckets.try_reserve(count)));
+    }
+    storage::push(buckets.entry(key).or_default(), fragment)
+}
+
 impl RetainedEndpointStartIndex {
     /// Partition starts in fragment order, recording labelled starts in the vertex map as well.
-    fn new(endpoints: &[RetainedEndpointData]) -> Self {
+    /// Stop on a failed table or vector reservation before any candidate search.
+    fn new(endpoints: &[RetainedEndpointData]) -> Classification<Self> {
         let mut index = Self::default();
         for (endpoint_index, endpoint) in endpoints.iter().enumerate() {
-            if let Some(vertex) = endpoint.start_topology_vertex {
-                index
-                    .by_vertex
-                    .entry(vertex)
-                    .or_default()
-                    .push(endpoint_index);
-            }
+            let (exact, unkeyed) = if let Some(vertex) = endpoint.start_topology_vertex {
+                decided!(push_start_index(
+                    &mut index.by_vertex,
+                    vertex,
+                    endpoint_index
+                ));
+                (&mut index.with_vertex_exact, &mut index.with_vertex_unkeyed)
+            } else {
+                (
+                    &mut index.without_vertex_exact,
+                    &mut index.without_vertex_unkeyed,
+                )
+            };
             match endpoint
                 .start
                 .as_ref()
                 .and_then(exact_retained_endpoint_key)
             {
-                Some(key) => {
-                    if endpoint.start_topology_vertex.is_some() {
-                        index
-                            .with_vertex_exact
-                            .entry(key)
-                            .or_default()
-                            .push(endpoint_index);
-                    } else {
-                        index
-                            .without_vertex_exact
-                            .entry(key)
-                            .or_default()
-                            .push(endpoint_index);
-                    }
-                }
-                None => {
-                    if endpoint.start_topology_vertex.is_some() {
-                        index.with_vertex_unkeyed.push(endpoint_index);
-                    } else {
-                        index.without_vertex_unkeyed.push(endpoint_index);
-                    }
-                }
+                Some(key) => decided!(push_start_index(exact, key, endpoint_index)),
+                None => decided!(storage::push(unkeyed, endpoint_index)),
             }
         }
-        index
+        Classification::Decided(index)
     }
 
     /// Visit plausible starts until the callback returns an error. Two vertex IDs decide
@@ -1181,10 +1196,15 @@ fn retained_tangent_adjacency(
     endpoints: &[RetainedEndpointData],
     policy: &CurveContext,
 ) -> Classification<TangentAdjacency> {
-    let mut outgoing = vec![Vec::new(); endpoints.len()];
-    let mut predecessors = vec![0_usize; endpoints.len()];
-    let start_index = (endpoints.len() >= EXACT_ENDPOINT_BUCKET_MIN_COUNT)
-        .then(|| RetainedEndpointStartIndex::new(endpoints));
+    let mut outgoing = decided!(storage::workspace(endpoints.len()));
+    outgoing.resize_with(endpoints.len(), Vec::new);
+    let mut predecessors = decided!(storage::workspace(endpoints.len()));
+    predecessors.resize(endpoints.len(), 0usize);
+    let start_index = if endpoints.len() >= EXACT_ENDPOINT_BUCKET_MIN_COUNT {
+        Some(decided!(RetainedEndpointStartIndex::new(endpoints)))
+    } else {
+        None
+    };
     for (left_index, left) in endpoints.iter().enumerate() {
         let mut visit = |right_index: usize| {
             if left_index == right_index
@@ -1203,7 +1223,11 @@ fn retained_tangent_adjacency(
                 right.start.as_ref(),
                 policy,
             )? {
-                outgoing[left_index].push(right_index);
+                if let Classification::Uncertain(reason) =
+                    storage::push(&mut outgoing[left_index], right_index)
+                {
+                    return Err(reason);
+                }
                 predecessors[right_index] += 1;
             }
             Ok(())
@@ -2118,8 +2142,8 @@ fn follow_retained_tangent_ordered_chain(
         if used[current] {
             break;
         }
+        decided!(storage::push(&mut indices, current));
         used[current] = true;
-        indices.push(current);
 
         let next = decided!(successor::choose(
             current,

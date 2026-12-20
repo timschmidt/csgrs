@@ -1,4 +1,4 @@
-//! Fallible contiguous storage for curve kernels. Reservation covers the vector
+//! Fallible collection growth for curve kernels. Reservation covers collection
 //! slots. The elements may have separate allocation and work requirements.
 
 use crate::{Classification, UncertaintyReason::StorageUnavailable};
@@ -6,6 +6,27 @@ use crate::{Classification, UncertaintyReason::StorageUnavailable};
 /// Reserve all slots before forming any values. An unaddressable element
 /// layout and a refused allocation both prevent publication of the result.
 pub(crate) fn workspace<T>(len: usize) -> Classification<Vec<T>> {
+    let mut values = Vec::new();
+    decided!(reserve(len, |count| values.try_reserve_exact(count)));
+    Classification::Decided(values)
+}
+
+/// Append a value, requesting amortized growth only when the vector is full.
+pub(crate) fn push<T>(values: &mut Vec<T>, value: T) -> Classification<()> {
+    if values.len() == values.capacity() {
+        decided!(reserve(1, |count| values.try_reserve(count)));
+    }
+    values.push(value);
+    Classification::Decided(())
+}
+
+/// Run a fallible reservation for the requested additional slots. A failed
+/// layout or allocation is a storage refusal. Tests can refuse one request
+/// before the allocator runs, on the current thread only.
+pub(crate) fn reserve(
+    len: usize,
+    allocate: impl FnOnce(usize) -> Result<(), std::collections::TryReserveError>,
+) -> Classification<()> {
     #[cfg(test)]
     if let Some((size, skip)) = REFUSAL.get()
         && size == len
@@ -16,11 +37,10 @@ pub(crate) fn workspace<T>(len: usize) -> Classification<Vec<T>> {
         }
         REFUSAL.set(Some((size, skip - 1)));
     }
-    let mut values = Vec::new();
-    if values.try_reserve_exact(len).is_err() {
-        return Classification::Uncertain(StorageUnavailable);
+    match allocate(len) {
+        Ok(()) => Classification::Decided(()),
+        Err(_) => Classification::Uncertain(StorageUnavailable),
     }
-    Classification::Decided(values)
 }
 
 /// Reserve the full slice before cloning the elements.
@@ -33,7 +53,7 @@ pub(crate) fn copy<T: Clone>(values: &[T]) -> Classification<Vec<T>> {
 #[cfg(test)]
 thread_local! {
     /// Requested slot count and number of matching reservations to skip on this test thread.
-    static REFUSAL: std::cell::Cell<Option<(usize,usize)>> = const { std::cell::Cell::new(None) };
+    static REFUSAL: std::cell::Cell<Option<(usize, usize)>> = const { std::cell::Cell::new(None) };
 }
 
 /// Skip the given number of reservations of this length. Deny the next one and require the query to
