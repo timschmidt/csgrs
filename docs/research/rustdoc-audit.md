@@ -61856,6 +61856,40 @@ Local evidence branch `rustdoc-derivative-workspace-20261220` at
 `110ca9af97307465643d3c95bf0a6ca3a5edd75c` retains `docs/evidence/2026-12-20-derivative-workspace`
 (20 files, 1,151,725 bytes, digest `9d840df8ab594b9d2e1244e3251ad72a62c5164bc4f226d5b8547e75aa8a31b7`).
 
+## Hyperdynamics command paths and private fuzz documentation (20 December 2026)
+
+At `5932e5f3d05e88c8872569d377f91100eee0be0f` the first example in
+`crates/hyperdynamics/fuzz/README.md` omitted its working directory.
+From the repository root its manifest selected `csgrs-fuzz`.
+Both blocks now run from the root and identify the intended package.
+`scripts/test-adversarial-drivers.py` reproduces three path mismatches
+on the original commands and checks both targets including the run
+indented under the Linux linker flags.
+
+Reviewed the separate working directories and target selections in
+`crates/hyperlimit/fuzz/README.md`,
+`crates/hyperlattice/fuzz/README.md` and
+`crates/hyperlattice/fuzz/run_fuzzing.md`. The representation
+targets have the same name. Their oracles, inputs and benchmark
+recipes differ. Each workspace had separate private HTML and JSON.
+All nine binaries passed the rendered and source checks with 120
+documented items and 35 derived trait members without direct prose
+for formatting, cloning, decoding or size hints. The inventories
+omit some helpers inside anonymous constants.
+
+Both Python modes passed nine driver tests. The two Hyperdynamics
+commands passed three deterministic tests, and the nested Clippy
+check passed. Cargo-fuzz 0.13.2 listed all nine targets. Each
+Hyperdynamics target completed 16 development runs from two
+eight-byte seeds with compressed debug sections. These smoke tests
+do not measure release performance or reproduce a full campaign.
+Formatting, three property tests, five evidence tests, 22 inventory
+cases and 115 integration digests passed. Full workflows waived.
+
+Local evidence branch `rustdoc-dynamics-guide-20261220` at
+`51724c1665cd3a7eaa33e83c1c873d4170ffeffd` retains `docs/evidence/2026-12-20-dynamics-guide`
+(22 files, 532,690 bytes, digest `ae21da0c850d42d033c4ec20eed66d253266d00eb5b51a5f17fd04d1dd9e776a`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

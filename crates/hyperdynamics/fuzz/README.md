@@ -3,18 +3,23 @@
 `coordinate_change` checks the Hypersolve chart and Hyperdynamics consumer together.
 Eight bytes select a unimodular shear, translation, polynomial evaluation point,
 time and constant velocity. Independent integer formulas check transformed
-nonlinear values and Jacobians. Each input also rejects a wrong inverse and a
-graph budget one work unit short, retries with the exact measured allowance, replays the field/chart, and certifies then transports a
-constant-flow step and one to four whole-horizon segments with independent exact
-endpoints in both coordinate systems. All selected cases must
-complete; deliberate failure controls do not count as geometric success.
+nonlinear values and Jacobians. Each case rejects a wrong inverse and checks
+that a graph budget one unit short fails. It retries with the measured allowance,
+replays the field and chart, and checks the transported constant-flow step.
+For an evolution of one to four segments, the oracle checks exact endpoints
+in both coordinate systems. All selected cases must complete. Deliberate
+failure controls do not count as geometric success.
+
+Run both sets of commands from the repository root. The nested manifest
+and `--fuzz-dir` select Hyperdynamics. The root `fuzz/` package exercises
+other targets.
 
 ```sh
-cargo test --locked --features coordinates,serde --test field_coordinates translated_shears_match_integer_flow_and_work_boundaries
-cargo check --locked --manifest-path fuzz/Cargo.toml --bins
-cargo clippy --locked --manifest-path fuzz/Cargo.toml --bins -- -D warnings
-cargo +nightly fuzz build coordinate_change --fuzz-dir fuzz
-cargo +nightly fuzz run coordinate_change --fuzz-dir fuzz -- \
+cargo test --locked -p hyperdynamics --features coordinates,serde --test field_coordinates translated_shears_match_integer_flow_and_work_boundaries
+cargo check --locked --manifest-path crates/hyperdynamics/fuzz/Cargo.toml --bins
+cargo clippy --locked --manifest-path crates/hyperdynamics/fuzz/Cargo.toml --bins -- -D warnings
+cargo +nightly fuzz build coordinate_change --fuzz-dir crates/hyperdynamics/fuzz
+cargo +nightly fuzz run coordinate_change --fuzz-dir crates/hyperdynamics/fuzz -- \
   -runs=10000 -max_len=8 -max_total_time=60 -seed=20261113
 ```
 
@@ -40,13 +45,12 @@ eighth byte selects one of two independent integer oracles.
 
 Both families retry limited requests with the same field and remaining
 arithmetic budget. The ordinary integration suite exercises 126 deterministic
-configurations, including ties, signed time, and capped last steps. Run the fixtures or the
-ASan campaign from `crates/hyperdynamics`.
+configurations, including ties, signed time, and capped last steps.
 
 ```sh
-cargo test --locked --features reachability --test reachability_policy
+cargo test --locked -p hyperdynamics --features reachability --test reachability_policy
 RUSTFLAGS='-C link-arg=-Wl,--compress-debug-sections=zlib' \
-  cargo +nightly fuzz run reachability_policy -- -runs=10000 -max_len=8 -max_total_time=60 -seed=20261118
+  cargo +nightly fuzz run reachability_policy --fuzz-dir crates/hyperdynamics/fuzz -- -runs=10000 -max_len=8 -max_total_time=60 -seed=20261118
 ```
 
 The Linux CI campaign compresses ELF debug sections at link time to retain

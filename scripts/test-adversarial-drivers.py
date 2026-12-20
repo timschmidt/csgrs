@@ -74,7 +74,7 @@ if "fuzz" in args and "run" in args and os.getenv("FAIL_TARGET") in args:
         manifest = tomllib.loads((ROOT / directory / "Cargo.toml").read_text())
         targets = {item["name"] for item in manifest["bin"]}
         guide = (ROOT / directory / "README.md").read_text()
-        commands = re.findall(r"^cargo (?:\+nightly )?fuzz run (.+)$", guide, re.MULTILINE)
+        commands = re.findall(r"^[ \t]*cargo (?:\+nightly )?fuzz run (.+)$", guide, re.MULTILINE)
         self.assertTrue(commands, directory)
         examples = set()
         for command in commands:
@@ -87,14 +87,17 @@ if "fuzz" in args and "run" in args and os.getenv("FAIL_TARGET") in args:
 
     def test_nested_guide_commands(self):
         """Both Cargo and cargo-fuzz should target the package named by each guide."""
-        for crate in ("hyperevolution", "hypergraphics", "hyperpack", "hyperparts",
+        for crate in ("hyperdynamics", "hyperevolution", "hypergraphics", "hyperpack", "hyperparts",
                       "hyperphysics", "hypersdf"):
             directory = Path("crates") / crate / "fuzz"
-            guide, _, _ = self.check_guide_runs(directory)
+            guide, targets, examples = self.check_guide_runs(directory)
             with self.subTest(directory=directory):
                 manifests = re.findall(r"^cargo check .*?--manifest-path (\S+) --bins$",
                                        guide, re.MULTILINE)
                 self.assertEqual(manifests, [str(directory / "Cargo.toml")])
+                if crate == "hyperdynamics":
+                    # Include the run indented under the linker flags.
+                    self.assertEqual(examples, targets)
                 if crate == "hyperparts":
                     # This standalone package ignores its generated lockfile.
                     self.assertNotRegex(guide, r"(?m)^cargo check .*--locked\b")
