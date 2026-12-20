@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import check_verification_acceptance as acceptance  # noqa: E402
+import verify_verus as verus  # noqa: E402
 import test_rejections as kernels  # noqa: E402
 import test_structural_rejections as structural  # noqa: E402
 # Keep dependency identity checks on the existing CI acceptance-test entry point.
@@ -43,6 +44,64 @@ class MutationTests(unittest.TestCase):
                       patch.object(subprocess, "run", side_effect=[baseline, AssertionError("ran ambiguous mutation")])):
                     with self.assertRaisesRegex(RuntimeError, "not unique"):
                         suite.main()
+
+
+class ProofScopeTests(unittest.TestCase):
+    """Require unique proof identities and explicit obligations before running Verus."""
+
+    def setUp(self):
+        """Use an independent scope so no test rewrites the tracked ledger."""
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.path = self.root / "verification/scope.json"
+        self.path.parent.mkdir()
+        self.scope = json.loads((verus.ROOT / "verification/scope.json").read_text())
+
+    def check_rejected(self, raw):
+        """A malformed scope must stop before preparing dependencies or publishing a report."""
+        self.path.write_text(raw)
+        with (patch.object(verus, "ROOT", self.root),
+              patch.object(verus, "REPORTS", self.root / "reports"),
+              patch.object(verus, "verifier", return_value=Path("verus")),
+              patch.object(verus, "prepare_dependencies", side_effect=AssertionError("started proof")),
+              self.assertRaises(RuntimeError)):
+            verus.verify(False)
+
+    def test_unique_proof_names(self):
+        """An executable or theorem contributes once, even across the two lists."""
+        for key in ("verified_executable_contracts", "verified_model_theorems"):
+            for other in ("verified_executable_contracts", "verified_model_theorems"):
+                with self.subTest(key=key, other=other):
+                    scope = copy.deepcopy(self.scope)
+                    scope[key].append(scope[other][0])
+                    self.check_rejected(json.dumps(scope))
+
+    def test_explicit_obligations(self):
+        """An absent workload or repeated area cannot support a completion claim."""
+        for key in ("verified_executable_contracts", "verified_model_theorems", "obligations"):
+            for value in ([], None, "missing", [""]):
+                with self.subTest(key=key, value=value):
+                    self.check_rejected(json.dumps({**self.scope, key: value}))
+        group = self.scope["obligations"][0]
+        for change in ({"area": " "}, {"status": ""}, {"status": "complete"}):
+            with self.subTest(change=change):
+                groups = [{**group, **change}]
+                if change.get('status') == 'complete':
+                    groups.append(group)
+                self.check_rejected(json.dumps({**self.scope, "obligations": groups}))
+
+    def test_ambiguous_scope_json(self):
+        """A repeated JSON field must not replace the original obligation list."""
+        raw = json.dumps(self.scope)
+        self.check_rejected('{"obligations": [], ' + raw[1:])
+
+    def test_checked_in_scope(self):
+        """Keep the documented production, model and work-group counts tied to the ledger."""
+        self.assertEqual(len(self.scope["verified_executable_contracts"]), 95)
+        self.assertEqual(len(self.scope["verified_model_theorems"]), 119)
+        self.assertEqual(len(self.scope["obligations"]), 13)
+        self.assertEqual(verus.read_scope(verus.ROOT), self.scope)
 
 
 class AcceptanceTests(unittest.TestCase):

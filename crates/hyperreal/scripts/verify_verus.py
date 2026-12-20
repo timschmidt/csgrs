@@ -12,12 +12,11 @@ import sys
 import tempfile
 import zipfile
 
-from check_verification_acceptance import check_acceptance, qualification_inputs
+from check_verification_acceptance import check_acceptance, qualification_inputs, unique_fields
 from verus_dependencies import prepare_dependencies, check_dependency_identity, sha256
 
 ROOT = Path(__file__).resolve().parents[1]
 PIN = json.loads((ROOT / "verification/toolchain.json").read_text())
-SCOPE = json.loads((ROOT / "verification/scope.json").read_text())
 INSTALL = ROOT / "target/verus" / PIN["version"]
 DEFAULT_VERUS = INSTALL / "verus-x86-linux/verus"
 REPORTS = ROOT / "target/verification"
@@ -92,15 +91,49 @@ def install(archive):
     print(DEFAULT_VERUS)
 
 
+def read_scope(root):
+    """Validate the scope of this run before counting contracts or open obligations."""
+    scope = json.loads((root / "verification/scope.json").read_text(), object_pairs_hook=unique_fields)
+    if not isinstance(scope, dict):
+        raise RuntimeError("Expected a proof scope object")
+
+    def entries(key):
+        """An absent inventory cannot establish coverage or completion."""
+        rows = scope.get(key)
+        if not isinstance(rows, list) or not rows:
+            raise RuntimeError(f"Expected a nonempty list for {key}")
+        return rows
+
+    def record(name, seen, kind):
+        """Require a distinct nonblank identifier in the given inventory."""
+        if not isinstance(name, str) or not name.strip() or name != name.strip() or name in seen:
+            raise RuntimeError(f"Invalid or duplicate {kind}: {name!r}")
+        seen.add(name)
+
+    names = set()
+    for key in ("verified_executable_contracts", "verified_model_theorems"):
+        for name in entries(key):
+            record(name, names, "proof name")
+    areas = set()
+    for group in entries("obligations"):
+        if not isinstance(group, dict):
+            raise RuntimeError("Expected an obligation object")
+        record(group.get("area"), areas, "obligation area")
+        status = group.get("status")
+        if not isinstance(status, str) or not status.strip():
+            raise RuntimeError(f"Missing status for {group['area']}")
+    return scope
+
+
 def verify(require_complete):
     """Verify the connected production kernels and models, check proof and dependency identity, and write the report. The completion gate additionally requires baseline qualification."""
-    path = verifier()
-
     def source_hashes():
         """Bind the assessment itself alongside the inputs it must qualify."""
         return qualification_inputs(ROOT, include_assessment=True)
 
     before = source_hashes()
+    scope = read_scope(ROOT)
+    path = verifier()
     REPORTS.mkdir(parents=True, exist_ok=True)
     dependency_args, dependencies = prepare_dependencies(ROOT, PIN, REPORTS)
     command = [
@@ -123,7 +156,7 @@ def verify(require_complete):
     ):
         raise RuntimeError(f"Incomplete or failed verification: {verified}")
     details = report["func-details"]
-    for name in SCOPE["verified_executable_contracts"] + SCOPE["verified_model_theorems"]:
+    for name in scope["verified_executable_contracts"] + scope["verified_model_theorems"]:
         if f"hyperreal_proofs::{name}" not in details:
             raise RuntimeError(f"Expected contract or theorem missing from Verus output: {name}")
     if before != source_hashes():
@@ -134,14 +167,14 @@ def verify(require_complete):
         "verus": report["verus"],
         "verification_results": verified,
         "sources": before,
-        "scope": SCOPE,
+        "scope": scope,
         "dependencies": dependencies,
     }
     (REPORTS / "evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
     print(f"Verus: {verified['verified']} verification units verified, 0 errors; "
-          f"{len(SCOPE['verified_executable_contracts'])} production contracts; "
-          f"{len(SCOPE['verified_model_theorems'])} arithmetic model theorems.")
-    pending = [item for item in SCOPE["obligations"] if item["status"] != "complete"]
+          f"{len(scope['verified_executable_contracts'])} production contracts; "
+          f"{len(scope['verified_model_theorems'])} arithmetic model theorems.")
+    pending = [item for item in scope["obligations"] if item["status"] != "complete"]
     if pending:
         print(f"Full-crate proof incomplete: {len(pending)} obligation groups remain open.")
     if require_complete:

@@ -35,7 +35,12 @@ The proof runner always passes `--no-cheating` and verifies the entire
 [`lib.rs`](lib.rs) proof target. It accepts no options to skip modules, lifetime
 checking, or proof checking. It checks the JSON result and the presence of all
 listed kernel contracts and model theorems, and records output and source
-hashes under `target/verification/`. If sources change during verification, it
+hashes under `target/verification/`. Each run reads the scope after taking
+its initial source hashes. The contract, theorem and obligation lists
+must each contain entries. A proof name may appear only once across both
+proof lists. Each obligation needs a distinct area and an explicit status.
+Only `complete` closes an area. Repeated JSON fields are rejected.
+If sources change during verification, the runner
 rejects the result. These are proof-target checks, not a whole-crate coverage
 measurement.
 

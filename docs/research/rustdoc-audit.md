@@ -60888,6 +60888,34 @@ Local evidence branch `rustdoc-empty-products-20261220` at
 `a64d346fca9922ef308058fa4d37d6f69805902a` retains `docs/evidence/2026-12-20-empty-products`
 (31 files, 603,114 bytes, digest `bb9b6c6eefa2daadd10423cad8ddd071db217f012da7e7c3c1801f24a24404ef`).
 
+## Hyperreal proof inventory (20 December 2026)
+
+On `d933a3691e1adc385b717b909cdb5235d000016b`, repeating one executable and removing
+all obligations in a disposable copy raised the production count to 96
+and hid the open groups without changing the 614 verified units.
+`crates/hyperreal/scripts/verify_verus.py` now reads the scope within
+the source check, rejects duplicate JSON keys and requires nonempty
+lists, distinct proof names across both categories, distinct areas and
+explicit statuses. Only an exact complete status closes a group.
+`crates/hyperreal/verification/test_acceptance.py` caught 20 malformed
+cases before verification. The two original changes independently
+failed without replacing the last valid report. All 20 acceptance
+and five dependency tests passed in normal and optimized Python.
+
+Compared `crates/hyperreal/verification/README.md` and
+`crates/hyperreal/verification/scope.json` with two pinned runs.
+All 95 executable and 119 model names occur in 390 local details.
+Both runs verified 614 units with zero errors and agreed on 413
+input digests. The full gate still refused eight partial and five
+unverified areas and pending baseline qualification. These checks
+cannot establish the completeness of the listed obligations or
+production semantics (P6, P35–P38). Formatting, 22 inventory tests
+and 115 integration digests passed. Full workflows waived.
+
+Local evidence branch `rustdoc-proof-scope-20261220` at
+`7a13f91ebe66e0c567baffbd467d56fea6d26824` retains `docs/evidence/2026-12-20-proof-scope`
+(24 files, 848,513 bytes, digest `234708b974d4f84a22376a293b1ed04276227bf311f8d3d1e29885d1b1bf8fbd`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
