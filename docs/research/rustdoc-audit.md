@@ -61990,6 +61990,33 @@ Local evidence branch `rustdoc-interval-boundaries-20261220` at
 `b227074f7af4abb670cab500c736b9fb626908e6` retains `docs/evidence/2026-12-20-interval-boundaries`
 (66 files, 2,390,657 bytes, digest `45d492182ff1b80678110a618168dad7638b0df9d0d89b6551471e947ab5599c`).
 
+## Hyperdynamics diagnostic provenance (20 December 2026)
+
+At `043cd16aa55c6569d7a014776bb8027a96bec0a7` the all-feature production run missed typed
+conversions and source chains used to explain failed enclosures.
+Reviewed the new `crates/hyperdynamics/tests/error_sources.rs` and
+the changed rejection case in `crates/hyperdynamics/tests/rk_proposal.rs`
+against the field, proposal and solver implementations (P6, P30,
+P35–P37). Eight tests construct public errors, check downcastable
+causes and distinguish local errors from wrappers. These conversions
+do not establish reachability from a particular trajectory. The RK4
+case separately follows an actual failed native evaluation to its
+stored domain error. Six initial test expectations assumed the
+Cartesian layer displayed a scalar variant name. Corrected them to
+check the scalar message and retained the typed checks.
+
+All 216 parent and 224 final instrumented cases passed. Production
+coverage rose from 5,070 to 5,276 of 5,473 lines, 4,689 to 4,933 of
+5,641 regions and 593 to 644 of 665 functions. Both gates exited 1.
+Branches were unmeasured. Clippy, private HTML, JSON and expanded
+tests passed with rk-proposal alone (2 and 14) and all features
+(8 and 15). Formatting, 22 inventory regressions and 115 integration
+digests passed. Full workflows waived.
+
+Local evidence branch `rustdoc-dynamics-causes-20261220` at
+`b838799a9ff8d47958d6c821110d2ac2acea2992` retains `docs/evidence/2026-12-20-dynamics-causes`
+(34 files, 1,312,087 bytes, digest `67cf40aa78f4a996bb9a08913279f9cc42ef15489d8219b18c82f1f6781fd56f`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

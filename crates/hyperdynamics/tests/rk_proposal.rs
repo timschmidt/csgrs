@@ -488,6 +488,19 @@ fn proposal_failure_preserves_original_request_stages_and_native_fallback() {
             source: FloatProposalError::NativeDomain { .. }
         }
     ));
+    // Follow the actual rejected stage through both public error layers.
+    let diagnostic = std::error::Error::source(&failure)
+        .unwrap()
+        .downcast_ref::<Rk4Error>()
+        .unwrap();
+    assert!(std::ptr::eq(diagnostic, failure.error()));
+    assert_eq!(failure.to_string(), diagnostic.to_string());
+    assert!(matches!(
+        std::error::Error::source(diagnostic)
+            .unwrap()
+            .downcast_ref::<FloatProposalError>(),
+        Some(FloatProposalError::NativeDomain { .. })
+    ));
     assert_eq!(failure.trace().stages().len(), 1);
     assert!(failure.trace().stages()[0].derivative().is_none());
     assert_eq!(failure.proposer().field().identity(), original.identity());
