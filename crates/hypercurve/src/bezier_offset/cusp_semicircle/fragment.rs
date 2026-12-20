@@ -148,6 +148,41 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         }))
     }
 
+    /// Restrict to two cuts already proved in ascending order on this
+    /// chart. Replay the original range and both selected maps before
+    /// sharing a whole fragment or inheriting its surviving tangencies.
+    /// A policy mismatch, withdrawn permission or work refusal leaves
+    /// the original fragment unchanged and returns the blocker.
+    pub(crate) fn restrict_certified(
+        &self,
+        start: &BezierAlgebraicCuspSemicircleParameter2,
+        end: &BezierAlgebraicCuspSemicircleParameter2,
+        reversed: bool,
+        policy: &CurveContext,
+    ) -> CurveResult<Self> {
+        self.validate_policy(policy)?;
+        require_projection(self.consume_policy(policy))?;
+        require_projection(start.consume_policy(policy)?)?;
+        require_projection(end.consume_policy(policy)?)?;
+        if start.shares_exact_evidence(self.start_parameter())
+            && end.shares_exact_evidence(self.end_parameter())
+        {
+            return Ok(if reversed == self.is_reversed() {
+                self.clone()
+            } else {
+                self.reversed()
+            });
+        }
+        Ok(Self::from_certified_range(
+            self.semicircle().clone(),
+            start.clone(),
+            end.clone(),
+            reversed,
+            policy,
+        )
+        .inherit_certified_tangent_endpoints(self))
+    }
+
     /// Builds a range already certified by the authoritative construction
     /// that produced its mapped endpoint.
     ///

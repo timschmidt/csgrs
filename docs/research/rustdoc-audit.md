@@ -61395,6 +61395,44 @@ Local evidence branch `rustdoc-carrier-cut-order-20261220` at
 `dfd55b239dc0749a9babb2482266066b0c69b737` retains `docs/evidence/2026-12-20-carrier-cut-order`
 (18 files, 1,121,103 bytes, digest `08ea2905bc0672fbdae522fbe9f56021c33cdf20035e5f90588f648b27325dd9`).
 
+## Evidence in certified support restriction (20 December 2026)
+
+At `93978a73c17354ce99f19c50840e0ce4cf2afa10` a complete chord, a circle with a
+qualified frame and an exact frame cut by a qualified overlap each
+returned `Certified` in a new observation. They depend on earlier
+`Approximate512Consumed` evidence (P6, P8, P9, P14, P19, P35–P37).
+
+In `crates/hypercurve/src/curve_support.rs` even an unchanged
+chord now consumes its source. Partial chords already checked
+both cuts and their common support. In
+`crates/hypercurve/src/bezier_offset/cusp_semicircle/fragment.rs`
+a certified restriction replays the range and both maps before
+sharing the original fragment or selecting a subarc. The caller
+still proves order and membership. Reversal changes traversal
+while preserving the ascending source parameters.
+
+`crates/hypercurve/src/bezier_offset/conversion_tests.rs` registers
+`crates/hypercurve/src/bezier_offset/conversion_tests/support_restriction.rs`.
+Both directions check retained cuts, incompatible policies, withdrawn
+permission, denied work and fresh replay. The quarter-circle chart
+maps t = 1/3 to 1/4. Both restrictions at that cut must retain its
+qualification even though the frame alone is strict.
+
+Six focused tests passed. Both profiles passed eight library cases,
+private HTML and JSON and expanded helper checks. Default and
+all-feature registrations had documentation for 2,855/2,855 and
+2,923/2,923 tests. The affected private inventories each had 209
+documented items and two derived members. All-feature Clippy,
+147 integration cases and 102 library tests passed. Both batch paths
+gave checksum 20 in one debug iteration, without a performance claim.
+Six HyperBREP extrusions, three HyperDRC board cases, formatting,
+22 inventory tests and 115 integration digests passed. Full workflows
+waived.
+
+Local evidence branch `rustdoc-support-restriction-20261220` at
+`67efad0a0bb04bc607860aed3d3e1267df79bafc` retains `docs/evidence/2026-12-20-support-restriction`
+(20 files, 1,124,762 bytes, digest `84262d0b671b586432a452516e192e7162d13c9f372ef23dd0b852201269c585`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

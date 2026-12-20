@@ -62051,6 +62051,9 @@ mod chord_pair_replay;
 /// Replay of support construction, transformations and restrictions.
 mod chord_builders;
 
+/// Consumption of exact and qualified chart evidence during subdivision.
+mod support_restriction;
+
 /// Chord tangent decisions across retained policies and work scopes.
 mod tangent_replay;
 

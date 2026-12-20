@@ -210,6 +210,8 @@ impl CurveSupport2 {
     /// polynomial fiber. Polynomial callers must provide both certified
     /// endpoint images; callers needing their evaluation use
     /// `restrict_with_policy` and preserve any resulting typed blocker.
+    /// Even an unchanged chord or semicircle consumes its construction
+    /// evidence. Incompatible policies and work refusals stop publication.
     pub(crate) fn restrict_certified(
         &self,
         range: CurveParameterRange2,
@@ -312,6 +314,7 @@ impl CurveSupport2 {
                     };
                     if start.is_endpoint_of(chord, true) && end.is_endpoint_of(chord, false) {
                         chord.validate_policy(policy)?;
+                        crate::policy::require_projection(chord.consume_policy(policy))?;
                         let fragment = BezierSplitFragment2::AlgebraicChord(chord.clone());
                         return if reversed {
                             fragment.reversed()
@@ -332,27 +335,9 @@ impl CurveSupport2 {
                     ) else {
                         return Err(CurveError::InvalidCurveParameter);
                     };
-                    if start.shares_exact_evidence(source.start_parameter())
-                        && end.shares_exact_evidence(source.end_parameter())
-                    {
-                        let fragment =
-                            BezierSplitFragment2::AlgebraicCuspSemicircle(source.clone());
-                        return if reversed == source.is_reversed() {
-                            Ok(fragment)
-                        } else {
-                            fragment.reversed()
-                        };
-                    }
-                    BezierSplitFragment2::AlgebraicCuspSemicircle(
-                        crate::BezierAlgebraicCuspSemicircleFragment2::from_certified_range(
-                            source.semicircle().clone(),
-                            start.clone(),
-                            end.clone(),
-                            false,
-                            policy,
-                        )
-                        .inherit_certified_tangent_endpoints(source),
-                    )
+                    return source
+                        .restrict_certified(start, end, reversed, policy)
+                        .map(BezierSplitFragment2::AlgebraicCuspSemicircle);
                 }
             }
         };
