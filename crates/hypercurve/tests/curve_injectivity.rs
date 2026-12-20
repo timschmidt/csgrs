@@ -108,3 +108,68 @@ fn provisional_near_joins_do_not_author_an_injectivity_certificate() {
     assert_eq!(provisional.certainty(), CurveCertainty::Certified);
     assert!(!provisional.into_unverified().unwrap());
 }
+
+/// A weighted span increases in x and a polynomial span retraces.
+/// Both queries must attribute cancellation to the original family and
+/// recover their distinct Boolean results on retry. A cancelled callback
+/// must see the refusal even before the enclosing scope checks publication.
+/// Repeat on the same geometry after the successful retry fills its caches.
+fn check_injectivity_cancellation(fragment: bool) {
+    use hypercurve::{
+        CancellationToken, CurveOperation2, ExactCurveError, PredicatePolicy, QuadraticBezier2,
+        RationalBezier2, UncertaintyReason, WorkBudget, WorkKind, evaluate_with_cancellable_budget,
+    };
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let curve = Curve2::from(
+            RationalBezier2::try_new(
+                vec![point(0, 0), point(1, 1), point(2, 0)],
+                vec![Real::one(), Real::from(2), Real::one()],
+            )
+            .unwrap(),
+        );
+        let retraced = Curve2::from(QuadraticBezier2::new(point(0, 0), point(1, 1), point(0, 0)));
+        for (curve, expected) in [(curve, true), (retraced, false)] {
+            let span = fragment.then(|| &curve.native_bezier_fragments().unwrap()[0]);
+            let query = || match span {
+                Some(span) => span.has_certified_injective_axis(),
+                None => curve.has_certified_injective_image(),
+            };
+            for _ in 0..2 {
+                let token = CancellationToken::new();
+                let denied =
+                    evaluate_with_cancellable_budget(policy, WorkBudget::UNLIMITED, &token, || {
+                        token.cancel();
+                        match query() {
+                            Err(ExactCurveError::Blocked(blocker)) => {
+                                assert_eq!(blocker.operation(), CurveOperation2::Classification);
+                                assert_eq!(blocker.family(), Some(curve.family()));
+                                assert_eq!(blocker.counterpart_family(), None);
+                                assert_eq!(blocker.reason(), UncertaintyReason::BudgetExhausted);
+                            }
+                            other => panic!("lost injectivity cancellation {other:?}"),
+                        }
+                    });
+                assert_eq!(denied.result.unwrap_err().kind(), WorkKind::Cancellation);
+                let fresh = CancellationToken::new();
+                let retry =
+                    evaluate_with_cancellable_budget(policy, WorkBudget::UNLIMITED, &fresh, query);
+                assert_eq!(
+                    retry.result.unwrap().certified().unwrap().unwrap(),
+                    expected
+                );
+            }
+        }
+    }
+}
+
+/// Reject cancellation at the complete curve even with its evaluators prepared.
+#[test]
+fn whole_curve_injectivity_preserves_cancellation() {
+    check_injectivity_cancellation(false);
+}
+
+/// The native fragment must preserve the same refusal as its parent curve.
+#[test]
+fn native_axis_injectivity_preserves_cancellation() {
+    check_injectivity_cancellation(true);
+}

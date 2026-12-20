@@ -2,7 +2,7 @@
 
 use std::cmp::Ordering;
 
-use super::Curve2;
+use super::{Curve2, CurveOperation2, ExactCurveError, curve_operation_with_work};
 use crate::classify::compare_reals;
 use crate::{Axis2, Classification, CurveContext, ExactCurveResult, Point2, Real};
 
@@ -19,10 +19,19 @@ impl Curve2 {
     ///
     /// `false` means no certificate was established, never that the curve
     /// self-intersects. All decisions are strict, even inside a provisional
-    /// scope. Unresolved facts remain retryable; no negative result is cached.
+    /// scope. This query does not cache negative results. Exhausted work
+    /// or cancellation blocks classification even on a prepared curve.
     pub fn has_certified_injective_image(&self) -> ExactCurveResult<bool> {
+        curve_operation_with_work(CurveOperation2::Classification, Some(self.family()), || {
+            self.strict_injective_image()
+        })
+    }
+
+    /// Follow restrictions under the outer work check. A missing evaluator
+    /// can decline the proof, but an explicit resource refusal must propagate.
+    fn strict_injective_image(&self) -> ExactCurveResult<bool> {
         if let Some((source, _, _)) = self.source_restriction() {
-            return source.has_certified_injective_image();
+            return source.strict_injective_image();
         }
         let policy = CurveContext::STRICT;
         if let Some(view) = self.analytic_parallel() {
@@ -30,7 +39,12 @@ impl Curve2 {
                 .parallel()
                 .range_has_certified_injective_axis(view.range(), &policy));
         }
-        let Classification::Decided(spans) = self.rational_evaluators_with_policy(&policy)? else {
+        let Some(spans) = ExactCurveError::decided_for(
+            CurveOperation2::Classification,
+            self.family(),
+            crate::policy::optional_predicate(self.rational_evaluators_with_policy(&policy)?),
+        )?
+        else {
             return Ok(false);
         };
         let [first, rest @ ..] = spans else {

@@ -134,7 +134,7 @@ pub(crate) fn retained_circular_support(
 }
 
 /// Identifies the native span family for restrictions and exact-operation diagnostics.
-const fn subcurve_family(curve: &BezierSubcurve2) -> CurveFamily2 {
+pub(crate) const fn subcurve_family(curve: &BezierSubcurve2) -> CurveFamily2 {
     match curve {
         BezierSubcurve2::Quadratic(_) => CurveFamily2::QuadraticBezier,
         BezierSubcurve2::Cubic(_) => CurveFamily2::CubicBezier,

@@ -61615,6 +61615,46 @@ Local evidence branch `rustdoc-injectivity-replay-20261220` at
 `d3d77d8a63340e43603205524ffac5aa164909e3` retains `docs/evidence/2026-12-20-injectivity-replay`
 (24 files, 1,260,676 bytes, digest `23c85d9dd36dbbbfbe608b306d0eb9bd74d243cd8f94b98aea35f41ac7de47ab`).
 
+## Public injectivity during cancellation (20 December 2026)
+
+At `3d2f772fb2fe50ce42aaa40daeb638679a6f816b` both a whole curve and a
+native span returned `Ok(false)` to a cancelled callback. The outer
+budget rejected publication but an inner caller could already have
+taken the missing-proof branch (P4, P6, P11, P13, P35–P37).
+
+`crates/hypercurve/src/curve_injectivity.rs` checks work before
+querying and before releasing a certificate or a negative result.
+Restrictions follow the original source under that check. Refused
+evaluator preparation blocks the query. Ordinary lack of a rational
+view can still leave the image uncertified. In
+`crates/hypercurve/src/curve.rs` a native span uses the same work
+checks and the existing family mapping from
+`crates/hypercurve/src/curve_support.rs` before rationalization.
+
+`crates/hypercurve/tests/curve_injectivity.rs` cancels inside each
+policy callback before and after a successful retry. It checks the
+classification operation, original family, inner budget refusal and
+outer cancellation. Fresh tokens recover certified answers for an
+increasing weighted quadratic and a retracing polynomial quadratic.
+The second answer is a missing certificate. This test does not cover
+every internal storage refusal in a coordinate or parallel proof.
+
+All five integration cases and six focused library cases passed
+under both feature selections. Clippy, private HTML, JSON and
+expanded checks passed. Both library inventories had 533 documented
+items with 88 derived members. The integration inventory had three
+documented items. The expansions covered all 2,859 default and
+2,927 all-feature library tests and all five integration tests.
+
+Passed 31 additional integration tests including NURBS fillet contact
+replay, 25 library tests, 34 HyperBREP tests and a check of the
+spline replay bench. Formatting, 22 inventory tests and 115
+integration digests passed. Full workflows waived.
+
+Local evidence branch `rustdoc-public-injectivity-20261220` at
+`12aeee6442846c5410d1127aae7a8e2a6bba61ea` retains `docs/evidence/2026-12-20-public-injectivity`
+(24 files, 1,133,797 bytes, digest `132f6ec9ff69eb8f1daafc7544bbfc15cac05e24115693aea5eb8a3d67129084`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

@@ -3921,7 +3921,8 @@ impl NativeBezierFragment2 {
     ///
     /// A `false` result is deliberately only a missing certificate; callers
     /// that require simple-path topology must retain that distinction instead
-    /// of assuming the fragment self-intersects.
+    /// of assuming the fragment self-intersects. Cancellation or exhausted
+    /// work blocks classification even if the span has a cached proof.
     pub fn has_certified_injective_axis(&self) -> crate::ExactCurveResult<bool> {
         self.has_certified_injective_axis_with_policy(&crate::policy::principal_context())
     }
@@ -3931,10 +3932,10 @@ impl NativeBezierFragment2 {
         &self,
         policy: &CurveContext,
     ) -> ExactCurveResult<bool> {
-        Ok(
-            rationalize_subcurve(&self.curve, CurveFamily2::RationalBezier)?
-                .has_certified_injective_axis(policy),
-        )
+        let family = crate::curve_support::subcurve_family(&self.curve);
+        curve_operation_with_work(CurveOperation2::Classification, Some(family), || {
+            Ok(rationalize_subcurve(&self.curve, family)?.has_certified_injective_axis(policy))
+        })
     }
 
     /// Publishes the prepared span as an exact curve over `[0, 1]`.
