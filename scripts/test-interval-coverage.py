@@ -4,6 +4,7 @@
 from pathlib import Path
 import unittest
 
+import interval_coverage
 from interval_coverage import METRICS, summarize
 
 
@@ -90,6 +91,40 @@ class CoverageTotals(unittest.TestCase):
             row["summary"]["functions"] = {"count": 0, "covered": 0}
         with self.assertRaisesRegex(ValueError, "denominator"):
             self.report()
+
+
+class TestTargets(unittest.TestCase):
+    """Preserve the Cargo target behind each LLVM object, including tested examples."""
+
+    @staticmethod
+    def artifact(name, kind, executable, *, test=True):
+        """Build the portion of a Cargo artifact used to select native test binaries."""
+        return {"reason": "compiler-artifact", "profile": {"test": test},
+                "target": {"name": name, "kind": [kind]}, "executable": executable}
+
+    def test_example_and_integration_with_same_name(self):
+        """A tested example contributes counters. Its ordinary binary and dependencies do not."""
+        example = self.artifact("perf_atlas", "example", "/example")
+        messages = [
+            self.artifact("kernel", "lib", None),
+            self.artifact("kernel", "lib", "/unit"),
+            self.artifact("perf_atlas", "example", "/ordinary", test=False),
+            self.artifact("perf_atlas", "test", "/integration"),
+            example, example, {"reason": "build-finished", "success": True},
+        ]
+        self.assertEqual(interval_coverage.test_targets(messages), {
+            "/example": {"name": "perf_atlas", "kind": ["example"]},
+            "/integration": {"name": "perf_atlas", "kind": ["test"]},
+            "/unit": {"name": "kernel", "kind": ["lib"]},
+        })
+
+    def test_conflicting_target_for_one_object(self):
+        """An executable cannot attest to two different test targets."""
+        with self.assertRaisesRegex(ValueError, "ambiguous"):
+            interval_coverage.test_targets([
+                self.artifact("perf_atlas", "example", "/same"),
+                self.artifact("perf_atlas", "test", "/same"),
+            ])
 
 
 if __name__ == "__main__":

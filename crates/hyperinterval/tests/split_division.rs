@@ -352,3 +352,49 @@ fn quotient_above_maximum_exponent_stays_compact_on_the_finest_grid() {
         &[tiny]
     );
 }
+
+/// Exponentiate two isolated inputs. Rounding can make the component
+/// images touch. Even after both images succeed the shared budget must
+/// cover ordering and any merge before the result can be returned.
+#[test]
+fn split_exponential_charges_normalization_and_retries() {
+    use hyperinterval::IntervalError;
+    let zero = E::from_finite(d(0, 0));
+    let one = E::from_finite(d(1, 1));
+    let source = IntervalSet2::new(zero.clone(), one.clone(), &mut budget()).unwrap();
+    // 2 < e < 3. At spacing two, [0,2] and [2,4] meet.
+    for (grid, expected) in [
+        (0, vec![one.clone(), E::from_finite(d(2, 3))]),
+        (1, vec![E::from_finite(d(0, 4))]),
+    ] {
+        let mut separate = budget();
+        for point in [&zero, &one] {
+            let image = point.exp(grid, &mut separate).unwrap();
+            assert_eq!(image.domain, DomainCoverage::Complete);
+        }
+        let before_merge = budget().remaining_work() - separate.remaining_work();
+        let mut full = budget();
+        let image = source.exp(grid, &mut full).unwrap();
+        let cost = budget().remaining_work() - full.remaining_work();
+        assert_eq!(image.domain, DomainCoverage::Complete);
+        assert_eq!(image.range.components(), expected);
+        assert!(cost > before_merge);
+        for work in [before_merge, cost - 1] {
+            assert_eq!(
+                source.exp(grid, &mut DyadicBudget::new(4096, work)),
+                Err(IntervalError::WorkExhausted)
+            );
+        }
+        let mut exact = DyadicBudget::new(4096, cost);
+        let retry = source.exp(grid, &mut exact).unwrap();
+        assert_eq!(retry, image);
+        assert_eq!(exact.remaining_work(), 0);
+        assert_eq!(
+            retry
+                .range
+                .contains_point(&3.into(), -1, &mut budget())
+                .unwrap(),
+            grid == 1
+        );
+    }
+}

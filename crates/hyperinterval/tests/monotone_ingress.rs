@@ -306,3 +306,66 @@ fn generated_square_root_images_retry_and_compose() {
         DyadicInterval::new(0.into(), 2.into(), 0).unwrap()
     );
 }
+
+/// Check the linear comparison charge on independently stored, reduced
+/// fractions wider than a machine word. Equal sources reuse the image.
+/// A change to just the numerator or just the denominator must keep
+/// both extrema, even if the two numerators are identical.
+#[test]
+fn wide_reduced_endpoints_pay_for_comparison_before_reuse() {
+    use Operation::*;
+    use num_bigint::BigInt;
+    let ratio = |bits: u32, shift: u32| {
+        let numerator = (BigInt::from(1) << bits) + 1;
+        Rational::from_bigint_fraction(numerator, num_bigint::BigUint::from(1u32) << shift)
+    };
+    let point = || ratio(80, 80).unwrap();
+    // On the 2^-8 grid a shift by at most 2^-79 leaves each image
+    // in its endpoint cell (derivatives below 8). The shift moves
+    // log(1) strictly inside [0, 2^-8] from the lower boundary.
+    for (op, lo, point_hi, range_hi) in [
+        (Exp, 695, 696, 1892),
+        (Log, 0, 1, 178),
+        (Atan, 201, 202, 284),
+    ] {
+        for (right, width, hi) in [
+            (point(), 81, point_hi),
+            (ratio(81, 80).unwrap(), 82, range_hi),
+            (ratio(80, 79).unwrap(), 81, range_hi),
+        ] {
+            let input = RationalInterval::new(point(), right).unwrap();
+            let (a, b) = input.bounds().unwrap();
+            assert_ne!(a.storage_identity(), b.storage_identity());
+            assert_eq!((a.reduction_input_bits(), b.reduction_input_bits()), (0, 0));
+            // Log evaluates the upper endpoint first. A shared point
+            // evaluates that endpoint without a separate comparison.
+            let first = if matches!(op, Log) { b } else { a };
+            let shared = RationalInterval::point(first.clone());
+            let run = |source: &RationalInterval| {
+                let mut budget = DyadicBudget::new(4096, 1 << 40);
+                let image = op.image(source, &mut budget).unwrap();
+                (image, (1 << 40) - budget.remaining_work())
+            };
+            let (_, first_cost) = run(&shared);
+            let comparison = 2 * width;
+            let mut short = DyadicBudget::new(4096, first_cost + comparison - 1);
+            assert_eq!(
+                op.image(&input, &mut short),
+                Err(IntervalError::WorkExhausted)
+            );
+            assert_eq!(short.remaining_work(), comparison - 1);
+            let (image, work) = run(&input);
+            assert_eq!(image.domain, DomainCoverage::Complete);
+            let expected = DyadicInterval::new(lo.into(), hi.into(), -8).unwrap();
+            assert_eq!(image.range.as_finite(), Some(&expected));
+            if hi == point_hi {
+                assert_eq!(work, first_cost + comparison);
+            } else {
+                assert!(work > first_cost + comparison);
+            }
+            let mut exact = DyadicBudget::new(4096, work);
+            assert_eq!(op.image(&input, &mut exact).unwrap(), image);
+            assert_eq!(exact.remaining_work(), 0);
+        }
+    }
+}

@@ -142,10 +142,12 @@ cargo run -p hyperdynamics --features rk-proposal --example rk_proposal
 
 From the workspace root, run `python3 scripts/interval_coverage.py --package hyperdynamics`
 with the active Rust toolchain's `llvm-tools-preview` component installed.
-The command runs the all-feature native library and integration tests, checks
-the source inventory, and writes a per-file report under the Cargo target
-directory. It exits unsuccessfully if an instrumented production metric is
-below 100%. For branch counts, use nightly Rust with
+The command runs all-feature native library and integration tests and the
+`perf_atlas` example's test harness. It checks the `src/` inventory and
+writes `summary.json` under the Cargo target directory. The report includes
+per-file counts and the Cargo name and kind of each executable in `test_targets`.
+The command exits unsuccessfully if an instrumented production metric
+is below 100%. For branch counts, use nightly Rust with
 `RUSTFLAGS=-Zcoverage-options=branch`.
 
 To run the numerical and replay suites on WASI Preview 1, use Node.js

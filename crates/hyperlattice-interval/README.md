@@ -51,12 +51,15 @@ The affine image example carries one shared parameter through two maps and
 checks the exact relation `2x − y = −1`. Run it with
 `cargo run -p hyperlattice-interval --features fixed --example affine_image`.
 
-Measure native all-feature library and integration test coverage with
+Measure native all-feature test coverage with
 `python3 scripts/interval_coverage.py --package hyperlattice-interval` from
 the workspace root. Install the active compiler's `llvm-tools-preview`.
 For branch counts, use nightly with `RUSTFLAGS=-Zcoverage-options=branch` when
 `CARGO_ENCODED_RUSTFLAGS` is unset; otherwise add the option to the encoded flags.
-The report separates the named test-only module from production sources and writes
+The library tests, integration tests and the `perf_atlas` example's test
+harness contribute execution counts. See `test_targets` in `summary.json`
+for the name and kind of each executable. The report covers `src/`.
+It separates the named test-only module from production sources and writes
 per-file counts and uncovered code under the Cargo target directory. Use a
 separate `CARGO_TARGET_DIR` for each checkout so LLVM's source paths match
 the revision being measured. This measures native test execution, not Rustdoc

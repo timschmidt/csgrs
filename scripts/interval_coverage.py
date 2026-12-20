@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure all-feature native library and integration test coverage for an interval plan package."""
+"""Measure production source coverage from a package's native all-feature test targets."""
 # This measures executed LLVM regions/lines/functions/branches, not Rustdoc item
 # coverage or mathematical correctness. It invokes the selected package's real
 # tests and rejects incomplete measured metrics; an uninstrumented branch metric
@@ -69,13 +69,33 @@ def summarize(export, crate, sources, test_modules):
             "excluded_test_modules": sorted(test_modules), "production": totals}
 
 
-# Instrument and run native all-feature library/integration tests for one allowed
-# package, merge profiles with the active compiler's LLVM tools, and report only
-# src/**/*.rs. Examples, benches, doctests and separate conformance manifests are
-# outside this command's selection. Cargo/LLVM/I/O failures propagate; there is no
-# claim about uninstantiated items or configurations not represented in the export.
+def test_targets(messages):
+    """Index Cargo test artifacts by executable for the merged LLVM profile.
+
+    Cargo's --tests also selects examples with test = true. Keep each
+    target's kind and name together because distinct kinds can share a
+    name. Repeated identical records still describe one object.
+    """
+    targets = {}
+    for row in messages:
+        if row["reason"] != "compiler-artifact" or not row["profile"]["test"]:
+            continue
+        path = row["executable"]
+        if path:
+            target = row["target"]
+            identity = {"name": target["name"], "kind": target["kind"]}
+            if targets.setdefault(path, identity) != identity:
+                raise ValueError(f"ambiguous test target for {path}")
+    return targets
+
+
 def main():
-    """Run native tests and retain the summary even when measured coverage is incomplete."""
+    """Run native tests and retain the summary even when coverage is incomplete.
+
+    The counters include calls from all selected test harnesses, but
+    only src/**/*.rs contributes to the file inventory. Doctests and
+    separate conformance manifests are outside this invocation.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--package", choices=sorted(TEST_MODULES), default="hyperinterval")
     package = parser.parse_args().package
@@ -117,8 +137,8 @@ def main():
         env["LLVM_PROFILE_FILE"] = str(Path(profiles) / "%p-%m.profraw")
         manifest = subprocess.check_output(cargo + ["--no-run", "--message-format=json-render-diagnostics"],
                                            cwd=crate, env=env, text=True)
-        objects = sorted({row["executable"] for row in map(json.loads, manifest.splitlines())
-                          if row["reason"] == "compiler-artifact" and row["executable"] and row["profile"]["test"]})
+        targets = test_targets(map(json.loads, manifest.splitlines()))
+        objects = sorted(targets)
         if not objects:
             sys.exit("Cargo returned no test executables.")
         subprocess.run(cargo, cwd=crate, env=env, check=True)
@@ -140,7 +160,8 @@ def main():
                             text=True, check=True)
     source_names = {p.relative_to(crate).as_posix() for p in sources}
     summary = summarize(json.loads(result.stdout), crate, source_names, test_modules)
-    summary.update(rustc=rustc, command=cargo, objects=objects, llvm_diagnostics=result.stderr,
+    summary.update(rustc=rustc, command=cargo, objects=objects, test_targets=targets,
+                   llvm_diagnostics=result.stderr,
                    flags=env.get("CARGO_ENCODED_RUSTFLAGS", env.get("RUSTFLAGS")), profiles=len(raw))
     # Write the summary before checking diagnostics/completion. Its existence is
     # not a passing result: callers must also observe the process exit status.

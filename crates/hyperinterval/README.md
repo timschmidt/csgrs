@@ -331,11 +331,13 @@ python3 crates/hyperinterval/conformance/wasi-solver.py --toolchain stable --out
 
 From a workspace checkout, run the native production coverage gate with
 `python3 crates/hyperinterval/scripts/coverage.py`. It uses the active Rust
-toolchain's `llvm-tools-preview` component and runs the all-feature library
-and integration tests. The printed artifact directory contains per-file counts
-and the merged profile. If an instrumented metric falls below 100%, the
-command writes the annotated production source to `uncovered.txt` and exits
-with an error.
+toolchain's `llvm-tools-preview` component. Cargo runs all-feature library
+and integration tests and the `perf_atlas` example's test harness.
+The artifact directory contains a merged profile and `summary.json`.
+Its `test_targets` field identifies the Cargo name and kind of each executable.
+Only files under `src/` contribute to the per-file counts.
+If an instrumented metric falls below 100%, the command writes the
+annotated production source to `uncovered.txt` and exits with an error.
 For branch counts, run
 `RUSTUP_TOOLCHAIN=nightly RUSTFLAGS=-Zcoverage-options=branch python3 crates/hyperinterval/scripts/coverage.py`
 with that nightly toolchain’s LLVM tools installed. A toolchain with no branch

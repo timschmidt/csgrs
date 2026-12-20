@@ -61941,6 +61941,55 @@ Local evidence branch `rustdoc-release-paths-20261220` at
 `e30a810519015ad052462cdedda3541de568be2c` retains `docs/evidence/2026-12-20-release-paths`
 (22 files, 574,223 bytes, digest `624a45b8d17d325cb77b67834e6a6eccf7b8f21d2af6a1ae49153813702a88a1`).
 
+## Scalar boundary tests and native interval target inventory (20 December 2026)
+
+At `7d6ff28a18c8c78d74f669c3a19b4e5d268c78c6` all three coverage runs
+included the `perf_atlas` example harness. The comment in
+`scripts/interval_coverage.py` excluded examples. The summary now
+identifies the kind and name behind every test executable.
+`scripts/test-interval-coverage.py` distinguishes a test and an
+example with the same name and rejects two identities for one path.
+Both Python modes passed ten tests. The sorted executable lists
+were unchanged (P6, P35–P37).
+
+Checked the coverage paragraphs and manifest selections in
+`crates/hyperinterval/README.md`,
+`crates/hyperlattice-interval/README.md` and
+`crates/hyperdynamics/README.md`. The reviewed digest in
+`docs/research/rustdoc-integration-status.json` follows the last
+guide. Each report includes one library and one tested example.
+The remaining 58, 24 and 22 executables respectively are integration
+tests. Production totals count files under src with the existing
+test-module exclusions.
+
+- `crates/hyperinterval/tests/monotone_ingress.rs` checks separate
+  canonical fractions near one and two. Comparison pays two linear
+  stages before equal endpoints can share an image. Either magnitude
+  can distinguish the endpoints. Exp, log and atan preserve directed
+  cells and retry at the measured cutoff.
+- `crates/hyperinterval/tests/split_division.rs` checks that two
+  successful exponentials still need work for normalization. The
+  images of zero and one have a gap at unit spacing and meet at
+  spacing two. A retry checks membership in the former gap.
+- `crates/hyperinterval/tests/translated_real_ball_signal.rs` checks
+  both cancellation flags and two radii around √3 − √2. This covers
+  forwarding a flag to the displacement. It does not force a signal
+  change during refinement.
+
+All 348 scalar, 116 Cartesian and 216 dynamics cases passed. All
+three coverage gates still exited 1. Scalar coverage rose from
+5,177 to 5,180 of 5,209 lines and 6,675 to 6,679 of 7,133 regions.
+All 552 functions executed. The other file counters were unchanged.
+Branches were unmeasured. Clippy, private HTML, JSON, 15 and 18
+expanded tests under real-ball and all features, formatting, 22
+inventory tests and 115 integration digests passed. The three test
+sources had ten documented items and two derived members without
+direct prose in each JSON inventory. Full workflows waived.
+
+Local evidence branch `rustdoc-interval-boundaries-20261220` at
+`b227074f7af4abb670cab500c736b9fb626908e6` retains `docs/evidence/2026-12-20-interval-boundaries`
+(66 files, 2,390,657 bytes, digest `45d492182ff1b80678110a618168dad7638b0df9d0d89b6551471e947ab5599c`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
