@@ -5,6 +5,19 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperBREP periodic shell admission (2026-12-20)
+
+Handle `BuildError::SelfIntersectingSolidShell` when two rectangular
+sheets in a common ring torus chart cover the same open cell. A double
+cover could previously report `DegenerateShellVolume` from the vertex
+fan. The shell still fails solid admission, including during replay.
+
+Revalidate coaxial sphere and cylinder shells previously rejected as
+`UnsupportedSolidShell` or `InwardSolidShell` when their cylindrical
+faces used different charts. Exact coincidence and coverage can now
+certify these walls even when an axis is reversed. The archive format
+and authored charts are unchanged.
+
 ## Hyperreal borrowed rational float overflow (2026-12-20)
 
 Handle `None` at the overflow midpoint and above for exact rational

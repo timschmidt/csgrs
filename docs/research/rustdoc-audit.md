@@ -62420,6 +62420,72 @@ library and 17 integration tests with documentation. Full workflows waived.
 
 ARCHIVE
 
+## HyperBREP periodic wall frames and repeated torus sheets (20 December 2026)
+
+At `160dd4880431fd0a7c5c8b0efb477715fec2ac20`, the original six torus
+tests passed. Requiring a shell-specific self-intersection error failed
+on both the full-turn pair and unequal columns. The vertex fan gave
+`DegenerateShellVolume` after the coverage test discarded a stronger
+witness. In a separate replay of eight sphere/cylinder outputs with
+two choices of first wall chart, ten failed with `UnsupportedSolidShell`
+and three with `InwardSolidShell`. These are shell validation and
+diagnostic obligations under P6, P17–P20, P30 and P35–P37.
+
+Review under `crates/hyperbrep/src` covered the changed branches and
+their consumers, with the following scope.
+
+- `topology/validation/torus.rs` uses an exact common grid. Seam splits
+  preserve disjoint interiors. A second visit to an open cell of this
+  regular ring torus therefore proves coincident sheets. Return
+  `SelfIntersectingSolidShell` at that point. Reviewed the public
+  contract in `ownership/staging.rs` and `topology/error.rs`. A
+  vanishing orientation witness alone cannot establish collapse.
+- `topology/validation/cylinder.rs`, `topology/validation/sphere.rs`
+  and `topology/validation/sphere_cylinder.rs` check the actual
+  coaxial carrier and wall coverage. Map both wall groups into one
+  frame before comparing heights. Reversing the axis exchanges the
+  retained pole and negates latitude. Symmetric cuts retain the same
+  height interval. Authored edges and charts stay intact. Paired
+  spherical caps still require a common directed polar axis.
+- Reviewed `crates/hyperbrep/tests/periodic_torus.rs` and
+  `crates/hyperbrep/tests/spherical_wall_frames.rs` throughout the
+  affected fixtures. Two and three turns fail solid admission and
+  replay. Retry preserves the error and the unclaimed sheet still
+  round-trips. All 16 wall variants pass exact integral volumes,
+  component counts, point classification and replay. A fresh process
+  reflects a cap and checks both sides of its wall at distance
+  10⁻¹² after reload. A radius error of that size fails edge support
+  and the original remains admissible.
+
+See `crates/hyperbrep/docs/ARCHITECTURE.md`,
+`crates/hyperbrep/docs/SUPPORT_MATRIX.md`, `docs/MIGRATIONS.md` and
+the [tradeoff ledger](feature-tradeoffs.md#hyperbrep-coaxial-walls-and-torus-multiplicity-20-december-2026).
+The 48 original archive, volume and dispatch controls matched across
+revisions under STRICT and APPROXIMATE_512 with certified receipts.
+Comparison counts for a cap and a two-ended union are pinned. This
+does not establish arbitrary mixed-chart Boolean closure.
+
+Native all-feature checks passed 11 filtered library tests, 36 tests
+across five periodic, closed and reflected suites, eight doctests
+and the five wall tests. The two changed suites also passed 11 tests
+each on native defaults and all-feature WASI. The fresh process is
+native only. Focused Clippy, workspace formatting, 22 audit tests
+and 115 integration hashes passed.
+
+Warning-denied public and private Rustdoc rendered. Native and WASI
+private inventories agree on 4,856 declarations, 191 named exports,
+nine documented unnamed exports and 170 authored trait members.
+Ordinary HTML supplies prose for 804 derived methods across 343 pages.
+Hidden HTML still lacks prose for 37 generated
+`Eq::assert_fields_are_eq` methods (exit 1). Both integration roots
+rendered their private helpers. Expanded inventories matched 443, seven
+and five documented harness tests respectively for the library,
+torus and wall targets. Full workflows waived.
+
+Local evidence branch `rustdoc-periodic-shell-diagnostics-20261220` at
+`d77aa632c0d10618136ba0f9f937be3341d987c8` retains `docs/evidence/2026-12-20-periodic-shell-diagnostics`
+(62 files, 1,786,054 bytes, digest `7256895786f797e06dbc81d83efa85594da0c8e6b7211d3a775a87fae483f2f0`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -62427,8 +62493,9 @@ Check private and generated bindings separately from the named item
 inventory.
 Review incidence proofs for nearest represented parameters.
 Finish the line-by-line pass over embedded construction tests and
-check the cost of Sturm fallback as frame degree increases. Investigate the generic volume error
-for multiple covers and mixed spherical cap walls in distinct frames.
+check the cost of Sturm fallback as frame degree increases.
+Review fallback orientation diagnostics outside the certified ring
+torus grid and investigate independent polar axes on paired caps.
 Check repeated folds and holes in planar
 revolution charts beyond the rectangular regression cases.
 Reproduce each diagnostic on the target before changing it.

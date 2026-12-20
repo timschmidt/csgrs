@@ -14,6 +14,8 @@ impl ArenaModelBuilder {
     /// longitude or both. Without caps the entire grid must be filled,
     /// even when one face supplies both pairs of seams. Storage for the
     /// occupied grid can grow as the product of the two cut counts.
+    /// A repeated open cell proves self-intersection, even when distinct
+    /// vertex IDs keep both copies locally manifold.
     pub(in crate::topology) fn certified_torus_shell(
         &self,
         shell: ShellId,
@@ -227,7 +229,10 @@ impl ArenaModelBuilder {
             for u_cell in u_start..u_end {
                 for v_cell in v_start..v_end {
                     if !cells.insert((u_cell, v_cell)) {
-                        return Ok(None);
+                        // Each face tiles a rectangle in this same chart.
+                        // Splitting one rectangle at a seam produces disjoint
+                        // interiors, so two visits here are distinct sheets.
+                        return Err(BuildError::SelfIntersectingSolidShell(shell));
                     }
                 }
             }

@@ -21,13 +21,16 @@ released-package qualification is inferred from the carrier inventory.
 
 | Geometry | Certified cases | Limits |
 | --- | --- | --- |
-| Finite cylinder | Independently shifted longitude bands and coincident wall frames, including an opposed axis, translated origin and T-junction. Subtract a strictly interior sphere and replay the cavity. | The separate mixed proof for a spherical cap, wall and end disk still needs one cylinder surface. |
-| Ring torus | One face with two closed seam edges, unequal columns and independent whole turns on either axis. A half ring can use one 180° column and two disks. | Rectangular patches in the same parameterization. Gaps and repeated coverage fail. The constructor still produces its usual grid. |
+| Finite cylinder | Independently shifted longitude bands and coincident wall frames, including an opposed axis, translated origin and T-junction. Subtract a strictly interior sphere and replay the cavity. | Different charts must describe the same cylinder and cover each required wall exactly once. |
+| Coaxial sphere and cylinder | One or two intersection latitudes, with coincident wall charts that can differ in origin, phase, whole turns and axis direction. Replay intersection, union and both differences, including two disjoint ends. | Requires the exact latitude, pole and disk tests for the selected shell. Paired spherical caps still need a common directed polar axis. |
+| Ring torus | One face with two closed seam edges, unequal columns and independent whole turns on either axis. A half ring can use one 180° column and two disks. | Rectangular patches in the same parameterization. Gaps fail. A repeated open cell gives `SelfIntersectingSolidShell`. The constructor still produces its usual grid. |
 | Spherical cap | One complete, consistently directed latitude loop strictly between the poles. | A regular spherical chart rectangle remains a patch. Its first edge cannot certify a cap. |
 
 The [coverage proof](ARCHITECTURE.md#coverage-in-periodic-charts) preserves
 the stored charts and shared edges. See the [regressions and limits](../../../docs/research/rustdoc-audit.md#hyperbrep-periodic-shell-validation-16-december-2026)
-for the tested partitions, replay and downstream operations.
+for the tested partitions, replay and downstream operations. The
+[wall and torus tests](../../../docs/research/rustdoc-audit.md#hyperbrep-periodic-wall-frames-and-repeated-torus-sheets-20-december-2026)
+cover changes of reference chart and repeated sheets.
 
 ## Circular revolution patch area
 

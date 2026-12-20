@@ -620,7 +620,8 @@ pub enum BuildError {
         /// Vertex whose incident edge germs failed the link check.
         VertexId,
     ),
-    /// A closed planar shell encloses no certified nonzero signed volume.
+    /// The shell orientation witness vanishes or lacks a required nonzero
+    /// factor. A zero vertex fan alone cannot prove collapse of a curved shell.
     DegenerateShellVolume(
         /// Shell rejected by the signed-volume check.
         ShellId,
@@ -641,6 +642,7 @@ pub enum BuildError {
         ShellId,
     ),
     /// Face sheets contact away from one shared topological edge or vertex.
+    /// This includes torus patches covering the same open parameter cell.
     SelfIntersectingSolidShell(
         /// Shell with an impermissible contact between sheets.
         ShellId,

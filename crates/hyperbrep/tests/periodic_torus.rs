@@ -7,7 +7,10 @@ use hypercurve::{CircularArc2, Curve2, LineSeg2, Point2 as UV};
 /// half-ring with two disk caps, or return to zero for a full ring.
 /// Separate vertices on repeated orbits let a connected double cover pass
 /// the local incidence checks.
-fn ring(widths: &[i32], lifts: &[(i32, i32)]) -> Result<Model, BuildError> {
+fn ring_shell(
+    widths: &[i32],
+    lifts: &[(i32, i32)],
+) -> Result<(ModelBuilder, ShellKey), BuildError> {
     assert_eq!(widths.len(), lifts.len());
     let mut builder = ModelBuilder::new();
     let surface = builder.surface(
@@ -136,6 +139,12 @@ fn ring(widths: &[i32], lifts: &[(i32, i32)]) -> Result<Model, BuildError> {
         }
     }
     let shell = builder.shell(&faces)?;
+    Ok((builder, shell))
+}
+
+/// Request solid admission separately from building the connected sheet.
+fn ring(widths: &[i32], lifts: &[(i32, i32)]) -> Result<Model, BuildError> {
+    let (mut builder, shell) = ring_shell(widths, lifts)?;
     builder.solid(&shell, &[])?;
     Ok(builder.finish().unwrap())
 }
@@ -202,14 +211,51 @@ fn independent_turns_on_both_torus_axes() {
     }
 }
 
-/// A connected shell can traverse the full spatial surface twice.
+/// Each complete turn covers the same open cells. Local incidence
+/// remains valid even after the two column seams are identified in space.
 #[test]
 fn reject_double_torus_cover() {
     for lifts in [[(0, 0), (0, 0)], [(0, 0), (-1, 0)], [(3, -1), (-7, 9)]] {
-        assert!(matches!(
-            ring(&[4, 4], &lifts),
-            Err(BuildError::DegenerateShellVolume(_))
-        ));
+        let error = ring(&[4, 4], &lifts).unwrap_err();
+        assert!(
+            matches!(error, BuildError::SelfIntersectingSolidShell(id) if id.index()==0),
+            "{error:?}"
+        );
+    }
+}
+
+/// Unequal columns traverse two and three periods. A repeated open
+/// patch survives seam splitting. Refusal leaves the sheet unclaimed,
+/// and an archive asking for that solid must fail for the same reason.
+#[test]
+fn repeated_torus_patches_reject_solid_claims_on_replay() {
+    for widths in [[3, 3, 2].as_slice(), &[1, 4, 3, 4]] {
+        let lifts = [(3, -1), (-7, 9), (20, -15), (-5, 5)];
+        let (mut builder, shell) = ring_shell(widths, &lifts[..widths.len()]).unwrap();
+        let error = builder.solid(&shell, &[]).unwrap_err();
+        assert!(
+            matches!(error, BuildError::SelfIntersectingSolidShell(id) if id.index()==0),
+            "{error:?}"
+        );
+        assert_eq!(builder.solid(&shell, &[]).unwrap_err(), error);
+        let sheet = builder.finish().unwrap();
+        assert_eq!(sheet.counts().solids, 0);
+        let text = sheet.to_json().unwrap();
+        let limits = ArchiveLimits::default();
+        let replay = RawModel::from_json(&text, &limits)
+            .unwrap()
+            .validate()
+            .unwrap();
+        assert_eq!(replay.to_json().unwrap(), text);
+        let mut raw: serde_json::Value = serde_json::from_str(&text).unwrap();
+        raw["solids"] = serde_json::json!([{"outer":0,"voids":[]}]);
+        assert_eq!(
+            RawModel::from_json(&raw.to_string(), &limits)
+                .unwrap()
+                .validate()
+                .unwrap_err(),
+            PersistenceError::Build(error)
+        );
     }
 }
 

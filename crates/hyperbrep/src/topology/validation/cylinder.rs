@@ -38,22 +38,27 @@ impl ArenaModelBuilder {
             .collect())
     }
 
-    /// Check a nonempty wall of the requested orientation in the first
-    /// face's frame. Coincident cylinders can differ by a longitude phase,
-    /// axial translation and simultaneous reversal of both coordinates.
+    /// Check a nonempty wall of the requested orientation in the supplied
+    /// reference chart, defaulting to the first face. Separate walls can
+    /// share a reference even when they have no common surface ID.
+    /// Coincident cylinders can differ by a longitude phase, axial
+    /// translation and simultaneous reversal of both coordinates.
     /// Reduce independent turns only for coverage. The indexed sweep must
     /// give multiplicity one over a full turn and the entire height range.
     /// No cap, nesting or subtraction proof is implied by the wall alone.
     pub(in crate::topology) fn certified_cylinder_side_faces(
         &self,
-        _shell: ShellId,
+        reference_id: Option<SurfaceId>,
         side_faces: &[FaceId],
         orientation: Orientation,
     ) -> Result<Option<CertifiedCylinderShell>, BuildError> {
         if side_faces.is_empty() {
             return Ok(None);
         }
-        let cylinder_surface_id = self.face_ref(side_faces[0])?.surface;
+        let cylinder_surface_id = match reference_id {
+            Some(id) => id,
+            None => self.face_ref(side_faces[0])?.surface,
+        };
         let reference = self.surface_ref(cylinder_surface_id)?;
         let SurfaceExactData::Cylinder {
             origin,
@@ -197,12 +202,14 @@ impl ArenaModelBuilder {
         Ok(Some((u_min, u_max, v_min, v_max)))
     }
 
-    /// Find the least and greatest authored heights on a linear outer
-    /// wire for sorting candidate wall faces above or below a sphere.
+    /// Find the height interval of a linear outer wire in the reference
+    /// cylinder chart for sorting wall faces above or below a sphere.
+    /// A different carrier gives no interval.
     /// Leave rectangularity, holes and exact cover to wall certification.
     pub(in crate::topology) fn cylinder_face_v_bounds(
         &self,
         face_id: FaceId,
+        reference: SurfaceId,
     ) -> Result<Option<(Real, Real)>, BuildError> {
         let face = self.face_ref(face_id)?;
         if self.surface_ref(face.surface)?.kind() != SurfaceKind::Cylinder {
@@ -218,7 +225,21 @@ impl ArenaModelBuilder {
         for line in lines {
             values.extend([line.start().y().clone(), line.end().y().clone()]);
         }
-        exact_real_min_max(&values).map(Some)
+        let (low, high) = exact_real_min_max(&values)?;
+        if face.surface == reference {
+            return Ok(Some((low, high)));
+        }
+        let Some((sign, _, height)) = self
+            .surface_ref(face.surface)?
+            .coincident_cylinder_chart(self.surface_ref(reference)?)?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(if real_values_equal(&sign, &Real::one())? {
+            (low + &height, high + height)
+        } else {
+            (&height - high, height - low)
+        }))
     }
 
     /// After cancelling interior uses, require one circle at the given
@@ -297,11 +318,11 @@ impl ArenaModelBuilder {
 
     /// Recognize one end of a cylinder after subtracting a larger coaxial
     /// sphere. A reversed polar cap meets the full outward wall at the
-    /// corresponding latitude. The far disk must lie beyond that pole.
+    /// corresponding latitude. Express both the pole and the latitude in
+    /// the first wall chart. The far disk must lie beyond that pole.
     /// Return the side and sphere needed to reproduce the curved cut.
     pub(in crate::topology) fn certified_cylinder_sphere_component_shell(
         &self,
-        shell: ShellId,
         faces: &[FaceId],
         side_faces: &[FaceId],
         sphere_faces: &[FaceId],
@@ -316,16 +337,18 @@ impl ArenaModelBuilder {
             return Ok(None);
         }
         let Some(mut cylinder) =
-            self.certified_cylinder_side_faces(shell, side_faces, Orientation::Forward)?
+            self.certified_cylinder_side_faces(None, side_faces, Orientation::Forward)?
         else {
             return Ok(None);
         };
-        if !vectors_equal(&sphere_cap.axis, &cylinder.axis)?
-            || decided_model_order(compare_reals(
-                &cylinder.radius,
-                &sphere_cap.radius,
-                crate::STRICT_PREDICATES,
-            ))? != std::cmp::Ordering::Less
+        let Some(sphere_cap) = sphere_cap.in_axis(&cylinder.axis)? else {
+            return Ok(None);
+        };
+        if decided_model_order(compare_reals(
+            &cylinder.radius,
+            &sphere_cap.radius,
+            crate::STRICT_PREDICATES,
+        ))? != std::cmp::Ordering::Less
         {
             return Ok(None);
         }
@@ -439,7 +462,6 @@ impl ArenaModelBuilder {
                 return Ok(None);
             }
             return self.certified_cylinder_sphere_component_shell(
-                shell,
                 faces,
                 &side_faces,
                 &sphere_faces,
@@ -449,7 +471,7 @@ impl ArenaModelBuilder {
         if cap_groups.len() != 2 || side_faces.is_empty() {
             return Ok(None);
         }
-        let Some(cylinder) = self.certified_cylinder_side_faces(shell, &side_faces, orientation)?
+        let Some(cylinder) = self.certified_cylinder_side_faces(None, &side_faces, orientation)?
         else {
             return Ok(None);
         };

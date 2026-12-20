@@ -14,6 +14,26 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperBREP coaxial walls and torus multiplicity (20 December 2026)
+
+Keep the [periodic shell changes](rustdoc-audit.md#hyperbrep-periodic-wall-frames-and-repeated-torus-sheets-20-december-2026).
+They recover valid coaxial shells whose walls use different frames
+and diagnose overlapping torus sheets at the first repeated open cell.
+The six production files grew by 71 lines and 3,183 bytes including
+Rustdoc. The union proof can check a chart twice, first to partition
+the walls by height and again to certify the selected rectangles.
+Revisit this cost on finely subdivided walls at the next phase review.
+
+On x86-64 Linux the development replay executable went from 79,484,832
+to 79,476,240 bytes, with text from 45,744,390 to 45,740,930 bytes.
+Three fresh processes per revision built and replayed eight original
+common-frame shells under each of two policies. All 48 archive, volume
+and dispatch outputs matched and both policies certified the results.
+Median wall time was 15.082 s before and 14.938 s after. Median peak
+process RSS was 36,972 and 36,608 KiB respectively. These shared-host
+observations cover the common cases only. They establish no speedup,
+memory bound or release size effect.
+
 ### Hypercurve straight butt strokes (20 December 2026)
 
 Keep the [direct rectangle proof](rustdoc-audit.md#straight-butt-stroke-regularization-20-december-2026).

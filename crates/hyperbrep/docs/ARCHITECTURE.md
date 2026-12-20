@@ -184,8 +184,13 @@ Cylinders, frusta and ring tori keep a common longitude lift if it fits
 in one turn. Otherwise they split at multiples of τ. On a torus the
 tube angle also wraps and the height tests need quarter-turn cuts.
 Reducing both axes can produce four rectangles from one. Each retains
-its multiplicity. Torus and cone coverage can occupy the product of the
-cut counts. A longitudinal half needs every row of each selected column.
+its multiplicity. A ring torus has a unique pair of angles modulo
+whole turns at each point. Two visits to one open cell in the common
+chart therefore prove overlapping sheets. Report
+`SelfIntersectingSolidShell` with the shell ID before trying a volume
+witness. Sharing a grid edge alone never repeats an open cell.
+Torus and cone coverage can occupy the product of the cut counts.
+A longitudinal half needs every row of each selected column.
 For a column of width π, the boundary rays alone cannot distinguish
 the two halves. The radial projection onto the inward normal must be
 strictly positive at the midpoint and nonnegative at both ends.
@@ -1135,6 +1140,18 @@ parameter is obtained directly from the common radius and exact semi-angle.
 The retained full circle carries constant-height cylinder and constant-slant
 cone pcurves. Bounded cylinder/frustum graphs clip it across matching periodic
 quarter cells without fitting or root isolation.
+For coaxial sphere and cylinder shells the first cylindrical face
+sets the reference frame for all wall intervals. The
+[periodic chart proof](#coverage-in-periodic-charts) transports bounds
+without rewriting any pcurves. With one spherical cap, reversing the
+axis negates its latitude and exchanges the retained pole. The face
+orientation stays fixed, including for a cap bounding a subtraction.
+With two symmetric latitude cuts, the pair of signed heights is
+invariant under reversal. For a union with two separated walls, map
+heights before sorting faces above or below the sphere. Check both
+walls in that same frame, even when their first faces use different
+origins or point in opposite directions.
+
 Selected intersection faces form two spherical caps and one subdivided
 cylindrical band. Their mixed-shell certificate reuses the cylinder's exact
 parameter-cell coverage, proves both cap latitudes have the same sphere and

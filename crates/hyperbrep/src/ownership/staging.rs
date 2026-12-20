@@ -273,6 +273,9 @@ impl ModelBuilder {
     ///
     /// A pinched vertex returns [`BuildError::NonManifoldSolidVertex`].
     /// A coincident planar overlap can take precedence as a shell error.
+    /// Two rectangular torus patches proved to cover the same open cell
+    /// return [`BuildError::SelfIntersectingSolidShell`], even if distinct
+    /// vertex keys make the local incidence checks pass.
     /// Unsupported shell families, unsupported cavity combinations and
     /// undecided predicates remain errors. A failed attempt leaves shell
     /// ownership unchanged. Success does not guarantee a volume formula.

@@ -2,8 +2,44 @@
 
 use crate::topology::*;
 
+/// Determine whether increasing axial parameters traverse the reference
+/// axis forward or backward. Both axes are certified unit vectors. A
+/// transverse axis gives no match. Unresolved comparisons propagate.
+pub(super) fn axis_direction(
+    axis: &Vector3,
+    reference: &Vector3,
+) -> Result<Option<Direction>, BuildError> {
+    if vectors_equal(axis, reference)? {
+        Ok(Some(Direction::Forward))
+    } else if vectors_equal(axis, &-reference.clone())? {
+        Ok(Some(Direction::Reversed))
+    } else {
+        Ok(None)
+    }
+}
+
+impl CertifiedSphericalCapFace {
+    /// Express this cap in the wall's axial direction. Reversing the poles
+    /// negates latitude and exchanges the retained pole. It preserves the
+    /// circle radius and the material orientation of the spherical face.
+    pub(super) fn in_axis(mut self, axis: &Vector3) -> Result<Option<Self>, BuildError> {
+        match axis_direction(&self.axis, axis)? {
+            Some(Direction::Forward) => {}
+            Some(Direction::Reversed) => {
+                self.axis = axis.clone();
+                self.latitude = -self.latitude;
+                self.upper = !self.upper;
+            }
+            None => return Ok(None),
+        }
+        Ok(Some(self))
+    }
+}
+
 impl ArenaModelBuilder {
-    /// Verify a forward spherical cap and a single-chart coaxial wall.
+    /// Verify a forward spherical cap and a coaxial wall. The first wall
+    /// chart fixes the axial direction. The wall proof checks coincidence
+    /// and transports the bounds of every other chart into that frame.
     /// An outward wall toward the center gives intersection and one away
     /// from it gives union. An inward wall toward the center gives difference.
     /// The disk must be beyond the pole for union or strictly between the
@@ -12,7 +48,6 @@ impl ArenaModelBuilder {
     /// Unmatched configurations return `None` and numeric errors propagate.
     pub(in crate::topology) fn certified_sphere_cylinder_capped_shell(
         &self,
-        shell: ShellId,
         faces: &[FaceId],
         sphere_faces: &[FaceId],
         cylinder_faces: &[FaceId],
@@ -30,12 +65,6 @@ impl ArenaModelBuilder {
             return Ok(None);
         };
         let cylinder_surface_id = self.face_ref(*first_cylinder_face)?.surface;
-        if cylinder_faces
-            .iter()
-            .any(|face| self.face_ref(*face).map(|face| face.surface) != Ok(cylinder_surface_id))
-        {
-            return Ok(None);
-        }
         let SurfaceExactData::Cylinder {
             origin,
             axis,
@@ -45,12 +74,14 @@ impl ArenaModelBuilder {
         else {
             return Ok(None);
         };
-        if !vectors_equal(&sphere_cap.axis, &axis)?
-            || decided_model_order(compare_reals(
-                &cylinder_radius,
-                &sphere_cap.radius,
-                crate::STRICT_PREDICATES,
-            ))? != std::cmp::Ordering::Less
+        let Some(sphere_cap) = sphere_cap.in_axis(&axis)? else {
+            return Ok(None);
+        };
+        if decided_model_order(compare_reals(
+            &cylinder_radius,
+            &sphere_cap.radius,
+            crate::STRICT_PREDICATES,
+        ))? != std::cmp::Ordering::Less
         {
             return Ok(None);
         }
@@ -81,8 +112,16 @@ impl ArenaModelBuilder {
         }
         let intersection_parameter = &center_parameter + &intersection_height;
         let (orientation, cylinder) = match (
-            self.certified_cylinder_side_faces(shell, cylinder_faces, Orientation::Forward)?,
-            self.certified_cylinder_side_faces(shell, cylinder_faces, Orientation::Reversed)?,
+            self.certified_cylinder_side_faces(
+                Some(cylinder_surface_id),
+                cylinder_faces,
+                Orientation::Forward,
+            )?,
+            self.certified_cylinder_side_faces(
+                Some(cylinder_surface_id),
+                cylinder_faces,
+                Orientation::Reversed,
+            )?,
         ) {
             (Some(cylinder), None) => (Orientation::Forward, cylinder),
             (None, Some(cylinder)) => (Orientation::Reversed, cylinder),

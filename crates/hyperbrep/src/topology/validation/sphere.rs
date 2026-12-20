@@ -286,18 +286,14 @@ impl ArenaModelBuilder {
         }
         if !cylinder_faces.is_empty() {
             if planar_faces == 0 {
-                return self.certified_sphere_cylinder_shell(shell, &sphere_faces, &cylinder_faces);
+                return self.certified_sphere_cylinder_shell(&sphere_faces, &cylinder_faces);
             }
-            if let Some(certificate) = self.certified_sphere_cylinder_union_shell(
-                shell,
-                faces,
-                &sphere_faces,
-                &cylinder_faces,
-            )? {
+            if let Some(certificate) =
+                self.certified_sphere_cylinder_union_shell(faces, &sphere_faces, &cylinder_faces)?
+            {
                 return Ok(Some(certificate));
             }
             return self.certified_sphere_cylinder_capped_shell(
-                shell,
                 faces,
                 &sphere_faces,
                 &cylinder_faces,
@@ -570,7 +566,6 @@ impl ArenaModelBuilder {
     /// wall between them with the exact latitude radius.
     pub(in crate::topology) fn certified_sphere_cylinder_shell(
         &self,
-        shell: ShellId,
         sphere_faces: &[FaceId],
         cylinder_faces: &[FaceId],
     ) -> Result<Option<CertifiedSphereShell>, BuildError> {
@@ -649,11 +644,13 @@ impl ArenaModelBuilder {
             _ => return Ok(None),
         };
         let Some(cylinder) =
-            self.certified_cylinder_side_faces(shell, cylinder_faces, cylinder_orientation)?
+            self.certified_cylinder_side_faces(None, cylinder_faces, cylinder_orientation)?
         else {
             return Ok(None);
         };
-        if !vectors_equal(&axis, &cylinder.axis)?
+        // The two latitudes must have equal and opposite heights below.
+        // Reversing the common axis therefore preserves the whole interval.
+        if super::sphere_cylinder::axis_direction(&axis, &cylinder.axis)?.is_none()
             || decided_model_order(compare_reals(
                 &cylinder.radius,
                 &radius,
@@ -706,12 +703,13 @@ impl ArenaModelBuilder {
     }
 
     /// Check a central spherical band between two disjoint outward
-    /// cylinder walls on a single surface ID. Each wall must run from
+    /// cylinder walls in a common reference chart. The sphere's two
+    /// latitudes are symmetric about its center, so either axial direction
+    /// gives the same pair of heights. Each wall must run from
     /// its intersection latitude past the corresponding pole to an
     /// outward disk. Store the full interval for union classification.
     pub(in crate::topology) fn certified_sphere_cylinder_union_shell(
         &self,
-        shell: ShellId,
         faces: &[FaceId],
         sphere_faces: &[FaceId],
         cylinder_faces: &[FaceId],
@@ -744,12 +742,6 @@ impl ArenaModelBuilder {
             return Ok(None);
         };
         let cylinder_surface_id = self.face_ref(*first_cylinder_face)?.surface;
-        if cylinder_faces
-            .iter()
-            .any(|face| self.face_ref(*face).map(|face| face.surface) != Ok(cylinder_surface_id))
-        {
-            return Ok(None);
-        }
         let SurfaceExactData::Cylinder {
             origin,
             axis: cylinder_axis,
@@ -759,7 +751,7 @@ impl ArenaModelBuilder {
         else {
             return Ok(None);
         };
-        if !vectors_equal(&axis, &cylinder_axis)?
+        if super::sphere_cylinder::axis_direction(&axis, &cylinder_axis)?.is_none()
             || decided_model_order(compare_reals(
                 &cylinder_radius,
                 &radius,
@@ -802,7 +794,9 @@ impl ArenaModelBuilder {
         let mut lower_faces = Vec::new();
         let mut upper_faces = Vec::new();
         for face in cylinder_faces {
-            let Some((face_min, face_max)) = self.cylinder_face_v_bounds(*face)? else {
+            let Some((face_min, face_max)) =
+                self.cylinder_face_v_bounds(*face, cylinder_surface_id)?
+            else {
                 return Ok(None);
             };
             if decided_model_order(compare_reals(
@@ -823,13 +817,19 @@ impl ArenaModelBuilder {
                 return Ok(None);
             }
         }
-        let Some(lower) =
-            self.certified_cylinder_side_faces(shell, &lower_faces, Orientation::Forward)?
+        let Some(lower) = self.certified_cylinder_side_faces(
+            Some(cylinder_surface_id),
+            &lower_faces,
+            Orientation::Forward,
+        )?
         else {
             return Ok(None);
         };
-        let Some(upper) =
-            self.certified_cylinder_side_faces(shell, &upper_faces, Orientation::Forward)?
+        let Some(upper) = self.certified_cylinder_side_faces(
+            Some(cylinder_surface_id),
+            &upper_faces,
+            Orientation::Forward,
+        )?
         else {
             return Ok(None);
         };
