@@ -141,6 +141,10 @@ fn missing_target_is_located_at_the_consumed_reference() {
             observed: 2
         }
     ));
+    assert_eq!(
+        (exhausted.entity, exhausted.offset),
+        (Some(502), shared.rfind("#99999").unwrap())
+    );
     let direct = rejected(&shared, 99999, &ImportLimits::default());
     assert!(matches!(direct.kind, ErrorKind::MissingEntity(99999)));
     assert_eq!((direct.entity, direct.offset), (None, 0));
@@ -284,4 +288,128 @@ fn missing_spline_control_points_to_its_authored_slot() {
         (error.entity, error.offset),
         (Some(30), source.rfind("#99999").unwrap())
     );
+}
+
+/// Exhaust the shared context budget at a cached unit and at its uncertainty value.
+/// The ASCII token follows a multibyte character and an earlier reference to the same unit.
+#[test]
+fn context_limits_locate_the_refused_token_and_retry_exactly() {
+    let source = BOX
+        .replace("boxes.step", "µ.step")
+        .replace("1.E-7),#9000", "1.E-7),#009000");
+    let file = StepFile::read(source.as_bytes(), &StepReadOptions::default()).unwrap();
+    let mut limits = ImportLimits {
+        entity_visits: 5,
+        scalars: 2,
+        ..ImportLimits::default()
+    };
+    let error = file.context_units(9003, &limits).unwrap_err();
+    assert!(matches!(
+        error.kind,
+        ErrorKind::Limit {
+            resource: Resource::EntityVisits,
+            limit: 5,
+            observed: 6
+        }
+    ));
+    assert_eq!(
+        (error.entity, error.offset),
+        (Some(9004), source.find("#009000").unwrap())
+    );
+
+    limits.entity_visits = 6;
+    let units = file.context_units(9003, &limits).unwrap();
+    assert_eq!(units.uncertainties.len(), 1);
+    assert_eq!(units.uncertainties[0].source, 9004);
+    assert_eq!(
+        &units.uncertainties[0].value_in_si * hyperreal::Real::from(10_000_000_000u64),
+        hyperreal::Real::one()
+    );
+}
+
+/// A refusal occurs before conversion. Retain the scalar token even if its type is invalid.
+#[test]
+fn scalar_limits_locate_the_refused_value_before_decoding() {
+    for token in ["1.E-7", "$"] {
+        let source = BOX.replace("1.E-7", token);
+        let file = StepFile::read(source.as_bytes(), &StepReadOptions::default()).unwrap();
+        let limits = ImportLimits {
+            scalars: 1,
+            ..ImportLimits::default()
+        };
+        let error = file.context_units(9003, &limits).unwrap_err();
+        assert!(matches!(
+            error.kind,
+            ErrorKind::Limit {
+                resource: Resource::Scalars,
+                limit: 1,
+                observed: 2
+            }
+        ));
+        let offset = source.find("LENGTH_MEASURE(").unwrap() + "LENGTH_MEASURE(".len();
+        assert_eq!((error.entity, error.offset), (Some(9004), offset));
+        assert_eq!(&source[offset..offset + token.len()], token);
+    }
+}
+
+/// Pin the visit count and original reference when dispatch looks up the same
+/// body, support or spatial curve again. Several records share the same support.
+#[test]
+fn repeated_lookups_preserve_the_consumed_reference() {
+    let spline = include_str!("fixtures/spline-extrusion.step");
+    let cylinder = include_str!("fixtures/supplied-cylinder.step");
+    let cone = include_str!("fixtures/cone-unit-line.step");
+    for (source, selection, visits, owner, token) in [
+        (BOX, 502, 8, 502, "#501"),
+        (spline, 96, 6, 96, "#95"),
+        (spline, 96, 10, 74, "#55"),
+        (spline, 96, 25, 40, "#30"),
+        (spline, 96, 26, 40, "#30"),
+        (cylinder, 10, 26, 200, "#24"),
+        (cylinder, 10, 33, 201, "#45"),
+        (cone, 60, 26, 39, "#12"),
+        (cone, 60, 27, 39, "#12"),
+    ] {
+        let limits = ImportLimits {
+            entity_visits: visits,
+            ..ImportLimits::default()
+        };
+        let error = rejected(source, selection, &limits);
+        assert!(
+            matches!(error.kind, ErrorKind::Limit {resource: Resource::EntityVisits, limit, observed} if limit == visits && observed == visits + 1),
+            "{error:?}"
+        );
+        let start = source.find(&format!("#{owner}=")).unwrap();
+        let record = source[start..].split_once(';').unwrap().0;
+        let expected = start + record.find(token).unwrap();
+        assert_eq!(
+            (error.entity, error.offset),
+            (Some(owner), expected),
+            "{selection} after {visits} visits"
+        );
+    }
+}
+
+/// A direct selection has an ID but no referring token. The budget precedes lookup.
+#[test]
+fn direct_visit_refusal_preserves_the_requested_id() {
+    for id in [502, 99999] {
+        let error = rejected(
+            BOX,
+            id,
+            &ImportLimits {
+                entity_visits: 0,
+                ..ImportLimits::default()
+            },
+        );
+        assert!(matches!(
+            error.kind,
+            ErrorKind::Limit {
+                resource: Resource::EntityVisits,
+                limit: 0,
+                observed: 1
+            }
+        ));
+        assert_eq!((error.entity, error.offset), (Some(id), 0));
+    }
 }

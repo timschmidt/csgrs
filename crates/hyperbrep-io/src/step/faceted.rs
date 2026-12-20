@@ -41,7 +41,7 @@ struct Builder {
 /// Build one FACETED_BREP from distinct faces and publish its provenance after complete native model validation.
 pub(super) fn body(
     resolver: &mut Resolver<'_, '_, '_>,
-    id: u64,
+    id: ReferenceToken<'_>,
     scale: &Real,
 ) -> Result<ImportedBody, Error> {
     let mut args = resolver.simple(id, "FACETED_BREP")?;
@@ -92,7 +92,7 @@ pub(super) fn body(
         .finish()
         .map_err(|e| body_site.error(ErrorKind::Validation(e)))?;
     Ok(ImportedBody {
-        source: id,
+        source: id.id(),
         name,
         model,
         solid,

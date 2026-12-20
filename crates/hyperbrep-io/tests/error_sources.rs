@@ -73,3 +73,41 @@ fn numerical_causes_survive_exchange_layers() {
             .is_none()
     );
 }
+
+/// Exceed the exact rational expansion guard after passing the caller's exponent limit.
+/// The outer position is file-relative and the inner one is relative to the number.
+#[test]
+fn selected_uncertainty_exposes_both_numeric_admission_layers() {
+    let text = include_str!("fixtures/faceted-box.step").replace("1.E-7", "1.E-1000002");
+    let file = step::StepFile::read(text.as_bytes(), &step::StepReadOptions::default()).unwrap();
+    let offset = text.find("1.E-1000002").unwrap();
+    let mut limits = step::ImportLimits::default();
+    for exponent in [1_000_001, 1_000_002] {
+        limits.number.exponent = exponent;
+        let error = file.context_units(9003, &limits).unwrap_err();
+        assert_eq!((error.entity, error.offset), (Some(9004), offset));
+        let source = error
+            .source()
+            .unwrap()
+            .downcast_ref::<part21::Error>()
+            .unwrap();
+        assert_eq!(source.offset, 0);
+        if exponent == 1_000_001 {
+            assert_eq!(
+                source.kind,
+                part21::ErrorKind::Limit {
+                    resource: part21::Resource::DecimalExponent,
+                    limit: exponent,
+                    observed: 1_000_002,
+                }
+            );
+            assert!(source.source().is_none());
+        } else {
+            assert_eq!(source.kind, part21::ErrorKind::Numeric(Problem::Exhausted));
+            assert_eq!(
+                source.source().unwrap().downcast_ref::<Problem>(),
+                Some(&Problem::Exhausted)
+            );
+        }
+    }
+}

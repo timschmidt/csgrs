@@ -38,12 +38,19 @@ are `CONFIG_CONTROL_DESIGN`, `AUTOMOTIVE_DESIGN` and
 `AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF`, optionally followed by a
 whitespace-separated suffix. Recognizing a schema name is not conformance proof.
 
-`ErrorKind::MissingEntity(id)` carries the absent target number. When mapping
-an authored reference, `Error.entity` identifies the record that contained
-the consumed token and `Error.offset` locates its leading `#` in the original
-input. A direct numeric selection of a missing representation or context has
-no referring instance and uses byte zero. The visit allowance is charged
-before lookup, including a lookup that would encounter a missing definition.
+The resolver charges each lookup before checking for a definition.
+When a dependency is missing or a visit exceeds its allowance,
+`Error.entity` identifies the instance containing the consumed reference.
+`Error.offset` locates its leading `#` in the original input, even on a
+repeated lookup. A reference elsewhere to the same target cannot supply
+that position. A missing definition also
+carries the target ID in `ErrorKind::MissingEntity(id)`.
+
+Direct selection by representation or context ID has no reference token.
+If the visit budget prevents lookup, the error carries the requested ID
+and byte zero. If lookup establishes that the definition is missing,
+`Error.entity` is `None` and the offset remains zero. The
+[admission tests](../tests/step_admission.rs) cover both cases.
 
 ## Implemented mapping
 
@@ -281,8 +288,13 @@ ISO-8859 alphabets B–I are typed unsupported; their tokens remain in raw synta
 ## Failure and resource contract
 
 `Error` retains an entity ID when available, a byte offset (zero when no closer
-site is available), and a typed cause. Missing targets include the first matching
-source-reference site. Syntax/numeric admission, missing entities, invalid versus
+site is available), and a typed cause. Scalar budget refusals, type errors
+during scalar decoding and numeric conversion failures point to the start
+of the attempted value. For conversion failures, the nested Part 21 error
+reports byte zero relative to the numeric token. Its cause distinguishes
+a Hyperreal failure from a per-token digit or exponent limit.
+
+Syntax/numeric admission, missing entities, invalid versus
 unsupported constructs, unit cycles, limits, allocation failures, numeric causes,
 native construction and native validation remain distinguishable. No error variant
 publishes a partial selected representation. Solver exhaustion is the outer
@@ -295,6 +307,7 @@ Limits are explicit and renewed for each public call:
 - `ImportLimits::number`: per-lexeme exact digit/exponent admission.
 - `entity_visits`, `scalars`, `text_bytes`, `edge_uses`: cumulative lookup and
   numeric-materialization attempts, emitted text bytes and directed boundary uses.
+- `spline_knots` counts expanded knot entries across decoded curves.
 - `unit_scale_bits`: maximum numerator/denominator bit bound for SI scales and
   conversion products; sums of operand bit lengths are admitted before multiplying.
   This bound is conservative and may reject a product that would cancel.

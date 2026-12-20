@@ -32,6 +32,8 @@ STEP fixture directories from the project license's scope. The review copies
 none of those resources. Generated schemas, broader entity mapping and external
 interoperability fixtures require their own provenance checks.
 
+## Local implementation and regression coverage
+
 The local implementation keeps source slices and flat preorder parameter nodes.
 Immediate-child iteration skips whole subtrees using recorded end indices;
 parsing and writing use explicit heap frames. This design avoids recursive
@@ -41,17 +43,29 @@ limits apply before adding nodes, frames, records, instances and sections.
 The existing Hyperreal `Rational` parser owns exact numeric conversion after
 separate digit/exponent admission; the IO layer adds no scalar backend.
 
-The initial syntax subset preserves encoded string tokens without decoding
-control directives. Header/schema validation, legacy text decoding and extended
-exchange sections remain explicit follow-up work. The dependency decision does
-not establish complete Part 21 or AP242 support.
+The [syntax tests](../tests/part21.rs) preserve all five numeric probes
+above through parsing and serialization. They compare the large integers
+against exact integer expressions and the two extreme exponents against
+`10^400` and its reciprocal. Numeric admission counts every significand
+digit, including zeros, and the absolute exponent even for a zero value.
+The [STEP error tests](../tests/error_sources.rs) distinguish a caller's
+exponent refusal from Hyperreal's own expansion guard after admission.
+
+The syntax layer preserves encoded strings and unknown records. It accepts
+unresolved references and leaves header interpretation to the caller.
+The [typed reader](STEP_MAPPING.md#units-and-text) checks the standard
+header and DATA declarations, decodes supported text directives and
+resolves dependencies of a selected import. Neither layer provides full
+Part 21 or AP242 validation. Extended sections remain unsupported.
 
 The [Part 21 edition 3 reference](https://www.steptools.com/stds/step/IS_final_p21e3.html)
 was checked for token rules and entity identity. Clauses 6.4.4.3 and 11.2 require
 nonzero identifiers unique across the exchange; leading zeros do not change
 identity. Clause 6.4.6 specifies zero padding on the left of binary payloads.
-The lexer checks both requirements and distinguishes exchange delimiters from
-record/type keywords. Added regressions failed on the initial implementation
-before correction. The binary regression checks all 64 combinations of padding
-count and first hexadecimal digit. This focused review is not full conformance
-qualification.
+The lexer checks the nonzero u64 range and padding bits and distinguishes
+exchange delimiters from record and type keywords. The parser rejects
+duplicate definitions across DATA sections after sorting the numeric IDs.
+The original implementation failed the identifier and padding regressions
+before correction. The binary regression checks all 64 combinations of
+padding count and first hexadecimal digit. This review covers only those
+token rules.

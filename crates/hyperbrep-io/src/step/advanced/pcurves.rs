@@ -71,8 +71,8 @@ impl Builder {
             }
             None => None,
         };
-        let surface_id = surface_id.id();
         let surface = self.surface(resolver, surface_id, scale, branch)?;
+        let surface_id = surface_id.id();
         let mut args = resolver.simple(representation, "DEFINITIONAL_REPRESENTATION")?;
         let representation_site = args.site;
         resolver.text(args.next()?, representation_site)?;

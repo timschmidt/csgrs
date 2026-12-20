@@ -273,9 +273,9 @@ impl Builder {
         let mut source_line = None;
         let (edge, spatial_parameters) =
             if !spatial_entity.is_complex() && spatial_record.name() == "CIRCLE" {
-                self.circular_edge(resolver, spatial.id(), start, end, same_sense, scale)?
+                self.circular_edge(resolver, spatial, start, end, same_sense, scale)?
             } else if spline::is_spline(spatial_entity) {
-                self.spline_edge(resolver, spatial.id(), start, end, same_sense, scale)?
+                self.spline_edge(resolver, spatial, start, end, same_sense, scale)?
             } else {
                 let line = resolver.line3(spatial, scale)?;
                 let parameters = line.parameters(&first.point, &second.point, site)?;

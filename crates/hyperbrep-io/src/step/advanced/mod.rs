@@ -13,7 +13,7 @@ mod torus;
 
 use super::{
     ContextUnits, Error, ErrorKind,
-    decode::{Args, EntityTarget, Resolver, Site, reference},
+    decode::{Args, Resolver, Site, reference},
     error::{insert, push},
     geometry::Plane,
     imported::{
@@ -126,7 +126,7 @@ struct Builder {
 /// Build a solid from one nonempty closed shell of distinct faces. Publish model and source maps after native validation.
 pub(super) fn body(
     resolver: &mut Resolver<'_, '_, '_>,
-    id: u64,
+    id: ReferenceToken<'_>,
     units: &ContextUnits,
 ) -> Result<ImportedBody, Error> {
     let scale = &units.length.scale_to_si;
@@ -183,7 +183,7 @@ pub(super) fn body(
         .finish()
         .map_err(|e| body_site.error(ErrorKind::Validation(e)))?;
     Ok(ImportedBody {
-        source: id,
+        source: id.id(),
         name,
         model,
         solid,

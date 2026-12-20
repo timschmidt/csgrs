@@ -62,15 +62,16 @@ impl Builder {
     pub(super) fn surface(
         &mut self,
         resolver: &mut Resolver<'_, '_, '_>,
-        id: u64,
+        target: ReferenceToken<'_>,
         scale: &Real,
         branch: Option<ConeBranch>,
     ) -> Result<FaceSurface, Error> {
-        let entity = resolver.entity(id)?;
+        let entity = resolver.entity(target)?;
+        let id = entity.id();
         let site = Site::entity(entity);
         let record = entity.components().next().expect("syntax component");
         if !entity.is_complex() && record.name() == "SURFACE_OF_REVOLUTION" {
-            return self.conical_surface(resolver, id, scale, branch, site);
+            return self.conical_surface(resolver, target, scale, branch, site);
         }
         if !entity.is_complex() && record.name() == "SURFACE_OF_LINEAR_EXTRUSION" {
             if let Some(surface) = self.by_surface.get(&(id, None)) {

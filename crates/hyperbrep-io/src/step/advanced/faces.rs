@@ -25,7 +25,7 @@ impl Builder {
             }
             None => None,
         };
-        let surface = self.surface(resolver, surface_id.id(), scale, branch)?;
+        let surface = self.surface(resolver, surface_id, scale, branch)?;
         let forward = forward
             ^ matches!(&surface.support, surfaces::Support::Cone(chart) if chart.reverses_orientation());
         let orientation = if forward {

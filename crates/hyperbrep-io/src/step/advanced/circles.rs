@@ -78,7 +78,7 @@ impl Builder {
     pub(super) fn circular_edge(
         &mut self,
         resolver: &mut Resolver<'_, '_, '_>,
-        geometry: u64,
+        geometry: ReferenceToken<'_>,
         start: u64,
         end: u64,
         same_sense: bool,
@@ -164,7 +164,7 @@ impl Builder {
         Ok((
             edge,
             SourceCurveParameters {
-                curve: geometry,
+                curve: geometry.id(),
                 start: (a / &angle_scale).map_err(|e| site.error(ErrorKind::Numeric(e)))?,
                 end: (b / &angle_scale).map_err(|e| site.error(ErrorKind::Numeric(e)))?,
             },

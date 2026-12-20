@@ -12,7 +12,7 @@ impl Builder {
     pub(super) fn conical_source(
         &mut self,
         resolver: &mut Resolver<'_, '_, '_>,
-        id: impl Into<EntityTarget>,
+        id: ReferenceToken<'_>,
         scale: &Real,
     ) -> Result<Option<ConicalRevolution>, Error> {
         let entity = resolver.entity(id)?;
@@ -114,18 +114,19 @@ impl Builder {
     pub(super) fn conical_surface(
         &mut self,
         resolver: &mut Resolver<'_, '_, '_>,
-        id: u64,
+        target: ReferenceToken<'_>,
         scale: &Real,
         branch: Option<ConeBranch>,
         site: Site,
     ) -> Result<FaceSurface, Error> {
+        let id = target.id();
         let branch =
             branch.ok_or_else(|| site.invalid("cone branch requires a non-apex witness"))?;
         if let Some(surface) = self.by_surface.get(&(id, Some(branch))) {
             return Ok(surface.clone());
         }
         let source = self
-            .conical_source(resolver, id, scale)?
+            .conical_source(resolver, target, scale)?
             .expect("revolution dispatch");
         let chart = source
             .chart(branch)

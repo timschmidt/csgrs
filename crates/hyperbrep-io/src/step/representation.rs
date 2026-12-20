@@ -67,12 +67,11 @@ pub(super) fn import(
         }
         match item.components().next().expect("syntax component").name() {
             "FACETED_BREP" if !advanced => {
-                let body =
-                    super::faceted::body(&mut resolver, item_id.id(), &units.length.scale_to_si)?;
+                let body = super::faceted::body(&mut resolver, item_id, &units.length.scale_to_si)?;
                 push(&mut bodies, body).map_err(|kind| site.error(kind))?;
             }
             "MANIFOLD_SOLID_BREP" if advanced => {
-                let body = super::advanced::body(&mut resolver, item_id.id(), &units)?;
+                let body = super::advanced::body(&mut resolver, item_id, &units)?;
                 push(&mut bodies, body).map_err(|kind| site.error(kind))?;
             }
             "AXIS2_PLACEMENT_3D" => {

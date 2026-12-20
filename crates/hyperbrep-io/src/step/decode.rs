@@ -43,7 +43,7 @@ pub(super) struct EntityTarget {
     offset: usize,
 }
 impl From<ReferenceToken<'_>> for EntityTarget {
-    /// Use the numeric target for lookup and retain the token start for a missing definition.
+    /// Use the numeric target for lookup and retain the token start for a failed or refused lookup.
     fn from(token: ReferenceToken<'_>) -> Self {
         Self {
             id: token.id(),
@@ -216,7 +216,8 @@ impl<'e, 'a, 'l> Resolver<'e, 'a, 'l> {
         }
     }
     /// Charge a visit before lookup, including repeated or absent targets. Record successful visits for the import report.
-    /// A missing reference points at the consumed token. A direct numeric selection has no referring entity.
+    /// A failed or refused reference points at the consumed token. For a direct selection
+    /// the limit identifies the requested ID, while a missing ID has no referring entity.
     pub fn entity(&mut self, target: impl Into<EntityTarget>) -> Result<Entity<'e, 'a>, Error> {
         let target = target.into();
         let id = target.id;
@@ -226,7 +227,14 @@ impl<'e, 'a, 'l> Resolver<'e, 'a, 'l> {
             self.limits.entity_visits,
             Resource::EntityVisits,
         )
-        .map_err(|kind| Error::at(Some(id), 0, kind))?;
+        .map_err(|kind| {
+            let owner = if target.offset == 0 {
+                Some(id)
+            } else {
+                self.file.syntax.entity_id_at(target.offset)
+            };
+            Error::at(owner, target.offset, kind)
+        })?;
         let entity = self.file.syntax.entity(id).ok_or_else(|| {
             Error::at(
                 self.file.syntax.entity_id_at(target.offset),
@@ -240,7 +248,7 @@ impl<'e, 'a, 'l> Resolver<'e, 'a, 'l> {
     /// Require a single, simple record of the given name and return its attribute cursor.
     pub fn simple(
         &mut self,
-        id: impl Into<EntityTarget>,
+        id: ReferenceToken<'_>,
         name: &'static str,
     ) -> Result<Args<'e, 'a>, Error> {
         let entity = self.entity(id)?;
@@ -256,19 +264,16 @@ impl<'e, 'a, 'l> Resolver<'e, 'a, 'l> {
     pub fn text(&mut self, value: Value<'_, '_>, site: Site) -> Result<String, Error> {
         super::text::decode(value, site, &mut self.text_bytes, self.limits.text_bytes)
     }
-    /// Charge each attempt and materialize an integer or real lexeme exactly within the per-number limits.
+    /// Charge before checking the attribute type or materializing an exact number.
+    /// All three failures point to the start of the attempted value.
     pub fn scalar(&mut self, value: Value<'_, '_>, site: Site) -> Result<Real, Error> {
-        charge(&mut self.scalars, 1, self.limits.scalars, Resource::Scalars)
-            .map_err(|kind| site.error(kind))?;
+        let at_value = |kind| Error::at(site.id, value.span().start, kind);
+        charge(&mut self.scalars, 1, self.limits.scalars, Resource::Scalars).map_err(at_value)?;
         match value.kind() {
             ValueKind::Real(number) | ValueKind::Integer(number) => number
                 .to_real(&self.limits.number)
-                .map_err(|e| Error::at(site.id, value.span().start, ErrorKind::Syntax(e))),
-            _ => Err(Error::at(
-                site.id,
-                value.span().start,
-                ErrorKind::Expected("numeric value"),
-            )),
+                .map_err(|e| at_value(ErrorKind::Syntax(e))),
+            _ => Err(at_value(ErrorKind::Expected("numeric value"))),
         }
     }
     /// Charge one directed boundary use before constructing its topology.

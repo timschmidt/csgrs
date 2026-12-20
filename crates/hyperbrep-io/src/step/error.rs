@@ -5,9 +5,12 @@ use std::fmt;
 /// Resource units charged by typed STEP decoding and geometry mapping.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Resource {
-    /// Entity lookups, including cache hits and failed references.
+    /// Entity lookups, including cache hits and failed references. A refusal points
+    /// to the referring instance and its reference token. For a direct selection
+    /// it reports the requested ID and byte zero, before checking for a definition.
     EntityVisits,
     /// Numeric materialization attempts, including invalid attribute types.
+    /// A refusal points to the first byte of the attempted value.
     Scalars,
     /// UTF-8 bytes emitted by text decoding, across an operation.
     DecodedTextBytes,

@@ -24,14 +24,27 @@ fn shared_source_identity_never_aliases_opposite_native_cone_branches() {
         edge_uses: Vec::new(),
     };
     let scale = (Real::one() / Real::from(1000)).unwrap();
+    let support = file
+        .syntax()
+        .entity(39)
+        .unwrap()
+        .components()
+        .next()
+        .unwrap()
+        .arguments()
+        .nth(2)
+        .unwrap()
+        .reference_token()
+        .unwrap();
+    assert_eq!(support.id(), 12);
     let source = builder
-        .conical_source(&mut resolver, 12, &scale)
+        .conical_source(&mut resolver, support, &scale)
         .unwrap()
         .unwrap();
     let first = builder
         .surface(
             &mut resolver,
-            12,
+            support,
             &scale,
             Some(ConeBranch::IncreasingParameter),
         )
@@ -39,7 +52,7 @@ fn shared_source_identity_never_aliases_opposite_native_cone_branches() {
     let mut second = builder
         .surface(
             &mut resolver,
-            12,
+            support,
             &scale,
             Some(ConeBranch::DecreasingParameter),
         )
@@ -97,7 +110,7 @@ fn shared_source_identity_never_aliases_opposite_native_cone_branches() {
     let again = builder
         .surface(
             &mut resolver,
-            12,
+            support,
             &scale,
             Some(ConeBranch::DecreasingParameter),
         )

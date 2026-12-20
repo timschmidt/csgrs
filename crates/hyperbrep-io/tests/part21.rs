@@ -14,8 +14,11 @@ fn file(records: &str) -> String {
 /// underflow boundaries.
 #[test]
 fn exact_numbers_retain_spelling_and_never_round_through_float() {
-    let source =
-        file("#1=NUMBERS(9007199254740993.0,-1.25E-3,+4.E3,18446744073709551616,1.E400,1.E-400);");
+    let data = concat!(
+        "#1=NUMBERS(9007199254740993.0,-1.25E-3,+4.E3,18446744073709551616,",
+        "1.E400,1.E-400,9223372036854775808,184467440737095516160000);"
+    );
+    let source = file(data);
     let exchange = parse(source.as_bytes(), &ReadLimits::default()).unwrap();
     let record = exchange.entity(1).unwrap().components().next().unwrap();
     let numbers: Vec<_> = record
@@ -33,7 +36,9 @@ fn exact_numbers_retain_spelling_and_never_round_through_float() {
             "+4.E3",
             "18446744073709551616",
             "1.E400",
-            "1.E-400"
+            "1.E-400",
+            "9223372036854775808",
+            "184467440737095516160000"
         ]
     );
     let limits = NumberLimits::default();
@@ -55,6 +60,19 @@ fn exact_numbers_retain_spelling_and_never_round_through_float() {
         Real::one()
     );
     assert_ne!(numbers[5].to_real(&limits).unwrap(), Real::zero());
+    let ten_to_400 = Real::from(10).powi_i64(400).unwrap();
+    assert_eq!(numbers[4].to_real(&limits).unwrap(), ten_to_400);
+    assert_eq!(
+        numbers[5].to_real(&limits).unwrap() * ten_to_400,
+        Real::one()
+    );
+    assert_eq!(numbers[6].to_real(&limits).unwrap(), Real::from(1u64 << 63));
+    assert_eq!(
+        numbers[7].to_real(&limits).unwrap(),
+        (Real::from(u64::MAX) + Real::one()) * Real::from(10_000)
+    );
+    let written = exchange.to_step(10_000).unwrap();
+    assert!(written.contains(data));
 }
 
 /// Pin digit and signed-exponent allowances at and below the required magnitude, including an

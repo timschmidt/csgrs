@@ -41,7 +41,7 @@ impl Resolver<'_, '_, '_> {
     /// must agree with both evaluated endpoints. Form and self-intersection hints supply no topology proof.
     pub(super) fn spline3(
         &mut self,
-        id: impl Into<EntityTarget>,
+        id: ReferenceToken<'_>,
         scale: &Real,
     ) -> Result<Curve3, Error> {
         let entity = self.entity(id)?;
@@ -232,7 +232,7 @@ impl Builder {
     pub(super) fn spline_edge(
         &mut self,
         resolver: &mut Resolver<'_, '_, '_>,
-        geometry: u64,
+        geometry: ReferenceToken<'_>,
         start: u64,
         end: u64,
         same_sense: bool,
@@ -253,7 +253,7 @@ impl Builder {
         let a = parameter(&first.point)?;
         let b = parameter(&second.point)?;
         let parameters = SourceCurveParameters {
-            curve: geometry,
+            curve: geometry.id(),
             start: a.clone(),
             end: b.clone(),
         };

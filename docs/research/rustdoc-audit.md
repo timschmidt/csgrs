@@ -118,16 +118,25 @@ context before awarding semantic review credit.
 ### Checking rendered derived methods
 
 Use `scripts/check_rustdoc_derived.py` with matching private JSON and
-HTML from the same compiler, sources, target and features. Save the
-JSON before generating HTML in the same Cargo target directory.
+HTML from the same compiler, sources, target and features. Use a fresh
+target directory for each configuration. Cargo can reuse HTML from a
+previous configuration. Copy the JSON to an independent file before
+building HTML. Moving a hard-linked output leaves it vulnerable to
+changes from a later build.
 
 ```sh
-cargo +nightly rustdoc --frozen -p hypercurve --lib --all-features -- \
-    -Zunstable-options --document-private-items --output-format json
-cp "$CARGO_TARGET_DIR/doc/hypercurve.json" "$CARGO_TARGET_DIR/private.json"
-cargo +nightly doc --frozen -p hypercurve --lib --all-features --no-deps --document-private-items
-python3 -B scripts/check_rustdoc_derived.py "$CARGO_TARGET_DIR/private.json" \
-    "$CARGO_TARGET_DIR/doc/hypercurve"
+(
+    set -e
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
+    export CARGO_TARGET_DIR="$work/target"
+    cargo +nightly rustdoc --frozen -p hypercurve --lib --all-features -- \
+        -Zunstable-options --document-private-items --output-format json
+    cp "$CARGO_TARGET_DIR/doc/hypercurve.json" "$work/private.json"
+    cargo +nightly doc --frozen -p hypercurve --lib --all-features --no-deps --document-private-items
+    python3 -B scripts/check_rustdoc_derived.py "$work/private.json" \
+        "$CARGO_TARGET_DIR/doc/hypercurve"
+)
 ```
 
 Generate both artifacts with the same hidden-item setting. If adding
@@ -62201,6 +62210,79 @@ and workspace formatting passed. Full workflows waived.
 Local evidence branch `rustdoc-rustdoc-method-evidence-20261220` at
 `e63727408221223f6209afbfd8dd653693d0df2a` retains `docs/evidence/2026-12-20-rustdoc-method-evidence`
 (108 files, 1,456,299 bytes, digest `35d801b691611eeee24b0138278e35f1ada5f9dcdb6bfe862f087eb13298e0e0`).
+
+## STEP lookup and scalar limit locations (20 December 2026)
+
+At `51ac5f7b69da4ca4a9120a3dc2c08d24f59a7d18`, four public admission tests failed under
+small budgets (P6, P30, P37). A cached unit lookup reported target #9000
+at byte zero instead of the reference in #9004 at byte 2498. A scalar
+refusal pointed to the start of the uncertainty record. The resolver in
+`crates/hyperbrep-io/src/step/decode.rs` now locates these refusals at the
+consumed token. Direct visit refusals retain the requested ID at byte
+zero. A direct miss after lookup has no referring entity. Updated
+`crates/hyperbrep-io/src/step/error.rs` and the ownership and resource
+sections of `crates/hyperbrep-io/docs/STEP_MAPPING.md` to distinguish them.
+
+Traced repeated lookups through
+`crates/hyperbrep-io/src/step/representation.rs`,
+`crates/hyperbrep-io/src/step/faceted.rs` and
+`crates/hyperbrep-io/src/step/advanced/mod.rs`.
+Retained the original token through
+`crates/hyperbrep-io/src/step/advanced/faces.rs`,
+`crates/hyperbrep-io/src/step/advanced/pcurves.rs`,
+`crates/hyperbrep-io/src/step/advanced/surfaces.rs`,
+`crates/hyperbrep-io/src/step/advanced/cone.rs`,
+`crates/hyperbrep-io/src/step/advanced/curves.rs`,
+`crates/hyperbrep-io/src/step/advanced/circles.rs` and
+`crates/hyperbrep-io/src/step/advanced/spline.rs`.
+The branch test in `crates/hyperbrep-io/src/step/advanced/cone_tests.rs`
+now selects the actual support reference on face #39. The public cases in
+`crates/hyperbrep-io/tests/step_admission.rs` cover repeated dispatch,
+cache hits, duplicate reference spellings, multibyte text, exact retry
+and budget precedence over missing definitions and invalid attributes.
+
+The box, extrusion, supplied cylinder and cone probes retained the same
+387 lookup targets in the same order, restoring positions on 28 repeat
+visits. Exhausted every visit allowance below first success. Each refusal
+matched the successful trace. The four imports completed with 66, 118,
+119 and 84 visits respectively. Across the same four imports, all
+294 scalar refusals matched numeric token starts and owning entities
+from a separate syntax traversal. Retrying at the first sufficient
+allowance published each selected body.
+
+Read `crates/hyperbrep-io/docs/PARSER_REVIEW.md` in full. Checked local
+syntax against numeric admission, sorted ID validation, binary padding,
+writing, header and text decoding. The upstream comparison remains a
+historical snapshot and was not rerun. Strengthened
+`crates/hyperbrep-io/tests/part21.rs` with both large integer literals,
+exact powers of ten and serialized lexemes. A real conversion in
+`crates/hyperbrep-io/tests/error_sources.rs` distinguishes the authored
+exponent limit from Hyperreal expansion refusal via the standard cause chain.
+
+All 151 native package tests passed including four doctests.
+On wasm32-wasip1 with Node 24.21.0, 25 tests passed. The native
+64 KiB thread test requires thread creation. Its 20,000-level aggregate
+assertions also passed separately on the WASI guest stack. Node marked
+WASI experimental. The ordinary private inventories on Linux and WASI
+matched, covering 849 declarations, 64 named bindings, one glob and 15
+non-derived trait members with direct prose. Both ordinary HTML builds
+and the native public and hidden builds passed with warnings denied.
+Expanded harnesses matched 33 documented tests. Clippy on all package
+targets, formatting, local links, 22 scope regressions and 115 review
+hashes passed. Full workflows waived.
+
+With Rust 1.100.0, changing Rustdoc flags in a shared target reused
+ordinary HTML, and moving the JSON directory preserved a hard link
+overwritten by the next build. Independent copies and fresh HTML
+confirmed descriptions on all 134 ordinary derived methods. The eight
+hidden `Eq::assert_fields_are_eq` methods had matching signatures without
+prose (exit 1). A deliberately mismatched control found zero matching
+signatures for those same eight. The usage example now isolates builds.
+It passed on Hypercurve with nightly and 1,673 methods.
+
+Local evidence branch `rustdoc-step-limit-sites-20261220` at
+`bfe1b397a914adc942bcc17ce74261b724217c7f` retains `docs/evidence/2026-12-20-step-limit-sites`
+(62 files, 1,144,752 bytes, digest `a9b2ddfc3c85cc736b64add517cafad9aec3bef2f612695ba5babacf9d408ef4`).
 
 ## Next work
 
