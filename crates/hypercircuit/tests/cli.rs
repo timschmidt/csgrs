@@ -405,6 +405,51 @@ command = ["cat", "design.json"]
     fs::remove_dir_all(directory).unwrap();
 }
 
+/// A release with missing material evidence is readable but not ready.
+/// Exercise the CLI's extension rule, distinguish verification from
+/// inspection, and compare both transports of the same blocked design.
+#[test]
+fn blocked_release_transport_preserves_readiness() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let design = root.join("controlled.json");
+    fs::write(
+        &design,
+        controlled_impedance_project_fixture()
+            .to_json_pretty()
+            .unwrap(),
+    )
+    .unwrap();
+    let archive = root.join("board.ZiP");
+    let folder = root.join(".zip");
+    let release = Path::new("release");
+    for path in [&archive, &folder] {
+        let built = invoke_in(root, &[release, Path::new("build"), &design, path]);
+        assert_eq!(built.status.code(), Some(2), "{built:?}");
+        assert!(String::from_utf8_lossy(&built.stdout).contains("DrcHandoffOmissions(2)"));
+        let verified = invoke_in(root, &[release, Path::new("verify"), path]);
+        assert_eq!(verified.status.code(), Some(2), "{verified:?}");
+        assert!(String::from_utf8_lossy(&verified.stdout).contains("release blockers retained"));
+        let inspect = invoke_in(root, &[release, Path::new("inspect"), path]);
+        assert_success(&inspect);
+        let manifest: hypercircuit::ManufacturingReleaseManifest =
+            serde_json::from_slice(&inspect.stdout).unwrap();
+        assert!(!manifest.core.release_clean);
+        assert!(!manifest.core.release_blockers.is_empty());
+    }
+    assert!(archive.is_file());
+    assert!(folder.is_dir());
+    let compared = invoke_in(root, &[release, Path::new("compare"), &archive, &folder]);
+    assert_success(&compared);
+    assert!(String::from_utf8_lossy(&compared.stdout).contains("identical releases"));
+    let missing = invoke_in(
+        root,
+        &[release, Path::new("verify"), &root.join("absent.zip")],
+    );
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("release verification failed"));
+}
+
 /// Check single-ended and differential targets, DRC blockers for mismatches and the
 /// original scalar diagnostic for a malformed material value in the project manifest.
 #[test]

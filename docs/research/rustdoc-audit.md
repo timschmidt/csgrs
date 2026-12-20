@@ -61890,6 +61890,57 @@ Local evidence branch `rustdoc-dynamics-guide-20261220` at
 `51724c1665cd3a7eaa33e83c1c873d4170ffeffd` retains `docs/evidence/2026-12-20-dynamics-guide`
 (22 files, 532,690 bytes, digest `ae21da0c850d42d033c4ec20eed66d253266d00eb5b51a5f17fd04d1dd9e776a`).
 
+## Manufacturing release paths and readiness (20 December 2026)
+
+At `0ee32166f1b3790dd068c99f3f1ad666626fe508` the release guide did
+not explain how to distinguish a verified bundle with retained
+findings from a clean design or a command failure. The existing
+CLI suite covered clean ZIP output and a blocked design check.
+It lacked a blocked build, read and comparison across transports.
+
+Reviewed `crates/hypercircuit/docs/manufacturing-release.md` against
+the CLI and bundle readers. `crates/hypercircuit/src/manufacturing_release.rs`
+now explains the ASCII case-insensitive extension rule, archive
+limits, signature policy and partial writes on the three path
+methods. `crates/hypercircuit/tests/cli.rs` builds a design with
+two DRC handoff omissions into a mixed-case ZIP and a directory
+named `.zip`. Both build and verify returned 2. Inspection retained
+the blockers, comparison reported identical releases and the missing
+archive returned 1. No release implementation changed.
+
+Read the ownership split in
+`crates/hypercircuit/docs/architecture/manufacturing-boundaries.md`
+and all five adjacent decisions.
+
+- `crates/hypercircuit/docs/architecture/decisions/0001-release-content-addressing.md`
+  applies to the bundle inventory. Unrelated on-disk directory
+  entries are outside the catalog reader's check.
+- `crates/hypercircuit/docs/architecture/decisions/0002-canonical-coordinates.md`
+  distinguishes exact modeling coordinates from format projections.
+- `crates/hypercircuit/docs/architecture/decisions/0003-release-signing.md`
+  separates the built-in signature check from organizational trust.
+- `crates/hypercircuit/docs/architecture/decisions/0004-domain-ownership.md`
+  reserves readiness policy for HyperDRC and control for equipment.
+- `crates/hypercircuit/docs/architecture/decisions/0005-licensed-exchange-adapters.md`
+  records the adapter boundary. This review checks local documentation
+  and implementation constants. It does not certify external format
+  conformance or licensing.
+
+The new witness passed before the prose edit. Clippy, 11 workflow
+tests and the guide path check passed. The initial inventory lost
+its HTML when writing JSON. Separate output copies passed the
+release-feature and all-feature inventories with 771 and 787
+documented root re-exports. Each build passed nine library and
+five CLI tests. Expansion found documentation for all 107 library
+and five CLI tests. Private HTML and JSON checks covered 190
+documented release items and seven CLI items, with 58 derived
+members without direct prose. Formatting, 22 inventory cases
+and 115 integration digests passed. Full workflows waived.
+
+Local evidence branch `rustdoc-release-paths-20261220` at
+`e30a810519015ad052462cdedda3541de568be2c` retains `docs/evidence/2026-12-20-release-paths`
+(22 files, 574,223 bytes, digest `624a45b8d17d325cb77b67834e6a6eccf7b8f21d2af6a1ae49153813702a88a1`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

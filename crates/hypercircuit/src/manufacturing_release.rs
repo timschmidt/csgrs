@@ -555,7 +555,12 @@ impl SemanticDocument {
 }
 
 impl ManufacturingReleaseBundle {
-    /// Loads a release directory or `.zip` archive using one opinionated API.
+    /// Verify a release using the built-in signature verifier. A final `zip`
+    /// extension (ASCII case insensitive) selects [`Self::read_zip`] with
+    /// default archive limits. All other names, including the bare filename
+    /// `.zip`, select [`Self::read_directory`] and its catalog-only reads.
+    /// A verified bundle may still have release blockers. Check
+    /// `manifest.core.release_clean` before treating the design as ready.
     pub fn read_path(path: &Path) -> Result<Self, ManufacturingReleaseError> {
         if path
             .extension()
@@ -567,7 +572,9 @@ impl ManufacturingReleaseBundle {
         }
     }
 
-    /// Loads a directory or `.zip` while applying a caller-supplied signature policy.
+    /// Use the same transport selection and limits as [`Self::read_path`].
+    /// Check integrity and evidence, then ask the supplied verifier to
+    /// validate each signature. An unsigned bundle makes no verifier calls.
     pub fn read_path_with_signature_verifier(
         path: &Path,
         verifier: &dyn ReleaseSignatureVerifier,
@@ -582,7 +589,11 @@ impl ManufacturingReleaseBundle {
         }
     }
 
-    /// Writes a directory by default, or a deterministic ZIP for a `.zip` path.
+    /// Write a deterministic ZIP for a final `zip` extension (ASCII case
+    /// insensitive), otherwise write the bundle files to a directory.
+    /// As in [`Self::read_path`], the name alone selects the transport.
+    /// Both writers check integrity and evidence. A write error may leave
+    /// partial output. Directory writes preserve unrelated files.
     pub fn write_path(&self, path: &Path) -> Result<(), ManufacturingReleaseError> {
         if path
             .extension()

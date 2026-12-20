@@ -6,10 +6,32 @@ DFT plan, or proprietary adapter:
 
 - the generic prototype HyperDRC profile is selected by release reporting;
 - absent panel and DFT intent is explicitly `not_required`;
-- the unsigned core and artifact catalog are deterministic;
-- a path ending in `.zip` selects deterministic ZIP output, while every other
-  path selects a directory;
-- `verify`, `compare`, and `inspect` accept either representation.
+- the unsigned core and artifact catalog are deterministic.
+
+## Paths and exit status
+
+Build the `hypercircuit` command with the `drc` and `interchange` features.
+The CLI and the bundle's path methods select the transport by the final
+extension, ignoring ASCII case. Both `board.zip` and `board.ZiP` select a
+ZIP archive. A filename consisting solely of `.zip` has no extension and
+selects a directory. Readers use the same rule without inspecting the
+contents to guess a format.
+
+Directory readers load the manifest and its listed files. Other files in
+the directory stay outside the verified bundle. ZIP readers check archive
+limits and include all regular file entries in the inventory check.
+Verification rejects an unlisted artifact in the bundle.
+
+| Command | Successful completion |
+| --- | --- |
+| `release build` | Writes the bundle, including reviewable findings. Returns 0 for a clean release and 2 when blockers remain. |
+| `release verify` | Checks the bundle and returns 0 for a clean release or 2 for retained blockers. |
+| `release inspect` | Prints the verified manifest and returns 0 even with blockers. Read `core.release_clean` and `core.release_blockers` for readiness. |
+| `release compare` | Reports the difference between two readable bundles and returns 0 even when they differ. |
+
+A command error, such as a missing archive, returns 1.
+
+## Release identity
 
 The ownership boundary and domain vocabulary are recorded in
 [`architecture/manufacturing-boundaries.md`](architecture/manufacturing-boundaries.md);
