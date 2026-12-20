@@ -276,8 +276,13 @@ Hyperlattice has no default features.
 - Finite `f32`/`f64` imports preserve the exact represented binary value; NaN and
   infinity are rejected. `0.1_f64` is not one tenth; use `Rational::fraction`
   for an exact ratio.
-- Lossy exports are named and return `None` if a coordinate cannot produce a
-  finite primitive value.
+- `to_f32_array_lossy` and `to_f64_array_lossy` stop at the first
+  missing or nonfinite scalar result and return `None` for the whole
+  array. A rational halfway between the largest finite magnitude and
+  the next power of two already overflows. A value just below that
+  midpoint can still round to the largest finite magnitude. Symbolic
+  projections can lose precision, and a finite zero can reflect
+  underflow or unresolved sign.
 - Checked guards reject known-zero and unknown-zero divisors without refinement
   at that guard. Exact shortcuts and subsequent native scalar operations retain
   their own failure and cancellation contracts.
@@ -336,6 +341,14 @@ and Symbolica's symbolic adapter. Inputs, guards, cancellation handling, and out
 materialization differ across rows; matching names do not establish equivalent
 completed workloads. Methodology and retained results live in
 [`PERFORMANCE.md`](PERFORMANCE.md).
+
+For the optional Symbolica setup, `mathbench` first checks
+`SYMBOLICA_LICENSE_KEY`, then `.symbolica-license` in the benchmark
+process's working directory. It uses the first nonempty trimmed text.
+[The example file](.symbolica-license.example) shows the expected
+single line. Keep local values out of version control. The benchmark
+ignores the return value of the license setup call, so reaching a
+timing row does not establish that a supplied key was accepted.
 
 ## Ecosystem and further documentation
 

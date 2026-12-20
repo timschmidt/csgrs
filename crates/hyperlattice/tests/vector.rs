@@ -713,3 +713,38 @@ fn checked_vector_operations_reject_unknown_zero_divisors() {
         Err(Problem::UnknownZero)
     );
 }
+
+/// At either nearest-even overflow midpoint, reject the entire array,
+/// including after a point-to-vector conversion. One integer step toward
+/// zero still rounds to the largest finite magnitude of the target format.
+#[test]
+fn rational_overflow_rejects_point_and_vector_exports() {
+    use hyperlattice::{Point2, Point3};
+
+    let power = |e| r(2).powi_i64(e).unwrap();
+    for sign in [-1, 1] {
+        for attached in [false, true] {
+            let mut tie32 = (power(128) - power(103)) * r(sign);
+            let mut tie64 = (power(1024) - power(970)) * r(sign);
+            if attached {
+                tie32.abort(abort_signal());
+                tie64.abort(abort_signal());
+            }
+            let near32 = Point2::new(&tie32 - r(sign), r(1));
+            let near64 = Point3::new(r(1), r(0), &tie64 - r(sign));
+            let limit32 = Some([sign as f32 * f32::MAX, 1.0]);
+            let limit64 = Some([1.0, 0.0, f64::from(sign) * f64::MAX]);
+            assert_eq!(near32.to_f32_array_lossy(), limit32);
+            assert_eq!(near32.into_vector().to_f32_array_lossy(), limit32);
+            assert_eq!(near64.to_f64_array_lossy(), limit64);
+            assert_eq!(near64.into_vector().to_f64_array_lossy(), limit64);
+
+            let overflow32 = Point2::new(tie32, r(1));
+            let overflow64 = Point3::new(r(1), r(0), tie64);
+            assert_eq!(overflow32.to_f32_array_lossy(), None);
+            assert_eq!(overflow32.into_vector().to_f32_array_lossy(), None);
+            assert_eq!(overflow64.to_f64_array_lossy(), None);
+            assert_eq!(overflow64.into_vector().to_f64_array_lossy(), None);
+        }
+    }
+}

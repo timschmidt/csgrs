@@ -388,7 +388,12 @@ Historical Criterion median estimates. The previous generator supplied a fixed h
 <!-- BEGIN COMPLETE BENCHMARK REPORT -->
 ## Complete generated benchmark report
 
-The catalog lists the crate’s explicit Cargo benchmark targets. These historical tables came from stored Criterion results. The earlier writer substituted the mean for missing bounds or medians and labeled every interval 95%. The original confidence level and availability of each statistic cannot be recovered from the table alone.
+This snapshot lists four distinct Cargo targets and a second mode for
+`mathbench`. The [current manifest](Cargo.toml) also registers
+`complex_atanh`, `complex_jacobi` and `jacobi_epsilon`. Regenerating
+the report refreshes the catalog without measuring those workloads.
+
+These historical tables came from stored Criterion results. The earlier writer substituted the mean for missing bounds or medians and labeled every interval 95%. The original confidence level and availability of each statistic cannot be recovered from the table alone.
 
 Run the complete non-instrumented timing set with:
 

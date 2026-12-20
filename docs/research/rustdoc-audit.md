@@ -61123,6 +61123,50 @@ Local evidence branch `rustdoc-stroke-certificate-20261220` at
 `1acdddfc00c8798b44d446feafd92c936ea74d52` retains `docs/evidence/2026-12-20-stroke-certificate`
 (42 files, 3,337,090 bytes, digest `84ee85cd4defa679b45896d5068fbcbe9d80ed4c522f812b32e12abe40a8534f`).
 
+## Array export and Hyperlattice guidance (20 December 2026)
+
+The temporary point test now has a permanent successor in
+`crates/hyperlattice/tests/vector.rs`. With the conversion file from
+`da7def1c58ffc2f756215a334da3d81dacdbaa4e` it exported the negative
+binary64 midpoint as a finite array. At `55cc74db1b9323cef6249050a5891968e9c9aee7`
+the same check passes for both signs.
+Binary32 and binary64 point and vector views reject the tie and accept
+the adjacent integer toward zero, with or without an attached idle
+flag (P1, P3, P4, P6, P26, P29, P35–P37).
+
+`crates/hyperlattice/README.md` distinguishes finite views, rounding
+and missing results. Reviewed the usage guide against the crate and
+its consumers. Checked the runnable quick start, local targets and
+anchors, the empty default and nine feature rows. Verified the setup
+order against `crates/hyperlattice/benches/mathbench.rs`, the ignored
+local file rule and the placeholder in
+`crates/hyperlattice/.symbolica-license.example`. No licensing call
+was needed.
+
+Checked retained data separately from current operations.
+
+- `crates/hyperlattice/api_dispatch_trace.md` has 98 paths across four
+  workloads. Excluding the marker reconciled the dependency totals.
+- `crates/hyperlattice/dispatch_trace.md` has 222 kernel records and
+  11,630 dispatch rows. All 593 dispatch totals reconciled.
+- `crates/hyperlattice/benchmarks.md` now identifies its four-target
+  snapshot and three further current suites. All 2,060 table lines
+  stayed byte-identical, including 1,754 distinct Criterion entries.
+  Two writer tests passed and two disposable regenerations without
+  timing data listed seven suites with identical bytes. This supplies
+  no timing or historical confidence-interval validation.
+
+Default and full runs passed 44 and 46 selected integration cases
+plus the quick start and all-feature Clippy. Private docs and expanded
+test checks found 497 documented point and vector items in each build,
+63 and 65 derived members and all 24 descriptions in the two targets.
+Formatting, 22 inventory tests and 115 integration digests passed.
+Full workflows waived.
+
+Local evidence branch `rustdoc-finite-array-exports-20261220` at
+`b2051976fc2cae98913f0deb8838971077176bcc` retains `docs/evidence/2026-12-20-finite-array-exports`
+(34 files, 574,603 bytes, digest `39671bc0e683ffba34ec1e8a085b50a7e6847b2019361b1b20ffabff8e20b302`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
