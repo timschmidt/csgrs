@@ -20,7 +20,7 @@ fn full_size_cone_exchange_preserves_repeated_modeling_and_empty_recovery() {
 fn nonterminating_apex_uses_finite_anchor_and_exact_source_parameter_map() {
     acceptance::shifted_apex_and_units();
 }
-/// Check the two independently authored line revolutions for topology, volume and subsequent export.
+/// Check the two independently authored line revolutions for topology, measures and placement through STEP and archive replay.
 #[test]
 fn independent_manual_revolutions_import_and_reexport_without_fitting() {
     acceptance::manual_line_inputs();

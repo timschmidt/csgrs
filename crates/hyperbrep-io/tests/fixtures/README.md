@@ -1,5 +1,7 @@
 # STEP geometry fixtures
 
+## Faceted inputs
+
 These four files were originally authored for HyperBRep from the elementary
 recipes below. They are distributed under the repository's Apache-2.0 license.
 They contain no third-party CAD model or copied EXPRESS schema. Entity IDs and
@@ -79,8 +81,8 @@ exporter input and exact-fidelity rejection, never a healed success fixture.
 
 ## Preserved planar prism exchanges
 
-`prism-box-cover.step`, `prism-box-tiny-upper-gap.step`, `prism-strip-cover.step`
-and `prism-ring-cover.step` are byte-identical copies of the four STEP outputs
+[prism-box-cover.step](prism-box-cover.step), [prism-box-tiny-upper-gap.step](prism-box-tiny-upper-gap.step), [prism-strip-cover.step](prism-strip-cover.step)
+and [prism-ring-cover.step](prism-ring-cover.step) are byte-identical copies of the four STEP outputs
 captured at BREP revision `5495a63e07abee7c769969330975a4332d7c1cf4` before
 native circular-prism preservation. They are original Apache-2.0 test geometry,
 not external CAD models. Source recipes and hashes are retained in
@@ -94,3 +96,39 @@ Exact volumes are respectively `300`, `300+50*10^-12`, two times `240`, and
 `252`; areas are `280`, `380+10*10^-12`, `496`, and `288`, in metre units.
 Tests separately validate these preserved files and new exports, including
 point classification, archive replay, self subtraction, and empty union.
+
+## Revolved frusta
+
+Select representation #60 in millimetres and radians. The two circular
+caps have radii 5 and 2. The lower cap lies at z = 0 and the seam runs
+from (3,4,0) to (1.2,1.6,h). At height h/2 the radius is 7/2.
+For a line generator the enclosed volume is `13*h*pi` mm³ and the total
+area including the caps is `(29 + 7*sqrt(h² + 9))*pi` mm².
+
+| Input | Generator of surface #12 | Expected import |
+| --- | --- | --- |
+| [cone-unit-line.step](cone-unit-line.step) | Line through the apex (0,0,10), direction (1,0,−2) | h = 6, volume `78*pi` mm³ |
+| [cone-shifted-unit-line.step](cone-shifted-unit-line.step) | Line through (5,0,0), direction (3,0,−7) | h = 7, volume `91*pi` mm³ |
+| [cone-finite-bspline.step](cone-finite-bspline.step) | Degree-one B-spline from (5,0,0) to (2,0,6) | `Unsupported("advanced spatial curve")` |
+
+The [line cases](../support/cone_exchange.rs) check placement, measures
+and topology across re-export and native replay. The [finite spline
+control](../support/cone_inputs.rs) spans the same radial interval as
+the first line case. The importer declines that generator representation.
+
+## Spline extrusions
+
+Select representation #96 in metres and radians. Both profiles close
+with a straight edge at y = 4, use source knots 2 and 4, and extrude
+from z = 0 to z = 3.
+
+- [spline-extrusion.step](spline-extrusion.step) uses the quadratic
+  controls (−2,4), (0,−4), (2,4). Integrating `4 − x²` on [−2,2]
+  gives a section of 32/3 m² and [volume of 32 m³](../support/spline_exchange.rs).
+- [quintic-extrusion.step](quintic-extrusion.step) uses six controls
+  spaced by 4/5 along x from −2 to 2. The four interior ordinates
+  are −4 and the weights in order are 1, 2, 3, 4, 5, 1. The
+  [measurement checks](../support/measurement_exchange.rs) use the
+  exact profile midpoint (22/107,−412/107) and its adjacent sides.
+  The body supports slicing and reunion. Volume returns
+  `UnsupportedMeasurement`.

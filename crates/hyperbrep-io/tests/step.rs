@@ -545,3 +545,20 @@ fn geometry_above_binary64_integer_precision_keeps_its_exact_extent() {
         SolidPointLocation::Inside
     );
 }
+
+/// Keep every STEP input discoverable from the fixture guide, including
+/// rejection controls. The exchange suites check the documented semantics.
+#[test]
+fn fixture_guide_links_each_step_input() {
+    let guide = include_str!("fixtures/README.md");
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let mut missing = Vec::new();
+    for entry in std::fs::read_dir(fixtures).unwrap() {
+        let name = entry.unwrap().file_name().into_string().unwrap();
+        if name.ends_with(".step") && !guide.contains(&format!("]({name})")) {
+            missing.push(name);
+        }
+    }
+    missing.sort();
+    assert!(missing.is_empty(), "missing STEP links {missing:?}");
+}

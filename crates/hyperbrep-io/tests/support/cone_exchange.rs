@@ -377,7 +377,9 @@ pub fn transformed_frames_and_explicit_encoding_limits() {
     exchange(&source, Part::Whole, "recovery");
 }
 
-/// Import two authored line-revolution fixtures in millimetres and verify their measures, topology and exact re-export.
+/// Check both millimetre frusta against their metre-scale recipes before and
+/// after STEP export, reimport and native archive replay. A rigid translation
+/// preserves the measures, so also locate both caps and the sloping wall.
 pub fn manual_line_inputs() {
     for (text, height) in [
         (include_str!("../fixtures/cone-unit-line.step"), 6),
@@ -396,20 +398,33 @@ pub fn manual_line_inputs() {
             * q(1, 1000)
             * q(1, 1000)
             * q(1, 1000);
-        equal(&body.solid().volume().unwrap(), &volume);
-        assert_eq!(
-            (
-                body.model().counts().vertices,
-                body.model().counts().edges,
-                body.model().counts().faces
-            ),
-            (2, 3, 3)
-        );
+        let slant = Real::from(height * height + 9).sqrt().unwrap();
+        let area = (Real::from(29) + Real::from(7) * slant) * Real::pi() * q(1, 1_000_000);
         let (round, _) = round_trip(
             body.solid(),
             "manual",
             &StepWriteOptions::new("manual.step", "2026-10-17T00:00:00"),
         );
-        equal(&round.bodies().next().unwrap().volume().unwrap(), &volume);
+        for model in [body.model(), round.model()] {
+            use SolidPointLocation::{Boundary, Inside, Outside};
+            assert_eq!(model.solids().count(), 1);
+            let solid = model.solids().next().unwrap();
+            let counts = model.counts();
+            assert_eq!((counts.vertices, counts.edges, counts.faces), (2, 3, 3));
+            equal(&solid.volume().unwrap(), &volume);
+            equal(&model.faces().map(|face| face.area().unwrap()).sum(), &area);
+
+            // The radius at half height is 7/2 mm in either fixture.
+            for (x, z, expected) in [
+                (0, 0, Boundary),
+                (0, 2 * height, Boundary),
+                (6, height, Inside),
+                (7, height, Boundary),
+                (8, height, Outside),
+            ] {
+                let point = Point3::new(q(x, 2000), Real::zero(), q(z, 2000));
+                assert_eq!(solid.classify_point(&point).unwrap(), expected, "{point:?}");
+            }
+        }
     }
 }

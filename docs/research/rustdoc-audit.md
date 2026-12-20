@@ -60398,6 +60398,68 @@ Local evidence branch `rustdoc-mesh-migration-20261220` at
 `8f1e2880eca42013cb40f3428a65009c0c895efc` retains `docs/evidence/2026-12-20-mesh-migration`
 (33 files, 573,861 bytes, digest `0acf1d73f7b4446159f85eba043641d4afc42769b2dba78eafd6bc141540763b`).
 
+## STEP fixture coverage and placement (20 December 2026)
+
+At `76b931f1e49b8b49da703b0b3b9f55ecef4758ab`, translating all eight source points of
+the manual unit-line frustum up one millimetre passed its test.
+In `crates/hyperbrep-io/tests/cone_exchange.rs` and
+`crates/hyperbrep-io/tests/support/cone_exchange.rs` check each
+solid, its topology, area, volume, cap locations, mid-height wall
+and both sides before and after export, reimport and native replay.
+The translated control classified the original lower cap center as
+outside. Both original frusta passed. The fixture guide test in
+`crates/hyperbrep-io/tests/step.rs` exposed nine missing links in
+`crates/hyperbrep-io/tests/fixtures/README.md`. Added four prism
+links plus three frustum and two spline recipes with exact units,
+selected representation IDs and expected outcomes. P30, P35–P37.
+
+Compared all 24 STEP fixtures with the local evidence revision
+`b20000e377626a41b6ff8e6f87aee2b20ebd7865`. Eighteen matched
+archived bytes and six matched SHA-256 digests in archived reader
+reports. Checked entity references and test consumers. Recorded
+details in `fixtures.json`. The independent reader was not rerun.
+The off-carrier cylinder and finite spline generator remain rejection
+cases. The rational quintic prism retains its explicit measurement
+limitation. No fixture bytes changed.
+
+Twelve baseline suites passed. The four final suites covering the
+changes passed 27 tests. Expanded harnesses matched 8 and 12
+registrations. Private HTML and hidden JSON checks found 22 and
+8 documented items in the respective changed test sources, plus
+34 in the benchmark and shared cone source. Clone and Debug each
+contribute a derived member in both cone builds. Targeted Clippy,
+formatting, 22 inventory tests and 115 integration hashes passed.
+Full workflows waived.
+
+Local evidence branch `rustdoc-step-assets-20261220` at
+`15571c22b86e383e7675370b284fbd8d0da27190` retains `docs/evidence/2026-12-20-step-assets`
+(24 files, 540,609 bytes, digest `4430f79c551c8fd952953458980ea264a10b0f762e36a911c3b6fa0fb1a8699a`).
+
+- `crates/hyperbrep-io/tests/fixtures/cone-finite-bspline.step`
+- `crates/hyperbrep-io/tests/fixtures/cone-shifted-unit-line.step`
+- `crates/hyperbrep-io/tests/fixtures/cone-unit-line.step`
+- `crates/hyperbrep-io/tests/fixtures/exact-cylinder.step`
+- `crates/hyperbrep-io/tests/fixtures/faceted-box.step`
+- `crates/hyperbrep-io/tests/fixtures/faceted-tetrahedron.step`
+- `crates/hyperbrep-io/tests/fixtures/faceted-through-hole.step`
+- `crates/hyperbrep-io/tests/fixtures/faceted-two-boxes.step`
+- `crates/hyperbrep-io/tests/fixtures/negative-cap-axes.step`
+- `crates/hyperbrep-io/tests/fixtures/negative-circle-axes.step`
+- `crates/hyperbrep-io/tests/fixtures/negative-cylinder-axis.step`
+- `crates/hyperbrep-io/tests/fixtures/oblique-cylinder.step`
+- `crates/hyperbrep-io/tests/fixtures/occt-advanced-box-3d.step`
+- `crates/hyperbrep-io/tests/fixtures/occt-advanced-box.step`
+- `crates/hyperbrep-io/tests/fixtures/occt-advanced-hole.step`
+- `crates/hyperbrep-io/tests/fixtures/occt-cylinder-off-carrier.step`
+- `crates/hyperbrep-io/tests/fixtures/prism-box-cover.step`
+- `crates/hyperbrep-io/tests/fixtures/prism-box-tiny-upper-gap.step`
+- `crates/hyperbrep-io/tests/fixtures/prism-ring-cover.step`
+- `crates/hyperbrep-io/tests/fixtures/prism-strip-cover.step`
+- `crates/hyperbrep-io/tests/fixtures/quintic-extrusion.step`
+- `crates/hyperbrep-io/tests/fixtures/radical-frame-cylinder.step`
+- `crates/hyperbrep-io/tests/fixtures/spline-extrusion.step`
+- `crates/hyperbrep-io/tests/fixtures/supplied-cylinder.step`
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
