@@ -366,8 +366,9 @@ when redistributing harvested packages.
 
 The root Hypervoxel crate is licensed under the
 [Apache License 2.0](LICENSE-APACHE). Bundled Voxelis packages retain their
-declared MIT/Apache-2.0 licensing; see their manifests and repository license
-files.
+declared choice of MIT or Apache-2.0. Each member package includes the
+upstream [MIT license](LICENSE-MIT), [Apache license](LICENSE-APACHE)
+and [Wild Pixel Games notice](NOTICE).
 
 Bug reports should include the exact frame, addresses or input geometry,
 voxelization policy, enabled features, and complete report. Before proposing a

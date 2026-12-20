@@ -1,4 +1,4 @@
-"""Verify the nested workspace's source roots, launch targets and LLDB summaries."""
+"""Verify the nested workspace's package notices, source roots, launch targets and LLDB summaries."""
 import importlib.util
 import json
 from pathlib import Path
@@ -16,6 +16,25 @@ EDITOR = ROOT / ".vscode"
 def cargo(*args):
     """Query the checked-in workspace and fail on lockfile drift or a build error."""
     return subprocess.check_output(["cargo", *args], cwd=ROOT, text=True)
+
+
+class PackageNotices(unittest.TestCase):
+    """Check the provenance files that accompany independently packaged workspace members."""
+
+    def test_voxelis_notices(self):
+        """Verify the Cargo file list and exact contents against the bundled upstream texts."""
+        metadata = json.loads(cargo("metadata", "--locked", "--no-deps", "--format-version=1"))
+        notices = {name: (ROOT / name).read_bytes() for name in ("LICENSE-APACHE", "LICENSE-MIT", "NOTICE")}
+        for package in metadata["packages"]:
+            directory = Path(package["manifest_path"]).parent
+            if directory == ROOT:
+                continue
+            with self.subTest(package=package["name"]):
+                files = cargo("package", "--list", "--offline", "--locked",
+                              "--allow-dirty", "-p", package["name"]).splitlines()
+                self.assertFalse(notices.keys() - set(files), "missing package notices")
+                for name, expected in notices.items():
+                    self.assertEqual((directory / name).read_bytes(), expected, name)
 
 
 class Launch(unittest.TestCase):

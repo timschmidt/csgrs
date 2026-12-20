@@ -60654,6 +60654,100 @@ Local evidence branch `rustdoc-retained-replay-20261220` at
 `32697a3eabe235ee430fef989dd6b044fbc7a306` retains `docs/evidence/2026-12-20-retained-replay`
 (19 files, 552,507 bytes, digest `33dc6c2704ba3cf083551c16ca3e277eb73fbe69b20f9d71d4591df44b5dc1ae`).
 
+## Package provenance files (20 December 2026)
+
+At `e6b28456d3e24836a9c911fb42870937b77484d4` Cargo omitted both license texts and
+the Wild Pixel Games attribution from seven of the eight bundled
+Voxelis members. Reproduced all seven failures in
+`crates/hypervoxel/tests/test_debugger.py`. Mirrored the workspace
+copies as in voxelis-memory and linked them from
+`crates/hypervoxel/README.md`. No license declarations changed.
+The check resolves each child manifest, reads the package list and
+compares each file with the workspace copy. A changed notice failed
+independently. All seven Python tests passed in both interpreter
+modes and three Hypervoxel README tests passed.
+
+Compared 34 package lists in both workspaces before and after.
+Only the seven identified lists changed. The unpublished perf-atlas
+tool still has no packaged license text and Cargo warns about missing
+documentation, homepage or repository metadata. This checks packaged
+paths and source bytes, without assessing legal sufficiency or
+publication readiness (P35–P37). Grouped 65 files by content, checked
+Apache terms ignoring whitespace, MIT grant and warranty markers,
+the hardware license heading and all nine notice texts. There were
+11 distinct byte sequences. Formatting, 22 inventory tests and 115
+integration digests passed. Full workflows waived.
+
+- `LICENSE`
+- `crates/comparisons/LICENSE-APACHE`
+- `crates/comparisons/LICENSE-MIT`
+- `crates/csgrs-ffi/LICENSE`
+- `crates/hyperbrep-io/LICENSE-APACHE`
+- `crates/hyperbrep/LICENSE-APACHE`
+- `crates/hypercircuit/LICENSE-APACHE`
+- `crates/hypercircuit/tests/fixtures/easyduino/UPSTREAM_LICENSE.txt`
+- `crates/hypercurve/LICENSE`
+- `crates/hypercurve/LICENSE-APACHE`
+- `crates/hyperdrc/LICENSE`
+- `crates/hyperdynamics/LICENSE-APACHE`
+- `crates/hyperdynamics/LICENSE-MIT`
+- `crates/hyperevolution/LICENSE-APACHE`
+- `crates/hypergraphics/LICENSE-APACHE`
+- `crates/hypergraphics/LICENSE-MIT`
+- `crates/hyperinterval/LICENSE-APACHE`
+- `crates/hyperinterval/LICENSE-MIT`
+- `crates/hyperlattice-interval/LICENSE-APACHE`
+- `crates/hyperlattice-interval/LICENSE-MIT`
+- `crates/hyperlattice/LICENSE`
+- `crates/hyperlimit/LICENSE`
+- `crates/hyperlimit/LICENSE-APACHE`
+- `crates/hypermesh/LICENSE`
+- `crates/hyperpack/LICENSE-APACHE`
+- `crates/hyperparts/LICENSE-APACHE`
+- `crates/hyperpath/LICENSE-APACHE`
+- `crates/hyperphysics/LICENSE`
+- `crates/hyperphysics/LICENSE-APACHE`
+- `crates/hyperreal/LICENSE-MIT`
+- `crates/hyperreal/LICENSE.txt`
+- `crates/hypersdf/LICENSE-APACHE`
+- `crates/hypersolve/LICENSE`
+- `crates/hypersolve/LICENSE-APACHE`
+- `crates/hyperspatial/LICENSE`
+- `crates/hyperspatial/LICENSE-GEOGRAPHICLIB`
+- `crates/hypertri/LICENSE`
+- `crates/hypertri/LICENSE-APACHE`
+- `crates/hypervoxel/LICENSE-APACHE`
+- `crates/hypervoxel/LICENSE-MIT`
+- `crates/hypervoxel/NOTICE`
+- `crates/hypervoxel/voxelis-bevy/LICENSE-APACHE`
+- `crates/hypervoxel/voxelis-bevy/LICENSE-MIT`
+- `crates/hypervoxel/voxelis-bevy/NOTICE`
+- `crates/hypervoxel/voxelis-math/LICENSE-APACHE`
+- `crates/hypervoxel/voxelis-math/LICENSE-MIT`
+- `crates/hypervoxel/voxelis-math/NOTICE`
+- `crates/hypervoxel/voxelis-memory/LICENSE-APACHE`
+- `crates/hypervoxel/voxelis-memory/LICENSE-MIT`
+- `crates/hypervoxel/voxelis-memory/NOTICE`
+- `crates/hypervoxel/voxelis-voxelize/LICENSE-APACHE`
+- `crates/hypervoxel/voxelis-voxelize/LICENSE-MIT`
+- `crates/hypervoxel/voxelis-voxelize/NOTICE`
+- `crates/hypervoxel/voxelis/LICENSE-APACHE`
+- `crates/hypervoxel/voxelis/LICENSE-MIT`
+- `crates/hypervoxel/voxelis/NOTICE`
+- `crates/hypervoxel/vtm-export/LICENSE-APACHE`
+- `crates/hypervoxel/vtm-export/LICENSE-MIT`
+- `crates/hypervoxel/vtm-export/NOTICE`
+- `crates/hypervoxel/vtm-viewer/LICENSE-APACHE`
+- `crates/hypervoxel/vtm-viewer/LICENSE-MIT`
+- `crates/hypervoxel/vtm-viewer/NOTICE`
+- `crates/hypervoxel/vtm-voxelize/LICENSE-APACHE`
+- `crates/hypervoxel/vtm-voxelize/LICENSE-MIT`
+- `crates/hypervoxel/vtm-voxelize/NOTICE`
+
+Local evidence branch `rustdoc-package-notices-20261220` at
+`4551ffaa383fa69ba130073a23ed301ba5579b1b` retains `docs/evidence/2026-12-20-package-notices`
+(17 files, 625,476 bytes, digest `630e3301c7f637d62fb3f8a39bf5ef533ac136d4b5221b32279f23180480f36e`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
