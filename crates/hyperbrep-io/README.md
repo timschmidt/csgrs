@@ -63,16 +63,21 @@ builds its native geometry. Use `context_units` to resolve one context
 independently. Unselected records remain available in the exchange.
 
 Within each faceted body, source points with exactly equal rational
-coordinates share a native vertex and retain each source ID. Advanced import preserves
-explicit vertex identity. Both paths validate the solid under the native
-builder’s rules and retain authored uncertainties as metadata.
+coordinates share a native vertex and retain each source ID. Advanced
+import preserves explicit vertex identity. Both paths validate the solid
+under the native builder’s rules and retain authored uncertainties as metadata.
+
+Run this example from the `hyperbrep-io` crate directory. The
+[fixture](tests/fixtures/faceted-through-hole.step) describes a box with
+a through hole. The file fits in memory. For untrusted input, bound the
+read itself before passing the bytes to `StepFile::read`.
 
 ```rust
 use hyperbrep::{OperationContext, WorkBudget};
 use hyperbrep_io::step::{ImportLimits, StepFile, StepReadOptions};
 
-let input = include_bytes!("../tests/fixtures/faceted-through-hole.step");
-let file = StepFile::read(input, &StepReadOptions::default())?;
+let input = std::fs::read("tests/fixtures/faceted-through-hole.step")?;
+let file = StepFile::read(&input, &StepReadOptions::default())?;
 let context = OperationContext::strict(WorkBudget {
     refinements: 10_000,
     promotions: 1_000,
@@ -138,7 +143,7 @@ fidelity of an earlier demotion.
 
 ## Build and examples
 
-Run from the CSGRS monorepo root:
+Run these commands from the CSGRS monorepo root.
 
 ```sh
 cargo test --locked -p hyperbrep-io --all-features

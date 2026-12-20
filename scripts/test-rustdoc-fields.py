@@ -112,6 +112,34 @@ class DerivedMethodTests(unittest.TestCase):
                     page.write_text(broken + other)
                     self.assertEqual(len(check_pages(pages, directory)), 1)
 
+    def test_path_modules_retain_the_rendered_source_directory(self):
+        """Rustdoc flattens excess parents while preserving the remaining directory path."""
+        span = self.report["index"]["3"]["span"]
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder)
+            page = directory / "root/enum.Root.html"
+            page.parent.mkdir()
+            for filename in ["src/../shared/root.rs", "src/sub/../../shared/root.rs",
+                             "src/sub/../shared/root.rs"]:
+                with self.subTest(filename=filename):
+                    span["filename"] = filename
+                    pages = derived_methods(self.report)
+                    page.write_text(self.method.replace("root.rs", "shared/root.rs"))
+                    self.assertEqual(check_pages(pages, directory), [])
+                    for wrong in ["root.rs", "other/root.rs", "../shared/root.rs"]:
+                        page.write_text(self.method.replace("root.rs", wrong))
+                        self.assertEqual(len(check_pages(pages, directory)), 1)
+
+    def test_distinct_sources_cannot_share_a_rendered_path(self):
+        """Two different files can yield the same Rustdoc source link after parent removal."""
+        index = self.report["index"]
+        member = index["3"]
+        span = dict(member["span"], filename="src/../root.rs")
+        index["4"] = dict(member, span=span)
+        index["2"]["inner"]["impl"]["items"].append(4)
+        with self.assertRaisesRegex(ValueError, "ambiguous source"):
+            derived_methods(self.report)
+
     def test_hidden_signature_has_no_description(self):
         """A hidden compiler method with only a stability notice remains undocumented."""
         self.report["paths"]["7"]["path"][-1] = "Eq"

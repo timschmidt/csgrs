@@ -605,3 +605,37 @@ fn source_spans_and_numeric_receipts_survive_nested_traversal() {
         written
     );
 }
+
+/// Syntax preserves an empty header, a bare DATA section and explicit lists
+/// independently of the typed reader's stricter declaration requirements.
+#[test]
+fn empty_header_and_distinct_section_forms_survive_replay() {
+    let source = "ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\nENDSEC;\nDATA();\n#01=A();\nENDSEC;\nDATA('µ',('S'));\n#2=B(#01);\nENDSEC;\nEND-ISO-10303-21;\n";
+    let parsed = parse(source.as_bytes(), &ReadLimits::default()).unwrap();
+    for exchange in [parsed.clone(), parsed] {
+        assert_eq!(exchange.header().len(), 0);
+        assert_eq!(
+            exchange
+                .sections()
+                .map(|section| (
+                    section.arguments().map(Iterator::count),
+                    section.entities().len()
+                ))
+                .collect::<Vec<_>>(),
+            [(None, 0), (Some(0), 1), (Some(2), 1)]
+        );
+        let output = exchange.to_step(source.len()).unwrap();
+        assert_eq!(output, source);
+        let replay = parse(output.as_bytes(), &ReadLimits::default()).unwrap();
+        assert_eq!(replay.header().len(), 0);
+        assert_eq!(replay.sections().len(), 3);
+        assert_eq!(replay.unresolved_references().count(), 0);
+        assert_eq!(
+            replay
+                .references()
+                .map(|r| (r.source, r.target))
+                .collect::<Vec<_>>(),
+            [(Some(2), 1)]
+        );
+    }
+}

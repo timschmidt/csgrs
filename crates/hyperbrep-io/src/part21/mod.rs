@@ -142,11 +142,25 @@ struct EntityData {
     /// Byte range from the ID token through the terminating semicolon.
     span: Range<usize>,
 }
+/// Retain a location for bare DATA without allocating a synthetic argument node.
+#[derive(Clone, Copy, Debug)]
+enum SectionDeclaration {
+    /// No parameter list follows DATA.
+    Bare {
+        /// First byte of the DATA keyword.
+        offset: usize,
+    },
+    /// An explicit list follows DATA, even if empty.
+    Parameters {
+        /// Root aggregate in the parameter arena.
+        root: usize,
+    },
+}
 /// A DATA section with optional arguments and a contiguous range of instances.
 #[derive(Clone, Debug)]
 struct SectionData {
-    /// Root aggregate of the section parameters, when the DATA keyword was followed by a list.
-    arguments: Option<usize>,
+    /// Bare keyword position or the section's argument list.
+    declaration: SectionDeclaration,
     /// Half-open range of entity occurrences in this section.
     entities: Range<usize>,
 }
@@ -163,6 +177,11 @@ impl<'e, 'a> Record<'e, 'a> {
     /// Original keyword, including a leading `!` when present.
     pub fn name(self) -> &'a str {
         self.exchange.records[self.index].name
+    }
+    /// First byte of the keyword. The lexer borrows every nonempty name directly
+    /// from this exchange, so the address difference is its UTF-8 byte offset.
+    pub(crate) fn offset(self) -> usize {
+        self.name().as_ptr().addr() - self.exchange.source.as_ptr().addr()
     }
     /// Immediate arguments in source order.
     pub fn arguments(self) -> Values<'e, 'a> {
@@ -225,9 +244,18 @@ impl<'e, 'a> DataSection<'e, 'a> {
     }
     /// Optional DATA section arguments.
     pub fn arguments(self) -> Option<Values<'e, 'a>> {
-        self.exchange.sections[self.index]
-            .arguments
-            .map(|index| self.exchange.children(index))
+        match self.exchange.sections[self.index].declaration {
+            SectionDeclaration::Bare { .. } => None,
+            SectionDeclaration::Parameters { root } => Some(self.exchange.children(root)),
+        }
+    }
+    /// Locate a missing section parameter at the opening parenthesis, or at DATA
+    /// itself if the entire list was omitted.
+    pub(crate) fn declaration_offset(self) -> usize {
+        match self.exchange.sections[self.index].declaration {
+            SectionDeclaration::Bare { offset } => offset,
+            SectionDeclaration::Parameters { root } => self.exchange.nodes[root].span.start,
+        }
     }
 }
 
@@ -240,8 +268,10 @@ pub struct Exchange<'a> {
     nodes: Vec<Node<'a>>,
     /// Header and entity component records in input order.
     records: Vec<RecordData<'a>>,
-    /// Range of records between HEADER and its ENDSEC.
-    header: Range<usize>,
+    /// Number of leading records in HEADER.
+    header_count: usize,
+    /// First byte of the ENDSEC closing HEADER, including for an empty header.
+    header_end: usize,
     /// Instance definitions grouped by section and ordered by source position.
     entities: Vec<EntityData>,
     /// The DATA sections in declaration order.
@@ -270,10 +300,14 @@ impl<'a> Exchange<'a> {
     }
     /// Header records in source order.
     pub fn header(&self) -> impl ExactSizeIterator<Item = Record<'_, 'a>> {
-        self.header.clone().map(|index| Record {
+        (0..self.header_count).map(|index| Record {
             exchange: self,
             index,
         })
+    }
+    /// Start of the HEADER terminator, where a missing final record was expected.
+    pub(crate) fn header_end(&self) -> usize {
+        self.header_end
     }
     /// DATA sections in source order.
     pub fn sections(&self) -> impl ExactSizeIterator<Item = DataSection<'_, 'a>> {

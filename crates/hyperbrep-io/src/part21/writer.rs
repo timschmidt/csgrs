@@ -82,15 +82,15 @@ pub(super) fn write(exchange: &Exchange<'_>, limit: usize) -> Result<String, Err
         frames: Vec::new(),
     };
     out.add("ISO-10303-21;\nHEADER;\n")?;
-    for item in &exchange.records[exchange.header.clone()] {
+    for item in &exchange.records[..exchange.header_count] {
         record(exchange, item, &mut out)?;
         out.add(";\n")?;
     }
     out.add("ENDSEC;\n")?;
     for section in &exchange.sections {
         out.add("DATA")?;
-        if let Some(arguments) = section.arguments {
-            value(exchange, arguments, &mut out)?;
+        if let SectionDeclaration::Parameters { root } = section.declaration {
+            value(exchange, root, &mut out)?;
         }
         out.add(";\n")?;
         for entity in &exchange.entities[section.entities.clone()] {

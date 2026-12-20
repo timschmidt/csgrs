@@ -16,7 +16,7 @@ pub(super) fn import(
     id: u64,
     limits: &ImportLimits,
 ) -> Result<ImportedRepresentation, Error> {
-    if file.header.schemas.iter().any(|name| {
+    if let Some(index) = file.header.schemas.iter().position(|name| {
         !matches!(
             name.split_whitespace().next(),
             Some(
@@ -26,9 +26,18 @@ pub(super) fn import(
             )
         )
     }) {
+        // StepFile::read validated this unique record and decoded its nonempty
+        // string list in source order. Locate the literal only on refusal.
+        let literal = file
+            .syntax
+            .header()
+            .find(|record| record.name() == "FILE_SCHEMA")
+            .and_then(|record| record.arguments().next())
+            .and_then(|names| names.children().nth(index))
+            .expect("validated FILE_SCHEMA entry");
         return Err(Error::at(
             Some(id),
-            0,
+            literal.span().start,
             ErrorKind::Unsupported("declared schema for the common AP203/AP214/AP242 subset"),
         ));
     }

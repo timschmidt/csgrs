@@ -18,6 +18,7 @@ pub(super) struct Plane {
 }
 impl Resolver<'_, '_, '_> {
     /// Read exactly three coordinates in source length units. Reuse values by instance ID after charging the lookup.
+    /// A refused cache reservation reports the point definition before inserting any entry.
     pub fn point(&mut self, target: ReferenceToken<'_>) -> Result<Point3, Error> {
         let mut args = self.simple(target, "CARTESIAN_POINT")?;
         let id = target.id();
@@ -36,10 +37,11 @@ impl Resolver<'_, '_, '_> {
         if values.next().is_some() {
             return Err(args.site.error(ErrorKind::Expected("three coordinates")));
         }
+        let site = args.site;
         args.finish()?;
         self.points
             .try_reserve(1)
-            .map_err(|_| Error::at(Some(id), 0, ErrorKind::Allocation))?;
+            .map_err(|_| site.error(ErrorKind::Allocation))?;
         self.points.insert(id, point.clone());
         Ok(point)
     }

@@ -216,7 +216,11 @@ impl<'a> StepFile<'a> {
     ///
     /// Extra HEADER records and all DATA entities remain in the syntax document.
     /// Header checks cover order, cardinalities, types, implementation level and
-    /// section/schema declarations; they are not an EXPRESS/AP conformance proof.
+    /// section/schema declarations. Complete EXPRESS/AP conformance remains unchecked.
+    /// Header errors have no entity ID. Unexpected or repeated records point to
+    /// their keyword, missing trailing records to the header's `ENDSEC`, and
+    /// missing attributes to the owning record. Missing DATA parameters point
+    /// to the opening parenthesis or the bare `DATA` keyword.
     pub fn read(input: &'a [u8], options: &StepReadOptions) -> Result<Self, Error> {
         let syntax = part21::parse(input, &options.syntax)
             .map_err(|e| Error::at(None, e.offset, ErrorKind::Syntax(e)))?;
@@ -241,6 +245,8 @@ impl<'a> StepFile<'a> {
     /// occurs. Other file entities remain addressable in [`Self::syntax`].
     /// Missing dependencies identify the referring record and exact token in that record.
     /// An absent directly selected representation has no referring record.
+    /// A schema refusal precedes lookup and reports the requested ID alongside
+    /// the first unsupported string in `FILE_SCHEMA`, even for unused schemas.
     pub fn import_representation(
         &self,
         representation: u64,

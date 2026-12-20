@@ -51,6 +51,8 @@ If the visit budget prevents lookup, the error carries the requested ID
 and byte zero. If lookup establishes that the definition is missing,
 `Error.entity` is `None` and the offset remains zero. The
 [admission tests](../tests/step_admission.rs) cover both cases.
+A refused point cache reservation identifies the Cartesian point definition.
+Retrying the import builds a new cache.
 
 ## Implemented mapping
 
@@ -275,7 +277,19 @@ authorize vertex merging, healing, fitting or predicate approximation.
 order, types and cardinalities, duplicate standard records, implementation levels
 2;1 / 3;1 / 4;1, and section/schema declarations. Extra header records remain
 raw. Calendar validity, complete schema identifiers and edition-specific rules
-remain unvalidated. Accepted decoded text includes raw UTF-8, doubled apostrophes,
+remain unvalidated.
+
+Header and DATA declaration errors have no entity ID. A misplaced or duplicate
+header record points to its keyword. A missing final record points to the
+header's `ENDSEC`. Missing record attributes point to the record keyword.
+Missing DATA arguments point to the opening parenthesis or, for an unnamed
+section, the `DATA` keyword. Duplicate names identify the second string even
+when its encoded spelling differs. Offsets count UTF-8 bytes before decoding.
+If a declared schema prevents a selected import, the error retains the
+requested representation ID and points to the first unsupported string
+in `FILE_SCHEMA`.
+
+Accepted decoded text includes raw UTF-8, doubled apostrophes,
 doubled backslashes, default/explicit ISO-8859-1 S/P directives, X octets and
 X2/X4 UCS scalar groups. Surrogates, nonhex payloads and out-of-range scalars fail.
 Physical ASCII control bytes are ignored inside text and its directives; encoded

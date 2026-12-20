@@ -14,13 +14,15 @@ as gaps and detects duplicate signatures with a single description.
 This does not change the direct-doc counts in check_rustdoc_items.py
 or assess whether the type explains the semantics of the derived operation.
 Exit 1 for missing pages, mismatched signature counts or missing prose.
-Exit 2 for an unusable inventory.
+Exit 2 for an unusable inventory, including distinct source paths
+that map to the same rendered filename within a member kind.
 """
 
 import argparse
 from collections import Counter, defaultdict
 from html.parser import HTMLParser
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -124,6 +126,7 @@ def derived_members(report, kind):
     root = index[str(report["root"])]
     source_root = Path(root["span"]["filename"]).parent
     pages = defaultdict(Counter)
+    sources = {}
     for item in index.values():
         if item["crate_id"] != root["crate_id"] or "automatically_derived" not in item["attrs"]:
             continue
@@ -150,7 +153,13 @@ def derived_members(report, kind):
                 raise ValueError(f"unexpected owner path for member {key}")
             page = Path(*modules, f"{owner['kind']}.{name}.html")
             span = member["span"]
-            file = Path(span["filename"]).relative_to(source_root).as_posix()
+            # Rustdoc keeps #[path] spellings in JSON. Its source links cancel
+            # parent steps and discard those above the crate's source directory.
+            relative = Path(span["filename"]).relative_to(source_root)
+            path = Path(os.path.normpath(relative))
+            file = "/".join(part for part in path.parts if part != "..")
+            if not file or sources.setdefault(file, path) != path:
+                raise ValueError(f"ambiguous source path for {file!r}")
             start, end = span["begin"][0], span["end"][0]
             lines = str(start) if start == end else f"{start}-{end}"
             source = f"/src/{crate}/{file}.html#{lines}"

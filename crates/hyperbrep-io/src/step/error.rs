@@ -92,7 +92,8 @@ pub enum ErrorKind {
 /// A source-addressable STEP error.
 #[derive(Debug)]
 pub struct Error {
-    /// Source entity when available. Header errors and missing direct numeric selections have no owning instance.
+    /// Source entity when available. Header decoding and missing direct selections
+    /// have no owning instance. A schema refusal during import retains the requested ID.
     pub entity: Option<u64>,
     /// Byte offset in the original exchange; zero when no closer site is available.
     pub offset: usize,

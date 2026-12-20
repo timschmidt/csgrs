@@ -62284,6 +62284,78 @@ Local evidence branch `rustdoc-step-limit-sites-20261220` at
 `bfe1b397a914adc942bcc17ce74261b724217c7f` retains `docs/evidence/2026-12-20-step-limit-sites`
 (62 files, 1,144,752 bytes, digest `a9b2ddfc3c85cc736b64add517cafad9aec3bef2f612695ba5babacf9d408ef4`).
 
+## STEP header and point cache diagnostics, README fixtures (20 December 2026)
+
+At `e06dfdc6a6b13c2a6d45798fcaac7e5c67bd8a45`, five new admission tests reproduced
+incorrect byte offsets (P6, P30, P37). A one-shot allocation refusal
+for the point cache reported #1 at byte zero. The definition began at
+byte 277 after a reference and multibyte text. The importer in
+`crates/hyperbrep-io/src/step/geometry.rs` retains the definition site
+before consuming its arguments. Retrying the import recovers all eight
+vertices, the source IDs and the exact volume of 24/10^9 cubic metres.
+See `crates/hyperbrep-io/tests/step_admission.rs`.
+
+Reviewed the header and DATA declaration path through
+`crates/hyperbrep-io/src/part21/mod.rs`,
+`crates/hyperbrep-io/src/part21/parser.rs` and
+`crates/hyperbrep-io/src/part21/writer.rs`. The parser keeps the header
+terminator, derives keyword positions from borrowed text and distinguishes
+bare DATA from a list. Clone and replay tests in
+`crates/hyperbrep-io/tests/part21.rs` cover empty headers, bare DATA,
+empty lists and named sections. Five measured x86_64 layouts retained
+their sizes. The test-profile syntax benchmark exercised 10,000 entities,
+20,000 nested levels and allocation-free input limit refusals. No speed
+or peak memory comparison.
+
+Checked `crates/hyperbrep-io/src/step/header.rs` and
+`crates/hyperbrep-io/src/step/representation.rs` against missing, repeated
+and malformed records, equivalent decoded strings, undeclared schemas
+and unsupported imports. The last retain the requested representation
+ID and identify the first unsupported literal. Updated diagnostic
+contracts in `crates/hyperbrep-io/src/step/error.rs`,
+`crates/hyperbrep-io/src/step/mod.rs` and the affected sections of
+`crates/hyperbrep-io/docs/STEP_MAPPING.md`.
+
+Reviewed `crates/hyperbrep-io/docs/history/README-2026-11-09.md`.
+It matches the README at `69ba87a4eaa46f5ac617c0d469107383769d5fee`
+after rebasing links. All four examples ran with the crate's inclusion
+layout. A minimal wrapper lost the fixture path. Historical performance
+claims were not remeasured. Direct Rustdoc on the previous
+`crates/hyperbrep-io/README.md` also failed one example despite passing
+Cargo doctests. The live example now reads from the package directory.
+`scripts/test-hyperbrep-fixture-rustdoc.py` renders five private roots
+and runs the four standalone examples. The original README still fails
+under that control. Checked 43 local links and the package file list.
+
+The derived method check missed Clone from
+`crates/hypermesh/src/test_allocation.rs` in the admission harness
+and three nested or external module probes. Four regressions failed
+before correcting `scripts/check_rustdoc_derived.py` to follow Rustdoc
+source paths. It rejects ambiguous mappings. The probes, shared helper
+and all 21 cases in `scripts/test-rustdoc-fields.py` passed, including
+optimized Python for the suite.
+
+All 104 focused native tests passed, including four doctests. Repeated
+15 admission cases serially. Rust 1.95 passed 29 integration cases and
+both sets of four examples. Node 24.21.0 emitted experimental WASI
+warnings. All 31 selected wasm32-wasip1 tests passed. The native
+64 KiB thread test was excluded there and its 20,000-level assertions
+passed separately on the guest stack. Package Clippy, formatting,
+51 Python regressions and 115 integration review hashes passed.
+
+Warning-denied public, private, hidden and WASI private Rustdoc built.
+Native and WASI private inventories agreed on 859 declarations,
+64 named bindings, one glob and 15 non-derived trait members with
+direct documentation. Both ordinary HTML checks found prose on all
+136 derived methods across 79 pages. The hidden check still reports
+eight compiler-generated `Eq::assert_fields_are_eq` signatures without
+prose (exit 1). The three expanded harnesses matched all 36 documented
+tests. Full workflows waived.
+
+Local evidence branch `rustdoc-step-header-sites-20261220` at
+`6692751ac0fb78c7406f92a28b4454e6c699f5fa` retains `docs/evidence/2026-12-20-step-header-sites`
+(73 files, 973,828 bytes, digest `e6c90eb32566912e6dadac510be5e175452ecdf83025bbdfc6eb55fad511de41`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

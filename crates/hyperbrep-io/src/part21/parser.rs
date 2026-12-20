@@ -40,7 +40,8 @@ pub(super) fn parse<'a>(source: &'a str, limits: &ReadLimits) -> Result<Exchange
             source,
             nodes: Vec::new(),
             records: Vec::new(),
-            header: 0..0,
+            header_count: 0,
+            header_end: 0,
             entities: Vec::new(),
             sections: Vec::new(),
             index: Vec::new(),
@@ -54,8 +55,8 @@ pub(super) fn parse<'a>(source: &'a str, limits: &ReadLimits) -> Result<Exchange
         parser.record()?;
         parser.expect(Kind::Semicolon)?;
     }
-    parser.exchange.header.end = parser.exchange.records.len();
-    parser.word("ENDSEC")?;
+    parser.exchange.header_count = parser.exchange.records.len();
+    parser.exchange.header_end = parser.expect(Kind::Word("ENDSEC"))?.start;
     parser.expect(Kind::Semicolon)?;
     while parser.peek()?.kind == Kind::Word("DATA") {
         let start = parser.take()?.start;
@@ -65,10 +66,12 @@ pub(super) fn parse<'a>(source: &'a str, limits: &ReadLimits) -> Result<Exchange
             limits.sections,
             start,
         )?;
-        let arguments = if parser.peek()?.kind == Kind::Open {
-            Some(parser.list()?)
+        let declaration = if parser.peek()?.kind == Kind::Open {
+            SectionDeclaration::Parameters {
+                root: parser.list()?,
+            }
         } else {
-            None
+            SectionDeclaration::Bare { offset: start }
         };
         parser.expect(Kind::Semicolon)?;
         let first = parser.exchange.entities.len();
@@ -81,7 +84,7 @@ pub(super) fn parse<'a>(source: &'a str, limits: &ReadLimits) -> Result<Exchange
         push(
             &mut parser.exchange.sections,
             SectionData {
-                arguments,
+                declaration,
                 entities,
             },
             start,

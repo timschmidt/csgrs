@@ -413,3 +413,150 @@ fn direct_visit_refusal_preserves_the_requested_id() {
         assert_eq!((error.entity, error.offset), (Some(id), 0));
     }
 }
+
+/// Select one cache allocation on this test thread without affecting other imports.
+#[path = "../../hypermesh/src/test_allocation.rs"]
+mod test_allocation;
+
+/// The first plane reads point #1 before the polygon uses it. Cache storage failure
+/// belongs to the definition even with an earlier reference and a padded spelling.
+#[test]
+fn refused_point_cache_reports_the_definition_and_allows_retry() {
+    use hyperbrep::{Point3, Real};
+    use std::collections::HashMap;
+
+    let source = BOX
+        .replace("DATA;", "DATA;\n#9900=UNUSED('µ',#1);")
+        .replace("#1=CARTESIAN_POINT", "#0001=CARTESIAN_POINT");
+    let file = StepFile::read(source.as_bytes(), &StepReadOptions::default()).unwrap();
+    let context = OperationContext::strict(WorkBudget {
+        refinements: 10_000,
+        promotions: 1_000,
+    });
+    let import = || {
+        file.import_representation(502, &ImportLimits::default(), &context)
+            .result
+            .unwrap()
+    };
+    // Derive the first bucket allocation from the same key and point types on this target.
+    let mut empty = HashMap::<u64, Point3>::new();
+    let (reservation, layout) = test_allocation::try_refuse(None, 0, || empty.try_reserve(1));
+    assert!(reservation.is_err());
+    let failure = test_allocation::refuse(Some(layout.unwrap()), 0, import).unwrap_err();
+    assert!(matches!(failure.kind, ErrorKind::Allocation), "{failure:?}");
+    assert_eq!(
+        (failure.entity, failure.offset),
+        (Some(1), source.find("#0001=").unwrap())
+    );
+
+    let retry = import().unwrap();
+    assert!(retry.interpreted_entities().contains(&1));
+    assert!(retry.retained_entities().contains(&9900));
+    let body = &retry.bodies()[0];
+    assert_eq!(body.vertices().len(), 8);
+    assert_eq!(
+        body.solid().volume().unwrap() * Real::from(1_000_000_000),
+        Real::from(24)
+    );
+}
+
+/// Include a decoy token in a multibyte comment. Find the marked byte in the
+/// original string, then remove the marker before testing the reader.
+fn header_failure(marked: &str) -> ErrorKind {
+    let text = marked.replace("HEADER;", "HEADER;/* µ FILE_NAME ENDSEC DATA 'part' */");
+    let offset = text.find('|').unwrap();
+    let source = text.replacen('|', "", 1);
+    let error = StepFile::read(source.as_bytes(), &StepReadOptions::default()).unwrap_err();
+    assert_eq!((error.entity, error.offset), (None, offset), "{error:?}");
+    error.kind
+}
+
+/// Missing attributes refer to their record, and an absent trailing record
+/// refers to the closing delimiter. A present invalid value has its own span.
+#[test]
+fn header_records_and_attributes_keep_physical_locations() {
+    assert!(matches!(
+        header_failure(&BOX.replace("FILE_NAME(", "|OTHER(")),
+        ErrorKind::Expected("FILE_NAME")
+    ));
+    assert!(matches!(
+        header_failure(
+            &BOX.replace("FILE_NAME(", "|FILE_NAME(")
+                .replace(",'test','');", ",'test');")
+        ),
+        ErrorKind::Expected("another attribute")
+    ));
+    assert!(matches!(
+        header_failure(&BOX.replace("FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\n", "|")),
+        ErrorKind::Expected("FILE_SCHEMA")
+    ));
+    assert!(matches!(
+        header_failure(&BOX.replace("'2;1'", "|'2;2'")),
+        ErrorKind::Unsupported("Part 21 implementation level")
+    ));
+}
+
+/// Preserve the second occurrence, including collisions after decoding a control sequence.
+#[test]
+fn duplicate_records_and_decoded_names_point_to_the_offending_occurrence() {
+    assert!(matches!(
+        header_failure(&BOX.replace("ENDSEC;\nDATA;", "|FILE_NAME();ENDSEC;\nDATA;")),
+        ErrorKind::Invalid("duplicate standard HEADER record")
+    ));
+    assert!(matches!(
+        header_failure(&BOX.replace("'AUTOMOTIVE_DESIGN'", r"'A',|'\X\41'")),
+        ErrorKind::Invalid("empty or duplicate schema name")
+    ));
+    assert!(matches!(
+        header_failure(&BOX.replace(
+            "DATA;",
+            "DATA('part',('AUTOMOTIVE_DESIGN'));ENDSEC;DATA(|'part',('AUTOMOTIVE_DESIGN'));"
+        )),
+        ErrorKind::Invalid("empty or duplicate DATA section name")
+    ));
+}
+
+/// Distinguish an absent DATA argument, an unrecognized schema, and an extra value.
+#[test]
+fn data_declaration_errors_select_the_first_bad_argument() {
+    for (marked, expected) in [
+        ("DATA|();", "DATA section name"),
+        ("DATA|('part');", "DATA schema list"),
+    ] {
+        assert!(
+            matches!(header_failure(&BOX.replace("DATA;", marked)), ErrorKind::Expected(name) if name==expected)
+        );
+    }
+    for marked in [
+        "DATA('part',(|'OTHER'));",
+        "DATA('part',('AUTOMOTIVE_DESIGN',|'OTHER'));",
+        "DATA('part',('AUTOMOTIVE_DESIGN'),|$);",
+    ] {
+        assert!(matches!(
+            header_failure(&BOX.replace("DATA;", marked)),
+            ErrorKind::Invalid("DATA must name exactly one declared schema")
+        ));
+    }
+    assert!(matches!(
+        header_failure(&BOX.replace("DATA;", "DATA('part',('AUTOMOTIVE_DESIGN'));ENDSEC;|DATA;")),
+        ErrorKind::Invalid("unnamed DATA requires one section and one schema")
+    ));
+}
+
+/// Unsupported schemas are retained by reading. Selecting a representation
+/// locates the first unsupported declaration even if a named DATA list repeats it.
+#[test]
+fn selected_schema_refusal_locates_the_header_literal() {
+    let source = BOX
+        .replace(
+            "'AUTOMOTIVE_DESIGN'",
+            "'AUTOMOTIVE_DESIGN','UNKNOWN','OTHER'",
+        )
+        .replace("DATA;", "DATA('µ',('UNKNOWN'));");
+    let error = rejected(&source, 502, &ImportLimits::default());
+    assert!(matches!(error.kind, ErrorKind::Unsupported(_)));
+    assert_eq!(
+        (error.entity, error.offset),
+        (Some(502), source.find("'UNKNOWN'").unwrap())
+    );
+}
