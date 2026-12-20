@@ -60239,6 +60239,82 @@ references only. No visual or mathematical certification.
 - `docs/trapezoid.png`
 - `docs/truetype.png`
 
+## Fixed scalar input replay (20 December 2026)
+
+At `af52cd5fc7b5b65e53d7d24a644cdc1a7f463df7` all four points in the only saved
+`real_exact` input coincided. Keep this zero determinant and add a
+nonparallel crossing with independent exact expectations (P1, P4,
+P37–P38). Read the two denominator rules in
+`crates/hyperreal/fuzz/fuzz_targets/real_exact.rs` and the scalar
+intersection contracts in `crates/hyperreal/src/real/arithmetic/facts.rs`.
+The new `crates/hyperreal/tests/real_representations.rs` witness
+requires (5/3, 4/3) and (5/4, 9/8), with binary-input parameters
+9/16 and 17/40. Substituting the original input prefix fails.
+Reviewed the new entry in `crates/hyperreal/fuzz/README.md` and
+tested the exception in `crates/hyperreal/fuzz/.gitignore`.
+No change to scalar behavior.
+
+Replayed the 42 original inputs across all six targets. Replayed
+all 43 including the new seed with AddressSanitizer. Fixed inputs
+only. Checked the 22 rotations, six newline controls and their
+literal counterparts, two mixed fractions and the root identity
+at degree eight for 1/92 against the retained deterministic tests.
+Default and all-feature representation suites passed (8 and 10),
+as did their expanded registration inventories and private HTML
+and JSON checks (7 and 15 documented named items in the test file).
+All-feature Clippy, formatting, 22 inventory tests and 115 integration
+digests passed. Full workflows waived.
+
+Local evidence branch `rustdoc-scalar-seeds-20261220` at
+`1b2eb0632211a4917c5566800016251c1cb86dc3` retains `docs/evidence/2026-12-20-scalar-seeds`
+(26 files, 571,864 bytes, digest `acc8f211ba722a94a5018d9280c18991cb7f2fe5389171f6743dcdc77ce60c16`).
+
+### Reviewed scalar inputs
+
+- `crates/hyperreal/fuzz/corpus/computable_approximation/seed`
+- `crates/hyperreal/fuzz/corpus/rational_arithmetic/seed`
+- `crates/hyperreal/fuzz/corpus/real_elementary/fractional_eighth_root_precision`
+- `crates/hyperreal/fuzz/corpus/real_elementary/seed`
+- `crates/hyperreal/fuzz/corpus/real_exact/crossing`
+- `crates/hyperreal/fuzz/corpus/real_exact/seed`
+- `crates/hyperreal/fuzz/corpus/string_parsing/decimal`
+- `crates/hyperreal/fuzz/corpus/string_parsing/decimal_literal`
+- `crates/hyperreal/fuzz/corpus/string_parsing/fraction`
+- `crates/hyperreal/fuzz/corpus/string_parsing/fraction_literal`
+- `crates/hyperreal/fuzz/corpus/string_parsing/integer`
+- `crates/hyperreal/fuzz/corpus/string_parsing/integer_literal`
+- `crates/hyperreal/fuzz/corpus/string_parsing/invalid`
+- `crates/hyperreal/fuzz/corpus/string_parsing/invalid_literal`
+- `crates/hyperreal/fuzz/corpus/string_parsing/scientific`
+- `crates/hyperreal/fuzz/corpus/string_parsing/scientific_literal`
+- `crates/hyperreal/fuzz/corpus/string_parsing/seed`
+- `crates/hyperreal/fuzz/corpus/string_parsing/seed_literal`
+- `crates/hyperreal/fuzz/corpus/string_parsing/signed_mixed`
+- `crates/hyperreal/fuzz/corpus/string_parsing/wide_mixed`
+- `crates/hyperreal/fuzz/corpus/structural_representations/seed`
+- `crates/hyperreal/fuzz/corpus/structural_representations/stride_00`
+- `crates/hyperreal/fuzz/corpus/structural_representations/stride_01`
+- `crates/hyperreal/fuzz/corpus/structural_representations/stride_02`
+- `crates/hyperreal/fuzz/corpus/structural_representations/stride_03`
+- `crates/hyperreal/fuzz/corpus/structural_representations/stride_04`
+- `crates/hyperreal/fuzz/corpus/structural_representations/stride_05`
+- `crates/hyperreal/fuzz/corpus/structural_representations/stride_06`
+- `crates/hyperreal/fuzz/corpus/structural_representations/stride_07`
+- `crates/hyperreal/fuzz/corpus/structural_representations/stride_08`
+- `crates/hyperreal/fuzz/corpus/structural_representations/stride_09`
+- `crates/hyperreal/fuzz/corpus/structural_representations/stride_10`
+- `crates/hyperreal/fuzz/corpus/structural_representations/stride_11`
+- `crates/hyperreal/fuzz/corpus/structural_representations/stride_12`
+- `crates/hyperreal/fuzz/corpus/structural_representations/stride_13`
+- `crates/hyperreal/fuzz/corpus/structural_representations/stride_14`
+- `crates/hyperreal/fuzz/corpus/structural_representations/stride_15`
+- `crates/hyperreal/fuzz/corpus/structural_representations/stride_16`
+- `crates/hyperreal/fuzz/corpus/structural_representations/stride_17`
+- `crates/hyperreal/fuzz/corpus/structural_representations/stride_18`
+- `crates/hyperreal/fuzz/corpus/structural_representations/stride_19`
+- `crates/hyperreal/fuzz/corpus/structural_representations/stride_20`
+- `crates/hyperreal/fuzz/corpus/structural_representations/stride_21`
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

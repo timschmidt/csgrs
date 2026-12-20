@@ -1,5 +1,6 @@
 /artifacts
 /corpus/*/*
 !/corpus/*/seed
+!/corpus/real_exact/crossing
 !/corpus/structural_representations/stride_[0-9][0-9]
 /target

@@ -25,6 +25,14 @@ cargo +nightly fuzz run string_parsing --fuzz-dir fuzz -- -max_total_time=30
 Long-running campaigns should retain each target's corpus separately. A crash
 is a semantic regression until minimized and promoted to a deterministic test.
 
+`real_exact` reads eight signed 16-bit numerators, each followed by one
+scale byte. The original repeated-byte seed collapses all four points.
+The `crossing` seed exercises nonparallel lines under both scale rules.
+The vertical line has x = 5/3 when the denominator is the byte plus one,
+and x = 5/4 when it is two raised to the byte modulo 16. The integration
+test `retained_exact_crossing_exercises_both_line_constructions` checks
+both exact points and the two binary-input line parameters.
+
 `structural_representations` uses the same 22 private optimized `Real`
 certificate representatives as the deterministic integration tests, including
 `Pow10` and `Pow2`. They span all eight public `StructuralKind` values.

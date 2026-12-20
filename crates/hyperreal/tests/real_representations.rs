@@ -1063,6 +1063,52 @@ fn every_computable_node_and_shared_constant_variant_round_trips_and_evaluates()
     }
 }
 
+/// Decode the eight little-endian signed numerators and scale bytes consumed
+/// by the exact arithmetic target. The diagonal (-1, 0) + t(4, 2) meets
+/// the vertical (x, -1) + u(0, 5) at x = 5/3 for ordinary fractions
+/// and x = 5/4 for binary scales. Require both compact parameters on
+/// this small input even though the general fast path may decline.
+#[test]
+fn retained_exact_crossing_exercises_both_line_constructions() {
+    let bytes: &[u8; 24] = include_bytes!("../fuzz/corpus/real_exact/crossing");
+    let coordinates = |binary: bool| {
+        std::array::from_fn::<_, 8, _>(|i| {
+            let [lo, hi, scale] = bytes.as_chunks::<3>().0[i];
+            let numerator = i64::from(i16::from_le_bytes([lo, hi]));
+            let denominator = if binary {
+                1_u64 << (scale % 16)
+            } else {
+                u64::from(scale) + 1
+            };
+            fraction(numerator, denominator)
+        })
+    };
+    let [ax, ay, bx, by, cx, cy, dx, dy] = coordinates(false);
+    assert_eq!(
+        Real::exact_rational_line_intersection2_point_known_exact(
+            [&ax, &ay],
+            [&bx, &by],
+            [&cx, &cy],
+            [&dx, &dy],
+        ),
+        Some([fraction(5, 3), fraction(4, 3)]),
+    );
+    let [ax, ay, bx, by, cx, cy, dx, dy] = coordinates(true);
+    assert_eq!(
+        Real::exact_rational_line_intersection2_known_dyadic(
+            [&ax, &ay],
+            [&bx, &by],
+            [&cx, &cy],
+            [&dx, &dy],
+        ),
+        Some((
+            fraction(9, 16),
+            fraction(17, 40),
+            [fraction(5, 4), fraction(9, 8)]
+        )),
+    );
+}
+
 /// Each retained stride file must select a distinct rotation of the current
 /// certificate inventory, so replay covers every ordered pair before mutation.
 #[test]
