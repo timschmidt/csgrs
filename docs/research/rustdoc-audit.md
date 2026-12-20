@@ -61695,6 +61695,37 @@ Local evidence branch `rustdoc-arrangement-storage-20261220` at
 `e7883069a0c4209983df7b364d25e13b0850fa1d` retains `docs/evidence/2026-12-20-arrangement-storage`
 (20 files, 1,139,968 bytes, digest `99fcf8036a3c575c60f06b1ed5aa179d87339edc0a20a2869d7b6a64ca3647cf`).
 
+## HyperVoxel target selection and checked examples (20 December 2026)
+
+At `92106d2e5e4ed4db4bd668c69fb5e25ef65bd136` all three commands in
+`crates/hypervoxel/fuzz/README.md` used the repository root and
+selected the wrong package. The default 19 targets lacked all three
+names. The nested package lists six binaries. Reviewed the guide
+against each harness. The inventory now distinguishes batch intake
+from sampling, cube closure declarations from omitted geometry and
+fixed translation pairs from input-driven coordinates (P37).
+
+`scripts/test-adversarial-drivers.py` checks the root invocations,
+nested directory and complete target list. The three directory
+checks failed before correction. All eight driver tests passed in
+normal and optimized Python after the final edit. Locked binary
+checks and private HTML and JSON passed for all six. JSON displaced
+the HTML pages in the first validation directory. Separate copies
+passed the item and rendered introduction checks.
+
+Ran the three examples with nightly and cargo-fuzz 0.13.2 in disposable
+directories. All reported nonzero coverage after the initial empty
+corpus warning. The address, cube and adapter runs finished 5,658,
+45 and 75,470 inputs respectively. A 13-second cube input is recorded
+in the log. The 30-second request allowed 33 seconds for that run.
+These short campaigns do not establish exhaustive correctness or a
+performance bound. Formatting, 22 inventory tests and 115 integration
+digests passed. Full workflows waived.
+
+Local evidence branch `rustdoc-voxel-guide-20261220` at
+`2e7fd2267893f772daec3d41e485f38d2d621dbf` retains `docs/evidence/2026-12-20-voxel-guide`
+(22 files, 528,817 bytes, digest `8e7fa42795386f7280c377abe40c78ed851cc67a3269b38b3d87711106b34dcd`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

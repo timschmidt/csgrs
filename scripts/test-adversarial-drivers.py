@@ -69,6 +69,24 @@ if "fuzz" in args and "run" in args and os.getenv("FAIL_TARGET") in args:
         self.assertCountEqual(re.findall(r"`(fuzz_[^`]+)`", groups),
                               [item["name"] for item in manifest["bin"]])
 
+    def test_hypervoxel_targets(self):
+        """Root commands must choose the nested package and its six documented binaries."""
+        directory = Path("crates/hypervoxel/fuzz")
+        manifest = tomllib.loads((ROOT / directory / "Cargo.toml").read_text())
+        targets = {item["name"] for item in manifest["bin"]}
+        guide = (ROOT / directory / "README.md").read_text()
+        commands = re.findall(r"^cargo (?:\+nightly )?fuzz run (.+)$", guide, re.MULTILINE)
+        examples = set()
+        for command in commands:
+            target, *options = command.split(" -- ", 1)[0].split()
+            examples.add(target)
+            with self.subTest(target=target):
+                self.assertIn(target, targets)
+                self.assertEqual(options, ["--fuzz-dir", str(directory)])
+        self.assertTrue({"grid_address", "triangle_solid_voxelization", "hypermesh_adapter"} <= examples)
+        inventory = guide.split("## Targets\n", 1)[1].split("\n## ", 1)[0]
+        self.assertCountEqual(re.findall(r"^- `(\w+)`", inventory, re.MULTILINE), targets)
+
     def test_disabled_and_invalid_duration(self):
         """Zero disables optional runs and invalid limits must never launch one."""
         result, calls = self.invoke(RUN_FUZZ_SECONDS="0")

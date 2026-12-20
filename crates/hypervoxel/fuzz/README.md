@@ -1,35 +1,50 @@
-# HyperVoxel Fuzz Targets
+# HyperVoxel fuzz targets
 
-This `cargo-fuzz` package exercises exact grid addressing, continuous-field
-materialization, triangle surface and solid voxelization, scheduled-triangle
-reuse, and the retained `hypermesh` adapter.
+These six targets exercise grid addressing, exact field intake, voxelization
+and the Hypermesh adapter using the local workspace crates.
 
-Run one target from the repository root, for example:
+## Running a target
+
+Run these commands from the repository root with nightly Rust and
+`cargo-fuzz` installed. The root `fuzz/` package has its own targets.
+Select the HyperVoxel package explicitly. Each run requests 30 seconds
+of testing after compilation. An input already under evaluation can take
+the run past that limit.
 
 ```sh
-cargo fuzz run grid_address
-cargo fuzz run triangle_solid_voxelization
-cargo fuzz run hypermesh_adapter
+cargo +nightly fuzz list --fuzz-dir crates/hypervoxel/fuzz
+cargo +nightly fuzz run grid_address --fuzz-dir crates/hypervoxel/fuzz -- -max_total_time=30
+cargo +nightly fuzz run triangle_solid_voxelization --fuzz-dir crates/hypervoxel/fuzz -- -max_total_time=30
+cargo +nightly fuzz run hypermesh_adapter --fuzz-dir crates/hypervoxel/fuzz -- -max_total_time=30
 ```
 
-The targets treat panics, invalid certificates, inconsistent round trips, and
-violated exact/conservative report invariants as failures. They use local Hyper
-crates so a run covers the current ecosystem checkout rather than published
-versions.
+Check all six binaries or build their private documentation without
+starting a campaign. The manifest excludes the binaries from the default
+documentation selection, so specify `--bins`.
+
+```sh
+cargo check --locked --manifest-path crates/hypervoxel/fuzz/Cargo.toml --bins
+cargo doc --locked --manifest-path crates/hypervoxel/fuzz/Cargo.toml --bins --no-deps --document-private-items
+```
 
 ## Targets
 
-- `grid_address` covers frames, addresses, sparse storage, serialization, LOD,
-  side tables, and handoff reports.
-- `continuous_field_materialization` covers certified continuous-field sampling.
-- `triangle_surface_voxelization` and `triangle_solid_voxelization` cover direct
-  mesh conversion.
-- `triangle_solid_voxelization` covers reusable exact geometry and
-  row caches.
-- `hypermesh_adapter` covers retained-mesh validation and conversion.
-- `hyperreal_representations` crosses every pair of the eight public Hyperreal
-  structural kinds through grid frames, address bounds, exact boxes, bounded
-  sign certification, and voxelization.
+- `grid_address` round-trips a cell through Morton codes and child paths,
+  compares sparse, paged and compressed storage, checks exposed faces and
+  cancels an edit. Separate dense fixtures check field intake and box coverage.
+- `continuous_field_materialization` checks complete material batches
+  and rejection of missing cells, duplicate addresses and unknown material.
+- `triangle_surface_voxelization` uses integer minors to identify collinear
+  vertices. A nondegenerate triangle must produce certified boundary cells.
+- `triangle_solid_voxelization` checks refusal when the cube lacks a closure
+  declaration. For a closed cube, five conversion paths must agree on the
+  grid and report fully certified predicates with no unknown cells.
+- `hypermesh_adapter` checks a closed tetrahedron and rejection of a
+  single face under the approximate policy. Both integer and binary64
+  inputs represent the same small integer coordinates.
+- `hyperreal_representations` repeats the same 64 ordered pairs of
+  translations for every input. It checks frame origins, address bounds,
+  exact box voxelization and the signs of cell-center displacements.
 
 ## References
 
