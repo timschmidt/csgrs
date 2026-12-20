@@ -61818,6 +61818,44 @@ Local evidence branch `rustdoc-axis-refusal-20261220` at
 `7e5fea4de1215ce40b093975a4dc014057e7f9ef` retains `docs/evidence/2026-12-20-axis-refusal`
 (24 files, 1,366,595 bytes, digest `ce95b79fb20a053fbe3781c5b3908add7b9b4a3951cc139f0f3a8b527a4f372b`).
 
+## Bernstein derivative storage and retry (20 December 2026)
+
+At `f6a588470ffe5e479b93763ca161b11060114a73` a quadratic turning at
+one half bypassed the three-slot reservation entirely. On the
+mixed-weight diagonal a six-slot refusal could first surface later
+in polynomial construction (P4, P6, P11, P13, P35–P37).
+
+`crates/hypercurve/src/rational_bezier_general.rs` computes
+N′W − NW′ for one coordinate N/W. The weighted row, two first
+difference rows, product of length 2n and copies for isolation
+now use fallible storage. The per-axis cell serializes construction
+and keeps only a complete numerator. It can survive a refused
+isolation copy. Neither a denied computation nor a missing exact
+factor initializes an empty result.
+
+`derivative_rows_retry_after_each_refusal` checks the public
+classification and family, the cache state and two exact retries
+for the sole turn of (2t − 1)². Under both policies
+`derivative_rows_block_before_a_second_component` checks a fresh
+product refusal and two warm copy refusals for the derivative
+of the diagonal. It verifies denial of cached access, no y fallback
+and successful recovery. This covers row slots. Scalar internals
+and total isolation memory are separate concerns.
+
+Clippy, private HTML, JSON and expanded checks passed. Both builds
+passed 18 focused tests. The source had 336 documented items by
+default and 337 with all features, each with 33 derived members
+without direct prose. All 2,870 and 2,938 expanded tests had
+documentation. Downstream runs passed 135 library and 170 integration
+tests in Hypercurve, including the degree-37 section and quintic
+endpoints, plus 24 Hyperbrep and three HyperDRC cases. Formatting,
+22 inventory cases and 115 integration digests passed. Full
+workflows waived.
+
+Local evidence branch `rustdoc-derivative-workspace-20261220` at
+`110ca9af97307465643d3c95bf0a6ca3a5edd75c` retains `docs/evidence/2026-12-20-derivative-workspace`
+(20 files, 1,151,725 bytes, digest `9d840df8ab594b9d2e1244e3251ad72a62c5164bc4f226d5b8547e75aa8a31b7`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

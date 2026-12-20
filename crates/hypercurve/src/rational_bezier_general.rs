@@ -90,12 +90,11 @@ struct RationalBezierData {
     lineage: RationalBezierLineage,
     /// First successful conversion of both numerators and the common weight.
     homogeneous_power_basis: OnceLock<RationalParametricCurve2>,
-    /// Bernstein coefficients for the horizontal derivative numerator.
-    /// An initialized `None` means construction was unavailable.
-    x_derivative_numerator_bernstein: OnceLock<Option<Vec<Real>>>,
-    /// Vertical derivative numerator, computed independently of the horizontal one.
-    /// An initialized `None` records an unavailable construction.
-    y_derivative_numerator_bernstein: OnceLock<Option<Vec<Real>>>,
+    /// First completed Bernstein numerator of the horizontal derivative.
+    /// A failed construction leaves this axis available for retry.
+    x_derivative_numerator_bernstein: once_cell::sync::OnceCell<Vec<Real>>,
+    /// First completed vertical derivative numerator, independent of the horizontal one.
+    y_derivative_numerator_bernstein: once_cell::sync::OnceCell<Vec<Real>>,
     /// Horizontal monotonicity on the unit span, subject to policy compatibility.
     x_axis_monotonicity: PolicyClassificationCache<bool>,
     /// Vertical monotonicity on the unit span, subject to policy compatibility.
@@ -1885,8 +1884,8 @@ impl RationalBezier2 {
                 exact_line_image,
                 lineage,
                 homogeneous_power_basis: OnceLock::new(),
-                x_derivative_numerator_bernstein: OnceLock::new(),
-                y_derivative_numerator_bernstein: OnceLock::new(),
+                x_derivative_numerator_bernstein: Default::default(),
+                y_derivative_numerator_bernstein: Default::default(),
                 x_axis_monotonicity: PolicyClassificationCache::new(),
                 y_axis_monotonicity: PolicyClassificationCache::new(),
                 unit_weight_sign: OnceLock::new(),
@@ -2591,9 +2590,7 @@ impl RationalBezier2 {
             }
             Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
         }
-        let Some(coefficients) = self.axis_derivative_numerator_bernstein(axis) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let coefficients = decided!(self.axis_derivative_numerator_bernstein(axis), Ok);
         if coefficients
             .iter()
             .all(|coefficient| real_sign(coefficient, policy) == Some(RealSign::Zero))
@@ -2602,7 +2599,7 @@ impl RationalBezier2 {
         }
         let polynomial = decided!(
             BezierParameterPolynomial::try_new_bernstein_basis_with_policy(
-                coefficients.to_vec(),
+                decided!(crate::storage::copy(coefficients), Ok),
                 policy,
             )?,
             Ok
@@ -2626,9 +2623,7 @@ impl RationalBezier2 {
         if self.control_polygon_certifies_axis_monotone(axis, policy) {
             return Ok(Classification::Decided(true));
         }
-        let Some(coefficients) = self.axis_derivative_numerator_bernstein(axis) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let coefficients = decided!(self.axis_derivative_numerator_bernstein(axis), Ok);
         let mut has_positive = false;
         let mut has_negative = false;
         let mut first_nonzero = None;
@@ -2652,7 +2647,7 @@ impl RationalBezier2 {
         }
         let polynomial = decided!(
             BezierParameterPolynomial::try_new_bernstein_basis_with_policy(
-                coefficients.to_vec(),
+                decided!(crate::storage::copy(coefficients), Ok),
                 policy,
             )?,
             Ok
@@ -3690,46 +3685,69 @@ impl RationalBezier2 {
             .expect("homogeneous power basis was initialized"))
     }
 
-    /// Compute only the requested axis and retain its coefficients or the
-    /// absence of a representable derivative construction.
-    fn axis_derivative_numerator_bernstein(&self, axis: Axis2) -> Option<&[Real]> {
+    /// Share only a complete numerator for the requested coordinate. Concurrent
+    /// callers serialize construction per axis. A refused attempt leaves the
+    /// slot empty, and denied callers may not consume a previously filled slot.
+    fn axis_derivative_numerator_bernstein(&self, axis: Axis2) -> Classification<&[Real]> {
+        decided!(decided_after_work(()));
         let cache = match axis {
             Axis2::X => &self.data.x_derivative_numerator_bernstein,
             Axis2::Y => &self.data.y_derivative_numerator_bernstein,
         };
-        cache
-            .get_or_init(|| self.compute_axis_derivative_numerator_bernstein(axis))
-            .as_deref()
+        match cache.get_or_try_init(|| {
+            match self.compute_axis_derivative_numerator_bernstein(axis) {
+                Classification::Decided(row) => Ok(row),
+                Classification::Uncertain(reason) => Err(reason),
+            }
+        }) {
+            Ok(row) => decided_after_work(row.as_slice()),
+            Err(reason) => Classification::Uncertain(reason),
+        }
     }
 
-    /// Combine first differences with the original controls in Bernstein form
-    /// at degree `2n - 1`. Return `None` if degree or factor arithmetic fails.
-    fn compute_axis_derivative_numerator_bernstein(&self, axis: Axis2) -> Option<Vec<Real>> {
+    /// Form N′W − NW′ at degree `2n - 1` from the weighted coordinate N
+    /// and denominator W. Reserve each row before filling it. Dimension and
+    /// slot failures are storage refusals. Unavailable exact factors leave
+    /// the construction unsupported.
+    fn compute_axis_derivative_numerator_bernstein(
+        &self,
+        axis: Axis2,
+    ) -> Classification<Vec<Real>> {
+        use crate::storage::workspace;
         let degree = self.degree();
-        let derivative_degree = degree.checked_sub(1)?;
-        let product_degree = degree.checked_add(derivative_degree)?;
-        let degree_scale = Real::from(u64::try_from(degree).ok()?);
-        let weighted_coordinates = self
-            .homogeneous_controls()
-            .iter()
-            .map(|point| {
-                match axis {
+        let Some(derivative_degree) = degree.checked_sub(1) else {
+            return Classification::Uncertain(UncertaintyReason::Unsupported);
+        };
+        let Some(count) = degree.checked_mul(2) else {
+            return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+        };
+        let product_degree = count - 1;
+        let Ok(n) = u64::try_from(degree) else {
+            return Classification::Uncertain(UncertaintyReason::Unsupported);
+        };
+        let degree_scale = Real::from(n);
+        let controls = self.homogeneous_controls();
+        let mut weighted_coordinates = decided!(workspace(controls.len()));
+        weighted_coordinates.extend(
+            controls
+                .iter()
+                .map(|point| match axis {
                     Axis2::X => &point.x,
                     Axis2::Y => &point.y,
-                }
-                .clone()
-            })
-            .collect::<Vec<_>>();
-        let coordinate_derivative = weighted_coordinates
-            .windows(2)
-            .map(|pair| &degree_scale * (&pair[1] - &pair[0]))
-            .collect::<Vec<_>>();
-        let weight_derivative = self
-            .weights()
-            .windows(2)
-            .map(|pair| &degree_scale * (&pair[1] - &pair[0]))
-            .collect::<Vec<_>>();
-        let mut coefficients = Vec::with_capacity(product_degree + 1);
+                })
+                .cloned(),
+        );
+        let differences = |row: &[Real]| {
+            let mut values = decided!(workspace(degree));
+            values.extend(
+                row.windows(2)
+                    .map(|pair| &degree_scale * (&pair[1] - &pair[0])),
+            );
+            decided_after_work(values)
+        };
+        let coordinate_derivative = decided!(differences(&weighted_coordinates));
+        let weight_derivative = decided!(differences(self.weights()));
+        let mut coefficients = decided!(workspace(count));
         for product_index in 0..=product_degree {
             let mut coefficient = Real::zero();
             let derivative_start = product_index.saturating_sub(degree);
@@ -3741,21 +3759,28 @@ impl RationalBezier2 {
                 .skip(derivative_start)
             {
                 let coordinate_index = product_index - derivative_index;
-                let scale = exact_binomial_product(
+                let Some(scale) = exact_binomial_product(
                     derivative_degree,
                     derivative_index,
                     degree,
                     coordinate_index,
-                )?;
+                ) else {
+                    return Classification::Uncertain(UncertaintyReason::Unsupported);
+                };
                 let product_difference = derivative_coordinate * &self.weights()[coordinate_index]
                     - &weighted_coordinates[coordinate_index]
                         * &weight_derivative[derivative_index];
                 coefficient += scale * product_difference;
             }
-            let basis_scale = exact_binomial(product_degree, product_index)?;
-            coefficients.push((coefficient / basis_scale).ok()?);
+            let Some(basis_scale) = exact_binomial(product_degree, product_index) else {
+                return Classification::Uncertain(UncertaintyReason::Unsupported);
+            };
+            let Ok(value) = coefficient / basis_scale else {
+                return Classification::Uncertain(UncertaintyReason::Unsupported);
+            };
+            coefficients.push(value);
         }
-        Some(coefficients)
+        decided_after_work(coefficients)
     }
 
     /// Clear the weight in one coordinate equation for point incidence.
@@ -5118,9 +5143,7 @@ impl RationalBezier2 {
         parameter: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<bool>> {
-        let Some(coefficients) = self.axis_derivative_numerator_bernstein(axis) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let coefficients = decided!(self.axis_derivative_numerator_bernstein(axis), Ok);
         let mut positive = false;
         let mut negative = false;
         let mut coefficients_decided = true;
@@ -5161,7 +5184,7 @@ impl RationalBezier2 {
         }
         let polynomial = decided!(
             BezierParameterPolynomial::try_new_bernstein_basis_with_policy(
-                coefficients.to_vec(),
+                decided!(crate::storage::copy(coefficients), Ok),
                 policy,
             )?,
             Ok
@@ -9478,6 +9501,91 @@ mod tests {
                     "a constant chart has an entire parameter fiber"
                 );
             }
+        }
+    }
+
+    /// The x coordinate (2t − 1)² turns once at t = 1/2. Deny the
+    /// weighted row, either difference row, the product or its isolation
+    /// copy. Only the last case can retain a complete derivative.
+    #[test]
+    fn derivative_rows_retry_after_each_refusal() {
+        for (len, skip) in [(3, 0), (2, 0), (2, 1), (4, 0), (4, 1)] {
+            let curve = RationalBezier2::try_new(
+                [1, -1, 1].map(|x| Point2::from_values(x, 0)).to_vec(),
+                vec![Real::one(); 3],
+            )
+            .unwrap();
+            let cuts = || curve.axis_monotone_parameters(Axis2::X);
+            let denied = crate::storage::with_refused_workspace(len, skip, cuts);
+            assert!(
+                matches!(denied, Err(ExactCurveError::Blocked(b))
+                if b.reason()==UncertaintyReason::StorageUnavailable
+                    && b.operation()==CurveOperation2::Classification
+                    && b.family()==Some(CurveFamily2::RationalBezier)),
+                "{len}/{skip}: {denied:?}"
+            );
+            assert_eq!(
+                curve.data.x_derivative_numerator_bernstein.get().is_some(),
+                (len, skip) == (4, 1)
+            );
+            assert!(curve.data.y_derivative_numerator_bernstein.get().is_none());
+            let half = crate::CurveParameter2::from((Real::one() / Real::from(2)).unwrap());
+            for _ in 0..2 {
+                let retry = cuts().unwrap();
+                assert_eq!(retry.len(), 1);
+                assert_eq!(
+                    crate::CurveParameter2::from(retry[0].clone())
+                        .compare(&half)
+                        .unwrap(),
+                    Ordering::Equal
+                );
+            }
+        }
+    }
+
+    /// Warm the denominator conversion first. A missing x derivative
+    /// workspace must stop both policies before the y proof can succeed.
+    #[test]
+    fn derivative_rows_block_before_a_second_component() {
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let curve = mixed_weight_diagonal();
+            curve.homogeneous_power_basis().unwrap();
+            let query = || {
+                curve
+                    .derivative_is_certified_nonzero_at(&Real::zero(), &policy)
+                    .unwrap()
+            };
+            assert_eq!(
+                crate::storage::with_refused_workspace(6, 0, query),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+            assert!(curve.data.x_derivative_numerator_bernstein.get().is_none());
+            assert!(curve.data.y_derivative_numerator_bernstein.get().is_none());
+            assert_eq!(query(), Classification::Decided(true));
+            // The mixed signs in the Bernstein form of W² require isolation.
+            // Both consumers must refuse a copy even when x is already cached.
+            crate::test_support::after_denial(|| {
+                assert_eq!(
+                    curve.axis_derivative_numerator_bernstein(Axis2::X),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                );
+            });
+            assert_eq!(
+                crate::storage::with_refused_workspace(6, 0, query),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+            let monotone = || {
+                curve
+                    .axis_monotonicity_classified(Axis2::X, &policy)
+                    .unwrap()
+            };
+            assert_eq!(
+                crate::storage::with_refused_workspace(6, 0, monotone),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+            assert!(curve.data.y_derivative_numerator_bernstein.get().is_none());
+            assert_eq!(monotone(), Classification::Decided(true));
+            assert_eq!(query(), Classification::Decided(true));
         }
     }
 
