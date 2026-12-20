@@ -23,7 +23,9 @@ use crate::GeometryError;
 /// Original native, graph or interval diagnostic from a surface-range query.
 #[derive(Debug)]
 pub enum SurfaceRangeError {
-    /// This native surface family has no adapter in this implementation.
+    /// Preparation received a native kind other than [`SurfaceKind::RationalBezier`].
+    /// The diagnostic identifies the supplied carrier even when its image
+    /// admits a rational Bézier parameterization.
     UnsupportedSurface(
         /// Native family supplied to the tensor adapter.
         SurfaceKind,
@@ -143,7 +145,11 @@ impl SurfaceRangeBox<'_> {
 /// retain exact coefficients and the original denominator guard. The source's
 /// homogeneous-control cache is never populated by this operation: a cold source
 /// uses an owned temporary native carrier; an existing cache may be borrowed.
-/// Other families return an explicit unsupported-representation diagnostic.
+///
+/// Only [`SurfaceKind::RationalBezier`] is accepted. Even a clamped, single-span
+/// NURBS patch returns [`SurfaceRangeError::UnsupportedSurface`] with its own kind.
+/// Cancellation is checked before the family check. No tensor work is charged
+/// for a rejected family.
 ///
 /// For `U` columns, `V` rows and `N = U*V`, preparation checks `64*N + 2` entries
 /// and charges `32*N*(U*U + V*V + 1)` structural work units before native conversion.
@@ -212,12 +218,17 @@ impl PreparedRationalBezierSurfaceRanges {
 
     /// Certify coordinates and both local partials over the complete UV box.
     ///
-    /// Native strict chart comparisons validate finite box endpoints without
-    /// materializing the source domain's selected endpoints. Original predicate
-    /// failures and active native work scopes are preserved. A denominator range
-    /// containing zero refuses certification; it does not prove a pole. Precision
-    /// selects an enclosure grid, not a final-width guarantee. Empty queries are
-    /// successful empty ranges of this already-prepared valid source.
+    /// For a nonempty box, strict comparisons check both endpoints of each lane
+    /// against the closed unit interval. After [`Surface::split_u_at`] or
+    /// [`Surface::split_v_at`], query in the child's unit chart. The returned
+    /// partials differentiate with respect to those local coordinates.
+    ///
+    /// Original predicate failures and active native work scopes are preserved.
+    /// If the denominator enclosure contains zero, certification fails even
+    /// when the exact denominator is positive. Precision selects the grid
+    /// without guaranteeing a final width. A canonical empty box skips chart
+    /// comparisons and yields empty ranges on success. Graph work and
+    /// cancellation checks still apply.
     pub fn enclose(
         &self,
         parameters: &BoxN<DyadicInterval, 2>,

@@ -2,7 +2,7 @@
 #![cfg(feature = "interval-ranges")]
 
 use hyperbrep::{
-    GeometryError, Vector3,
+    Curve3, GeometryError, SurfaceKind, Vector3,
     interval_ranges::{SurfaceRangeEnclosure, SurfaceRangeError},
 };
 use hyperbrep::{Point3, Surface, interval_ranges::prepare_rational_bezier_surface_ranges};
@@ -26,22 +26,22 @@ fn arithmetic() -> DyadicBudget {
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
+/// Return the bilinear net for (u, 2v, uv), with rows in increasing v.
+fn patch_controls() -> Vec<Vec<Point3>> {
+    vec![
+        vec![
+            Point3::new(0.into(), 0.into(), 0.into()),
+            Point3::new(1.into(), 0.into(), 0.into()),
+        ],
+        vec![
+            Point3::new(0.into(), 2.into(), 0.into()),
+            Point3::new(1.into(), 2.into(), 1.into()),
+        ],
+    ]
+}
 /// Build the bilinear patch (u, 2v, uv) on the closed unit square.
 fn patch() -> Surface {
-    Surface::rational_bezier(
-        vec![
-            vec![
-                Point3::new(0.into(), 0.into(), 0.into()),
-                Point3::new(1.into(), 0.into(), 0.into()),
-            ],
-            vec![
-                Point3::new(0.into(), 2.into(), 0.into()),
-                Point3::new(1.into(), 2.into(), 1.into()),
-            ],
-        ],
-        vec![vec![1.into(); 2]; 2],
-    )
-    .unwrap()
+    Surface::rational_bezier(patch_controls(), vec![vec![1.into(); 2]; 2]).unwrap()
 }
 /// Prepare a fresh patch and enclose its coordinates and both partials on the supplied UV box.
 fn enclose(surface: &Surface, domain: &BoxN<DyadicInterval, 2>) -> SurfaceRangeEnclosure {
@@ -460,6 +460,124 @@ fn empty_outside_and_unsupported_inputs_remain_distinct() {
     ));
 }
 
+/// Distinguish cancellation from unsupported input before any tensor work is charged.
+#[test]
+fn unsupported_surface_ranges_identify_the_original_family() {
+    let (o, x, y, z) = (Point3::origin(), Vector3::x(), Vector3::y(), Vector3::z());
+    let profile = Curve3::line(
+        Point3::new(1.into(), 0.into(), 0.into()),
+        Point3::new(2.into(), 0.into(), 0.into()),
+    )
+    .unwrap();
+    for (kind, source) in [
+        (
+            SurfaceKind::Plane,
+            Surface::plane(o.clone(), x.clone(), y.clone()),
+        ),
+        (
+            SurfaceKind::Cylinder,
+            Surface::cylinder(o.clone(), x.clone(), y.clone(), z.clone(), 1.into()),
+        ),
+        (
+            SurfaceKind::Sphere,
+            Surface::sphere(o.clone(), x.clone(), y.clone(), z.clone(), 1.into()),
+        ),
+        (
+            SurfaceKind::Cone,
+            Surface::cone(
+                o.clone(),
+                x.clone(),
+                y.clone(),
+                z.clone(),
+                (Real::pi() / Real::from(4)).unwrap(),
+            ),
+        ),
+        (
+            SurfaceKind::Torus,
+            Surface::torus(o.clone(), x, y, z.clone(), 2.into(), 1.into()),
+        ),
+        (
+            SurfaceKind::Extrusion,
+            Surface::extrusion(profile.clone(), z.clone()),
+        ),
+        (SurfaceKind::Revolution, Surface::revolution(profile, o, z)),
+    ] {
+        let source = source.unwrap();
+        let mut budget = ExpressionBudget::new(0, 0);
+        let error = prepare_rational_bezier_surface_ranges(&source, &mut budget).unwrap_err();
+        assert!(matches!(error, SurfaceRangeError::UnsupportedSurface(actual) if actual == kind));
+        assert!(std::error::Error::source(&error).is_none());
+        let token = CancellationToken::new();
+        token.cancel();
+        budget.cancellation = Some(token);
+        let cancelled = prepare_rational_bezier_surface_ranges(&source, &mut budget).unwrap_err();
+        assert!(matches!(
+            std::error::Error::source(&cancelled)
+                .unwrap()
+                .downcast_ref::<ExpressionError>(),
+            Some(ExpressionError::Cancelled)
+        ));
+    }
+}
+
+/// The same clamped bilinear net has different child charts after subdivision.
+/// Check the native NURBS split boundary and the Bézier child's full range and local derivatives.
+#[test]
+fn surface_ranges_preserve_the_carrier_and_child_chart() {
+    let knots = vec![0.into(), 0.into(), 1.into(), 1.into()];
+    let nurbs = Surface::nurbs(
+        1,
+        1,
+        patch_controls(),
+        vec![vec![1.into(); 2]; 2],
+        knots.clone(),
+        knots,
+    )
+    .unwrap();
+    let cut = q(1, 4);
+    let (_, right) = nurbs.split_u_at(&cut).unwrap();
+    for source in [&nurbs, &right] {
+        assert!(matches!(
+            prepare_rational_bezier_surface_ranges(source, &mut graph()),
+            Err(SurfaceRangeError::UnsupportedSurface(SurfaceKind::Nurbs))
+        ));
+        let point = source
+            .point_at(&hypercurve::Point2::new(cut.clone(), q(1, 2)).into())
+            .unwrap();
+        for (axis, expected) in [
+            (Vector3::x(), cut.clone()),
+            (Vector3::y(), 1.into()),
+            (Vector3::z(), q(1, 8)),
+        ] {
+            assert_eq!(
+                point.compare_linear_form(&axis, &expected).unwrap(),
+                std::cmp::Ordering::Equal
+            );
+        }
+    }
+    assert!(matches!(
+        right.point_at(&hypercurve::Point2::new(0.into(), q(1, 2)).into()),
+        Err(GeometryError::SurfaceParameterOutsideDomain)
+    ));
+
+    // Local s in [0,1] maps to u=1/4+3s/4. All extrema occur at corners.
+    let (_, child) = patch().split_u_at(&cut).unwrap();
+    let report = enclose(&child, &BoxN::new([d(0, 1, 0), d(0, 1, 0)]).unwrap());
+    assert_eq!(report.source().kind(), SurfaceKind::RationalBezier);
+    assert_eq!(
+        report.coordinates(),
+        [&d(1, 4, -2), &d(0, 2, 0), &d(0, 1, 0)]
+    );
+    assert_eq!(
+        report.partials()[0],
+        [&d(3, 3, -2), &d(0, 0, 0), &d(0, 3, -2)]
+    );
+    assert_eq!(
+        report.partials()[1],
+        [&d(0, 0, 0), &d(2, 2, 0), &d(1, 4, -2)]
+    );
+}
+
 /// Exercise preparation and query cutoffs, distinguish cancellation, and replay the same UV box with fresh budgets.
 #[test]
 fn resource_failures_and_cancellation_are_typed_and_retryable() {
@@ -655,20 +773,7 @@ fn immutable_program_sharing_keeps_worker_budgets_and_domain_evidence_separate()
 #[test]
 fn native_asymmetric_patch_ranges_feed_certified_spatial_exclusion() {
     // Rows increase v, columns increase u: S(u,v) = (u, 2v, uv).
-    let surface = Surface::rational_bezier(
-        vec![
-            vec![
-                Point3::new(0.into(), 0.into(), 0.into()),
-                Point3::new(1.into(), 0.into(), 0.into()),
-            ],
-            vec![
-                Point3::new(0.into(), 2.into(), 0.into()),
-                Point3::new(1.into(), 2.into(), 1.into()),
-            ],
-        ],
-        vec![vec![1.into(), 1.into()]; 2],
-    )
-    .unwrap();
+    let surface = patch();
     let mut graph = ExpressionBudget::new(1_000_000, 100_000_000);
     let mut arithmetic = DyadicBudget::new(16384, 1_000_000_000_000);
     let prepared = prepare_rational_bezier_surface_ranges(&surface, &mut graph).unwrap();

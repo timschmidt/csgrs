@@ -10,13 +10,26 @@ UV cells and consumes their evidence through native spatial exclusion.
 
 ## Domain and authority
 
-The current adapter accepts admitted positive-weight native rational Bézier
-tensor surfaces. Both control-net dimensions may be arbitrary finite sizes,
-subject to declared limits. Native exact coefficients remain authoritative;
-generated algebraic subdivisions and native affine transforms retain their
-definitions. NURBS, implicit and analytic-family adapters remain implementation
-gaps and return `UnsupportedSurface`; this does not narrow the general algebraic
-target. Existing native evaluators and default features are unchanged.
+Preparation requires `SurfaceKind::RationalBezier`. The native constructor
+accepts a rectangular net with at least two rows and two columns and one
+proved positive weight per control. Columns increase in u and rows in v.
+Both degrees may grow subject to the resource limits below. The chart is
+the closed unit square.
+
+Preparation checks cancellation before inspecting the carrier. A plane,
+cylinder, sphere, cone, torus, extrusion, revolution or NURBS surface
+returns `SurfaceRangeError::UnsupportedSurface` with the original kind.
+There is no implicit variant of `SurfaceKind` to pass to this API.
+
+The distinction matters after subdivision. For example, represent
+`S(u,v) = (u, 2v, uv)` with unit weights as a bilinear Bézier patch and
+as a degree-one NURBS patch with knots `[0, 0, 1, 1]` on both axes.
+Split both at `u = 1/4`. The right NURBS child keeps `u ∈ [1/4, 1]`.
+On the right Bézier child the local parameter `s ∈ [0, 1]` gives
+`u = 1/4 + 3s/4`, so the first partial is `(3/4, 0, 3v/4)`.
+The [carrier and chart tests](../tests/interval_ranges.rs) check these
+bounds and the unsupported NURBS result. Exact coefficients remain
+authoritative through supported algebraic splits and affine maps.
 
 The native tensor Bernstein conversion is reused. Hypersolve compiles its
 existing bivariate coefficient grids with ordered bindings and one shared
@@ -27,7 +40,9 @@ cold sources use a temporary native carrier, and an existing cache is borrowed.
 Shared scalar facts may warm during these exact calculations.
 
 Queries accept a canonical empty Cartesian set or a finite dyadic box contained
-in the native UV chart. Native strict comparisons validate chart membership.
+in the native UV chart. If either lane is empty, the box is empty even when
+the other lane lies outside the chart. For nonempty boxes, strict comparisons
+check both corners against the closed parameter intervals.
 The returned `SurfaceRangeEnclosure` retains the source, exact parameter box,
 three coordinate enclosures, six partial enclosures and original regularity
 evidence. `partials()[0]` is the u derivative and `partials()[1]` the v derivative;
@@ -45,7 +60,10 @@ construction reports a singular parameter.
 
 `native_bounds` converts outward endpoints exactly to the existing `Aabb` and
 returns a wrapper borrowing the range evidence. Empty parameter sets have no
-finite box. The native Hyperlimit `ordered_aabb3s_intersect` predicate can use
+finite box. Projecting an empty report costs one graph work unit and needs
+no endpoint slots or arithmetic. A nonempty projection needs six endpoint
+slots, ten graph work units and the dyadic work to convert the endpoints.
+The native Hyperlimit `ordered_aabb3s_intersect` predicate can use
 non-overlap as an exact exclusion; overlap alone does not certify incidence.
 The example and corpus consume the certainty receipt rather than a guessed
 classification. Touching candidates and exact 2^-80 gaps remain distinct.

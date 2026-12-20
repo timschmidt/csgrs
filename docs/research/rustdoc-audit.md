@@ -62083,6 +62083,42 @@ Local evidence branch `rustdoc-dynamics-failures-20261220` at
 `6318ae060e983224ba99f99a98fa3d3db3f594c7` retains `docs/evidence/2026-12-20-dynamics-failures`
 (32 files, 1,213,508 bytes, digest `c41097a34807fa99f2ce8d0e8189ca31da83e7b703575a49e5cad8a100232bef`).
 
+## HyperBRep surface families and local chart derivatives (20 December 2026)
+
+At `bdcb4272f3bf5c1fb2e1e79e475c40fdf9ae4982` the range guide claimed a runtime diagnostic for
+implicit inputs. The public surface family enum has no such variant.
+Reviewed `crates/hyperbrep/AGENTS.md`, `crates/hyperbrep/README.md`
+and `crates/hyperbrep/docs/SURFACE_INTERVAL_RANGES.md` in full against
+the constructors, chart validation, native projections, examples and
+`crates/hyperbrep/src/geometry/interval_ranges.rs` (P6, P19, P20,
+P30, P37). Corrected the supported domain, chart and budget descriptions.
+Historical qualification numbers were not rerun.
+
+In `crates/hyperbrep/tests/interval_ranges.rs` the new cases identify
+all eight unsupported carriers. The seven analytic and procedural cases
+also check cancellation precedence with zero graph allowance. A clamped
+bilinear NURBS and a Bézier tensor use the same net. After a split at
+1/4 the right NURBS child rejects u = 0 and keeps the exact split point.
+The Bézier child has a unit chart. Its full coordinate and partial ranges
+include the local 3/4 factor. The first fixture build incorrectly called
+a constructor on the retained point. The test now lifts an authored point.
+
+Both examples, the README doctest and local links passed. Native checks
+passed four owner cases including dispatch and cold replay, twelve range
+cases and the sixteen-cell example test. WASI passed eleven serial cases
+and the example using Node 24.22.2. Worker sharing ran natively. Clippy,
+strict private HTML, both public and private page paths and JSON passed.
+JSON covered 40 documented adapter items and 11 test items with six
+derived members lacking direct prose. The HTML check was corrected for
+JSON replacing the library pages and for the two module paths. Expanded
+checks found prose on 443 library and 12 integration tests. Formatting,
+22 inventory regressions and 115 review digests passed. Full workflows
+waived.
+
+Local evidence branch `rustdoc-brep-surface-domain-20261220` at
+`7287fb046a0b8c7e5166a6209b49976e9b00a8ce` retains `docs/evidence/2026-12-20-brep-surface-domain`
+(32 files, 605,522 bytes, digest `aaf72e33317a177df459acc9e23df08f4cef5bbb79c74193c919dc859d5e77ec`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

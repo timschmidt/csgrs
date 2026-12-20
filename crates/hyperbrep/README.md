@@ -54,11 +54,18 @@ let exact_volume = bodies.bodies().next().expect("one cuboid").volume()?;
 
 ## Current boundary
 
-The optional `interval-ranges` feature prepares native rational Bézier surfaces
-for source-bound coordinate and UV-partial enclosures over parameter boxes.
-Run `cargo run -p hyperbrep --features interval-ranges --example surface_ranges`.
-The [range-query contract](docs/SURFACE_INTERVAL_RANGES.md) explains evidence,
-resource limits and native spatial exclusion.
+With the optional `interval-ranges` feature, a native rational Bézier patch
+can bound its coordinates and both local partial derivatives over a UV box.
+Only `SurfaceKind::RationalBezier` supports this query. A NURBS patch with
+the same image retains its own chart and returns `UnsupportedSurface`.
+The [range-query contract](docs/SURFACE_INTERVAL_RANGES.md) explains
+what these bounds prove and how to use them for spatial exclusion.
+
+Run the [sixteen-cell example](examples/surface_ranges.rs) from the checkout.
+
+```sh
+cargo run -p hyperbrep --features interval-ranges --example surface_ranges
+```
 
 The [support matrix](docs/SUPPORT_MATRIX.md) describes completed native workflows
 and explicit blockers. The [implementation ledger](docs/IMPLEMENTATION_STATUS.json)
@@ -86,8 +93,9 @@ Run these commands from `crates/hyperbrep/`:
 ```sh
 cargo fmt --all -- --check
 cargo test --all-targets
+cargo test --features interval-ranges --test interval_ranges --test surface_ranges_example
 cargo clippy --all-targets -- -D warnings
-RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --document-private-items
 ```
 
 Extensions follow the repository [admission protocol](../../docs/admission.md).
