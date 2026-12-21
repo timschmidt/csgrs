@@ -222,6 +222,9 @@ pub struct MixedCurveFragmentSeparation {
 /// Exact coordinate extrema used for cross-source separation. Arcs include cardinal points
 /// in the sweep. Bézier fragments include derivative roots in their local unit interval.
 /// Conics use the quotient derivative numerator and require nonzero weight at projection.
+/// When its power equation cannot be solved, the scheduler can certify
+/// interior extrema using the positive ratio `t/(1−t)`. The endpoints
+/// are always evaluated separately. These bounds do not certify area.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MixedCurveFragmentEnvelope {
     /// Non-line fragment in report fragment-index space.
@@ -1197,8 +1200,9 @@ fn cubic_coordinate_extrema_parameters(
     Ok(accepted)
 }
 
-/// Solve N′W − NW′ = 0 after the cubic terms cancel and retain certified local parameters
-/// only.
+/// Solve N′W − NW′ = 0 after the cubic terms cancel. If the power
+/// equation cannot be decided, retry in the positive parameter ratio.
+/// The caller already included both endpoints in the box.
 fn conic_coordinate_extrema_parameters(
     fragment: &RationalQuadraticBezierRealFragment,
     coordinate: Coordinate,
@@ -1213,7 +1217,12 @@ fn conic_coordinate_extrema_parameters(
             - numerator[0].clone() * denominator[2].clone());
     let quadratic = numerator[2].clone() * denominator[1].clone()
         - numerator[1].clone() * denominator[2].clone();
-    let roots = solve_quadratic_or_linear_real(quadratic, linear, constant, policy)?;
+    let roots = match solve_quadratic_or_linear_real(quadratic, linear, constant, policy) {
+        Err(LineMixedBezierArrangementError::UndecidablePointEquality) => {
+            return conic_interior_extrema_by_ratio(fragment, coordinate, policy);
+        }
+        other => other?,
+    };
     let mut accepted = Vec::new();
     for root in roots {
         if real_in_unit_interval(&root, policy)? {
@@ -1221,6 +1230,43 @@ fn conic_coordinate_extrema_parameters(
         }
     }
     Ok(accepted)
+}
+
+/// With z = t/(1−t), half the derivative numerator divided by (1−t)²
+/// is a + bz + cz². Its coefficients are the three ordered minors of
+/// the weighted coordinate and weight controls. This avoids deciding
+/// whether a nearly polynomial conic has a vanishing leading power
+/// coefficient. A common weak sign needs no interior sample, including
+/// the constant-coordinate case. Otherwise map only positive roots back
+/// to the open unit interval. Projection still checks the denominator.
+fn conic_interior_extrema_by_ratio(
+    fragment: &RationalQuadraticBezierRealFragment,
+    coordinate: Coordinate,
+    policy: PredicatePolicy,
+) -> Result<Vec<Real>, LineMixedBezierArrangementError> {
+    let start = &fragment.start_control;
+    let middle = &fragment.control;
+    let end = &fragment.end_control;
+    let a = coordinate_value(&homogeneous_endpoint_tangent(start, middle), coordinate);
+    let b = coordinate_value(&homogeneous_endpoint_tangent(start, end), coordinate);
+    let c = coordinate_value(&homogeneous_endpoint_tangent(middle, end), coordinate);
+    let zero = Real::zero();
+    let signs = [&a, &b, &c].map(|value| compare_reals(value, &zero, policy).value());
+    if signs.iter().all(Option::is_some)
+        && (!signs.contains(&Some(Ordering::Less)) || !signs.contains(&Some(Ordering::Greater)))
+    {
+        return Ok(Vec::new());
+    }
+    let mut parameters = Vec::new();
+    for z in solve_quadratic_or_linear_real(c, b, a, policy)? {
+        if compare_required(&z, &zero, policy)? == Ordering::Greater {
+            parameters.push(
+                (&z / (Real::one() + &z))
+                    .map_err(|_| LineMixedBezierArrangementError::UndecidablePointEquality)?,
+            );
+        }
+    }
+    Ok(parameters)
 }
 
 /// Convert the restricted homogeneous numerator to ascending powers. Its controls already

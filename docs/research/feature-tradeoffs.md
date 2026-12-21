@@ -14,6 +14,34 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hyperpath quadratic contacts (21 December 2026)
+
+Keep exact symbolic chord roots, the weighted gap test and the
+positive-ratio fallback for conic extrema. At `d56117a47`, even a chord
+through both endpoints could lose its visits when the weight was
+1 + 2⁻²⁰⁴⁸ behind a trigonometric identity. The mixed scheduler could
+then refuse the envelope. It now returns both visits, the exact extrema
+and two walks blocked on area. This partial schedule took 1.404 ms
+under strict policy and reached 57,364 additional live heap bytes.
+The previous refusal took 0.634 ms and reached 44,992 bytes.
+
+The initial shortcut also bypassed rational arithmetic. A later
+polynomial secant then needed 27 allocations instead of ten. Restricting
+the shortcut to symbolic coefficients restored the dispatch traces and
+allocation records for all 12 ordinary chord and secant cases across
+both policies. A noisy first timing round prompted eight further paired
+runs. Their strict medians were 7,577 and 7,254.5 ns for the polynomial
+secant and 487,192 and 488,717 ns for mixed secant scheduling. A
+potential touch at the peak still returns `Unknown` after five additional
+rational comparisons. The linked development probe grew by 20,176 bytes.
+
+The `2026-12-21-conic-contacts` records retain both rejected attempts,
+the final runs and separate cold observations. Repeat medians use
+56 calls per version and case after the first call of each process
+sequence. Heap figures count requested layouts on one Linux host.
+Recheck symbolic input costs and the separate curve-pair admission
+limits at release.
+
 ### Native ownership (21 December 2026)
 
 Keep the [ownership fixes](../../bindings/README.md#native-ownership).

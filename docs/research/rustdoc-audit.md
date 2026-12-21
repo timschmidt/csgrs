@@ -47400,6 +47400,56 @@ Local evidence branch `rustdoc-native-ownership-20261221` at
 `0aea0669424ebfdc272db571e52fa4faef5ae71d` retains `docs/evidence/2026-12-21-native-ownership`
 (73 files, 199,062 bytes, digest `a0374302afdc98a9fcbd671591a27b646bd99c3a49b727c00962d059349c124c`).
 
+## Hyperpath quadratic contacts and envelopes (21 December 2026)
+
+At `d56117a47` reproduced six missing decisions in the line contact
+and mixed envelope paths. Reviewed the coefficient construction, root
+selection, overlap guards and endpoint replay in
+`crates/hyperpath/src/bezier_arrangement.rs`, the derivative and box
+checks in `crates/hyperpath/src/mixed_curve_arrangement.rs` and their
+consumers in `crates/hyperpath/src/mixed_conic_arrangement.rs` and
+`crates/hyperpath/src/mixed_bezier_arrangement.rs`. Both policies require
+certified geometry here (P1, P6, P8, P10, P19, P35–P37).
+
+For a degree-two symbolic residual vanishing structurally at both
+endpoints, the roots are exactly 0 and 1. They still pass through
+domain, denominator and finite-segment checks. A reversing quadratic
+on a common support can miss the segment even when the middle control
+extends past it. The new test proves strict sign of the entire weighted
+boundary residual. It retains axial inverse evidence and declines to
+classify a possible reversing overlap. For a conic with a weight near
+one, undecided power coefficients can now yield to the equivalent
+derivative equation in the positive ratio t/(1−t). This recovers
+the envelope without rounding a weight or asserting an area.
+
+`crates/hyperpath/tests/bezier_cells.rs` checks clipped and reversed
+chords, unit-weight equivalence, hidden gaps, true touches, asymmetric
+and symmetric extrema, and both unresolved face walks. All six cases
+failed against the original release build. Another 2,304 comparisons
+used the signed square −w(m(1−t)−nt)² with controlled perturbations.
+`crates/hyperpath/tests/quadratic_dispatch.rs` pins the rational
+sequence in its own process. The same assertions passed ten times
+per revision. Earlier combined runs showed that unrelated tests
+populated shared scalar caches. See the
+[measurement record](feature-tradeoffs.md#hyperpath-quadratic-contacts-21-december-2026)
+for the rejected shortcut and retained costs.
+
+Passed 653 default and 659 all-feature tests including doctests,
+strict all-target Clippy, formatting, private docs and public export
+checks. Both library inventories counted 5,193 entries. The 1,237
+without direct prose were derived members, including 142 hidden
+equality markers. Checked 1,095 rendered derived methods in each
+configuration. Expanded test checks covered 54 cell and 445 primitive
+bodies per configuration and the separate trace test with its feature.
+HyperDRC and Hypercircuit layout target checks, detached fuzz Clippy,
+build, 20 fixed seed runs and 115 integration review digests passed.
+Full CI waived. A mixed two-cap lens still stops at pair separation.
+The pure conic scheduler retains both blocked area walks.
+
+Local evidence branch `rustdoc-conic-contacts-20261221` at
+`b0fd3fced29be1c701999a0178d84596399fa2e1` retains `docs/evidence/2026-12-21-conic-contacts`
+(122 files, 446,416 bytes, digest `aba30e761485d1695fad2d09582457c182c255cf0b8e1cad72519597a6a6aa4c`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -47422,8 +47472,13 @@ native span validation on larger profiles.
 
 In Hyperpath check repeated order comparisons in the larger schedulers
 and transport of represented visits into later operations. Examine
-partially split coincident supports. Follow mixed envelope refusals for
-weights near one and separation of stationary collinear conic edges.
+partially split coincident supports. Follow mixed separation where
+two lens caps share both endpoints or adjacent diamond edges have
+an entire box side in common. Check disjoint opposite edges whose
+boxes meet at an unvisited corner. Keep the explicit edge-contact
+refusal fixture and distinguish envelope evidence from curve incidence.
+Check positive-ratio extrema on restricted nonunit endpoint weights
+and propagation into represented inverse spans.
 
 Continue Hypercircuit with cumulative candidate storage, cancellation
 inside clearance checks and diagnostic detail for polygon containment

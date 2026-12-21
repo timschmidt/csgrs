@@ -655,6 +655,8 @@ fn bezier_error_from_curve_cell_error(error: CurveArrangementCellError) -> Bezie
 /// implicit equation vanishes identically, the general same-support branch
 /// replays the segment's normalized line parameter as a scalar quadratic image
 /// and promotes only monotone image overlaps with exact inverse witnesses.
+/// A reversing quadratic can still be certified disjoint by proving
+/// strict separation from the nearer segment boundary over the whole curve.
 /// This is the Yap object/predicate separation from "Towards Exact Geometric
 /// Computation," *Computational Geometry* 7.1-2 (1997): discovered topology is
 /// carried by exact witnesses, while unsupported inverse or ordering evidence
@@ -731,8 +733,8 @@ pub fn intersect_line_quadratic_bezier(
 /// the object layer and every candidate root is replayed against `[0, 1]` and
 /// the closed segment bounds before it becomes topology. If a support-line
 /// overlap has a monotone scalar image and exact `Real` inverse parameters, the
-/// overlap interval is promoted to exact endpoint witnesses. Nonmonotone or
-/// undecidable collinear images remain
+/// overlap interval is promoted to exact endpoint witnesses. Nonmonotone
+/// collinear images without a certified strict gap remain
 /// [`LineQuadraticBezierIntersectionClass::Unknown`].
 ///
 /// Geometric decisions use exact predicates over retained objects, not sampled
@@ -989,7 +991,13 @@ fn intersect_axis_aligned_line_cubic_bezier_with_axis(
 /// rather than sampled topology. If every homogeneous support coefficient
 /// vanishes, a non-axis monotone line image is handled by the same exact
 /// discipline using the segment's normalized line parameter as the rational
-/// scalar image; nonmonotone general overlaps remain explicit `Unknown`.
+/// scalar image. On either support, a reversing traversal can be
+/// disjoint even when its control hull reaches the segment. The sign
+/// of the weighted boundary residual must then prove a strict gap.
+/// A possible touch or overlap on such a traversal remains `Unknown`.
+/// Axial inverse records survive either outcome. When both endpoints
+/// are structural roots of a symbolic degree-two line residual, replay them
+/// directly, including the finite segment and denominator checks.
 /// A zero middle weight removes that control from the homogeneous sums.
 /// Projection onto the segment requires only its nonzero squared length.
 pub fn intersect_line_rational_quadratic_bezier(
@@ -1507,11 +1515,8 @@ fn solve_quadratic_coordinate_roots(
     let p2 = coordinate(curve.end(), axis);
     let a = p0.clone() - Real::from(2) * p1.clone() + p2.clone();
     let b = Real::from(2) * (p1 - p0.clone());
-    let c = p0 - fixed;
-    match compare_reals(&a, &Real::zero(), policy).value()? {
-        Ordering::Equal => solve_linear_root(b, c, policy),
-        Ordering::Less | Ordering::Greater => solve_quadratic_roots(a, b, c, policy),
-    }
+    let c = p0 - fixed.clone();
+    solve_line_support_polynomial(a, b, c, || p2 - fixed, policy)
 }
 
 /// Solve the line determinant in the polynomial parameter. Check finite
@@ -1524,13 +1529,7 @@ fn solve_quadratic_implicit_line_roots(
     let q0 = implicit_line_support_coefficient(segment, curve.start());
     let q1 = implicit_line_support_coefficient(segment, curve.control());
     let q2 = implicit_line_support_coefficient(segment, curve.end());
-    let a = q0.clone() - Real::from(2) * q1.clone() + q2;
-    let b = Real::from(2) * (q1 - q0.clone());
-    let c = q0;
-    match compare_reals(&a, &Real::zero(), policy).value()? {
-        Ordering::Equal => solve_linear_root(b, c, policy),
-        Ordering::Less | Ordering::Greater => solve_quadratic_roots(a, b, c, policy),
-    }
+    solve_conic_support_roots(q0, q1, q2, policy)
 }
 
 /// Solve the fixed homogeneous coordinate minus its target times W. Return
@@ -1546,13 +1545,7 @@ fn solve_rational_quadratic_coordinate_roots(
     let q1 =
         rational_conic_support_coefficient(curve.control(), curve.control_weight(), axis, &fixed);
     let q2 = rational_conic_support_coefficient(curve.end(), &Real::one(), axis, &fixed);
-    let a = q0.clone() - Real::from(2) * q1.clone() + q2.clone();
-    let b = Real::from(2) * (q1 - q0.clone());
-    let c = q0;
-    match compare_reals(&a, &Real::zero(), policy).value()? {
-        Ordering::Equal => solve_linear_root(b, c, policy),
-        Ordering::Less | Ordering::Greater => solve_quadratic_roots(a, b, c, policy),
-    }
+    solve_conic_support_roots(q0, q1, q2, policy)
 }
 
 /// Substitute weighted controls into the line determinant and solve the resulting
@@ -1567,12 +1560,44 @@ fn solve_rational_quadratic_implicit_line_roots(
     let q1 =
         rational_conic_implicit_line_coefficient(segment, curve.control(), curve.control_weight());
     let q2 = rational_conic_implicit_line_coefficient(segment, curve.end(), &Real::one());
-    let a = q0.clone() - Real::from(2) * q1.clone() + q2;
+    solve_conic_support_roots(q0, q1, q2, policy)
+}
+
+/// Convert three Bernstein residuals to powers without discarding the
+/// original endpoint values. Rational controls already include the weights.
+fn solve_conic_support_roots(
+    q0: Real,
+    q1: Real,
+    q2: Real,
+    policy: PredicatePolicy,
+) -> Option<Vec<Real>> {
+    let a = q0.clone() - Real::from(2) * q1.clone() + q2.clone();
     let b = Real::from(2) * (q1 - q0.clone());
-    let c = q0;
+    solve_line_support_polynomial(a, b, q0, || q2, policy)
+}
+
+/// Solve the line residual at² + bt + c. With certified quadratic
+/// degree and both endpoint residuals structurally zero it factors as
+/// at(t−1). Recovering 0 and 1 through a square root can instead leave
+/// membership undecided for symbolic coefficients. Keep the ordinary
+/// rational solver and its reusable arithmetic proofs. Compute the last
+/// residual only if needed, directly from the endpoint control.
+fn solve_line_support_polynomial(
+    a: Real,
+    b: Real,
+    c: Real,
+    end: impl FnOnce() -> Real,
+    policy: PredicatePolicy,
+) -> Option<Vec<Real>> {
     match compare_reals(&a, &Real::zero(), policy).value()? {
         Ordering::Equal => solve_linear_root(b, c, policy),
-        Ordering::Less | Ordering::Greater => solve_quadratic_roots(a, b, c, policy),
+        _ if (!a.is_rational() || !b.is_rational())
+            && c.definitely_zero()
+            && end().definitely_zero() =>
+        {
+            Some(vec![Real::zero(), Real::one()])
+        }
+        _ => solve_quadratic_roots(a, b, c, policy),
     }
 }
 
@@ -2083,7 +2108,8 @@ pub(crate) fn solve_quadratic_roots(
 
 /// Prove all three axial support coordinates before clipping a monotone
 /// image. Unknown degree or discriminant alone cannot prove coincidence.
-/// Return no report if support, monotonicity or an inverse cannot be proved.
+/// A reversal can prove a strict gap without a unique inverse. Otherwise
+/// withhold the report if support, monotonicity or an inverse is undecided.
 fn quadratic_line_overlap_report(
     segment: &LinePathSegment,
     curve: &QuadraticBezier,
@@ -2102,7 +2128,21 @@ fn quadratic_line_overlap_report(
         }
     }
     if !quadratic_line_image_monotone(curve, axis, policy)? {
-        return None;
+        return conic_image_misses_segment(
+            &[
+                varying_coordinate(curve.start(), axis),
+                varying_coordinate(curve.control(), axis),
+                varying_coordinate(curve.end(), axis),
+            ],
+            &Real::one(),
+            &varying_coordinate(segment.start(), axis),
+            &varying_coordinate(segment.end(), axis),
+            policy,
+        )?
+        .then(|| LineQuadraticBezierIntersectionReport {
+            class: LineQuadraticBezierIntersectionClass::Disjoint,
+            intersections: Vec::new(),
+        });
     }
 
     let curve_a = varying_coordinate(curve.start(), axis);
@@ -2177,8 +2217,19 @@ fn quadratic_general_line_overlap_report(
     }
     let scalar_controls = quadratic_line_parameter_controls(segment, curve)?;
     if !quadratic_scalar_image_monotone(&scalar_controls, policy)? {
+        let separated = conic_image_misses_segment(
+            &scalar_controls,
+            &Real::one(),
+            &Real::zero(),
+            &Real::one(),
+            policy,
+        );
         return Some(LineQuadraticBezierIntersectionReport {
-            class: LineQuadraticBezierIntersectionClass::Unknown,
+            class: if separated == Some(true) {
+                LineQuadraticBezierIntersectionClass::Disjoint
+            } else {
+                LineQuadraticBezierIntersectionClass::Unknown
+            },
             intersections: Vec::new(),
         });
     }
@@ -2486,6 +2537,42 @@ fn cubic_line_overlap_report(
     }
 }
 
+/// Decide whether a possibly reversing rational quadratic misses the closed
+/// segment in a common scalar chart. The denominator is positive for the
+/// admitted weights (1,w,1). Both endpoints must lie strictly beyond the
+/// same boundary. Orient the weighted residual toward that side. Then
+/// a(1−t)² + 2bt(1−t) + ct² has a,c > 0 and is strictly positive exactly
+/// when b ≥ 0 or ac > b². Equality for b < 0 is an interior contact.
+/// An undecided sign cannot certify a gap.
+fn conic_image_misses_segment(
+    [start, control, end]: &[Real; 3],
+    weight: &Real,
+    first: &Real,
+    last: &Real,
+    policy: PredicatePolicy,
+) -> Option<bool> {
+    let (lo, hi) = match compare_reals(first, last, policy).value()? {
+        Ordering::Greater => (last, first),
+        _ => (first, last),
+    };
+    let (boundary, side) = if compare_reals(start, lo, policy).value()? == Ordering::Less {
+        (lo, Ordering::Less)
+    } else if compare_reals(start, hi, policy).value()? == Ordering::Greater {
+        (hi, Ordering::Greater)
+    } else {
+        return Some(false);
+    };
+    if compare_reals(end, boundary, policy).value()? != side {
+        return Some(false);
+    }
+    let b = weight * (control - boundary);
+    if compare_reals(&b, &Real::zero(), policy).value()? != side.reverse() {
+        return Some(true);
+    }
+    let ac = (start - boundary) * (end - boundary);
+    Some(compare_reals(&ac, &(&b * &b), policy).value()? == Ordering::Greater)
+}
+
 /// Certify homogeneous support before comparing axial ranges. Preserve inverse
 /// equations on unresolved traversal. On a monotone image, replay each clipped
 /// boundary in affine coordinates.
@@ -2512,8 +2599,23 @@ fn rational_quadratic_line_overlap_report(
     if support_overlap.monotonicity
         != LineRationalQuadraticBezierSupportOverlapMonotonicity::Monotone
     {
+        let separated = conic_image_misses_segment(
+            &[
+                varying_coordinate(curve.start(), axis),
+                varying_coordinate(curve.control(), axis),
+                varying_coordinate(curve.end(), axis),
+            ],
+            curve.control_weight(),
+            &varying_coordinate(segment.start(), axis),
+            &varying_coordinate(segment.end(), axis),
+            policy,
+        );
         return Some(LineRationalQuadraticBezierIntersectionReport {
-            class: LineRationalQuadraticBezierIntersectionClass::Unknown,
+            class: if separated == Some(true) {
+                LineRationalQuadraticBezierIntersectionClass::Disjoint
+            } else {
+                LineRationalQuadraticBezierIntersectionClass::Unknown
+            },
             intersections: Vec::new(),
             support_overlap: Some(support_overlap),
         });
@@ -2581,8 +2683,8 @@ fn rational_quadratic_line_overlap_report(
 }
 
 /// Test all weighted support determinants, then clip a monotone rational projection
-/// to the segment. Require unique finite inverse visits and emit no axial support
-/// record.
+/// to the segment. A nonmonotone projection can certify only a strict gap.
+/// Require unique finite inverse visits for overlap and emit no axial record.
 fn rational_quadratic_general_line_overlap_report(
     segment: &LinePathSegment,
     curve: &RationalQuadraticBezier,
@@ -2611,8 +2713,19 @@ fn rational_quadratic_general_line_overlap_report(
     if classify_rational_quadratic_hodograph_controls(&hodograph_controls, policy)
         != LineRationalQuadraticBezierSupportOverlapMonotonicity::Monotone
     {
+        let separated = conic_image_misses_segment(
+            &scalar_controls,
+            curve.control_weight(),
+            &Real::zero(),
+            &Real::one(),
+            policy,
+        );
         return Some(LineRationalQuadraticBezierIntersectionReport {
-            class: LineRationalQuadraticBezierIntersectionClass::Unknown,
+            class: if separated == Some(true) {
+                LineRationalQuadraticBezierIntersectionClass::Disjoint
+            } else {
+                LineRationalQuadraticBezierIntersectionClass::Unknown
+            },
             intersections: Vec::new(),
             support_overlap: None,
         });

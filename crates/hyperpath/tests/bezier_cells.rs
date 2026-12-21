@@ -1701,3 +1701,276 @@ fn unresolved_walk_sign_retains_its_integral_and_is_not_a_vertex_failure() {
         }
     }
 }
+
+/// A chord cuts the conic only at the two parameter endpoints because
+/// the remaining homogeneous residual is a nonzero multiple of t(1−t).
+/// Enforce clipping to a finite segment and preserve both traversal orders.
+#[test]
+fn near_unit_conic_chords_retain_exact_endpoint_parameters() {
+    use hyperpath::{
+        LineRationalQuadraticBezierIntersectionClass as Class,
+        intersect_line_rational_quadratic_bezier,
+    };
+    for policy in POLICIES {
+        for slope in [0, 1] {
+            let point = |x| p(x, slope * x);
+            let cap = RationalQuadraticBezier::new(
+                point(-8),
+                p(0, 16),
+                point(8),
+                Real::one() + hidden_positive(),
+                policy,
+            )
+            .unwrap();
+            for (a, b, class, xs) in [
+                (8, -8, Class::TwoPoints, &[-8, 8][..]),
+                (-9, -8, Class::OnePoint, &[-8][..]),
+                (8, 10, Class::OnePoint, &[8][..]),
+                (-7, 7, Class::Disjoint, &[][..]),
+            ] {
+                let line = LinePathSegment::new(point(a), point(b), policy).unwrap();
+                let report = intersect_line_rational_quadratic_bezier(&line, &cap, policy);
+                assert_eq!(report.class, class, "slope {slope}, line {a} to {b}");
+                assert_eq!(report.intersections.len(), xs.len());
+                for (visit, &x) in report.intersections.iter().zip(xs) {
+                    assert_eq!(visit.parameter, rq(x + 8, 16));
+                    assert_eq!(visit.point, point(x));
+                }
+                assert!(report.support_overlap.is_none());
+            }
+        }
+    }
+}
+
+/// For w = 1 ± 2⁻²⁰⁴⁸ the cap has its unique maximum at the midpoint.
+/// Its height differs from 8 by ±8·2⁻²⁰⁴⁸/(1+w). Replay that difference
+/// at higher precision without authorizing a face with an unresolved area.
+#[test]
+fn near_unit_conic_envelopes_preserve_weight_and_walk_blockers() {
+    use hyperpath::{
+        CurveArrangementUnresolvedWalk, LineRationalQuadraticBezierIntersectionClass,
+        arrange_line_segments_with_mixed_beziers,
+    };
+    use hyperreal::RealSign;
+    for policy in POLICIES {
+        for side in [-1, 1] {
+            let cap = lens_cap(8, Real::one() + r(side) * hidden_positive(), policy);
+            let chord = LinePathSegment::new(p(8, 0), p(-8, 0), policy).unwrap();
+            let mixed =
+                arrange_line_segments_with_mixed_beziers(&[chord], &[], &[], &[cap], policy)
+                    .unwrap();
+            let envelope = &mixed.fragment_envelopes[0];
+            assert_eq!(envelope.x_min, r(-8));
+            assert_eq!(envelope.x_max, r(8));
+            assert_eq!(envelope.y_min, r(0));
+            let delta = r(side) * (&envelope.y_max - r(8));
+            let unit = r(2).powi_i64(-2048).unwrap();
+            assert_eq!(
+                (delta.clone() - r(3) * &unit).refine_sign_until(-4096),
+                Some(RealSign::Positive)
+            );
+            assert_eq!(
+                (r(5) * unit - delta).refine_sign_until(-4096),
+                Some(RealSign::Positive)
+            );
+            assert_eq!(
+                mixed.rational_quadratic_events[0].class,
+                LineRationalQuadraticBezierIntersectionClass::TwoPoints
+            );
+            let graph = mixed.cell_graph;
+            assert_eq!(graph.edges.len(), 2);
+            assert!(graph.faces.is_empty());
+            assert!(graph.half_edges.iter().all(|edge| edge.next.is_some()));
+            assert_eq!(graph.unresolved_walks.len(), 2);
+            assert!(
+                graph
+                    .unresolved_walks
+                    .iter()
+                    .all(|walk| matches!(walk, CurveArrangementUnresolvedWalk::Integral { .. }))
+            );
+        }
+    }
+}
+
+/// A returning conic with middle control 9 and weight 2 peaks at 6.
+/// A segment starting at 7 misses even though the control hull reaches
+/// it. Touching the peak or crossing it must never pass that gap test.
+#[test]
+fn reversing_conic_separation_uses_the_weighted_image() {
+    use hyperpath::{
+        LineRationalQuadraticBezierIntersectionClass as Class,
+        intersect_line_rational_quadratic_bezier,
+    };
+    for policy in POLICIES {
+        for (dx, dy) in [(1_i64, 0_i64), (0, -1), (1, 1), (-1, 2)] {
+            let point = |x: i64| p(dx * x, dy * x);
+            let conic =
+                RationalQuadraticBezier::new(point(0), point(9), point(0), r(2), policy).unwrap();
+            for (lo, hi, expected) in [
+                (7, 8, Class::Disjoint),
+                (-1, -3, Class::Disjoint),
+                (6, 8, Class::Unknown),
+                (5, 8, Class::Unknown),
+            ] {
+                for (a, b) in [(lo, hi), (hi, lo)] {
+                    let line = LinePathSegment::new(point(a), point(b), policy).unwrap();
+                    let report = intersect_line_rational_quadratic_bezier(&line, &conic, policy);
+                    assert_eq!(report.class, expected, "axes {dx},{dy} interval {a},{b}");
+                    assert!(report.intersections.is_empty());
+                    if dx == 0 || dy == 0 {
+                        assert_eq!(
+                            report.support_overlap.unwrap().inverse_boundary_roots.len(),
+                            2
+                        );
+                    } else {
+                        assert!(report.support_overlap.is_none());
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Polynomial and unit-weight rational representations of the same
+/// quadratic must agree on separated reversals and exact chord visits.
+#[test]
+fn polynomial_conic_identity_survives_line_contacts() {
+    use hyperpath::{
+        LineRationalQuadraticBezierIntersectionClass as Class,
+        intersect_line_rational_quadratic_bezier,
+    };
+    for policy in POLICIES {
+        for slope in [0, -1] {
+            let point = |x| p(x, slope * x);
+            let line = LinePathSegment::new(point(6), point(5), policy).unwrap();
+            let control = Point2::new(r(3), r(10) + hidden_positive());
+            for (start, middle, end, expected, rational) in [
+                (
+                    point(0),
+                    point(8),
+                    point(0),
+                    Contact::Disjoint,
+                    Class::Disjoint,
+                ),
+                (
+                    point(5),
+                    control,
+                    point(6),
+                    Contact::TwoPoints,
+                    Class::TwoPoints,
+                ),
+            ] {
+                let polynomial = QuadraticBezier::new(start.clone(), middle.clone(), end.clone());
+                let conic = RationalQuadraticBezier::new(start, middle, end, r(1), policy).unwrap();
+                let q = intersect_line_quadratic_bezier(&line, &polynomial, policy);
+                let c = intersect_line_rational_quadratic_bezier(&line, &conic, policy);
+                assert_eq!(q.class, expected);
+                assert_eq!(c.class, rational);
+                if expected == Contact::Disjoint {
+                    assert!(q.intersections.is_empty() && c.intersections.is_empty());
+                } else {
+                    assert_eq!(q.intersections.len(), 2);
+                    assert_eq!(c.intersections.len(), 2);
+                    for (index, x) in [5, 6].into_iter().enumerate() {
+                        assert_eq!(q.intersections[index].point, point(x));
+                        assert_eq!(q.intersections[index].parameter, r(x - 5));
+                        assert_eq!(c.intersections[index].point, point(x));
+                        assert_eq!(c.intersections[index].parameter, r(x - 5));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The stationary value of 24t−16t² is 9. Increasing the middle
+/// weight by ε raises it by at least the gain at t = 3/4, namely
+/// (9ε/8)/(1+3ε/8), and by at most 6ε over the original maximum.
+/// Transposition exchanges the axis needing a positive ratio root.
+#[test]
+fn asymmetric_conic_envelope_preserves_an_interior_extremum() {
+    use hyperpath::arrange_line_segments_with_mixed_beziers;
+    use hyperreal::RealSign;
+    for policy in POLICIES {
+        for transpose in [false, true] {
+            let xy = |x, y| if transpose { p(y, x) } else { p(x, y) };
+            let curve = RationalQuadraticBezier::new(
+                xy(0, 0),
+                xy(2, 12),
+                xy(4, 8),
+                Real::one() + hidden_positive(),
+                policy,
+            )
+            .unwrap();
+            let mixed =
+                arrange_line_segments_with_mixed_beziers(&[], &[], &[], &[curve], policy).unwrap();
+            let envelope = &mixed.fragment_envelopes[0];
+            let (max, other) = if transpose {
+                (&envelope.x_max, &envelope.y_max)
+            } else {
+                (&envelope.y_max, &envelope.x_max)
+            };
+            assert_eq!(*other, r(4));
+            assert_eq!(envelope.x_min, r(0));
+            assert_eq!(envelope.y_min, r(0));
+            let delta = max - r(9);
+            let unit = r(2).powi_i64(-2048).unwrap();
+            assert_eq!(
+                (delta.clone() - &unit).refine_sign_until(-4096),
+                Some(RealSign::Positive)
+            );
+            assert_eq!(
+                (r(7) * unit - delta).refine_sign_until(-4096),
+                Some(RealSign::Positive)
+            );
+        }
+    }
+}
+
+/// A proved gap permits incidence without synthetic cuts. Moving the
+/// near endpoint to an unresolved distance from the peak restores the
+/// unknown event, even with terminal approximation enabled.
+#[test]
+fn conic_gap_certification_survives_mixed_scheduling() {
+    use hyperpath::{
+        LineRationalQuadraticBezierIntersectionClass as Class,
+        arrange_line_segments_with_mixed_beziers,
+    };
+    for policy in POLICIES {
+        for (lo, expected) in [
+            (r(7), Class::Disjoint),
+            (r(6) + hidden_positive(), Class::Unknown),
+            (r(6) - hidden_positive(), Class::Unknown),
+        ] {
+            let conic =
+                RationalQuadraticBezier::new(p(0, 0), p(9, 0), p(0, 0), r(2), policy).unwrap();
+            let line = LinePathSegment::new(Point2::new(lo, r(0)), p(8, 0), policy).unwrap();
+            let report =
+                arrange_line_segments_with_mixed_beziers(&[line], &[], &[], &[conic], policy)
+                    .unwrap();
+            let event = &report.rational_quadratic_events[0];
+            assert_eq!(event.class, expected);
+            assert!(event.intersection.intersections.is_empty());
+            assert_eq!(
+                event
+                    .intersection
+                    .support_overlap
+                    .as_ref()
+                    .unwrap()
+                    .inverse_boundary_roots
+                    .len(),
+                2
+            );
+            assert_eq!(report.line_fragments.len(), 1);
+            assert_eq!(report.fragment_envelopes[0].x_max, r(6));
+            assert!(report.cell_graph.faces.is_empty());
+            assert!(
+                report
+                    .cell_graph
+                    .half_edges
+                    .iter()
+                    .all(|edge| edge.next.is_some() == (expected == Class::Disjoint))
+            );
+        }
+    }
+}

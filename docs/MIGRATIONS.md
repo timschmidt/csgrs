@@ -5,6 +5,18 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperpath quadratic contacts (2026-12-21)
+
+Recompute cached line contacts and mixed envelopes for quadratic and
+rational quadratic paths. A chord can now expose endpoint visits
+previously reported as `Unknown`. A retracing curve on the line support
+can be `Disjoint` from the finite segment while retaining axial inverse
+equations. Use the event class to interpret those records.
+
+An exact envelope can now reach the later curve-pair or face checks.
+Inspect `cell_graph.unresolved_walks` before using a mixed schedule for
+face classification. A returned envelope alone gives no area decision.
+
 ## Native handle ownership (2026-12-21)
 
 Release real bounds with Go's `FreeAabb3Real` or Python's

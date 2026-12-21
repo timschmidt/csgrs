@@ -2,6 +2,12 @@
 
 ## [0.3.0] - Unreleased
 
+Quadratic and rational quadratic line predicates retain exact chord
+endpoints and can certify gaps beyond the turn of a retracing curve.
+Mixed conic envelopes can recover interior extrema when the leading
+power coefficient is undecidable. Check `unresolved_walks` separately
+for missing face areas.
+
 Tangent, affine projection and feed schedule verdicts now check the structure
 of retained evidence. Removing a required continuity check, reversal stop or
 moving-span transition can no longer turn those reports into a success.
