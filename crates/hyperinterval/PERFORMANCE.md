@@ -1,21 +1,26 @@
 # Performance and resource ledger
 
-No consumer migration is qualified yet. The
-primitive relations and arithmetic allocate nothing: their only storage is an optional pair
-of primitive endpoints, and they call a fixed number of integer comparisons.
-Production source forbids unsafe Rust. The primitive feature subset imports
-neither alloc nor std; optional host backends have separate dependency graphs.
-Cargo feature closure, tests and layout checks must validate that claim.
+Hyperinterval forbids unsafe Rust. With default features disabled, `integer`,
+`fixed` and `float-enclosure` can run together in `no_std` without allocation.
+Integer and fixed intervals store an optional pair of endpoints. Arithmetic
+also uses temporary values. Fixed products widen to `i128` before outward
+rounding, and powers take a number of steps that depends on the exponent.
+Overflow and division by an interval containing zero have distinct errors.
+The [feature list](Cargo.toml) shows which other backends enable allocation
+or the standard library.
 
-On a target with i64 alignment 8, the explicit-empty carrier uses 12 bytes
-for i32 endpoints and 24 bytes for i64 endpoints. Alumina's nonempty Q30
-wrapper is 8 bytes; therefore this carrier must not silently replace that
-wrapper's layout. Delegation and retained representation need measured review
-in phase 9. Source sharing alone is not evidence of improved firmware cost.
+The [layout test](tests/conformance.rs) checks 12 bytes for
+`FixedInterval<i32, 30>` and 24 bytes for `FixedInterval<i64, 32>` on a target
+with eight-byte `i64` alignment. Alumina's nonempty `Q30Interval` keeps its
+eight-byte representation. It delegates arithmetic through a temporary fixed
+interval and maps overflow to `Range` and zero-containing divisors to
+`DivideByZero`.
 
-Baseline commands, raw outputs and pending gates are recorded in the root
-progress record. No speedup, firmware cycle count, or binary-size improvement
-is claimed by the skeleton.
+The [interval progress record](../../INTERVAL_REFACTOR_PROGRESS.md) tracks
+consumer qualification, including the retained Q30 arithmetic migration on
+13 November 2026 and the rejected [FOC min/max delegation](../../docs/research/foc-order-images.md)
+on 16 November. Each probe below describes its own revision and workload.
+Host timings alone establish neither firmware cycle counts nor binary size.
 
 ## Phase 2 focused Q30 probe
 
@@ -81,10 +86,12 @@ fresh-budget retries are exercised by the maintained corpus.
 
 ## Strict IEEE core and validation correction
 
-The integer backend's statically bounded u128 operations allocate no memory.
-Power uses at most 32 squaring and 32 product stages per source endpoint, each
-evaluating both directed bounds. Optional exact bridges have their separately
-documented allocation/resource contracts.
+The finite IEEE backend uses fixed-size integer arithmetic without allocation.
+For a `u32` exponent, [binary powering](src/ieee.rs) squares the base only
+when another bit remains. Each endpoint therefore needs at most 31 squarings
+and 32 accumulator products, each with both rounding directions. Exponent two
+uses the [direct square](src/float.rs). Optional exact bridges have separate
+allocation and resource contracts.
 
 On x86_64 Linux, Rust 1.99 release, `conformance/float_cost.rs` completes
 affine → square → add → reciprocal and materializes both bounds of [4/5,1]
@@ -94,10 +101,13 @@ warmup or a competing certified backend. Carrier layouts are 12/24 bytes.
 The complete probe executable has 358,621 text, 14,032 data and 2,210 BSS bytes;
 runtime/formatting code is included, so this is not the kernel's isolated size.
 
-An out-of-line finite validator prevents LLVM from substituting a native float
-zero comparison that erases subnormals under DAZ. Compared with `385006d68`,
-three alternating process rounds of the unchanged proposal probe (30 samples
-of 16,384 completed steps per round) give these median ns/step:
+The [proposal constructor](src/proposal.rs) validates integer encodings
+out of line. This prevents LLVM from substituting a native comparison with
+zero that erases subnormals under denormals-are-zero mode. The separate
+`conformance/proposal_cost.rs` probe adds two intervals, applies an affine
+map and consumes both endpoint estimates. Compared with `385006d68`, three
+alternating process rounds of 30 samples of 16,384 steps per width per round
+gave these medians in ns/step.
 
 | Width | Before correction | After correction |
 | --- | ---: | ---: |
@@ -561,7 +571,7 @@ gates across the demonstrated dependency configurations. No speedup or phase
 completion is claimed from these tests or the rejected experiments.
 
 
-### Current reconsideration: stack regression in the external configuration
+### Stack regression in the external configuration
 
 On `17522b4eb`, the unsigned sharing candidate `3c3252832` was rechecked under
 bounded size admission. Exact serialized outputs, work charges and full traces
@@ -592,7 +602,10 @@ empty-composition and compact-power resource witnesses without changing
 production arithmetic. Exact-debit retries complete; one-unit-short rounding
 attempts fail before publishing output. The compact reciprocal needs 154,105
 work units under its existing accounting, with at most 128 reserved bits;
-these counters are not total CPU or heap bounds.
+these counters are not total CPU or heap bounds. The
+[reciprocal regression](tests/fractional_power.rs) raises the singleton
+`2^(2^31 - 1)` to `-2^33` on the unit grid. It checks work exhaustion at
+154,104 units and a complete single component `[0, 1]` at 154,105.
 
 On the same Rust 1.95 x86_64 all-feature coverage denominator, covered lines
 increase from 4,688/4,740 to 4,695/4,740 and regions from 9,320/9,891 to

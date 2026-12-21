@@ -61,8 +61,67 @@ Run `python3 scripts/test-rustdoc-scope.py` after changing the inventory tool.
 Its isolated Git fixtures preserve regressions without changing this checkout's
 index. This file inventory is separate from the still-required public/private
 Rust item inventory, rendered-document checks and line-by-line semantic review.
-The [library inventory](#private-rustdoc-for-all-library-targets-17-december-2026)
-records default and all-feature counts for the primary and nested workspaces.
+The [17 December inventory](#private-rustdoc-for-all-library-targets-17-december-2026)
+records default and all-feature counts at that revision.
+
+### Library audit scope
+
+Use the manifest and crate root together to select each library. Include
+implicit libraries alongside binaries, even when individual binaries turn
+off documentation. The repository test in `scripts/test-rustdoc-scope.py`
+compares this list with tracked manifests and source paths, including the
+nested workspaces. It checks the library names and paths independently of
+dependency resolution. Verify actual Cargo targets, configurations and
+rendered output separately before recording coverage.
+
+| Library target | Cargo manifest | Crate root |
+| --- | --- | --- |
+| `centered_interval_wasm` | `crates/hyperlattice-interval/conformance/centered-wasm/Cargo.toml` | `crates/hyperlattice-interval/conformance/centered-wasm/lib.rs` |
+| `csgrs` | `Cargo.toml` | `src/lib.rs` |
+| `csgrs_ffi` | `crates/csgrs-ffi/Cargo.toml` | `crates/csgrs-ffi/src/lib.rs` |
+| `csgrs_fuzz` | `fuzz/Cargo.toml` | `fuzz/src/lib.rs` |
+| `csgrs_wasm_docs` | `crates/csgrs-wasm-docs/Cargo.toml` | `crates/csgrs-wasm-docs/src/lib.rs` |
+| `exactcore_hyper_comparison` | `crates/comparisons/Cargo.toml` | `crates/comparisons/src/lib.rs` |
+| `hyperbrep` | `crates/hyperbrep/Cargo.toml` | `crates/hyperbrep/src/lib.rs` |
+| `hyperbrep_io` | `crates/hyperbrep-io/Cargo.toml` | `crates/hyperbrep-io/src/lib.rs` |
+| `hypercircuit` | `crates/hypercircuit/Cargo.toml` | `crates/hypercircuit/src/lib.rs` |
+| `hypercurve` | `crates/hypercurve/Cargo.toml` | `crates/hypercurve/src/lib.rs` |
+| `hyperdrc` | `crates/hyperdrc/Cargo.toml` | `crates/hyperdrc/src/lib.rs` |
+| `hyperdynamics` | `crates/hyperdynamics/Cargo.toml` | `crates/hyperdynamics/src/lib.rs` |
+| `hyperevolution` | `crates/hyperevolution/Cargo.toml` | `crates/hyperevolution/src/lib.rs` |
+| `hypergraphics` | `crates/hypergraphics/Cargo.toml` | `crates/hypergraphics/src/lib.rs` |
+| `hyperinterval` | `crates/hyperinterval/Cargo.toml` | `crates/hyperinterval/src/lib.rs` |
+| `hyperlattice` | `crates/hyperlattice/Cargo.toml` | `crates/hyperlattice/src/lib.rs` |
+| `hyperlattice_interval` | `crates/hyperlattice-interval/Cargo.toml` | `crates/hyperlattice-interval/src/lib.rs` |
+| `hyperlimit` | `crates/hyperlimit/Cargo.toml` | `crates/hyperlimit/src/lib.rs` |
+| `hypermesh` | `crates/hypermesh/Cargo.toml` | `crates/hypermesh/src/lib.rs` |
+| `hyperpack` | `crates/hyperpack/Cargo.toml` | `crates/hyperpack/src/lib.rs` |
+| `hyperparts` | `crates/hyperparts/Cargo.toml` | `crates/hyperparts/src/lib.rs` |
+| `hyperpath` | `crates/hyperpath/Cargo.toml` | `crates/hyperpath/src/lib.rs` |
+| `hyperphysics` | `crates/hyperphysics/Cargo.toml` | `crates/hyperphysics/src/lib.rs` |
+| `hyperreal` | `crates/hyperreal/Cargo.toml` | `crates/hyperreal/src/lib.rs` |
+| `hyperreal_verification_dependencies` | `crates/hyperreal/verification/dependencies/Cargo.toml` | `crates/hyperreal/verification/dependencies/src/lib.rs` |
+| `hypersdf` | `crates/hypersdf/Cargo.toml` | `crates/hypersdf/src/lib.rs` |
+| `hypersolve` | `crates/hypersolve/Cargo.toml` | `crates/hypersolve/src/lib.rs` |
+| `hyperspatial` | `crates/hyperspatial/Cargo.toml` | `crates/hyperspatial/src/lib.rs` |
+| `hypertri` | `crates/hypertri/Cargo.toml` | `crates/hypertri/src/lib.rs` |
+| `hypervoxel` | `crates/hypervoxel/Cargo.toml` | `crates/hypervoxel/src/lib.rs` |
+| `interval_dyadic_wasm_conformance` | `crates/hyperinterval/conformance/wasm-dyadic/Cargo.toml` | `crates/hyperinterval/conformance/wasm-dyadic/src/lib.rs` |
+| `interval_fixed_lattice_wasm` | `crates/hyperlattice-interval/conformance/fixed-wasm/Cargo.toml` | `crates/hyperlattice-interval/conformance/no_alloc_wasm.rs` |
+| `interval_float_wasm_conformance` | `crates/hyperinterval/conformance/wasm-float/Cargo.toml` | `crates/hyperinterval/conformance/wasm-float/src/lib.rs` |
+| `interval_foc_conformance` | `crates/hyperlattice-interval/conformance/alumina-foc/Cargo.toml` | `crates/hyperlattice-interval/conformance/alumina-foc/src/lib.rs` |
+| `interval_foc_wasm_consumer` | `crates/hyperlattice-interval/conformance/alumina-foc/wasm/Cargo.toml` | `crates/hyperlattice-interval/conformance/alumina-foc/wasm/lib.rs` |
+| `interval_layout_conformance` | `crates/hyperlattice-interval/conformance/primitive-layouts/Cargo.toml` | `crates/hyperlattice-interval/conformance/primitive-layouts/src/lib.rs` |
+| `interval_layout_wasm` | `crates/hyperlattice-interval/conformance/primitive-layouts/wasm/Cargo.toml` | `crates/hyperlattice-interval/conformance/primitive-layouts/wasm/src/lib.rs` |
+| `interval_measurement_conformance` | `crates/hyperinterval/conformance/alumina-measurements/Cargo.toml` | `crates/hyperinterval/conformance/alumina-measurements/src/lib.rs` |
+| `interval_measurement_wasm` | `crates/hyperinterval/conformance/alumina-measurements/wasm/Cargo.toml` | `crates/hyperinterval/conformance/alumina-measurements/wasm/src/lib.rs` |
+| `interval_real_bridge_wasm_conformance` | `crates/hyperinterval/conformance/wasm-real-bridge/Cargo.toml` | `crates/hyperinterval/conformance/wasm-real-bridge/src/lib.rs` |
+| `perf_atlas` | `crates/perf-atlas/Cargo.toml` | `crates/perf-atlas/src/lib.rs` |
+| `voxelis` | `crates/hypervoxel/voxelis/Cargo.toml` | `crates/hypervoxel/voxelis/src/lib.rs` |
+| `voxelis_bevy` | `crates/hypervoxel/voxelis-bevy/Cargo.toml` | `crates/hypervoxel/voxelis-bevy/src/lib.rs` |
+| `voxelis_math` | `crates/hypervoxel/voxelis-math/Cargo.toml` | `crates/hypervoxel/voxelis-math/src/lib.rs` |
+| `voxelis_memory` | `crates/hypervoxel/voxelis-memory/Cargo.toml` | `crates/hypervoxel/voxelis-memory/src/lib.rs` |
+| `voxelis_voxelize` | `crates/hypervoxel/voxelis-voxelize/Cargo.toml` | `crates/hypervoxel/voxelis-voxelize/src/lib.rs` |
 
 ### Checking private field documentation
 
@@ -46146,6 +46205,78 @@ campaign or full workflow qualification. The owner waived full checks.
 Local evidence branch `rustdoc-module-exports-20261221` at
 `1539960b6f261d60f02d7de445ec98fecf2ace3b` retains `docs/evidence/2026-12-21-module-exports`
 (59 files, 579,059 bytes, digest `da9924d09e25c4e6f2c952cfa70cb9943259c547c3d1f0bec76db0eccd8e7e0c`).
+
+## Nested library coverage and interval resources (21 December 2026)
+
+**Library scope.** At `7a76e5734` the first pass outside the main workspace
+counted 19 libraries. The manifest cross-check found the missing twentieth,
+`fuzz/src/lib.rs`. Individual fuzz binaries set `doc = false`, but the
+package also contains a library. Added a [library table](#library-audit-scope)
+and a regression in `scripts/test-rustdoc-scope.py` that compares names,
+manifests and source paths across 77 tracked manifests (P35–P37).
+Removing either the fuzz entry or the custom `../no_alloc_wasm.rs` entry
+failed the test. Frozen Cargo metadata confirmed all 46 library rows,
+including 26 in the primary workspace. The separate OpenSCAD worker
+has a binary only. Its metadata remained blocked by missing engine
+checkouts and the manifest test included it.
+
+**Outside the primary workspace.** Built all features on x86-64 Linux
+for twelve libraries and on `wasm32-unknown-unknown` for eight. Used
+nightly `8006091eb`, frozen dependencies and Rustdoc warnings denied
+for ordinary public HTML, ordinary and hidden private HTML and both
+private JSON inventories. Recovered temporary ALSA and MPFR development
+files and verified all 85 external inputs at exactCorelib
+`e9b4e4af404e657d74741d0e1e6fb18ab19e0838`. The final counts use
+the original comparison manifest and native build. All 34 comparison
+library tests passed. The Alumina runtime dependency emitted its
+existing atomic deprecation warning.
+
+| View | Derived method appearances | Missing rendered prose |
+| --- | ---: | ---: |
+| Public | 506 | 0 |
+| Private | 1,035 | 0 |
+| Private including hidden items | 661 | 90 |
+
+Both private inventories had direct prose on 2,557 of 2,558 declarations,
+223 of 223 named exports, one glob and 157 of 175 non-derived trait
+members. Verified separate explanations for the Voxelis flag storage
+field and 18 generated members in each ordinary view. The 90 hidden
+`Eq::assert_fields_are_eq` findings matched 90 unique supplementary
+notes and anchors. All these direct gaps remain visible. The table
+measures rendered descriptions, including inherited prose. Semantic
+review, additional configurations and non-library targets remain open.
+
+**Hyperinterval.** Reviewed `crates/hyperinterval/PERFORMANCE.md`
+throughout. Checked the primitive feature graph, layout witness,
+Q30 adapter, finite IEEE power loop and compact reciprocal reservations.
+Replaced the obsolete migration status with the retained arithmetic
+delegation and separate rejection of the FOC min/max experiment. Checked
+the 15 probe paths, twelve tables, five Q30 ratios, signed rational
+expectations and nine sample totals against the probe loops. No new
+timings or firmware qualification.
+
+For `crates/hyperinterval/src/float.rs`, the exponent shifts before the
+next square, so 32 set bits require at most 31 squarings. Checked the
+revised method on both public pages, two redirects and four private
+appearances. The existing test in
+`crates/hyperinterval/tests/fractional_power.rs` printed 154,105 units
+and retried with the observed debit. It now pins that charge and also
+requires work exhaustion at 154,104 before retry. Exponent reduction
+costs `73 * 34^2`, each endpoint costs 34,856 and the remaining
+reservations cost five units. The exact tiny positive value has the
+unit-grid enclosure `[0, 1]` with complete domain coverage.
+
+Rust 1.95 passed 93 focused integration tests, 24 doctests, example
+checks, focused strict Clippy, public and private documentation and
+workspace formatting. Rust 1.88 passed eleven dyadic power tests, seven
+FOC tests and private primitive documentation. The primitive build
+also passed private WebAssembly documentation. The scope, field and
+interval inventory suites passed 17, 41 and 13 tests respectively.
+Full workflows were waived. No production arithmetic changed.
+
+Local evidence branch `rustdoc-library-roots-20261221` at
+`7f7797edd02164b1e619835e8040fba7f2fe4082` retains `docs/evidence/2026-12-21-library-roots`
+(76 files, 267,230 bytes, digest `46a92f45f34cc430892a82ecaa954295ba95ed4c49db66bb08b7e926237891cd`).
 
 ## Next work
 

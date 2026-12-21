@@ -200,7 +200,7 @@ fn exact_powers_above_the_storage_ceiling_keep_compact_mantissas() {
     assert_eq!(image.range.components(), &[E::from_finite(expected)]);
 }
 
-/// Separate mantissa size refusal from an unrepresentable quotient shift and retry the reciprocal at its exact work cutoff.
+/// Distinguish size refusal from shift overflow, then bracket the compact reciprocal's work cutoff by one unit.
 #[test]
 fn compact_power_distinguishes_declared_size_from_unrepresentable_shift() {
     let source = d(1, 1, i32::MAX);
@@ -250,6 +250,18 @@ fn compact_power_distinguishes_declared_size_from_unrepresentable_shift() {
     assert_eq!(tiny.range.components(), &[E::from_finite(d(0, 1, 0))]);
     let consumed = allowance - work.remaining_work();
     assert!(consumed > 100_000);
+    // The 34-bit exponent costs 73 quadratic stages. Both endpoints
+    // take the sub-grid shortcut, even for this singleton source.
+    assert_eq!(consumed, 154_105);
+    assert_eq!(
+        source.pow_rational(
+            &negative,
+            &1.into(),
+            0,
+            &mut DyadicBudget::new(128, consumed - 1),
+        ),
+        Err(IntervalError::WorkExhausted)
+    );
     let mut retry = DyadicBudget::new(128, consumed);
     assert_eq!(
         source

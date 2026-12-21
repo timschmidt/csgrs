@@ -521,10 +521,15 @@ macro_rules! enclosure {
                 Ok(result)
             }
 
-            /// Outward nonnegative integer power. At most 32 squaring and 32
-            /// product stages per source endpoint, each evaluating both directed
-            /// bounds. Intermediate rounding may widen the image
-            /// or require Overflow. Zero exponent maps nonempty input to one.
+            /// Enclose the pointwise power for a nonnegative integer exponent.
+            /// Empty input stays empty. Exponent zero maps every nonempty input
+            /// to one, including zero. Exponent two uses [`Self::square`].
+            ///
+            /// Binary powering uses at most 31 squarings and 32 accumulator
+            /// products per endpoint, each with both rounding directions.
+            /// Intermediate rounding can widen the result or cause
+            /// [`IntervalError::Overflow`]. An even positive power includes
+            /// zero whenever the input contains zero.
             pub fn checked_pow(&self, exponent: u32) -> Result<Self, IntervalError> {
                 if exponent == 2 {
                     return self.square();

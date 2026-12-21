@@ -318,7 +318,40 @@ class ScopeInventory(unittest.TestCase):
 
 
 class RepositoryManifests(unittest.TestCase):
-    """Check manifest entry points advertised by the root Cargo configuration."""
+    """Check library audit scope and manifest paths advertised by Cargo aliases."""
+
+    def test_library_audit_includes_implicit_and_explicit_roots(self):
+        """Include libraries beside fuzz binaries and custom roots outside src/.
+
+        Read tracked manifests directly so excluded workspaces count even
+        when their external path dependencies are unavailable to Cargo.
+        """
+        root = SCRIPT.parents[1]
+        tracked = rustdoc_scope.index_entries(rustdoc_scope.git(root, "ls-files", "--stage", "-z"))
+        expected = []
+        for path in tracked:
+            manifest = Path(path)
+            if manifest.name != "Cargo.toml":
+                continue
+            data = tomllib.loads((root / manifest).read_text())
+            package = data.get("package")
+            if package is None:
+                continue
+            lib = data.get("lib", {})
+            source = Path(os.path.normpath(manifest.parent / lib.get("path", "src/lib.rs"))).as_posix()
+            if "lib" not in data and (not package.get("autolib", True) or source not in tracked):
+                continue
+            self.assertIn(source, tracked, path)
+            name = lib.get("name", package["name"].replace("-", "_"))
+            expected.append((name, path, source))
+
+        ledger = (root / "docs/research/rustdoc-audit.md").read_text()
+        header = "| Library target | Cargo manifest | Crate root |"
+        self.assertEqual(ledger.count(header), 1)
+        table = ledger.split(header)[1].strip().split("\n\n", 1)[0]
+        rows = [tuple(cell.strip().strip("`") for cell in line.strip("|").split("|"))
+                for line in table.splitlines()[1:]]
+        self.assertCountEqual(rows, expected)
 
     def test_alias_manifest_paths_exist(self):
         """A root alias using --manifest-path must name a manifest in a clean checkout."""
