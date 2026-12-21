@@ -1,13 +1,15 @@
 # Reference and performance audit
 
-This audit maps every source in the README reference section to the implemented
-HyperCircuit boundary. Performance changes were retained only when the release
-benchmark improved and the exact behavior remained covered by tests.
+This record covers dense modified nodal analysis (MNA) and selected
+simulation references from the [README](README.md#references). It describes
+the original assembly optimization and its benchmark. The figures below
+belong to that comparison. Use the [current checks](#current-checks) when
+assessing a new revision.
 
-## Results
+## Historical results
 
-Measurements use `cargo bench --bench mna --offline` on the same machine and
-release profile. The original one-node benchmark measured 1.038 microseconds
+The original comparison used `cargo bench --bench mna --offline` on the
+same machine and release profile. The original one-node benchmark measured 1.038 microseconds
 per stamp-and-replay iteration and 426 nanoseconds per circuit-carrier lowering.
 After the retained assembly changes, three runs measured 858--881 nanoseconds
 and 292--338 nanoseconds, with medians of 858 and 299 nanoseconds respectively.
@@ -26,12 +28,42 @@ The retained implementation:
 - rejects duplicate net-voltage or branch-current unknowns before assembling a
   malformed singular system.
 
-The generated KCL reference test exercises all implemented linear stamp kinds
-together over 256 parameter combinations. The opt-in `dispatch-trace` test also
-shows that accepted exact MNA replay performs sign/zero certification without
-requesting approximation or producing an unknown fact.
+## Current checks
 
-## Source-by-source audit
+From the repository root, exercise the assembly, replay and transient
+fixtures before comparing timings.
+
+```sh
+PROPTEST_CASES=256 cargo test --locked --offline -p hypercircuit --features dispatch-trace --test mna --test dispatch_trace --test event_simulation
+cargo test --locked --offline -p hypercircuit --test simulation
+cargo bench --locked --offline -p hypercircuit --bench mna
+```
+
+The [generated KCL test](tests/mna.rs) compares both the matrix and the
+right-hand side for five interacting stamp kinds. The case count controls
+generated trials and does not promise distinct inputs. The [dispatch
+test](tests/dispatch_trace.rs) checks a separate one-shunt replay at zero
+voltage. It requires at least one sign or zero query, no approximation
+events and no unknown facts on that fixture.
+
+The [benchmark](benches/mna.rs) times five workloads. Only the first
+checks acceptance of a supplied MNA solution.
+
+| Workload | Work and checks inside the timed loop |
+| --- | --- |
+| `mna_stamp_and_replay` | Assemble three stamps and replay voltage 5 and branch current −36. The conductances draw 30 and the history term contributes 6. |
+| `multi_node_assembly` | Clone 16 node IDs, assemble 30 stamps and check the row and unknown counts. |
+| `circuit_carrier_lowering` | Assemble two retained stamps and check two rows and two unknowns. |
+| `electrothermal_rc_replay` | Build the report, check heating of 990 and include debug formatting in the checksum. |
+| `nonlinear_event_report` | Construct a proposed switch report and count the formatted kind and policy presence. |
+
+These timings exclude pulse scheduling, exponential ramp evaluation,
+Newton convergence and adaptive step acceptance. See the [simulation
+tests](tests/simulation.rs) for exact edge selection, cancellation,
+session retry and small exponential transitions. A replay can certify a
+discrete equation without bounding time integration error.
+
+## Selected references and implementation boundaries
 
 ### Ho, Ruehli, and Brennan, *The Modified Nodal Approach to Network Analysis*
 
@@ -55,10 +87,12 @@ crate already exposes companion conductance/history-current stamps, nonlinear
 device and event reports, and distinct transient policies. The retained
 companion endpoint reuse removes repeated topology lookup within one stamp.
 
-Reusable symbolic sparse topology, Newton iteration, timestep control, and full
-device laws would require a materially larger simulator API. They remain named
-adapter boundaries instead of being represented by an incomplete dense-path
-optimization.
+The [native diode solver](src/nonlinear.rs) uses binary64 tangent
+proposals and replays the retained Shockley law against separate current
+and voltage tolerances. The [transient runner](src/simulation.rs) supports
+linear step doubling and fixed-step diode runs. Neither the dense assembly
+benchmark nor these selected laws establish a general SPICE implementation
+or reusable sparse symbolic factorization.
 
 ### Yap, *Towards Exact Geometric Computation*
 
@@ -69,8 +103,7 @@ to `hypersolve` and HyperReal certification. The feature-gated dispatch trace
 provides executable evidence that the exact rational fixture does not silently
 fall back to approximate arithmetic.
 
-### Cortes Garcia, De Gersem, and Schoeps, *A Structural Analysis of
-Field/Circuit Coupled Problems Based on a Generalised Circuit Element*
+### Cortes Garcia, De Gersem, and Schoeps, *A Structural Analysis of Field/Circuit Coupled Problems Based on a Generalised Circuit Element*
 
 The paper treats a field/circuit coupling as a DAE obtained by joining MNA with
 discretized field equations. HyperCircuit therefore keeps electrical, thermal,
@@ -106,9 +139,9 @@ linear solvers, or error control; those remain external adapter responsibilities
   object without a parameter-update API would duplicate state and invite stale
   stamps, so it was not retained as a speculative optimization.
 
-## Validation
+## Original validation
 
-The audit is validated with default and all-feature tests, generated property
+The original audit reported default and all-feature tests, generated property
 tests, the dispatch trace, formatting, Clippy with warnings denied, rustdoc with
 warnings denied, and the release benchmark. The lockfile was refreshed offline
 to match the current local HyperReal dependency.

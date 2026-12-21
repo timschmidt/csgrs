@@ -169,6 +169,7 @@ pub enum SourceWaveformEvaluationError {
     Arithmetic,
     /// A checked scalar operation failed, including certification of the
     /// pulse cycle index. Floor exhaustion describes its decision schedule.
+    /// A stopped pulse timing query carries [`hyperreal::Problem::Cancelled`].
     Scalar(
         /// Original cause, also available through the error source chain.
         hyperreal::Problem,
@@ -297,13 +298,71 @@ impl SourceWaveform {
         Ok(())
     }
 
+    /// Admit timing once for either public query. Pulse arithmetic can
+    /// simplify the cycle index to a rational or keep just one signal on
+    /// a derived graph. Poll the original clocks around the entire query,
+    /// including candidate comparisons and interpolation. A held stop
+    /// also takes precedence over a failure inside the query.
+    fn query_at<T>(
+        &self,
+        time: &Real,
+        query: impl FnOnce(&Self, &Real) -> Result<T, SourceWaveformEvaluationError>,
+    ) -> Result<T, SourceWaveformEvaluationError> {
+        self.validate_timing()?;
+        let Self::Pulse {
+            delay,
+            rise_time,
+            high_time,
+            fall_time,
+            period,
+            ..
+        } = self
+        else {
+            return query(self, time);
+        };
+        let check = || {
+            for clock in [time, delay, rise_time, high_time, fall_time, period] {
+                if let Some(signal) = clock.abort_signal()
+                    && clock.exact_rational_ref().is_none()
+                    && signal.load(std::sync::atomic::Ordering::Relaxed)
+                {
+                    return Err(SourceWaveformEvaluationError::Scalar(
+                        hyperreal::Problem::Cancelled,
+                    ));
+                }
+            }
+            Ok(())
+        };
+        check()?;
+        let result = query(self, time);
+        check()?;
+        result
+    }
+
     /// Evaluate with strict time comparisons. Steps take their new value at
     /// the edge. Piecewise-linear endpoints hold outside the knot range.
     /// Pulse phases use a certified floor. Before the sine delay the phase
     /// stays at its authored angle and damping has yet to start. Reject bad
     /// timing, unresolved ordering and failed arithmetic.
+    ///
+    /// After timing validation, a pulse checks the query time, delay, three
+    /// durations and period before and after evaluation. A stop observed on
+    /// any of these outside rational storage returns
+    /// [`SourceWaveformEvaluationError::Scalar`] with [`hyperreal::Problem::Cancelled`],
+    /// even when the cycle index simplifies exactly. Hold the flag until
+    /// return and clear it before retrying. A brief stop request between
+    /// checks can go unseen. These checks do not interrupt every nested operation.
+    ///
+    /// Exponential ramps retain the small difference from one using
+    /// [`Real::expm1`] for rational elapsed fractions below one time constant.
+    /// A sum of two ramps can still require refinement to determine its sign.
     pub fn value_at(&self, time: &Real) -> Result<Real, SourceWaveformEvaluationError> {
-        self.validate_timing()?;
+        self.query_at(time, Self::sample)
+    }
+
+    /// Sample after timing admission. Use half-open pulse phases so a
+    /// zero-duration ramp needs no division and a new cycle owns its start.
+    fn sample(&self, time: &Real) -> Result<Real, SourceWaveformEvaluationError> {
         match self {
             Self::Constant(value) => Ok(value.clone()),
             Self::Step {
@@ -448,11 +507,18 @@ impl SourceWaveform {
     /// delay and both exponential onsets. Constants have no breakpoint.
     /// Transient runners use this to avoid stepping across authored source
     /// events even when the caller proposes a larger timestep.
+    /// Pulse timing signals follow [`Self::value_at`]. Cancellation is a
+    /// scalar failure and cannot establish that no later breakpoint exists.
     pub fn next_breakpoint_after(
         &self,
         time: &Real,
     ) -> Result<Option<Real>, SourceWaveformEvaluationError> {
-        self.validate_timing()?;
+        self.query_at(time, Self::next_transition)
+    }
+
+    /// Search admitted event times in order. Skip coincident pulse
+    /// boundaries at the query time and advance to the next cycle if needed.
+    fn next_transition(&self, time: &Real) -> Result<Option<Real>, SourceWaveformEvaluationError> {
         match self {
             Self::Constant(_) => Ok(None),
             Self::Step { at, .. } => match time.predicate_cmp(at) {
@@ -544,12 +610,22 @@ fn pulse_cycle_position(
 
 /// Evaluate one normalized rise as `1 - exp(-elapsed / time_constant)`
 /// after timing admission. Relay division and exponential failures.
+/// For an exact rational fraction below one time constant, preserve the
+/// residual and its sign with expm1. From one time constant onward the
+/// rise is at least 1 - 1/e. Keep the ordinary exponential there and for
+/// symbolic inputs so rational multiples of logarithms can reduce exactly.
 fn exponential_transition(
     elapsed: &Real,
     time_constant: &Real,
 ) -> Result<Real, SourceWaveformEvaluationError> {
     let exponent = (-elapsed.clone() / time_constant.clone())
         .map_err(SourceWaveformEvaluationError::Scalar)?;
+    if let Some(ratio) = exponent.exact_rational_ref() {
+        let (_, numerator, denominator) = ratio.ratio_parts();
+        if numerator < denominator {
+            return Ok(-exponent.expm1());
+        }
+    }
     let decay = exponent
         .exp()
         .map_err(SourceWaveformEvaluationError::Scalar)?;
@@ -3187,4 +3263,47 @@ fn nonlinear_terminal_requires_a_voltage_for_every_non_ground_net() {
         nonlinear_terminal_voltage(&grounded, &Some(net)),
         Ok(Real::zero())
     );
+}
+
+/// Stop after the entry check and before publication without racing a worker.
+/// A cached answer and a refused comparison must both yield to the stop.
+/// Rational storage still takes the exact shortcut and invalid timing wins
+/// before any attempt to sample the pulse.
+#[test]
+fn pulse_timing_stop_during_query_prevents_publication() {
+    use SourceWaveformEvaluationError::{IndeterminateTime, InvalidPulseTiming, Scalar};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+    let mut pulse = SourceWaveform::Pulse {
+        low_value: Real::zero(),
+        high_value: Real::one(),
+        delay: Real::from(4),
+        rise_time: Real::zero(),
+        high_time: Real::one(),
+        fall_time: Real::zero(),
+        period: Real::one(),
+    };
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut time = Real::pi();
+    time.abort(stop.clone());
+    for candidate in [Ok(Real::zero()), Err(IndeterminateTime)] {
+        let result = pulse.query_at(&time, |_, _| {
+            stop.store(true, Relaxed);
+            candidate
+        });
+        assert_eq!(result, Err(Scalar(hyperreal::Problem::Cancelled)));
+        stop.store(false, Relaxed);
+        assert_eq!(pulse.value_at(&time), Ok(Real::zero()));
+    }
+    stop.store(true, Relaxed);
+    let mut exact = Real::from(4);
+    exact.abort(stop);
+    assert_eq!(pulse.value_at(&exact), Ok(Real::one()));
+    assert_eq!(pulse.next_breakpoint_after(&exact), Ok(Some(Real::from(5))));
+    if let SourceWaveform::Pulse { period, .. } = &mut pulse {
+        *period = Real::zero();
+    }
+    assert_eq!(pulse.value_at(&time), Err(InvalidPulseTiming));
+    assert_eq!(pulse.next_breakpoint_after(&time), Err(InvalidPulseTiming));
 }

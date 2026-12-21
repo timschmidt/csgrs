@@ -1912,3 +1912,201 @@ fn device_sign_refusals_are_distinct_from_zero_coefficients() {
         [DeviceLoweringIssue::InvalidResistance(component)]
     );
 }
+
+/// Sample the second rising edge. Subtracting π and dividing by 4π
+/// reduces the cycle index to exactly one. The original clocks still
+/// own independent stop signals even if the quotient has no graph.
+#[test]
+fn pulse_timing_checks_each_signal_across_exact_cycle_reduction() {
+    use hypercircuit::SourceWaveformEvaluationError::Scalar;
+    use hyperreal::Problem;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    };
+
+    let flags = std::array::from_fn::<_, 6, _>(|_| Arc::new(AtomicBool::new(false)));
+    let clock = |multiple: i32, index: usize| {
+        let mut value = Real::from(multiple) * Real::pi();
+        value.abort(flags[index].clone());
+        value
+    };
+    let time = clock(5, 0);
+    let pulse = SourceWaveform::Pulse {
+        low_value: Real::zero(),
+        high_value: Real::one(),
+        delay: clock(1, 1),
+        rise_time: clock(1, 2),
+        high_time: clock(1, 3),
+        fall_time: clock(1, 4),
+        period: clock(4, 5),
+    };
+    for (index, flag) in flags.iter().enumerate() {
+        flag.store(true, Relaxed);
+        assert_eq!(
+            pulse.value_at(&time),
+            Err(Scalar(Problem::Cancelled)),
+            "clock {index}"
+        );
+        assert_eq!(
+            pulse.next_breakpoint_after(&time),
+            Err(Scalar(Problem::Cancelled)),
+            "clock {index}"
+        );
+        flag.store(false, Relaxed);
+        assert_eq!(pulse.value_at(&time), Ok(Real::zero()));
+        assert_eq!(
+            pulse.next_breakpoint_after(&time),
+            Ok(Some(Real::from(6) * Real::pi()))
+        );
+    }
+}
+
+/// The start of a pulse has zero elapsed time, regardless of the
+/// symbolic period. Neither lowering nor time stepping may discard
+/// a stop on that period when the zero quotient simplifies.
+#[test]
+fn pulse_timing_stop_preserves_source_and_session_for_retry() {
+    use hypercircuit::{
+        DeviceLoweringIssue, DiodeTransientRunError, SourceWaveformEvaluationError,
+        TransientSessionError,
+    };
+    use hyperreal::Problem;
+    use std::error::Error;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    };
+
+    let flag = Arc::new(AtomicBool::new(true));
+    let mut period = Real::pi();
+    period.abort(flag.clone());
+    let mut circuit = driven_capacitor();
+    let source = ComponentId::new("S1").unwrap();
+    circuit.source_stimuli[0].waveform = SourceWaveform::Pulse {
+        low_value: Real::zero(),
+        high_value: Real::one(),
+        delay: Real::zero(),
+        rise_time: Real::zero(),
+        high_time: Real::one(),
+        fall_time: Real::zero(),
+        period,
+    };
+    let policy = TransientRunPolicy {
+        initial_timestep: Real::one(),
+        maximum_timestep: Real::one(),
+        adaptation: TransientAdaptation::Fixed,
+        ..Default::default()
+    };
+    let mut session = TransientSession::new(
+        &circuit,
+        policy.clone(),
+        Default::default(),
+        CircuitEventAgenda::new(Real::zero()),
+    )
+    .unwrap();
+    let error = SourceWaveformEvaluationError::Scalar(Problem::Cancelled);
+    let failure = TransientRunError::SourceBreakpoint {
+        component: source.clone(),
+        error,
+    };
+    let before = session.clone();
+    assert_eq!(
+        session.step(),
+        Err(TransientSessionError::Run(failure.clone()))
+    );
+    assert_eq!(session, before);
+    let batch_error = circuit
+        .transient_run(&policy, Default::default())
+        .unwrap_err();
+    assert_eq!(batch_error, failure);
+    assert_eq!(
+        batch_error
+            .source()
+            .and_then(Error::source)
+            .and_then(|e| e.downcast_ref::<Problem>()),
+        Some(&Problem::Cancelled)
+    );
+    assert_eq!(
+        circuit.diode_transient_run(
+            &policy,
+            &Default::default(),
+            Default::default(),
+            Default::default()
+        ),
+        Err(DiodeTransientRunError::SourceBreakpoint {
+            component: source.clone(),
+            error
+        })
+    );
+    let report = circuit.lower_linear_devices_at(&Real::zero());
+    assert_eq!(
+        report.issues,
+        [DeviceLoweringIssue::Waveform {
+            component: source.clone(),
+            error
+        }]
+    );
+    assert!(report.source_values.is_empty());
+    assert!(
+        !report
+            .stamps
+            .iter()
+            .any(|stamp| matches!(stamp, hypercircuit::LinearStamp::CurrentSource { .. }))
+    );
+
+    flag.store(false, Relaxed);
+    assert_eq!(
+        circuit.lower_linear_devices_at(&Real::zero()).source_values[&source],
+        Real::one()
+    );
+    let sample = session.step().unwrap().sample.unwrap();
+    assert_eq!(sample.time, Real::one());
+    assert_eq!(sample.source_values[&source], Real::zero());
+    assert_eq!(session.status(), TransientSessionStatus::Complete);
+    assert_eq!(
+        session.report(),
+        circuit.transient_run(&policy, Default::default()).unwrap()
+    );
+}
+
+/// For 0 < x <= 1/2 the alternating series for 1 - exp(-x) puts
+/// the result strictly between x - 3x²/4 and x - x²/4. Require a
+/// sign before asking for enough bits to see the quadratic correction.
+#[test]
+fn exponential_source_keeps_the_sign_and_curvature_of_a_tiny_transition() {
+    use hyperreal::RealSign;
+
+    let mut circuit = driven_capacitor();
+    let source = ComponentId::new("S1").unwrap();
+    circuit.source_stimuli[0].waveform = SourceWaveform::Exponential {
+        initial: Real::zero(),
+        pulsed: Real::one(),
+        rise_delay: Real::zero(),
+        rise_time_constant: Real::one(),
+        fall_delay: Real::one(),
+        fall_time_constant: Real::one(),
+    };
+    for n in [1, 64, 1024, 2048, 4096] {
+        let time = Real::from(2).powi_i64(-i64::from(n)).unwrap();
+        let report = circuit.lower_linear_devices_at(&time);
+        assert!(report.is_complete());
+        let sample = &report.source_values[&source];
+        assert_eq!(
+            sample.certified_sign_until(-16).sign(),
+            Some(RealSign::Positive),
+            "2^-{n}"
+        );
+        let [lower, upper] = sample.certified_rational_interval(-2 * n - 8).unwrap();
+        let x = time.exact_rational_ref().unwrap();
+        let quarter_square = Real::from(2).powi_i64(-i64::from(2 * n + 2)).unwrap();
+        let correction = quarter_square.exact_rational_ref().unwrap();
+        assert!(x - correction * hyperreal::Rational::new(3) < lower);
+        assert!(lower <= upper && upper < x - correction);
+    }
+
+    // A logarithmic time still reduces exp(-ln(4)/2) to 1/2 exactly.
+    let half = (Real::one() / Real::from(2)).unwrap();
+    let time = Real::from(4).ln().unwrap() * &half;
+    assert_eq!(circuit.source_stimuli[0].waveform.value_at(&time), Ok(half));
+}

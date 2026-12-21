@@ -14,6 +14,32 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypercircuit pulse timing and exponential ramps (20 December 2026)
+
+Keep the [timing checks and stable ramp](rustdoc-audit.md#hypercircuit-pulse-timing-and-exponential-ramps-20-december-2026).
+A simplified cycle index can lose a clock's stop signal. A rise of
+1 − exp(−2⁻¹⁰²⁴) previously lost its positive sign at precision −16.
+At the next phase close, review whether Hyperreal can retain the sign
+and the small residual with fewer allocations across circuit laws.
+
+Two fresh processes per revision ran 20 evaluations and rational
+enclosures per input on x86-64 Linux. The unit rise has elapsed fraction
+2⁻ⁿ and the enclosure request uses exponent −2n − 8. Counts include
+reallocations. Both runs gave these totals for each group of 20.
+
+| n | Requests before | Requests after | Bytes requested before | Bytes requested after |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 629 | 709 | 24,456 | 40,616 |
+| 64 | 724 | 824 | 31,824 | 46,864 |
+| 1024 | 764 | 864 | 116,424 | 114,664 |
+| 2048 | 764 | 864 | 206,152 | 186,472 |
+| 4096 | 764 | 864 | 385,608 | 330,088 |
+
+The separate mixed-signal probe retained the same session fingerprint
+and 19,151 requests for 1,514,661 bytes. Its development executable
+text grew from 4,843,967 to 4,852,019 bytes. These measurements leave
+peak memory, runtime and shipped binary size open.
+
 ### HyperBREP independent polar charts (20 December 2026)
 
 Keep the [polar coverage proof](rustdoc-audit.md#hyperbrep-independent-polar-charts-20-december-2026).

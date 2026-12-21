@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercircuit pulse timing and exponential sources (2026-12-20)
+
+For an admitted pulse, handle `SourceWaveformEvaluationError::Scalar`
+with `Problem::Cancelled` when sampling or looking up a breakpoint.
+A stop on a non-rational timing input can now reach the caller even
+when the cycle index simplifies to a rational. Hold the flag through
+return. Clear it before retrying the same session step. Timing
+validation still comes first.
+
+Recheck stored structural comparisons of exponential source values
+within the first time constant of each ramp. Rational elapsed fractions
+below one now use `-expm1(-x)` to retain the residual sign. The exact
+law and source parameters are unchanged. Compare values with a certified
+predicate if the expression shape can differ.
+
 ## Hyperreal certified integer decisions (2026-12-20)
 
 Handle `Problem::Cancelled` from certified floor, ceiling, truncation,

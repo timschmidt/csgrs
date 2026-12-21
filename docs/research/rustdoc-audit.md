@@ -62721,6 +62721,57 @@ Local evidence branch `rustdoc-scalar-rounding-guides-20261220` at
 `e4d90023f14f88ede9bdeefc6a7b248c0947ab4f` retains `docs/evidence/2026-12-20-scalar-rounding-guides`
 (39 files, 2,770,384 bytes, digest `fce5a64b3621877428469eeb5086de5ee431237eb7e7c79b05dde2092796c370`).
 
+## Hypercircuit pulse timing and exponential ramps (20 December 2026)
+
+At `6f46e658298e229d5019938da9d8927a8b6628f7`, a stopped query
+at 5π with delay π and period 4π returned the low value. A stopped
+period also allowed a transient session to publish a sample. A unit
+exponential rise at 2⁻¹⁰²⁴ had an unknown sign at precision −16.
+
+Reviewed timing admission, evaluation, next-event selection and their
+lowering and session consumers in `crates/hypercircuit/src/simulation.rs`
+and the associated cases in `crates/hypercircuit/tests/simulation.rs`.
+Checked the clock definitions, comparisons and nonlinear call sites.
+After admission, sampling and breakpoint search poll each original
+non-rational clock before and after work. Regressions stop each of six
+inputs, check failure precedence and the error source, and retry the
+unchanged session after clearing the flag. Stops between polls can go
+unobserved. For rational elapsed fractions x below one, −expm1(−x)
+retains the rise sign. At x = 2⁻ⁿ for n = 1, 64, 1024, 2048 and 4096,
+the lowered value has positive sign before refinement and lies strictly
+between x − 3x²/4 and x − x²/4 by the alternating series. A logarithmic
+control still yields exactly one half.
+
+Read `crates/hypercircuit/PERFORMANCE.md`,
+`crates/hypercircuit/benches/mna.rs` and
+`crates/hypercircuit/tests/dispatch_trace.rs` throughout. Compared
+the five loops with assembly, replay, KCL cases and README references.
+Corrected the workload descriptions. Historical timings remain historical.
+Two isolated development builds retained the same session fingerprint,
+two samples, two events and allocation totals. Discarded a failed link
+and a shared-target comparison that reused the same executable. Ramp
+enclosures used more requests at every n and fewer bytes at the three
+largest n. See the [measurements](feature-tradeoffs.md#hypercircuit-pulse-timing-and-exponential-ramps-20-december-2026).
+Runtime, peak usage and shipped size remain unmeasured.
+
+Passed 86 default cases, one doctest and 87 with dispatch tracing,
+asynchronous behavior and interval residuals. Also passed 11 WASI
+cases, 33 dispatch, event and MNA cases, five development benchmark
+loops, targeted Clippy, workspace formatting, nine guide links, 115
+review hashes and 22 inventory tests. Expanded documentation matched
+8 library and 42 simulation tests, plus 16 ordinary test helpers.
+
+Warning-denied public and private HTML passed with default and all
+features. Private JSON checks found 314 and 787 documented root
+re-exports respectively. All raw gaps were derived members. Rendered
+checks found prose for 1,126 methods on 313 pages and 3,110 on 780.
+These scoped checks leave hidden output and repository-wide review
+open. Full workflows waived.
+
+Local evidence branch `rustdoc-pulse-timing-signals-20261220` at
+`1ed6a0a50127622093ad23d34c3996f20ac40dab` retains `docs/evidence/2026-12-20-pulse-timing-signals`
+(47 files, 1,774,955 bytes, digest `67bac91d3b480a0dc4cc6670a31bbc1a278bda4a53e05623428a20718e46ef6c`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

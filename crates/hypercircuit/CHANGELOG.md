@@ -252,6 +252,10 @@
 
 ### Changed
 
+- Pulse samples and breakpoint queries preserve cancellation across exact
+  cycle reduction. Exponential ramps retain the sign of tiny rational
+  transitions. See the [migration notes](../../docs/MIGRATIONS.md#hypercircuit-pulse-timing-and-exponential-sources-2026-12-20).
+
 - Inline symbol definitions retain declaration sites after removal of
   their placements. Generated wires retain distinct IDs after rewiring.
   Drawing diagnostics now distinguish the two endpoints of a wire.
