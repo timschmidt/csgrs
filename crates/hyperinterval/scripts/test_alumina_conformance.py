@@ -1,5 +1,6 @@
 """Exercise the Alumina Q30 runner without requiring an external firmware tree."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,8 @@ import unittest
 RUNNER = Path(__file__).with_name("alumina_conformance.py").resolve()
 CASES = ("q30_boundary_cartesian_matrix_matches", "q30_extreme_ratio_matrix_matches",
          "q30_deterministic_random_matrix_matches")
+CLOCK = ("fractional_edges_require_the_outward_radius", "inverse_bounds_are_tight_for_points_and_spans",
+         "inverse_bounds_respect_the_time_domain")
 
 
 def tests(names):
@@ -51,13 +54,14 @@ class Client(unittest.TestCase):
         cargo.write_text('#!/bin/sh\ncat "$FIXTURE/$2"\n')
         cargo.chmod(0o755)
 
-    def invoke(self, label, names=CASES, rows=None):
+    def invoke(self, label, names=CASES, rows=None, *, clock=False, extra=""):
         """Substitute zero-exit Cargo commands and inspect the actual report on disk."""
-        (self.root / "test").write_text(tests([]) + tests(names))
+        (self.root / "test").write_text(tests([]) + extra + tests(names))
         (self.root / "run").write_text("\n".join(samples() if rows is None else rows) + "\n")
         output = self.root / label
         run = subprocess.run(
-            [sys.executable, RUNNER, "--firmware", self.firmware, "--output", output, "--bench"],
+            [sys.executable, RUNNER, "--firmware", self.firmware, "--output", output, "--bench",
+             *(["--clock"] if clock else [])],
             env=dict(os.environ, FIXTURE=str(self.root), PATH=str(self.root) + os.pathsep + os.environ["PATH"]),
             capture_output=True, text=True,
         )
@@ -75,6 +79,33 @@ class Client(unittest.TestCase):
                 self.assertIn("test", result.get("test_command", []))
                 self.assertEqual((output / "samples.csv").exists(), label == "complete")
 
+    def test_clock(self):
+        """Require independent, complete clock and Q30 runs before allowing sampling."""
+        import tomllib
+
+        for name in ("alumina-clock", "alumina-protocol"):
+            crate = self.firmware / "crates" / name
+            (crate / "src").mkdir(parents=True)
+            (crate / "Cargo.toml").touch()
+        source = self.firmware / "crates/alumina-clock/src/lib.rs"
+        source.write_bytes(b"// local change\n")
+        for label, names, extra in [
+            ("complete", CASES, tests(CLOCK)), ("missing", CASES, ""),
+            ("duplicated", CASES, tests(CASES)), ("short", CASES, tests(CLOCK[:-1])),
+            ("no-q30", [], tests(CLOCK)), ("unexpected", CASES, tests(CLOCK) * 2),
+        ]:
+            with self.subTest(label=label):
+                run, output = self.invoke(label, names, clock=True, extra=extra)
+                self.assertEqual(run.returncode, int(label != "complete"), run.stderr)
+                result = json.loads((output / "result.json").read_text())
+                self.assertEqual(result["firmware_clock_sha256"], hashlib.sha256(source.read_bytes()).hexdigest())
+                self.assertEqual((output / "samples.csv").exists(), label == "complete")
+                manifest = tomllib.loads((output / "Cargo.toml").read_text())
+                self.assertEqual([test["name"] for test in manifest["test"]], ["q30", "clock"])
+                for name in ("alumina-clock", "alumina-protocol"):
+                    self.assertEqual(manifest["dev-dependencies"][name]["path"],
+                                     str(self.firmware / "crates" / name))
+
     def test_manifest_unicode(self):
         """Supplementary Unicode characters need a literal TOML path or a full scalar escape."""
         import tomllib
@@ -82,6 +113,7 @@ class Client(unittest.TestCase):
         _, output = self.invoke("unicode")
         source = (output / "Cargo.toml").read_text()
         manifest = tomllib.loads(source)
+        self.assertNotIn("dev-dependencies", manifest)
         self.assertEqual(manifest["dependencies"]["alumina-foc"]["path"],
                          str(self.firmware / "crates/alumina-foc"))
 

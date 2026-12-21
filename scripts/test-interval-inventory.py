@@ -162,7 +162,7 @@ class InventoryRefresh(unittest.TestCase):
             ("alumina-interface", "alumina-interface-core",
              ["compiler.rs", "direct_motion.rs", "servo_motion.rs", "shared_timing_evidence.rs",
               "graph.rs", "graph/storage.rs", "graph/nested/replay.rs"]),
-            ("alumina-firmware", "alumina-foc", ["angle.rs", "pwm.rs"]),
+            ("alumina-firmware", "alumina-foc", ["angle.rs", "pwm.rs", "current/interval_widening.rs"]),
             ("alumina-firmware", "alumina-sim", ["foc.rs"]),
             ("alumina-firmware", "unrelated", []),
         ]:
@@ -181,6 +181,44 @@ class InventoryRefresh(unittest.TestCase):
         found = [(r["repository"], r["owner"], r["path"]) for r in self.rows(self.inventory)
                  if r["symbol"] == "calibrate"]
         self.assertCountEqual(found, expected)
+
+    def test_firmware_contract_targets(self):
+        """Select only the FOC contract targets and record commands that execute them."""
+        root = self.workspace / "alumina-firmware"
+        for package in ("alumina-foc", "other"):
+            crate = root / package
+            crate.mkdir(parents=True)
+            (crate / "Cargo.toml").write_text(f'[package]\nname = "{package}"\n')
+            for relative in ("tests/q30_contract.rs", "examples/current_calibration.rs",
+                             "tests/another.rs", "examples/another.rs"):
+                path = crate / relative
+                path.parent.mkdir(exist_ok=True)
+                path.write_text("fn calibrate() {}\nfn other_bounds() {}\n")
+        self.refresh(self.inventory)
+        found = [(row["path"], row["symbol"], row["baseline_tests"]) for row in self.rows(self.inventory)
+                 if row["review_status"] == CANDIDATE]
+        self.assertCountEqual(found, [
+            (f"alumina-foc/{path}", name, f"cargo {action} --manifest-path alumina-foc/Cargo.toml {flag}")
+            for name in ("calibrate", "other_bounds")
+            for path, action, flag in [
+                ("tests/q30_contract.rs", "test", "--test q30_contract"),
+                ("examples/current_calibration.rs", "run", "--example current_calibration"),
+            ]
+        ])
+
+    def test_alumina_clients_use_external_runner(self):
+        """Keep private client cases and their matching option outside the normal Cargo suite."""
+        self.source("owner/Cargo.toml", '[package]\nname = "hyperinterval"\n')
+        for suite in ("q30", "clock", "other"):
+            self.source(f"owner/conformance/alumina_{suite}.rs", f"fn {suite}() {{}}\n")
+        self.refresh(self.inventory)
+        command = ("python3 owner/scripts/alumina_conformance.py "
+                   '--firmware ../alumina-firmware --output "$(mktemp -d)"')
+        self.assertCountEqual(
+            [(row["symbol"], row["baseline_tests"]) for row in self.rows(self.inventory)
+             if row["review_status"] == CANDIDATE],
+            [("q30", command), ("clock", command + " --clock")],
+        )
 
     def test_solver_migration_modules_follow_package_and_source_boundaries(self):
         """Cover solver seeds and their split tests without matching unrelated packages."""

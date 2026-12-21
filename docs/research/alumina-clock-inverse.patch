@@ -1,0 +1,69 @@
+diff --git a/crates/alumina-clock/src/lib.rs b/crates/alumina-clock/src/lib.rs
+index a17f515..02934b6 100644
+--- a/crates/alumina-clock/src/lib.rs
++++ b/crates/alumina-clock/src/lib.rs
+@@ -449,13 +449,13 @@ pub struct ClockUiEstimate {
+     pub earliest_cycle: DeviceCycle,
+     /// Latest device cycle supplied by the observation source.
+     pub latest_cycle: DeviceCycle,
+-    /// Earliest possible browser monotonic nanosecond for the observed interval.
++    /// Lower bound in browser nanoseconds, rounded down and clipped at zero.
+     pub earliest_ui_ns: u64,
+     /// Integer midpoint used only as a representative display value.
+     pub midpoint_ui_ns: u64,
+-    /// Latest possible browser monotonic nanosecond for the observed interval.
++    /// Upper bound in browser nanoseconds, rounded up.
+     pub latest_ui_ns: u64,
+-    /// Maximum distance from the midpoint to either exact interval endpoint.
++    /// Maximum distance from the midpoint to either rounded endpoint.
+     pub uncertainty_ns: u64,
+     /// Number of intersecting causal samples in this estimate.
+     pub accepted_samples: u32,
+@@ -735,7 +735,9 @@ impl ClockEstimator {
+     /// still fresh and healthy when reconciliation occurs. The observed cycles
+     /// may be in the past. Both endpoints are rounded outward, so a target or
+     /// captured edge inside the affine envelope cannot be excluded by integer
+-    /// division.
++    /// division. The uncertainty limit applies to this rounded enclosure.
++    /// Clip the lower edge at zero. Return [`ClockEstimateError::Range`] if
++    /// the upper edge precedes zero or its ceiling exceeds [`u64::MAX`].
+     pub fn estimate_ui_for_cycle_interval(
+         &self,
+         now_ui_ns: u64,
+@@ -832,6 +834,7 @@ impl ClockEstimator {
+         Ok((earliest, latest))
+     }
+
++    /// Invert the fastest, highest clock envelope for the lower time bound.
+     fn earliest_ui_for_cycle(&self, cycle: u64) -> Result<u64, ClockEstimateError> {
+         let cycle = i128::try_from(
+             u128::from(cycle)
+@@ -846,11 +849,12 @@ impl ClockEstimator {
+             .ok_or(ClockEstimateError::Arithmetic)?;
+         let earliest = integer_quotient_bounds(numerator, rate_high)
+             .map_err(|_| ClockEstimateError::Arithmetic)?
+-            .1
++            .0
+             .max(0);
+         u64::try_from(earliest).map_err(|_| ClockEstimateError::Range)
+     }
+
++    /// Invert the slowest, lowest clock envelope for the upper time bound.
+     fn latest_ui_for_cycle(&self, cycle: u64) -> Result<u64, ClockEstimateError> {
+         let cycle = i128::try_from(
+             u128::from(cycle)
+@@ -862,9 +866,13 @@ impl ClockEstimator {
+         let numerator = cycle
+             .checked_sub(self.offset_low_scaled)
+             .ok_or(ClockEstimateError::Arithmetic)?;
++        // A negative fractional time can round up to zero without intersecting it.
++        if numerator < 0 {
++            return Err(ClockEstimateError::Range);
++        }
+         let latest = integer_quotient_bounds(numerator, rate_low)
+             .map_err(|_| ClockEstimateError::Arithmetic)?
+-            .0;
++            .1;
+         u64::try_from(latest).map_err(|_| ClockEstimateError::Range)
+     }
+ }

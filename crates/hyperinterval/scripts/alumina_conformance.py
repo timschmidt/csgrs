@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Run the maintained Q30 differential client against an exact sibling checkout."""
+"""Check Q30 arithmetic and optionally inverse clock bounds in an Alumina checkout."""
 
 import argparse
 import csv
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -14,15 +15,17 @@ sys.path.insert(0, str(CRATE / "conformance"))
 from wasi_libtest import completed
 
 
-def check_tests(transcript):
-    """Require the three named differential comparisons, including the extreme ratios."""
-    expected = {"q30_boundary_cartesian_matrix_matches", "q30_extreme_ratio_matrix_matches",
-                "q30_deterministic_random_matrix_matches"}
+def check_tests(transcript, *, clock=False):
+    """Require exactly one complete run of every selected suite in any Cargo order."""
     # Cargo also tests the fixed_cost binary. Its empty harness proves no comparisons.
+    expected = [set(), {"q30_boundary_cartesian_matrix_matches", "q30_extreme_ratio_matrix_matches",
+                        "q30_deterministic_random_matrix_matches"}]
+    if clock:
+        expected.append({"fractional_edges_require_the_outward_radius", "inverse_bounds_are_tight_for_points_and_spans",
+                         "inverse_bounds_respect_the_time_domain"})
     runs = re.split(r"(?=^running \d+ tests?$)", transcript, flags=re.MULTILINE)[1:]
-    if (len(runs) != 2 or not any(completed(run, set()) for run in runs)
-            or not any(completed(run, expected) for run in runs)):
-        raise ValueError("incomplete Q30 differential tests")
+    if len(runs) != len(expected) or not all(any(completed(run, suite) for run in runs) for suite in expected):
+        raise ValueError("incomplete Q30 or clock tests" if clock else "incomplete Q30 differential tests")
 
 
 def check_samples(path):
@@ -58,11 +61,15 @@ def main():
     parser.add_argument("--firmware", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--toolchain", default="1.88.0")
+    parser.add_argument("--clock", action="store_true", help="also check inverse clock enclosures")
     parser.add_argument("--bench", action="store_true", help="run the paired out-of-line cost probe")
     args = parser.parse_args()
     firmware = args.firmware.resolve()
     if not (firmware / "crates/alumina-foc/Cargo.toml").is_file():
         parser.error("--firmware must name an Alumina Firmware checkout")
+    clock_source = firmware / "crates/alumina-clock/src/lib.rs"
+    if args.clock and not clock_source.is_file():
+        parser.error("--clock requires the Alumina clock estimator")
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     manifest = output / "Cargo.toml"
@@ -86,6 +93,18 @@ path = {json.dumps(str(CRATE / "conformance/fixed_cost.rs"), ensure_ascii=False)
 [workspace]
 ''', encoding='utf-8')
     test_command = ["cargo", "+" + args.toolchain, "test", "--manifest-path", str(manifest)]
+    evidence = {}
+    if args.clock:
+        evidence["firmware_clock_sha256"] = hashlib.sha256(clock_source.read_bytes()).hexdigest()
+        with manifest.open("a", encoding="utf-8") as stream:
+            stream.write(f'''[dev-dependencies]
+alumina-clock = {{ path = {json.dumps(str(firmware / "crates/alumina-clock"), ensure_ascii=False)} }}
+alumina-protocol = {{ path = {json.dumps(str(firmware / "crates/alumina-protocol"), ensure_ascii=False)} }}
+[[test]]
+name = "clock"
+path = {json.dumps(str(CRATE / "conformance/alumina_clock.rs"), ensure_ascii=False)}
+''')
+        test_command.append("--no-fail-fast")
     command = test_command
     revision = subprocess.check_output(
         ["git", "-C", str(firmware), "rev-parse", "HEAD"], text=True
@@ -95,7 +114,7 @@ path = {json.dumps(str(CRATE / "conformance/fixed_cost.rs"), ensure_ascii=False)
         result = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT)
     try:
         if result.returncode == 0:
-            check_tests((output / "test.log").read_text())
+            check_tests((output / "test.log").read_text(), clock=args.clock)
             if args.bench:
                 command = ["cargo", "+" + args.toolchain, "run", "--locked", "--release",
                            "--manifest-path", str(manifest), "--bin", "fixed_cost"]
@@ -110,7 +129,7 @@ path = {json.dumps(str(CRATE / "conformance/fixed_cost.rs"), ensure_ascii=False)
     (output / "result.json").write_text(json.dumps({
         "test_command": test_command, "command": command, "exit": status,
         "command_exit": result.returncode, "validation_error": error,
-        "firmware_revision": revision,
+        "firmware_revision": revision, **evidence,
     }, indent=2) + "\n")
     print((output / "test.log").read_text())
     return status

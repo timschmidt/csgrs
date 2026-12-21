@@ -8,6 +8,10 @@ and adds eleven omitted state/report/operation declarations. This record origina
 [remaining-entry audit](firmware-remaining-interval-audit.md) classify those entries. This is not completion
 of the firmware audit, migration, HIL qualification or interval plan.
 
+The later [inverse clock regression](#inverse-clock-regression) affects
+this same clock source. The earlier acceptance-counter repair and its
+measurements cover a separate operation.
+
 ## Authority and ownership
 
 `ClockEstimator` stores a boot-scoped affine outer envelope: `u128` scaled rate
@@ -31,8 +35,8 @@ or serialized status is not a substitute for that evidence.
 | `estimate_at` | Retains instant/freshness semantics without claiming future-start admission |
 | `estimate_ui_for_cycle_interval` | Validates ordered cycle inputs and inverse uncertainty; delegates midpoint/radius |
 | `cycle_bounds` | Uses `IntegerRange` scaling/addition and `integer_quotient_bounds`; retains units and checked narrowing |
-| `earliest_ui_for_cycle` | Uses upper rate/offset and directed integer quotient; retains nonnegative browser-time domain |
-| `latest_ui_for_cycle` | Uses lower rate/offset and directed integer quotient; retains checked output conversion |
+| `earliest_ui_for_cycle` | Uses upper rate/offset but selects the ceiling before clipping at zero, losing fractional lower edges |
+| `latest_ui_for_cycle` | Uses lower rate/offset but selects the floor before checked conversion, losing fractional upper edges |
 | `scaled_offset` | Checked exact point arithmetic in clock units, not a generic interval implementation |
 
 The declarations above and complete estimator implementation were reviewed.
@@ -88,3 +92,59 @@ Cargo LTO objects contain bitcode. Frame measurements cover this function's
 own prologue only. They exclude callee/interrupt stack, final firmware linking,
 flash fit, hardware cycles and HIL. Those broader release gates remain open;
 no deployment or hardware safety claim follows from these local checks.
+
+## Inverse clock regression
+
+Firmware `9c874b2b8f9e10e7ab7fcbe6fe3d325add525fb7` still has the clock
+source hash above. At Interface `ef5061183e4ccb741bb0e85fda253d1921232170`,
+the client forwards the inverse interval and `src/distributed_schedule.rs`
+uses the endpoints to bound target error and start-time spread. An inner
+interval can understate both. The error belongs to the firmware's selection
+from Hyperinterval's correct `(floor, ceiling)` pair.
+
+Send at 1,000,000 ns and receive at 1,001,000 ns. With zero drift at 3 MHz,
+device cycles 3,000 and 3,003 consume that entire microsecond. The offset
+is zero. Cycles 3,004 through 3,005 give real edges 1,001,333⅓ and
+1,001,666⅔ ns. The unmodified estimator returns [1,001,334, 1,001,666]
+and admits a 166 ns limit. For cycle 3,004 alone it reports `Inconsistent`.
+
+The [candidate firmware patch](alumina-clock-inverse.patch) floors the
+lower edge, clips it at zero and takes the ceiling of the upper edge.
+A strictly negative upper numerator fails with `Range` before division,
+since rounding −½ ns up would admit zero. Checked conversion also rejects
+a ceiling beyond `u64::MAX`. The enclosure [1,001,333, 1,001,667] has
+midpoint 1,001,500 and radius 167 ns. Retrying after `Uncertainty` at
+166 ns succeeds at 167 ns. The singleton gives [1,001,333, 1,001,334].
+
+From the CSGRS root, set `FIRMWARE` to a local Git checkout containing
+the revision below. This example uses a disposable copy of each repository.
+Inspect the first failure for all three clock assertions and three passing
+Q30 cases. The second run must pass both suites.
+
+```sh
+set -eu
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+mkdir "$scratch/csgrs"
+git archive HEAD | tar -x -C "$scratch/csgrs"
+fw="$scratch/alumina-firmware"
+git clone --quiet --shared --no-checkout "$FIRMWARE" "$fw"
+git -C "$fw" checkout --quiet --detach 9c874b2b8f9e10e7ab7fcbe6fe3d325add525fb7
+export CARGO_TARGET_DIR="$scratch/target"
+client="$scratch/csgrs/crates/hyperinterval/scripts/alumina_conformance.py"
+if python3 "$client" --firmware "$fw" --clock --output "$scratch/before"; then
+    exit 1
+fi
+git -C "$fw" apply "$scratch/csgrs/docs/research/alumina-clock-inverse.patch"
+python3 "$client" --firmware "$fw" --clock --output "$scratch/after"
+```
+
+The [client](../../crates/hyperinterval/conformance/alumina_clock.rs)
+round-trips each heartbeat through the wire codec and checks 3,927 ordered
+point/span cases by integer inequalities at seven rates. The original
+fails all three clock tests on Rust 1.88. The isolated patch passes on
+1.88 and 1.95 with clock source SHA-256
+`a6430993e549f2dda5cb3ad4f708262f69e90f4b699533a47fd881946c7a87cd`.
+These cases isolate rounding with a known affine map. They leave general
+drift and observation uncertainty, controller deployment and hardware
+qualification open. The patch has only been applied in scratch copies.

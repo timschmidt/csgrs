@@ -28,6 +28,17 @@ last command and its exit code, any validation error and the runner status.
 Keep the firmware checkout stable. A commit ID alone cannot describe local
 edits or establish that the implementations are independent.
 
+Add `--clock` for firmware with the inverse clock API. This runs the Q30
+comparisons and three additional tests in `alumina_clock.rs`. They check
+outward rounding against exact products, uncertainty rejection and retry,
+and the representable time domain. The runner records the SHA-256 of
+`crates/alumina-clock/src/lib.rs` at startup in `firmware_clock_sha256` so
+an uncommitted patch can be distinguished from the same HEAD. Both suites
+must pass before sampling. The [clock audit](../../../docs/research/firmware-clock-interval-audit.md#inverse-clock-regression)
+includes a failing firmware revision and an isolated repair procedure.
+When firmware depends on a sibling `csgrs`, run the client from that same
+checkout. Two paths to Hyperinterval can collide in the generated lockfile.
+
 Add `--bench` to collect 30 paired alternating samples for five Q30 operations,
 with exact output checks and separate warmup. The probe measures out-of-line
 calls on four successful input cases, including construction and materialized

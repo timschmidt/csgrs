@@ -6,6 +6,9 @@ images link; three package successfully with their declared flash capacities.
 Both 4 MiB images remain oversized. Board partition/reserve declarations,
 whole-call stack, MCU cycles and HIL remain open. No phase is complete.
 
+The [inverse clock candidate](firmware-clock-interval-audit.md#inverse-clock-regression)
+postdates these builds. Its size and timing on these boards remain unmeasured.
+
 ## Matched comparison
 
 The comparison restores only `crates/alumina-clock/src/lib.rs` from the parent

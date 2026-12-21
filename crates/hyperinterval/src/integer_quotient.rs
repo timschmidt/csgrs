@@ -35,6 +35,20 @@ pub(crate) fn positive_quotient_bounds(numerator: i128, denominator: i128) -> (i
 /// assert_eq!(integer_quotient_bounds(-7, 3).unwrap(), (-3, -2));
 /// assert_eq!(integer_quotient_bounds(-7, -3).unwrap(), (2, 3));
 /// ```
+///
+/// To enclose a real interval, take the floor of its lower edge and the
+/// ceiling of its upper edge. For example, at three cycles per microsecond
+/// with zero offset, even a single cycle count can fall between nanoseconds.
+/// Rounding inward would discard that instant.
+///
+/// ```
+/// use hyperinterval::integer_quotient_bounds;
+/// let nanos = |cycles: i128| integer_quotient_bounds(cycles * 1_000, 3).unwrap();
+/// let (lower, upper) = nanos(3_004);
+/// assert_eq!((lower, upper), (1_001_333, 1_001_334));
+/// let (_, last) = nanos(3_005);
+/// assert_eq!((lower, last), (1_001_333, 1_001_667));
+/// ```
 #[inline]
 pub fn integer_quotient_bounds(
     numerator: i128,

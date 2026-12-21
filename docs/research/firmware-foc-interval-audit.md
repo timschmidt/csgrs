@@ -141,3 +141,19 @@ exact production-artifact comparisons and per-section size accounting. It adds
 account 46 while preserving the prior 45 accounts and fixed program baseline.
 No production ownership migration, firmware image or hardware qualification is
 credited to this test-only retention.
+
+## Retained witnesses on 21 December 2026
+
+At firmware `9c874b2b` the widening test lives in
+`src/current/interval_widening.rs`. Its private function name alone did
+not match the inventory keywords. The scanner now includes that module,
+the three public-surface tests in `tests/q30_contract.rs` and the executable
+`examples/current_calibration.rs` in the FOC package. The Q30 integration
+test added in `35d1b0d` checks inverse Clarke and modulation rounding.
+It does not reinstate the rejected [order-image experiment](foc-order-images.md).
+
+Rust 1.88 and 1.95 passed 87 FOC unit tests and all three integration
+tests. The 1.88 calibration example checked offsets of +3 and −3 counts
+against [2,048, 7,168] and [−7,168, −2,048] in Q30 numerator units. It
+also required `CurrentRawSample` for count 2,057. These checks exercise
+the retained implementation without changing the November cost decisions.

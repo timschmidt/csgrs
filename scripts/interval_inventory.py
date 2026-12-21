@@ -4,9 +4,9 @@
 Refresh before each migration, then review the affected rows. Include the
 plan's source modules, public declarations in the interval and dynamics crates,
 keyword matches elsewhere, and declarations named by a preserved review.
-Inline tests are included. Macros, reexports and unnamed endpoint tuples still
-need manual review. Keep revision-specific reviews separate from the current
-scan. Missing repositories remain visible.
+Include inline tests and selected standalone contract targets. Macros,
+reexports and unnamed endpoint tuples still need manual review. Keep revision-
+specific reviews separate from the current scan. Missing repositories remain visible.
 """
 
 import argparse
@@ -53,7 +53,8 @@ SEED_FILES = {
         "src/boundary.rs", "src/machine_profile.rs", "src/motion_schedule.rs", "src/compiler.rs",
         "src/direct_motion.rs", "src/servo_motion.rs", "src/shared_timing_evidence.rs", "src/graph.rs",
     },
-    "alumina-foc": {"src/lib.rs", "src/angle.rs", "src/current.rs", "src/servo.rs", "src/pwm.rs"},
+    "alumina-foc": {"src/lib.rs", "src/angle.rs", "src/current.rs", "src/current/interval_widening.rs",
+                    "src/servo.rs", "src/pwm.rs"},
     "alumina-clock": {"src/lib.rs"},
     "alumina-sim": {"src/foc.rs"},
     "hyperlimit": {"src/predicate.rs", "src/resolve.rs"},
@@ -63,6 +64,15 @@ SEED_DIRECTORIES = {
     "alumina-interface-core": "src/graph",
     "hyperpath": "src/routing",
     "hyperlimit": "src/predicates",
+}
+# These targets need an explicit invocation, including the out-of-tree clients.
+ALUMINA_CLIENT = ("python3 {package}/scripts/alumina_conformance.py "
+                  '--firmware ../alumina-firmware --output "$(mktemp -d)"')
+CONTRACT_TARGETS = {
+    ("alumina-foc", "tests/q30_contract.rs"): "cargo test --manifest-path {manifest} --test q30_contract",
+    ("alumina-foc", "examples/current_calibration.rs"): "cargo run --manifest-path {manifest} --example current_calibration",
+    ("hyperinterval", "conformance/alumina_q30.rs"): ALUMINA_CLIENT,
+    ("hyperinterval", "conformance/alumina_clock.rs"): ALUMINA_CLIENT + " --clock",
 }
 
 
@@ -115,22 +125,27 @@ def scan(root, repository, reviewed_names):
     files = os.fsdecode(listing.stdout).split("\0")
     for filename in sorted(filter(None, files)):
         parts = Path(filename).parts
-        if any(part in {"benches", "fuzz", "examples", "verification"} for part in parts):
+        if any(part in {"benches", "fuzz", "verification"} for part in parts):
             continue
         owner, manifest = package((root / filename).parent)
         relative = Path(filename).relative_to(Path(manifest).parent) if manifest else Path(filename)
+        target = CONTRACT_TARGETS.get((owner, relative.as_posix())) if manifest else None
+        if "examples" in parts and not target:
+            continue
         # Section 7 includes the algebraic*.rs family and its split Rust modules.
         algebraic_module = (owner == "hypersolve" and len(relative.parts) >= 2
                             and relative.parts[0] == "src" and relative.parts[1].startswith("algebraic"))
-        if "tests" in relative.parts and not (algebraic_module and "tests" in relative.parts[2:]):
+        if "tests" in relative.parts and not target and not (algebraic_module and "tests" in relative.parts[2:]):
             continue
         seed = (
-            algebraic_module or relative.as_posix() in SEED_FILES.get(owner, ())
+            target is not None or algebraic_module or relative.as_posix() in SEED_FILES.get(owner, ())
             or (owner in SEED_DIRECTORIES and relative.is_relative_to(SEED_DIRECTORIES[owner]))
         )
         source = (root / filename).read_text()
         test_command = (f"cargo test --manifest-path {manifest} (select features after review)"
                         if manifest else "requires test mapping")
+        if target:
+            test_command = target.format(manifest=manifest, package=Path(manifest).parent)
         line = 1
         previous = 0
         for match in DECLARATION.finditer(source):

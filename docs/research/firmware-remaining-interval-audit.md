@@ -6,10 +6,16 @@ firmware inventory entries** at firmware
 nine are production or host-analysis declarations. The other 1,509 inventory
 rows, including the completed clock/FOC reviews, remain unchanged.
 
-All 70 entries in the existing firmware subset now have reviewed dispositions.
+All 70 entries in that firmware subset received reviewed dispositions.
 This does not establish an exhaustive inventory of firmware, complete generic
 arithmetic migration, or phase completion. In particular, earlier rejected FOC
 and servo changes remain rejected. No production implementation changes here.
+
+The 21 December 2026 scan of firmware `9c874b2b` finds 484 lexical
+candidates. The inventory separately preserves 111 firmware reviews from
+multiple revisions. Candidate and review counts overlap by symbol and
+cannot be subtracted to measure coverage. The [inverse clock regression](firmware-clock-interval-audit.md#inverse-clock-regression)
+shows why an ownership review alone cannot certify endpoint selection.
 
 ## Reviewed owners
 

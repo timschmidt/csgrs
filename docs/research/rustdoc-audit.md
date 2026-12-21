@@ -45815,6 +45815,69 @@ Local evidence branch `rustdoc-retained-history-20261221` at
 `4411f3388ab0ed67112f8850dca9b261ca15c3d6` retains `docs/evidence/2026-12-21-retained-history`
 (48 files, 174,735 bytes, digest `24ff723dadc6ac64a750aff1e51d2336376fa7f4c26ad052b425cb690bfabbf5`).
 
+## Inverse clock rounding and retained interval tests (21 December 2026)
+
+Reviewed the six firmware reports against the recorded revisions and
+the available sibling checkouts. Verified all six evidence digests at
+`5dc617121db7f0369ccb107610e1a9dc77ba86e7`. P1, P3, P6, P19, P27,
+P31–P33 and P35–P37 apply to the arithmetic, publication, evidence and
+machine boundaries. CSGRS base was `d0093fb6b`. Firmware was `9c874b2b`
+and Interface was `ef506118`. Neither sibling checkout changed.
+
+- `docs/research/firmware-clock-interval-audit.md` covers the accepted
+  sample counter repair. The same file hash persists in the newer firmware.
+  Reviewed inverse time bounds through the Interface client and start spread
+  consumer. With zero drift at 3 MHz the original passes a 166 ns limit for
+  a span requiring 167 ns and rejects a fractional singleton. The fault is
+  selecting inner bounds in firmware. Read both signed quotient paths in
+  `crates/hyperinterval/src/integer_quotient.rs` and added an executable
+  example of outer bound selection. No arithmetic implementation changed
+  in CSGRS.
+- `crates/hyperinterval/conformance/alumina_clock.rs` checks wire replay,
+  identity and forward reuse, 3,927 exact point/span inversions, uncertainty
+  retry, reversed inputs, clipping and checked time limits. Reviewed the
+  private helper, constants and expanded tests. All three tests failed on
+  the original, alongside passing Q30 controls. Applied
+  `docs/research/alumina-clock-inverse.patch` only to disposable copies.
+  Rust 1.88 and 1.95 passed all six client tests and 8 clock, 87 FOC,
+  3 Q30 contract and 23 machine-IR tests. Verified the documented replay
+  from a clean export. This candidate still needs upstream review and
+  integration. No drift closure, deployment or performance claim.
+- `docs/research/firmware-foc-interval-audit.md`,
+  `docs/research/current-widening.md` and `docs/research/foc-order-images.md`
+  distinguish the retained 252-case witness from rejected delegations.
+  Checked all three unaccepted refs, the archived success and rejection
+  totals, the calibration example on 1.88 and the separate inverse Clarke
+  regression. `docs/research/firmware-remaining-interval-audit.md` classified
+  70 historical entries across the original reviews. Reapplied the archived
+  machine-IR oracle in scratch on both compilers, passing 21,952 sequences
+  and 362,208 values per compiler. Rechecked all five application sizes,
+  partitions and reserves in `docs/research/firmware-current-image-qualification.md`.
+  Both 4 MiB failures remain historical blockers. No new image measurements.
+
+Reviewed `crates/hyperinterval/conformance/README.md`,
+`crates/hyperinterval/scripts/alumina_conformance.py` and
+`crates/hyperinterval/scripts/test_alumina_conformance.py`. The optional
+clock suite requires its own complete report and records source identity.
+The default Q30 client still passes. Reviewed `scripts/interval_inventory.py`,
+`scripts/test-interval-inventory.py` and the delta in `interval-inventory.tsv`.
+Two scans agreed on 7,637 candidates and 439 historical reviews. Updated
+only 15 new candidates and one moved declaration. The tracked snapshot
+retains 7,623 candidates and all 439 reviews. A lexical hit cannot certify
+a reviewed body or transfer a review to another revision.
+
+Passed workspace formatting, standalone rustfmt, 1.95 integer doctests,
+four quotient tests with fixed, Hyperreal and dispatch tracing, private
+all-feature Hyperinterval and candidate clock docs with warnings denied,
+clock and client Clippy, 1.88 Thumb and WASM clock builds, nightly expansion
+and listing (3/3 tests documented), five runner, thirteen inventory, ten
+interval coverage and sixteen Rustdoc scope checks. Full CI was waived.
+Repository-wide semantic and generated coverage remain open.
+
+Local evidence branch `rustdoc-clock-inversion-20261221` at
+`4925d6884203f7a0c6d75c297ee680c770335f9f` retains `docs/evidence/2026-12-21-clock-inversion`
+(59 files, 171,849 bytes, digest `03d03f00cb9e43bf4c22e52f09cba7c85227a0a65a7a1cbefc863634da263429`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
