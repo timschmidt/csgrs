@@ -2,6 +2,32 @@
 
 Audit date: 2026-07-28
 
+## Candidate review on 2026-12-21
+
+The two July candidates have different outcomes.
+
+- [Hypercurve box queries](../hypercurve/src/bbox.rs) now pass borrowed
+  corners to `point_in_ordered_aabb2_coordinates` and
+  `ordered_aabb2s_intersect_coordinates` outside edge preview. The curve
+  context consumes the receipt and reports unresolved order explicitly.
+  Preview retains local comparisons. The ordered predicates require ordered
+  corners and include boundary contact. They do not classify intersection
+  area or prove that a box encloses its source.
+- [Hypermesh output](../hypermesh/src/output.rs) no longer contains the
+  named segment helpers or `OutputVertex`. In the current
+  [face arrangement](../hypermesh/src/surface_arrangement.rs),
+  `segments_properly_cross` checks projected orientations and
+  `planar_point_segment_location` can reuse known line incidence. Point
+  identities and splitting belong to the arrangement. The Hyperlimit
+  [3D classifier](src/predicates/segment.rs) returns a segment relation.
+  The old helper list gives no current caller for a new 3D constructor.
+
+The box tests in Hypercurve and the crossing and T-junction tests in
+Hypermesh exercise these boundaries. The latter include a planar fixture
+with 11 points and 10 protected edges under both policies. These checks do
+not reproduce the July timings or establish a general 3D construction.
+The scope, lifts, candidates and conclusion below describe the July source.
+
 ## Follow-up boundary: 2026-10-08
 
 The historical ownership review below does not establish that every downstream
@@ -14,8 +40,8 @@ measurements escaping failed construction or an exhausted operation. Those
 consumers need authoritative geometry, conservative bounds, and propagated
 uncertainty. Keeping DRC policy above Hyperlimit does not certify those choices.
 
-The two remaining lift candidates and the historical performance claims below
-still require independent current-source validation under the
+At that review, the two lift candidates and the historical performance claims
+still required independent current-source validation under the
 [properties execution ledger](../../docs/properties-status.json).
 
 ## Scope
@@ -98,6 +124,8 @@ for box/sphere construction; a 20-sample isolated repeat returned
 attributable steady-state regression.
 
 ## Remaining candidates
+
+See the [December review](#candidate-review-on-2026-12-21) for current ownership.
 
 ### Coordinate-borrowed 3D segment construction
 

@@ -1,4 +1,4 @@
-//! Textual consistency checks for the package README and runnable quickstart.
+//! Textual consistency checks for the README, quickstart and predicate reports.
 //!
 //! These checks compare embedded source and required substrings. They do not
 //! execute the example or validate every README claim and link.
@@ -52,4 +52,38 @@ fn readme_release_metadata_matches_the_manifest() {
             "missing README section: {heading}"
         );
     }
+}
+
+/// The plot legend must distinguish every certainty from unresolved decisions
+/// and from the refinement stage shared by multiple kinds of decision.
+#[test]
+fn plot_guide_separates_certainty_from_escalation() {
+    use hyperlimit::Certainty;
+    let guide = include_str!("../plots.md");
+    for certainty in [
+        Certainty::Exact,
+        Certainty::Filtered,
+        Certainty::Approximate,
+    ] {
+        assert!(
+            guide.contains(&format!("`Certainty::{certainty:?}`")),
+            "{certainty:?}"
+        );
+    }
+    assert!(guide.contains("`PredicateOutcome::Unknown`"));
+    assert!(guide.contains("`Escalation::Refined`"));
+}
+
+/// Check the shipped promoted-case description against the timing source.
+/// Only the score section describes the probes used to compute the mean.
+#[test]
+fn promoted_score_identifies_wall_clock_measurements() {
+    let (_, report) = include_str!("../benchmarks.md")
+        .split_once("<!-- BEGIN promoted_slow_offender_score -->")
+        .expect("promoted score start");
+    let (score, _) = report
+        .split_once("<!-- END promoted_slow_offender_score -->")
+        .expect("promoted score end");
+    assert!(score.contains("wall-clock probes per promoted case"));
+    assert!(!score.contains("Deterministic lexicase score"));
 }

@@ -1,7 +1,7 @@
 <!-- BEGIN promoted_slow_offender_score -->
 ## `promoted_slow_offender_score`
 
-Deterministic lexicase score for Hyperlimit's retained fuzz offenders. The score is the average current best-of-five replay time; lower is better. Delta compares with the previous score, and derivative is the change in delta.
+The Hyperlimit score is the arithmetic mean of the fastest of five wall-clock probes per promoted case, rounded down to whole nanoseconds. Delta compares the current mean with the previous baseline. The promoted cases can change between refreshes.
 
 <!-- promoted_slow_score_nanos: 17956 -->
 <!-- promoted_slow_previous_score_nanos: 19839 -->
@@ -12,7 +12,7 @@ Deterministic lexicase score for Hyperlimit's retained fuzz offenders. The score
 | Cases scored | 100 |
 | Average score | 17.956 us |
 | Delta | -1.883 us |
-| Delta derivative | 4.857 us |
+| Change in delta | 4.857 us |
 
 | Rank | Current Time | Fuzz target | Input |
 | ---: | ---: | --- | --- |
@@ -29,16 +29,13 @@ Deterministic lexicase score for Hyperlimit's retained fuzz offenders. The score
 
 <!-- END promoted_slow_offender_score -->
 
-
-
-
-
-
-
-
 # Hyperlimit Benchmarks
 
-This file is updated automatically by the benchmark binaries.
+Run the commands below from `crates/hyperlimit`. The score above and the
+Criterion estimates below are refreshed separately. A retained seed selects
+a repeatable input, but elapsed time varies between runs. The historical
+`aabb_immediate/2d/intersection_with_facts` estimate predates the change to
+retain zero extents during endpoint comparison.
 
 <!-- BEGIN COMPLETE BENCHMARK REPORT -->
 ## Complete generated benchmark report

@@ -25,6 +25,14 @@ pub(crate) fn exact_normal_positive() -> Real {
     contact - domain + Real::from(2).powi_i64(-3000).unwrap()
 }
 
+/// Construct sin(e)^2 + cos(e)^2 - 1 without precomputing its proof.
+/// Structural extent checks can decline this zero before normal-form recognition.
+pub(crate) fn unit_circle_zero() -> Real {
+    let sine = Real::e().sin();
+    let cosine = Real::e().cos();
+    &sine * &sine + &cosine * &cosine - Real::one()
+}
+
 /// An exact angle-addition zero outside the admitted normal-form frontier.
 /// Terminal-policy tests must consume an actual unresolved decision.
 pub(crate) fn terminally_unresolved_zero() -> Real {

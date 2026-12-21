@@ -5933,6 +5933,9 @@ completion. The repository-wide audit remains active.
 
 ## Hyperlimit axis-aligned box predicates
 
+The [December follow-up](#hyperlimit-box-dimension-and-retained-facts-21-december-2026)
+reproduced and fixed the planar extent issue described in this historical review.
+
 Baseline: `40ffaf5a2`. Read all 1,822 lines of
 `crates/hyperlimit/src/predicates/aabb.rs`, including every public/private query,
 the relation enum, rational-borrowing helpers, receipt bookkeeping, all eighteen
@@ -44554,6 +44557,71 @@ workflow checks were waived.
 Local evidence branch `rustdoc-vtm-docs-20261221` at
 `b3555d56839b1202bcbdb1c67c68481f2c6d1129` retains `docs/evidence/2026-12-21-vtm-docs`
 (72 files, 328,767 bytes, digest `5e364bd64f40b1bcca280b8424aa5edfc2617312cb0807c8cb4980d31738a117`).
+
+## Hyperlimit box dimension and retained facts (21 December 2026)
+
+At `23920be7eb800b2a2602dfcba12d19c0e502309a`, revisited the
+[2D box finding](#hyperlimit-axis-aligned-box-predicates). Hyperlimit owns
+the distinction between nonempty contact and positive-area intersection
+for closed planar boxes with arbitrarily ordered Real endpoints. The
+relevant properties are P1, P3, P4, P6, P8–P11, P19 and P35–P37.
+
+The original 18 box and five fact tests passed. Three new tests failed.
+With the other box spanning −2 to 2 on each axis, a contained segment of
+width `sin(e)^2 + cos(e)^2 - 1` received exact Overlapping despite a
+decided zero width. An unresolved angle-addition zero gave approximate
+Overlapping after terminal equality. A point snapshot supplied for a
+resized rectangle gave exact Touching despite positive area.
+
+In `crates/hyperlimit/src/predicates/aabb.rs` the classifier now retains
+both zero-extent flags from the existing normalization in
+`crates/hyperlimit/src/predicates/interval.rs`. It still stops at the first
+separation or Unknown. Otherwise a collapsed axis or endpoint contact
+leaves zero area. The public interval convention for contained singletons
+is unchanged. The box overload accepts the existing fact arguments for
+compatibility and ignores their values. The ordinary path retains the
+two structural scans to preserve scalar query order. Reviewed the affected
+exports in `crates/hyperlimit/src/lib.rs`, labels in
+`crates/hyperlimit/src/classify.rs` and fixture sharing between
+`crates/hyperlimit/src/geometry/facts.rs` and
+`crates/hyperlimit/src/test_support.rs`. Updated
+`crates/hyperlimit/README.md` and `crates/hyperlimit/CHANGELOG.md`.
+
+Both revisions passed the integer clipping oracle for all 6,561 ordered
+box pairs on a three-by-three grid under each policy. Dispatch tests on
+both revisions counted three comparisons on early x rejection and eight
+for a contained segment. Structural box and displacement counts were
+two each on the ordinary path and zero with supplied facts. The three
+regressions now pass, including strict retry after approximation and a
+late y separation with an approximate receipt.
+
+Reviewed `crates/hyperlimit/STACK_PREDICATE_AUDIT.md` and
+`crates/hyperlimit/STACK_RETAINED_FACT_AUDIT.md`. Traced current ordered
+box queries and projected crossing and contact decisions. Checked the
+302 historical entries by name and path. The 182 same-path, eight
+elsewhere and 112 unmatched entries measure spelling matches only.
+Proof reuse and API completeness require separate review. Reviewed `crates/hyperlimit/plots.md` and the generated
+sections of `crates/hyperlimit/benchmarks.md` against their producers. Both
+new checks in `crates/hyperlimit/tests/readme.rs` failed before correcting
+the legend and the timing description. The 256 stored timing rows and 44
+rounded comparisons passed consistency checks. No historical performance
+or memory result was requalified.
+
+Formatting, all-target Hyperlimit Clippy with all features and warnings
+denied, 435 all-feature tests including doctests, 27 focused tests each
+without defaults and on WASI, and eight box benchmark smoke cases passed.
+Five Hypercurve box tests, three Hypermesh arrangement tests, four layout
+tests, two report example tests and 23 Perf Atlas tests passed. With all
+features and with defaults disabled, public and private Rustdoc passed
+with warnings denied. Each JSON inventory covered 247 fields and flagged
+only 328 derived members. All 328 passed on 117 defining pages in each
+build. Test expansion checks covered 275 and 262 library tests respectively
+and four guide tests. These checks do not establish repository-wide semantic
+coverage. The owner waived the full workflow matrix.
+
+Local evidence branch `rustdoc-predicate-review-20261221` at
+`91e581d60a0d352f48687c807310456b0afe88e7` retains `docs/evidence/2026-12-21-predicate-review`
+(34 files, 274,476 bytes, digest `23b0568a6d85cd726109c1f19dbca9f89279305c002316d6fc25caa207e35411`).
 
 ## Next work
 

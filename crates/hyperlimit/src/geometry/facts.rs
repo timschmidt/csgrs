@@ -617,15 +617,6 @@ mod tests {
         Point2::new(hyperreal::Real::from(x), hyperreal::Real::from(y))
     }
 
-    /// Construct sin(e)^2 + cos(e)^2 - 1 for structural-only unknown checks.
-    /// This mathematical zero can be recognized by stronger normal-form work;
-    /// the tests below specifically expect these cheap fact queries to decline.
-    fn terminal_zero() -> hyperreal::Real {
-        let sine = hyperreal::Real::e().sin();
-        let cosine = hyperreal::Real::e().cos();
-        &sine * &sine + &cosine * &cosine - hyperreal::Real::one()
-    }
-
     #[test]
     /// Check duplicate, horizontal and dense displacement masks against integer geometry.
     fn point_displacement_facts_track_duplicate_and_axis_cases() {
@@ -771,7 +762,7 @@ mod tests {
     /// Require unresolved scalar zero support to survive displacement, segment, box and triangle summaries.
     fn structural_facts_keep_unknown_zero_status_conservative() {
         let origin = p2(0, 0);
-        let unknown = terminal_zero();
+        let unknown = crate::test_support::unit_circle_zero();
         let uncertain = Point2::new(unknown.clone(), unknown.clone());
         let displacement = point2_displacement_facts(&origin, &uncertain);
 

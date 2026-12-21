@@ -663,7 +663,7 @@ impl Aabb3PointLocation {
 pub enum Aabb2Intersection {
     /// The boxes have no point in common.
     Disjoint,
-    /// The boxes touch at a boundary point or boundary interval only.
+    /// The intersection has zero area, including a point or segment strictly inside a box.
     Touching,
     /// The boxes overlap with positive area.
     Overlapping,

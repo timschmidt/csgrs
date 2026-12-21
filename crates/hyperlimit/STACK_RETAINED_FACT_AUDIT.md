@@ -2,6 +2,36 @@
 
 Audit date: 2026-07-28
 
+## Follow-up on 2026-12-21
+
+The registry, call graphs, size observations and measurements below describe
+the July source. A comparison with tracked Rust declarations under each
+crate's `src/` found the following matches by spelling. Counts are per
+registry entry, including repeated names.
+
+| Crate | July entries | Same path | Elsewhere only | No declaration match |
+| --- | ---: | ---: | ---: | ---: |
+| Hyperreal | 49 | 48 | 0 | 1 |
+| Hyperlattice | 20 | 20 | 0 | 0 |
+| Hyperlimit | 64 | 56 | 8 | 0 |
+| Hypercurve | 169 | 58 | 0 | 111 |
+
+The eight Hyperlimit entries are four pairs of `DecisionTrace` and
+`UnknownDecision`, now shared in [predicates/decision.rs](src/predicates/decision.rs).
+Matching a name does not verify its semantics. Missing declarations can
+include imported aliases. For example, [Hypercurve](../hypercurve/src/bezier_parameter.rs)
+uses Hypersolve's `UnivariateSturmPoint` as `SturmPointEvidence`. The scan
+does not expand macros or inventory additions since July.
+
+One current exception to the scheduling description below concerns
+[`Aabb2Facts`](src/geometry/facts.rs). A snapshot has no corner identity
+and can lack a structural proof of zero area. The [2D intersection
+classifier](src/predicates/aabb.rs) retains the zero extents decided while
+ordering endpoints. Even a segment strictly inside a rectangle gives
+`Touching`. The facts overload skips the initial scans and ignores snapshot
+values. The normal entry point retains both scans in their original order.
+Neither path promotes a terminal approximation to certified contact.
+
 ## Scope and method
 
 This audit follows retained numerical structure from `hyperreal::Real` through

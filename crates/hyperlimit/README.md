@@ -161,10 +161,16 @@ as the plain predicates.
 | Point/AABB | `classify_point_aabb2`, `classify_point_aabb3`, `point_in_aabb2`, `point_in_aabb3` |
 | AABB/AABB | `classify_aabb2_intersection`, `classify_aabb3_intersection`, `aabb2s_intersect`, `aabb3s_intersect` |
 | Ordered AABBs | `ordered_aabb2s_intersect_coordinates`, `point_in_ordered_aabb2_coordinates`, `ordered_aabb3_contains`, `ordered_aabb3s_intersect`, `point_in_ordered_aabb3_relative_interior` |
-| Reuse box facts | `aabb2_facts`, `classify_aabb2_intersection_with_facts`, `point_in_triangle2_aabb` |
+| Box structure and triangle bounds | `aabb2_facts`, `point_in_triangle2_aabb` |
 | Compare squared distances | `compare_point2_distance_squared`, `compare_point3_distance_squared`, `compare_point_segment2_distance_squared`, `compare_point_line3_distance_squared`, `compare_point_segment3_distance_squared`, `compare_point_triangle3_distance_squared`, `compare_point_plane_distance_squared` |
 | Circle relations | `classify_circle_line2`, `classify_circle_segment2` |
 | Sphere relations | `classify_point_sphere3`, `classify_sphere3_intersection`, `classify_aabb3_sphere_intersection` |
+
+For 2D boxes, `Touching` includes a point or segment strictly inside another
+box. Only positive-area intersection gives `Overlapping`. The compatibility
+entry point `classify_aabb2_intersection_with_facts` skips the structural
+scans and ignores the supplied snapshots. Both paths use the current corners
+and preserve any approximate qualification.
 
 ### Planes and exact constructions
 
