@@ -455,6 +455,185 @@ fn cone_generator_image(heights: &[i64], collapsed_patch: bool) -> Curve3 {
     Curve3::tensor_image(patch, source.into()).unwrap()
 }
 
+/// S(u,v) = (u,v,2v−1) meets z = 0 exactly along v = 1/2.
+fn midline_patch() -> Surface {
+    Surface::rational_bezier(
+        [0, 1]
+            .map(|v| [0, 1].map(|u| pi(u, v, 2 * v - 1)).to_vec())
+            .to_vec(),
+        vec![vec![Real::one(); 2]; 2],
+    )
+    .unwrap()
+}
+
+/// Only the first span lies in z = 0. Its final UV point and the next
+/// span's start differ at the same authored knot. A closed spatial
+/// interval cannot select the left germ. Restricting the operand
+/// first gives each half its own one-sided endpoint at the jump.
+#[test]
+fn tensor_plane_overlap_requires_an_evaluable_knot() {
+    let source = hypercurve::Curve2::try_nurbs(
+        1,
+        [(0, 1), (1, 1), (1, 2), (2, 2)]
+            .map(|(x, y)| hypercurve::Point2::new(q(x, 2), q(y, 2)))
+            .to_vec(),
+        vec![Real::one(); 4],
+        [2, 2, 5, 5, 8, 8].map(Real::from).to_vec(),
+    )
+    .unwrap();
+    let curve = Curve3::tensor_image(midline_patch(), source).unwrap();
+    let plane = plane(Point3::origin(), Vector3::x(), Vector3::y());
+    for (operand, inside, outside) in [(curve.clone(), 1, 5), (curve.reversed().unwrap(), 5, 1)] {
+        let trim = |a| {
+            operand
+                .restrict_source(ParameterRange::new(q(a, 8).into(), q(a + 2, 8).into()).unwrap())
+                .unwrap()
+        };
+        assert!(matches!(
+            plane.intersect_curve(&trim(inside)).unwrap(),
+            CurveSurfaceIntersection::Contained
+        ));
+        assert!(matches!(
+            plane.intersect_curve(&trim(outside)).unwrap(),
+            CurveSurfaceIntersection::None
+        ));
+        let knot = operand.point_at(&q(1, 2).into()).unwrap_err();
+        assert!(
+            matches!(&knot, GeometryError::PlanarCurve(hypercurve::ExactCurveError::Blocked(cause))
+                if cause.reason() == hypercurve::UncertaintyReason::Boundary)
+        );
+        assert_eq!(plane.intersect_curve(&operand).unwrap_err(), knot);
+
+        for (a, b, contained) in [(0, 4, inside == 1), (4, 8, inside == 5)] {
+            let side = operand
+                .restrict_source(ParameterRange::new(q(a, 8).into(), q(b, 8).into()).unwrap())
+                .unwrap();
+            let endpoint = side.point_at(&q(1, 2).into()).unwrap();
+            let expected = if contained {
+                p(q(1, 2), q(1, 2), Real::zero())
+            } else {
+                p(q(1, 2), Real::one(), Real::one())
+            };
+            assert!(endpoint.coincides_with(&expected.into()).unwrap());
+            let result = plane.intersect_curve(&side).unwrap();
+            assert!(matches!(
+                (contained, result),
+                (true, CurveSurfaceIntersection::Contained)
+                    | (false, CurveSurfaceIntersection::None)
+            ));
+        }
+    }
+}
+
+/// With a continuous joint at t = 5 the plane contains u in [1/8,1/2]
+/// after trimming. Check both the retained and the local unit chart.
+#[test]
+fn tensor_plane_overlap_keeps_both_trim_charts() {
+    let source = hypercurve::Curve2::try_nurbs(
+        1,
+        [(0, 1), (1, 1), (2, 2)]
+            .map(|(u, v)| hypercurve::Point2::new(q(u, 2), q(v, 2)))
+            .to_vec(),
+        vec![Real::one(); 3],
+        [2, 2, 5, 8, 8].map(Real::from).to_vec(),
+    )
+    .unwrap();
+    let curve = Curve3::tensor_image(midline_patch(), source).unwrap();
+    let plane = plane(Point3::origin(), Vector3::x(), Vector3::y());
+    for (operand, reverse) in [(curve.clone(), false), (curve.reversed().unwrap(), true)] {
+        let trim = ParameterRange::new(q(1, 8).into(), q(7, 8).into()).unwrap();
+        for (part, outer) in [
+            (operand.restrict_source(trim).unwrap(), 1),
+            (operand.subcurve(&q(1, 8), &q(7, 8)).unwrap(), 0),
+        ] {
+            let CurveSurfaceIntersection::Overlap(range) = plane.intersect_curve(&part).unwrap()
+            else {
+                panic!("expected a proper closed overlap")
+            };
+            let limits = if reverse {
+                [(4, 4), (8 - outer, 1)]
+            } else {
+                [(outer, 1), (4, 4)]
+            };
+            for (end, (t, u)) in [range.start(), range.end()].into_iter().zip(limits) {
+                assert!(equal(end, q(t, 8)));
+                assert!(
+                    part.point_at(end)
+                        .unwrap()
+                        .coincides_with(&p(q(u, 8), q(1, 2), Real::zero()).into())
+                        .unwrap()
+                );
+            }
+            let retained = part.restrict_source(range).unwrap();
+            assert!(matches!(
+                plane.intersect_curve(&retained).unwrap(),
+                CurveSurfaceIntersection::Contained
+            ));
+        }
+    }
+}
+
+/// The source visits the apex for an entire knot span, returns below
+/// the cone, then crosses the apex again on its final linear span.
+/// The two closed components must survive reversal and restriction.
+#[test]
+fn cone_generator_retains_a_whole_apex_span_and_an_upper_interval() {
+    let cone = Surface::cone(
+        Point3::origin(),
+        Vector3::x(),
+        Vector3::y(),
+        Vector3::z(),
+        (Real::pi() / Real::from(4)).unwrap(),
+    )
+    .unwrap();
+    for collapsed in [false, true] {
+        let generator = cone_generator_image(&[-1, 1], collapsed);
+        let source = hypercurve::Curve2::try_nurbs(
+            1,
+            [0, 1, 1, 0, 2]
+                .map(|u| hypercurve::Point2::new(q(u, 2), q(1, 2)))
+                .to_vec(),
+            vec![Real::one(); 5],
+            [2, 2, 4, 6, 10, 12, 12].map(Real::from).to_vec(),
+        )
+        .unwrap();
+        let curve =
+            Curve3::tensor_image(generator.tensor_geometry().unwrap().surface.clone(), source)
+                .unwrap();
+        for (operand, bounds) in [
+            (curve.clone(), [(2, 4), (9, 10)]),
+            (curve.reversed().unwrap(), [(0, 1), (6, 8)]),
+        ] {
+            let CurveSurfaceIntersection::Components(parts) =
+                cone.intersect_curve(&operand).unwrap()
+            else {
+                panic!("two separated intervals")
+            };
+            assert!(parts.points().is_empty());
+            assert_eq!(parts.overlaps().len(), 2);
+            for (range, (a, b)) in parts.overlaps().iter().zip(bounds) {
+                assert!(equal(range.start(), q(a, 10)));
+                assert!(equal(range.end(), q(b, 10)));
+                for (end, t) in [(range.start(), a), (range.end(), b)] {
+                    let h = i64::from(t == 0 || t == 10);
+                    assert!(
+                        operand
+                            .point_at(end)
+                            .unwrap()
+                            .coincides_with(&pi(h, 0, h).into())
+                            .unwrap()
+                    );
+                }
+                let retained = operand.restrict_source(range.clone()).unwrap();
+                assert!(matches!(
+                    cone.intersect_curve(&retained).unwrap(),
+                    CurveSurfaceIntersection::Contained
+                ));
+            }
+        }
+    }
+}
+
 /// The double cone contains every generator here. The native cone contains
 /// exactly those parameters with h(t) ≥ 0, including isolated apex visits.
 #[test]

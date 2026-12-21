@@ -2670,8 +2670,13 @@ fn native_arc_parameter_error(curve: &Curve2, cause: CurveError) -> ExactCurveEr
 }
 
 impl Curve2 {
-    /// Computes exact contact, overlap, and blocker evidence against another
-    /// curve immediately. Rational multi-span dispatch reserves one entry
+    /// Computes exact contact, overlap, parameter component and blocker
+    /// evidence against another curve. A pole-free rational span constant
+    /// at a point of a selected polynomial graph can contribute a whole
+    /// range paired with one graph parameter. Inspect
+    /// [`CurveIntersectionResult2::parameter_components`] for these visits.
+    ///
+    /// Rational multi-span dispatch reserves one entry
     /// per span pair, including pairs later rejected by certified bounds.
     /// An unrepresentable count or failed pair-table reservation returns
     /// a `StorageUnavailable` blocker identifying both families.

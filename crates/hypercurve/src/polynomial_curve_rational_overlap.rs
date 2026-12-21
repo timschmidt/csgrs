@@ -1,4 +1,4 @@
-//! Common rational supports are split into monotone source-abscissa charts.
+//! Common rational supports yield point components or monotone abscissa charts.
 
 use super::*;
 use crate::curve::CurveSourceSpan2;
@@ -188,12 +188,15 @@ type Sections = (
 /// Split a common rational support at stationary abscissas and clip each monotone visit
 /// to the selected graph. Inside a slab without branch events one interior fiber check
 /// identifies the branch. Other components may still contribute isolated endpoint hits.
-/// A constant abscissa declines this chart.
+/// With a constant abscissa, require the entire rational image to be a
+/// point before pairing its span with the matching selected graph visit.
+/// A nonconstant vertical trace still declines this chart.
 pub(super) fn intersect(
     branch: &Curve2,
     input: Span<'_>,
     branch_first: bool,
     policy: &CurveContext,
+    components: &mut Vec<CurveIntersectionParameterComponent2>,
 ) -> ExactCurveResult<Option<Sections>> {
     let basis = input.rational.homogeneous_power_basis().map_err(invalid)?;
     let dx = polynomial_subtract(
@@ -201,8 +204,48 @@ pub(super) fn intersect(
         &polynomial_multiply(&basis.x_numerator, &polynomial_derivative(&basis.weight)),
     );
     if polynomial_is_zero(&dx, policy)? {
-        // A constant-abscissa trace needs a vertical/collapsed section contract.
-        return Ok(None);
+        // The discovery envelope already excludes original denominator
+        // zeros. Check both homogeneous residuals before using one value
+        // in the original image chart to select the graph fiber.
+        let rational = crate::BezierSubcurve2::Rational(input.rational.clone());
+        if decided(Ok(rational.point_image(policy)))?.is_none() {
+            return Ok(None);
+        }
+        let point = input
+            .span
+            .curve()
+            .point_at_with_policy(input.range.start(), policy)?
+            .into_value();
+        if let Some(x) = branch_parameter(branch, &point, input.source_x, policy)?
+            && decided(Ok(point.same_point(
+                &branch.point_at_with_policy(&x, policy)?.into_value(),
+                policy,
+            )))?
+        {
+            let visit = CurveParameterSet2::Single(x);
+            let span = CurveParameterSet2::Range(if input.span.fragment.source_is_reversed() {
+                CurveParameterRange2::new_validated(
+                    input.range.end().clone(),
+                    input.range.start().clone(),
+                )
+            } else {
+                input.range.clone()
+            });
+            let (first_span_index, first_parameters, second_span_index, second_parameters) =
+                if branch_first {
+                    (0, visit, input.index, span)
+                } else {
+                    (input.index, span, 0, visit)
+                };
+            components.push(CurveIntersectionParameterComponent2 {
+                first_span_index,
+                second_span_index,
+                first_parameters,
+                second_parameters,
+                point,
+            });
+        }
+        return Ok(Some((Vec::new(), Vec::new())));
     }
     let (lower, upper) = input
         .envelope

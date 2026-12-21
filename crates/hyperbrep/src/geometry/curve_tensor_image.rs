@@ -1,12 +1,13 @@
-//! Complete contacts between retained tensor-image curves and further surfaces.
+//! Exact contacts between retained tensor-image curves and further surfaces.
 //!
 //! A tensor-image curve is `S(c(t))` for a UV source `c` on a positive-weight
 //! tensor `S`. A plane or implicit analytic carrier `F` meets it exactly where
 //! `c` meets the zero set of the pulled-back polynomial `G = W^k F(S/W)` on the
-//! unit square. Hypersolve decomposes that zero set completely; Hypercurve
-//! intersects `c` with every resulting branch and locates isolated points on
-//! `c`. A generated nonrational edge therefore remains intersectable with a
-//! third surface without fitting, sampling or materializing coordinates.
+//! unit square. For a nonzero pullback, Hypercurve intersects the active
+//! source with each branch of the decomposition and locates isolated points
+//! on it. A cone also requires a nonnegative axial height. Unresolved
+//! topology, unsupported pairs and ambiguous knot evaluations propagate
+//! before the caller receives a contact set.
 
 use super::curve_implicit::ImplicitCarrier;
 use super::curve_plane::assemble;
@@ -46,7 +47,9 @@ pub(super) fn intersect_tensor_image(
     Some(intersect(curve, image, &equation, cone))
 }
 
-/// Intersect the UV source with the complete pullback zero set and transport its contacts to the spatial chart.
+/// Transport contacts from the restricted UV source to the spatial chart.
+/// A zero polynomial covers the patch before any cone height restriction.
+/// Closed spline spans need a unique value at each knot before assembly.
 fn intersect(
     curve: &Curve3,
     image: &TensorCurve3,
@@ -146,7 +149,19 @@ fn intersect(
                 (first, second)
             };
             match start.compare(&end)? {
-                Ordering::Less => overlaps.push(ParameterRange::new(start, end)?),
+                Ordering::Less => {
+                    // A local closed span certifies just one side of a knot.
+                    // Check the spatial chart before assembly can merge spans
+                    // and hide an ambiguous endpoint inside a larger range.
+                    if matches!(
+                        source.family(),
+                        CurveFamily2::Nurbs | CurveFamily2::PolynomialBSpline
+                    ) {
+                        curve.point_at(&start)?;
+                        curve.point_at(&end)?;
+                    }
+                    overlaps.push(ParameterRange::new(start, end)?);
+                }
                 Ordering::Equal => push(start, CurveSurfaceContactKind::Boundary, &mut points)?,
                 Ordering::Greater => {}
             }

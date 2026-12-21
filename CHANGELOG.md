@@ -6,6 +6,11 @@ Changes since 0.20.1; versions 0.21 and 0.22 were not published. Caller-facing
 migrations, including changed serialized output, are listed in
 [docs/MIGRATIONS.md](docs/MIGRATIONS.md).
 
+- HyperBREP preserves whole apex intervals when clipping tensor-image
+  curves to a cone. A closed spline overlap that would require choosing
+  one side of a discontinuous knot now reports the evaluation error.
+  See the [migration](docs/MIGRATIONS.md#constant-spans-and-tensor-overlaps-2026-12-21).
+
 - Go and Python can release real bounds directly. Python keeps borrowed
   scalar owners live through packing and native calls. Native TypeScript
   guards handle reuse and loader replacement. See the

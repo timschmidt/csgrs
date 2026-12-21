@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- A rational span constant at a point of a selected polynomial graph
+  can now return its entire parameter range paired with one graph
+  visit. The original denominator must stay nonzero on that range.
+
 - Parallel intersections now retain isolated crossings alongside a
   shared rational arc. Rebuilding the arc independently or reversing
   its traversal preserves the distinct parameter pairs at a node.

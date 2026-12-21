@@ -5308,8 +5308,14 @@ impl Surface {
     /// from the exact projection along the extrusion direction.
     /// Full revolutions of such profiles use the exact quotient map to
     /// squared axis distance and height, again returning complete contacts.
-    /// Tensor-image curves against planes and these implicit carriers use the
-    /// complete UV decomposition of the pulled-back surface equation.
+    /// Tensor-image curves against planes, spheres, cylinders, cones and
+    /// ring tori use the pulled-back surface equation on the UV square.
+    /// A closed spline overlap needs an unambiguous value at each included
+    /// knot. For a cone, a continuous generator can be split at the exact
+    /// apex preimage to retain only nonnegative axial heights. A constant
+    /// apex span contributes its full interval. Unsupported UV intersections,
+    /// unresolved knot values or unavailable apex preimages can prevent
+    /// completion.
     /// Finite lines against rational Bézier tensors intersect the pullbacks of
     /// two planes through the line and keep selected rational-form parameters.
     /// Unsupported curve/surface pairs fail with

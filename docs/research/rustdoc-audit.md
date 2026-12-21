@@ -48057,6 +48057,112 @@ Local evidence branch `rustdoc-generated-member-notes-20261221` at
 `06d50375147ce72a90dd48285ba4f7f03a354b85` retains `docs/evidence/2026-12-21-generated-member-notes`
 (90 files, 333,328 bytes, digest `cfbe7c023a1ac3a9861542253687fcbcf840b83d9dcbf9e389d57b904bf243ac`).
 
+## Constant spans and tensor overlaps (21 December 2026)
+
+Reviewed the exact contact and continuation rules on `3bc257d3b`
+under P6, P14–P15, P17–P20, P30 and P35–P37. The witnesses use
+finite, positive-weight tensor patches and bounded UV curves.
+They also distinguish a rational span with a removable singularity
+from a closed trim excluding it.
+
+### Point components on a graph
+
+Read `crates/hypercurve/src/polynomial_curve_rational.rs` and
+`crates/hypercurve/src/polynomial_curve_rational_overlap.rs`.
+Followed dispatch, local charts and component publication in
+`crates/hypercurve/src/curve_intersection.rs` and
+`crates/hypercurve/src/curve_support_intersection.rs`. Checked
+the denominator test in `crates/hypercurve/src/rational_bezier_general.rs`
+and the homogeneous residuals in `crates/hypercurve/src/bezier_split.rs`.
+
+An identically vanishing substitution and a constant abscissa used
+to decline the entire pair. The graph equation alone cannot choose
+an ordinate. After proving the denominator nonzero on the admitted
+range, the solver checks both homogeneous coordinate residuals.
+For a point image it evaluates the original fragment, recovers the
+abscissa in the graph chart and compares against the selected fiber.
+Only equality yields a Cartesian component with the full oriented
+local range and one graph visit. The nonconstant vertical case still
+declines. Other spans keep their isolated pairs and correspondences.
+
+The new cases in `crates/hypercurve/tests/polynomial_rational_sections.rs`
+reproduced two unsupported results. A weighted spline at (0,1)
+now selects only the upper semicircle, in both orders and under
+both policies. The paired parameters reconstruct the original
+[2,8] and trimmed [3,6] charts. A rational image (0,W,W) with
+W = 2t−1 still blocks across the zero. Its [0,1/4] restriction
+now succeeds.
+
+### Closed tensor intervals
+
+Read `crates/hyperbrep/src/geometry/curve_tensor_image.rs`,
+`crates/hyperbrep/src/geometry/tensor_image_location.rs` and
+`crates/hyperbrep/tests/tensor_image_contacts.rs`. Traced the
+relevant entry points in `crates/hyperbrep/src/geometry.rs`,
+`crates/hyperbrep/src/geometry/tensor_image.rs`,
+`crates/hyperbrep/src/geometry/planar_image.rs` and
+`crates/hyperbrep/src/geometry/curve_plane.rs`.
+`crates/hypercurve/src/curve_subdivision.rs` already clips the
+source spans and validates one-sided endpoint witnesses.
+
+On the patch (u,v,2v−1) the old result included a jump where
+`point_at` reported `Boundary`. Each closed spline range from a
+branch now replays both spatial ends before merging. The intact
+curve reports the same blocker. Trimming at the jump first retains
+(1/2,1/2,0) on one side and (1/2,1,1) on the other. A continuous
+knot instead admits the full plane overlap on u in [1/8,1/2].
+The trimmed and local unit charts give the same spatial endpoints
+through reversal, restriction and another intersection.
+
+The generator (h,0,h) has knot heights −1,0,0,−1,1 at 2,4,6,10,12.
+The regular patch formerly blocked before cone clipping. The apex
+span and last crossing now give exactly [1/5,2/5] and [9/10,1]
+in the unit chart, also on a collapsed patch. Reversal yields
+[0,1/10] and [3/5,4/5]. Each interval reenters as a contained
+curve. The discontinuous generator refusal remains covered.
+
+### Verification and limits
+
+The all-feature Linux run passed 124 HyperBREP integration tests,
+63 Hypercurve integration tests, 13 HyperBREP IO exchange tests,
+53 HyperBREP unit tests and four Hypercurve unit tests. One replay child is counted only in
+its parent test. During the longer suites a separate probe checked
+one-sided trims. Adding those assertions to the knot regression
+changed the patch recorded at the start of the run. The final
+comparison caught that change. Verified the difference was confined
+to that test and rechecked its full 15-test suite in both configurations.
+The joint build with default features disabled passed 43 cases.
+WASI Preview 1 passed eight focused tests. Formatting and Clippy
+passed with the final test rechecked. See the [development measurements](feature-tradeoffs.md#constant-spans-and-tensor-overlaps-21-december-2026).
+
+Public and private Rustdoc passed with warnings denied. Checked the
+rendered graph, cone, knot and fixture descriptions. Counts below
+exclude generated trait members. The declaration, authored trait
+implementation and named export inventories have no missing prose.
+
+| Configuration | Declarations | Trait members | Named exports |
+| --- | ---: | ---: | ---: |
+| Hypercurve without defaults | 12,242 | 158 | 266 |
+| Hypercurve all features | 12,869 | 175 | 315 |
+| Hypercurve with all-feature tests | 13,896 | 182 | 315 |
+| HyperBREP without defaults | 4,763 | 160 | 185 |
+| HyperBREP all features | 4,871 | 170 | 191 |
+| HyperBREP with all-feature tests | 5,030 | 170 | 191 |
+
+All 2,947 Hypercurve and 446 HyperBREP library test registrations
+matched documented expansions. The two integration targets had
+22 and 15 documented tests, 11 and 16 documented declarations
+respectively, and no derived methods. Ordinary library derived
+checks passed in both views. Hidden test-build `Eq::assert_fields_are_eq`
+signatures still lack inline prose in 110 and 60 places. Verified
+all 170 supplementary links and the annotated copies against the
+original signatures. These checks cover the named builds and paths.
+The repository-wide source review remains open.
+
+Local evidence branch `rustdoc-constant-spans-tensor-overlaps-20261221` at
+`1f1f0c213d0f06ef90796593ea5a4d86c7c97a1c` retains `docs/evidence/2026-12-21-constant-spans-tensor-overlaps`
+(82 files, 363,986 bytes, digest `f7d21aeefe7b123d782d787d863587a06f0a6c8602ff6ba45d547bd1bc8877a4`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -48171,9 +48277,9 @@ the complete authored source would leave the patch. Trace diagnostic
 precedence when a tensor pullback has both an overlap and incomplete span
 pairs. Check whether two complete projections covering all three axes suffice
 to certify a whole-domain inverse after the third projection declines.
-Compare tensor overlap endpoints on a proper spatial trim with the plane
-consumer’s clipping and one-sided knot validation. Check apex preimages
-spanning whole spline intervals.
+Follow selected non-scalar trims through closed tensor overlaps.
+Check native replay of mixed apex intervals and isolated visits on
+piecewise generators with nonuniform rational weights.
 Trace denied polynomial identity proofs through
 the section-image fallback.
 Follow resource refusals across the individual fragment attempts in the general

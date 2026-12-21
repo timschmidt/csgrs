@@ -14,6 +14,32 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Constant spans and tensor overlaps (21 December 2026)
+
+Keep the [point components and knot checks](rustdoc-audit.md#constant-spans-and-tensor-overlaps-21-december-2026).
+When a common rational support has constant graph abscissa, Hypercurve
+checks the homogeneous residuals and stores one parameter product per
+matching span. HyperBREP evaluates both ends of each positive-length
+spline overlap before merging. Revisit shared endpoint work on long
+continuous knot sequences while preserving the one-sided error cases.
+
+Three single-threaded runs per Linux development harness gave these
+median elapsed times and maximum process RSS. The comparison uses
+the same two existing tests in each pair. The additional cases had
+no successful baseline.
+
+| Workload | Before, ms | After, ms | Before, KiB | After, KiB |
+| --- | ---: | ---: | ---: | ---: |
+| Spline charts and other circle branches | 53.48 | 52.61 | 19,080 | 19,044 |
+| Cone generator and knot refusal | 122.80 | 122.14 | 28,908 | 28,900 |
+| Two constant-span regressions | — | 31.26 | — | 17,376 |
+| Three tensor regressions | — | 931.60 | — | 30,228 |
+
+The planar test executable grew by 8,576 bytes and the spatial one by
+48,416 bytes. These include test changes and one extra spatial case.
+Builds ran concurrently. These observations establish neither a speed
+improvement nor a shipped size or memory bound.
+
 ### Hypercurve crossings on shared arcs (21 December 2026)
 
 Keep the [ordered crossing checks](rustdoc-audit.md#crossings-on-shared-arcs-21-december-2026).

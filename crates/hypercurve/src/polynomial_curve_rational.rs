@@ -247,7 +247,8 @@ fn append_contact(
 
 /// Intersect a selected graph with the rational spans of the other operand under strict
 /// predicates. Check each isolated candidate against the selected graph point, and send
-/// identically vanishing substitutions to the monotone overlap solver. A missing rational
+/// identically vanishing substitutions to the common-support solver. A constant
+/// span contributes a parameter product only on its selected graph. A missing rational
 /// span or source chart declines this specialization for the whole pair.
 pub(super) fn intersect(
     first: &Curve2,
@@ -271,6 +272,7 @@ pub(super) fn intersect(
     let spans = curve.source_spans(policy, CurveOperation2::Intersection)?;
     let mut contacts = Vec::new();
     let mut overlaps = Vec::new();
+    let mut components = Vec::new();
     for (span_index, span) in spans.iter().enumerate() {
         let Some(rational) =
             decided(CurveSupport2::from_fragment(&span.fragment).exact_rational_component(policy))?
@@ -303,6 +305,7 @@ pub(super) fn intersect(
                 },
                 branch_first,
                 policy,
+                &mut components,
             )?
             else {
                 return Ok(None);
@@ -408,7 +411,7 @@ pub(super) fn intersect(
             contacts: isolated.into(),
             overlaps: overlaps.into(),
             blockers: Arc::from([]),
-            parameter_components: None,
+            parameter_components: (!components.is_empty()).then(|| components.into()),
         }),
     }))
 }

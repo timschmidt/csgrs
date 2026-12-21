@@ -5,6 +5,23 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Constant spans and tensor overlaps (2026-12-21)
+
+Recompute cached intersections of constant rational spans with selected
+polynomial graphs. Inspect `CurveIntersectionResult2::parameter_components`
+even when the contact and overlap lists are empty. Use
+`Curve2::parameter_from_span` on both bounds of the free range before
+cutting the original spline. The other operand contributes a single
+graph visit. Keep the original denominator exclusions.
+
+For tensor images meeting a cone, retain every returned range. The
+curve can stay at the apex for an interval, leave the cone and return
+later. When a closed overlap requires an ambiguous spline knot,
+`Surface::intersect_curve` can now propagate the same boundary error
+as `Curve3::point_at`. Restricting the source first can select a
+one-sided endpoint even at the knot. The native geometry encoding
+is unchanged.
+
 ## Hypercurve crossings on shared arcs (2026-12-21)
 
 Recompute stored intersection and split results for self-crossing

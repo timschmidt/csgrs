@@ -1092,3 +1092,120 @@ fn polynomial_rational_sections_keep_degree_thirty_seven_source_relations() {
         &BivariatePolynomial::new(vec![y, vec![Real::one()]]),
     );
 }
+
+/// The point (0,1) lies on the upper semicircle alone. Its whole
+/// nonunit spline span pairs with x = 0 even after a proper trim.
+#[test]
+fn constant_rational_span_selects_one_graph_fiber() {
+    use hypercurve::CurveParameterSet2::{Range, Single};
+    let set = curves(circle_equation());
+    let [lower, upper] = set.curves() else {
+        panic!("expected two semicircles")
+    };
+    let point = Point2::from_values(0, 1);
+    let spline = Curve2::try_nurbs(
+        1,
+        vec![point.clone(); 2],
+        vec![1.into(), 3.into()],
+        [2, 2, 8, 8].map(Real::from).to_vec(),
+    )
+    .unwrap();
+    let trim = spline
+        .restrict_source(
+            CurveParameterRange2::try_new(Real::from(3).into(), Real::from(6).into()).unwrap(),
+        )
+        .unwrap();
+    let expected = CurvePoint2::from(point);
+    for policy in [
+        hypercurve::PredicatePolicy::STRICT,
+        hypercurve::PredicatePolicy::APPROXIMATE_512,
+    ] {
+        hypercurve::evaluate_under(policy, || {
+            for (source, lo, hi) in [(&spline, 2, 8), (&trim, 3, 6)] {
+                for (branch, count) in [(lower, 0), (upper, 1)] {
+                    for (a, b, first) in [(branch, source, true), (source, branch, false)] {
+                        let result = a.intersect_curve(b).unwrap();
+                        assert!(
+                            result.is_complete()
+                                && result.contacts().is_empty()
+                                && result.overlaps().is_empty()
+                        );
+                        assert_eq!(result.parameter_components().len(), count);
+                        if count == 0 {
+                            continue;
+                        }
+                        let part = &result.parameter_components()[0];
+                        assert!(part.point().coincides_with(&expected).unwrap());
+                        let (Single(x), Range(range), index) = (if first {
+                            (
+                                part.first_parameters(),
+                                part.second_parameters(),
+                                part.second_span_index(),
+                            )
+                        } else {
+                            (
+                                part.second_parameters(),
+                                part.first_parameters(),
+                                part.first_span_index(),
+                            )
+                        }) else {
+                            panic!("one graph visit paired with one span")
+                        };
+                        assert_eq!(x.compare(&Real::zero().into()).unwrap(), Ordering::Equal);
+                        assert!(
+                            branch
+                                .point_at(x)
+                                .unwrap()
+                                .coincides_with(&expected)
+                                .unwrap()
+                        );
+                        for (end, value) in [(range.start(), lo), (range.end(), hi)] {
+                            let t = source.parameter_from_span(index, end).unwrap();
+                            assert_eq!(
+                                t.compare(&Real::from(value).into()).unwrap(),
+                                Ordering::Equal
+                            );
+                            assert!(
+                                source
+                                    .point_at(&t)
+                                    .unwrap()
+                                    .coincides_with(&expected)
+                                    .unwrap()
+                            );
+                        }
+                    }
+                }
+            }
+        })
+        .certified()
+        .unwrap();
+    }
+}
+
+/// (0,W,W) with W = 2t−1 represents (0,1) away from the original
+/// denominator zero. Only a trim excluding it can be a closed fiber.
+#[test]
+fn constant_graph_fiber_preserves_the_original_pole() {
+    let source = Curve2::from(
+        hypercurve::RationalBezier2::from_homogeneous_controls(
+            [-1, 0, 1]
+                .map(|w| hypercurve::HomogeneousControl2::new(0.into(), w.into(), w.into()))
+                .to_vec(),
+        )
+        .unwrap(),
+    );
+    let set = curves(circle_equation());
+    let branch = &set.curves()[1];
+    assert!(
+        matches!(source.intersect_curve(branch), Err(hypercurve::ExactCurveError::Blocked(blocker))
+            if blocker.reason() == hypercurve::UncertaintyReason::Boundary)
+    );
+    let finite = source
+        .restrict_source(
+            CurveParameterRange2::try_new(Real::zero().into(), q(1, 4).into()).unwrap(),
+        )
+        .unwrap();
+    let result = finite.intersect_curve(branch).unwrap();
+    assert!(result.is_complete());
+    assert_eq!(result.parameter_components().len(), 1);
+}
