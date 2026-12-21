@@ -60,16 +60,18 @@ coverage gap tracked in the [audit ledger](../../../docs/research/rustdoc-audit.
 `cargo bench --bench retained_fuzz` uses its own deterministic seed generators
 under the two registered target names. It does not decode libFuzzer bytes or
 execute these targets' invariant checks. By default it probes 20,000 cases total
-across both targets and merges maximum historical target/seed probe times into
-`slow_performers.txt`. Rotation releases the fastest existing promotion and
-backfills from eligible history toward at most 100 cases. Each retained case
-gets a Criterion row; the aggregate row's fixed name does not guarantee 100 cases.
+across both targets and merges current and saved target/seed probe times by
+maximum in `slow_performers.txt`. Rotation releases up to one promotion
+with the lowest retained time and fills open slots from eligible history.
+Each promoted case gets a Criterion row. The aggregate row's fixed name
+does not guarantee 100 cases.
 
-With report writes enabled, refresh also updates `promoted_slow_offenders.txt`
-and the score section in `benchmarks.md`. The score is an arithmetic mean of
-fresh minimum probe times, despite the report's lexicase terminology. Its delta
-and change in delta do not establish comparable workloads or significant speed
-changes. Writes are best-effort and not transactional.
+With report writes enabled, refresh also updates `promoted_slow_offenders.txt`.
+For a nonempty selection it records the arithmetic mean of fresh per-case
+minima over five wall-clock probes in `benchmarks.md`. An empty selection
+leaves the previous score in place. Delta and change in delta do not establish
+comparable workloads or significant speed changes. Writes are best-effort
+and can succeed or fail independently.
 `HYPERLIMIT_SKIP_BENCHMARK_REPORTS` suppresses persistence and score probes, but
 initial collection and promotion re-probes still run. These timings do not
 check predicate completion or certainty.

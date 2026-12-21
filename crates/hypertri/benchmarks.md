@@ -1,7 +1,7 @@
 <!-- BEGIN promoted_slow_offender_score -->
 ## `promoted_slow_offender_score`
 
-Deterministic lexicase score for Hypertri's retained fuzz offenders. The score is the average current best-of-five replay time; lower is better. Delta compares with the previous score, and derivative is the change in delta.
+The Hypertri score is the arithmetic mean of the fastest of five wall-clock probes per promoted case, rounded down to whole nanoseconds. Delta compares the current mean with the previous baseline. The promoted cases can change between refreshes.
 
 <!-- promoted_slow_score_nanos: 70810 -->
 <!-- promoted_slow_previous_score_nanos: 73998 -->
@@ -12,7 +12,7 @@ Deterministic lexicase score for Hypertri's retained fuzz offenders. The score i
 | Cases scored | 100 |
 | Average score | 70.810 us |
 | Delta | -3.188 us |
-| Delta derivative | -6.917 us |
+| Change in delta | -6.917 us |
 
 | Rank | Current Time | Fuzz target | Input |
 | ---: | ---: | --- | --- |
@@ -29,16 +29,35 @@ Deterministic lexicase score for Hypertri's retained fuzz offenders. The score i
 
 <!-- END promoted_slow_offender_score -->
 
-
-
-
-
-
-
-
 # Hypertri Benchmarks
 
-This file is updated automatically by the benchmark binaries.
+Run the commands below from `crates/hypertri`. Give Hypertri its own
+Criterion directory so that other crates’ estimates stay out of this catalog.
+Use the same directory when regenerating it. For example, in a default workspace
+build, run the following command before either step.
+
+```sh
+export CRITERION_HOME="$PWD/../../target/criterion-hypertri"
+```
+
+Criterion timing runs attempt to refresh the catalog unless
+`HYPERTRI_SKIP_BENCHMARK_REPORTS` is set. The explicit regeneration command
+always attempts a write. With no estimates it can replace the tables with
+just the suite inventory. It leaves the promoted score above unchanged.
+
+## Reading the measurements
+
+- The [retained benchmark](fuzz/README.md#retained-performance-offenders)
+  times attempts under `APPROXIMATE_512`, including returned errors.
+  The score uses separate probes. The Criterion row `replay_promoted_100`
+  measures one pass through the selected cases, which can number fewer than 100.
+  An empty selection leaves the last published score in place.
+- In the current competitive suite, `hypertri_exact_prelifted` and
+  `hypertri_exact_spatial` start with exact dyadic lifts of binary64 inputs.
+  The predicate policy permits approximate decisions. The table records
+  elapsed time without a certainty receipt.
+- Each `real_representations/full_topology` iteration requires five successful
+  calls on translated fixtures. The row combines their costs.
 
 <!-- BEGIN COMPLETE BENCHMARK REPORT -->
 ## Complete generated benchmark report

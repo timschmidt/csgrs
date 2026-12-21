@@ -11,10 +11,16 @@
 
 mod duration;
 /// Skip retained-case sampling during metadata and smoke invocations.
+///
+#[doc(inline)]
 pub use crate::benchmark_report::metadata_only_invocation;
 /// Format a retained nanosecond count as a losslessly readable history cell.
+///
+#[doc(inline)]
 pub use duration::format_duration;
 /// Read a history cell, rounding a nonnegative decimal duration to the nearest nanosecond.
+///
+#[doc(inline)]
 pub use duration::parse_duration_nanos;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -201,6 +207,9 @@ fn time_case(target: &str, seed: u64, run_case: fn(&str, u64)) -> TimedCase {
 /// registered targets enter a replay. Existing promotions are re-timed even
 /// when report writing is disabled. With writing enabled, score comparisons
 /// use the caller's previous catalog if its promotion file already existed.
+/// A released pair cannot reenter during the same refresh. If the resulting
+/// set is empty, the promotion file can have no rows while the catalog still
+/// shows the last published score. No empty-set timing enters the baseline.
 /// Write failures are reported on stderr and the selected cases are returned.
 pub fn refresh(
     root: &Path,
@@ -274,11 +283,44 @@ fn format_signed_duration(nanos: i128) -> String {
     }
 }
 
-/// Extract the first backtick-delimited substring without interpreting escapes or Markdown.
-fn extract_tick_value(value: &str) -> Option<String> {
-    let start = value.find('`')? + 1;
-    let end = value[start..].find('`')? + start;
-    Some(value[start..end].to_owned())
+/// One timing row borrowed from a retained Markdown history. The seed-based
+/// benchmarks key by target and seed. Hyperreal also keys by family and permits
+/// general input text. Neither interpretation establishes replayability.
+pub struct HistoryRow<'a> {
+    /// Stored probe time rounded to whole nanoseconds.
+    pub nanos: u128,
+    /// Quoted family when present. Hyperreal requires this label for its merge key.
+    pub family: Option<&'a str>,
+    /// Target name or scalar operation, before any registry check.
+    pub operation: &'a str,
+    /// Original quoted input, before parsing a seed or scalar recipe.
+    pub input: &'a str,
+}
+
+impl<'a> HistoryRow<'a> {
+    /// Read a pipe-prefixed row, ignoring rank and trailing columns. Return
+    /// `None` for missing cells, an invalid [duration](parse_duration_nanos)
+    /// or unquoted operation or input. Only the first backtick pair in a cell
+    /// counts. Embedded pipes and Markdown escapes are unsupported.
+    pub fn parse(line: &'a str) -> Option<Self> {
+        let mut cells = line.strip_prefix('|')?.split('|');
+        let nanos = parse_duration_nanos(cells.nth(1)?.trim())?;
+        let family = extract_tick_value(cells.next()?);
+        let operation = extract_tick_value(cells.next()?)?;
+        let input = extract_tick_value(cells.next()?)?;
+        Some(Self {
+            nanos,
+            family,
+            operation,
+            input,
+        })
+    }
+}
+
+/// Borrow text between the first two backticks without interpreting Markdown escapes.
+fn extract_tick_value(value: &str) -> Option<&str> {
+    let (_, quoted) = value.split_once('`')?;
+    Some(quoted.split_once('`')?.0)
 }
 
 /// Parse an exact seed[...] wrapper containing a u64 decimal value, or return None.
@@ -288,26 +330,24 @@ fn parse_seed(input: &str) -> Option<u64> {
 
 /// Parse target/seed/timing columns from a prior human-readable Markdown history.
 ///
-/// Read failure returns an empty list. Only pipe-prefixed lines without --- or Rank
-/// are considered; malformed columns are skipped. Family and rank are ignored,
-/// target names are unchecked, and decimal durations round once to nanoseconds. No deduplication
-/// occurs until merging, and the input file is read in full without a size bound.
+/// Read failure returns an empty list. A pipe-prefixed row needs a duration,
+/// a backtick-delimited target and a quoted seed. These columns exclude table
+/// headers without reserving any header text in target names. Family and rank
+/// are ignored. Decimal durations round once to nanoseconds. The reader loads
+/// the entire file without a size bound and leaves deduplication to the merge.
 fn read_existing_cases(report_path: &Path) -> Vec<TimedCase> {
     let Ok(report) = fs::read_to_string(report_path) else {
         return Vec::new();
     };
     report
         .lines()
-        .filter(|line| line.starts_with('|') && !line.contains("---") && !line.contains("Rank"))
-        .filter_map(|line| {
-            let columns: Vec<_> = line.split('|').map(str::trim).collect();
-            let nanos = parse_duration_nanos(columns.get(2)?)?;
-            let target = extract_tick_value(columns.get(4)?)?;
-            let input = extract_tick_value(columns.get(5)?)?;
+        .filter_map(HistoryRow::parse)
+        .filter_map(|row| {
+            let seed = parse_seed(row.input)?;
             Some(TimedCase {
-                target,
-                seed: parse_seed(&input)?,
-                nanos,
+                target: row.operation.to_owned(),
+                seed,
+                nanos: row.nanos,
             })
         })
         .collect()
@@ -503,7 +543,7 @@ fn write_report(
         config.command
     ));
     out.push_str(&format!(
-        "Latest run sampled {} deterministic fuzz cases. This table merges crate-local history by `family + target + input`, keeps each case's worst observed time, and retains the {REPORT_LIMIT} worst cases.\n\n",
+        "The latest run sampled {} deterministic cases. For each target/seed pair, the table keeps the larger of the saved and current probe times. It retains up to {REPORT_LIMIT} pairs with the longest times.\n\n",
         current.len()
     ));
     out.push_str("## Worst Performers\n\n");
@@ -731,6 +771,14 @@ fn update_benchmarks_score(config: Config, path: &Path, score: PromotedScore, ti
 mod tests {
     use super::*;
 
+    /// Test-only report identity and switches independent of each crate's benchmark settings.
+    const FIXTURE: Config = Config {
+        crate_title: "Fixture",
+        command: "cargo bench --bench fixture",
+        skip_env: "PERF_ATLAS_TEST_SKIP_FIXTURE_REPORTS",
+        case_count_env: "PERF_ATLAS_TEST_FIXTURE_CASES",
+    };
+
     /// Make an isolated report directory. WASI requires a writable preopen
     /// at TMPDIR or the current directory because it has no default temp path.
     fn test_directory() -> tempfile::TempDir {
@@ -795,20 +843,77 @@ mod tests {
                 (3, 3)
             ]
         );
-        write_report(
-            Config {
-                crate_title: "Test",
-                command: "bench",
-                skip_env: "",
-                case_count_env: "",
-            },
-            &path,
-            &["probe".into()],
-            &[],
-            &ranked,
-            &[],
-        );
+        write_report(FIXTURE, &path, &["probe".into()], &[], &ranked, &[]);
         assert_eq!(merge_historical_cases(&path, &[]), ranked);
+    }
+
+    /// Both history formats allow header text inside a quoted label. The seed
+    /// reader also accepts a missing family label, which the scalar reader rejects.
+    #[test]
+    fn history_columns_distinguish_labels_from_headers() {
+        let row = HistoryRow::parse("| 1 | 50 ns | `computable` | `probe` | `Rank` |").unwrap();
+        assert_eq!(row.family, Some("computable"));
+        assert_eq!((row.operation, row.input, row.nanos), ("probe", "Rank", 50));
+        let row = HistoryRow::parse("| 2 | 40 ns | blank | `Rank` | `a---b` |").unwrap();
+        assert_eq!(row.family, None);
+        assert_eq!((row.operation, row.input, row.nanos), ("Rank", "a---b", 40));
+        for line in [
+            "| Rank | Worst Time | Family | Operation | Input |",
+            "| ---: | ---: | --- | --- | --- |",
+            "| 1 | 50 ns | `scalar` | probe | `x` |",
+            "| 1 | 50 ns | `scalar` | `probe` | `x |",
+        ] {
+            assert!(HistoryRow::parse(line).is_none(), "{line}");
+        }
+    }
+
+    /// Header-like text in a binary name must survive publication and a faster retry.
+    #[test]
+    fn history_preserves_targets_containing_table_syntax() {
+        let directory = test_directory();
+        let path = directory.path().join(REPORT_NAME);
+        let targets = fuzz_targets_from_manifest(
+            "bin = [{name = 'Rank_test'}, {name = 'a---b'}, {name = 'idle'}]",
+        )
+        .unwrap();
+        let cases = [0, 1].map(|i| TimedCase {
+            target: targets[i].clone(),
+            seed: 7,
+            nanos: 90,
+        });
+        write_report(FIXTURE, &path, &targets, &cases, &cases, &[]);
+        let retry = cases.clone().map(|case| TimedCase { nanos: 3, ..case });
+        assert_eq!(merge_historical_cases(&path, &retry), cases);
+        let report = fs::read_to_string(path).unwrap();
+        assert!(report.contains("target/seed pair"));
+        assert!(report.contains("up to 1000"));
+        assert!(report.contains("| `idle` | 0 | not sampled | 0 | 0 |"));
+    }
+
+    /// A single eligible pair rotates out for one refresh. Its last score remains
+    /// the baseline when the pair returns, even after an empty promotion file.
+    #[test]
+    fn empty_rotation_preserves_the_last_measured_baseline() {
+        let directory = test_directory();
+        let root = directory.path();
+        let current = [TimedCase {
+            target: "only".into(),
+            seed: 0,
+            nanos: 1,
+        }];
+        let rotate = || refresh(root, FIXTURE, &["only".into()], &current, |_, _| {});
+        let catalog = root.join(BENCHMARKS_NAME);
+        assert_eq!(rotate(), current);
+        let first = fs::read_to_string(&catalog).unwrap();
+        let (baseline, _) = read_previous_promoted_score(&catalog).unwrap();
+        assert!(rotate().is_empty());
+        assert!(
+            read_promoted_cases(&root.join(PROMOTED_NAME), &BTreeSet::from(["only"])).is_empty()
+        );
+        assert_eq!(fs::read_to_string(&catalog).unwrap(), first);
+        assert_eq!(rotate(), current);
+        let third = fs::read_to_string(catalog).unwrap();
+        assert!(third.contains(&format!("{SCORE_PREVIOUS_NANOS_PREFIX} {baseline} -->")));
     }
 
     /// The mean of two nearby maximum durations fits even when their sum exceeds u128.
@@ -970,18 +1075,12 @@ mod tests {
             format!("{SCORE_NANOS_PREFIX} 1234 -->\n"),
         )
         .unwrap();
-        let config = Config {
-            crate_title: "Fixture",
-            command: "cargo bench --bench fixture",
-            skip_env: "PERF_ATLAS_TEST_SKIP_FIXTURE_REPORTS",
-            case_count_env: "PERF_ATLAS_TEST_FIXTURE_CASES",
-        };
         let current = [TimedCase {
             target: "live".into(),
             seed: 3,
             nanos: 7,
         }];
-        let promoted = refresh(root, config, &["live".into()], &current, |target, seed| {
+        let promoted = refresh(root, FIXTURE, &["live".into()], &current, |target, seed| {
             assert_eq!(target, "live");
             assert!((1..=3).contains(&seed));
         });

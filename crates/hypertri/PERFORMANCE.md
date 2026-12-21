@@ -7,9 +7,11 @@ Criterion estimates from an optimized build; they are evidence for relative chan
 not portable absolute promises.
 
 The automatically maintained [`benchmarks.md`](benchmarks.md) catalogues every
-registered benchmark target and every stored Criterion row, and presents
-same-input implementation rows as explicit timing comparisons. The dispatch
-harness writes its complete non-timing evidence to `dispatch_trace.md`.
+explicit Cargo benchmark target. It compares stored Criterion estimates
+with matching group and input labels. A shared results directory can mix
+crates or runs. The [report guide](benchmarks.md#hypertri-benchmarks)
+explains how to isolate the estimates. The dispatch harness records
+selected non-timing counters in `dispatch_trace.md`.
 
 The explicit-policy runtime, native/WASM size, and call-graph baseline is
 recorded separately in

@@ -1,7 +1,7 @@
 # Hypertri Fuzz Targets
 
-These harnesses are opt-in and excluded from normal builds. They are run with
-`cargo-fuzz` from the `hypertri` repository root:
+These harnesses are opt-in and excluded from normal builds. Run the following
+commands from `crates/hypertri`.
 
 ```sh
 cargo install cargo-fuzz
@@ -50,8 +50,23 @@ Run `cargo bench --bench retained_fuzz --features all-algorithms,runtime-select`
 to time deterministic geometric workloads associated with each fuzz target.
 Each seed selects one operation. The timing includes any returned error
 and records elapsed time without the predicate certainty or construction outcome.
-The libFuzzer targets above run the topology assertions. The benchmark merges each
-target/seed pair's worst-ever timing into `slow_performers.txt`, rotates the
-worst eligible offender into the 100-case `promoted_slow_offenders.txt`
-lexicase set, emits a dedicated Criterion row for every promoted case, and
-updates the score, delta, and delta derivative in `benchmarks.md`.
+The libFuzzer targets above run the topology assertions.
+
+By default the benchmark probes 20,000 cases across the two targets. Set
+`HYPERTRI_RETAINED_FUZZ_CASES` to a positive integer to change that total.
+For each target/seed pair it takes the fastest of five wall-clock probes.
+`slow_performers.txt` keeps up to 1,000 pairs ranked by the maximum of
+the saved and current times. A pair that drops out can lose its history.
+
+The benchmark rechecks existing promotions, releases up to one with the
+lowest retained time and fills open slots from eligible history. It skips
+the released pair for this refresh. Each of the up to 100 pairs in
+`promoted_slow_offenders.txt` gets a Criterion row. The combined
+`replay_promoted_100` row loops over the actual set, even when it is smaller.
+
+The score in `benchmarks.md` averages fresh five-probe minima. Delta and
+change in delta compare published scores, which can use different cases.
+If the only eligible pair rotates out, the promotion list can be empty.
+The previous score then stays in the report until a new score is published.
+Setting `HYPERTRI_SKIP_BENCHMARK_REPORTS` suppresses automatic report writes
+and score probes. Sampling and promotion rechecks still run in timing mode.

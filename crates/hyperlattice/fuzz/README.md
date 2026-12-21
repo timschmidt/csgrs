@@ -78,3 +78,11 @@ the separate deterministic workloads in [retained_fuzz.rs](../benches/retained_f
 They use named target/seed recipes rather than replaying the full libFuzzer
 callbacks or raw corpus. Benchmark reports are separate evidence from fuzz
 coverage and correctness checks.
+
+The benchmark rechecks existing promotions and releases up to one with
+the lowest retained time. It fills open slots from eligible history,
+skipping the released pair for this refresh. The combined Criterion row
+`replay_promoted_100` visits up to 100 cases. The score in
+`benchmarks.md` averages each selected case’s fastest of five fresh
+wall-clock probes. An empty selection leaves the previous score in place.
+The probes can include failed operations and unavailable enclosures.

@@ -153,7 +153,10 @@ fn run_case(target: &str, seed: u64) {
     }
 }
 
-/// In timing mode, rank seeds, refresh the crate history and register individual and combined promoted replays.
+/// Rank seeds before Criterion applies its row filters. In timing mode the skip
+/// variable suppresses writes and score probes, while collection and promotion
+/// rechecks still run. The combined `replay_promoted_100` row visits the actual
+/// selected set, which can contain fewer than 100 cases or even be empty.
 fn bench_retained_fuzz(c: &mut Criterion) {
     if retained_fuzz::metadata_only_invocation() {
         return;

@@ -45752,6 +45752,69 @@ Local evidence branch `rustdoc-revolution-storage-20261221` at
 `af20916d84a00e805b49d73b3274053b347e6419` retains `docs/evidence/2026-12-21-revolution-storage`
 (73 files, 749,195 bytes, digest `7b98c5bc2a5b968b6cf0ef786b037b49fbd0de6833ca00451db4a21fe642fa7c`).
 
+## Hypertri timing evidence and retained benchmark histories (21 December 2026)
+
+Read all 268 original lines of `crates/hypertri/benchmarks.md` at
+`2837931d112d2ddefc5629054bbfd50d42ddb170`. Checked all seven targets,
+170 distinct stored Criterion entries, 14 comparison means, 100 replay
+identities and 22 translation rows. The earlier score writer at
+`6d5470f75` used fresh wall-clock minima. The previous snapshot
+`387d3401b` records 73,998 ns and a delta of 3,729 ns. The next mean
+of 70,810 ns gives a delta of −3,188 ns and a change of −6,917 ns.
+The displayed ten rows cannot reconstruct the mean or establish that
+the same cases ran. Kept the tables and numeric evidence (P27, P36–P37).
+
+Compared `crates/hypertri/benches/retained_fuzz.rs` with its callback,
+`crates/hypertri/benches/competitive.rs`, the translation workload in
+`crates/hypertri/benches/representations.rs` and the catalog writer.
+Updated the report instructions in `crates/hypertri/README.md` and
+`crates/hypertri/PERFORMANCE.md`. A separate Criterion directory avoids
+mixing crates. In scratch, the registered suites matched the historical
+catalog. Explicit regeneration with no estimates retained the inventory
+and score. One sampled seed left a target unsampled. On the second
+refresh the only pair rotated out and the last published score remained.
+A third refresh in the regression reused that baseline.
+
+In `crates/perf-atlas/src/retained_fuzz.rs` and
+`crates/hyperreal/benches/adversarial_library.rs`, the readers discarded
+rows containing Rank or three hyphens anywhere. Two saved 90 ns cases
+fell to 3 ns on retry. Two scalar labels disappeared. The shared
+borrowed parser checks the duration and quoted columns. Hyperreal
+requires a family, while target/seed history ignores that field.
+Embedded pipes and escapes still lack a general interchange grammar.
+All 5,000 saved rows round-tripped exactly. All four seed histories
+reconciled against target counts. Reviewed the affected sections of
+`crates/hyperlattice/benchmarks.md`, the four histories, promotion headers
+and fuzz guides. `scripts/test-benchmark-driver.py` checks the sampling
+and rotation descriptions, five signed score changes against baselines,
+ranked identities and the four target registries. All 23 driver tests
+passed during development and all six retained-input tests passed again.
+
+Public hidden-inclusive Rustdoc omitted re-export pages. In ordinary
+HTML, definition text ran into the short summaries. Reviewed the
+exports in `crates/perf-atlas/src/lib.rs`,
+`crates/perf-atlas/src/benchmark_report.rs` and the retained module.
+Explicit inlining and paragraph boundaries restored all 13 introductions.
+Run `scripts/check_rustdoc_html.py` with matching private JSON and public
+HTML and `--module '' --module benchmark_report --module retained_fuzz`
+on the all-feature ordinary and hidden builds. Both passed. Checked
+119 fields, 31 expanded tests and ordinary derived prose on 47 private
+and 22 public method occurrences. Hidden views still lack inline prose
+on compiler Eq assertions for Heap, Shape and TimedCase, with a second
+Heap occurrence in the private view. The generated companion describes
+each definition. The two benchmark inventories had direct prose on
+21/21 and 68/69 items. The exception is Hyperreal's derived Clone method.
+
+Workspace formatting, focused Clippy, the perf-atlas feature checks,
+guide, writer, scalar replay and retained benchmark smoke checks passed.
+The tests verify history handling and publication. No refreshed timing,
+geometric completion or whole-repository coverage claim follows.
+Full workflows waived.
+
+Local evidence branch `rustdoc-retained-history-20261221` at
+`4411f3388ab0ed67112f8850dca9b261ca15c3d6` retains `docs/evidence/2026-12-21-retained-history`
+(48 files, 174,735 bytes, digest `24ff723dadc6ac64a750aff1e51d2336376fa7f4c26ad052b425cb690bfabbf5`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

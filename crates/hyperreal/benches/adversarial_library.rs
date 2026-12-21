@@ -19,7 +19,7 @@
 use criterion::{Criterion, black_box};
 use hyperreal::{Computable, Rational, Real};
 use num::bigint::{BigInt, BigUint};
-use perf_atlas::retained_fuzz::{PromotedScore, format_duration, parse_duration_nanos};
+use perf_atlas::retained_fuzz::{HistoryRow, PromotedScore, format_duration};
 use std::fs;
 use std::hint;
 use std::ops::Neg;
@@ -828,13 +828,6 @@ fn collect_all_cases() -> Vec<TimedCase<'static>> {
     cases
 }
 
-/// Return text between the first two backticks, or None if either delimiter is absent; no escaping is decoded.
-fn extract_tick_value(value: &str) -> Option<&str> {
-    let start = value.find('`')? + 1;
-    let end = value[start..].find('`')? + start;
-    Some(&value[start..end])
-}
-
 /// Join REPORT_NAME to current_dir; despite the name, no crate/manifest location is consulted. Panic if cwd lookup fails.
 fn crate_report_path() -> PathBuf {
     std::env::current_dir()
@@ -858,45 +851,26 @@ fn crate_benchmarks_path() -> PathBuf {
 
 /// Extract rows from a Markdown history table, borrowing its family and operation labels.
 ///
-/// Split lines on literal pipes, reject any line containing --- or Rank (even in
-/// input text), then read decimal durations and backtick fields. A malformed
-/// duration or rounded nanosecond count outside u128 excludes the row. Embedded pipes are not escaped by the writer and can make its
-/// own rows unreadable. Generated labels without a space are skipped. No family or
-/// operation validation is performed. Imported labels expire with the report
-/// buffer. The parser visits every row before retention limits apply.
+/// Require a quoted family in addition to the [shared row format](HistoryRow).
+/// Skip generated inputs without a space separating the seed from the value.
+/// Labels are unchecked and borrow the report. The reader copies accepted
+/// input text and visits the entire history before the retention cutoff.
 fn read_existing_cases(report: &str) -> Vec<TimedCase<'_>> {
-    let mut cases = Vec::new();
-    for line in report.lines() {
-        if !line.starts_with('|') || line.contains("---") || line.contains("Rank") {
-            continue;
-        }
-        let columns: Vec<_> = line.split('|').map(str::trim).collect();
-        if columns.len() < 6 {
-            continue;
-        }
-        let Some(nanos) = parse_duration_nanos(columns[2]) else {
-            continue;
-        };
-        let Some(family) = extract_tick_value(columns[3]) else {
-            continue;
-        };
-        let Some(operation) = extract_tick_value(columns[4]) else {
-            continue;
-        };
-        let Some(input) = extract_tick_value(columns[5]) else {
-            continue;
-        };
-        if input.starts_with("generated[") && !input.contains(' ') {
-            continue;
-        }
-        cases.push(TimedCase {
-            family,
-            operation,
-            input: input.to_owned(),
-            nanos,
-        });
-    }
-    cases
+    report
+        .lines()
+        .filter_map(HistoryRow::parse)
+        .filter_map(|row| {
+            if row.input.starts_with("generated[") && !row.input.contains(' ') {
+                return None;
+            }
+            Some(TimedCase {
+                family: row.family?,
+                operation: row.operation,
+                input: row.input.to_owned(),
+                nanos: row.nanos,
+            })
+        })
+        .collect()
 }
 
 /// Merge parsed history and current rows by exact family/operation/input text.

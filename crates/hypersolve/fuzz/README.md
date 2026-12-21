@@ -53,11 +53,14 @@ leaderboard and promoted seeds remain available at revision `affa9b5df`.
 Use measurements from the same callback when comparing costs.
 
 `cargo test --bench retained_fuzz --features interval-lattice` exercises one
-seed per target without updating the reports. The refresh merges each target/seed
-pair's worst-ever timing into `slow_performers.txt`, rotates the worst eligible
-offender into the set of up to 100 cases in `promoted_slow_offenders.txt`, emits a
-dedicated Criterion row for every promoted case, and writes the mean of the fastest of five wall-clock probes per case,
-its delta, and the change in delta into `benchmarks.md`.
+seed per target without updating the reports. A timing refresh keeps up to
+1,000 target/seed pairs in `slow_performers.txt`, ranked by the maximum of
+the saved and current probe times. It releases up to one promotion with the
+lowest retained time and fills open slots from eligible history. Each of the
+up to 100 cases in `promoted_slow_offenders.txt` gets a dedicated Criterion
+row. The score in `benchmarks.md` averages the fastest of five fresh
+wall-clock probes per case. The cases can change between refreshes.
+An empty selection leaves the previous score in place.
 
 ## Interval Krawczyk certificates
 

@@ -382,6 +382,9 @@ class MathbenchReports(unittest.TestCase):
 class RetainedInputs(unittest.TestCase):
     """Cross-check the committed promotions without regenerating timing observations."""
 
+    seed_crates = ("hyperlattice", "hyperlimit", "hypersolve", "hypertri")
+    """Crates using perf-atlas target/seed histories and rotation rules."""
+
     def test_voxelis_historical_estimates(self):
         """Distinguish root fill from a full edit loop and check the mixed-unit LOD ratio."""
         docs = ROOT / "crates/hypervoxel/docs"
@@ -426,7 +429,7 @@ class RetainedInputs(unittest.TestCase):
 
     def test_retained_fuzz_names(self):
         """Each saved target must exist and its Criterion label must select the same seed."""
-        for crate in ("hyperlattice", "hyperlimit"):
+        for crate in self.seed_crates:
             with self.subTest(crate=crate):
                 manifest = ROOT / "crates" / crate / "fuzz" / "Cargo.toml"
                 targets = {row["name"] for row in tomllib.loads(manifest.read_text())["bin"]}
@@ -436,6 +439,48 @@ class RetainedInputs(unittest.TestCase):
                     seed = int(source[5:-1])
                     self.assertLess(seed, 2**64)
                     self.assertEqual(name, f"{re.sub('[^a-zA-Z0-9_]', '_', target)}_seed_{seed}")
+
+    def test_retained_history_policy(self):
+        """The shared sampler can skip targets and leave some promotion slots vacant."""
+        for crate in self.seed_crates:
+            with self.subTest(crate=crate):
+                root = ROOT / "crates" / crate
+                history = (root / "slow_performers.txt").read_text(encoding="utf-8")
+                promotions = (root / "promoted_slow_offenders.txt").read_text(encoding="utf-8")
+                self.assertIn("target/seed pair", history.split("## Worst Performers")[0])
+                policy = history.split("## Retention Policy", 1)[1]
+                self.assertIn("round-robin", policy)
+                self.assertIn("up to 100 replay cases", policy)
+                self.assertIn("mean probe time", policy)
+                self.assertIn("up to 100 eligible target/seed pairs", promotions.splitlines()[2])
+                guide = (root / "fuzz/README.md").read_text(encoding="utf-8")
+                retained = guide.split("## Retained performance", 1)[1].split("\n## ", 1)[0]
+                self.assertNotIn("lexicase", (policy + retained).lower())
+
+    def test_promoted_scores(self):
+        """Check the wall-clock statistic, signed baseline delta and ranked replay identities."""
+        for crate in (*self.seed_crates, "hyperreal"):
+            with self.subTest(crate=crate):
+                report = (ROOT / "crates" / crate / "benchmarks.md").read_text(encoding="utf-8")
+                _, tail = report.split("<!-- BEGIN promoted_slow_offender_score -->")
+                score, _ = tail.split("<!-- END promoted_slow_offender_score -->")
+                self.assertIn("arithmetic mean of the fastest of five wall-clock probes", score)
+                self.assertIn("promoted cases can change", score)
+                self.assertNotIn("lexicase", score.lower())
+                self.assertIn("| Change in delta |", score)
+                metrics = {}
+                for field in ("score", "previous_score", "score_delta"):
+                    values = re.findall(rf"<!-- promoted_slow_{field}_nanos: (-?\d+) -->", score)
+                    self.assertEqual(len(values), 1, field)
+                    metrics[field] = int(values[0])
+                self.assertEqual(metrics["score"] - metrics["previous_score"], metrics["score_delta"])
+                cases = {(target, source) for target, source, _ in self.roster(crate)}
+                self.assertIn(f"| Cases scored | {len(cases)} |", score)
+                ranked = re.findall(r"^\| (\d+) \| [^|]+ \| `([^`]+)` \| `([^`]+)` \|$", score, re.M)
+                self.assertEqual([int(row[0]) for row in ranked], list(range(1, 11)))
+                for _, target, source in ranked:
+                    self.assertIn((target, source), cases)
+                    cases.remove((target, source))
 
     def test_promoted_scalar_inputs(self):
         """Recover the exact bounded rational and operation from each Hyperreal seed."""

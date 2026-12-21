@@ -2,18 +2,32 @@
 
 mod criterion;
 /// Explicit Cargo benchmark target with required features and source-based classification.
+///
+#[doc(inline)]
 pub use criterion::BenchSuite;
 /// Destination and inventory counts returned after successful catalog publication.
+///
+#[doc(inline)]
 pub use criterion::ReportSummary;
 /// Authored row selecting one stored estimate by group and benchmark name.
+///
+#[doc(inline)]
 pub use criterion::binary::BenchDoc;
 /// Ordered rows and descriptive text for one group in a per-binary report.
+///
+#[doc(inline)]
 pub use criterion::binary::BenchGroupDoc;
 /// Publish a binary’s marked section using its authored rows and available estimates.
+///
+#[doc(inline)]
 pub use criterion::binary::write_binary_report;
 /// Read and classify explicitly declared benchmark targets in name order.
+///
+#[doc(inline)]
 pub use criterion::read_bench_suites;
 /// Render stored Criterion results and update the crate’s marked catalog section.
+///
+#[doc(inline)]
 pub use criterion::write_report;
 
 use std::fs::{File, OpenOptions, Permissions};

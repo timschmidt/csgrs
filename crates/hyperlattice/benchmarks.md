@@ -1,7 +1,7 @@
 <!-- BEGIN promoted_slow_offender_score -->
 ## `promoted_slow_offender_score`
 
-Deterministic lexicase score for Hyperlattice's retained fuzz offenders. The score is the average current best-of-five replay time; lower is better. Delta compares with the previous score, and derivative is the change in delta.
+The Hyperlattice score is the arithmetic mean of the fastest of five wall-clock probes per promoted case, rounded down to whole nanoseconds. Delta compares the current mean with the previous baseline. The promoted cases can change between refreshes.
 
 <!-- promoted_slow_score_nanos: 3706 -->
 <!-- promoted_slow_previous_score_nanos: 3706 -->
@@ -12,7 +12,7 @@ Deterministic lexicase score for Hyperlattice's retained fuzz offenders. The sco
 | Cases scored | 100 |
 | Average score | 3.706 us |
 | Delta | 0 ns |
-| Delta derivative | 0 ns |
+| Change in delta | 0 ns |
 
 | Rank | Current Time | Fuzz target | Input |
 | ---: | ---: | --- | --- |
