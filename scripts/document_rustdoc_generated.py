@@ -3,16 +3,21 @@
 
 Supply the Rustdoc HTML root and matching private JSON files. Render stdout
 with rustdoc in the HTML root so each entry links to its actual signature.
-The companion never edits the crate pages or supplies coverage to the raw
-documentation checker. Use check_rustdoc_derived.py separately for all gaps.
+Optionally publish a separate HTML copy with the same notes at the definitions.
+The input pages stay unchanged. Supplementary notes supply no coverage to
+check_rustdoc_derived.py. Run that checker separately for all raw gaps.
 """
 
 import argparse
-from collections import defaultdict
+from collections import Counter, defaultdict
+from html import escape
 from itertools import groupby
 import json
 from pathlib import Path
+import re
+import shutil
 import sys
+import tempfile
 import tomllib
 from urllib.parse import quote
 
@@ -66,6 +71,133 @@ def eq_fields(index, owner):
         for field in fields(index, variant["inner"]["variant"]["kind"]):
             result.append(variant["name"] + "." + field)
     return result
+
+
+def tuple_arity(payload):
+    """Count top-level types in Rustdoc's tuple payload, excluding nested commas."""
+    closing = {"(": ")", "[": "]", "<": ">", "{": "}"}
+    stack = []
+    count = 0
+    start = 0
+    for i, char in enumerate(payload):
+        if char in closing:
+            stack.append(closing[char])
+        elif char == ">" and i and payload[i - 1] == "-":
+            continue
+        elif char in ")]>}":
+            if not stack or stack.pop() != char:
+                raise ValueError("unbalanced tuple field type")
+        elif char == "," and not stack:
+            if not payload[start:i].strip():
+                raise ValueError("empty tuple field type")
+            start = i + 1
+            count += 1
+    if stack:
+        raise ValueError("incomplete tuple field type")
+    return count + bool(payload[start:].strip())
+
+
+def check_field_anchors(title, names, parser):
+    """Check the complete field list even if a rename preserved the derive line.
+
+    Rustdoc omits all field anchors for a tuple variant without field prose.
+    Only then use the variant signature to verify its positional fields.
+    """
+    expected = Counter(
+        "variant." + name.replace(".", ".field.") if "." in name else "structfield." + name
+        for name in names
+    )
+    actual = {key: count for key, count in parser.ids.items()
+              if key.startswith("structfield.") or re.fullmatch(r"variant\.[^.]+\.field\.[^.]+", key)}
+    for variant, heading in parser.variants.items():
+        prefix = f"variant.{variant}.field."
+        if heading.startswith(variant + "(") and not any(key.startswith(prefix) for key in actual):
+            if not heading.endswith(")") or parser.ids["variant." + variant] != 1:
+                raise ValueError(f"{title} ambiguous tuple field list for {variant}")
+            for slot in range(tuple_arity(heading[len(variant) + 1:-1])):
+                actual[prefix + str(slot)] = 1
+    if any(count != 1 for count in expected.values()) or actual != expected:
+        raise ValueError(f"{title} field anchors disagree with the inventory")
+
+
+class NoteLocations(MemberDocs):
+    """Remember where Rustdoc ends each trait signature, before any prose."""
+
+    def __init__(self, *, associated_types):
+        """Collect positions separately for methods and associated types."""
+        super().__init__(associated_types=associated_types)
+        self.locations = {}
+        self.variants = {}
+        self.variant = None
+        self.payload = None
+
+    def handle_starttag(self, tag, attrs):
+        """Follow a variant's heading independently of the links in its types."""
+        super().handle_starttag(tag, attrs)
+        if tag == "aside" and "generated-member-note" in dict(attrs).get("class", "").split():
+            raise ValueError("owner page already annotated")
+        if tag == "section":
+            anchor = dict(attrs).get("id", "")
+            if anchor.startswith("variant."):
+                self.variant = anchor.removeprefix("variant.")
+        elif self.variant and tag == "h3":
+            self.payload = []
+
+    def handle_data(self, data):
+        """Collect decoded Rust types, including text split by links."""
+        super().handle_data(data)
+        if self.payload is not None:
+            self.payload.append(data)
+
+    def handle_endtag(self, tag):
+        """A toggle wraps the signature in a summary. Other sections stand alone."""
+        if tag == "h3" and self.payload is not None:
+            self.variants[self.variant] = "".join(self.payload).strip()
+            self.payload = None
+        if tag == "section":
+            self.variant = None
+        if tag == "section" and self.signature and self.anchor:
+            closing = "</section></summary>" if self.depth else "</section>"
+            self.locations[self.anchor] = (*self.getpos(), closing)
+        super().handle_endtag(tag)
+
+
+def inline_note(anchor, note, compiler_check):
+    """Render the companion's code spans and mark its provenance outside docblocks."""
+    if compiler_check:
+        context = ("The compiler checks these bounds at compile time. This hidden method returns unit "
+                   "without comparing values or proving geometric equivalence. "
+                   "Numbers denote tuple positions.")
+    else:
+        context = ("Internal wasm-bindgen 0.2.126 hook. Array conversion allocates "
+                   "storage proportional to the element count and supplies no geometry validation.")
+    body = re.sub(r"`([^`]+)`", r"<code>\1</code>", escape(note))
+    return (f'<aside class="generated-member-note" data-member="{escape(anchor)}">'
+            f'<p><strong>Supplementary documentation</strong></p><p>{body} {context}</p></aside>')
+
+
+def publish_copy(root, destination, annotations):
+    """Stage a separate HTML tree and publish it only after all insertions succeed."""
+    if destination.resolve().is_relative_to(root.resolve()):
+        raise ValueError("the annotated output must be outside the input tree")
+    if destination.exists() or destination.is_symlink():
+        raise FileExistsError(destination)
+    with tempfile.TemporaryDirectory(dir=destination.parent) as work:
+        copy = Path(work) / "html"
+        shutil.copytree(root, copy, symlinks=True)
+        for page, notes in annotations.items():
+            path = copy / page
+            if not path.resolve().is_relative_to(copy.resolve()):
+                raise ValueError(f"owner outside annotated tree {page}")
+            lines = path.read_text(encoding="utf-8").split("\n")
+            for (line, column, closing), note in sorted(notes, reverse=True):
+                text = lines[line - 1]
+                if not text.startswith(closing, column):
+                    raise ValueError(f"unexpected signature markup in {page}")
+                offset = column + len(closing)
+                lines[line - 1] = text[:offset] + note + text[offset:]
+            path.write_text("\n".join(lines), encoding="utf-8")
+        copy.rename(destination)
 
 
 def check_binding(paths, trait, name, body):
@@ -133,7 +265,7 @@ def binding_version():
             raise ValueError(f"review generated member documentation for {name}")
 
 
-def crate_notes(report, root):
+def crate_notes(report, root, annotations):
     """Bind each supported definition to one unique, source-matched section."""
     index = report["index"]
     crate = index[str(report["root"])]["name"]
@@ -148,7 +280,7 @@ def crate_notes(report, root):
             path = root / crate / page
             if not path.resolve().is_relative_to(root.resolve()):
                 raise ValueError(f"owner outside documentation tree {page}")
-            parser = MemberDocs.read(path, associated_types=kind == "assoc_type")
+            parser = NoteLocations.read(path, associated_types=kind == "assoc_type")
             for key, owner, member in entries:
                 source, trait, name, _ = key
                 matches = list(parser.matches(*key))
@@ -167,12 +299,17 @@ def crate_notes(report, root):
                     names = eq_fields(index, index[owner])
                     if not names:
                         raise ValueError(f"{title} field assertion without fields")
+                    check_field_anchors(title, names, parser)
                     note = "Requires `Eq` for the types of " + ", ".join(f"`{n}`" for n in names) + "."
                 else:
                     if info["path"][1] != "wasm":
                         raise ValueError(f"{title} outside the reviewed bindings")
                     check_binding(report["paths"], trait, name, member["inner"])
                     note = binding_note(info["kind"], trait, name)
+                if annotations is not None:
+                    annotations[Path(crate) / page].append((
+                        parser.locations[anchor], inline_note(anchor, note, (trait, name) == EQ)
+                    ))
                 url = quote(f"{crate}/{page.as_posix()}") + "#" + quote(anchor)
                 rows[title][trait, name] = (url, note)
     for title, entries in rows.items():
@@ -182,8 +319,9 @@ def crate_notes(report, root):
     return rows
 
 
-def reference(inventories, root):
+def reference(inventories, root, *, annotated_root=None):
     """Build a deterministic standalone Rustdoc page without crediting raw prose."""
+    annotations = defaultdict(list) if annotated_root is not None else None
     rows = {}
     seen = set()
     for file in inventories:
@@ -192,7 +330,7 @@ def reference(inventories, root):
         if crate in seen:
             raise ValueError(f"duplicate crate {crate}")
         seen.add(crate)
-        rows.update(crate_notes(report, root))
+        rows.update(crate_notes(report, root, annotations))
         del report
     if not rows:
         raise ValueError("no matching generated members")
@@ -227,6 +365,8 @@ def reference(inventories, root):
                 url, note = rows[title][trait, name]
                 lines.append(f"- [`{trait.split('::')[-1]}::{name}`]({url}) — {note}")
             lines.append("")
+    if annotated_root is not None:
+        publish_copy(root, annotated_root, annotations)
     return "\n".join(lines)
 
 
@@ -235,9 +375,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
     parser.add_argument("inventories", type=Path, nargs="+")
+    parser.add_argument("--annotated-root", type=Path, metavar="NEW_DIRECTORY",
+                        help="Copy the HTML tree and add labelled notes beside generated members.")
     args = parser.parse_args()
     try:
-        print(reference(args.inventories, args.root))
+        print(reference(args.inventories, args.root, annotated_root=args.annotated_root))
     except (OSError, KeyError, IndexError, TypeError, ValueError) as error:
         print(f"cannot document generated members ({error})", file=sys.stderr)
         return 2

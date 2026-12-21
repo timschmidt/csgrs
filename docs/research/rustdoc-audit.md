@@ -159,11 +159,16 @@ Check inlined aliases, other generated items and semantic coverage separately.
 ### Reading compiler and WebAssembly members
 
 Use [the companion generator](../../scripts/document_rustdoc_generated.py)
-to build a searchable Rustdoc page beside the original pages. Each link
-targets the actual method or associated type, including the numeric anchor
-suffix that distinguishes one `Abi` from another. The page lists the fields
-checked by hidden `Eq` methods and explains the WebAssembly descriptors,
-array ownership and conversion failures. It requires Python 3.11 or newer.
+to build a searchable member index. With `--annotated-root` it also
+copies the HTML tree and places a labelled note beside each matching
+signature in that copy. The original pages stay unchanged. Omit the
+option to produce Markdown alone. Both modes require Python 3.11 or
+newer.
+
+Each link targets the defining signature, including the numeric suffix
+that distinguishes one `Abi` from another. The notes list fields checked
+by hidden `Eq` methods and explain WebAssembly descriptors, ownership
+and conversion failures.
 
 Run from the workspace root with the locked dependencies available.
 Use a fresh output directory even if only the hidden-item flag changed.
@@ -182,19 +187,24 @@ For a smaller build substitute `-p hyperbrep` for `--workspace`.
     cargo +nightly doc --frozen --workspace --all-features \
         --lib --no-deps --document-private-items
     python3 -B scripts/document_rustdoc_generated.py \
-        "$CARGO_TARGET_DIR/doc" "$work"/json/*.json > "$work/generated-members.md"
+        --annotated-root "$work/annotated" "$CARGO_TARGET_DIR/doc" "$work"/json/*.json > "$work/generated-members.md"
     rustdoc +nightly --edition=2024 -Dwarnings "$work/generated-members.md" \
-        -o "$CARGO_TARGET_DIR/doc"
-    echo "$CARGO_TARGET_DIR/doc/generated-members.html"
+        -o "$work/annotated"
+    echo "$work/annotated/generated-members.html"
 )
 ```
 
-Keep the HTML tree together while reading it. The temporary directory
-can be deleted after review. For ordinary private bindings omit
+Choose a new directory outside the input tree with an existing parent.
+Allow room for a full copy. Keep the HTML tree together while reading
+it. Delete the temporary directory after review. For ordinary private bindings omit
 `--document-hidden-items` and include the `csgrs` library with `wasm`
 enabled. A build with neither member family has no companion to render.
-The script rejects ambiguous anchors, incomplete payloads and changes
-to the reviewed binding ABI. Review the underlying generator and the
+The script rejects ambiguous anchors, incomplete payloads, repeated
+annotation and changes to the reviewed binding ABI. The field list must
+match the rendered field anchors. For tuple variants without individual
+anchors it checks the arity in the variant heading. These checks cannot
+detect every stale build, including changes to field types that preserve
+names and positions. Review the underlying generator and the
 notes again when changing wasm-bindgen.
 
 Run the raw checker separately. Supplementary prose never changes its
@@ -62940,6 +62950,50 @@ review remains open. Full workflows waived.
 Local evidence branch `rustdoc-mna-column-identities-20261220` at
 `624816655d0851303277f40cd1d2310ee1f4baa7` retains `docs/evidence/2026-12-20-mna-column-identities`
 (31 files, 3,067,728 bytes, digest `125711f3c1f8816f2160ce89bbb2b7476366df04e79d30392706f9d7dbbd3450`).
+
+## Verified field lists and generated member pages (20 December 2026)
+
+At `732aab29e967b31f047229d0b060daac8f229ebe`, the P37 companion generator
+accepted private HTML for `Event { occurrence }` with JSON for
+`Event { mismatched }`. The derive stayed on the same line.
+It published the wrong field beside a valid link. Reviewed
+`scripts/document_rustdoc_generated.py` in full and the affected
+fixtures in `scripts/test-rustdoc-fields.py`. Rechecked the HTML
+parser and source matching in `scripts/check_rustdoc_derived.py`.
+
+The generator checks rendered field anchors including enum ownership
+and rejects missing, extra or repeated fields. An intermediate version
+rejected a valid tuple without individual anchors. The final version
+checks arity in the rendered tuple heading in that case. Tests cover
+nested tuples, function types, generic arguments, arrays, a renamed
+field and repeat annotation. This does not compare field types across
+builds. Use matching, finished Rustdoc trees.
+
+The [optional annotated copy](#reading-compiler-and-webassembly-members)
+places supplementary prose beside each supported signature. Input and
+output trees are separate. An ordinary all-feature private build of
+25 primary workspace libraries on Linux x86-64 with Rust 1.100.0 matched
+96 binding notes on 16 pages. A separate hidden build matched those
+96 plus 994 compiler checks, including 361 in Hypercircuit, for
+1,090 notes on 1,010 pages. Removing notes recovered each original
+owner page. All other input files matched their copies. Independent
+signature, source, trait and link checks passed. The nightly HyperBREP
+example produced 37 linked notes and 37 matching insertions.
+
+All 50 raw derived reports matched the reports from the annotated
+copies byte for byte. The original 64 WebAssembly method and 32
+associated type gaps remain in raw Rustdoc, along with the extra
+994 hidden Eq checks. The notes count only as supplemental coverage.
+Both inventory sets found direct documentation for 60,835 declarations,
+4,456 named and 33 unnamed exports and 2,152 non-derived trait members.
+These counts do not certify semantics or complete repository review.
+All 29 field and attribution tests passed in ordinary and optimized
+Python. Workspace formatting, 115 integration hashes and 22 scope and
+expansion tests passed. Full workflows waived.
+
+Local evidence branch `rustdoc-generated-member-pages-20261220` at
+`09a282ec7c6221fce765e0f962d2e99466804c5b` retains `docs/evidence/2026-12-20-generated-member-pages`
+(98 files, 965,154 bytes, digest `6b76eb247ccf9263e3f6615c9592bf9f14828fd02a765cc81e63212e6e440300`).
 
 ## Next work
 

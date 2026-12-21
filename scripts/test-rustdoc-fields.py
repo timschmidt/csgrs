@@ -338,8 +338,9 @@ class DerivedMethodTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unresolved type"):
             derived_methods(self.report)
 
-    def test_eq_reference_requires_the_actual_unique_signature(self):
-        """Link a compiler check to the right owner, source, payload and section."""
+    def eq_reference_fixture(self):
+        """Supply an enum with one tuple field and a fieldless variant."""
+
         self.report["paths"]["7"]["path"][-1] = "Eq"
         index = self.report["index"]
         member = index["3"]
@@ -355,6 +356,14 @@ class DerivedMethodTests(unittest.TestCase):
         html = html.replace(">eq<", ">assert_fields_are_eq<").replace(
             "<section ", '<section id="method.assert_fields_are_eq-2" ')
         html = html.replace("Equality <code>==</code>. ", "")
+        return ('<section id="variant.Known" class="variant"></section>'
+                '<span id="variant.Known.field.0" class="section-header"></span>'
+                '<section id="variant.Other" class="variant"></section>' + html)
+
+    def test_eq_reference_requires_the_actual_unique_signature(self):
+        """Link a compiler check to the right owner, source, payload and section."""
+        html = self.eq_reference_fixture()
+        index = self.report["index"]
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             page = root / "geometry/root/enum.Root.html"
@@ -383,6 +392,103 @@ class DerivedMethodTests(unittest.TestCase):
             inventory.write_text(json.dumps(self.report))
             with self.assertRaisesRegex(ValueError, "incomplete variants"):
                 reference([inventory], root)
+
+    def test_eq_fields_must_match_rendered_owner(self):
+        """A stale build can have the right derive line but a different payload."""
+        html = self.eq_reference_fixture()
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            page = root / "geometry/root/enum.Root.html"
+            page.parent.mkdir(parents=True)
+            inventory = root / "private.json"
+            inventory.write_text(json.dumps(self.report))
+            for broken in (
+                html.replace("Known.field.0", "Known.field.1"),
+                html.replace("Known.field.0", "Other.field.0"),
+                html + '<span id="variant.Known.field.0"></span>',
+                html + '<span id="variant.Other.field.extra"></span>',
+            ):
+                with self.subTest(broken=broken):
+                    page.write_text(broken)
+                    with self.assertRaisesRegex(ValueError, "field"):
+                        reference([inventory], root)
+            self.report["paths"]["8"]["kind"] = "struct"
+            index = self.report["index"]
+            index["8"]["inner"] = {"struct": {"kind": {"plain": {
+                "fields": [11], "has_stripped_fields": False}}}}
+            index["11"]["name"] = "occurrence"
+            inventory.write_text(json.dumps(self.report))
+            page = page.with_name("struct.Root.html")
+            page.write_text('<span id="structfield.occurrence"></span>' + html[html.index("<details"):])
+            self.assertIn("`occurrence`", reference([inventory], root))
+            index["11"]["name"] = "mismatched"
+            inventory.write_text(json.dumps(self.report))
+            with self.assertRaisesRegex(ValueError, "field"):
+                reference([inventory], root)
+
+    def test_tuple_without_field_anchors_needs_complete_arity(self):
+        """Undocumented tuple fields appear only in the variant's type list."""
+        html = self.eq_reference_fixture()
+        html = html.replace('<span id="variant.Known.field.0" class="section-header"></span>', '')
+        index = self.report["index"]
+        index["9"]["inner"]["variant"]["kind"]["tuple"].append(12)
+        index["12"] = dict(index["11"], name="1")
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            page = root / "geometry/root/enum.Root.html"
+            page.parent.mkdir(parents=True)
+            inventory = root / "private.json"
+            inventory.write_text(json.dumps(self.report))
+            for types in ["(u8, u16), fn(usize, usize) -&gt; (u32, u32)",
+                          "Result&lt;u8, <a>usize</a>&gt;, [u8; 2]",
+                          "u8", "u8, u8, u8", "u8, Vec&lt;u8"]:
+                with self.subTest(types=types):
+                    heading = f'<h3 class="code-header">Known({types})</h3>'
+                    page.write_text(html.replace("</section>", heading + "</section>", 1))
+                    if types.startswith(("(", "Result")):
+                        self.assertIn("`Known.0`, `Known.1`", reference([inventory], root))
+                    else:
+                        with self.assertRaisesRegex(ValueError, "field"):
+                            reference([inventory], root)
+
+    def test_annotated_copy_preserves_original_and_raw_counts(self):
+        """Show field checks beside their signatures without crediting them as Rustdoc."""
+        html = self.eq_reference_fixture()
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / "html"
+            page = root / "geometry/root/enum.Root.html"
+            page.parent.mkdir(parents=True)
+            page.write_text(html)
+            inventory = root.parent / "private.json"
+            inventory.write_text(json.dumps(self.report))
+            output = root.parent / "annotated"
+            expected = reference([inventory], root)
+            self.assertEqual(reference([inventory], root, annotated_root=output), expected)
+            self.assertEqual(page.read_text(), html)
+            copy = output / page.relative_to(root)
+            rendered = copy.read_text()
+            self.assertIn("</summary><aside", rendered)
+            self.assertIn("<code>Known.0</code>", rendered)
+            self.assertIn("compile time", rendered)
+            self.assertIn('data-member="method.assert_fields_are_eq-2"', rendered)
+            pages = derived_methods(self.report)
+            original = check_pages(pages, root / "geometry")
+            self.assertEqual(len(original), 1)
+            self.assertEqual(check_pages(pages, output / "geometry"), original)
+            repeated = root.parent / "repeated"
+            with self.assertRaisesRegex(ValueError, "already annotated"):
+                reference([inventory], output, annotated_root=repeated)
+            self.assertFalse(repeated.exists())
+            for invalid in (root, root / "inside", output):
+                with self.assertRaises((ValueError, FileExistsError)):
+                    reference([inventory], root, annotated_root=invalid)
+            self.assertEqual(copy.read_text(), rendered)
+            self.assertEqual(page.read_text(), html)
+            page.write_text(html.replace("Known.field.0", "Known.field.1"))
+            rejected = root.parent / "rejected"
+            with self.assertRaises(ValueError):
+                reference([inventory], root, annotated_root=rejected)
+            self.assertFalse(rejected.exists())
 
     def test_eq_reference_rejects_missing_and_unrelated_fields(self):
         """A tuple position needs a real field declaration from the inventory."""
