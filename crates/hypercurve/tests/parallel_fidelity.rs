@@ -261,6 +261,87 @@ fn replay(curves: &[Curve2]) -> Vec<Curve2> {
 }
 
 #[cfg(feature = "svg")]
+/// Applies an external SVG matrix to the first path while retaining the native source graph.
+fn transform_first_path(geometry: &SvgGeometry2, matrix: &str) -> SvgGeometry2 {
+    let document = export_svg_document(geometry).unwrap().replacen(
+        "<path ",
+        &format!("<path transform=\"matrix({matrix})\" "),
+        1,
+    );
+    import_svg_document(&document).unwrap()
+}
+
+#[cfg(feature = "svg")]
+/// Two axis stretches produce the same points as a uniform scale but retain an affine bound.
+#[test]
+fn composed_affine_replay_preserves_the_bound_when_the_product_is_a_similarity() {
+    support::under_value(&PredicatePolicy::STRICT, || -> ExactCurveResult<()> {
+        let (_, output) = mixed();
+        let original = output
+            .path()
+            .curves()
+            .iter()
+            .find(|c| {
+                c.parallel_fidelity().unwrap().metric()
+                    == CurveParallelFidelityMetric2::SameParameterEuclidean
+            })
+            .unwrap();
+        let geometry = SvgGeometry2::new(
+            CurveRegion2::empty(),
+            vec![],
+            vec![CurvePath2::try_new(vec![original.clone()])?],
+        );
+        let direct = transform_first_path(&geometry, "2 0 0 2 0 0");
+        let stretched = transform_first_path(&geometry, "2 0 0 1 0 0");
+        let composed = transform_first_path(&stretched, "1 0 0 2 0 0");
+        let curve = &composed.paths()[0].curves()[0];
+        let definition = curve.to_native_parallel_fidelity_definition().unwrap();
+        let restored =
+            Curve2::from_native_parallel_fidelity_definition(&definition, SvgOptions::default())
+                .unwrap();
+        for image in [curve, &restored] {
+            let receipt = image.parallel_fidelity().unwrap();
+            assert_eq!(receipt.error_bound(), q(1, 5));
+            assert!(matches!(
+                receipt.image_transforms().as_slice(),
+                [CurveParallelFidelityTransform2::Affine(rows)]
+                    if **rows == [2, 0, 0, 2, 0, 0].map(Real::from)
+            ));
+        }
+        assert_eq!(
+            restored.to_native_parallel_fidelity_definition().unwrap(),
+            definition
+        );
+        let direct = replay(direct.paths()[0].curves());
+        let receipt = direct[0].parallel_fidelity().unwrap();
+        assert_eq!(receipt.error_bound(), q(1, 10));
+        assert!(matches!(
+            receipt.image_transforms().as_slice(),
+            [CurveParallelFidelityTransform2::Similarity(_)]
+        ));
+        let parameter = CurveParameter2::from(q(1, 4));
+        let point = original.point_at(&parameter)?;
+        let p = point.coordinates().unwrap();
+        let expected = Point2::new(Real::from(2) * p.x(), Real::from(2) * p.y()).into();
+        for image in [&direct[0], &restored] {
+            assert!(image.point_at(&parameter)?.coincides_with(&expected)?);
+        }
+        let span = original
+            .parallel_fidelity()
+            .unwrap()
+            .construction_source_range()
+            .clone();
+        let reversed = restored.reversed()?;
+        check_mapping(
+            &replay(&[reversed])[0],
+            span.start() + q(3, 4) * (span.end() - span.start()),
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[cfg(feature = "svg")]
 /// Checks an affine shear of each generated piece against its transformed midpoint and transported error bound.
 #[test]
 fn shear_transports_the_reference_image_and_uses_a_proved_operator_bound() {
@@ -268,12 +349,7 @@ fn shear_transports_the_reference_image_and_uses_a_proved_operator_bound() {
         let (_, output) = mixed();
         let path = output.into_path();
         let geometry = SvgGeometry2::new(CurveRegion2::empty(), vec![], vec![path.clone()]);
-        let document = export_svg_document(&geometry).unwrap().replacen(
-            "<path ",
-            "<path transform=\"matrix(2 0 1 1 3 -2)\" ",
-            1,
-        );
-        let image = import_svg_document(&document).unwrap();
+        let image = transform_first_path(&geometry, "2 0 1 1 3 -2");
         assert_eq!(image.paths()[0].curves().len(), path.curves().len());
         for (source, current) in path.curves().iter().zip(image.paths()[0].curves()) {
             let receipt = current.parallel_fidelity().unwrap();
@@ -299,12 +375,7 @@ fn shear_transports_the_reference_image_and_uses_a_proved_operator_bound() {
         }
         // Apply (x+4, 3x+y+2) after (2x+y+3, y-2). Reversing those
         // maps changes both the linear part and the translation.
-        let second_document = export_svg_document(&image).unwrap().replacen(
-            "<path ",
-            "<path transform=\"matrix(1 3 0 1 4 2)\" ",
-            1,
-        );
-        let composed = import_svg_document(&second_document).unwrap();
+        let composed = transform_first_path(&image, "1 3 0 1 4 2");
         let restored = replay(composed.paths()[0].curves());
         assert_eq!(restored.len(), path.curves().len());
         for (original, current) in path.curves().iter().zip(&restored) {

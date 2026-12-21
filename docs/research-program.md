@@ -205,10 +205,10 @@ claim and discloses its measured runtime cost separately.
 | P16 offset/stroke completion | In progress: existing hard composition gates reproduced; no broad new domain admitted. |
 | P17 editable generated corners | In progress: R02/R03 blockers reproduced; solution completeness remains open. |
 | P18 arrangement invariants | In progress: R13 shortcut rejected for measured sites; other degeneracies and H17 remain open. |
-| P19 polynomial components | Pending; R06/R07 multiplicity and vertical-component prerequisites remain open. |
+| P19 polynomial components | [R06](../crates/hypercurve/PERFORMANCE.md#r06-native-vertical-charts-2026-11-04) admits vertical charts for rational coefficients and rational rectangles. General mixed-chart incidence, multiplicity and algebraic coefficient coverage remain open. |
 | P20 resources and cancellation | In progress: external containment and lifetime measurements recorded; R10/R17/R19 internal contracts remain open. |
 | P21 preparation and pruning | Pending; broader retained-query/cache experiments remain open. |
-| P22 certified finite projection | In progress: R04 repairs sampled modeling; it supplies no analytic fidelity certificate. R24 correspondence remains open. |
+| P22 certified finite projection | R04 repairs sampled modeling. [R24](../crates/hypercurve/PERFORMANCE.md#r24-per-output-parallel-fidelity-2026-11-04) preserves per-curve parallel correspondence and bounds through supported edits and native replay. Filled arrangements, cumulative bounds and command quantization remain open. |
 | P23 skeletons and Minkowski scope | Pending; no implementation or admission claimed. |
 | P24 binary footprint | Pending; R26 must attribute the final retained stack. |
 | P25 semantic organization | Pending; no cosmetic refactor adopted. |

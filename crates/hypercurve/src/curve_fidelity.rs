@@ -129,8 +129,10 @@ pub enum CurveParallelFidelityTransform2<'a> {
         &'a Similarity2,
     ),
     /// An affine image `[a,b,c,d,x,y]` retains the transformed reference image.
-    /// Its Euclidean bound uses `|a|+|b|+|c|+|d|`, a certified operator bound;
-    /// no offset/affine commutation or unchanged physical distance is claimed.
+    /// Its Euclidean bound uses `|a|+|b|+|c|+|d|`, a certified operator bound.
+    /// Composing two stretches can yield a uniform scale. The composed affine
+    /// edit still uses this bound, including after native replay. This transport
+    /// does not imply that offsets commute with the map or preserve distances.
     Affine(
         /// Linear rows followed by translation in the target frame.
         &'a [Real; 6],
@@ -227,6 +229,8 @@ impl CurveParallelFidelity2<'_> {
     /// This construction's Euclidean bound in the current image frame, with
     /// [`Self::construction_certainty`]. It refers to the normal parallel of
     /// the immediate source. Earlier source bounds are not silently summed.
+    /// Each retained [image map](Self::image_transforms) multiplies the bound by
+    /// its similarity scale or the sum of absolute linear entries for an affine edit.
     pub fn error_bound(&self) -> Real {
         let mut bound = self.receipt.error_bound.clone();
         let mut step = self.lineage.fidelity_replay.as_deref();
@@ -247,6 +251,8 @@ impl CurveParallelFidelity2<'_> {
         bound
     }
     /// Checked image maps from the construction frame to the current frame.
+    /// Adjacent maps can coalesce into a single edit. The variant records how
+    /// the bound is transported, even when different edits yield identical points.
     /// Reversal and restriction change the parameter correspondence instead.
     pub fn image_transforms(&self) -> Vec<CurveParallelFidelityTransform2<'_>> {
         let mut maps = Vec::new();

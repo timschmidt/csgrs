@@ -59,6 +59,40 @@ class EvidenceArchiveTests(unittest.TestCase):
                 section = handoff.split(f"\n{key} ")[1].split("\n\n")[0]
                 self.assertIn(base + path + "#" + span, section.splitlines())
 
+    def test_hypercurve_handoff_priorities(self):
+        """Keep the decision table and package instructions consistent with admission."""
+        docs = Path(__file__).resolve().parents[1] / "docs"
+        handoff = (docs / "research/hypercurve_rd_program.md").read_text()
+        admission = " ".join((docs / "admission.md").read_text().split())
+        order = admission.split("The governing order is **")[1].split("**")[0]
+        section = handoff.split("### 1.2 ")[1].split("\n### ")[0]
+        rows = re.findall(r"^\| ([^|]+) \| ([^|]+) \|", section, re.M)[1:]
+        self.assertEqual([name.lower() for name, _ in rows], order.split(" > "))
+        self.assertIn(f"**Governing priority:** **{order}**", handoff.split("\n## ")[0])
+        for name, protections in rows:
+            if name in ("Binary size", "Source size"):
+                self.assertIn("memory", protections.lower())
+        self.assertIn("../admission.md#bounded-memory-growth-exceptions", section)
+        obsolete = (r"five-(part|rung) (order|priority)|memory is diagnostic|"
+                    r"heap growth is diagnostic|user-priority override")
+        self.assertIsNone(re.search(obsolete, handoff.lower()))
+
+    def test_hypercurve_package_coverage(self):
+        """Match all packages in order and connect partial milestones to their qualifications."""
+        docs = Path(__file__).resolve().parents[1] / "docs"
+        handoff = (docs / "research/hypercurve_rd_program.md").read_text()
+        program = (docs / "research-program.md").read_text()
+        packages = re.findall(r"^### (P\d\d) — ", handoff, re.M)
+        self.assertEqual(packages, [f"P{i:02}" for i in range(30)])
+        self.assertEqual(packages, re.findall(r"^\| (P\d\d) ", program, re.M))
+        for package, milestone in (("P19", "R06"), ("P22", "R24")):
+            with self.subTest(package=package):
+                row = next(line for line in program.splitlines() if line.startswith(f"| {package} "))
+                owner = next(line for line in program.splitlines() if line.startswith(f"| {milestone} |"))
+                link = re.search(r"\((\.\./crates/hypercurve/PERFORMANCE\.md#[^)]+)\)", owner)
+                self.assertIsNotNone(link)
+                self.assertIn(link[1], row)
+
     def test_downstream_solid_replay(self):
         """Keep T01 and R25 linked to a release run that includes the long fixtures."""
         docs = Path(__file__).resolve().parents[1] / "docs"

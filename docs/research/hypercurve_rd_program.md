@@ -4,7 +4,11 @@
 
 **Repository:** https://github.com/timschmidt/csgrs\
 **Inspected revision:** `3cca6a894858c8b98497a3cfe81cff5e17e1a7f2`, committed 24 October 2026\
-**Governing priority:** **exactness > completeness > performance > memory use > binary size > code size**
+**Governing priority:** **exactness > completeness > performance > memory > binary size > source size**
+
+The October baseline and source links describe the inspected revision. Use the
+[current package ledger](../research-program.md#hypercurve-work-package-coverage-and-admission-reconciliation)
+for later results and the [admission protocol](../admission.md) for retention decisions.
 
 ## Read this first
 
@@ -42,21 +46,27 @@ The desired result is a smaller number of well-defined semantic mechanisms suppo
 
 ### 1.2 The priority order is lexicographic
 
-Use the user's order exactly:
+Apply the repository order to the same completed workload.
 
 | Highest improved priority | Required protections | Lower-priority costs that may be accepted and must be disclosed |
 |---|---|---|
-| Exactness | No new false mathematical, topological, provenance, or certification claims; demonstrate the repaired defect or strengthened guarantee | Some requests may correctly become undecided; runtime and size may increase |
-| Completeness | Exactness remains intact; preserve the already admitted completion domain while adding the new capability | Runtime and sizes may increase |
-| Performance | Exactness and the admitted completion domain remain intact | Binary and source size may increase |
-| Binary size | Exactness, completeness, and protected performance remain intact | Source size may increase |
-| Code size | Exactness, completeness, performance, and binary size remain intact | No lower ranked production metric remains |
+| Exactness | Demonstrate the repaired defect or stronger guarantee. Preserve mathematical, topological, provenance and certification claims that were valid. | A false success may become undecided. Disclose runtime, memory and size costs. |
+| Completeness | Preserve exactness and every admitted success while extending the domain. | Disclose runtime, memory and size costs. |
+| Performance | Preserve exactness and the admitted completion domain. | Report memory and size costs under the applicable gates. |
+| Memory | Preserve exactness, completeness and protected performance. | Report binary and source growth. |
+| Binary size | Preserve exactness, completeness, protected performance and memory. | Report source growth. |
+| Source size | Preserve exactness, completeness, performance, memory and binary size. | No lower priority remains. |
 
 This is not a weighted score. A 30% line reduction cannot offset a lost exact case. A performance improvement cannot excuse a dropped contact, weakened closure test, approximate fallback, missing component, or new unsupported output.
 
 Within a priority, do not trade away one protected capability or workload merely because an aggregate improves. A completion gain should extend the admitted success set, not exchange one success for another. A performance claim must state its protected workload set and cannot hide a known slowdown behind a geometric mean. If two candidates offer incomparable gains within one priority, keep an explicit comparison frontier until the evidence or a declared workload contract resolves the choice.
 
-The repository currently includes memory in its own priority ladder. For this program, the user's five-part order controls. Preserve existing resource, allocation, cancellation, and failure contracts; measure memory and retention because they affect completion and runtime. Do not silently insert memory as an additional ranked priority, or reject a size improvement solely for a memory increase that breaches no contract and causes no higher-priority regression.
+Disclosure alone does not authorize growth. Preserve resource, allocation,
+cancellation and failure contracts. The [bounded memory growth exception](../admission.md#bounded-memory-growth-exceptions)
+requires demonstrated functionality, correctness or completeness. Measure temporary
+heap, retained heap and stack over the full lifetime, including teardown. Declare
+per-target caps, cumulative growth and deployment headroom. A smaller binary or
+less source alone cannot justify a memory regression.
 
 ### 1.3 Exactness includes the claims made about a result
 
@@ -326,6 +336,9 @@ Record implementation outcome and oracle outcome separately:
 ```text
 CertifiedComplete
 QualifiedComplete
+ProvedNoSolution
+AmbiguousOrUnderconstrained
+Inapplicable
 Undecided
 Unsupported
 InvalidInput
@@ -492,7 +505,7 @@ Only then consider shared owned storage/caches. Keep solver reports and geometri
 
 **Measure/keep.** Conversions, duplicate proof validation, global promotions, allocations, object layout, source retention, and downstream costs. Retain specialized backends and exact cold routes.
 
-**Stop.** Reject eager primitive-element joins that introduce a higher-priority regression, persistent duplicate authorities without an admitted purpose, or replacement of selected-root identity by an approximate coordinate. Object layout/heap growth is diagnostic; it blocks a size-only candidate when it causes runtime/binary regression or violates a resource contract.
+**Stop.** Reject eager primitive-element joins that introduce a higher-priority regression, persistent duplicate authorities without an admitted purpose, or replacement of selected-root identity by an approximate coordinate. Measure layout changes in the complete consumer. Reject a size-only change that increases memory use.
 
 **Dependencies/hotspots.** P00–P02 contracts; `bezier_parameter.rs`, `selected_scalar.rs`, `curve_point.rs` and affine/rational/definition modules, Hypersolve `algebraic.rs` and represented-root types.
 
@@ -506,13 +519,13 @@ The rational payload has isolated-incidence evidence/cache and two-term expressi
 
 **Proof/tests.** Independent circle/line/conic examples, true tangency versus two nearby crossings, reversed/transformed contacts, exact overlap maps, endpoint inclusion, cached/replayed selected contacts, strict and qualified policies.
 
-**Measure/keep.** Production source reduction, match-arm reduction, object size, monomorphized code, allocations, and all protected operation timings. This starts as a code-size hypothesis, so every higher priority, including binary size and performance, must pass.
+**Measure/keep.** Production source reduction, match-arm reduction, object size, monomorphized code, allocations, and all protected operation timings. A source reduction must also preserve memory and binary size.
 
-**Stop.** Revert if source savings cause binary/runtime regression through generic expansion, larger payloads or repeated preparation, or cause new Unknowns or lost evidence. Payload size alone is a diagnostic under the five-rung priority.
+**Stop.** Revert if source savings cause binary/runtime regression through generic expansion, larger payloads or repeated preparation, or cause new Unknowns or lost evidence. Check the full memory impact of larger payloads under Section 1.2.
 
 **Dependencies/hotspots.** P04 authority contract and P02 chart semantics; `bezier_offset.rs` and `bezier_offset/cusp_semicircle/parameters.rs`. Recount references rather than relying on historical counts.
 
-**Related packages.** [K04 and K06](simplification-and-api-program.md#k04--shared-skeletons-inside-cusp_semicircle) of the simplification program fall under this package. K04 adds shared skeletons for the sign of `A + B√S`, for circle-line contact classification, and for angular ordering. K06 is a head-to-head benchmark of the selected polynomial field route against the per-case kernels; run it before scoping a consolidation. Preserve the order of sign calls.
+**Related packages.** [K04](simplification-and-api-program.md#k04--shared-skeletons-inside-cusp_semicircle) covers shared sign, contact and angular ordering logic. The [K06 comparison](../../crates/hypercurve/PERFORMANCE.md#k06-selected-polynomial-field-route-versus-cusp-semicircle-kernels-2026-11-03) rejected routing cusp-semicircle contacts through `selected_circle_sections`. Preserve the specialized kernels and the order of sign calls.
 
 ### P06 — S5 comparison ladder, local embeddings, and close roots
 
@@ -796,7 +809,7 @@ For pair enumeration, prototype conservative hierarchical bounds or event indexi
 
 **Measure/keep.** Preparation cost plus amortization, one-shot latency, hit rate, retained bytes, pair count versus output complexity, and whole operation. Authority must outlive dependents safely; caches must not accumulate entire edit history.
 
-**Stop.** Reject universal caching without reuse, failure poisoning, policy-unsafe keys, bounds that miss tangencies, or a preparation object that only moves existing work into an unmeasured phase. Memory is diagnostic unless a contract or higher priority is affected.
+**Stop.** Reject universal caching without reuse, failure poisoning, policy-unsafe keys, bounds that miss tangencies, or a preparation object that only moves existing work into an unmeasured phase. Include retained cache memory and peak preparation space in the Section 1.2 gates.
 
 **Dependencies/hotspots.** P02/P04/P09, P20; region query caches, pair preparation, conservative bounds and spatial indexes. Recheck prior lazy-preparation improvements before adding another layer.
 
@@ -812,7 +825,14 @@ Compare existing subdivision/candidate fitting with a researched approximation m
 
 A whole-span Hausdorff bound cannot simply be copied to equal-parameter restrictions: restricting this example to `[0,1/2]` gives image intervals `[0,1/8]` and `[0,1/2]`, whose Hausdorff distance is `3/8` despite the original zero bound. Split/trim must use a certified local correspondence to derive a valid bound, revalidate each new piece, or retain only the original whole-span claim. Source-interval metadata alone is insufficient.
 
-Under affine transforms, propagate distance bounds with a certified operator-norm bound; under nonlinear operations derive a new bound or return appropriate qualification. Do not assume arbitrary error tolerances add through offset/Boolean topology.
+Under affine transforms, propagate distance bounds with a certified operator-norm bound.
+Check that replay preserves the recorded map kind and bound. For two successive
+axis stretches `diag(2,1)` and `diag(1,2)`, the composed affine bound multiplies
+the source error by four using the sum of absolute linear entries. A directly
+recorded similarity with the same matrix uses scale two. Check point equality
+and receipt stability separately. For nonlinear operations derive a new bound
+or report the applicable qualification. Do not assume arbitrary error tolerances
+add through offset or Boolean topology.
 
 **Measure/keep.** Certified output density, approximation work, evidence size, downstream recoverability, and same-guarantee runtime. Machine/controller quantization remains downstream.
 
@@ -846,9 +866,9 @@ Evaluate an optional external algebra backend as a separate deployment experimen
 
 **Proof/tests.** Same API/ABI and result qualification; actual external consumers; default/minimal/all supported feature configurations; native/WASM targets; stripped and full ABI artifacts. Force result observation so dead-code elimination cannot erase the benchmark.
 
-**Measure/keep.** Full deployed bytes and sections, dependencies, build time as a diagnostic, performance, and completion. A smaller configured product with fewer features is a different capability contract, not a same-capability size win.
+**Measure/keep.** Measure deployed bytes and sections, dependencies, peak and retained memory, stack, performance and completion. Record build time separately. Compare configurations with the same capabilities.
 
-**Stop.** No default capability removal, changed error behavior, slower protected workload, hidden system-library dependency, or `rlib`-only claim. Size profiles that slow execution do not pass a binary-only improvement gate.
+**Stop.** Reject a binary-only improvement that removes default capabilities, changes error behavior, slows a protected workload, increases memory use or hides a system-library dependency. A smaller `rlib` alone cannot establish a deployment gain.
 
 **Dependencies/hotspots.** P00/P01 and Section 6.5; `benchmarks/size-harness`, crate features, public exports, C/WASM wrappers. Numerical backend replacement also requires P28.
 
@@ -1172,7 +1192,7 @@ Keep long campaigns monitored, interruptible, and progress-reporting. A short pr
 
 ### 9.6 First CLI work session
 
-1. Read this entire document, current repository instructions, and relevant ledgers. Record the user-priority override.
+1. Read this document, current repository instructions and relevant ledgers. Record the governing order and any applicable admission exceptions.
 2. Inspect the actual branch, dirty state, revision, toolchain, and available targets without disturbing existing work.
 3. Create the P00 manifest and reproduce a small representative exact workflow in every currently relevant family.
 4. Reproduce the three initial targets in Section 8.1, classifying already satisfied or changed failures honestly.
@@ -1235,7 +1255,7 @@ All repository links below are pinned to the inspected revision. The implementin
 
 | ID | Source | Use |
 |---|---|---|
-| S1 | [AGENTS.md](https://github.com/timschmidt/csgrs/blob/3cca6a894858c8b98497a3cfe81cff5e17e1a7f2/AGENTS.md), [properties.md](https://github.com/timschmidt/csgrs/blob/3cca6a894858c8b98497a3cfe81cff5e17e1a7f2/properties.md), [admission](https://github.com/timschmidt/csgrs/blob/3cca6a894858c8b98497a3cfe81cff5e17e1a7f2/docs/admission.md) | Repository contracts and gates; user's five-rung priority overrides the differing local ladder |
+| S1 | [AGENTS.md](https://github.com/timschmidt/csgrs/blob/3cca6a894858c8b98497a3cfe81cff5e17e1a7f2/AGENTS.md), [properties.md](https://github.com/timschmidt/csgrs/blob/3cca6a894858c8b98497a3cfe81cff5e17e1a7f2/properties.md), [admission](https://github.com/timschmidt/csgrs/blob/3cca6a894858c8b98497a3cfe81cff5e17e1a7f2/docs/admission.md) | Historical contracts and gates at the inspected revision. Apply Section 1.2 to current decisions. |
 | S2 | [Hypercurve FUTURE_WORK](https://github.com/timschmidt/csgrs/blob/3cca6a894858c8b98497a3cfe81cff5e17e1a7f2/crates/hypercurve/FUTURE_WORK.md), [PERFORMANCE](https://github.com/timschmidt/csgrs/blob/3cca6a894858c8b98497a3cfe81cff5e17e1a7f2/crates/hypercurve/PERFORMANCE.md) | S5/S6/S7, composition leads, rejected/deferred experiments; historical claims require reproduction |
 | S3 | [Curve carrier](https://github.com/timschmidt/csgrs/blob/3cca6a894858c8b98497a3cfe81cff5e17e1a7f2/crates/hypercurve/src/curve.rs), [source spans and trims](https://github.com/timschmidt/csgrs/blob/3cca6a894858c8b98497a3cfe81cff5e17e1a7f2/crates/hypercurve/src/curve_subdivision.rs), [support](https://github.com/timschmidt/csgrs/blob/3cca6a894858c8b98497a3cfe81cff5e17e1a7f2/crates/hypercurve/src/curve_support.rs) | Common semantic model and parameter/reversal hazards |
 | S4 | [Selected scalar](https://github.com/timschmidt/csgrs/blob/3cca6a894858c8b98497a3cfe81cff5e17e1a7f2/crates/hypercurve/src/selected_scalar.rs), [split/parameter families](https://github.com/timschmidt/csgrs/blob/3cca6a894858c8b98497a3cfe81cff5e17e1a7f2/crates/hypercurve/src/bezier_split.rs), [curve points](https://github.com/timschmidt/csgrs/blob/3cca6a894858c8b98497a3cfe81cff5e17e1a7f2/crates/hypercurve/src/curve_point.rs) | Existing selected authority and essential point correlation |

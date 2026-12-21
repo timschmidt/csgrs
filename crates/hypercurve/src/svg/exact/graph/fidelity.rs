@@ -312,7 +312,14 @@ pub(super) fn read_definition(
                 tx,
                 ty,
             };
-            let mut curves = crate::svg::transform_curve(parent, &map)?;
+            // The writer selects a native span before recording its affine image.
+            // Keep ordinary chart checks for inputs that still need that selection.
+            let mut curves = match parent.geometry() {
+                None | Some(CurveGeometry2::CircularArc(_)) => {
+                    crate::svg::transform_curve(parent, &map)?
+                }
+                Some(_) => crate::svg::transform_native_fidelity_affine(parent, &map)?,
+            };
             if curves.len() != 1 {
                 return Err(malformed("affine fidelity edit requires one native span"));
             }

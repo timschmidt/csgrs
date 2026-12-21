@@ -46626,6 +46626,56 @@ Local evidence branch `rustdoc-solid-components-20261221` at
 `b1cf865d0bfbfd733dabfc4c82af9dd2379259f1` retains `docs/evidence/2026-12-21-solid-components`
 (32 files, 80,557 bytes, digest `2eee0815fcaff0110aefc824e17b205680a9dd20ca703d16125b23bde0ecad90`).
 
+## Parallel fidelity under composed affine images (21 December 2026)
+
+Read `docs/research/hypercurve_rd_program.md` in full. Reproduced the
+479,887 total, 411,679 source and 191,579 offset Rust line counts and
+resolved 34 source links at `3cca6a894`. Checked the named test and
+benchmark targets against current Cargo metadata. This review did
+not reproduce the embedded-test classifier or historical timings, or
+verify external literature.
+Reconciled memory admission and the K06 decision with the governing
+protocol and owner evidence. Updated P19 and P22 in
+`docs/research-program.md` for the limited R06 and R24 milestones.
+New regressions in `scripts/test-evidence-archive.py` caught the missing
+priority and both missing qualification links. They also compare all 30
+package identifiers in order.
+
+For P15, P19, P27 and P35, read `crates/hypercurve/src/curve_fidelity.rs`,
+`crates/hypercurve/src/svg/exact/native_fidelity.rs`,
+`crates/hypercurve/src/svg/exact/graph/fidelity.rs`,
+`crates/hypercurve/src/svg/exact/graph/fidelity/tests.rs` and
+`crates/hypercurve/tests/parallel_fidelity.rs` in full. Traced native
+chart selection and control transport in `crates/hypercurve/src/svg.rs`,
+source restriction and reversal, construction verification and BRep
+shape admission. Clarified how the native reader counts homogeneous
+controls and separate weights.
+
+On `f6c16e61a`, all ten existing SVG fidelity tests passed. Successive
+axis stretches by two on a fitted span with bound 1/20 recorded the
+composed affine factor four. Native replay recognized a uniform scale
+and returned 1/10 instead of 1/5. Both enclose the error. Replay now
+preserves the recorded affine transport on native spans while a direct
+similarity keeps its scale factor two. The regression checks both map
+kinds, the composed coefficients, the exact quarter point, stable graph
+bytes and the source parameter after reversal and another SVG replay.
+No schema or public signature changed.
+
+Rust 1.95 passed all 11 SVG fidelity tests, five without default
+features, 28 SVG unit tests and the downstream BRep planar fidelity
+test. Workspace formatting, focused Clippy and public and private
+SVG Rustdoc passed with warnings denied for Clippy and Rustdoc. Nightly
+passed the new test, paired private library and test inventories, and
+rendered public page checks. The test inventory needed the explicit
+proptest metadata from the matching build. Expansions matched all
+2,910 documented unit registrations and 11 integration registrations.
+These counts do not establish semantic completeness or execution of
+every unit test. The full workflow matrix remains waived.
+
+Local evidence branch `rustdoc-affine-fidelity-20261221` at
+`e28ec5e53d06f93fd75788a70d8afc20641e8a90` retains `docs/evidence/2026-12-21-affine-fidelity`
+(28 files, 74,810 bytes, digest `f7fe2fc7b23085e19741fe42944b8739544525b09a92328331ee8611b358a8be`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

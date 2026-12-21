@@ -1157,6 +1157,34 @@ fn transform_path(path: &CurvePath2, transform: &ExactAffine2) -> SvgResult<Curv
     CurvePath2::try_new(curves).map_err(svg_geometry_error)
 }
 
+/// Apply an affine edit to a native fidelity span after chart selection and circle splitting.
+/// Replay must retain the recorded operator bound even when the composed matrix happens
+/// to describe a similarity. Only the bare geometry goes through ordinary SVG transport.
+fn transform_native_fidelity_affine(
+    curve: &Curve2,
+    transform: &ExactAffine2,
+) -> SvgResult<Vec<Curve2>> {
+    let bare = Curve2::new(curve.geometry().expect("native fidelity source").clone());
+    transform_curve(&bare, transform).map(|curves| {
+        curves
+            .into_iter()
+            .map(|result| {
+                curve.retain_parallel_affine_image(
+                    result,
+                    [
+                        transform.m00.clone(),
+                        transform.m01.clone(),
+                        transform.m10.clone(),
+                        transform.m11.clone(),
+                        transform.tx.clone(),
+                        transform.ty.clone(),
+                    ],
+                )
+            })
+            .collect()
+    })
+}
+
 /// Transport native controls and admissible retained definitions under an exact affine map.
 /// A nonsimilarity may split circles into rational spans. Selected sources must retain a
 /// supported chart, and other retained families require a checked similarity.
@@ -1197,25 +1225,7 @@ fn transform_curve(curve: &Curve2, transform: &ExactAffine2) -> SvgResult<Vec<Cu
             }
             return Ok(curves);
         }
-        let bare = Curve2::new(curve.geometry().expect("native fidelity source").clone());
-        return transform_curve(&bare, transform).map(|curves| {
-            curves
-                .into_iter()
-                .map(|result| {
-                    curve.retain_parallel_affine_image(
-                        result,
-                        [
-                            transform.m00.clone(),
-                            transform.m01.clone(),
-                            transform.m10.clone(),
-                            transform.m11.clone(),
-                            transform.tx.clone(),
-                            transform.ty.clone(),
-                        ],
-                    )
-                })
-                .collect()
-        });
+        return transform_native_fidelity_affine(curve, transform);
     }
     let invalid = |cause| ExactCurveError::Invalid {
         operation: CurveOperation2::Transformation,

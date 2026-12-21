@@ -10,7 +10,9 @@ pub struct NativeParallelFidelityShape2 {
     pub records: usize,
     /// Largest degree charged for polynomial, rational or spline controls. Fixed lines and circles add zero.
     pub degree: usize,
-    /// Control entries, weights and knots charged by the support encoding. Fixed line and circle coordinates are excluded.
+    /// Control entries, separately encoded weights and knots. Each homogeneous
+    /// control counts once, including its weight. A rational quadratic with three
+    /// points and three separate weights costs six. Lines and circles add zero.
     pub geometry_elements: usize,
     /// Maximum recorded depth over definitions. Native supports have depth zero.
     pub dependency_depth: usize,
@@ -174,7 +176,7 @@ fn reals(reader: &mut ExactReader<'_>, count: usize) -> SvgResult<()> {
     }
     Ok(())
 }
-/// Counts fixed-width control, weight or knot entries after validating the minimum bytes and each scalar payload.
+/// Charges one entry per group of `width` scalars after checking payload framing.
 fn array(
     reader: &mut ExactReader<'_>,
     width: usize,
