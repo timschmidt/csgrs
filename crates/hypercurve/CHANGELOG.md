@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Circle and parallel intersections now stop when rational replay
+  runs out of work or storage. A failed check for a constant curve
+  also preserves that refusal during component discovery.
+
 - Region boundary intersection and splitting now return an error when a
   carrier pair reports a work or storage refusal, even if the same pair
   first reported an undecided geometric predicate.

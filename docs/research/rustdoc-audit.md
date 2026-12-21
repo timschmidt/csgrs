@@ -47809,6 +47809,93 @@ Local evidence branch `rustdoc-folded-charts-20261221` at
 `7baba11dcf34f709b979d25f69bad8d6176066e3` retains `docs/evidence/2026-12-21-folded-charts`
 (109 files, 408,713 bytes, digest `6330167fa7f8f8e3aa2fbed8d39fa5de03993e5d6bc3362dc9e85d43158dfa38`).
 
+## Parallel component retries (21 December 2026)
+
+At `7916362dd`, followed P6, P14–P15, P17–P20 and P30 from the
+region pair dispatcher through rational component discovery, finite
+incidence, and publication of the original carrier parameters. The
+shared check from the previous entry sees only the result the kernel
+returns. Two earlier decisions could discard a resource refusal.
+
+### Semicircle and parallel
+
+In `crates/hypercurve/src/curve_region_boolean/pair_kernels.rs`,
+reviewed the selected semicircle branches, rational replay, the
+bounded parallel specialization and the pair classification helpers.
+With a refused root refinement, rational discovery returned a pair
+containing `BudgetExhausted` as a geometric blocker. The analytic
+fallback would accept such a blocker as a reason to try again.
+Component recognition now uses the existing optional carrier check.
+Rational replay checks the classification before constructing a
+blocker. Undecided geometry can still permit analytic discovery.
+
+In `crates/hypercurve/src/curve_region_boolean/certified_successor_tests.rs`
+the inward unit parallel of a radius-two quadrant shares the upper
+left arc of a unit disk. Under both policies and operand orders the
+denied attempt must report the original pair and dispatch neither
+rational replay nor analytic fallback. Retry on the same context
+dispatches rational replay once. The complete report must have
+one equally oriented overlap. Both published charts must evaluate
+to (0, 1) and (−1, 0) with certified receipts.
+
+### A whole interval with one image
+
+Read all of `crates/hypercurve/src/bezier_offset/parallel/rational_kernel.rs`
+and `crates/hypercurve/src/storage.rs`. Traced the component consumer
+in `crates/hypercurve/src/bezier_offset/parallel/pair_kernel.rs`,
+parallel point incidence, rational coefficient conversion and the
+optional predicate checks in `crates/hypercurve/src/policy.rs`.
+On the original component path denied work returned `Decided(None)`.
+Refusing one four-slot coefficient row on a constant weighted cubic
+then yielded an incomplete degenerate resultant. Both now propagate
+the resource failure. The optional tests for constancy may still
+decline for geometric reasons. Once a constant operand is proved,
+the incidence decision on the other operand remains mandatory.
+
+The cases in `crates/hypercurve/src/bezier_offset/conversion_tests.rs`
+check one fixed midpoint with the entire opposite interval, the
+transposed component and the whole parameter square. Each retry
+requires the origin as the common image, without isolated contacts
+or arc overlaps. Running mapped inversion before chord replay on
+one WASI thread exposed an unscoped retained approximate policy in
+the fixture. The original binary also recorded that consumption.
+Observe each inversion and require its own strict or qualified
+receipt. The subsequent certified chord assertions are unchanged.
+
+### Evidence and limits
+
+Rust 1.95 passed 20 focused all-feature library cases, five default
+cases and eight WASI cases together on Node 24.22.2. The 50 Hypercurve
+integration cases include the full analytic parallel region, work
+budget and qualified query targets. Six downstream HyperBREP cases
+passed. Package formatting, all-feature library and test Clippy and
+public and private Rustdoc with warnings denied passed. Full
+workflows were waived. See `crates/hypercurve/CHANGELOG.md`,
+`docs/MIGRATIONS.md` and the [cost entry](feature-tradeoffs.md#hypercurve-parallel-intersection-retries-21-december-2026).
+
+For P37 the default and all-feature test expansions matched 2,875
+and 2,943 documented registrations. Inspected both rendered copies
+of the edited helpers. All authored declarations, trait members and
+named exports in these inventories had prose.
+
+| Hypercurve configuration | Declarations | Authored trait members | Named exports |
+| --- | ---: | ---: | ---: |
+| Default library | 12,239 | 158 | 266 |
+| Default with tests | 13,208 | 165 | 266 |
+| All features library | 12,866 | 175 | 315 |
+| All features with tests | 13,891 | 182 | 315 |
+
+Ordinary derived checks passed for 2,277 private and 641 public
+renderings by default, 2,327 and 674 with all features. In the test
+builds 105 and 110 hidden `Eq::assert_fields_are_eq` methods still
+lack inline prose. Verified their supplementary links against the
+original and annotated pages, with identical raw failures.
+Other configurations and outstanding semantic checks remain open.
+
+Local evidence branch `rustdoc-parallel-retries-20261221` at
+`17ef3b2062b6a9e6c22c26ca4041b334b72213b2` retains `docs/evidence/2026-12-21-parallel-retries`
+(90 files, 431,722 bytes, digest `166ec796c9bbdab3a08a45f07390217cfabbed74edcd22e168a5436f334fa724`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -48069,10 +48156,13 @@ and the ordering of duplicate cuts that become comparable during sorting.
 Check failures inside specialized carrier restriction after event ordering.
 In `crates/hypercurve/src/bezier_arrangement.rs`, audit storage growth
 in endpoint, adjacency and traversal index collections.
-Check resource refusals in the circle–parallel branch of
-`crates/hypercurve/src/curve_region_boolean/pair_kernels.rs` before
-the rational component gives way to the analytic fallback. Distinguish
-the bounded speculative pass from denial by the enclosing work scope.
+In `crates/hypercurve/src/bezier_offset/parallel/rational_kernel.rs`,
+reproduce work and storage refusals during optional circle recognition,
+inverse chart replay, component projection and residual branch selection.
+Check that an overlap found by the cached PH or high-degree shortcut
+does not drop isolated visits on the same pair. Trace optional endpoint
+tangency evidence after circle–parallel discovery in
+`crates/hypercurve/src/curve_region_boolean/pair_kernels.rs`.
 Follow resource refusals through the remaining parallel endpoint and
 conic range fallbacks. Check resource
 outcomes where optional symbolic relations or common-root counts decline before

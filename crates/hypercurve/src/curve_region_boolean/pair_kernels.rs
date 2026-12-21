@@ -2988,7 +2988,9 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
     /// Intersect a cusp semicircle with the rational operand on its retained range.
     /// Interior contacts use the conic parameter map or their selected solution fiber.
     /// Report cross signs in operand order, retain overlap correspondences, and carry an
-    /// unsupported blocker when the projection degenerates.
+    /// unsupported blocker when the projection degenerates. A parallel can
+    /// use the rational result as a shortcut. Return resource failures as
+    /// pair errors before that caller can retry on the analytic support.
     pub(super) fn algebraic_cusp_rational_pair_result(
         &self,
         pair: &RegionCarrierPair,
@@ -3002,11 +3004,11 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
             pair.first_carrier_index
         }];
         let range = CurveParameterRange2::new_validated(other.start.clone(), other.end.clone());
-        let (intersections, parameter_map) = match cusp
+        let discovery = cusp
             .semicircle()
             .rational_intersections_with_parameter_map(rational, &range, &self.data.policy)
-            .map_err(|cause| self.invalid(pair.first_carrier_index, cause))?
-        {
+            .map_err(|cause| self.invalid(pair.first_carrier_index, cause))?;
+        let (intersections, parameter_map) = match self.pair_classification(pair, discovery)? {
             Classification::Decided(result) => result,
             Classification::Uncertain(reason) => {
                 return Ok(RegionPairResult {
@@ -4515,9 +4517,14 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                     parallel_carrier.start.clone(),
                     parallel_carrier.end.clone(),
                 );
-                if let Classification::Decided(Some(component)) = self.data.policy.bounded_exact_predicate_pass(|| parallel
-                    .exact_rational_parallel_component_on_regular_range(&parallel_range, &self.data.policy))
-                    .map_err(|cause| self.invalid(parallel_index, cause))?
+                let component = self.data.policy.bounded_exact_predicate_pass(|| {
+                    parallel.exact_rational_parallel_component_on_regular_range(
+                        &parallel_range,
+                        &self.data.policy,
+                    )
+                });
+                if let Some(Some(component)) =
+                    self.optional_carrier_predicate(pair, parallel_index, component)?
                     // Exact affine lines are owned by the shared lower
                     // circle/parallel kernel, which delegates to the same
                     // circle/chord authority used by fillets and offsets.

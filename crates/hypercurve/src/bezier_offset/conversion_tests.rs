@@ -16651,9 +16651,45 @@ fn mapped_point_inversion_maps_every_structural_overlap_carrier_directly() {
     }
 }
 
+/// Refuse the first homogeneous coefficient row of a constant rational
+/// cubic. Another solve can allocate it immediately, so falling through
+/// to rational overlap discovery would conceal the refusal.
+#[test]
+fn constant_component_replay_preserves_storage_refusal() {
+    use crate::test_support::{assert_same_point, decided_ok};
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let source =
+            QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(-1, 0), pt!(1, 0)).unwrap());
+        let parallel = source.parallel_left(Real::zero()).unwrap();
+        let point = RationalBezier2::try_new(
+            vec![pt!(0, 0); 4],
+            vec![Real::one(), Real::from(2), Real::from(3), Real::one()],
+        )
+        .unwrap();
+        let replay = || parallel.replay_degenerate_component(&point, &policy);
+        assert_eq!(
+            crate::storage::with_refused_workspace(4, 0, replay).unwrap(),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        let result = decided_ok(replay());
+        assert!(result.is_complete());
+        assert!(result.contacts().is_empty() && result.overlaps().is_empty());
+        let [component] = result.parameter_components() else {
+            panic!("the whole cubic meets the line at its midpoint")
+        };
+        assert_eq!(
+            component.parallel_parameter(),
+            Some(&BezierParameter2::Exact(r!(1 / 2)))
+        );
+        assert!(component.other_parameter().is_none());
+        assert_same_point(component.point(), &pt!(0, 0).into(), &policy);
+    }
+}
+
 /// A constant source meets the line only at its midpoint. Reversing
 /// source and target gives a whole parameter component, so no finite
-/// inverse list can describe that fiber.
+/// inverse list can describe that fiber. A refused constancy probe
+/// must stop replay before a point can be mistaken for an arc.
 #[test]
 fn mapped_point_inversion_maps_zero_image_parameter_components_directly() {
     let point = pt!(0, 0);
@@ -16676,6 +16712,48 @@ fn mapped_point_inversion_maps_zero_image_parameter_components_directly() {
     let half = r!(1 / 2);
 
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let range = CurveParameterRange2::unit();
+        for (parallel, rational, fixed_parallel, fixed_other) in [
+            (&constant_parallel, &line_rational, false, true),
+            (&line_parallel, &constant_rational, true, false),
+            (&constant_parallel, &constant_rational, false, false),
+        ] {
+            let replay = || {
+                parallel
+                    .replay_constant_parameter_components(rational, [&range, &range], &policy)
+                    .unwrap()
+            };
+            crate::test_support::after_denial(|| {
+                assert_eq!(
+                    replay(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                );
+                assert_eq!(
+                    parallel.intersections(rational, &policy).unwrap(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                );
+            });
+            let evidence = crate::test_support::decided(replay()).unwrap();
+            assert!(evidence.is_complete());
+            assert!(evidence.contacts().is_empty() && evidence.overlaps().is_empty());
+            let [component] = evidence.parameter_components() else {
+                panic!("expected one component at the origin")
+            };
+            assert_eq!(
+                component.is_entire_parameter_square(),
+                !fixed_parallel && !fixed_other
+            );
+            let midpoint = BezierParameter2::Exact(half.clone());
+            assert_eq!(
+                component.parallel_parameter(),
+                fixed_parallel.then_some(&midpoint)
+            );
+            assert_eq!(
+                component.other_parameter(),
+                fixed_other.then_some(&midpoint)
+            );
+            crate::test_support::assert_same_point(component.point(), &pt!(0, 0).into(), &policy);
+        }
         let Classification::Decided(parallel_rational_evidence) = constant_parallel
             .intersections(&line_rational, &policy)
             .unwrap()
@@ -16701,8 +16779,27 @@ fn mapped_point_inversion_maps_zero_image_parameter_components_directly() {
             BezierParameter2::Exact(one_third.clone()),
         );
         let expected = region_parameter(BezierParameter2::Exact(half.clone()));
-        let assert_mapped = |result: CurveResult<Classification<Option<Vec<CurveParameter2>>>>| {
-            let Classification::Decided(Some(parameters)) = result.unwrap() else {
+        // The fixture assigns the requested policy to its mapped sources.
+        // Observe each replay separately so the retained qualification stays
+        // with its result even when several tests share a thread on WASI.
+        let invert = |source: BezierAlgebraicCuspSemicircleMappedPointSource2,
+                      target: &BezierParallel2| {
+            let outcome = crate::policy::resolve_certified_operation(&policy, |active| {
+                source.point_parameter_candidates(target, &range, active)
+            })
+            .unwrap();
+            assert_eq!(
+                outcome.certainty,
+                if policy == CurveContext::STRICT {
+                    crate::CurveCertainty::Certified
+                } else {
+                    crate::CurveCertainty::Approximate512Consumed
+                }
+            );
+            outcome.value
+        };
+        let assert_mapped = |source, target: &BezierParallel2| {
+            let Classification::Decided(Some(parameters)) = invert(source, target) else {
                 panic!("the point-image component must map directly");
             };
             let [parameter] = parameters.as_slice() else {
@@ -16719,51 +16816,36 @@ fn mapped_point_inversion_maps_zero_image_parameter_components_directly() {
                 parallel: constant_parallel.clone(),
                 parameter: source_parameter.clone(),
                 policy,
-            }
-            .point_parameter_candidates(
-                &line_rational.parallel_left(Real::zero()).unwrap(),
-                &CurveParameterRange2::unit(),
-                &policy,
-            ),
+            },
+            &line_rational.parallel_left(Real::zero()).unwrap(),
         );
         assert_mapped(
             BezierAlgebraicCuspSemicircleMappedPointSource2::Rational {
                 curve: constant_rational.clone(),
                 parameter: source_parameter.clone(),
                 policy,
-            }
-            .point_parameter_candidates(
-                &line_parallel,
-                &CurveParameterRange2::unit(),
-                &policy,
-            ),
+            },
+            &line_parallel,
         );
         assert_mapped(
             BezierAlgebraicCuspSemicircleMappedPointSource2::Parallel {
                 parallel: constant_parallel.clone(),
                 parameter: source_parameter.clone(),
                 policy,
-            }
-            .point_parameter_candidates(
-                &line_parallel,
-                &CurveParameterRange2::unit(),
-                &policy,
-            ),
+            },
+            &line_parallel,
         );
 
-        let ambiguous = BezierAlgebraicCuspSemicircleMappedPointSource2::Parallel {
-            parallel: line_parallel.clone(),
-            parameter: BezierAlgebraicCuspSemicircleMappedPointParameter2::Ordinary(
-                BezierParameter2::Exact(half.clone()),
-            ),
-            policy,
-        }
-        .point_parameter_candidates(
+        let ambiguous = invert(
+            BezierAlgebraicCuspSemicircleMappedPointSource2::Parallel {
+                parallel: line_parallel.clone(),
+                parameter: BezierAlgebraicCuspSemicircleMappedPointParameter2::Ordinary(
+                    BezierParameter2::Exact(half.clone()),
+                ),
+                policy,
+            },
             &constant_rational.parallel_left(Real::zero()).unwrap(),
-            &CurveParameterRange2::unit(),
-            &policy,
-        )
-        .unwrap();
+        );
         assert_eq!(ambiguous, Classification::Decided(None));
     }
 }

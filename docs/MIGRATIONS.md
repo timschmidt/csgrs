@@ -5,6 +5,16 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercurve parallel intersection retries (2026-12-21)
+
+When intersecting a selected semicircle with a parallel, a resource
+failure in the rational shortcut now ends the attempt. The same rule
+applies when the solver tests whether a whole parameter interval
+maps to one point. Handle `BudgetExhausted` and `StorageUnavailable`
+before interpreting overlap evidence. Retry after restoring the
+resource. A geometric uncertainty can still allow another exact
+method to decide the intersection.
+
 ## Hypercurve region pair refusals (2026-12-21)
 
 `CurveRegion2::intersect_region` now returns an error if any blocker

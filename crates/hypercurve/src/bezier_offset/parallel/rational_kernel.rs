@@ -1,6 +1,7 @@
 //! Parallel/rational-Bezier intersections and rational components.
 
 use super::*;
+use crate::policy::optional_predicate;
 
 impl BezierParallel2 {
     #[cfg(test)]
@@ -708,7 +709,8 @@ impl BezierParallel2 {
     /// Dispatches to rational incidence at zero distance, then to circle incidence
     /// and generic projection and replay. A retained range constrains isolated
     /// parallel parameters and supplies the branch for derivative orientation.
-    /// The caller still owns clipping the final overlap ranges.
+    /// The caller still owns clipping the final overlap ranges. A geometric
+    /// decline permits another kernel. Refused work or storage ends discovery.
     pub(in crate::bezier_offset) fn intersections_with_tangent_field(
         &self,
         other: &RationalBezier2,
@@ -718,9 +720,10 @@ impl BezierParallel2 {
     ) -> CurveResult<Classification<BezierParallelIntersectionSet2>> {
         if real_sign(self.distance(), policy) == Some(RealSign::Zero) {
             let source = self.source().to_rational_bezier()?;
-            if let Classification::Decided(intersections) =
-                source.intersection_contacts_classified(other, policy)?
-            {
+            if let Some(intersections) = decided!(
+                optional_predicate(source.intersection_contacts_classified(other, policy)?),
+                Ok
+            ) {
                 if matches!(
                     intersections,
                     RationalBezierIntersectionContacts2::Overlap(_)
@@ -1241,22 +1244,33 @@ impl BezierParallel2 {
     /// distance relation confines it to one selected point on that line. This
     /// geometric replay is both cheaper and more informative than treating the
     /// corresponding axis factor as a positive-length image overlap.
+    ///
+    /// An undecided constancy probe leaves the general solver available.
+    /// After proving constancy, incidence on the other operand is required.
+    /// Work and storage refusals stop both stages.
     pub(in crate::bezier_offset) fn replay_constant_parameter_components(
         &self,
         other: &RationalBezier2,
         ranges: [&CurveParameterRange2; 2],
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<BezierParallelIntersectionSet2>>> {
-        let interior = match ranges[1].strict_interior_scalar(policy)? {
-            Classification::Decided(interior) => interior,
-            Classification::Uncertain(_) => return Ok(Classification::Decided(None)),
+        let Some(interior) = decided!(
+            optional_predicate(ranges[1].strict_interior_scalar(policy)?),
+            Ok
+        ) else {
+            return Ok(Classification::Decided(None));
         };
-        let other_point = match other.point_at_affine_classified(&interior, policy) {
-            Classification::Decided(point) => point,
-            Classification::Uncertain(_) => return Ok(Classification::Decided(None)),
+        let Some(other_point) = decided!(
+            optional_predicate(other.point_at_affine_classified(&interior, policy)),
+            Ok
+        ) else {
+            return Ok(Classification::Decided(None));
         };
-        match other.point_incidence_on_range(&other_point, ranges[1], policy)? {
-            Classification::Decided(crate::RationalBezierPointIncidence2::EntireCurve) => {
+        match decided!(
+            optional_predicate(other.point_incidence_on_range(&other_point, ranges[1], policy)?),
+            Ok
+        ) {
+            Some(crate::RationalBezierPointIncidence2::EntireCurve) => {
                 let incidence =
                     decided!(self.point_incidence(&other_point, ranges[0], policy)?, Ok);
                 let components = match incidence {
@@ -1279,25 +1293,30 @@ impl BezierParallel2 {
                     BezierParallelIntersectionSet2::complete_parameter_components(components),
                 )));
             }
-            Classification::Decided(crate::RationalBezierPointIncidence2::Parameters(_)) => {}
-            // This is only a constant-curve probe. Preserve the established
-            // exact-rational/component replay when constancy is not decidable.
-            Classification::Uncertain(_) => return Ok(Classification::Decided(None)),
+            Some(crate::RationalBezierPointIncidence2::Parameters(_)) => {}
+            None => return Ok(Classification::Decided(None)),
         }
 
-        let interior = match ranges[0].strict_interior_scalar(policy)? {
-            Classification::Decided(interior) => interior,
-            Classification::Uncertain(_) => return Ok(Classification::Decided(None)),
+        let Some(interior) = decided!(
+            optional_predicate(ranges[0].strict_interior_scalar(policy)?),
+            Ok
+        ) else {
+            return Ok(Classification::Decided(None));
         };
-        let parallel_point = match self.point_at_with_policy(&interior, policy)? {
-            Classification::Decided(point) => point,
-            Classification::Uncertain(_) => return Ok(Classification::Decided(None)),
+        let Some(parallel_point) = decided!(
+            optional_predicate(self.point_at_with_policy(&interior, policy)?),
+            Ok
+        ) else {
+            return Ok(Classification::Decided(None));
         };
-        match self.point_incidence(&parallel_point, ranges[0], policy)? {
-            Classification::Decided(BezierParallelIncidence2::Parameters(_)) => {
+        match decided!(
+            optional_predicate(self.point_incidence(&parallel_point, ranges[0], policy)?),
+            Ok
+        ) {
+            Some(BezierParallelIncidence2::Parameters(_)) | None => {
                 Ok(Classification::Decided(None))
             }
-            Classification::Decided(BezierParallelIncidence2::EntireCurve) => {
+            Some(BezierParallelIncidence2::EntireCurve) => {
                 let incidence = decided!(
                     other.point_incidence_on_range(&parallel_point, ranges[1], policy)?,
                     Ok
@@ -1322,9 +1341,6 @@ impl BezierParallel2 {
                     BezierParallelIntersectionSet2::complete_parameter_components(components),
                 )))
             }
-            // As above, undecidable constancy falls through. Incidence after
-            // `EntireCurve` is proved remains authoritative and may be uncertain.
-            Classification::Uncertain(_) => Ok(Classification::Decided(None)),
         }
     }
 

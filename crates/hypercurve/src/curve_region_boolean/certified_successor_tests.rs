@@ -3808,6 +3808,153 @@ fn chord_rational_component_preserves_work_refusal_before_fallback() {
     }
 }
 
+/// The inward unit parallel of a radius-two quadrant coincides with
+/// the upper half of the unit disk's left semicircle. Prepare both
+/// regions with their analytic carriers intact.
+fn disk_and_parallel_quadrant(policy: &CurveContext) -> [CurveRegion2; 2] {
+    use crate::test_support::decided_ok;
+    let half = decided_ok(
+        BezierAlgebraicCuspSemicircle2::from_selected_parallel_normal(
+            QuadraticBezier2::new(pt!(-1, 0), pt!(0, 0), pt!(1, 0))
+                .parallel_left(Real::zero())
+                .unwrap(),
+            BezierParameter2::Exact(r!(1 / 2)).into(),
+            Real::one(),
+            false,
+            policy,
+        ),
+    )
+    .unwrap();
+    let region = |fragments| {
+        CurveRegion2::try_new_with_loop_topology(
+            vec![CurveRegionBoundaryLoop2::new(fragments, policy).unwrap()],
+            vec![CurveRegionLoopRole::Material],
+            vec![FillRule::NonZero],
+            vec![crate::bezier_region::CurveBoundaryInteriorSide2::Left],
+        )
+        .unwrap()
+    };
+    let disk = region(
+        [half.clone(), half.complementary_half()]
+            .map(|circle| {
+                BezierSplitFragment2::AlgebraicCuspSemicircle(
+                    BezierAlgebraicCuspSemicircleFragment2::full(circle, policy),
+                )
+            })
+            .to_vec(),
+    );
+    let parallel = RationalBezier2::try_new(
+        vec![pt!(0, 2), pt!(-2, 2), pt!(-2, 0)],
+        vec![Real::one(), Real::one(), Real::from(2)],
+    )
+    .unwrap()
+    .parallel_left(Real::one())
+    .unwrap();
+    let radius = |a, b| BezierSplitFragment2::Materialized {
+        start: BezierParameter2::Exact(Real::zero()),
+        end: BezierParameter2::Exact(Real::one()),
+        curve: BezierSubcurve2::Quadratic(QuadraticBezier2::from_line_segment(
+            LineSeg2::try_new(a, b).unwrap(),
+        )),
+    };
+    let quadrant = region(vec![
+        BezierSplitFragment2::AnalyticParallel(BezierParallelFragment2::from_certified_range(
+            parallel,
+            BezierParameterRange2::from_exact(Real::zero(), Real::one()),
+            false,
+        )),
+        radius(pt!(-1, 0), pt!(0, 0)),
+        radius(pt!(0, 0), pt!(0, 1)),
+    ]);
+    [disk, quadrant]
+}
+
+/// Denied work must leave both the component search and its rational
+/// replay as a pair error. A fresh attempt must recover the shared arc.
+#[test]
+fn circle_parallel_refusal_precedes_analytic_fallback() {
+    use crate::test_support::{after_denial, decided_ok};
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let [disk, quadrant] = disk_and_parallel_quadrant(&policy);
+        for (first, second, circle_first) in [(&disk, &quadrant, true), (&quadrant, &disk, false)] {
+            let context = CurveRegionBooleanContext::try_new(first, second, &policy).unwrap();
+            let pair = context.data.pairs.iter().find(|pair| {
+                matches!(pair.context, RegionCarrierPairContext::CuspParallel { cusp_is_first } if cusp_is_first == circle_first)
+                && context.data.carriers[pair.first_carrier_index].fragment_index == 0
+                && context.data.carriers[pair.second_carrier_index].fragment_index == 0
+            }).unwrap();
+            let (circle, parallel) = if circle_first {
+                (pair.first_carrier_index, pair.second_carrier_index)
+            } else {
+                (pair.second_carrier_index, pair.first_carrier_index)
+            };
+            let circle = context.data.carriers[circle].geometry.circle();
+            let parallel = context.data.carriers[parallel].geometry.parallel();
+            let component =
+                decided_ok(parallel.exact_rational_parallel_component_on_regular_range(
+                    &CurveParameterRange2::unit(),
+                    &policy,
+                ))
+                .unwrap();
+            let replay = || {
+                context.algebraic_cusp_rational_pair_result(
+                    pair,
+                    circle,
+                    component.curve(),
+                    circle_first,
+                )
+            };
+            let error = context.blocked_pair(pair, UncertaintyReason::BudgetExhausted);
+            after_denial(|| assert_eq!(replay().unwrap_err(), error));
+            let discover = || context.pair_result(pair);
+            #[cfg(feature = "dispatch-trace")]
+            let discover = || {
+                use hyperreal::dispatch_trace as trace;
+                trace::reset();
+                let result = trace::with_recording(discover);
+                let counts = trace::take_trace();
+                let count =
+                    |path| counts.path_count("hypercurve", "algebraic-circle-parallel-pair", path);
+                assert_eq!(
+                    count("strict-rational-component"),
+                    u64::from(result.is_ok())
+                );
+                assert_eq!(count("rational-component-fallback"), 0);
+                result
+            };
+            after_denial(|| assert_eq!(discover().unwrap_err(), error));
+            for result in [replay().unwrap(), discover().unwrap()] {
+                assert!(result.blockers.is_empty());
+                assert!(result.contacts.is_empty());
+                assert_eq!(result.overlaps.len(), 1);
+            }
+            let evidence = context.build_intersection_evidence().unwrap();
+            assert!(evidence.is_complete());
+            let [arc] = evidence.overlaps() else {
+                panic!("expected just the upper left quadrant")
+            };
+            assert_eq!(
+                arc.overlap().orientation(),
+                crate::CurveOverlapOrientation2::Same
+            );
+            for (carrier, range) in [
+                (arc.first(), arc.overlap().first_range()),
+                (arc.second(), arc.overlap().second_range()),
+            ] {
+                for (parameter, point) in [(range.start(), pt!(0, 1)), (range.end(), pt!(-1, 0))] {
+                    let actual = crate::test_support::certified(
+                        carrier
+                            .curve()
+                            .point_at_with_policy(parameter, &policy)
+                            .unwrap(),
+                    );
+                    crate::test_support::assert_same_point(&actual, &point.into(), &policy);
+                }
+            }
+        }
+    }
+}
+
 /// Evaluate both carriers at the reported contact and overlap parameters and
 /// require certified point equality for the reported correspondence.
 fn assert_chord_parallel_evidence_replays(

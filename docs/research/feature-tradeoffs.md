@@ -14,6 +14,23 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypercurve parallel intersection retries (21 December 2026)
+
+Keep the [resource checks before fallback](rustdoc-audit.md#parallel-component-retries-21-december-2026).
+They prevent a second method from masking a denied attempt and use
+the existing classification and pair error paths. Revisit them if
+the lower kernels separate optional geometry from resource errors.
+
+Three fresh Linux processes per revision ran the same tests for
+rationalized circle overlap, finite parallel components and exterior
+zero offsets in sequence. Median elapsed time went from 11.46 s at
+`7916362dd` to 11.51 s. Maximum observed process RSS went from
+43,020 to 42,832 KiB. These samples include harness startup and
+assertions and do not establish a performance trend. The all-feature
+development test executable grew by 77,936 bytes on disk, including
+51,912 additional text bytes and two new tests. Shipped size and
+heap cost per query remain unmeasured.
+
 ### Hypercurve region pair refusals (21 December 2026)
 
 Keep the [shared refusal check](rustdoc-audit.md#folded-charts-and-region-pair-refusals-21-december-2026)
