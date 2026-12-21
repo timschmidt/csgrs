@@ -162,8 +162,19 @@ private module's item.
 
 ```sh
 python3 -B scripts/check_rustdoc_items.py "$CARGO_TARGET_DIR/doc/hypercurve.json" \
+    --require-root crates/hypercurve/src/lib.rs \
     --source crates/hypercurve/src/bezier_offset.rs --json
 ```
+
+Use `--require-root` when the check depends on which target Cargo built.
+For example, the Hyperdynamics integration test and example both compile
+as `flow_noise_evolution`, and the test includes the example as a module.
+Selecting the included source can succeed in the test inventory. The
+checker compares the requested root with the compiler's exact filename
+before selecting items, preserving any `..` components. A missing or
+different root exits 2. The report exposes the filename as `root_source`
+or null when unavailable. Separate workspaces, feature sets and profiles
+still need distinct artifacts when their root paths coincide.
 
 To check for files missing from the build, pass `--require-source-tree`
 with the directory containing the crate root. For example, run
@@ -48504,6 +48515,60 @@ local merge.
 Local evidence branch `rustdoc-authored-range-evaluation-20261221` at
 `fed68c13eb9d3dc0c1ec5c27b7edb760ac0a3160` retains `docs/evidence/2026-12-21-authored-range-evaluation`
 (217 files, 1,070,361 bytes, digest `64fd70f4bc884f9a9c6edd26ed0eca343f57f9b6ac45cf55d98ad70ea22b32c7`).
+
+## Cargo target roots and source coverage (21 December 2026)
+
+P35 and P37 at `e1d1bf0e2`. Reviewed the Hypercurve interval,
+HyperBREP surface and Hyperdynamics flow examples and their test
+consumers. The flow integration test and example share a crate name.
+Selecting the included example in the test passed 3/3 even when the
+requested artifact was the standalone example. The new root check
+rejects that substitution before selecting source spans. The fuzz
+checker now shares it. Across 92 repeated names in the primary example,
+bench and integration inventories, all 291 wrong-root trials failed.
+
+Mapped 77 manifests in 44 workspaces to 1,502 distinct Cargo roots.
+Private compiler JSON covered 1,501 roots in 1,556 builds, including
+test and ordinary views of some targets. Of 123,580 named occurrences,
+105,760 had direct docs. The gaps were 17,782 derived members and
+19 generated Voxelis flag members in each of two builds. All 35
+unnamed re-exports had direct text. Verified the 19 explanations on
+the public and private Flags pages in both builds. They receive no
+direct credit. All 18,282 expanded test registrations had prose.
+These are occurrence counts across the selected builds.
+
+The path inventory covers all 3,440 tracked Rust files. Compiler spans
+or test records cover 3,438, including separate checks of the Alumina
+fixtures, ghost models, AArch64 FPCR source, release client, coverage
+fixture and detached Hypermesh helpers. Cargo dependency output confirms
+the module-only include `crates/hyperinterval/tests/support/native_float_oracles.rs`.
+The remaining path, `scripts/openscad-corpus/src/main.rs`, passed a
+34-declaration syntax check. SynapsCAD `a63c4c95f` lacks `PartEvidence`,
+`ShapeFailure`, `Shape::resolve` and `Shape::Csg3D` even after adapting
+its older dependencies in scratch. Worker compilation and Rustdoc remain
+open. Recheck with a compatible sibling. Isolated FPCR test expansion
+also needs the parent MPFR oracle. Its standalone private docs passed.
+
+The block scan passed 1,248/1,248. Starting the parser at file scope
+found literal prose on 98,088/99,821 declarations. Traced the other
+1,733 to 1,730 module declarations with inner docs in 1,426 files
+and three modules with matching expanded READMEs. These inventories
+do not establish line-by-line semantic review or complete coverage
+of macro expansions and configurations.
+
+The pinned Verus run verified 614 units with zero errors and 13 open
+obligation groups. The separate ghost Rustdoc inventory emitted 548
+parentheses warnings. Two inverse clock tests failed at firmware
+`9c874b2b8`. Applying the [existing patch](alumina-clock-inverse.patch)
+only to the isolated firmware made all three clock and three Q30 tests
+pass. No firmware or production Rust changes. All 201 fuzz introductions,
+50 item and field tests, 17 scope tests, six expanded harness tests,
+formatting and warnings-denied private HTML for Hypercurve, HyperBREP
+and Hyperdynamics passed. Full workflows waived.
+
+Local evidence branch `rustdoc-cargo-target-roots-20261221` at
+`6d59c6836c4a62bce35c8d05265e3ef3b71ec4e4` retains `docs/evidence/2026-12-21-cargo-target-roots`
+(243 files, 1,864,537 bytes, digest `343ef29e4e6e8172d7e7f0be04914ee9cf0fd11535822a17673045256beff38a`).
 
 ## Next work
 

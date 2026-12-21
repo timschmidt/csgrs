@@ -1232,6 +1232,38 @@ class FieldCoverageTests(unittest.TestCase):
             self.assertEqual(invalid.returncode, 2)
             self.assertIn("--document-private-items", invalid.stderr)
 
+    def test_same_named_consumer_cannot_stand_in_for_an_example(self):
+        """An example included as a module can match a selector and the crate name."""
+        index = self.report["index"]
+        consumer = "tests/flow_noise_evolution.rs"
+        included = "tests/../examples/flow_noise_evolution.rs"
+        example = "examples/flow_noise_evolution.rs"
+        index["1"].update(name="flow_noise_evolution", docs="Exercise the shipped example.")
+        index["1"]["span"]["filename"] = consumer
+        index["2"].update(inner={"module": {}}, name="example")
+        index["2"]["span"]["filename"] = included
+        index["3"]["docs"] = "Source parameter."
+        selected = item_coverage(self.report, {included})
+        self.assertEqual(selected["absent_sources"], [])
+        self.assertEqual(selected["root_source"], consumer)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "inventory.json"
+            cmd = [sys.executable, str(Path(__file__).with_name("check_rustdoc_items.py")),
+                   str(path), "--json", "--require-root", example]
+            for actual in (consumer, included, None, example):
+                with self.subTest(actual=actual):
+                    index["1"]["span"] = {"filename": actual, "begin": [1, 1]} if actual else None
+                    path.write_text(json.dumps(self.report), encoding="utf-8")
+                    args = [*cmd, "--source", included] if actual == consumer else cmd
+                    result = subprocess.run(args, capture_output=True, text=True)
+                    if actual == example:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertEqual(json.loads(result.stdout)["root_source"], example)
+                    else:
+                        self.assertEqual(result.returncode, 2, result.stderr)
+                        self.assertIn("expected crate root", result.stderr)
+                        self.assertEqual(result.stdout, "")
+
     def test_source_tree_detects_omitted_files_without_filtering_generated_items(self):
         """Match nested paths to local compiler spans, even with a relocated source tree."""
         index = self.report["index"]

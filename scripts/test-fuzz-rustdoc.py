@@ -2,7 +2,9 @@
 """Check all explicit binaries in one fuzz manifest against private Rustdoc outputs.
 
 Build HTML and JSON separately with cargo doc --bins --all-features --no-deps
---document-private-items. For JSON also set RUSTDOCFLAGS to
+--document-private-items. For a package with a library, build its HTML first
+with --lib in the same output directory so links from binaries resolve.
+For JSON also set RUSTDOCFLAGS to
 "-Zunstable-options --output-format=json --document-hidden-items" on nightly.
 Pass Cargo.toml and the two fresh doc directories in JSON, HTML order. Keep
 workspaces separate because several binaries share names and relative paths.
@@ -27,10 +29,10 @@ def check_binary(directory, target, inventories, pages):
     path = target["path"]
     source = directory / path
     report = json.loads((inventories / f"{name}.json").read_bytes())
-    coverage = item_coverage(report, set())
+    coverage = item_coverage(report, set(), require_root=path)
     root = report["index"][str(report["root"])]
-    if coverage["crate"] != name or root["span"]["filename"] != path:
-        raise ValueError(f"{source} does not match the Rustdoc crate or source path")
+    if coverage["crate"] != name:
+        raise ValueError(f"{source} does not match the Rustdoc crate name")
     # The harnesses use line docs, sometimes after #![no_main].
     docs = "\n".join(line[3:].removeprefix(" ") for line in source.read_text().splitlines()
                      if line.startswith("//!"))

@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Inventory documentation on local items and re-exports emitted by one private Rustdoc build.
 
+Use --require-root to check the exact compiler path of the crate root, even
+when a test and an example share a name and compile the same module.
 Repeat --source to select exact compiler span paths. Use --require-source-tree
 on a configuration expected to cover every Rust file beneath the crate root.
 This checks file presence without excluding generated or unlocated items.
@@ -49,14 +51,17 @@ def source_tree_paths(root, directory):
                 yield (entry.parent / relative / name).as_posix()
 
 
-def item_coverage(report, sources, *, fields_only=False, source_tree=None):
-    """Count local declarations and anonymous records, attributing trait members via impl item IDs."""
+def item_coverage(report, sources, *, fields_only=False, source_tree=None, require_root=None):
+    """Check the root before filtering spans and attribute trait members via impl item IDs."""
     if report["includes_private"] is not True:
         raise ValueError("build this inventory with --document-private-items")
     index = report["index"]
     root = index[str(report["root"])]
     if "module" not in root["inner"]:
         raise ValueError("inventory root must be a module")
+    root_source = (root.get("span") or {}).get("filename")
+    if require_root is not None and (not root_source or root_source != require_root):
+        raise ValueError(f"expected crate root {require_root!r}, found {root_source!r}")
     if source_tree is not None and sources:
         raise ValueError("source-tree checks require the complete inventory")
     required = sources if source_tree is None else set(source_tree_paths(root, source_tree))
@@ -136,6 +141,7 @@ def item_coverage(report, sources, *, fields_only=False, source_tree=None):
 
     return {
         "crate": root["name"],
+        "root_source": root_source,
         "rustdoc_format": report.get("format_version"),
         "groups": [{"source": source, "kind": kind, "visibility": visibility, "role": role, "total": total,
                     "documented": documented[source, kind, visibility, role]}
@@ -173,6 +179,8 @@ def main():
     """Read one compiler artifact, print its coverage and distinguish gaps from unreadable input."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("inventory", type=Path)
+    parser.add_argument("--require-root", metavar="PATH",
+                        help="reject a different or missing crate-root span before selecting items")
     scope = parser.add_mutually_exclusive_group()
     scope.add_argument("--source", action="append", default=[], metavar="PATH")
     scope.add_argument("--require-source-tree", type=Path, metavar="DIR",
@@ -181,7 +189,8 @@ def main():
     args = parser.parse_args()
     try:
         with args.inventory.open(encoding="utf-8") as stream:
-            coverage = item_coverage(json.load(stream), set(args.source), source_tree=args.require_source_tree)
+            coverage = item_coverage(json.load(stream), set(args.source),
+                                     source_tree=args.require_source_tree, require_root=args.require_root)
     except (OSError, LookupError, TypeError, ValueError, AttributeError) as error:
         parser.exit(2, f"Invalid rustdoc inventory: {error}\n")
     errors = diagnostics(coverage)
