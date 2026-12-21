@@ -44780,6 +44780,52 @@ Local evidence branch `rustdoc-binding-prose-20261221` at
 `ee293d10cb625297252361231447a72b534f3e67` retains `docs/evidence/2026-12-21-binding-prose`
 (79 files, 639,135 bytes, digest `03b417bbf77f9b64d50f702ae4c370c0684a219aa4173d11214dd4a9be8986ac`).
 
+## Symbolic face projection and Boolean reuse (21 December 2026)
+
+Reviewed `crates/hypermesh/FUTURE_WORK.md` and
+`crates/hypertri/FUTURE_WORK.md` line by line. Corrected the scope of
+the cyclotomic zero attempt, approximate sign precision, geometric edge
+pairing, finite boundary probes and Earcut timing evidence. Checked the
+shared program description against the modeling implementation and the
+five-box dispatch test. Historical timings were not rerun.
+
+Revisited projection and winding in `crates/hypermesh/src/surface_arrangement.rs`,
+clipping in `crates/hypermesh/src/surface_arrangement/overlay.rs` and the
+optional chart caller in `crates/hypermesh/src/surface_reduction.rs`.
+On `10693bcf9`, strict subdivision failed on an undecided x component
+although y proved an invertible chart. A pair of tetrahedra touching at
+one interior face point reproduced the failure through the public API.
+Trying the later component exposed undecided box overlap in every seed
+attempt. Scanning all source faces on that refusal completed the three
+roots. Subtracting the first shell from the union then exposed lost source
+incidence in the coplanar overlay.
+
+The regressions check unknown versus zero normals, rational priority,
+optional reduction, oriented subdivision and source rows, empty
+intersection and recovery of the second shell. A retained corner supplies
+only incidence until the first trim. The strict chain certifies with ten
+unpruned seed attempts and nine retained corner proofs. The approximate
+chain uses neither fallback and retains its terminal receipt. The public
+probe matched the previous approximate triangles, labels and reuse count.
+An unpruned attempt can visit every source face. No speed or general
+closure claim follows.
+
+All 318 Hypermesh library and 57 selected integration tests passed with
+all features. Nine face chart tests passed under default features on
+the host and WASI. Hypertri passed 32 Earcut and 11 integration tests
+after explicitly enabling the relevant features. The default filter ran
+zero Earcut tests. The modeling checks passed 34 tests including the
+planar extrusion and cut, with one ignored timing measurement. Workspace
+formatting, Hypermesh all-target all-feature Clippy, private HTML with
+warnings denied and 534 field checks passed. The private JSON inventory
+found 1,828 direct descriptions among 2,144 items. The separate HTML
+check verified all 316 inherited methods on 126 pages. All 318 expanded
+test descriptions passed. The owner waived full workflow checks.
+
+Local evidence branch `rustdoc-mesh-plans-20261221` at
+`bbfb44208aa74fe6609c3e0c4a2786837c401dce` retains `docs/evidence/2026-12-21-mesh-plans`
+(38 files, 217,389 bytes, digest `06cccb96578b13e48bb51308ea69a18b41fcb43241c5e21c46be1d2fc167ad2f`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

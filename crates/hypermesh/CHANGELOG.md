@@ -2,6 +2,11 @@
 
 ## [0.1.0] - Unreleased
 
+- Complete strict [symbolic point contact](FUTURE_WORK.md#coordinate-drop-projection-and-symbolic-point-contact)
+  by trying later projection axes, testing all source faces when winding
+  bounds are undecided and retaining source corner incidence until clipping
+  changes the boundary. Approximate results keep their certainty receipts.
+
 - Use `TriangleMesh::has_paired_indexed_edges` for opposite indexed edge
   uses and `TriangleMesh::has_paired_geometric_edges` for geometric pairing
   with unique nondegenerate faces. Neither checks vertex links or embedding.

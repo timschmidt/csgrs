@@ -10,12 +10,12 @@ Strict hulls and Booleans of csgrs `solid::sphere` meshes used to stop on exact 
 - Booleans stopped at `surface arrangement retained line orientation`. A cube face crosses both triangles of one quad, and the three crossing points are collinear. The zero is a rational function of the atoms. Its degree and term count exceed the ring recognizer's limits (degree 8, 64 terms).
 - Hulls stopped at `face outside linear query`. The 32 × 16 south pole and vertices (longitude, ring) = (5, 14), (13, 8) and (11, 8) are coplanar, but they are not a quad. The reason is `cot(pi/16) = tan(7 pi/16)`: stereographic projection from the pole maps the four points onto one line. This identity relates trigonometric values at different angles, and no identity in independent atoms implies it. A generator-side coplanarity certificate for quads would therefore not have completed the hull.
 
-**What decides now.** `hyperreal`'s exact rational normal form gained a cyclotomic zero proof, tried right after the ring attempt. Rationals, sines and cosines of rational multiples of pi, `sqrt(2)`, `sqrt(3)` and `sqrt(6)` lie in one cyclotomic field. The proof reduces the expression modulo primes at every conjugate of the root of unity, and a norm bound turns zero residues into an exact proof. It applies after any rational affine transform and to the outputs of later operations, because it reads the values, not how the mesh was generated. Examples: the 32 × 16 sphere lies in Q(zeta_32) of degree 16. The 17 × 9 sphere lies in Q(zeta_612) of degree 192. The `convex_hull` example's cube is rotated by 35 degrees, which with the 32 × 16 sphere needs Q(zeta_288). `tests/sampled_sphere_strict.rs` checks strict Booleans of the README cube with the 32 × 16 and 17 × 9 spheres, strict hulls of both, and a strict difference, union and hull in sequence.
+**What decides now.** `hyperreal`'s exact rational normal form gained a cyclotomic zero proof, tried right after the ring attempt. Rationals, sines and cosines of rational multiples of pi, `sqrt(2)`, `sqrt(3)` and `sqrt(6)` lie in one cyclotomic field. The proof reduces the expression modulo primes at every conjugate of the root of unity, and a norm bound turns zero residues into an exact proof. The proof reads the scalar expressions, so a rational affine transform or another operation can preserve eligibility when the result stays within the supported grammar and budgets. The 32 × 16 sphere lies in Q(zeta_32) of degree 16. The 17 × 9 sphere lies in Q(zeta_612) of degree 192. The `convex_hull` example's cube is rotated by 35 degrees, which with the 32 × 16 sphere needs Q(zeta_288). `tests/sampled_sphere_strict.rs` checks strict Booleans of the README cube with the 32 × 16 and 17 × 9 spheres, strict hulls of both, and a strict difference, union and hull in sequence.
 
 **What remains.**
-- **Cost.** These workloads complete, but slowly. Release builds take about 9 s for the four Booleans of `boolean_operations` and about 7 s for `convex_hull`; debug builds take about 70 s and 55 s. A strict hull of the 32 × 16 sphere alone takes 17 s in release. The proof itself is a small part of that: 5.5% of retired instructions in `boolean_operations`. Structural sign facts (`exact_quadratic_surd_parts` through the Laurent normal form) take about 38%, and bounded refinement about 29%. A generator-side certificate could still save work, but it is no longer needed for completion.
+- **Cost.** Historical measurements for the original examples put release builds at about 9 s for the four Booleans of `boolean_operations` and about 7 s for `convex_hull`. Debug builds took about 70 s and 55 s. A strict hull of the 32 × 16 sphere alone took 17 s in release. The proof itself is a small part of that: 5.5% of retired instructions in `boolean_operations`. Structural sign facts (`exact_quadratic_surd_parts` through the Laurent normal form) take about 38%, and bounded refinement about 29%. A generator-side certificate could still save work, but it is no longer needed for completion.
 - **Hull row stability.** The [R30 qualification](PERFORMANCE.md#r30-cache-independent-hull-scheduling-2026-11-04) supersedes the earlier diagnosis. The original 32 × 16 sphere reproduces different cold/repeated rows; a tie-only fix still fails because 40 coordinate views change by one binary64 bit. Symbolic eye scheduling now uses input order, with deterministic ties for stored rational distances. Fresh/repeated/warmed/cloned/rebuilt and cold-process witnesses retain exact trigonometric coordinates and construction qualification. Changed diagonals and artifact rows are an explicit migration. General cache/resource and broader determinism qualification remain open; this is not permutation-invariant triangulation.
-- **Domain limits.** The proof only shows that a value is zero. A nonzero value below the refinement limit stays undecided. Other square roots, field orders above 16384 or degrees above 1024, graphs above 4096 distinct nodes, and more than 2^25 work charges also stay undecided. These limits are typed declines, not answers.
+- **Domain limits.** Hyperreal's [cyclotomic zero proof](../hyperreal/src/computable/node/cyclotomic_zero.rs) returns `None` when a leaf is unsupported, an inverse lacks a nonzero witness, a residue disagrees or the attempt reaches a limit. Limits include 4096 instructions (including synthetic nodes), order 16384, degree 1024, a certificate exponent of 65536, a reciprocal exponent of 1024 and 2^25 modular work charges. Other exact methods or certified refinement can still decide the sign. The modular allowance covers only part of the computation.
 - **Rational stereographic sampling** would make every predicate rational. It changes the sampled geometry, so it would need an explicit migration.
 
 ## Successive operations
@@ -102,9 +102,10 @@ every rotation gives the same triangles.
 **Measured (2026-10-23, research project M06).** A release probe (not
 committed) ran eight unions of translated icosahedra in six ways and counted
 the coplanar-overlap pairs each union's arrangement found, through a
-temporary dispatch-trace label. Every variant gave certified closed
-manifolds of 44 + 24k triangles, and the five with one set had exactly
-equal volumes at every step.
+temporary dispatch-trace label. The probe reported certified results with
+44 + 24k triangles in every variant. The five variants representing the
+same set had equal volumes at every step. Those counts and volumes alone
+cannot establish manifold vertex links or equality of the represented sets.
 
 | Variant | Overlap pairs, unions 1 to 8 | MB at union 8 | MB, 8 unions |
 | --- | --- | ---: | ---: |
@@ -309,8 +310,10 @@ arrangement's facets, and output reduction triangulates under strict policy
 without changing the complex. So the output meets only in shared vertices or
 edges whenever the arrangement's pairwise, corefinement and triangulation
 decisions are correct, which certified decisions prove. A decision that
-consumed the `APPROXIMATE_512` terminal is not a proof: it reads a value
-within 2^-512 of zero as zero, and the value may be a nonzero one. Until
+consumed the `APPROXIMATE_512` sign terminal can classify a nonzero value
+as zero when its certified enclosure at precision exponent −512 contains
+zero. The exponent specifies scalar precision. It gives no uniform geometric
+tolerance. Until
 2026-10-22 every output nevertheless recorded the fact as proved. A slot
 whose front face lies `u + 2^-600` behind a block face (`u` an exact zero
 that no proof decides) is undecided under strict policy; the approximate
@@ -342,18 +345,31 @@ the reversed shared-edge pairs on a four-sheet edge, and retained with
 rebuilt edge-touching, vertex-touching and balanced non-manifold unions in
 later Booleans against box volumes. No disagreement was found.
 
-## Coordinate-drop projection
+## Coordinate-drop projection and symbolic point contact
 
-`surface_arrangement::projection_axis` chooses the coordinate dropped when a
-support plane is projected for Hypertri. It takes the first nonzero rational
-normal component, then classifies the components in order and returns the
-first undecided component's error. csgrs's `solid::certified_projection_axis`,
-used by `polyhedron` and by OBJ, DXF and VRML face triangulation, instead
-tries the later components, since any component proved nonzero gives an
-invertible projection. A support plane whose first component is undecided and
-whose later component is provably nonzero would fail here but not there. No
-such input has been reproduced; sharing one primitive would need a public
-Hypermesh entry point.
+To reconstruct a point on a plane after dropping one coordinate, divide by
+the corresponding nonzero normal component. Hypermesh prefers a visibly
+nonzero rational component. If none exists, required face subdivision now
+tries signs in Cartesian order until one proves the chart invertible. If no
+component works, an undecided sign remains an error. Optional vertex removal
+still keeps the original fan on the first undecided sign. The csgrs
+`solid::certified_projection_axis` used by `polyhedron` and the OBJ, DXF and
+VRML face readers tries signs in order without the rational prepass.
+
+The [face chart tests](src/surface_arrangement.rs) use a normal
+`(u, sqrt(2), -sqrt(2))` where `u` is a sine addition identity whose sign
+remains undecided under strict policy. Dropping y preserves the triangle.
+In `face_chart_symbolic_contact_survives_boolean_reuse`, a second tetrahedron
+touches its interior at barycentric weights (1/2, 1/4, 1/4).
+
+- When a bounding box overlap is undecided during winding seeding, the
+  ray test considers every source face. The ray predicates decide crossings.
+- Subtracting the first tetrahedron from the union tests coplanar clipping.
+  Until the first trim, a retained affine corner can prove incidence when
+  its projective expression is undecided. This proof supplies no side sign.
+- The strict program certifies the split union, empty intersection,
+  difference and subsequent recovery of the second shell. The same rows
+  under `APPROXIMATE_512` retain the consumed terminal in the receipt.
 
 ## Near-coincident rotations beyond the cyclotomic domain
 
@@ -391,9 +407,11 @@ coplanar facets and in the cell seed's ray parameter. All are now taken from
 construction (above). The differences for rotations by 0.0001 degree about
 each signed coordinate axis and by 0.000001 and 0.01 degree about y, and the
 union, intersection and difference about y with and without centring, now
-complete as certified closed manifolds. Every boundary triangle of each
-separates the exact set from its complement, checked against the convex
-operands' half-spaces. For the 4-gon prism `APPROXIMATE_512` gives the same
+complete with certified decisions. The cylinder tests check unique
+nondegenerate triangles, paired geometric edges and finite exact probes on
+both sides of each output triangle against the convex operands' half-spaces.
+A whole component could be absent or a vertex link disconnected despite
+these checks. For the 4-gon prism `APPROXIMATE_512` gives the same
 rows as `STRICT` without consuming its terminal.
 
 **Fixed below this layer (2026-10-23).** About a skew axis,
@@ -408,9 +426,10 @@ the compound zero at degree 12; neither needs angle addition. No number field
 of small degree holds them, since 1/10000 degree is a rational turn of order
 3,600,000. Hyperlimit now runs one extended relation attempt with both
 limits after every other exact stage declines, and the union, intersection
-and difference of both rotations complete as certified closed manifolds
-(`tests/downstream_solids.rs`). Each takes about 2 s in release, against
-about 0.2 s to fail before.
+and difference of both rotations pass the same face, edge and boundary
+probes in [the downstream tests](../../tests/downstream_solids.rs).
+The original measurements recorded about 2 s per release operation and
+about 0.2 s for the earlier failure.
 
 **Scoped completion (R18, 2026-10-25).** The original binary64 sequence
 13.1, 17.3, -13.1 and -17.3 degrees about z now completes its strict cube
@@ -467,17 +486,16 @@ The operation-local plane-class region view noted above (overlay each class's
 boundaries once, then triangulate the selected output) is the candidate fix;
 it was not attempted here.
 
-## Shared Boolean programs from the modeling layer (planned, 2026-11-03)
+## Shared Boolean programs from the modeling layer
 
-The external review recorded in
-[`docs/research/simplification-and-api-program.md`](../../docs/research/simplification-and-api-program.md) proposes this work
-(U06, D02).
+The [modeling API program](../../docs/research/simplification-and-api-program.md)
+proposed sharing arrangement work across operations (U06, D02).
+[`SolidExpr::evaluate_with_context`](../../src/solid_expr.rs) now lowers a
+tree with nonempty mesh operands to one `BooleanProgram::Expressions` with
+one root. An all-empty tree returns the empty mesh after processing the
+leaves and retaining their qualifications.
 
-csgrs evaluates one Boolean at a time, so a model with ten operations builds ten
-arrangements. SynapsCAD folds `union()` children pairwise. A lazy CSG tree in
-csgrs would compile a whole model into one `BooleanProgram`, so intersections
-are shared across operations (P21). SynapsCAD's Boolean subtrees would be the
-first consumer.
-
-No kernel change is expected. The measurement is `successive_operations` and
-the SynapsCAD compile benchmark, compared on the same completed contract.
+With `dispatch-trace`, [`an_expression_builds_one_arrangement`](../../tests/solid_expr.rs)
+counts one Hypermesh Boolean start for a five-box expression and four for
+the stepwise union. Measuring end-to-end cost on the same completed models
+and qualifying external consumers remain separate work.

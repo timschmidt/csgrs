@@ -2941,13 +2941,25 @@ fn try_seed_surface_cell_winding(
         point.z.clone() + distance * direction.0[2].clone(),
     );
     let bounds = ApproxBounds::new(point.clone(), endpoint);
-    let candidate_faces = source_bvh.query_bounds_decision(decisions, polygons, &bounds)?;
+    // Bounds only prune the winding query. An undecided overlap leaves
+    // every source face eligible for the ray test, in the same source order.
+    // Discard the partial traversal and propagate all other failures.
+    let candidate_faces = match source_bvh.query_bounds_decision(decisions, polygons, &bounds) {
+        Ok(faces) => Some(faces),
+        Err(HypermeshError::PredicateUndecided { .. }) => {
+            crate::trace_dispatch!("winding-seed", "unpruned");
+            None
+        }
+        Err(error) => return Err(error),
+    };
 
     let mut winding = reserved(operand_count, "surface cell seed winding")?;
     winding.resize(operand_count, 0_i32);
     let mut saw_origin = false;
-    for face in candidate_faces {
-        let face = face as usize;
+    for index in 0..candidate_faces.as_ref().map_or(polygons.len(), Vec::len) {
+        let face = candidate_faces
+            .as_ref()
+            .map_or(index, |faces| faces[index] as usize);
         let polygon = polygons
             .get(face)
             .ok_or(HypermeshError::SurfaceArrangementFailed {
@@ -3796,7 +3808,7 @@ fn corefine_face(
     point_ids.dedup();
     let support = polygon.support_plane();
     let edges = polygon.edge_planes();
-    let projection_axis = projection_axis(decisions, support)?;
+    let projection_axis = projection_axis(decisions, support, ProjectionPurpose::Corefinement)?;
     let axes =
         projection_axes(projection_axis).ok_or(HypermeshError::SurfaceArrangementFailed {
             reason: "source face projection axis is invalid",
@@ -4600,12 +4612,23 @@ fn planar_orientation(
     })
 }
 
-/// Choose a normal component for solving the plane equation. Prefer the first visibly
-/// nonzero rational coordinate, otherwise test components in Cartesian order under the
-/// shared policy. Propagate a failed decision and reject a normal classified as zero.
+/// Whether projection is required to publish the face or only to simplify its boundary.
+pub(crate) enum ProjectionPurpose {
+    /// A changed face needs one invertible chart to include its contacts and cuts.
+    Corefinement,
+    /// Optional vertex removal keeps the original fan on the first undecided sign.
+    Reduction,
+}
+
+/// Prefer a visibly nonzero rational component, then try signs in Cartesian order.
+/// Dropping axis i is invertible on the support whenever its normal component
+/// is nonzero. For corefinement a later witness therefore suffices even if an
+/// earlier sign is unknown. Preserve that error if no component works. A consumed
+/// approximate classification stays in the shared receipt.
 pub(crate) fn projection_axis(
     decisions: &DecisionContext,
     plane: &Plane,
+    purpose: ProjectionPurpose,
 ) -> HypermeshResult<usize> {
     let normal = [&plane.normal.x, &plane.normal.y, &plane.normal.z];
     if let Some(axis) = normal.iter().position(|component| {
@@ -4615,14 +4638,22 @@ pub(crate) fn projection_axis(
     }) {
         return Ok(axis);
     }
+    let mut blocker = None;
     for (axis, component) in normal.into_iter().enumerate() {
-        if classify_real(decisions, component)? != Classification::On {
-            return Ok(axis);
+        match classify_real(decisions, component) {
+            Ok(Classification::On) => {}
+            Ok(_) => return Ok(axis),
+            Err(error @ HypermeshError::PredicateUndecided { .. })
+                if matches!(purpose, ProjectionPurpose::Corefinement) =>
+            {
+                blocker.get_or_insert(error);
+            }
+            Err(error) => return Err(error),
         }
     }
-    Err(HypermeshError::SurfaceArrangementFailed {
+    Err(blocker.unwrap_or(HypermeshError::SurfaceArrangementFailed {
         reason: "source face has a zero support normal",
-    })
+    }))
 }
 
 /// Return the two Cartesian axes in increasing order after dropping x, y or z. An index
@@ -6088,6 +6119,248 @@ mod tests {
         let sine = Real::e().sin();
         let cosine = Real::e().cos();
         crate::test_uncertainty::terminal_zero(&sine * &sine + &cosine * &cosine - Real::one())
+    }
+
+    /// An unresolved component cannot justify a zero normal. Optional
+    /// reduction may decline immediately, while a required chart can use
+    /// any certified nonzero component. A rational witness bypasses both.
+    #[test]
+    fn face_chart_distinguishes_unknown_zero_and_nonzero_normals() {
+        use ProjectionPurpose::{Corefinement, Reduction};
+        let strict = MeshContext::new(crate::PredicatePolicy::STRICT);
+        let decisions = DecisionContext::new(&strict);
+        let u = terminally_unresolved_zero();
+        let normal = |x, y, z| Plane::new(Point3::new(x, y, z), Real::zero());
+        let axis = |plane, purpose, _expected| {
+            let run = || projection_axis(&decisions, &plane, purpose);
+            #[cfg(feature = "dispatch-trace")]
+            {
+                use hyperreal::dispatch_trace::{reset, take_trace, with_recording};
+                reset();
+                let result = with_recording(run);
+                assert_eq!(
+                    take_trace().path_count("hypermesh", "classify-real", "hyperlimit"),
+                    _expected
+                );
+                result
+            }
+            #[cfg(not(feature = "dispatch-trace"))]
+            run()
+        };
+        let root = Real::from(2).sqrt().unwrap();
+        assert_eq!(
+            axis(
+                normal(u.clone(), root.clone(), Real::one()),
+                Corefinement,
+                0
+            ),
+            Ok(2)
+        );
+        let later = normal(u.clone(), root, Real::zero());
+        assert!(matches!(
+            axis(later.clone(), Reduction, 1),
+            Err(HypermeshError::PredicateUndecided { .. })
+        ));
+        assert_eq!(axis(later, Corefinement, 2), Ok(1));
+        assert!(matches!(
+            axis(normal(u, Real::zero(), Real::zero()), Corefinement, 1),
+            Err(HypermeshError::PredicateUndecided { .. })
+        ));
+        assert!(matches!(
+            axis(Plane::new(Point3::origin(), Real::zero()), Corefinement, 0),
+            Err(HypermeshError::SurfaceArrangementFailed {
+                reason: "source face has a zero support normal"
+            })
+        ));
+        assert_eq!(decisions.certainty(), MeshCertainty::Certified);
+    }
+
+    /// The triangle normal is (u, sqrt(2), -sqrt(2)) with u an unresolved
+    /// sine addition identity. Choose barycentric weights (1/2, 1/4, 1/4).
+    fn symbolic_contact() -> ([Point3; 3], Point3) {
+        let a = Point3::origin();
+        let b = p(0, 1, 1);
+        let c = Point3::new(
+            Real::from(2).sqrt().unwrap(),
+            Real::from(2),
+            Real::from(2) + terminally_unresolved_zero(),
+        );
+        let point = Point3::new(
+            (&c.x / Real::from(4)).unwrap(),
+            (Real::from(3) / Real::from(4)).unwrap(),
+            ((&b.z + &c.z) / Real::from(4)).unwrap(),
+        );
+        ([a, b, c], point)
+    }
+
+    /// Subdivision in the invertible xz chart must preserve all three
+    /// oriented boundary edges and the interior contact.
+    #[test]
+    fn face_chart_later_component_subdivides_a_symbolic_triangle() {
+        let strict = MeshContext::new(hyperlimit::PredicatePolicy::STRICT);
+        for (context, expected) in [
+            (strict, MeshCertainty::Certified),
+            (
+                crate::test_support::APPROXIMATE_CONTEXT,
+                MeshCertainty::Approximate512Consumed,
+            ),
+        ] {
+            let ([a, b, c], point) = symbolic_contact();
+            let triangle = crate::convex_triangle(&context, &a, &b, &c, 0, 0).unwrap();
+            assert_eq!(triangle.certainty, MeshCertainty::Certified);
+            let mut polygon = triangle.value;
+            polygon
+                .set_source_triangle_edge_identities(0, [0, 1, 2])
+                .unwrap();
+            let decisions = DecisionContext::new(&context);
+            let mut arena = ArrangementPointArena::with_capacity(4).unwrap();
+            let boundary = add_source_boundary(&decisions, &polygon, &mut arena).unwrap();
+            let contact = insert_test_point(&decisions, &mut arena, &mut 0, point);
+            let work = FaceWork {
+                boundary,
+                contacts: vec![contact],
+                ..FaceWork::default()
+            };
+            let result = corefine_face(&decisions, 0, &polygon, &work, &mut arena, None).unwrap();
+            assert_eq!(decisions.certainty(), expected);
+            assert_eq!(result.contacts, [contact]);
+            assert_eq!(result.triangles.len(), 3);
+            let mut edges = result
+                .triangles
+                .into_iter()
+                .map(|mut row| {
+                    let position = row.iter().position(|id| *id == contact).unwrap();
+                    row.rotate_left(position);
+                    [row[1], row[2]]
+                })
+                .collect::<Vec<_>>();
+            edges.sort_unstable();
+            let [a, b, c] = boundary;
+            assert_eq!(edges, [[a, b], [b, c], [c, a]]);
+        }
+    }
+
+    /// The tetrahedra lie on opposite sides of y=z and share only the
+    /// second shell's apex. The union splits one face into three. Removing
+    /// the first operand again must recover the oriented second shell.
+    #[test]
+    fn face_chart_symbolic_contact_survives_boolean_reuse() {
+        use crate::{
+            BooleanExpression, BooleanOp, BooleanProgram, Triangle, TriangleMesh, boolean,
+        };
+        let shell = |positions| {
+            TriangleMesh::new(
+                positions,
+                [[0, 1, 2], [0, 3, 1], [0, 2, 3], [1, 3, 2]]
+                    .map(|[a, b, c]| Triangle::new(a, b, c))
+                    .to_vec(),
+            )
+        };
+        let nodes = [
+            BooleanOp::Union,
+            BooleanOp::Intersection,
+            BooleanOp::Difference,
+        ]
+        .map(BooleanExpression::Operation);
+        let strict = MeshContext::new(crate::PredicatePolicy::STRICT);
+        for (context, expected) in [
+            (strict, MeshCertainty::Certified),
+            (
+                crate::test_support::APPROXIMATE_CONTEXT,
+                MeshCertainty::Approximate512Consumed,
+            ),
+        ] {
+            let ([a, b, c], point) = symbolic_contact();
+            let first = shell(vec![a, b, c, p(0, 0, 3)]);
+            let second = shell(vec![point, p(1, 3, 0), p(2, 3, 0), p(1, 4, 0)]);
+            let run = || {
+                let out = boolean(
+                    &context,
+                    &[first.as_ref(), second.as_ref()],
+                    BooleanProgram::Expressions {
+                        nodes: &nodes,
+                        roots: &[0, 1, 2],
+                    },
+                )
+                .unwrap();
+                assert_eq!(out.certainty, expected);
+                assert_eq!(out.value.vertices.len(), 8);
+                assert_eq!(&out.value.vertices[..4], first.positions.as_ref());
+                assert_eq!(&out.value.vertices[4..], second.positions.as_ref());
+                let union = &out.value.results[0];
+                assert_eq!(
+                    union.triangles.as_ref(),
+                    [
+                        [0, 4, 2],
+                        [1, 2, 4],
+                        [0, 1, 4],
+                        [0, 3, 1],
+                        [0, 2, 3],
+                        [1, 3, 2],
+                        [4, 5, 6],
+                        [4, 7, 5],
+                        [4, 6, 7],
+                        [5, 7, 6]
+                    ]
+                );
+                assert_eq!(
+                    union
+                        .sources
+                        .iter()
+                        .map(|s| (s.mesh, s.triangle, s.orientation))
+                        .collect::<Vec<_>>(),
+                    [
+                        (0, 0, 1),
+                        (0, 0, 1),
+                        (0, 0, 1),
+                        (0, 1, 1),
+                        (0, 2, 1),
+                        (0, 3, 1),
+                        (1, 4, 1),
+                        (1, 5, 1),
+                        (1, 6, 1),
+                        (1, 7, 1)
+                    ]
+                );
+                assert!(out.value.results[1].triangles.is_empty());
+                assert!(out.value.results[1].sources.is_empty());
+                assert_eq!(
+                    out.value.results[2].triangles.as_ref(),
+                    [[0, 3, 1], [0, 2, 3], [1, 3, 2], [0, 1, 2]]
+                );
+                let union = out.value.into_triangle_meshes().unwrap().remove(0);
+                union.validate_closed_pwn(&context).unwrap();
+                let recovered = boolean(
+                    &context,
+                    &[union.as_ref(), first.as_ref()],
+                    BooleanProgram::Operation(BooleanOp::Difference),
+                )
+                .unwrap();
+                assert_eq!(recovered.certainty, expected);
+                assert_eq!(TriangleMesh::try_from(recovered.value).unwrap(), second);
+            };
+            #[cfg(feature = "dispatch-trace")]
+            {
+                use hyperreal::dispatch_trace::{reset, take_trace, with_recording};
+                reset();
+                with_recording(run);
+                let trace = take_trace();
+                let counts = [
+                    trace.path_count("hypermesh", "winding-seed", "unpruned"),
+                    trace.path_count("hypermesh", "coplanar-overlay", "retained-incidence"),
+                ];
+                assert_eq!(
+                    counts,
+                    if expected == MeshCertainty::Certified {
+                        [10, 9]
+                    } else {
+                        [0, 0]
+                    }
+                );
+            }
+            #[cfg(not(feature = "dispatch-trace"))]
+            run();
+        }
     }
 
     /// Give a triangular fixture its operation-local mesh and vertex indices.

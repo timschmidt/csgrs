@@ -123,7 +123,10 @@ impl IdentifiedPolygon {
                     reason: "coplanar overlap face has no edge identities",
                 })?;
         let edge_planes = polygon.edge_planes();
-        if edge_planes.len() != outgoing.len() || edge_planes.len() < 3 {
+        if edge_planes.len() != outgoing.len()
+            || edge_planes.len() != polygon.vertex_count()
+            || edge_planes.len() < 3
+        {
             return Err(HypermeshError::SurfaceArrangementFailed {
                 reason: "coplanar overlap edge planes and identities are not aligned",
             });
@@ -141,11 +144,8 @@ impl IdentifiedPolygon {
             )?);
         }
         let mut polygon = polygon.clone();
-        // Retained source vertices follow the source cycle, whereas the
-        // projective representation names vertex i by edge planes i and i+1.
-        // A clip clears the retained cycle; clear it up front as well so a
-        // no-op (coincident/contained) overlay uses exactly the same indexing.
-        polygon.clear_known_vertices();
+        // Keep the affine cycle as incidence evidence until the first trim.
+        // replace_edge_planes invalidates it when the cycle changes.
         polygon.known_identities = None;
         Ok(Self {
             polygon,
@@ -229,8 +229,33 @@ impl IdentifiedPolygon {
         let mut has_negative = false;
         let mut has_positive = false;
         for vertex in 0..count {
-            let classification =
-                classify_projective_point_decision(decisions, &self.polygon.vertex(vertex), plane)?;
+            let classification = match classify_projective_point_decision(
+                decisions,
+                &self.polygon.vertex(vertex),
+                plane,
+            ) {
+                Err(error @ HypermeshError::PredicateUndecided { .. }) => {
+                    // Planes i and i+1 meet at source corner i+1. Incidence
+                    // is invariant under homogeneous rescaling, including
+                    // negative weights. Do not substitute an affine side.
+                    let Some(point) = self
+                        .polygon
+                        .known_vertices
+                        .as_ref()
+                        .and_then(|cycle| cycle.get((vertex + 1) % count))
+                    else {
+                        return Err(error);
+                    };
+                    if crate::predicate::classify_point_decision(decisions, point, plane)?
+                        != Classification::On
+                    {
+                        return Err(error);
+                    }
+                    crate::trace_dispatch!("coplanar-overlay", "retained-incidence");
+                    Classification::On
+                }
+                result => result?,
+            };
             has_negative |= classification == Classification::Negative;
             has_positive |= classification == Classification::Positive;
             classifications.push(classification);
@@ -374,6 +399,9 @@ pub(super) fn coplanar_overlay(
                 reason: "positive-area overlap clipped to an empty region",
             })?;
     }
+    // A contained face may never have been trimmed. Emit its corners
+    // in the same projective order as a clipped face.
+    overlap.polygon.clear_known_vertices();
     let points = overlap.polygon.vertices_decision(decisions)?;
     if points.len() < 3 || points.len() != overlap.plane_edges.len() {
         return Err(HypermeshError::SurfaceArrangementFailed {

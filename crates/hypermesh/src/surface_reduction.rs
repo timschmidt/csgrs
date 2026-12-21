@@ -141,7 +141,7 @@ use crate::output::TriangleSource;
 use crate::polygon::{ConvexPolygon, NO_CREASE};
 use crate::storage_hash::{StorageHashMap, reserve_entries};
 use crate::surface_arrangement::{
-    map_triangulation_error, project_point, projection_axes, projection_axis,
+    ProjectionPurpose, map_triangulation_error, project_point, projection_axes, projection_axis,
 };
 
 /// Plane facts retained with one Boolean output mesh.
@@ -811,7 +811,11 @@ fn triangulate_boundary(
         // The facets around the vertex tile exactly this triangle.
         return Ok(Some(vec![[boundary[0], boundary[1], boundary[2]]]));
     }
-    let axis = match projection_axis(strict, polygon.support_plane()) {
+    let axis = match projection_axis(
+        strict,
+        polygon.support_plane(),
+        ProjectionPurpose::Reduction,
+    ) {
         Ok(axis) => axis,
         Err(HypermeshError::PredicateUndecided { .. }) => return Ok(None),
         Err(error) => return Err(error),
