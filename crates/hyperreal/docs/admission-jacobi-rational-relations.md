@@ -1,5 +1,16 @@
 # Jacobi relations in rational compositions
 
+The limits below describe the original native relation attempt. The
+[current projection sequence](admission-bounded-parameter-encodings.md#current-proof-limits)
+also supports root completion and a conditional retry for repeated
+arithmetic recipes. The retry's index admits a restricted arithmetic
+graph. A Jacobi component itself is outside that index's vocabulary.
+The [Jacobi relation tests](../src/computable/node/ring_jacobi_relations_tests.rs)
+exercise the native rules, including consumption of a proved norm and
+zero by subsequent functions.
+
+## Original admission
+
 Owner: Hyperreal. Baseline `5261beba6`, with the pending native Hyperlattice
 complex continuation. Properties P1–P7 and P17–P20. The consumer test
 `complex_jacobi_relations_survive_ordinary_arithmetic` reproduces a missing

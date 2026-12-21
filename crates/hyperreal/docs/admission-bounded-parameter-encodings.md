@@ -1,5 +1,31 @@
 # Bounded parameter encoding admission
 
+## Current proof limits
+
+The [native projection](../src/computable/node/ring_native_projection.rs)
+first tries the original decomposition. If it declines, root completion
+can change the decomposition using the same remaining node visits, work
+charges and stop flag. The handoff itself costs one charge. This is the
+pair of attempts measured in the historical record below.
+
+A later recovery path applies only if both attempts decline with no
+node visits left. A new native attempt can then index repeated arithmetic
+recipes. It has 512 projection visits and 8192 work charges shared by
+indexing and projection. The [index](../src/computable/node/ring_quotient_recipes.rs)
+requires a complete supported graph, at least one duplicate recipe and at
+most 512 distinct recipes. It preserves child order, operation parameters
+and inverse obligations. Identical recipes can share completed projections
+without borrowing a different occurrence's sign for an inverse check.
+No partial proof or atom table crosses the retry boundary.
+
+These are per-attempt limits. None bounds total arithmetic cost or memory.
+[Recipe tests](../src/computable/node/ring_quotient_tests.rs) cover the
+cap, stop and retry, a zero divisor and 256 independently constructed
+π times reciprocal-π terms. The [encoding tests](../tests/bounded_parameter_encodings.rs)
+separately check the exact parameter, signed meridian and time identities.
+
+## Original investigation
+
 The following entries retain the investigation and failed variants. Final
 source-frozen validation is recorded at the end; intermediate successes do
 not substitute for that evidence.

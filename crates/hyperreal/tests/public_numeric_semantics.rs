@@ -1,13 +1,17 @@
 //! Public numeric convenience API witnesses with exact rational/integer expectations.
 //!
 //! The finite corpus covers integer rounding, rational remainder, angle/aggregate
-//! helpers and selected linear algebra aliases. Adjacent-integer choices may differ
-//! after refinement while remaining valid. These tests do not establish arbitrary
-//! symbolic completion or resource bounds. Cancellation cases exercise a held
-//! root signal, including reuse after the request has been cleared.
+//! helpers, selected linear algebra aliases, exponentials and logarithms.
+//! Adjacent-integer choices may differ after refinement while remaining valid.
+//! Cancellation cases exercise a held root signal, exact reductions and retry.
+//! These tests do not establish arbitrary symbolic completion or resource bounds.
 
 use hyperreal::{Computable, Problem, Rational, Real};
 use num::BigInt;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 /// Construct an exact signed fixture fraction; panic if the supplied denominator is zero.
 fn r(numerator: i64, denominator: u64) -> Real {
@@ -340,11 +344,6 @@ fn public_aliases_and_structural_accessors_are_consistent() {
 /// the retry has warmed the graph. Check each remainder operand separately.
 #[test]
 fn cancelled_integer_decisions_preserve_the_signal_and_allow_retry() {
-    use std::sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    };
-
     let stop = Arc::new(AtomicBool::new(true));
     let mut x = Real::one().sin();
     x.abort(stop.clone());
@@ -390,4 +389,201 @@ fn cancelled_integer_decisions_preserve_the_signal_and_allow_retry() {
     assert_eq!(exact.round_certified(), Ok(BigInt::from(-2)));
     assert_eq!(exact.fract_certified(), Ok(r(-1, 2)));
     assert_eq!(exact.rem_euclid_certified(&Real::one()), Ok(r(1, 2)));
+}
+
+/// Check the live controller before and after refinement. Exact rational
+/// points remain readable while stopped. Every result lies strictly inside
+/// the supplied integer bounds, including after clearing a warm stop.
+fn check_signal(value: Real, stop: &Arc<AtomicBool>, lower: i32, upper: i32) {
+    assert!(
+        value
+            .abort_signal()
+            .is_some_and(|flag| Arc::ptr_eq(flag, stop))
+    );
+    for precision in [-64, -128, -32] {
+        stop.store(true, Ordering::Relaxed);
+        if let Some(point) = value.exact_rational() {
+            assert_eq!(
+                value.certified_rational_interval(precision),
+                Some([point.clone(), point])
+            );
+        } else {
+            assert!(value.certified_rational_interval(precision).is_none());
+            assert!(value.cached_rational_interval(precision).is_none());
+        }
+        stop.store(false, Ordering::Relaxed);
+        let [lo, hi] = value.certified_rational_interval(precision).unwrap();
+        assert!(lo > Rational::from(lower) && lo <= hi && hi < Rational::from(upper));
+    }
+}
+
+/// Exercise exp(k ln(3)) at k = 1, ±1/2, 3/2 and 1/3. The exact integer result must
+/// carry the same controller into a subsequent nonrational exponential.
+#[test]
+fn logarithm_collapses_keep_the_exponential_signal() {
+    let stop = Arc::new(AtomicBool::new(false));
+    for (scale, lo, hi) in [
+        (r(1, 1), 2, 4),
+        (r(1, 2), 1, 2),
+        (r(-1, 2), 0, 1),
+        (r(3, 2), 5, 6),
+        (r(1, 3), 1, 2),
+    ] {
+        let unit_scale = scale == Real::one();
+        let mut input = scale * Real::from(3).ln().unwrap();
+        input.abort(stop.clone());
+        let result = input.clone().exp().unwrap();
+        if unit_scale {
+            assert_eq!(result.exact_rational(), Some(Rational::from(3)));
+            check_signal(result.clone().exp().unwrap(), &stop, 20, 21);
+            check_signal(input.expm1(), &stop, 1, 3);
+        }
+        check_signal(result, &stop, lo, hi);
+    }
+}
+
+/// Check both bases through fractional powers, inverse certificates,
+/// integer powers, half powers and ordinary nonintegral logarithms.
+#[test]
+fn binary_and_decimal_identities_keep_the_signal() {
+    let stop = Arc::new(AtomicBool::new(false));
+    for (power, log, base) in [
+        (Real::exp2 as fn(Real) -> _, Real::log2 as fn(Real) -> _, 2),
+        (Real::exp10, Real::log10, 10),
+    ] {
+        for mut exponent in [r(1, 3), r(1, 2), Real::one()] {
+            let expected = exponent.exact_rational();
+            exponent.abort(stop.clone());
+            let value = power(exponent).unwrap();
+            check_signal(value.clone(), &stop, 1, base + 1);
+            let recovered = log(value).unwrap();
+            assert_eq!(recovered.exact_rational(), expected);
+            check_signal(recovered, &stop, 0, 2);
+        }
+        for mut invalid in [Real::zero(), Real::from(-1)] {
+            invalid.abort(stop.clone());
+            assert!(matches!(log(invalid), Err(Problem::NotANumber)));
+        }
+        let mut three = Real::from(3);
+        three.abort(stop.clone());
+        let value = log(three).unwrap();
+        check_signal(value.clone(), &stop, 0, 2);
+        let recovered = power(value).unwrap();
+        assert_eq!(recovered.exact_rational(), Some(Rational::from(3)));
+        #[cfg(feature = "serde")]
+        {
+            let json = recovered.to_json();
+            let replay = Real::from_json(&json).unwrap();
+            assert!(replay.abort_signal().is_none());
+            assert_eq!(replay.exact_rational(), Some(Rational::from(3)));
+            assert_eq!(replay.to_json(), json);
+        }
+        check_signal(recovered, &stop, 2, 4);
+    }
+}
+
+/// Retain the signal at zero and for rational residuals on either side
+/// of zero. Endpoint and out-of-domain errors still precede publication.
+#[test]
+fn residual_functions_keep_the_signal_and_domain_errors() {
+    let stop = Arc::new(AtomicBool::new(false));
+    for mut input in [Real::zero(), r(1, 2), r(-1, 2)] {
+        input.abort(stop.clone());
+        check_signal(input.clone().log1p().unwrap(), &stop, -1, 1);
+        check_signal(input.clone().log1m().unwrap(), &stop, -1, 1);
+        check_signal(input.clone().expm1(), &stop, -1, 1);
+        check_signal(input.exp().unwrap(), &stop, 0, 2);
+    }
+    for mut input in [Real::one(), Real::from(2)] {
+        input.abort(stop.clone());
+        assert!(matches!(input.clone().ln_1m(), Err(Problem::NotANumber)));
+        assert!(matches!((-input).ln_1p(), Err(Problem::NotANumber)));
+    }
+}
+
+/// Generic positive and negative inputs still need domain decisions.
+/// With 0.4 < π − e < 0.5, the natural, binary and decimal logarithms
+/// are negative, and both residual logarithms are defined. Exercise
+/// rejected domains separately from the live flag on successful values.
+#[test]
+fn deferred_logarithms_and_exponentials_keep_the_signal() {
+    let mut x = Real::pi() - Real::e();
+    let stop = Arc::new(AtomicBool::new(false));
+    x.abort(stop.clone());
+    // Query log2 before ln can cache a positive sign on the shared argument.
+    check_signal(x.clone().log2().unwrap(), &stop, -2, -1);
+    check_signal(x.clone().ln().unwrap(), &stop, -1, 0);
+    check_signal(x.clone().log10().unwrap(), &stop, -1, 0);
+    check_signal(x.clone().ln_1p().unwrap(), &stop, 0, 1);
+    check_signal(x.clone().ln_1m().unwrap(), &stop, -1, 0);
+    check_signal(x.clone().exp().unwrap(), &stop, 1, 2);
+    check_signal(x.clone().expm1(), &stop, 0, 1);
+    check_signal(x.clone().exp2().unwrap(), &stop, 1, 2);
+    check_signal(x.exp10().unwrap(), &stop, 2, 4);
+    for mut invalid in [Real::e() - Real::pi(), -Real::pi()] {
+        invalid.abort(stop.clone());
+        assert!(matches!(invalid.clone().log2(), Err(Problem::NotANumber)));
+        assert!(matches!(invalid.clone().log10(), Err(Problem::NotANumber)));
+        assert!(matches!(invalid.ln(), Err(Problem::NotANumber)));
+    }
+    assert!(matches!((-Real::pi()).ln_1p(), Err(Problem::NotANumber)));
+    assert!(matches!(Real::pi().ln_1m(), Err(Problem::NotANumber)));
+}
+
+/// The exact and generic constructors must keep the same dispatch paths
+/// when the argument carries a flag. Set up all inputs before recording.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn signal_preserves_exponential_and_logarithm_dispatch() {
+    use hyperreal::dispatch_trace::{reset, take_trace, with_recording};
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut third = r(1, 3);
+    let mut logarithm = Real::from(3).ln().unwrap();
+    let mut zero = Real::zero();
+    for value in [&mut third, &mut logarithm, &mut zero] {
+        value.abort(stop.clone());
+    }
+    reset();
+    with_recording(|| {
+        zero.clone().exp().unwrap();
+        third.clone().exp().unwrap();
+        logarithm.clone().exp().unwrap();
+        third.clone().exp2().unwrap().log2().unwrap();
+        third.clone().exp10().unwrap().log10().unwrap();
+        third.clone().ln_1p().unwrap();
+        third.clone().ln_1m().unwrap();
+        logarithm.expm1();
+        zero.expm1();
+        third.expm1();
+    });
+    let trace = take_trace();
+    for (op, paths) in [
+        (
+            "exp",
+            &[
+                "exact-zero-one",
+                "rational-exp-special-form",
+                "integer-log-collapse",
+            ][..],
+        ),
+        ("exp2", &["rational-power-certificate"]),
+        ("exp10", &["rational-power-certificate"]),
+        ("log2", &["rational-power-inverse"]),
+        ("log10", &["rational-power-inverse"]),
+        ("ln_1p", &["exact-rational-computable"]),
+        ("ln_1m", &["exact-rational-computable"]),
+        (
+            "expm1",
+            &["exact-zero", "exact-ln-term", "generic-computable"],
+        ),
+    ] {
+        assert_eq!(
+            trace.operation_count("real", op),
+            paths.len() as u64,
+            "{op}"
+        );
+        for path in paths {
+            assert_eq!(trace.path_count("real", op, path), 1, "{op} {path}");
+        }
+    }
 }

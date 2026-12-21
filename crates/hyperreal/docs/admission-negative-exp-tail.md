@@ -1,5 +1,27 @@
 # Negative exponential composition admission
 
+## Cancellation through composition
+
+Attach a stop flag to the exponent before constructing `exp(x)`. The
+[Real adapter](../src/real/arithmetic/elementary_functions.rs) carries
+it across rational exponents and reductions of `k ln(r)` to powers,
+including a power too large for eager rational materialization. The
+[tail regression](../tests/negative_exp_tail.rs) sets the flag only after
+building both `exp(x)` and `atan(exp(x))`. For `x = -10^320` and
+`x = -10^320 ln(3)` both nonrational results must decline fresh and
+cached interval requests, then refine again when the flag clears.
+A separate handle created before attachment remains usable.
+
+Exact rational points remain readable during a stop. They carry the flag
+into subsequent exponential or logarithmic refinement. The
+[identity tests](../tests/public_numeric_semantics.rs) cover binary and
+decimal powers, inverse logarithms, residuals at zero and rational
+arguments on both sides of zero. Replay carries no live controller.
+This contract concerns result handles and gives no deadline for
+interruption of work in progress.
+
+## Original tail admission
+
 Base revision: `4b7b0ed4c`. Hyperreal owns the scalar approximation contract
 (P1–P7, P35): an approximation at binary precision `p` differs from the
 represented value by strictly less than `2^p`. Exact exponential values remain
@@ -16,8 +38,9 @@ Computable exponential kernel. Its failed logarithmic reduction falls back to
 a nested square graph whose depth grows with the input's magnitude.
 
 The extension is a precision-dependent tail bound at that owning kernel, not
-a change to the represented expression. With `r` the precision `-4`
-approximation, `|16*x-r| < 1`. If `r < 16*min(p,0)`, then
+a change to the represented expression. When a retained small-argument
+proof does not already admit the series, the [kernel](../src/computable/approximation/exp_sqrt.rs) requests
+a precision `-4` approximation `r` with `|16*x-r| < 1`. If `r < 16*min(p,0)`, then
 `x < min(p,0)` and `0 < exp(x) < 2^p` (using `e > 2` for negative `p`).
 Returning integer zero therefore satisfies this approximation request. All
 other inputs keep the existing range reduction and Taylor path. The threshold

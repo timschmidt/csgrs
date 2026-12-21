@@ -229,6 +229,12 @@
 
 ### Fixed
 
+- `Real::exp`, `exp2`, `exp10`, `expm1`, `log2`, `log10`, `ln_1p` and
+  `ln_1m` now carry the input's stop flag through exact reductions. This
+  includes the `log1p` and `log1m` aliases. Rational points remain readable
+  during a stop. Attaching a flag can materialize a lazy basis in serialized
+  data. Replay restores the value without the live flag.
+
 - Carlson, Legendre and real Jacobi results now retain cancellation across
   exact reductions. In particular, `jacobi_epsilon` and
   `jacobi_sncndn_epsilon` both retain the flag on a complete quarter period.

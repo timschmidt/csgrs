@@ -390,8 +390,25 @@ impl Real {
         }
     }
 
-    /// Apply the exponential function to this Real parameter.
+    /// Construct the positive natural exponential of this real number.
+    ///
+    /// Keep rational exponents symbolic and reduce recognized multiples of
+    /// logarithms to powers. Power and root errors propagate. Large results
+    /// may require substantial work and memory to refine. A zero approximation
+    /// of a negative exponential tail does not establish an exact zero.
+    ///
+    /// The result inherits the input's [stop flag](Self::abort), including
+    /// after exact reductions. A rational point needs no refinement and stays
+    /// readable while stopped. The flag belongs to the live handle only.
     pub fn exp(self) -> Result<Real, Problem> {
+        let signal = self.abort_signal().cloned();
+        Ok(self.exp_value()?.with_result_signal(signal))
+    }
+
+    /// Dispatch exp(x) before the caller restores the stop flag. For
+    /// x = q ln(r), r > 0, use integer powers, positive square roots or
+    /// rational powers in that order. The generic path folds the full scale.
+    fn exp_value(self) -> Result<Real, Problem> {
         if self.definitely_zero() {
             crate::trace_dispatch!("real", "exp", "exact-zero-one");
             return Ok(Self::one());
@@ -447,60 +464,83 @@ impl Real {
 
     /// Raise two to this Real exponent.
     ///
-    /// Exact rational exponents remain algebraic, and retained [`Real::log2`]
-    /// certificates cancel without entering the approximation graph.
+    /// Preserve a binary power certificate for rational exponents with
+    /// denominator greater than two. Other inputs use [`Self::pow`], including
+    /// its exact inverse rule for retained [`Self::log2`] arguments and
+    /// its power errors. Stop flags and refinement follow [`Self::exp`].
     pub fn exp2(self) -> Result<Real, Problem> {
-        if matches!(self.class, One)
+        let signal = self.abort_signal().cloned();
+        let result = if matches!(self.class, One)
             && !self.rational.is_integer()
             && self.rational.denominator() != unsigned::TWO.deref()
         {
             let exponent = self.rational;
             let computable = Class::rational_base_power_computable(&rationals::TWO, &exponent);
             crate::trace_dispatch!("real", "exp2", "rational-power-certificate");
-            return Ok(Self {
+            Self {
                 rational: Rational::one(),
                 class: Pow2(exponent),
                 computable: Some(computable),
                 primitive_approx_cache: AtomicPrimitiveApproxCache::new(
                     PrimitiveApproxCache::Empty,
                 ),
-            });
-        }
-        crate::trace_dispatch!("real", "exp2", "base-two-pow");
-        Self::from(2_i32).pow(self)
+            }
+        } else {
+            crate::trace_dispatch!("real", "exp2", "base-two-pow");
+            Self::from(2_i32).pow(self)?
+        };
+        Ok(result.with_result_signal(signal))
     }
 
     /// Raise ten to this Real exponent.
     ///
-    /// Exact rational exponents remain algebraic, and retained [`Real::log10`]
-    /// certificates cancel without entering the approximation graph.
+    /// Preserve a decimal power certificate for rational exponents with
+    /// denominator greater than two. Other inputs use [`Self::pow`], including
+    /// its exact inverse rule for retained [`Self::log10`] arguments and
+    /// its power errors. Stop flags and refinement follow [`Self::exp`].
     pub fn exp10(self) -> Result<Real, Problem> {
-        if matches!(self.class, One)
+        let signal = self.abort_signal().cloned();
+        let result = if matches!(self.class, One)
             && !self.rational.is_integer()
             && self.rational.denominator() != unsigned::TWO.deref()
         {
             let exponent = self.rational;
             let computable = Class::rational_base_power_computable(&rationals::TEN, &exponent);
             crate::trace_dispatch!("real", "exp10", "rational-power-certificate");
-            return Ok(Self {
+            Self {
                 rational: Rational::one(),
                 class: Pow10(exponent),
                 computable: Some(computable),
                 primitive_approx_cache: AtomicPrimitiveApproxCache::new(
                     PrimitiveApproxCache::Empty,
                 ),
-            });
-        }
-        crate::trace_dispatch!("real", "exp10", "base-ten-pow");
-        Self::from(10_i32).pow(self)
+            }
+        } else {
+            crate::trace_dispatch!("real", "exp10", "base-ten-pow");
+            Self::from(10_i32).pow(self)?
+        };
+        Ok(result.with_result_signal(signal))
     }
 
-    /// The base 10 logarithm of this Real or Problem::NotANumber if this Real is negative.
+    /// Construct the decimal logarithm of a positive real.
+    ///
+    /// A proved nonpositive input returns [`Problem::NotANumber`]. An
+    /// unresolved sign returns [`Problem::Exhausted`]. Recognized powers
+    /// of ten recover their exponents exactly. The result inherits the
+    /// input's [stop flag](Self::abort), even after exact recovery.
     pub fn log10(self) -> Result<Real, Problem> {
         if self.operation_sign()? != Sign::Plus {
             crate::trace_dispatch!("real", "log10", "domain-not-positive");
             return Err(Problem::NotANumber);
         }
+        let signal = self.abort_signal().cloned();
+        Ok(self.log10_positive()?.with_result_signal(signal))
+    }
+
+    /// Evaluate the decimal logarithm after positive-domain admission.
+    /// Try rational, named power and scaled square root identities before
+    /// dividing natural logarithms. The caller restores the input flag.
+    fn log10_positive(self) -> Result<Real, Problem> {
         if let One = &self.class {
             // Scalar construction benches hit exact rationals here heavily.
             // Avoid building ln(x) and then simplifying ln(x)/ln(10).
@@ -556,7 +596,12 @@ impl Real {
         })
     }
 
-    /// The base 2 logarithm of this Real or Problem::NotANumber if this Real is not positive.
+    /// Construct the binary logarithm of a positive real.
+    ///
+    /// A proved nonpositive input returns [`Problem::NotANumber`]. An
+    /// unresolved sign returns [`Problem::Exhausted`]. Recognized powers
+    /// of two recover their exponents exactly. The result inherits the
+    /// input's [stop flag](Self::abort), even after exact recovery.
     pub fn log2(self) -> Result<Real, Problem> {
         // Consult the bounded sign decision only when structural facts leave the domain unresolved.
         match self.structural_facts().sign {
@@ -572,6 +617,14 @@ impl Real {
                 }
             }
         }
+        let signal = self.abort_signal().cloned();
+        Ok(self.log2_positive()?.with_result_signal(signal))
+    }
+
+    /// Evaluate the binary logarithm after positive-domain admission.
+    /// Try rational, named power and scaled square root identities before
+    /// dividing natural logarithms. The caller restores the input flag.
+    fn log2_positive(self) -> Result<Real, Problem> {
         if let One = &self.class {
             return Self::log2_rational(self.rational);
         }
@@ -823,11 +876,7 @@ impl Real {
             return Err(Problem::NotANumber);
         }
         let signal = self.abort_signal().cloned();
-        let mut logarithm = self.ln_positive()?;
-        if let Some(signal) = signal {
-            logarithm.abort(signal);
-        }
-        Ok(logarithm)
+        Ok(self.ln_positive()?.with_result_signal(signal))
     }
 
     /// Build the logarithm of a certified positive operand. Prefer its exact
@@ -911,7 +960,15 @@ impl Real {
     /// Recognized zero returns zero. Other valid residuals remain in a lazy
     /// logarithm node whose kernel checks its series range at evaluation time;
     /// validity does not require |self| < 1/2 or promise bounded total work.
+    /// The resulting handle retains the input's [stop flag](Self::abort).
     pub fn ln_1p(self) -> Result<Real, Problem> {
+        let signal = self.abort_signal().cloned();
+        Ok(self.ln_1p_value()?.with_result_signal(signal))
+    }
+
+    /// Validate the residual and choose the zero, rational or generic
+    /// ln(1+x) construction before the caller restores the stop flag.
+    fn ln_1p_value(self) -> Result<Real, Problem> {
         if self.definitely_zero() {
             crate::trace_dispatch!("real", "ln_1p", "exact-zero");
             return Ok(Self::zero());
@@ -947,7 +1004,17 @@ impl Real {
     }
 
     /// Natural logarithm of `1 - x`, preserving the small-residual shape.
+    /// Require x < 1. Domain errors, refinement and cancellation follow
+    /// [`Self::ln_1p`] applied to the negated residual.
     pub fn ln_1m(self) -> Result<Real, Problem> {
+        let signal = self.abort_signal().cloned();
+        Ok(self.ln_1m_value()?.with_result_signal(signal))
+    }
+
+    /// Check rational x < 1 directly. For other inputs use the same
+    /// domain test as ln(1+x) after negation, with the original flag
+    /// restored once by the public caller.
+    fn ln_1m_value(self) -> Result<Real, Problem> {
         if self.definitely_zero() {
             crate::trace_dispatch!("real", "ln_1m", "exact-zero");
             return Ok(Self::zero());
@@ -962,7 +1029,7 @@ impl Real {
                 Computable::rational(-self.rational).ln_1p(),
             ));
         }
-        (-self).ln_1p()
+        (-self).ln_1p_value()
     }
 
     /// Alias for [`Real::ln_1m`].
@@ -971,18 +1038,23 @@ impl Real {
     }
 
     /// `exp(x) - 1`, preserving the small-argument shape.
+    /// Keep the input's [stop flag](Self::abort) at zero, for exact
+    /// integer powers recovered from logarithms and on the deferred path.
+    /// A power that exceeds the eager rational budget uses the deferred
+    /// path. This gives no bound on later refinement cost.
     pub fn expm1(self) -> Real {
-        if self.definitely_zero() {
+        let signal = self.abort_signal().cloned();
+        let result = if self.definitely_zero() {
             crate::trace_dispatch!("real", "expm1", "exact-zero");
-            return Self::zero();
-        }
-        if let Some(exp_value) = Self::exact_exp_of_ln_term(&self) {
+            Self::zero()
+        } else if let Some(exp_value) = Self::exact_exp_of_ln_term(&self) {
             crate::trace_dispatch!("real", "expm1", "exact-ln-term");
-            return exp_value - Self::one();
-        }
-
-        crate::trace_dispatch!("real", "expm1", "generic-computable");
-        self.make_computable(Computable::expm1)
+            exp_value - Self::one()
+        } else {
+            crate::trace_dispatch!("real", "expm1", "generic-computable");
+            self.make_computable(Computable::expm1)
+        };
+        result.with_result_signal(signal)
     }
 
     /// Reduce exp(k ln(r)) to the rational power rᵏ for a retained logarithm with integral

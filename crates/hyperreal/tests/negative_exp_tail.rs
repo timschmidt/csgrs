@@ -180,3 +180,30 @@ fn cold_and_warm_serialization_keep_the_nonzero_expression() {
         positive(&decoded);
     }
 }
+
+/// Attach the flag before building either exponential. The rational
+/// exponent and the oversized integer multiple of ln(3) take different
+/// paths. Both must stop refinement through atan and recover on retry.
+#[test]
+fn negative_exponential_tail_keeps_the_input_signal() {
+    let huge: Real = "-1e320".parse().unwrap();
+    for mut input in [huge.clone(), huge * Real::from(3).ln().unwrap()] {
+        let stop = Arc::new(AtomicBool::new(false));
+        let independent = input.clone().exp().unwrap();
+        input.abort(stop.clone());
+        let exp = input.exp().unwrap();
+        let angle = exp.clone().atan().unwrap();
+        for bits in [128, 512, 64] {
+            stop.store(true, Ordering::Relaxed);
+            for output in [&exp, &angle] {
+                assert!(output.certified_rational_interval(-bits).is_none());
+                assert!(output.cached_rational_interval(-bits).is_none());
+            }
+            small(&independent, bits);
+            stop.store(false, Ordering::Relaxed);
+            small(&exp, bits);
+            small(&angle, bits);
+            positive(&exp);
+        }
+    }
+}

@@ -63367,6 +63367,64 @@ Local evidence branch `rustdoc-legendre-audit-20261220` at
 `61428eef9e5be57ea2847d2a838c81dfda763aa5` retains `docs/evidence/2026-12-20-legendre-audit`
 (71 files, 1,108,363 bytes, digest `41e38bfa15f663bc56016d7ac49cd3347fc82319f378851a12561edd205d034f`).
 
+## Stop flags through exponential and logarithm identities (20 December 2026)
+
+At `d8d78fdca74b6af1b45844f04cde37cded2f64bc` four new regressions failed.
+A flag attached before constructing exp(−10³²⁰) was missing from the
+result. Tests that attached it after constructing atan(exp(x)) could
+not detect this loss. Binary and decimal powers and their inverse
+logarithms, natural exponential identities and residuals also lost flags.
+Reviewed these functions in
+`crates/hyperreal/src/real/arithmetic/elementary_functions.rs` with
+the sign, folding and recovery helpers. Reused the result attachment
+after dispatch, including rational results. Rational intervals remain
+available during a stop. The live flag follows subsequent nonrational
+refinement without promising cancellation latency or total work.
+
+Reviewed `crates/hyperreal/docs/admission-negative-exp-tail.md`,
+`crates/hyperreal/tests/negative_exp_tail.rs` and
+`crates/hyperreal/src/computable/approximation/exp_tail_tests.rs`.
+Checked the precision-dependent zero sample against the exponential
+kernel and traced scaled transverse inversion. The new regression
+also exercises −10³²⁰ ln(3). The additions to
+`crates/hyperreal/tests/public_numeric_semantics.rs` cover exact
+identities, domain failures, deferred results, replay and dispatch.
+The 378 unflagged JSON/error and dispatch rows match the parent.
+In 92 successful shared-input comparisons, 82 results lost their flag
+on the parent and none did after repair. Two exp expressions over
+cube roots of two and ten differed structurally between cold and
+warmed constructions on both revisions. With separately decoded inputs
+all 92 results matched structurally and 16 errors agreed. Attaching a
+flag changed 20 encodings. All 92 replayed with stable JSON and no flag.
+
+Read `crates/hyperreal/docs/admission-bounded-parameter-encodings.md`
+and `crates/hyperreal/docs/admission-jacobi-rational-relations.md`
+against `crates/hyperreal/src/computable/node/ring_native_projection.rs`,
+`crates/hyperreal/src/computable/node/ring_quotient_recipes.rs`,
+selected relation and reduction functions, and
+`crates/hyperreal/tests/bounded_parameter_encodings.rs`. Distinguished
+the shared root-completion allowance from later indexed recovery after
+node exhaustion. Checked ten project links and four pinned objects.
+All 2,200 benchmark evaluations required three exact zeros. The 24
+scalar special-form benchmark checks establish execution only.
+
+All four primitive cache combinations, 21 spatial tests, affected
+Hyperreal, Hyperlattice and Hyperlimit suites and Hyperreal doctests
+passed. LLVM measured 214/214 executable lines across sixteen Real
+functions including the aliases. The overlapping exp measurement with
+the approximation kernel reached 73/88. These are physical line counts.
+Public and private Hyperreal Rustdoc passed under default and all features
+with warnings denied. Verified 228 and 307 generated methods in HTML and
+23 expanded tests. Native all-target Clippy, Rust 1.95 checks, bare Wasm
+library checks and Clippy, formatting, driver tests and 115 review digests
+passed. Separately reproduced the missing GMP catalogue entries for
+`from_mixed_fraction`, `try_fixed_decimal` and `with_transient_arithmetic`
+on both revisions. Full checks were waived (P1–P7, P17–P20, P35–P37).
+
+Local evidence branch `rustdoc-exponential-audit-20261220` at
+`3912267d74883b5f857559a9056b26d7c6b69daf` retains `docs/evidence/2026-12-20-exponential-audit`
+(82 files, 1,170,165 bytes, digest `bc6d96b5ce928197b99fe88616d01dab538a437a0364dda43c1d7c4c6f802d55`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
