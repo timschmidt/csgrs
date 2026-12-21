@@ -29,6 +29,7 @@ use crate::routing::feed::require_nonnegative_feed;
 use crate::routing::feed::require_positive_acceleration;
 use crate::routing::feed::require_positive_feed;
 use crate::routing::feed::require_positive_jerk;
+use crate::solve::replay_satisfied;
 
 /// Exact constant-jerk proposal for one retained path span.
 #[derive(Clone, Debug, PartialEq)]
@@ -138,62 +139,102 @@ pub struct PlannedMonotonicJerkTransition {
 }
 
 impl PlannedMonotonicJerkTransition {
-    /// Return whether every local, continuity, and retained-length row replayed.
+    /// Require both proposed phases, both phase replays and the seven
+    /// boundary, shared-state and monotonicity checks for this transition.
     pub fn all_satisfied(&self) -> bool {
-        self.construction_certification.all_satisfied() && self.certification.all_satisfied()
+        use ConstraintKind::{Equality, GreaterOrEqual};
+        self.phases.len() == 2
+            && self.certification.phases.len() == 2
+            && self.certification.index == 0
+            && replay_satisfied(
+                &self.construction_certification,
+                &[
+                    Equality,
+                    Equality,
+                    Equality,
+                    Equality,
+                    Equality,
+                    GreaterOrEqual,
+                    GreaterOrEqual,
+                ],
+            )
+            && self.certification.all_satisfied()
+    }
+}
+
+/// Require the five endpoint and jerk caps, two integral identities and
+/// both midpoint bounds. The general quadratic replay adds two interior
+/// bounds. Only a structural zero at an acceleration endpoint justifies
+/// omitting them, as in the original constant-jerk model.
+fn ramp_satisfied(report: &CandidateCertificationReport, ramp: &JerkRampSpanProposal) -> bool {
+    use ConstraintKind::{Equality, GreaterOrEqual as Bound};
+    const ROWS: [ConstraintKind; 11] = [
+        Bound, Bound, Bound, Bound, Bound, Equality, Equality, Bound, Bound, Bound, Bound,
+    ];
+    match report.rows.len() {
+        9 => {
+            // Planned ramps retain a rational zero at one end. A symbolic
+            // value may also have a zero scale, so keep the general test.
+            let ends = [&ramp.start_acceleration, &ramp.end_acceleration];
+            replay_satisfied(report, &ROWS[..9])
+                && (ends
+                    .iter()
+                    .any(|a| a.exact_rational_ref().is_some_and(|r| r.is_zero()))
+                    || ends.iter().any(|a| a.definitely_zero()))
+        }
+        11 => replay_satisfied(report, &ROWS),
+        _ => false,
     }
 }
 
 impl JerkRampFeedScheduleReport {
-    /// Return whether every span proposal satisfies the exact replay rows.
+    /// Require a nonempty sequence of ordered spans with proved kinematic rows.
     pub fn all_satisfied(&self) -> bool {
-        self.spans
-            .iter()
-            .all(|span| span.certification.all_satisfied())
+        !self.spans.is_empty() && self.first_unsatisfied_span().is_none()
     }
 
-    /// Return the first span with a certified violation or undecided row.
+    /// Return the first retained span out of order or lacking a complete local replay.
     pub fn first_unsatisfied_span(&self) -> Option<usize> {
-        self.spans
-            .iter()
-            .position(|span| !span.certification.all_satisfied())
+        self.spans.iter().enumerate().position(|(i, span)| {
+            span.index != i as u64 || !ramp_satisfied(&span.certification, &span.proposal)
+        })
     }
 }
 
 impl JerkRampElementPhaseReport {
-    /// Return whether this retained element's phases, length, and continuity certify.
+    /// Require at least one phase, the length identity and a feed and
+    /// acceleration equality for each adjacent pair of phases.
     pub fn all_satisfied(&self) -> bool {
-        self.phases
-            .iter()
-            .all(|phase| phase.certification.all_satisfied())
-            && self.length_certification.all_satisfied()
+        self.phases.len().checked_sub(1) == Some(self.continuity.len())
+            && self.first_unsatisfied_phase().is_none()
+            && replay_satisfied(&self.length_certification, &[ConstraintKind::Equality])
             && self
                 .continuity
                 .iter()
-                .all(CandidateCertificationReport::all_satisfied)
+                .all(|pair| replay_satisfied(pair, &[ConstraintKind::Equality; 2]))
     }
 
-    /// Return the first phase with a certified violation or undecided row.
+    /// Return the first out-of-order or unproved phase. Length and continuity
+    /// belong to the element and can fail even when this returns `None`.
     pub fn first_unsatisfied_phase(&self) -> Option<usize> {
-        self.phases
-            .iter()
-            .position(|phase| !phase.certification.all_satisfied())
+        self.phases.iter().enumerate().position(|(i, phase)| {
+            phase.index != i as u64 || !ramp_satisfied(&phase.certification, &phase.proposal.ramp)
+        })
     }
 }
 
 impl MultiPhaseJerkRampFeedScheduleReport {
-    /// Return whether every retained element's multi-phase schedule certifies.
+    /// Require a nonempty sequence of ordered elements with proved phase chains.
     pub fn all_satisfied(&self) -> bool {
-        self.elements
-            .iter()
-            .all(JerkRampElementPhaseReport::all_satisfied)
+        !self.elements.is_empty() && self.first_unsatisfied_element().is_none()
     }
 
-    /// Return the first retained element with a certified violation or undecided row.
+    /// Return the first retained element out of order or lacking a complete replay.
     pub fn first_unsatisfied_element(&self) -> Option<usize> {
         self.elements
             .iter()
-            .position(|element| !element.all_satisfied())
+            .enumerate()
+            .position(|(i, element)| element.index != i as u64 || !element.all_satisfied())
     }
 }
 

@@ -2,6 +2,10 @@
 
 ## [0.3.0] - Unreleased
 
+Tangent, affine projection and feed schedule verdicts now check the structure
+of retained evidence. Removing a required continuity check, reversal stop or
+moving-span transition can no longer turn those reports into a success.
+
 Conic and mixed cell graphs now expose `unresolved_walks`. An unavailable
 area decision can no longer make a nested hole look like an isolated
 material loop. Schedulers requiring complete areas report an undecided

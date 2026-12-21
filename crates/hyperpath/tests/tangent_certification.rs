@@ -193,3 +193,28 @@ fn certified_rational_joins_preserve_predicate_counts() {
         }
     }
 }
+
+/// A straight-through label needs both coincident endpoints and same-direction evidence.
+#[test]
+fn tangent_and_corner_verdicts_require_the_retained_join_facts() {
+    let spans = [0, 1].map(|x| TangentSpan {
+        start: point(x, 0),
+        end: point(x + 1, 0),
+        start_tangent: point(1, 0),
+        end_tangent: point(1, 0),
+    });
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let mut chain = classify_tangent_chain(&spans, policy);
+        let mut corners =
+            certify_corner_lookahead_limits(&spans, 1.into(), 1.into(), 1.into(), 1.into(), policy)
+                .unwrap();
+        assert!(chain.all_g1_continuous());
+        assert!(corners.all_satisfied());
+        chain.joins[0].endpoints_equal = None;
+        assert!(!chain.all_g1_continuous());
+        assert_eq!(chain.first_non_g1_join(), Some(0));
+        corners.joins[0].tangent_join.alignment = Some(TangentAlignment::OppositeDirection);
+        assert!(!corners.all_satisfied());
+        assert_eq!(corners.first_unsatisfied_join(), Some(0));
+    }
+}

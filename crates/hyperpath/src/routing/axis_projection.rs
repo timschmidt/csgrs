@@ -85,13 +85,37 @@ pub struct AxisProjectedMotionLimitsReport {
 }
 
 impl AxisProjectedMotionLimitsReport {
-    /// Reports whether the nonempty replay proves every inequality with exact or certified filtered evidence.
+    /// Require three proved inequalities at each position of a nonempty
+    /// rectangular grid in span-major order. Replay against the original
+    /// inputs to detect a change in dimensions or numeric values.
     pub fn all_satisfied(&self) -> bool {
-        !self.rows.is_empty()
-            && self
-                .rows
-                .iter()
-                .all(|row| row.certification.all_satisfied())
+        self.certified_dimensions().is_some()
+    }
+
+    /// Infer the width from span zero, then verify every row in the retained rectangle.
+    fn certified_dimensions(&self) -> Option<(u64, u64)> {
+        let width = self
+            .rows
+            .iter()
+            .take_while(|row| row.span_index == 0)
+            .count();
+        if width == 0 || !self.rows.len().is_multiple_of(width) {
+            return None;
+        }
+        for (span, rows) in self.rows.chunks_exact(width).enumerate() {
+            for (axis, row) in rows.iter().enumerate() {
+                if row.span_index != span as u64
+                    || row.axis_index != axis as u64
+                    || !crate::solve::replay_satisfied(
+                        &row.certification,
+                        &[ConstraintKind::GreaterOrEqual; 3],
+                    )
+                {
+                    return None;
+                }
+            }
+        }
+        Some(((self.rows.len() / width) as u64, width as u64))
     }
 }
 
@@ -117,9 +141,23 @@ pub struct PlannedAxisProjectedMotionLimits {
 }
 
 impl PlannedAxisProjectedMotionLimits {
-    /// Returns the combined satisfaction verdict from the stored inequality and bottleneck reports.
+    /// Require a certified grid, three in-range locations and three proved equalities.
+    /// Run the planner again to determine the minimizing locations after edits.
     pub fn all_satisfied(&self) -> bool {
-        self.certification.all_satisfied() && self.bottleneck_certification.all_satisfied()
+        let Some((spans, axes)) = self.certification.certified_dimensions() else {
+            return false;
+        };
+        [
+            self.feed_bottleneck,
+            self.acceleration_bottleneck,
+            self.jerk_bottleneck,
+        ]
+        .iter()
+        .all(|b| b.span_index < spans && b.axis_index < axes)
+            && crate::solve::replay_satisfied(
+                &self.bottleneck_certification,
+                &[ConstraintKind::Equality; 3],
+            )
     }
 }
 

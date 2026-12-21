@@ -57,6 +57,19 @@ pub enum TangentJoinClass {
     Unknown,
 }
 
+impl TangentJoinClass {
+    /// Interpret alignment only after the endpoints have been proved equal.
+    fn at_common_endpoint(alignment: TangentAlignment) -> Self {
+        match alignment {
+            TangentAlignment::SameDirection => TangentJoinClass::G1Continuous,
+            TangentAlignment::OppositeDirection => TangentJoinClass::ReversedTangent,
+            TangentAlignment::NotParallel => TangentJoinClass::Corner,
+            TangentAlignment::Degenerate => TangentJoinClass::DegenerateTangent,
+            TangentAlignment::Unknown => TangentJoinClass::Unknown,
+        }
+    }
+}
+
 /// Exact report for one path join continuity check.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TangentJoinReport {
@@ -66,6 +79,16 @@ pub struct TangentJoinReport {
     pub endpoints_equal: Option<bool>,
     /// Tangent alignment when endpoints were proved coincident, including an undecided alignment.
     pub alignment: Option<TangentAlignment>,
+}
+
+impl TangentJoinReport {
+    /// Require retained endpoint and alignment evidence consistent with the join label.
+    pub(crate) fn has_matching_alignment(&self) -> bool {
+        self.endpoints_equal == Some(true)
+            && self
+                .alignment
+                .is_some_and(|a| TangentJoinClass::at_common_endpoint(a) == self.class)
+    }
 }
 
 /// Retained endpoint/tangent data for one path span.
@@ -192,32 +215,32 @@ pub struct G1ChainCertificationReport {
 }
 
 impl TangentChainReport {
-    /// Return true for an empty join list or when every classified join is G1-continuous.
+    /// Allow an empty chain. Each retained join must have matching endpoints and same-direction tangents.
     pub fn all_g1_continuous(&self) -> bool {
-        self.joins
-            .iter()
-            .all(|join| join.class == TangentJoinClass::G1Continuous)
+        self.first_non_g1_join().is_none()
     }
 
-    /// Return the first non-G1 join index, if any.
+    /// Locate the first non-G1 join or inconsistent continuity record.
     pub fn first_non_g1_join(&self) -> Option<usize> {
-        self.joins
-            .iter()
-            .position(|join| join.class != TangentJoinClass::G1Continuous)
+        self.joins.iter().position(|join| {
+            join.class != TangentJoinClass::G1Continuous || !join.has_matching_alignment()
+        })
     }
 }
 
 impl G1ChainCertificationReport {
-    /// Return true for an empty join list or when every replay has proved all its rows.
+    /// Require endpoint coincidence, collinearity and strict orientation rows
+    /// for every retained join. A chain of at most one span has no joins.
     pub fn all_certified(&self) -> bool {
-        self.joins
-            .iter()
-            .all(CandidateCertificationReport::all_satisfied)
+        self.first_uncertified_join().is_none()
     }
 
-    /// Return the first join whose exact replay was not fully certified.
+    /// Return the first join with missing, malformed or unproved G1 rows.
     pub fn first_uncertified_join(&self) -> Option<usize> {
-        self.joins.iter().position(|join| !join.all_satisfied())
+        use ConstraintKind::{Equality, GreaterThan};
+        self.joins.iter().position(|join| {
+            !crate::solve::replay_satisfied(join, &[Equality, Equality, Equality, GreaterThan])
+        })
     }
 }
 
@@ -321,13 +344,7 @@ pub fn classify_tangent_join(
         },
         Some(true) => {
             let alignment = classify_certified_alignment(first_tangent, second_tangent, policy);
-            let class = match alignment {
-                TangentAlignment::SameDirection => TangentJoinClass::G1Continuous,
-                TangentAlignment::OppositeDirection => TangentJoinClass::ReversedTangent,
-                TangentAlignment::NotParallel => TangentJoinClass::Corner,
-                TangentAlignment::Degenerate => TangentJoinClass::DegenerateTangent,
-                TangentAlignment::Unknown => TangentJoinClass::Unknown,
-            };
+            let class = TangentJoinClass::at_common_endpoint(alignment);
             TangentJoinReport {
                 class,
                 endpoints_equal: Some(true),

@@ -103,12 +103,15 @@ pub struct PlannedLookaheadFeedSchedule {
 }
 
 impl PlannedLookaheadFeedSchedule {
-    /// Return whether caller, corner, global, and reachability rows all replayed.
+    /// Require both node vectors, a caller ceiling at every node and
+    /// complete corner and span evidence for the retained schedule.
     pub fn all_satisfied(&self) -> bool {
-        self.caller_limit_certifications
-            .iter()
-            .all(CandidateCertificationReport::all_satisfied)
-            && self.certification.all_satisfied()
+        let nodes = self.caller_limit_certifications.len();
+        self.effective_node_feed_limits.len() == nodes
+            && self.forward_node_feeds.len() == nodes
+            && self
+                .certification
+                .certifies_schedule(&self.schedule, &self.caller_limit_certifications)
     }
 }
 
@@ -152,20 +155,49 @@ pub struct PlannedJerkFeasibleLookaheadSchedule {
 }
 
 impl PlannedJerkFeasibleLookaheadSchedule {
-    /// Returns the combined verdict for node planning and every supplied
-    /// monotonic transition. A zero/zero element has no such transition.
+    /// Require both plans to cover the same spans and a proved transition
+    /// exactly where a retained positive component touches a span.
+    /// A zero/zero element still needs a separate rest-to-rest profile.
     pub fn all_satisfied(&self) -> bool {
-        self.acceleration_plan.all_satisfied()
+        let count = self.span_transitions.len();
+        self.acceleration_plan.certification.spans.len() == count
+            && self.lookahead_certification.spans.len() == count
+            && self.acceleration_plan.all_satisfied()
             && self
-                .caller_limit_certifications
-                .iter()
-                .all(CandidateCertificationReport::all_satisfied)
-            && self.lookahead_certification.all_satisfied()
-            && self
-                .span_transitions
-                .iter()
-                .flatten()
-                .all(PlannedMonotonicJerkTransition::all_satisfied)
+                .lookahead_certification
+                .certifies_schedule(&self.schedule, &self.caller_limit_certifications)
+            && self.transitions_satisfied()
+    }
+
+    /// A run of positive nodes touches the span before its first node
+    /// through the span after its last node, clipped to the route. These
+    /// ranges cannot overlap because runs are separated by a stop.
+    fn transitions_satisfied(&self) -> bool {
+        let spans = &self.span_transitions;
+        let mut next = 0;
+        for component in &self.positive_node_components {
+            let (Ok(first), Ok(last)) = (
+                usize::try_from(component.first_node_index),
+                usize::try_from(component.last_node_index),
+            ) else {
+                return false;
+            };
+            let start = first.saturating_sub(1);
+            if first > last || last > spans.len() || start < next {
+                return false;
+            }
+            let end = (last + 1).min(spans.len());
+            if spans[next..start].iter().any(Option::is_some)
+                || !spans[start..end].iter().all(|span| {
+                    span.as_ref()
+                        .is_some_and(PlannedMonotonicJerkTransition::all_satisfied)
+                })
+            {
+                return false;
+            }
+            next = end;
+        }
+        spans[next..].iter().all(Option::is_none)
     }
 }
 
@@ -202,20 +234,38 @@ pub struct LookaheadFeedScheduleReport {
 }
 
 impl LookaheadFeedScheduleReport {
-    /// Return whether every corner and span transition is certified.
+    /// Require a nonempty span chain and one certified corner per adjacent pair.
     pub fn all_satisfied(&self) -> bool {
-        self.corners.all_satisfied()
-            && self
-                .spans
-                .iter()
-                .all(|span| span.certification.all_satisfied())
+        self.spans.len().checked_sub(1) == Some(self.corners.joins.len())
+            && self.corners.all_satisfied()
+            && self.first_unsatisfied_span().is_none()
     }
 
-    /// Return the first span with a certified violation or undecided row.
+    /// Return the first out-of-order span or incomplete replay of its two
+    /// feed caps and both directions of the squared-speed travel bound.
     pub fn first_unsatisfied_span(&self) -> Option<usize> {
-        self.spans
-            .iter()
-            .position(|span| !span.certification.all_satisfied())
+        self.spans.iter().enumerate().position(|(i, span)| {
+            span.index != i as u64
+                || !crate::solve::replay_satisfied(
+                    &span.certification,
+                    &[ConstraintKind::GreaterOrEqual; 4],
+                )
+        })
+    }
+
+    /// Match internal node data and every caller ceiling to this retained span chain.
+    fn certifies_schedule(
+        &self,
+        schedule: &LookaheadFeedSchedule,
+        limits: &[CandidateCertificationReport],
+    ) -> bool {
+        schedule.corner_feeds.len() == self.corners.joins.len()
+            && schedule.corner_radii.len() == self.corners.joins.len()
+            && limits.len() == self.spans.len() + 1
+            && limits.iter().all(|limit| {
+                crate::solve::replay_satisfied(limit, &[ConstraintKind::GreaterOrEqual])
+            })
+            && self.all_satisfied()
     }
 }
 

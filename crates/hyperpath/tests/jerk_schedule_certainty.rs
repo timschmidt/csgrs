@@ -93,6 +93,18 @@ fn jerk_ramp_replay_certifies_the_entire_quadratic_feed_range() {
                 }
                 assert_eq!(span.all_satisfied(), safe);
                 assert_eq!(multi.all_satisfied(), safe);
+                // Both accelerations are nonzero. A shortened replay can
+                // prove the endpoint and midpoint checks yet miss the peak.
+                if !safe {
+                    let mut shortened = span;
+                    let replay = &mut shortened.spans[0].certification;
+                    assert_eq!(replay.rows.len(), 11);
+                    replay.rows.truncate(9);
+                    replay.certified_satisfied_rows -= 1;
+                    replay.certified_violation_rows -= 1;
+                    assert!(replay.all_satisfied());
+                    assert!(!shortened.all_satisfied());
+                }
             }
         }
     }
@@ -290,5 +302,99 @@ fn current_residual_rows_reach_the_jerk_schedule_verdict() {
             };
         assert!(!report.all_satisfied());
         assert_eq!(report.first_unsatisfied_span(), Some(0));
+    }
+}
+
+/// Two constant one-second moves cover three units, but their feeds jump from one to two.
+#[test]
+fn dropping_a_failed_continuity_check_cannot_certify_a_feed_jump() {
+    let phases = [1, 2].map(|feed| JerkRampPhaseProposal {
+        path_length: feed.into(),
+        ramp: JerkRampSpanProposal {
+            start_feed: feed.into(),
+            end_feed: feed.into(),
+            start_acceleration: Real::zero(),
+            end_acceleration: Real::zero(),
+            traversal_time: Real::one(),
+        },
+    });
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let mut report = certify_multi_phase_jerk_ramp_feed_schedule(
+            &[line(3)],
+            &[phases.to_vec()],
+            2.into(),
+            1.into(),
+            1.into(),
+            policy,
+        )
+        .unwrap();
+        assert!(!report.all_satisfied());
+        let element = &mut report.elements[0];
+        assert_eq!(element.first_unsatisfied_phase(), None);
+        assert!(element.length_certification.all_satisfied());
+        assert!(element.continuity.pop().unwrap().has_certified_violation());
+        assert!(!element.all_satisfied());
+        assert_eq!(report.first_unsatisfied_element(), Some(0));
+        report.elements.clear();
+        assert!(!report.all_satisfied());
+    }
+}
+
+/// A two-phase transition needs both proposals, both ordered replays and both continuity equations.
+#[test]
+fn transition_evidence_must_match_the_two_phase_construction() {
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let mut plan = plan_monotonic_jerk_transition(
+            &line(2),
+            1.into(),
+            1.into(),
+            2.into(),
+            1.into(),
+            1.into(),
+            policy,
+        )
+        .unwrap();
+        assert!(plan.all_satisfied());
+        plan.certification.phases.swap(0, 1);
+        assert_eq!(plan.certification.first_unsatisfied_phase(), Some(0));
+        assert!(!plan.all_satisfied());
+        plan.certification.phases.swap(0, 1);
+        let mut partial = plan.clone();
+        partial.phases.pop();
+        assert!(!partial.all_satisfied());
+        let continuity = &mut plan.certification.continuity[0];
+        continuity.rows.pop();
+        continuity.certified_satisfied_rows -= 1;
+        assert!(continuity.all_satisfied());
+        assert!(!plan.all_satisfied());
+    }
+}
+
+/// A nonempty schedule needs ordered spans and a signed residual for each bound.
+#[test]
+fn a_span_verdict_requires_the_retained_kinematic_rows() {
+    let ramp = JerkRampSpanProposal {
+        start_feed: Real::one(),
+        end_feed: Real::one(),
+        start_acceleration: Real::zero(),
+        end_acceleration: Real::zero(),
+        traversal_time: Real::one(),
+    };
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let mut report = certify_jerk_ramp_feed_schedule(
+            &[line(1)],
+            std::slice::from_ref(&ramp),
+            1.into(),
+            1.into(),
+            1.into(),
+            policy,
+        )
+        .unwrap();
+        assert!(report.all_satisfied());
+        report.spans[0].certification.rows[0].signed_residual = None;
+        assert_eq!(report.first_unsatisfied_span(), Some(0));
+        assert!(!report.all_satisfied());
+        report.spans.clear();
+        assert!(!report.all_satisfied());
     }
 }

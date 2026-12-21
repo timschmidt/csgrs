@@ -352,3 +352,80 @@ fn tiny_constant_motion_and_two_stops_have_distinct_transition_evidence() {
         }
     }
 }
+
+/// Each span can maintain unit feed, yet the reversal between them requires a stop.
+#[test]
+fn a_missing_reversal_cannot_turn_a_join_violation_into_success() {
+    let out = unit_line(0);
+    let back = LinePathSegment::new(
+        out.end().clone(),
+        out.start().clone(),
+        PredicatePolicy::STRICT,
+    )
+    .unwrap();
+    let lines = [out, back];
+    let spans = lines.each_ref().map(TangentSpan::from_line_segment);
+    let route = lines.map(FeedPathElement::Line);
+    let schedule = LookaheadFeedSchedule {
+        entry_feed: 1.into(),
+        corner_feeds: vec![1.into()],
+        corner_radii: vec![1.into()],
+        exit_feed: 1.into(),
+    };
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let mut report =
+            certify_lookahead_feed_schedule(&route, &spans, &schedule, 2.into(), 2.into(), policy)
+                .unwrap();
+        assert_eq!(report.first_unsatisfied_span(), None);
+        assert_eq!(report.corners.first_unsatisfied_join(), Some(0));
+        assert!(!report.all_satisfied());
+        report.corners.joins.clear();
+        assert!(!report.all_satisfied());
+    }
+}
+
+/// Positive endpoint components cover the outer spans only. The middle span has two stops.
+#[test]
+fn jerk_lookahead_accounts_for_each_node_and_moving_span() {
+    let lines = [unit_line(0), unit_line(1), unit_line(2)];
+    let spans = lines.each_ref().map(TangentSpan::from_line_segment);
+    let route = lines.map(FeedPathElement::Line);
+    let limits = LookaheadFeedPlanningLimits {
+        maximum_entry_feed: 1.into(),
+        maximum_corner_feeds: vec![0.into(), 0.into()],
+        corner_radii: vec![1.into(), 1.into()],
+        maximum_exit_feed: 1.into(),
+    };
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let mut plan = plan_jerk_feasible_lookahead_schedule(
+            &route,
+            &spans,
+            &limits,
+            2.into(),
+            4.into(),
+            4.into(),
+            0,
+            policy,
+        )
+        .unwrap();
+        assert!(plan.all_satisfied());
+        assert!(matches!(
+            plan.span_transitions.as_slice(),
+            [Some(_), None, Some(_)]
+        ));
+        let first = plan.span_transitions[0].take();
+        assert!(!plan.all_satisfied());
+        plan.span_transitions[1] = first;
+        assert!(!plan.all_satisfied());
+        plan.span_transitions.swap(0, 1);
+        assert!(plan.all_satisfied());
+        let mut invalid = plan.clone();
+        invalid.positive_node_components[1].last_node_index = u64::MAX;
+        assert!(!invalid.all_satisfied());
+        let mut missing = plan.clone();
+        missing.acceleration_plan.forward_node_feeds.pop();
+        assert!(!missing.all_satisfied());
+        plan.caller_limit_certifications.pop();
+        assert!(!plan.all_satisfied());
+    }
+}

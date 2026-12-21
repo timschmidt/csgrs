@@ -229,8 +229,15 @@ Freeform curved pocket trimming is not inferred from these rectangular APIs.
   preserves every retained stop and relative feed inside a component, but is a
   deliberately conservative coupling rather than a time-optimal jerk solve.
 
-These are structured proposal and certification helpers, not a global route
-search.
+Use the aggregate verdict on the whole report. For example, two individually
+valid phases can still disagree on the feed at their shared endpoint.
+`first_unsatisfied_phase()` only identifies a local phase failure.
+The element's `all_satisfied()` also checks the length sum and continuity.
+
+Verdicts inspect stored evidence. They can detect a missing join between
+retained spans, but cannot recover the original route from an edited report
+or authenticate changed numbers. After changing inputs or evidence, rerun
+the planner or certifier with the original geometry and intended limits.
 
 ### Specctra and solver handoffs
 

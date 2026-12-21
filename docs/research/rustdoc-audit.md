@@ -45534,6 +45534,70 @@ Local evidence branch `rustdoc-solver-diagnostics-20261221` at
 `ef1b7da9c414b22286ed0074b0dab7e185f1c040` retains `docs/evidence/2026-12-21-solver-diagnostics`
 (49 files, 240,106 bytes, digest `7a11d905d400473d711b1ef6cbdc41ad2d06281f4f8b9234344f3c54c95c425f`).
 
+## Motion reports and archived projection trials (21 December 2026)
+
+Hyperpath owns the structure of the path models it gives Hypersolve.
+Under P6, P8–P10, P19, P31, P33 and P35–P37, a proof for the remaining
+rows cannot stand in for a dropped check. At `90e763b46`, seven new
+regressions failed. Two one-second moves at feeds one and two covered
+three units. Removing their failed continuity check made the jump pass.
+The same defect masked a reversal and an over-limit span/axis pair.
+Two further checks caught a missing endpoint decision and an excessive
+interior speed after truncation to the shorter kinematic model.
+
+Reviewed the affected models, constructors and verdicts in
+`crates/hyperpath/src/routing/axis_projection.rs`,
+`crates/hyperpath/src/routing/feed.rs`,
+`crates/hyperpath/src/routing/lookahead.rs`,
+`crates/hyperpath/src/routing/jerk_schedule.rs`,
+`crates/hyperpath/src/tangent.rs` and `crates/hyperpath/src/solve.rs`.
+Check row kinds, residual presence, ordinals, retained grid dimensions,
+node and phase counts, and the transitions incident to positive runs.
+Only a structural zero endpoint acceleration licenses omission of the
+two interior bounds. A one-span route needs no join. Two stops still
+need a separate traversal profile. These queries cannot authenticate
+numeric edits or recover a wholly removed source from a consistent
+smaller report. Rerun certification after changes as described in
+`crates/hyperpath/README.md` and `crates/hyperpath/CHANGELOG.md`.
+
+The regression targets are
+`crates/hyperpath/tests/axis_projection_certainty.rs`,
+`crates/hyperpath/tests/feed_schedule_certainty.rs`,
+`crates/hyperpath/tests/jerk_schedule_certainty.rs`,
+`crates/hyperpath/tests/g1_solver_boundary.rs` and
+`crates/hyperpath/tests/tangent_certification.rs`. All 30 tests passed
+with tracing enabled. Without tracing 28 passed plus the two schedule
+equivalence cases. Seven doctests passed. Rust 1.95.0 and Node 24.22.2
+ran the same 645 cases in 23 native and WASI suites with seed 20261119
+and byte-identical example output. The Node runner warned that WASI is
+experimental. Formatting, strict library and test Clippy, private Cargo
+docs and strict nightly public and private Rustdoc passed. Checked rendered
+verdict prose, 1,234 fields, 1,232 private and 1,065 public derived method
+appearances and all 30 expanded test registrations. Two inventory scans
+agreed on 169 candidate declarations. All 439 historical reviews survived.
+
+The two-policy release consumer retained identical 172,077-byte report
+and dispatch output. Its file shrank 16,680 bytes and text shrank 15,188.
+Maximum process RSS reached 8,672 KiB on both revisions. Across 24 timed
+samples per revision the median for 10,000 groups of three verdicts rose
+from 2.959 to 5.693 ms. Constructing, checking and dropping 100 groups
+took 123.66 and 124.73 ms. These are small local measurements. No general
+performance or memory claim follows.
+
+Read `docs/research/axis-projection-owner.md`,
+`docs/research/axis-projection-memory.md` and
+`docs/research/path-dynamics-current-admission.md`. Verified 16 local
+links, seven archive digests, 2,472 packed payload hashes, the 41- and
+eight-path patches and three sets of 1,440 timing samples. Recomputed
+wrapper stack growth of 448 and 48 bytes across 18 domains each. The
+direct controls matched. Confirmed the three production proof repairs
+in history and reran their tests. The rejected ownership experiments,
+downstream application and full workflows were not rerun.
+
+Local evidence branch `rustdoc-path-replay-20261221` at
+`46ce3a2c4132a58a58c664ff40b138adab39c4bb` retains `docs/evidence/2026-12-21-path-replay`
+(40 files, 627,842 bytes, digest `e6f583b5e626151911fb10e09d2c4a7ae3aff5a066f5e862b8803afbc03793ec`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

@@ -103,3 +103,23 @@ fn rebound_join_models_certify_the_entire_axial_tangent_box() {
         }
     }
 }
+
+/// A proof of coincident endpoints and collinearity alone cannot certify a reversed join.
+#[test]
+fn a_g1_replay_needs_the_strict_direction_row() {
+    let span = |t| TangentSpan {
+        start: axial(0),
+        end: axial(0),
+        start_tangent: axial(t),
+        end_tangent: axial(t),
+    };
+    assert!(certify_g1_chain(&[span(1)]).all_certified());
+    let mut chain = certify_g1_chain(&[span(1), span(-1)]);
+    assert!(!chain.all_certified());
+    let replay = &mut chain.joins[0];
+    assert!(replay.rows.pop().unwrap().status.is_certified_violation());
+    replay.certified_violation_rows -= 1;
+    assert!(replay.all_satisfied());
+    assert!(!chain.all_certified());
+    assert_eq!(chain.first_uncertified_join(), Some(0));
+}

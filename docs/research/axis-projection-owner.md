@@ -1,37 +1,56 @@
 # Affine axis projection: isolated owner extraction
 
-The smaller Phase 11 candidate passes local functional qualification and remains
-**unaccepted pending cost and distribution admission**. Primary production code
-is unchanged. The full path extraction remains required; this does not replace
-feed, lookahead or jerk scheduling with a generic ODE or declare Phase 11 complete.
-The [previous full extraction failures](path-dynamics-current-admission.md) remain
-historical evidence. The bounded memory exception does not waive those runtime
-failures or the [cancellation candidate's remaining gates](cancellation-finish-resources.md).
+## Current ownership and proof status (21 December 2026)
+
+[Hyperpath](../../crates/hyperpath/src/routing/axis_projection.rs) still
+owns affine projection. The proposed Hyperdynamics transfer passed the
+initial functional checks, then failed the
+[revised wrapper timing gate](axis-projection-memory.md). The broader
+[path dynamics extraction](path-dynamics-current-admission.md) remains open.
+
+Three corrections landed independently of the transfer.
+
+- `12a5bcc09` requires certified signs and comparisons before validating
+  derivatives, selecting limits or retaining a tie.
+  [Projection regressions](../../crates/hyperpath/tests/axis_projection_certainty.rs)
+  cover unresolved inputs under both policies and the rational tie control.
+- `e8b1bef51` guards [endpoint and tangent decisions](../../crates/hyperpath/tests/tangent_certification.rs)
+  against terminal approximations, including after cache warming.
+- `b74ad2851` makes oriented alignment and G1 replay require a strictly
+  positive dot product. The [solver witnesses](../../crates/hyperpath/tests/g1_solver_boundary.rs)
+  check point and interval inputs. Unoriented alignment still checks only
+  the cross product, which can vanish for a zero vector.
+
+The November observations below describe specific snapshots. Their costs
+and branch locations are historical. The proof corrections do not qualify
+the proposed ownership transfer.
 
 ## Contract and source
 
-Owner: Hyperdynamics exact affine dense-axis projection, with a Hyperpath
-compatibility adapter. Relevant properties are P1, P6, P8–P10, P19, P31 and P33.
+The candidate moved exact affine dense-axis projection into Hyperdynamics
+and retained a Hyperpath compatibility adapter. Relevant properties are P1, P6,
+P8–P10, P19, P31 and P33.
 The domain is finite nonempty affine spans with nonnegative exact absolute axis
 derivatives, a positive derivative on each span, and dense positive velocity,
 acceleration and jerk limits. Existing scalar failures, undecided signs, replay
 reports, bottleneck ties and policy semantics remain unchanged. Curved spans and
 nonlinear machine maps require their own higher-derivative proof.
 
-The external direct-import witness fails on current baseline
+The external direct-import witness failed on the campaign baseline
 `52b6d1bab627ab212eda80fbc0d4c08a4cd23176` because Hyperdynamics has no projection
 API. Candidate `8f351042e1880a8d77b50606df8b387066522c45` moves the existing
 algorithm and reports behind `axis-projection`, with thirteen narrow error
 variants. A source comparison preserves all algorithm/report tokens except the
 error type. Deprecated Hyperpath wrappers map errors and return the same reports
-without deep cloning them. The later stack measurement below identifies a return-slot copy. Both root and routing-module legacy paths remain tested.
+without deep cloning them. The later stack measurement identified a copy
+into the return slot. Tests exercised both root and routing-module legacy paths.
 No arithmetic, sign-call order, dispatch choice or independent replay changed.
 
 Interface candidate `e5af3b4383d33c440d087e0d2b933fccde766b9c`, based on
 `5b532c803af86dd9e3d7a66f3651163fd2f7c68b`, imports the new owner directly and
-maps failures back to its unchanged route-error boundary. Both repositories keep
-`refs/interval-unaccepted/axis-projection-owner-20261117`; these commits are
-isolated from their primary branches. Firmware remains at
+maps failures back to its unchanged route-error boundary. The campaign recorded
+`refs/interval-unaccepted/axis-projection-owner-20261117` for both repositories.
+Firmware stayed at
 `7e0d5a43d01706fe619234d8b174beb1ebe45dc6` without edits.
 
 ## Executed qualification
@@ -64,7 +83,7 @@ complete outputs. A preliminary movement-script assertion failed before writes;
 its original source and correction are retained. The expected missing-API compile
 failure is retained. Neither is hidden in a passing-only command inventory.
 
-## Admission still open
+## Scope of the initial qualification
 
 This stage supplies no runtime nonregression, complete-lifetime memory/stack,
 final native/WASM artifact, packaging, browser or firmware-fit qualification.
@@ -76,8 +95,8 @@ program baseline and every historical positive charge remain unchanged.
 
 The recorded validation contains 53 child invocations and 720.397 seconds,
 within its declared 120-command/3,600-second envelope. This is external campaign
-containment, not an internal total-work or memory guarantee. The held release
-queue and immutable DRC image remain unchanged. No push or release occurred.
+containment, not an internal total-work or memory guarantee. The campaign left the held release
+queue and immutable DRC image unchanged. No push or release occurred.
 
 Raw evidence: `docs/evidence/2026-11-17-interval-axis-projection-owner` in archive commit
 `e2472efe954749eca13cd357757776ca341e96d0`; 3 files, 45,856 bytes,
@@ -149,7 +168,8 @@ above ran after archival using the existing interface-measurements Fraction
 oracle and the release module identified by its hash.
 
 The [native consumer memory and runtime review](axis-projection-memory.md) measures
-report movement through the legacy wrapper and qualifies the revised boundary.
+report movement through the legacy wrapper and records the runtime
+failure at the revised boundary.
 
 ## Tangent replay findings at the Phase 11 boundary
 
@@ -171,29 +191,27 @@ endpoints separated by `(h, 0)` were reported G1-continuous under
 `APPROXIMATE_512`. With identical endpoints, tangents `(1, 0)` and `(1, h)`
 were also reported G1-continuous. A tangent `(h, 0)` was reported degenerate.
 The strict classifier returned `Unknown` for all three. The reports carry
-no qualification for the terminal approximations. All three public solver
-entry points and the direct classifier need their own acceptance witnesses
-before tangent evidence can authorize downstream smoothing.
+no qualification for the terminal approximations. The tests linked above now
+exercise all three solver paths and the direct classifier.
 
 ## Source inventory
 
-The Phase 0 scanner now visits the full routing, tangent and solver modules
+The Phase 0 scanner visited the full routing, tangent and solver modules
 named in section 10.1. A fresh scan of those three files grew from one
 declaration to 118. A separate Rust syntax-tree walk found exactly the same
 64 routing, 34 tangent and 20 solver declarations, plus all 19 in the affine
-axis-projection submodule. The inventory has an individual, source-bound
+axis-projection submodule. That inventory had an individual, source-bound
 review for each of the 19 projection and 34 tangent declarations. The other
-routing and solver entries remain lexical candidates. All 365 earlier manual
+routing and solver entries were lexical candidates. All 365 earlier manual
 records survived two successive refreshes.
 
 ## Affine projection proof admission
 
-On the primary branch, both public projection operations consume a sign or
-comparison through `PredicateOutcome::value()`. This loses the distinction
-between a certified zero and a terminal approximation. At `143c712e5` the
-span with absolute derivatives `[1, −2^-2048]` and unit axis limits was
-accepted under `APPROXIMATE_512` when the negative value was expressed using
-the sine addition identity. Independent replay certified all six inequalities.
+At `143c712e5`, both operations read `PredicateOutcome::value()` under the
+caller’s policy. An approximate zero could reach a branch that required a
+certified zero. Under `APPROXIMATE_512` the planner accepted a span with
+absolute derivatives `[1, −2^-2048]` and unit axis limits when the negative
+value was expressed using the sine addition identity. Independent replay certified all six inequalities.
 The positive counterpart was labeled `ZeroFeedRate`. An undecided ordering
 was treated as a tie and reached `AxisProjectionProposalUncertified`.
 
@@ -216,7 +234,7 @@ module remained 10,737,605 bytes and the desktop executable remained
 13,931,312 bytes. The raw browser module grew by 12 bytes and its Brotli
 delivery grew by 825 bytes.
 
-The guard remains on the local `interval-axis-proof-qualification` branch.
+The trial used the local `interval-axis-proof-qualification` branch.
 On Rust 1.95 the complete 32×8 approximate workload with passive tracing
 took 0.69% and 1.65% more thread CPU time on the two cores in the final
 paired run. An earlier confirmation also found higher medians on both cores.
@@ -225,8 +243,8 @@ solver bindings, reusing row buffers, checking certainty receipts, and
 iterating paired inputs were measured separately. Sharing bindings changed
 the construction trace. Reusing buffers increased the Rust 1.99 shipped
 example by 7,464 bytes against a 4,096-byte incremental cap. None of these
-trials qualifies a path ownership transfer. The primary projection proof
-gap and the tangent findings above remain open.
+trials qualifies a path ownership transfer. The subsequent fixes to the
+production proof paths are listed above.
 
 Measured sources, both exact oracles and raw trial records are archived in
 evidence commit `fce4a90f6a8b34bc32ebb3c5698589fc3cdab20d`. [Evidence index](../evidence-archive.tsv)
@@ -242,16 +260,15 @@ degeneracy and mismatched endpoints still return `UnsupportedRouteGeometry`.
 The regressions prime approximate caches and cover both public policies.
 [Acceptance tests](../../crates/hyperpath/tests/tangent_certification.rs)
 
-The nine solver-backed zero-tangent outcomes still reproduce on this revision.
-The oriented problem currently permits a zero dot product. The csgrs trial
+At `e8b1bef51` all nine solver-backed zero-tangent failures still reproduced
+because the oriented problem permitted a zero dot product. The csgrs trial
 `7433a54bd` adds a strictly positive residual to the oriented model.
 An independent point-ball case caught a false violation in its first version.
 The corrected trial keeps a hidden positive or negative sign unresolved until
 the sign is certified. Its Alumina Interface counterpart `19c9f6e` encodes
 the new residual kind while preserving existing transcript tags. The older
-exhaustive encoder fails to compile against the extension. Release coordination
-and the broader solver resource checks remain open. The affine projection
-proof and extraction findings above are separate open issues.
+exhaustive encoder fails to compile against the extension. That trial left release
+coordination and broader solver resource checks open.
 [Measurements and admission record](../../INTERVAL_REFACTOR_PROGRESS.md#phase-11-certified-tangent-decisions-and-schedule-replay)
 
 The full `7433a54bd` solver trial ran 1,545 ordinary native tests on each

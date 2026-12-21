@@ -1,5 +1,10 @@
 # Native memory and stack through replay and cleanup
 
+This record covers the November 2026
+[axis projection extraction](axis-projection-owner.md). The revised adapter
+reduced stack growth but failed the parser benchmark. Hyperpath retained
+the implementation. The measurements below apply to the archived builds.
+
 The legacy adapter introduced a stack temporary for the successful return value.
 On x86_64 glibc, the Hyperpath entry point used 448 bytes more touched stack
 than the primary caller in each of 18 workloads. Direct Hyperdynamics calls
@@ -17,7 +22,7 @@ cumulative. The measured result leaves 208 bytes of absolute allowance, also
 subject to the remaining percentage allowance. This proposal applies to the
 instrumented native projection client with one worker.
 
-The fixed program revision, current primary, previous legacy adapter, direct
+The fixed program revision, then-current primary, previous legacy adapter, direct
 owner, and revised legacy adapter ran the same rational workload. Each tested
 1 span and 1 axis, 4 spans and 3 axes, and 32 spans and 8 axes under both
 policies, with tracing absent, compiled but passive, and active. Four cycles in
@@ -102,7 +107,7 @@ The reproduced owner runtime regression rejects this revision under the
 existing performance gate. The host memory proposal remains unadopted. The tables record positive charges against the fixed and current
 baselines for these named workloads. Cross-target deployment headroom, full
 runtime qualification, downstream final-image accounting and distribution
-checks remain open. The revised source is on branch
+checks remain open. The trial used branch
 `interval-axis-projection-wrapper-stack`. All 602 owner tests, strict Hyperpath
 Clippy, formatting and strict external probe Clippy passed.
 

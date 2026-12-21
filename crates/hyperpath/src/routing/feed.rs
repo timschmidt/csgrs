@@ -166,18 +166,26 @@ pub struct CornerLookaheadLimitReport {
 }
 
 impl CornerLookaheadLimitReport {
-    /// Return whether every join's candidate corner feed was certified.
+    /// Check each retained join in order. A one-span schedule has no joins.
     pub fn all_satisfied(&self) -> bool {
-        self.joins
-            .iter()
-            .all(|join| join.certification.all_satisfied())
+        self.first_unsatisfied_join().is_none()
     }
 
-    /// Return the first join with a certified violation or undecided row.
+    /// Locate the first misplaced join, inconsistent tangent class or
+    /// incomplete proof of the feed cap and applicable corner constraint.
     pub fn first_unsatisfied_join(&self) -> Option<usize> {
-        self.joins
-            .iter()
-            .position(|join| !join.certification.all_satisfied())
+        use ConstraintKind::{Equality, GreaterOrEqual};
+        self.joins.iter().enumerate().position(|(i, join)| {
+            let kinds: &[_] = match join.class {
+                CornerLookaheadJoinClass::StraightThrough => &[GreaterOrEqual],
+                CornerLookaheadJoinClass::RadiusLimitedCorner => &[GreaterOrEqual, GreaterOrEqual],
+                CornerLookaheadJoinClass::ReversalStop => &[GreaterOrEqual, Equality],
+            };
+            join.index != i as u64
+                || !join.tangent_join.has_matching_alignment()
+                || CornerLookaheadJoinClass::from_tangent(join.tangent_join.class) != Ok(join.class)
+                || !crate::solve::replay_satisfied(&join.certification, kinds)
+        })
     }
 }
 

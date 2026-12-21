@@ -7,8 +7,28 @@
 use hyperlimit::Point2;
 use hyperreal::Real;
 use hypersolve::{
-    Constraint, ConstraintKind, Expr, SolverPoint2, VariableId, squared_distance_expr,
+    CandidateCertificationReport, Constraint, ConstraintKind, Expr, SolverPoint2, VariableId,
+    squared_distance_expr,
 };
+
+/// Check an all-active path model's retained rows in construction order.
+/// Hypersolve owns the status and count checks. The path model also knows
+/// which constraints must be present. Neither check re-evaluates expressions.
+pub(crate) fn replay_satisfied(
+    report: &CandidateCertificationReport,
+    kinds: &[ConstraintKind],
+) -> bool {
+    report.rows.len() == kinds.len()
+        && report.all_satisfied()
+        && report
+            .rows
+            .iter()
+            .zip(kinds)
+            .enumerate()
+            .all(|(i, (row, kind))| {
+                row.constraint_index == i && row.kind == *kind && row.signed_residual.is_some()
+            })
+}
 
 /// Collection of residuals produced by a PCB-specific model builder.
 #[derive(Clone, Debug, Default)]

@@ -154,3 +154,43 @@ fn rational_projection_preserves_exact_decision_counts() {
         );
     }
 }
+
+/// Dropping the only over-limit pair leaves three passing rows in an incomplete grid.
+#[test]
+fn axis_verdict_requires_a_dense_grid_and_addressable_bottlenecks() {
+    let axes = [limits(), limits()];
+    let spans = [0, 2].map(|y| {
+        let [row] = span(vec![Real::one(), y.into()]);
+        row
+    });
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let mut report = certify_axis_projected_motion_limits(
+            &spans,
+            &axes,
+            1.into(),
+            1.into(),
+            1.into(),
+            policy,
+        )
+        .unwrap();
+        assert!(!report.all_satisfied());
+        let last = report.rows.pop().unwrap();
+        assert_eq!((last.span_index, last.axis_index), (1, 1));
+        assert!(last.certification.has_certified_violation());
+        assert!(
+            report
+                .rows
+                .iter()
+                .all(|row| row.certification.all_satisfied())
+        );
+        assert!(!report.all_satisfied());
+
+        let mut plan = plan_axis_projected_motion_limits(&spans, &axes, policy).unwrap();
+        assert!(plan.all_satisfied());
+        plan.certification.rows.swap(0, 1);
+        assert!(!plan.all_satisfied());
+        plan.certification.rows.swap(0, 1);
+        plan.jerk_bottleneck.axis_index = 2;
+        assert!(!plan.all_satisfied());
+    }
+}

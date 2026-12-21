@@ -8,7 +8,7 @@ The size exception does not waive the reproduced runtime failures.
 
 ## Reproduction and alternative
 
-Current source baseline: `e835617c530fd4f5009d4e6c5bc7af9666b0ecf7`.
+The 16 November 2026 comparison used `e835617c530fd4f5009d4e6c5bc7af9666b0ecf7`.
 The exact 41-path pending extraction and eight-path Interface patch were saved
 and verified before changes. Rust 1.95, the repository's locked bench profile,
 and the same absolute source path reproduce both original owner executables
@@ -20,9 +20,9 @@ runtime qualification. It aliases the dynamics error under the compatibility
 name and removes sixteen identity conversions, avoiding report-copy work. This
 review applies that exact archived patch, with no inline/outline hints or changes
 to arithmetic, predicates, policies, fixtures or workload bodies. Its executable
-also reproduces the earlier artifact exactly. All 614 current owner tests and
-doctests pass, including fresh-process full reports and dispatch counts under
-both policies.
+also reproduces the earlier artifact exactly. All 614 owner tests and
+doctests passed at that revision, including fresh-process full reports and
+dispatch counts under both policies.
 
 | Final owner artifact | File bytes | `.text` bytes | Defined function-range union |
 | --- | ---: | ---: | ---: |
@@ -75,14 +75,16 @@ rejected candidate.
 
 ## Recoverable snapshots and restoration
 
-Both repositories retain `refs/interval-unaccepted/path-dynamics-20261116`:
+The campaign used `refs/interval-unaccepted/path-dynamics-20261116` in both repositories.
 
 - CSGRS snapshot `f8dd6e1b251e9377f4010268f1ab00824df77a58` contains all 41 pending paths.
 - Interface snapshot `3efb35a56278202270d873fbaa56c7995d8d8807` contains all eight pending paths.
 
 These are explicitly unaccepted snapshots outside active release history.
-The evidence also contains both exact patches and the combined shared-error
-variant. Existing hard cases and failed measurements are not erased.
+The archive record below contains `pending-extraction.patch`,
+`pending-interface.patch` and `combined-rejected.patch` for recovery even
+when a local checkout lacks the snapshot refs. The archive retains the hard
+cases and failed measurements.
 The independent Interface canonical-digest assertion is separated for its own
 qualification; it does not require adopting the production migration.
 
@@ -162,18 +164,20 @@ Interface, and firmware qualification of this rebase remain open.
 
 ## Replaying the specialized solver on WASI Preview 1
 
-Use Node.js 24.22.3 and a Rust toolchain with the `wasm32-wasip1` target.
+The November run used Node.js 24.22.3 and the `wasm32-wasip1` target.
 From the workspace root, these commands run the original proof assertions,
 compare the native and guest test inventories, and compare the output of the
-shipped stopping-bound example. The output directory holds the seed, case
-names, individual suite logs and example transcript.
+shipped stopping-bound example. Choose a new output directory for each run.
+It holds the seed, case names, individual suite logs and example transcript.
 
 ```sh
 rustup target add --toolchain 1.95.0 wasm32-wasip1
 python3 crates/hyperinterval/conformance/wasi-path.py --toolchain 1.95.0 --output target/path-wasi
 ```
 
-On Rust 1.95 and 1.99 all 446 cases passed on both targets. The schedule
-example certified a join feed of 2 and rejected 4 on replay. These are
-controls for a future transfer of solver ownership. The existing extraction
-still exceeds its measured native whole-call stack allowance.
+In November, all 446 cases passed on both targets with Rust 1.95 and 1.99.
+On 21 December 2026 the same harness ran 645 cases on each target with Rust
+1.95.0 and Node.js 24.22.2, including the new checks for missing motion
+evidence. The example produced identical output on both targets. It certified
+a join feed of 2 and rejected 4 on replay. These runs exercise Hyperpath.
+The proposed extraction still exceeds its measured native stack allowance.
