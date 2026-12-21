@@ -8,6 +8,10 @@
 //! tag coverage and one-precision approximation equality are not universal
 //! representation, serialization-fidelity, or decision-completeness proofs.
 
+#[cfg(feature = "serde")]
+#[path = "../../hyperreal/tests/support/serde_variants.rs"]
+mod serde_variants;
+
 use core::cmp::Ordering;
 use std::sync::{
     Arc,
@@ -168,7 +172,7 @@ fn optimized_certificate_representatives() -> Vec<RepresentationCase> {
             public_kind: StructuralKind::TrigExact,
             value: fraction(1, 5)
                 .tan_pi()
-                .expect("one fifth of a turn is not a tangent pole"),
+                .expect("pi/5 lies below the first positive tangent pole"),
         },
         RepresentationCase {
             certificate: "Irrational",
@@ -696,19 +700,7 @@ fn every_optimized_certificate_survives_serialized_representation() {
     let error = serde_json::from_value::<Real>(probe)
         .expect_err("an unknown private class must be rejected")
         .to_string();
-    let reported = error
-        .split_once("expected one of ")
-        .expect("serde reports the complete private variant set")
-        .1
-        .split(" at line ")
-        .next()
-        .expect("variant list precedes source location");
-    let expected = expected_names
-        .iter()
-        .map(|name| format!("`{name}`"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    assert_eq!(reported, expected, "private Real class matrix drifted");
+    serde_variants::assert_inventory(&error, &expected_names, "private Real class matrix drifted");
 
     for case in cases {
         let serialized_value = case.value.clone();
@@ -825,31 +817,6 @@ fn opaque_real_from_computable(value: &hyperreal::Computable) -> Real {
     serialized["class"] = serde_json::Value::String("Irrational".into());
     serialized["computable"] = serialized_computable(value);
     serde_json::from_value(serialized).expect("valid opaque Real with supplied Computable graph")
-}
-
-/// Format ordered names as comma-separated backtick-quoted tags for a serde diagnostic comparison.
-#[cfg(feature = "serde")]
-fn quoted_variant_list(names: &[&str]) -> String {
-    names
-        .iter()
-        .map(|name| format!("`{name}`"))
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-/// Extract the list after `expected one of ` and before any ` at line ` suffix.
-///
-/// The expected diagnostic delimiter must exist; the optional source-location
-/// suffix is stripped. This is coupled to serde diagnostic wording.
-#[cfg(feature = "serde")]
-fn serde_reported_variants(error: &str) -> &str {
-    error
-        .split_once("expected one of ")
-        .expect("serde reports the complete private variant set")
-        .1
-        .split(" at line ")
-        .next()
-        .expect("variant list precedes source location")
 }
 
 /// Build one serialized representation recipe for each of the 70 listed root-node tags.
@@ -1333,9 +1300,9 @@ fn every_computable_node_and_shared_constant_representation_crosses_predicates()
     }))
     .expect_err("an unknown private Computable node must be rejected")
     .to_string();
-    assert_eq!(
-        serde_reported_variants(&node_error),
-        quoted_variant_list(&NODE_NAMES),
+    serde_variants::assert_inventory(
+        &node_error,
+        &NODE_NAMES,
         "private Computable node matrix drifted",
     );
 
@@ -1373,9 +1340,9 @@ fn every_computable_node_and_shared_constant_representation_crosses_predicates()
     }))
     .expect_err("an unknown private shared constant must be rejected")
     .to_string();
-    assert_eq!(
-        serde_reported_variants(&constant_error),
-        quoted_variant_list(&SHARED_CONSTANT_NAMES),
+    serde_variants::assert_inventory(
+        &constant_error,
+        &SHARED_CONSTANT_NAMES,
         "private shared-constant matrix drifted",
     );
 

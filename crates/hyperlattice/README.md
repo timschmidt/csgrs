@@ -299,20 +299,24 @@ Hyperlattice has no default features.
 The deterministic representation suite constructs 22 named positive recipes,
 checks all eight public structural kinds, and exercises selected operations
 across scalar, complex, vector, point, matrix, and projective carriers. All 484
-ordered recipe pairs pass through selected arithmetic identities; the
-Serde-enabled test also checks their serialized private tags. Its comparison
-helper accepts overlapping enclosures when exact equality is not established,
-so passing is not a general exact-equality or replay certificate. Four selected
-feature/cache configurations are available from the crate directory with:
+ordered recipe pairs pass through selected arithmetic identities. With
+`serde`, the suite checks each serialized class tag and the full ordered
+inventory. Both the suite and the fuzz target reject certified inequalities.
+When equality and the difference sign remain unknown, overlapping rational
+enclosures establish consistency only.
+
+From the crate directory, run the four selected cache and feature builds.
+The last build also replays the fuzz callback on one input per rotation
+of 26 positions and the all-zero controls.
 
 ```sh
 scripts/representation_coverage.sh
 ```
 
-The matching fuzz target builds 22 labeled recipes and four opaque expressions,
-then uses input bytes to scale values and rotate pairings. Construction depth
-is limited, but evaluation work is not bounded by that limit. Its assertions
-and interval-overlap fallback are described in [`fuzz/README.md`](fuzz/README.md):
+The fuzz target adds four opaque expressions to the 22 fixed recipes.
+Input bytes scale the values and rotate pairings. Construction depth limits
+the recipe, while evaluation can still require substantial work. See the
+[fuzz guide](fuzz/README.md) for input and replay limits.
 
 ```sh
 cargo check --manifest-path fuzz/Cargo.toml --bins

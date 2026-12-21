@@ -14,13 +14,32 @@ not assert campaign coverage or enumerate every private class/composition.
 
 Most operation calls discard their results and test panic resistance. Identity
 checks share the implementation under test. Several cancellation assertions
-accept `Unknown`. Representation equality helpers accept certified equality or,
-failing that, overlapping rational enclosures; overlap alone does not prove
-exact equality. Abort-aware vector/matrix calls use an inactive flag.
+accept `Unknown`. The representation callback checks equality, then the
+difference sign if needed, at binary precision −128. A certified inequality
+or a proved nonzero difference fails immediately. If both decisions remain
+unknown, the check requires two available rational enclosures that intersect.
+This last outcome leaves equality unresolved. Abort-aware vector/matrix
+calls use an inactive flag.
 
 Finite input encodings, bounded exponents, and one-to-eight graph updates do not
 bound total evaluation work, expression growth, memory, or cancellation latency.
 Use the fuzzing engine's execution/resource controls when running campaigns.
+
+## Deterministic replay
+
+Run this from the repository root to exercise the
+[shared callback](../tests/support/representation_fuzz.rs) without libFuzzer.
+
+```sh
+cargo test --locked -p hyperlattice --features arbitrary --test real_representations
+```
+
+The replay checks the eight-byte lower size hint and decodes one input per
+rotation plus all-zero controls. A separate regression uses a rational inside
+π's enclosure to check that overlap cannot override a proof of inequality.
+The integration and fuzz manifests resolve dependencies independently.
+These tests leave sanitizers, corpus mutation and coverage feedback to
+separate fuzz campaigns.
 
 ## Run
 

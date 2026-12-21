@@ -5,6 +5,10 @@
 //! all three inventories synchronized and exercises every finite variant
 //! through scalar arithmetic, certification, caching, and serialization.
 
+#[cfg(feature = "serde")]
+#[path = "support/serde_variants.rs"]
+mod serde_variants;
+
 use core::cmp::Ordering;
 use std::sync::{
     Arc,
@@ -465,28 +469,6 @@ fn opaque_real_from_computable(value: &hyperreal::Computable) -> Real {
     serde_json::from_value(serialized).expect("valid opaque Real with supplied graph")
 }
 
-/// Format the expected enum names in the order and quoting used by the serde drift probe.
-#[cfg(feature = "serde")]
-fn quoted_variant_list(names: &[&str]) -> String {
-    names
-        .iter()
-        .map(|name| format!("`{name}`"))
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-/// Extract the expected variant list from an unknown-tag diagnostic, omitting the JSON location.
-#[cfg(feature = "serde")]
-fn serde_reported_variants(error: &str) -> &str {
-    error
-        .split_once("expected one of ")
-        .expect("serde reports the complete private variant set")
-        .1
-        .split(" at line ")
-        .next()
-        .expect("variant list precedes source location")
-}
-
 /// Build finite, evaluable examples for each private graph root in serializer order.
 #[cfg(feature = "serde")]
 fn exhaustive_computable_nodes() -> Vec<(&'static str, hyperreal::Computable)> {
@@ -863,11 +845,7 @@ fn every_private_class_survives_json_and_cbor_without_cache_state() {
     let error = serde_json::from_value::<Real>(probe)
         .expect_err("unknown private class must be rejected")
         .to_string();
-    assert_eq!(
-        serde_reported_variants(&error),
-        quoted_variant_list(&names),
-        "private Real class inventory drifted",
-    );
+    serde_variants::assert_inventory(&error, &names, "private Real class inventory drifted");
 
     for case in cases {
         let value = case.value.clone();
@@ -1008,9 +986,9 @@ fn every_computable_node_and_shared_constant_variant_round_trips_and_evaluates()
     }))
     .expect_err("unknown private node must be rejected")
     .to_string();
-    assert_eq!(
-        serde_reported_variants(&node_error),
-        quoted_variant_list(&NODE_NAMES),
+    serde_variants::assert_inventory(
+        &node_error,
+        &NODE_NAMES,
         "private Computable node inventory drifted",
     );
 
@@ -1044,9 +1022,9 @@ fn every_computable_node_and_shared_constant_variant_round_trips_and_evaluates()
     }))
     .expect_err("unknown shared constant must be rejected")
     .to_string();
-    assert_eq!(
-        serde_reported_variants(&constant_error),
-        quoted_variant_list(&SHARED_CONSTANT_NAMES),
+    serde_variants::assert_inventory(
+        &constant_error,
+        &SHARED_CONSTANT_NAMES,
         "private shared-constant inventory drifted",
     );
 

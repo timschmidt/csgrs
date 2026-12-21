@@ -45144,6 +45144,65 @@ Local evidence branch `rustdoc-viewport-benchmarks-20261221` at
 `d6bb54c444ad971c76485253014e320d4979e920` retains `docs/evidence/2026-12-21-viewport-benchmarks`
 (31 files, 334,443 bytes, digest `193a955d55e4a61494d08109a59466a0e3c9724c375100992eb83322ffdb3dae`).
 
+## Hyperlattice scalar evidence and representation replay (21 December 2026)
+
+Read `crates/hyperlattice/PERFORMANCE.md` through the historical scalar,
+matrix, cache, layout and trace records and the current reproduction steps.
+Checked the current fixture and comparison claims against the lattice
+integration suite, allocation profile, cache driver, dispatch registrations
+and shared Hyperreal support. The stored speed comparisons remain historical.
+The ordinary benchmark and trace drivers do not establish cross-engine
+equivalence. The representation check in the earlier performance report had
+already changed in the integration suite at `2f83d323e`. The fuzz target
+still accepted a certified inequality on overlapping intervals (P3, P11,
+P35). A rational midpoint from a −200 enclosure of π reproduces this at −128.
+
+Reviewed `crates/hyperlattice/tests/real_representations.rs`,
+`crates/hyperlattice/fuzz/fuzz_targets/hyperreal_representations.rs` and the
+extracted `crates/hyperlattice/tests/support/representation_fuzz.rs`.
+Both now consume `crates/hyperreal/tests/support/representation_checks.rs`
+and `crates/hyperreal/tests/support/representations.rs`. The inequality
+regressions exercise the actual assertions at −160 and −128. Only two
+undecided decisions permit an overlap check. A passing overlap leaves the
+identity unresolved. Checked all 256 byte rotations on 26 indices. Replayed
+26 rotations plus zero controls using the feature-gated callback and the
+standalone libFuzzer binary. Reviewed the expansion's size guard, decoder,
+debug path and invocation. Direct replay exercises no coverage-guided
+mutation. The cargo-fuzz subcommand was unavailable.
+
+The old Serde substring check accepted a missing Pi, an extra name and a
+swap. All three fail the ordered check. Reviewed the changed inventory
+sections of `crates/hyperreal/tests/real_representations.rs` and
+`crates/hyperlimit/tests/real_representations.rs` and consolidated their
+comparison in `crates/hyperreal/tests/support/serde_variants.rs`.
+Hyperlimit retains its distinct one-third power inputs. Hyperlattice also
+checks the ordered recipe labels and every actual serialized tag. The test
+depends on Serde diagnostic wording and does not certify fresh-process replay.
+
+Checked registration in `crates/hyperlattice/benches/mathbench.rs`, read
+`crates/hyperlattice/benches/mathbench/representation_ops.rs` and extracted
+`crates/hyperlattice/tests/support/representation_products.rs`. Substituting
+a complex square for a cube passed all 22 original Criterion smoke rows.
+The integration test now checks the same routine against expanded dot,
+determinant and complex formulas. It rejected the square on the first
+rational recipe. Both unchanged 22-row smoke runs passed. These are
+functional checks, with no claim of matched performance (P27, P36, P37).
+
+Formatting, selected Clippy and no-default/all-feature representation tests
+passed for Hyperlattice (6/10), Hyperreal (9/11) and Hyperlimit (5/7).
+All four lattice cache builds, the arbitrary-only replay, README checks,
+the dense fractional determinant, representation driver checks and all five
+standalone fuzz builds passed. Private library HTML passed with warnings
+denied. Expanded test inventories covered 10/10, 11/11 and 7/7. Private
+JSON left only derived methods without direct prose. Rendered checks
+covered all six lattice integration, 34 mathbench and ten fuzz methods after
+building the Arbitrary dependency pages. Anonymous generated entry points
+remain separate from those counts. Full CI and general closure remain open.
+
+Local evidence branch `rustdoc-representation-checks-20261221` at
+`6d3123c60613285f1f0f044eddf892ac0a1f853d` retains `docs/evidence/2026-12-21-representation-checks`
+(45 files, 297,512 bytes, digest `7b973f6c2c6e6573d20737a1bf1219cff6f15eae7ea5322f0f14c58cc43844fe`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

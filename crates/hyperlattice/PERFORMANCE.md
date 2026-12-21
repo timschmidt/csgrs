@@ -209,8 +209,8 @@ for ordinary inputs and 395.11--585.82 ns for large inputs, while Numerica spans
 `sinh`/`cosh` and 5.0 us for `tanh` are now 526.06--585.82 ns,
 534.75--558.47 ns, and 395.11--406.15 ns respectively.
 
-A second permanent group forces an explicit borrowed `f64` result, making the
-lazy/eager comparison fair at the IO boundary. Hyperreal spans
+A second group forces an explicit borrowed `f64` result. This includes
+materialization but leaves differences in input and rounding contracts. Hyperreal spans
 326.70--715.36 ns across all 24 input/representation/operation rows, versus
 662.83 ns--1.3919 us for Numerica 128. The view is seeded only from an exact
 rational input and remains an approximation accelerator, never an exact
@@ -621,8 +621,8 @@ retained result claim.
 
 The decimal-rational fixture also formerly saturated `value * 10^15` into
 `i64` for values above about 9,223. It now parses Rust's finite decimal display
-exactly, so the intended `10^9 * 10^-9` case matches every competitor instead
-of timing an unrelated wide fraction.
+exactly. The decimal fixture can therefore represent `10^9 * 10^-9` as
+one. A competitor importing binary64 can still represent a different input.
 
 Final matched Criterion medians are:
 
@@ -895,40 +895,41 @@ unlike Dependency Dispatch, Linear Algebra includes the synthetic workload marke
 
 ## Representation, coverage, and allocation gates
 
-`tests/real_representations.rs` exercises 22 named positive recipes at the
-Hyperlattice boundary, checking eight public `StructuralKind` variants and selected
-operations across scalar, complex, vector, point, matrix, and projective carriers.
-All 484 ordered recipe pairs exercise selected arithmetic identities. With `serde`,
-each recipe's private serialized tag is checked and an invalid-tag diagnostic must
-contain the expected names. Extra private variants in that diagnostic are allowed;
-adding a new private class need not fail the suite. The expected public-kind match
-is exhaustive for that public enum, which is a separate inventory.
+The [representation suite](tests/real_representations.rs), fuzz callback,
+Criterion group and allocation profiler construct the same
+[22 positive scalar recipes](../hyperreal/tests/support/representations.rs).
+`One` denotes the unit basis with a rational scale of 3/2. `Irrational`
+selects the opaque expression sin(1). These labels describe representations.
 
-The scalar comparison helper first seeks an exact equality or zero-difference
-certificate, then accepts overlapping rational enclosures even after a NotEqual
-result. Passing is therefore a finite consistency check, not a general equality
-oracle. Serialized round trips use that same fallback and do not prove
-fresh-process exact replay or deterministic bytes.
+| Check | Evidence and limits |
+| --- | --- |
+| Public structural kinds | Exhaustive match over eight kinds before exercising the carriers. Several private recipes share one kind. |
+| Private classes with `serde` | Check the tag of each serialized recipe and the complete ordered list of 22 tags in the unknown-variant diagnostic. The latter depends on Serde's message format. Reload in the same process checks kind and scalar consistency. |
+| Ordered pairs | All 484 pairs exercise dot products, wedge antisymmetry, complex commutativity and multiplication by the identity matrix. They do not cover arbitrary inversion or projective intersections. |
+| Criterion | For each recipe x, clone outside timing and construct a vector, matrix and complex number inside. Check the public kind after registration, including filtered rows. A separate integration test checks the [timed operations](tests/support/representation_products.rs) against x²+5, 6x+1 and (x³−3x)+(3x²−1)i. |
+| Fuzz replay with `arbitrary` | Decode 26 rotations and the all-zero input through the [shared callback](tests/support/representation_fuzz.rs). The 22 fixed and four opaque positions yield 676 ordered index pairs. Inputs vary, so a position can represent different values between rotations. |
 
-`scripts/representation_coverage.sh` runs the integration target in four selected
-configurations: no default features, each Hyperreal primitive approximation cache
-independently with no default features, and all Hyperlattice features plus both
-caches. With the current empty defaults this visits four cache combinations;
-it does not test their Cartesian product with every lattice feature combination.
-The script stops at the first failure and adds no resource bound.
+The [shared scalar check](../hyperreal/tests/support/representation_checks.rs)
+uses binary precision floors of −160 in the integration identities and −128
+in the fuzz callback. Certified inequality or a proved nonzero difference
+fails immediately, even when enclosures overlap. Only when both decisions
+are unknown can two available, intersecting rational enclosures pass as
+consistent. Overlap leaves equality unresolved. A rational midpoint from a
+finer enclosure of π exercises this distinction in both harnesses. These
+checks cannot certify fresh-process replay or deterministic bytes.
 
-The `hyperreal_representations` fuzz target builds 22 labeled finite recipes and
-four opaque expressions on each execution. It checks eight public structural
-kinds before input-driven integer scaling, but does not assert 22 distinct private
-tags. Bytes select rotating pairings, scalar perturbations, powers, and opaque
-construction depth. Pair reachability is not evidence of campaign coverage, and
-bounded construction depth does not bound evaluation cost. The equality helper's
-interval-overlap fallback does not prove equality; see [`fuzz/README.md`](fuzz/README.md).
+[scripts/representation_coverage.sh](scripts/representation_coverage.sh)
+runs without default features, then with each Hyperreal primitive cache
+feature separately, then with all lattice features and both cache switches.
+The last configuration includes the Serde and replay checks. These are
+four selected builds. The script stops at the first failure and adds no
+resource bound.
 
-The Criterion `real_representations` group provides one composite
-vector/determinant/complex workload per labeled recipe. It asserts the recipe count,
-not runtime private tags or exact output values. It complements the external-engine
-rows in `mathbench`, subject to the comparison limits above.
+The [fuzz target](fuzz/README.md) checks the public kinds before scaling.
+Bytes select the scale, offset, partner rotation, powers and opaque graph
+updates. Replay covers the specified inputs only. A bound on graph updates
+cannot bound evaluation work or memory.
+
 `examples/allocation_profile.rs` reports complex multiplication, a vector dot/cross
 tuple, Matrix3 determinant, and Matrix4 point transform for 22 labeled recipes.
 The allocation profiler checks the expected public structural kind after all

@@ -24,7 +24,8 @@
 //! catalog updates its own section in the crate. Explicit refresh propagates errors.
 //! HYPERLATTICE_SKIP_BENCHMARK_REPORTS suppresses these Markdown updates.
 //! Workload setup and Criterion output still run in benchmark mode.
-//! No policy receipt or numerical correctness check is added by this driver.
+//! Representation rows check the input kind outside timing. The integration
+//! suite checks their formulas separately. No policy receipt is added.
 
 use std::{cell::Cell, env, fs, hint::black_box, io, path::Path};
 
@@ -40,6 +41,11 @@ use symbolica::domains::float::RealLike;
 #[path = "support/benchmark_report.rs"]
 #[allow(dead_code)]
 mod benchmark_report;
+
+#[path = "../tests/support/representation_products.rs"]
+mod representation_products;
+#[path = "../../hyperreal/tests/support/representations.rs"]
+mod representations;
 
 include!("mathbench/engines.rs");
 include!("mathbench/fixtures.rs");

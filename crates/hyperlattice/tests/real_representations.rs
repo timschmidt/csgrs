@@ -6,170 +6,30 @@
 //! families. Tests use both structural assertions and `assert_consistent_real`, whose
 //! fallback checks overlapping enclosures when equality and difference sign are both undecided.
 //!
-//! Feature-gated tests inspect serialized tags and exercise three Arbitrary byte
-//! patterns. These checks do not establish general exact replay, fresh-process
-//! validation, cancellation responsiveness, or exhaustive generator coverage.
+//! Feature-gated tests inspect serialized tags, exercise three aggregate
+//! Arbitrary byte patterns and replay the scalar representation fuzz callback.
+//! They do not establish general exact replay, fresh-process validation,
+//! cancellation responsiveness, or exhaustive generator coverage.
 
 use hyperlattice::{
     Complex, HomogeneousPoint3, Matrix3, Matrix4, Point2, Point3, ProjectivePlane3, Rational, Real,
     Vector2, Vector3, Vector4, dot2, intersect_three_planes, squared_distance2, wedge2,
 };
-use hyperreal::{RealSign, StructuralKind};
+use hyperreal::StructuralKind;
 
-/// One positive scalar recipe with its expected private tag and coarser public kind.
-///
-/// The tag is a test label until the serde-enabled test inspects the serialized class;
-/// public structural kinds alone cannot distinguish every private representation.
-#[derive(Clone)]
-struct RepresentationCase {
-    /// Expected serialized private Class variant name, also used in assertion diagnostics.
-    certificate: &'static str,
-    /// Expected coarser symbolic category returned by the scalar fact API.
-    public_kind: StructuralKind,
-    /// Exact scalar expression supplied to carrier constructions and pairwise arithmetic.
-    value: Real,
-}
-
-/// Construct an exact signed rational Real from an i64 numerator and nonzero u64 denominator.
-///
-/// Panics on a zero denominator; the fixed recipe calls supply two, five, or seven.
-fn fraction(numerator: i64, denominator: u64) -> Real {
-    Real::new(Rational::fraction(numerator, denominator).expect("nonzero denominator"))
-}
-
-/// Build 22 positive representatives spanning the current named private certificates.
-///
-/// Recipes include rational 3/2; pi powers, reciprocal, exponential/root products and
-/// pi-3; sqrt(2); exp(2); logarithms and products; base-two/ten powers of 1/7; sin(pi/5),
-/// tan(pi/5); and opaque sin(1). Logarithm/reciprocal constructions expect valid domains.
-/// This finite vocabulary is maintained manually, not generated from the Class enum.
-fn representation_cases() -> Vec<RepresentationCase> {
-    let pi = Real::pi();
-    let e = Real::e();
-    let pi_squared = &pi * &pi;
-    let sqrt_two = Real::from(2).sqrt().expect("positive radicand");
-    let ln_two = Real::from(2).ln().expect("positive logarithm input");
-    let ln_three = Real::from(3).ln().expect("positive logarithm input");
-
-    vec![
-        RepresentationCase {
-            certificate: "One",
-            public_kind: StructuralKind::ExactRational,
-            value: fraction(3, 2),
-        },
-        RepresentationCase {
-            certificate: "Pi",
-            public_kind: StructuralKind::PiLike,
-            value: pi.clone(),
-        },
-        RepresentationCase {
-            certificate: "PiPow",
-            public_kind: StructuralKind::PiLike,
-            value: pi_squared.clone(),
-        },
-        RepresentationCase {
-            certificate: "PiInv",
-            public_kind: StructuralKind::PiLike,
-            value: pi.clone().inverse().expect("pi is nonzero"),
-        },
-        RepresentationCase {
-            certificate: "PiExp",
-            public_kind: StructuralKind::ExpLike,
-            value: &pi * &e,
-        },
-        RepresentationCase {
-            certificate: "PiInvExp",
-            public_kind: StructuralKind::ExpLike,
-            value: (&e / &pi).expect("pi is nonzero"),
-        },
-        RepresentationCase {
-            certificate: "PiSqrt",
-            public_kind: StructuralKind::SqrtLike,
-            value: &pi * &sqrt_two,
-        },
-        RepresentationCase {
-            certificate: "ConstProduct",
-            public_kind: StructuralKind::ProductConstant,
-            value: &pi_squared * &e,
-        },
-        RepresentationCase {
-            certificate: "ConstOffset",
-            public_kind: StructuralKind::ProductConstant,
-            value: &pi - Real::from(3),
-        },
-        RepresentationCase {
-            certificate: "ConstProductSqrt",
-            public_kind: StructuralKind::ProductConstant,
-            value: &(&pi_squared * &e) * &sqrt_two,
-        },
-        RepresentationCase {
-            certificate: "Sqrt",
-            public_kind: StructuralKind::SqrtLike,
-            value: sqrt_two,
-        },
-        RepresentationCase {
-            certificate: "Exp",
-            public_kind: StructuralKind::ExpLike,
-            value: Real::from(2).exp().expect("finite exponential"),
-        },
-        RepresentationCase {
-            certificate: "Ln",
-            public_kind: StructuralKind::LogLike,
-            value: ln_three.clone(),
-        },
-        RepresentationCase {
-            certificate: "LnAffine",
-            public_kind: StructuralKind::LogLike,
-            value: (Real::from(2) * &e).ln().expect("positive logarithm input"),
-        },
-        RepresentationCase {
-            certificate: "LnProduct",
-            public_kind: StructuralKind::LogLike,
-            value: &ln_two * &ln_three,
-        },
-        RepresentationCase {
-            certificate: "Log10",
-            public_kind: StructuralKind::LogLike,
-            value: Real::from(2).log10().expect("positive logarithm input"),
-        },
-        RepresentationCase {
-            certificate: "Log2",
-            public_kind: StructuralKind::LogLike,
-            value: Real::from(3).log2().expect("positive logarithm input"),
-        },
-        RepresentationCase {
-            certificate: "Pow10",
-            public_kind: StructuralKind::ExpLike,
-            value: fraction(1, 7)
-                .exp10()
-                .expect("finite rational base-ten power"),
-        },
-        RepresentationCase {
-            certificate: "Pow2",
-            public_kind: StructuralKind::ExpLike,
-            value: fraction(1, 7)
-                .exp2()
-                .expect("finite rational base-two power"),
-        },
-        RepresentationCase {
-            certificate: "SinPi",
-            public_kind: StructuralKind::TrigExact,
-            value: fraction(1, 5).sin_pi(),
-        },
-        RepresentationCase {
-            certificate: "TanPi",
-            public_kind: StructuralKind::TrigExact,
-            value: fraction(1, 5)
-                .tan_pi()
-                .expect("one fifth of a turn is not a tangent pole"),
-        },
-        RepresentationCase {
-            certificate: "Irrational",
-            public_kind: StructuralKind::ComputableOpaque,
-            value: Real::one().sin(),
-        },
-    ]
-}
+#[path = "../../hyperreal/tests/support/representation_checks.rs"]
+mod representation_checks;
+#[cfg(feature = "arbitrary")]
+#[path = "support/representation_fuzz.rs"]
+mod representation_fuzz;
+#[path = "support/representation_products.rs"]
+mod representation_products;
+#[path = "../../hyperreal/tests/support/representations.rs"]
+mod representations;
+#[cfg(feature = "serde")]
+#[path = "../../hyperreal/tests/support/serde_variants.rs"]
+mod serde_variants;
+use representations::optimized_certificate_representatives as representation_cases;
 
 /// Map each of the eight public structural kinds to one slot of the coverage bitmap.
 ///
@@ -243,48 +103,95 @@ fn native_scalar_domains_keep_invalid_certificates_across_all_representations() 
     }
 }
 
-/// Check whether the bounded scalar evidence is consistent with an expected identity.
-/// A certified difference rules it out. For two undecided predicates, require
-/// both enclosures to exist and intersect at the suite's binary precision floor.
-fn consistent_real(left: &Real, right: &Real) -> bool {
-    if let Some(equal) = left.certified_eq_until(right, -160).as_bool() {
-        return equal;
-    }
-    if let Some(sign) = (left - right).certified_sign_until(-160).sign() {
-        return sign == RealSign::Zero;
-    }
-    match (
-        left.certified_rational_interval(-160),
-        right.certified_rational_interval(-160),
-    ) {
-        (Some([lo, hi]), Some([other_lo, other_hi])) => lo <= other_hi && other_lo <= hi,
-        _ => false,
-    }
-}
-
-/// Identify the failing representation recipe when a scalar comparison fails.
+/// Check a fixture identity at the integration suite's binary precision floor.
+/// Report the recipe on failure. Overlap alone leaves the identity unresolved.
 fn assert_consistent_real(left: &Real, right: &Real, context: &str) {
-    assert!(
-        consistent_real(left, right),
-        "{context}: inconsistent scalar values {left:?} and {right:?}"
-    );
+    representation_checks::assert_consistent_with_equality(left, right, -160, context);
 }
 
-/// A fine rational midpoint shares a coarse enclosure with π, but its
-/// rationality proves that it differs from π.
-#[test]
-fn overlapping_bounds_cannot_override_proved_inequality() {
+/// A rational midpoint of a finer π enclosure lies inside the test
+/// enclosure. Rationality still rules out equality in either harness.
+fn overlapping_unequal_pair(precision: i32) -> (Real, Real) {
     let pi = Real::pi();
     let [lo, hi] = pi.certified_rational_interval(-200).unwrap();
     let midpoint = (lo + hi) / Rational::from(2);
-    let [lo, hi] = pi.certified_rational_interval(-160).unwrap();
+    let [lo, hi] = pi.certified_rational_interval(precision).unwrap();
     assert!(lo <= midpoint && midpoint <= hi);
     let rational = Real::from(midpoint);
     assert_eq!(
-        pi.certified_eq_until(&rational, -160).as_bool(),
+        pi.certified_eq_until(&rational, precision).as_bool(),
         Some(false)
     );
-    assert!(!consistent_real(&pi, &rational));
+    (pi, rational)
+}
+
+/// A proved inequality must stop the integration check before overlap.
+#[test]
+#[should_panic(expected = "certified inequality")]
+fn overlapping_bounds_cannot_override_proved_inequality() {
+    let (pi, rational) = overlapping_unequal_pair(-160);
+    assert_consistent_real(&pi, &rational, "pi and a rational midpoint");
+}
+
+/// Exercise the exact assertion used by the fuzz callback at its own floor.
+#[cfg(feature = "arbitrary")]
+#[test]
+#[should_panic(expected = "certified inequality")]
+fn fuzz_overlap_cannot_override_proved_inequality() {
+    let (pi, rational) = overlapping_unequal_pair(-128);
+    representation_fuzz::assert_real_consistent(&pi, &rational);
+}
+
+/// All 26 rotations on 22 fixed and four opaque positions cover each ordered
+/// pair exactly once. Check the wraparound for the remaining byte values too.
+#[test]
+fn representation_strides_cover_every_fuzz_pair() {
+    let indices: Vec<_> = (0..26).collect();
+    let mut visited = std::collections::BTreeSet::new();
+    for stride in 0..=u8::MAX {
+        let data = [stride];
+        let pairs = representation_checks::rotated_pairs(&indices, &data);
+        let mut count = 0;
+        for (i, (&left, &right)) in pairs.enumerate() {
+            count += 1;
+            assert_eq!(left, i);
+            assert_eq!(right, (i + usize::from(stride)) % indices.len());
+            if usize::from(stride) < indices.len() {
+                assert!(visited.insert((left, right)));
+            }
+        }
+        assert_eq!(count, indices.len());
+    }
+    assert_eq!(visited.len(), indices.len().pow(2));
+}
+
+/// Replay one eight-byte input per partner rotation plus the all-zero
+/// controls through the derived decoder and the same body as libFuzzer.
+#[cfg(feature = "arbitrary")]
+#[test]
+fn every_rotation_crosses_the_representation_fuzz_callback() {
+    use arbitrary::{Arbitrary, Unstructured};
+    use representation_fuzz::{Input, exercise};
+
+    let replay = |bytes: [u8; 8]| {
+        assert_eq!(Input::size_hint(0).0, bytes.len());
+        let input = Input::arbitrary_take_rest(Unstructured::new(&bytes)).unwrap();
+        assert_eq!(input.representation_stride, bytes[4]);
+        exercise(input);
+    };
+    replay([0; 8]);
+    for i in 0..26 {
+        replay([
+            if i % 2 == 0 { 1 } else { 255 },
+            17,
+            0,
+            6,
+            i,
+            i % 8,
+            i % 6,
+            i % 9,
+        ]);
+    }
 }
 
 /// Apply assert_consistent_real to three corresponding lanes, retaining its enclosure-overlap fallback.
@@ -492,15 +399,46 @@ fn every_ordered_pair_of_real_certificates_crosses_lattice_arithmetic() {
     }
 }
 
+/// Compare the benchmark tuple with the expanded polynomials for the
+/// dot product, the two nonzero determinant terms and (x+i)³. Require
+/// consistency at the integration floor even for opaque scalar recipes.
+#[test]
+fn benchmark_products_follow_the_fixture_formulas() {
+    let cases = representation_cases();
+    assert_eq!(cases.len(), 22);
+    for case in cases {
+        let x = case.value;
+        let (dot, determinant, cube) = representation_products::evaluate(x.clone());
+        let square = &x * &x;
+        assert_consistent_real(&dot, &(&square + Real::from(5)), case.certificate);
+        assert_consistent_real(
+            &determinant,
+            &(&x * Real::from(6) + Real::one()),
+            case.certificate,
+        );
+        assert_consistent_real(
+            &cube.re,
+            &(&x * (&square - Real::from(3))),
+            case.certificate,
+        );
+        assert_consistent_real(
+            &cube.im,
+            &(square * Real::from(3) - Real::one()),
+            case.certificate,
+        );
+    }
+}
+
 /// Check each recipe's serialized tag, restored public kind, and scalar comparison after JSON reload.
 ///
-/// Accept string tags or single-variant objects; an invalid class name must be
-/// rejected with a message containing all 22 expected names. This checks presence,
-/// not absence of extra variants. Restored values use the enclosure-overlap fallback;
-/// serialization byte determinism and fresh-process exact replay are not asserted.
+/// Accept string tags or single-variant objects. An invalid class name must
+/// report the complete ordered list of 22 variants. Restored values use the
+/// bounded consistency check. This does not test deterministic bytes or
+/// fresh-process replay.
 #[cfg(feature = "serde")]
 #[test]
 fn serialized_certificate_tags_make_the_private_inventory_drift_detecting() {
+    let mut observed = Vec::new();
     for case in representation_cases() {
         let json: serde_json::Value =
             serde_json::from_str(&case.value.to_json()).expect("valid serialized Real");
@@ -519,6 +457,7 @@ fn serialized_certificate_tags_make_the_private_inventory_drift_detecting() {
             ),
         };
         assert_eq!(class_name, case.certificate, "certificate recipe drifted");
+        observed.push(case.certificate);
 
         let restored = Real::from_json(&case.value.to_json()).expect("valid Real JSON");
         assert_eq!(
@@ -537,7 +476,7 @@ fn serialized_certificate_tags_make_the_private_inventory_drift_detecting() {
     }))
     .expect_err("an unknown private Real class must be rejected")
     .to_string();
-    for expected in [
+    let expected = [
         "One",
         "Pi",
         "PiPow",
@@ -560,12 +499,9 @@ fn serialized_certificate_tags_make_the_private_inventory_drift_detecting() {
         "SinPi",
         "TanPi",
         "Irrational",
-    ] {
-        assert!(
-            error.contains(expected),
-            "serde inventory omitted {expected}: {error}"
-        );
-    }
+    ];
+    serde_variants::assert_inventory(&error, &expected, "private Real class inventory drifted");
+    assert_eq!(observed, expected, "private class recipe inventory drifted");
 }
 
 /// Exercise six aggregate Arbitrary implementations with three fixed byte streams.
