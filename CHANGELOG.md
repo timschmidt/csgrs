@@ -6,6 +6,10 @@ Changes since 0.20.1; versions 0.21 and 0.22 were not published. Caller-facing
 migrations, including changed serialized output, are listed in
 [docs/MIGRATIONS.md](docs/MIGRATIONS.md).
 
+- JavaScript value, plane and curve modeling failures now share the
+  categorized `GeometryError` contract. Plane constructors distinguish
+  undecided normals from invalid input. See the
+  [migration](docs/MIGRATIONS.md#javascript-geometry-errors-and-symbolic-directions-2026-12-21).
 - Segmented revolution skips angular samples for validated empty regions
   and reports a refused angular table reservation. Checked modeling, Hershey
   and marching-squares buffer refusals now report `ResourceUnavailable`.

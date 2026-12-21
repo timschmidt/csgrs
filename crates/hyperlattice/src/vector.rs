@@ -2066,9 +2066,10 @@ impl Vector3 {
     /// Return the unsigned angle in radians in the closed interval from zero to π.
     ///
     /// Checked normalization of each argument, left first, must succeed even
-    /// for identical inputs. For a symbolic cosine, structurally equal or
-    /// opposite inputs prove an endpoint without refining an exact tie at
-    /// the boundary of the inverse cosine domain. Other cases use the native
+    /// for identical inputs. For a symbolic cosine, a shared nonzero rational
+    /// scale between the inputs proves an endpoint without refining a tie at
+    /// the boundary of the inverse cosine domain. A structurally zero
+    /// original dot product similarly proves π/2. Other cases use the native
     /// inverse cosine without clamping. Scalar and domain failures propagate.
     pub fn angle_to(&self, rhs: &Self) -> CheckedBlasResult<Real> {
         crate::trace_dispatch!("hyperlattice_vector", "method", "angle-to");
@@ -2076,16 +2077,11 @@ impl Vector3 {
         let unit_rhs = rhs.normalize_checked()?;
         let cosine = lhs.dot(&unit_rhs);
         if cosine.exact_rational_ref().is_none() {
-            if self == rhs {
-                return Ok(Real::zero());
-            }
-            if self
-                .0
-                .iter()
-                .zip(&rhs.0)
-                .all(|(a, b)| a.is_structural_negation_of(b))
-            {
-                return Ok(Real::pi());
+            match Real::structural_scale_sign(&self.0, &rhs.0) {
+                Some(hyperreal::RealSign::Positive) => return Ok(Real::zero()),
+                Some(hyperreal::RealSign::Negative) => return Ok(Real::pi()),
+                _ if self.dot(rhs).definitely_zero() => return Real::zero().acos(),
+                _ => {}
             }
         }
         cosine.acos()

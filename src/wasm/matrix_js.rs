@@ -1,6 +1,6 @@
 //! JavaScript wrapper for 4x4 transform matrices.
 
-use crate::wasm::{finite_matrix4, real_from_js, real_to_js};
+use crate::wasm::{geometry_exception, real_from_js, real_to_js};
 use hyperlattice::{Matrix4, Real};
 use wasm_bindgen::prelude::*;
 
@@ -19,12 +19,13 @@ fn matrix_from_js_values(values: [f64; 16]) -> Option<Matrix4> {
     for (slot, value) in promoted.iter_mut().zip(values) {
         *slot = real_from_js(value)?;
     }
-    finite_matrix4(promoted)
+    Some(Matrix4::from_row_major(promoted))
 }
 
 #[wasm_bindgen]
 impl Matrix4Js {
-    /// Imports sixteen finite numbers in positional row-major order; invalid inputs return a JS string.
+    /// Imports sixteen finite numbers in positional row-major order.
+    /// A nonfinite entry throws `GeometryError` with code `invalid_input`.
     /// Historical argument labels are irregular: rows are `(m11,m12,m13,m20)`,
     /// `(m21,m22,m23,m30)`, `(m31,m32,m33,m34)` and `(m41,m42,m43,m44)`.
     /// No affine, nonsingular or rigid-transform precondition is enforced here.
@@ -50,7 +51,12 @@ impl Matrix4Js {
         let matrix = matrix_from_js_values([
             m11, m12, m13, m20, m21, m22, m23, m30, m31, m32, m33, m34, m41, m42, m43, m44,
         ])
-        .ok_or_else(|| JsValue::from_str("matrix components must be finite"))?;
+        .ok_or_else(|| {
+            geometry_exception(
+                "matrix components must be finite",
+                crate::errors::ValidationErrorKind::InvalidInput,
+            )
+        })?;
         Ok(Matrix4Js { inner: matrix })
     }
 

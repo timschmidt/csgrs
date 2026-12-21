@@ -123,6 +123,9 @@ const SEPARATELY_CLASSIFIED_NAMES: &[&str] = &[
     "is_nonempty_exact_rational",
     "is_rational",
     "is_structural_negation_of",
+    // Equality of retained symbolic bases plus proportional rational scales.
+    // GMP rationals and rounded MPFR points carry no opaque basis identity.
+    "structural_scale_sign",
     "numerator_magnitude_gcd",
     "primitive_bigint_ratio",
     "primitive_integer_ratio",

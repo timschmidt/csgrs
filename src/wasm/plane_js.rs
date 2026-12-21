@@ -2,15 +2,17 @@
 //! A plane stores `normal · point + offset = 0` without unit normalization.
 //! Context constructors/reflection expose operation-local certainty; extracting
 //! the bare plane or matrix discards that separate receipt. These value wrappers
-//! do not retain an inherited construction history. Constructors use string
-//! errors. Reflection throws a classified `GeometryError`.
+//! do not retain an inherited construction history. Constructors and reflection
+//! throw a classified `GeometryError`. When a terminal zero prevents plane
+//! construction, the error carries `approximate512Consumed: true`.
 
-use crate::context::GeometryDecisions;
+use crate::context::{GeometryCertainty, GeometryDecisions};
+use crate::errors::ValidationErrorKind;
 use crate::wasm::{
     context_js::{GeometryMatrixResultJs, GeometryPlaneResultJs},
-    geometry_context,
+    geometry_context, geometry_error, geometry_exception, geometry_scalar,
     point_js::Point3Js,
-    point3_from_js, real_from_js_named, real_to_js,
+    point3_from_js, property, real_to_js,
     vector_js::Vector3Js,
 };
 use hyperlattice::Vector3;
@@ -47,7 +49,8 @@ impl PlaneJs {
     }
 
     /// Promotes three finite points exactly, then validates non-collinearity under the selected policy.
-    /// Returns the native plane with local certainty; invalid numbers/geometry return strings.
+    /// Returns the native plane with local certainty. Nonfinite coordinates and
+    /// certified collinearity throw `invalid_input`.
     #[wasm_bindgen(js_name = FromComponentsWithContext)]
     pub fn from_components_with_context(
         ax: f64,
@@ -77,8 +80,10 @@ impl PlaneJs {
 
     /// Validates non-collinearity, then constructs the plane oriented by `(b-a) × (c-a)`.
     /// Native coefficients may remove a common projective scale; the normal is
-    /// not required to have unit length. Preserves local decision certainty and
-    /// rejects a decided degeneracy or undecided predicate with a JS string.
+    /// not required to have unit length. Preserves local decision certainty.
+    /// Certified collinearity throws `invalid_input`. Unresolved collinearity
+    /// or a terminal zero throws `undecided`. Only the terminal refusal sets
+    /// `approximate512Consumed` on the error.
     #[wasm_bindgen(js_name = FromPointsWithContext)]
     pub fn from_points_with_context(
         a: &Point3Js,
@@ -94,10 +99,14 @@ impl PlaneJs {
                 &b.inner,
                 &c.inner,
             )
-            .map_err(|error| JsValue::from_str(&error.to_string()))?,
+            .map_err(geometry_error)?,
         );
         if !nondegenerate {
-            return Err(JsValue::from_str("plane points must be non-collinear"));
+            return Err(degeneracy_error(
+                &decisions,
+                "plane points must be non-collinear",
+                "terminal decision cannot establish plane point collinearity",
+            ));
         }
         Ok(decisions
             .finish(Plane::from_points(&a.inner, &b.inner, &c.inner))
@@ -127,9 +136,9 @@ impl PlaneJs {
         approximate_512: bool,
     ) -> Result<GeometryPlaneResultJs, JsValue> {
         let normal = Vector3::from_xyz(
-            real_from_js_named(nx, "nx")?,
-            real_from_js_named(ny, "ny")?,
-            real_from_js_named(nz, "nz")?,
+            geometry_scalar(nx, "nx")?,
+            geometry_scalar(ny, "ny")?,
+            geometry_scalar(nz, "nz")?,
         );
         Self::from_normal_with_context(&normal.into(), offset, approximate_512)
     }
@@ -143,8 +152,10 @@ impl PlaneJs {
 
     /// Requires positive squared normal magnitude before promoting the finite additive offset.
     /// The equation is `n · p + offset = 0`; offset is a signed-distance coefficient
-    /// only when the normal is unit length. Retains local predicate certainty,
-    /// with validation/uncertainty failures converted to JS strings.
+    /// only when the normal is unit length. Retains local predicate certainty.
+    /// A certified zero throws `invalid_input`. An unresolved sign or terminal
+    /// zero throws `undecided`. Only the terminal refusal sets
+    /// `approximate512Consumed` on the error.
     #[wasm_bindgen(js_name = FromNormalWithContext)]
     pub fn from_normal_with_context(
         normal: &Vector3Js,
@@ -152,14 +163,14 @@ impl PlaneJs {
         approximate_512: bool,
     ) -> Result<GeometryPlaneResultJs, JsValue> {
         let decisions = GeometryDecisions::new(geometry_context(approximate_512));
+        validate_normal(&normal.inner.0, &decisions)?;
         let [x, y, z] = normal.inner.0.clone();
-        validate_normal(&[x.clone(), y.clone(), z.clone()], &decisions)?;
         Ok(decisions
             .finish(Plane::from_coefficients(
                 x,
                 y,
                 z,
-                real_from_js_named(offset, "offset")?,
+                geometry_scalar(offset, "offset")?,
             ))
             .into())
     }
@@ -203,7 +214,7 @@ impl PlaneJs {
         self.inner
             .reflection_matrix(decisions.mesh_context())
             .map(|outcome| decisions.finish(decisions.consume_mesh(outcome)).into())
-            .map_err(|error| crate::wasm::mesh_js::geometry_error(error.into()))
+            .map_err(geometry_error)
     }
 }
 
@@ -214,9 +225,27 @@ impl From<Plane> for PlaneJs {
     }
 }
 
-/// Requires a positive squared norm through the shared selected-policy decision accumulator.
-/// Zero/negative decisions and unresolved predicates become JS strings; successful
-/// decisions contribute to the caller's receipt without normalizing the vector.
+/// Each constructor starts a fresh accumulator and tests one precondition.
+/// A terminal rejection cannot prove a defect in the original inputs.
+fn degeneracy_error(decisions: &GeometryDecisions, invalid: &str, undecided: &str) -> JsValue {
+    match decisions.finish(()).certainty {
+        GeometryCertainty::Certified => {
+            geometry_exception(invalid, ValidationErrorKind::InvalidInput)
+        },
+        GeometryCertainty::Approximate512Consumed => {
+            let error = geometry_exception(undecided, ValidationErrorKind::Undecided);
+            property(
+                error.unchecked_ref(),
+                "approximate512Consumed",
+                &JsValue::TRUE,
+            );
+            error
+        },
+    }
+}
+
+/// Require a positive squared norm and preserve the sign test's local receipt.
+/// A negative squared norm is inconsistent and cannot certify degeneracy.
 fn validate_normal(
     normal: &[hyperlattice::Real; 3],
     decisions: &GeometryDecisions,
@@ -225,15 +254,17 @@ fn validate_normal(
         sum + value.clone() * value.clone()
     });
     match decisions
-        .decide(
-            hyperlimit::classify_real_sign(&squared, decisions.predicate_policy()),
-            "plane normal",
-        )
-        .map_err(|error| JsValue::from_str(&error.to_string()))?
+        .sign(&squared, "plane normal")
+        .map_err(geometry_error)?
     {
-        hyperlimit::Sign::Positive => Ok(()),
-        hyperlimit::Sign::Negative | hyperlimit::Sign::Zero => {
-            Err(JsValue::from_str("plane normal must be non-zero"))
-        },
+        hyperreal::RealSign::Positive => Ok(()),
+        hyperreal::RealSign::Zero => Err(degeneracy_error(
+            decisions,
+            "plane normal must be non-zero",
+            "terminal decision cannot establish a zero plane normal",
+        )),
+        hyperreal::RealSign::Negative => Err(geometry_error(
+            hypermesh::HypermeshError::UnknownClassification,
+        )),
     }
 }

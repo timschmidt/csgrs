@@ -3,7 +3,10 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const path = require("node:path");
-const { MeshJs, Point3Js, GeometryCertaintyJs, GeometryQueryStatusJs } = require(path.resolve(process.argv[2]));
+const {
+  CurveRegionJs, Matrix4Js, MeshJs, PlaneJs, Point3Js, Vector3Js,
+  GeometryCertaintyJs, GeometryQueryStatusJs,
+} = require(path.resolve(process.argv[2]));
 
 /** Require a thrown failure with no returned value, freeing an unexpected successful handle. */
 function capture(operation) {
@@ -13,14 +16,147 @@ function capture(operation) {
   if (value && typeof value.free === "function") value.free();
   assert.fail("failed operation returned a successful value");
 }
-/** Require a host-owned invalid_input GeometryError with text and no native free method. */
-function invalid(error) {
+/** Require a categorized host-owned GeometryError with text and no native free method. */
+function geometryError(error, code) {
   assert.ok(error instanceof Error);
   assert.equal(error.name, "GeometryError");
-  assert.equal(error.code, "invalid_input");
+  assert.equal(error.code, code);
   assert.ok(error.message.length > 0);
   assert.equal(typeof error.free, "undefined");
 }
+/** Check the invalid input category even when a failed operation could produce empty output. */
+function invalid(error) {
+  geometryError(error, "invalid_input");
+}
+
+test("nonfinite value inputs identify the invalid field", () => {
+  for (const bad of [NaN, Infinity, -Infinity]) {
+    for (const [field, operation] of [
+      ["y", () => new Point3Js(0, bad, 0)],
+      ["z", () => new Vector3Js(1, 2, bad)],
+      ["matrix", () => new Matrix4Js(...Array(15).fill(0), bad)],
+      ["x", () => PlaneJs.FromComponents(0, 0, 0, bad, 0, 0, 0, 1, 0)],
+      ["ny", () => PlaneJs.FromNormalComponents(1, bad, 0, 0)],
+      ["offset", () => PlaneJs.FromNormalComponents(1, 0, 0, bad)],
+    ]) {
+      const error = capture(operation);
+      invalid(error);
+      assert.ok(error.message.includes(field));
+    }
+  }
+});
+
+test("proved zero normals and axes remain invalid under either plane policy", () => {
+  const zero = new Vector3Js(0, 0, 0), x = new Vector3Js(1, 0, 0);
+  const p = new Point3Js(0, 0, 0);
+  try {
+    for (const operation of [
+      () => zero.normalize(), () => x.rotate(zero, 0), () => zero.rotationBetween(x),
+      () => x.rotationBetween(zero), () => x.rotateQuaternion(0, 0, 0, 0),
+      () => x.scale(NaN), () => x.rotate(x, Infinity), () => x.rotateQuaternion(1, 0, NaN, 0),
+      () => PlaneJs.FromPoints(p, p, p), () => PlaneJs.FromNormal(zero, 0),
+    ]) invalid(capture(operation));
+    for (const policy of [false, true, false]) {
+      const error = capture(() => PlaneJs.FromNormalWithContext(zero, 0, policy));
+      invalid(error);
+      assert.equal(Object.hasOwn(error, "approximate512Consumed"), false);
+      invalid(capture(() => PlaneJs.FromPointsWithContext(p, p, p, policy)));
+      invalid(capture(() => PlaneJs.FromComponentsWithContext(0, 0, 0, 1, 1, 1, 2, 2, 2, policy)));
+      const result = PlaneJs.FromNormalComponentsWithContext(2 ** -1024, 0, 0, 0, policy);
+      assert.equal(result.certainty, GeometryCertaintyJs.Certified);
+      const plane = result.intoPlane();
+      try {
+        const reflection = plane.reflectionMatrixWithContext(policy);
+        assert.equal(reflection.certainty, GeometryCertaintyJs.Certified);
+        const matrix = reflection.intoMatrix();
+        try { assert.deepEqual(Array.from(matrix.toArray()), [-1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]); }
+        finally { matrix.free(); }
+      } finally { plane.free(); }
+    }
+  } finally { p.free(); x.free(); zero.free(); }
+});
+
+test("symbolic nonzero vectors keep undecided status through strict and terminal calls", () => {
+  const handles = [], diagnostics = [];
+  const keep = value => { handles.push(value); return value; };
+  try {
+    const x = keep(new Vector3Js(1, 0, 0)), z = keep(new Vector3Js(0, 0, 1));
+    const composed = keep(keep(x.rotate(z, 1)).rotate(z, 2)), direct = keep(x.rotate(z, 3));
+    // Equal by the angle addition law. The added component survives in native arithmetic.
+    const residual = keep(keep(composed.subtract(direct)).cross(x));
+    const normal = keep(residual.add(keep(z.scale(2 ** -1024))));
+    for (const operation of [
+      () => normal.normalize(), () => normal.angle(x), () => x.rotate(normal, 1),
+      () => normal.rotationBetween(x), () => normal.isOrthogonal(z),
+      () => composed.equals(direct), () => PlaneJs.FromNormal(normal, 0),
+    ]) diagnostics.push(capture(operation));
+    for (const policy of [false, true, false]) {
+      const error = capture(() => PlaneJs.FromNormalWithContext(normal, 0, policy));
+      diagnostics.push(error);
+      assert.equal(Object.hasOwn(error, "approximate512Consumed"), policy);
+      if (policy) assert.equal(error.approximate512Consumed, true);
+    }
+  } finally { for (const handle of handles.reverse()) handle.free(); }
+  for (const error of diagnostics) geometryError(error, "undecided");
+});
+
+test("native bounds retain noncollinear points beyond the binary64 view", () => {
+  const handles = [];
+  const keep = value => { handles.push(value); return value; };
+  const corner = mesh => keep(keep(mesh.boundingBoxWithContext(false)).min);
+  try {
+    // A single stored point suffices for bounds. In degrees, 10 + 20 = 30.
+    const seed = keep(MeshJs.fromArrays(Float64Array.of(1,0,0), Uint32Array.of(0,0,0)));
+    const direct = keep(seed.rotate(0, 0, 30));
+    const composed = keep(keep(seed.rotate(0, 0, 10)).rotate(0, 0, 20));
+    const a = corner(direct), b = corner(keep(direct.translate(1, 0, 0)));
+    const c = corner(keep(composed.translate(0, 2 ** -1024, 0)));
+    // The oriented XY determinant is exactly 2^-1024.
+    for (const policy of [false, true, false]) {
+      const error = capture(() => PlaneJs.FromPointsWithContext(a, b, c, policy));
+      geometryError(error, "undecided");
+      assert.equal(Object.hasOwn(error, "approximate512Consumed"), policy);
+      if (policy) assert.equal(error.approximate512Consumed, true);
+      else assert.match(error.message, /RealRefinement/);
+    }
+  } finally { for (const handle of handles.reverse()) handle.free(); }
+});
+
+test("rotated vectors retain exact angle endpoints and the selected half turn", () => {
+  const x = new Vector3Js(1, 0, 0), z = new Vector3Js(0, 0, 1);
+  const a = x.rotate(z, 1), scaled = a.scale(2), opposite = scaled.reverse();
+  try {
+    assert.equal(a.angle(scaled), 0);
+    assert.equal(a.angle(opposite), Math.PI);
+    const q = a.rotationBetween(opposite);
+    assert.equal(q.w, 0);
+    assert.equal(Math.abs(q.x), 0);
+    assert.equal(Math.abs(q.y), 0);
+    assert.equal(q.z, -1);
+    const rotated = a.rotateQuaternion(q.w, q.x, q.y, q.z);
+    try { assert.equal(rotated.angle(opposite), 0); }
+    finally { rotated.free(); }
+  } finally { opposite.free(); scaled.free(); a.free(); z.free(); x.free(); }
+});
+
+test("malformed profiles and nonfinite sweep inputs throw categorized errors", () => {
+  const empty = new CurveRegionJs();
+  try {
+    for (const policy of [false, true]) {
+      for (const operation of [
+        () => CurveRegionJs.fromRegionProfiles(null, policy),
+        () => CurveRegionJs.fromRegionProfiles([{material: [[0,0],[1,0]], holes: []}], policy),
+        () => empty.revolve(NaN, 4, policy), () => empty.revolveSolid(Infinity, 4, policy),
+        () => empty.extrudeTwisted(1, 0, 1, -Infinity, 2, policy),
+      ]) invalid(capture(operation));
+      const material = [[0,0],[2,0],[0,2]];
+      const error = capture(() => CurveRegionJs.fromRegionProfiles(
+        [{material, holes: [[[0,0],[1,NaN],[0,1]]]}], policy));
+      invalid(error);
+      assert.match(error.message, /profiles\[0\]\.holes\[0\]\[1\].*y/);
+    }
+  } finally { empty.free(); }
+});
 /** Construct an admitted raw buffer containing one open or collinear triangle for downstream rejection. */
 function malformed(degenerate = false) {
   return MeshJs.fromArrays(Float64Array.from(degenerate

@@ -5,6 +5,28 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## JavaScript geometry errors and symbolic directions (2026-12-21)
+
+Catch an ordinary JavaScript `Error` named `GeometryError` for modeling
+failures. This now includes point, matrix and vector inputs, vector
+operations, plane constructors, curve Booleans, profile conversion and
+nonfinite revolution or twisted extrusion parameters. These paths
+previously threw strings. Inspect `code` for the category and use
+`message` for display. The TypeScript type is `GeometryValidationError`.
+Interchange failures retain their separate `GeometryIoError` contract.
+
+For planes, a certified zero normal or certified collinearity gives
+`invalid_input`. An unresolved predicate gives `undecided`. If a
+constructor refused a terminal zero under the approximate policy, the
+error also has its own `approximate512Consumed` field set to `true`.
+Absence of that field supplies no general certainty guarantee.
+
+For checked nonzero directions, a shared rational scale can now
+establish zero or π in vector and dihedral angles. A negative scale
+can also resolve a half turn in `Vector3Js.rotationBetween`. Its
+quaternion still uses binary64 output components and the documented
+axis selection. No tolerance is applied to close directions.
+
 ## Mesh construction failures and normal angles (2026-12-21)
 
 Add `HypermeshError::Scalar { operation, source }` to exhaustive matches.

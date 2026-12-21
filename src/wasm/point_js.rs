@@ -15,7 +15,8 @@ pub struct Point3Js {
 
 #[wasm_bindgen]
 impl Point3Js {
-    /// Imports each finite JS number as its exact binary value; rejects NaN/infinity with an axis-named string.
+    /// Imports each finite JS number as its exact binary value.
+    /// Rejects NaN and infinity with an axis-named `invalid_input` geometry error.
     #[wasm_bindgen(constructor)]
     pub fn new(x: f64, y: f64, z: f64) -> Result<Point3Js, JsValue> {
         // JS coordinates are primitive boundary data. Promote through

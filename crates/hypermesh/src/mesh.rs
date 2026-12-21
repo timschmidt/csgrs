@@ -1429,8 +1429,10 @@ impl TriangleMesh {
     /// constructing the affected normal. A certified zero squared norm gives
     /// [`HypermeshError::DegeneratePointSet`]. A terminal zero cannot establish
     /// degeneracy and gives [`HypermeshError::PredicateUndecided`].
-    /// The receipt covers the norm decisions. Checked normalization and
-    /// [`Vector3::angle_to`] can still fail with a scalar cause.
+    /// The receipt covers the norm decisions. After checked normalization,
+    /// a common rational scale between the original normals proves zero
+    /// or π directly. Otherwise [`Vector3::angle_to`] consumes the unit
+    /// vectors. Both normalization and angle errors retain the scalar cause.
     pub fn dihedral_angle(
         &self,
         context: &MeshContext,
@@ -1438,7 +1440,7 @@ impl TriangleMesh {
         second: Triangle,
     ) -> HypermeshResult<MeshOutcome<Real>> {
         let decisions = DecisionContext::new(context);
-        let normal = |triangle: Triangle| -> HypermeshResult<Vector3> {
+        let normal = |triangle: Triangle| -> HypermeshResult<(Vector3, Vector3)> {
             let [a, b, c] = triangle.indices();
             let point = |index| {
                 self.positions
@@ -1454,12 +1456,14 @@ impl TriangleMesh {
             })?;
             match sign.value {
                 Classification::Positive => {
-                    normal
-                        .normalize_checked()
-                        .map_err(|source| HypermeshError::Scalar {
-                            operation: "dihedral normal",
-                            source,
-                        })
+                    let unit =
+                        normal
+                            .normalize_checked()
+                            .map_err(|source| HypermeshError::Scalar {
+                                operation: "dihedral normal",
+                                source,
+                            })?;
+                    Ok((normal, unit))
                 }
                 Classification::On => Err(crate::geometry::zero_normal_error(
                     sign.certainty,
@@ -1468,12 +1472,18 @@ impl TriangleMesh {
                 Classification::Negative => Err(HypermeshError::UnknownClassification),
             }
         };
-        let angle = normal(first)?
-            .angle_to(&normal(second)?)
-            .map_err(|source| HypermeshError::Scalar {
-                operation: "dihedral angle",
-                source,
-            })?;
+        let (a, unit_a) = normal(first)?;
+        let (b, unit_b) = normal(second)?;
+        let angle = match Real::structural_scale_sign(&a.0, &b.0) {
+            Some(hyperreal::RealSign::Positive) => Real::zero(),
+            Some(hyperreal::RealSign::Negative) => Real::pi(),
+            _ => unit_a
+                .angle_to(&unit_b)
+                .map_err(|source| HypermeshError::Scalar {
+                    operation: "dihedral angle",
+                    source,
+                })?,
+        };
         Ok(decisions.finish(angle))
     }
 

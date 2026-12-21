@@ -11,7 +11,7 @@ use crate::solid::{self, SolidExt};
 use crate::wasm::{
     context_js::{GeometryBoolResultJs, GeometryBoundsResultJs, GeometryQueryStatusJs},
     curve_js::GeometryMeshResultJs,
-    display_arrays, geometry_context,
+    display_arrays, geometry_context, geometry_error, geometry_exception, geometry_scalar,
     io_error_js::io_error,
     property,
 };
@@ -22,36 +22,6 @@ use hyperlattice::Point3;
 use hypermesh::{Triangle, TriangleMesh};
 use js_sys::{Float64Array, Object, Reflect, Uint32Array};
 use wasm_bindgen::prelude::*;
-
-/// Maps a native mesh failure through modeling classification into a host-owned JS Error.
-fn mesh_error(error: hypermesh::HypermeshError) -> JsValue {
-    geometry_error(error.into())
-}
-
-/// Preserves a modeling failure's stable category and display message in a JS Error.
-/// Nested native payloads/source objects are not retained by this conversion.
-pub(super) fn geometry_error(error: crate::errors::ValidationError) -> JsValue {
-    geometry_exception(&error.to_string(), error.kind())
-}
-
-/// Creates a `GeometryError` with its category in `code` and owned diagnostic text.
-/// The name and code are own data properties. The result has no native handle.
-fn geometry_exception(message: &str, kind: crate::errors::ValidationErrorKind) -> JsValue {
-    let exception = js_sys::Error::new(message);
-    property(&exception, "name", &"GeometryError".into());
-    property(&exception, "code", &kind.as_str().into());
-    exception.into()
-}
-
-/// Promotes a finite binary64 number exactly or throws an axis/field-named `invalid_input` Error.
-pub(super) fn geometry_scalar(value: f64, name: &str) -> Result<crate::Real, JsValue> {
-    real_from_js(value).ok_or_else(|| {
-        geometry_exception(
-            &format!("{name} must be finite"),
-            crate::errors::ValidationErrorKind::InvalidInput,
-        )
-    })
-}
 
 /// Requires an integral finite count in `0..=u32::MAX`, then converts it to native `usize`.
 /// Rejects fractional, negative and excessive counts before geometry/empty shortcuts.
@@ -286,7 +256,7 @@ impl MeshJs {
     /// when the point is outside its bounds or on a source triangle.
     #[wasm_bindgen(js_name = containsPoint)]
     pub fn contains_point(&self, point: &Point3Js) -> Result<bool, JsValue> {
-        solid::contains_point(&self.inner, &point.inner).map_err(mesh_error)
+        solid::contains_point(&self.inner, &point.inner).map_err(geometry_error)
     }
 
     /// Computes strict regularized union, validating both operands even beside canonical empty geometry.
@@ -295,7 +265,7 @@ impl MeshJs {
         self.inner
             .try_union(&other.inner)
             .map(Into::into)
-            .map_err(mesh_error)
+            .map_err(geometry_error)
     }
 
     /// Computes strict regularized `self` minus `other`, retaining mesh history without a separate receipt.
@@ -303,7 +273,7 @@ impl MeshJs {
         self.inner
             .try_difference(&other.inner)
             .map(Into::into)
-            .map_err(mesh_error)
+            .map_err(geometry_error)
     }
 
     /// Computes strict regularized intersection, retaining mesh history without a separate receipt.
@@ -311,7 +281,7 @@ impl MeshJs {
         self.inner
             .try_intersection(&other.inner)
             .map(Into::into)
-            .map_err(mesh_error)
+            .map_err(geometry_error)
     }
 
     /// Computes strict regularized symmetric difference, retaining mesh history without a separate receipt.
@@ -319,7 +289,7 @@ impl MeshJs {
         self.inner
             .try_xor(&other.inner)
             .map(Into::into)
-            .map_err(mesh_error)
+            .map_err(geometry_error)
     }
 
     /// Computes native regularized union under the selected policy with local certainty and inherited history.
@@ -333,7 +303,7 @@ impl MeshJs {
         self.inner
             .try_union_with_context(&other.inner, geometry_context(approximate_512))
             .map(Into::into)
-            .map_err(mesh_error)
+            .map_err(geometry_error)
     }
 
     /// Computes native regularized ordered difference with selected-policy certainty and inherited history.
@@ -346,7 +316,7 @@ impl MeshJs {
         self.inner
             .try_difference_with_context(&other.inner, geometry_context(approximate_512))
             .map(Into::into)
-            .map_err(mesh_error)
+            .map_err(geometry_error)
     }
 
     /// Computes native regularized intersection with selected-policy certainty and inherited history.
@@ -359,7 +329,7 @@ impl MeshJs {
         self.inner
             .try_intersection_with_context(&other.inner, geometry_context(approximate_512))
             .map(Into::into)
-            .map_err(mesh_error)
+            .map_err(geometry_error)
     }
 
     /// Computes native regularized symmetric difference with selected-policy certainty and inherited history.
@@ -372,7 +342,7 @@ impl MeshJs {
         self.inner
             .try_xor_with_context(&other.inner, geometry_context(approximate_512))
             .map(Into::into)
-            .map_err(mesh_error)
+            .map_err(geometry_error)
     }
 
     /// Applies [`solid::transform_with_context`]'s nonsingular projective map and retains local certainty.
@@ -507,7 +477,7 @@ impl MeshJs {
         let context = geometry_context(approximate_512);
         solid::convex_hull_with_context(&self.inner, context)
             .map(Into::into)
-            .map_err(mesh_error)
+            .map_err(geometry_error)
     }
 
     /// Computes the regularized represented-set sum of bounded closed-PWN solids with local certainty.
@@ -588,7 +558,7 @@ impl MeshJs {
                 GeometryQueryStatusJs::Unknown,
                 error.to_string(),
             )),
-            Err(error) => Err(mesh_error(error)),
+            Err(error) => Err(geometry_error(error)),
         }
     }
 
@@ -684,7 +654,7 @@ impl MeshJs {
     pub fn convex_hull(&self) -> Result<Self, JsValue> {
         solid::convex_hull(&self.inner)
             .map(Into::into)
-            .map_err(mesh_error)
+            .map_err(geometry_error)
     }
 
     /// Computes the strict regularized represented-set sum, validating both bounded closed-PWN operands.
@@ -766,7 +736,7 @@ impl MeshJs {
         })?;
         solid::subdivide(&self.inner, levels)
             .map(Into::into)
-            .map_err(mesh_error)
+            .map_err(geometry_error)
     }
 
     /// Constructs `[0,size]³` from finite nonnegative size; zero yields canonical empty after validation.

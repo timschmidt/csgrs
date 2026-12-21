@@ -150,6 +150,22 @@ fn symbolic_vector_angle_endpoints_require_valid_directions() {
     assert_eq!(vector.angle_to(&-&vector), Ok(Real::pi()));
 }
 
+/// Rational rescaling of a shared symbolic direction preserves or reverses
+/// its orientation. Changing just one component can instead produce a right angle.
+#[test]
+fn symbolic_vector_angles_respect_common_scales_only() {
+    let sine = r(1).sin();
+    let vector = Vector3::new([r(0), r(1), sine.clone()]);
+    for scale in [r(2), frac(3, 7)] {
+        let scaled = vector.clone() * scale;
+        assert_eq!(vector.angle_to(&scaled), Ok(r(0)));
+        assert_eq!(scaled.angle_to(&vector), Ok(r(0)));
+        assert_eq!(vector.angle_to(&-&scaled), Ok(Real::pi()));
+    }
+    let perpendicular = Vector3::new([r(0), -sine, r(1)]);
+    assert_eq!(vector.angle_to(&perpendicular), r(0).acos());
+}
+
 /// Checks known-zero plane incidence for 36 radical directions through the origin.
 ///
 /// Uses normal (sqrt(2),1,1), offset -1 and direction (sqrt(i),j*sqrt(j),3) for

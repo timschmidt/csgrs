@@ -2,11 +2,15 @@
 //! Arithmetic retains native scalars; numeric getters/products/angles are lossy
 //! views and can return NaN when no finite view is available. Predicates use the
 //! crate's strict policy. This wrapper carries no construction-certainty history,
-//! and several checked arithmetic failures are collapsed to generic JS strings.
+//! and checked operations throw categorized `GeometryError` objects.
 
+use crate::context::{GeometryContext, GeometryDecisions};
+use crate::errors::ValidationError;
 #[cfg(test)]
 use crate::wasm::tolerance;
-use crate::wasm::{property, real_from_js, real_from_js_named, real_to_js, vector3_from_js};
+use crate::wasm::{
+    geometry_error, geometry_scalar, property, real_from_js, real_to_js, vector3_from_js,
+};
 use hyperlattice::{Real, Vector3};
 use wasm_bindgen::prelude::*;
 
@@ -16,64 +20,81 @@ fn real(value: f64) -> Real {
 }
 
 /// Normalizes scalar-first quaternion components by sqrt(w²+x²+y²+z²).
-/// Returns `None` for any square-root/division failure, erasing its native reason.
-fn quaternion_unit(w: Real, x: Real, y: Real, z: Real) -> Option<[Real; 4]> {
+/// Propagates the first square root or division error, including a zero norm.
+fn quaternion_unit(
+    w: Real,
+    x: Real,
+    y: Real,
+    z: Real,
+) -> Result<[Real; 4], hyperreal::Problem> {
     let norm_squared = w.clone() * w.clone()
         + x.clone() * x.clone()
         + y.clone() * y.clone()
         + z.clone() * z.clone();
-    let norm = norm_squared.sqrt().ok()?;
-    Some([
-        (w / norm.clone()).ok()?,
-        (x / norm.clone()).ok()?,
-        (y / norm.clone()).ok()?,
-        (z / norm).ok()?,
+    let norm = norm_squared.sqrt()?;
+    Ok([
+        (w / norm.clone())?,
+        (x / norm.clone())?,
+        (y / norm.clone())?,
+        (z / norm)?,
     ])
 }
 
 /// Constructs a scalar-first unit quaternion rotating normalized `from` toward `to`.
 /// Uses `(1 + dot, cross)` except at an exactly decided antipode, where a
 /// perpendicular axis is chosen using the exact binary64 `0.9` seed threshold.
-/// Checked normalization, strict sign/order uncertainty and arithmetic failure
-/// all become `None`; near-antipodal directions are not merged by tolerance.
-fn rotation_between_quaternion_components(from: &Vector3, to: &Vector3) -> Option<[Real; 4]> {
-    let a = from.normalize_checked().ok()?;
-    let b = to.normalize_checked().ok()?;
+/// Preserve strict comparison and arithmetic failures. When the sign test
+/// cannot resolve a tie, a shared rational scale can prove the identity
+/// or a half turn. No tolerance is applied to nearly antipodal directions.
+fn rotation_between_quaternion_components(
+    from: &Vector3,
+    to: &Vector3,
+) -> Result<[Real; 4], ValidationError> {
+    let a = from.normalize_checked()?;
+    let b = to.normalize_checked()?;
     let dot = a.dot(&b);
-
-    match hyperlimit::classify_real_sign(&(dot.clone() + Real::one()), crate::PREDICATE_POLICY)
-        .value()?
-    {
+    let decisions = GeometryDecisions::new(GeometryContext::STRICT);
+    let sign = decisions.decide(
+        hyperlimit::classify_real_sign(
+            &(dot.clone() + Real::one()),
+            decisions.predicate_policy(),
+        ),
+        "rotation antipode",
+    );
+    let sign = match sign {
+        Ok(sign) => sign,
+        Err(error) => match Real::structural_scale_sign(&from.0, &to.0) {
+            Some(hyperreal::RealSign::Negative) => hyperlimit::Sign::Zero,
+            Some(hyperreal::RealSign::Positive) => {
+                return Ok([Real::one(), Real::zero(), Real::zero(), Real::zero()]);
+            },
+            _ => return Err(error),
+        },
+    };
+    match sign {
         hyperlimit::Sign::Zero => {
-            let seed = match hyperlimit::compare_reals(
-                &a.0[0].abs(),
-                &real(0.9),
-                crate::PREDICATE_POLICY,
-            )
-            .value()?
-            {
+            let seed = match decisions.decide(
+                hyperlimit::compare_reals(
+                    &a.0[0].abs(),
+                    &real(0.9),
+                    decisions.predicate_policy(),
+                ),
+                "half-turn seed",
+            )? {
                 std::cmp::Ordering::Less => Vector3::x(),
                 std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => Vector3::y(),
             };
-            let axis = a.cross(&seed).normalize_checked().ok()?;
-            return Some([
-                Real::zero(),
-                axis.0[0].clone(),
-                axis.0[1].clone(),
-                axis.0[2].clone(),
-            ]);
+            let [x, y, z] = a.cross(&seed).normalize_checked()?.0;
+            Ok([Real::zero(), x, y, z])
         },
-        hyperlimit::Sign::Positive => {},
-        hyperlimit::Sign::Negative => return None,
+        hyperlimit::Sign::Positive => {
+            let [x, y, z] = a.cross(&b).0;
+            Ok(quaternion_unit(Real::one() + dot, x, y, z)?)
+        },
+        hyperlimit::Sign::Negative => Err(ValidationError::Geometry(
+            "normalized dot product below minus one".into(),
+        )),
     }
-
-    let cross = a.cross(&b);
-    quaternion_unit(
-        Real::one() + dot,
-        cross.0[0].clone(),
-        cross.0[1].clone(),
-        cross.0[2].clone(),
-    )
 }
 
 /// Owned exact native vector with explicit finite numeric views and strict predicates.
@@ -86,7 +107,8 @@ pub struct Vector3Js {
 
 #[wasm_bindgen]
 impl Vector3Js {
-    /// Imports finite X/Y/Z numbers exactly as binary values; invalid components return axis-named strings.
+    /// Imports finite X/Y/Z numbers exactly as binary values.
+    /// A nonfinite component throws an axis-named `invalid_input` geometry error.
     #[wasm_bindgen(constructor)]
     pub fn new(x: f64, y: f64, z: f64) -> Result<Vector3Js, JsValue> {
         // JS coordinates are primitive boundary data. Promotion through
@@ -122,24 +144,23 @@ impl Vector3Js {
         real_to_js(&self.inner.norm())
     }
 
-    /// Returns a checked unit vector; zero, unknown-zero and arithmetic failures share one JS string.
+    /// Returns a checked unit vector. A known zero throws `invalid_input`,
+    /// an unresolved zero throws `undecided` and other scalar failures retain
+    /// their modeling category.
     pub fn normalize(&self) -> Result<Vector3Js, JsValue> {
         Ok(Vector3Js {
-            inner: self
-                .inner
-                .normalize_checked()
-                .map_err(|_| JsValue::from_str("vector must be non-zero"))?,
+            inner: self.inner.normalize_checked().map_err(geometry_error)?,
         })
     }
 
-    /// Strictly decides whether the dot product is zero; uncertainty returns a JS string.
+    /// Strictly decides whether the dot product is zero; uncertainty throws `undecided`.
     /// Includes zero vectors, which have zero dot product with every vector.
     #[wasm_bindgen(js_name = isOrthogonal)]
     pub fn is_orthogonal(&self, other: &Vector3Js) -> Result<bool, JsValue> {
-        hyperlimit::classify_real_sign(&self.inner.dot(&other.inner), crate::PREDICATE_POLICY)
-            .value()
-            .map(|sign| sign == hyperlimit::Sign::Zero)
-            .ok_or_else(|| JsValue::from_str("orthogonality is indeterminate"))
+        GeometryDecisions::new(GeometryContext::STRICT)
+            .sign(&self.inner.dot(&other.inner), "orthogonality")
+            .map(|sign| sign == hyperreal::RealSign::Zero)
+            .map_err(geometry_error)
     }
 
     /// Returns componentwise native absolute values, without changing this vector.
@@ -181,18 +202,22 @@ impl Vector3Js {
 
     /// Compares scalar values componentwise under strict decisions, not structural identity.
     /// Continues after a decided unequal component; any later undecided comparison
-    /// still returns a JS string rather than the earlier false result.
+    /// throws `undecided` even after an earlier mismatch.
     pub fn equals(&self, other: &Vector3Js) -> Result<bool, JsValue> {
+        let decisions = GeometryDecisions::new(GeometryContext::STRICT);
         self.inner
             .0
             .iter()
             .zip(&other.inner.0)
             .try_fold(true, |equal, (left, right)| {
-                hyperlimit::compare_reals(left, right, crate::PREDICATE_POLICY)
-                    .value()
+                decisions
+                    .decide(
+                        hyperlimit::compare_reals(left, right, decisions.predicate_policy()),
+                        "vector equality",
+                    )
                     .map(|ordering| equal && ordering == std::cmp::Ordering::Equal)
             })
-            .ok_or_else(|| JsValue::from_str("vector equality is indeterminate"))
+            .map_err(geometry_error)
     }
 
     /// Return the unsigned radian angle as a lossy number. Checked normalization
@@ -202,15 +227,16 @@ impl Vector3Js {
         self.inner
             .angle_to(&other.inner)
             .map(|angle| real_to_js(&angle))
-            .map_err(|problem| crate::wasm::mesh_js::geometry_error(problem.into()))
+            .map_err(geometry_error)
     }
 
-    /// Multiplies by an exactly promoted finite factor; invalid input or blend failure returns a string.
+    /// Multiplies by an exactly promoted finite factor.
+    /// A nonfinite factor throws `invalid_input`.
     pub fn scale(&self, factor: f64) -> Result<Vector3Js, JsValue> {
-        let factor = real_from_js_named(factor, "factor")?;
+        let factor = geometry_scalar(factor, "factor")?;
         Ok(Vector3Js {
             inner: Vector3::weighted_sum(std::slice::from_ref(&self.inner), &[factor])
-                .ok_or_else(|| JsValue::from_str("vector scaling failed"))?,
+                .expect("fixed nonempty vector scaling inputs have matching weights"),
         })
     }
 
@@ -222,8 +248,8 @@ impl Vector3Js {
     }
 
     /// Rotates by a finite radian angle using native Rodrigues arithmetic and a checked unit axis.
-    /// Axis normalization precedes angle validation; native failure details are
-    /// collapsed to strings. The returned vector retains native trigonometric values.
+    /// Axis normalization precedes angle validation. Scalar failures retain
+    /// their category. The returned vector retains native trigonometric values.
     pub fn rotate(&self, axis: &Vector3Js, angle: f64) -> Result<Vector3Js, JsValue> {
         // Rodrigues' rotation formula is still the wasm/API boundary shape,
         // but all scalar trig and vector blends are routed through
@@ -234,11 +260,8 @@ impl Vector3Js {
         // "Des lois géométriques qui régissent les déplacements d'un système
         // solide dans l'espace," Journal de Mathématiques Pures et Appliquées
         // 5, 1840.
-        let axis = axis
-            .inner
-            .normalize_checked()
-            .map_err(|_| JsValue::from_str("axis must be non-zero"))?;
-        let angle = real_from_js_named(angle, "angle")?;
+        let axis = axis.inner.normalize_checked().map_err(geometry_error)?;
+        let angle = geometry_scalar(angle, "angle")?;
         let sin = angle.clone().sin();
         let cos = angle.cos();
 
@@ -250,13 +273,14 @@ impl Vector3Js {
                 &[self.inner.clone(), cross, axis],
                 &[cos, sin, axis_weight],
             )
-            .ok_or_else(|| JsValue::from_str("vector rotation failed"))?,
+            .expect("fixed nonempty vector rotation inputs have matching weights"),
         })
     }
 
     /// Normalizes finite scalar-first quaternion `(w,x,y,z)` and applies its native rotation.
-    /// Zero or failed quaternion normalization returns a generic string; output
-    /// components remain native and no certainty/history record is attached.
+    /// Nonfinite inputs and a zero quaternion throw `invalid_input`. Other
+    /// arithmetic failures retain their category. Components remain native
+    /// without an attached certainty or history record.
     #[wasm_bindgen(js_name = rotateQuaternion)]
     pub fn rotate_quaternion(
         &self,
@@ -265,14 +289,13 @@ impl Vector3Js {
         y: f64,
         z: f64,
     ) -> Result<Vector3Js, JsValue> {
-        let Some([w, x, y, z]) = quaternion_unit(
-            real_from_js_named(w, "w")?,
-            real_from_js_named(x, "x")?,
-            real_from_js_named(y, "y")?,
-            real_from_js_named(z, "z")?,
-        ) else {
-            return Err(JsValue::from_str("quaternion must be non-zero"));
-        };
+        let [w, x, y, z] = quaternion_unit(
+            geometry_scalar(w, "w")?,
+            geometry_scalar(x, "x")?,
+            geometry_scalar(y, "y")?,
+            geometry_scalar(z, "z")?,
+        )
+        .map_err(geometry_error)?;
         let u = Vector3::from_xyz(x, y, z);
         let v = self.inner.clone();
         let two = real(2.0);
@@ -287,23 +310,21 @@ impl Vector3Js {
 
         Ok(Vector3Js {
             inner: Vector3::weighted_sum(&[u, v, cross], &weights)
-                .ok_or_else(|| JsValue::from_str("quaternion rotation failed"))?,
+                .expect("fixed nonempty quaternion rotation inputs have matching weights"),
         })
     }
 
     /// Returns a JS object `{w,x,y,z}` of lossy views of the selected unit quaternion.
-    /// Native construction failures share one string. Components are own data
+    /// Requires checked nonzero directions. For a half turn, cross the unit
+    /// source with X if its absolute X component is below binary64 0.9,
+    /// otherwise with Y. Failed comparisons throw `undecided`. Scalar
+    /// failures retain their category. Components are own data
     /// properties. Unavailable finite projections become NaN, with no
     /// renormalization or error guarantee for the exported quaternion.
     #[wasm_bindgen(js_name = rotationBetween)]
     pub fn rotation_between(&self, other: &Vector3Js) -> Result<JsValue, JsValue> {
-        let Some([w, x, y, z]) =
-            rotation_between_quaternion_components(&self.inner, &other.inner)
-        else {
-            return Err(JsValue::from_str(
-                "rotationBetween requires non-zero finite vectors",
-            ));
-        };
+        let [w, x, y, z] = rotation_between_quaternion_components(&self.inner, &other.inner)
+            .map_err(geometry_error)?;
 
         let obj = js_sys::Object::new();
         for (name, component) in [("w", &w), ("x", &x), ("y", &y), ("z", &z)] {
@@ -432,8 +453,10 @@ mod tests {
             &tolerance()
         ));
 
-        assert!(
-            rotation_between_quaternion_components(&Vector3::zeros(), &Vector3::y()).is_none()
+        assert_eq!(
+            rotation_between_quaternion_components(&Vector3::zeros(), &Vector3::y())
+                .unwrap_err(),
+            ValidationError::Scalar(hyperreal::Problem::DivideByZero)
         );
     }
 

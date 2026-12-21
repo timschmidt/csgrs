@@ -1,5 +1,48 @@
-/// Structural opposite-scale recognition without negating or refining the basis.
+/// Structural scale recognition without refining symbolic bases.
 impl Real {
+    /// Certify the sign of a nonzero rational factor taking `source` to `target`.
+    ///
+    /// Corresponding entries must share their retained symbolic basis or
+    /// both have zero rational coefficients. The first nonzero coefficient
+    /// pair fixes the factor. Exact cross products check all later pairs
+    /// without dividing by a possibly zero symbolic value.
+    ///
+    /// Returns only `Positive`, `Negative` or `None`. Empty arrays, all-zero
+    /// coefficients and unrecognized relations give `None`. A factor does
+    /// not certify either array as a nonzero vector. An opaque basis can
+    /// itself vanish. Graph comparisons and rational products have no
+    /// total work or memory limit.
+    #[must_use]
+    pub fn structural_scale_sign<const N: usize>(
+        source: &[Self; N],
+        target: &[Self; N],
+    ) -> Option<RealSign> {
+        let mut pivot: Option<(&Rational, &Rational)> = None;
+        for (left, right) in source.iter().zip(target) {
+            if left.has_zero_scale() && right.has_zero_scale() {
+                continue;
+            }
+            if left.has_zero_scale() || right.has_zero_scale() || !left.same_symbolic_basis(right) {
+                return None;
+            }
+            let (a, b) = (&left.rational, &right.rational);
+            if let Some((x, y)) = pivot {
+                if a * y != b * x {
+                    return None;
+                }
+            } else {
+                pivot = Some((a, b));
+            }
+        }
+        pivot.map(|(a, b)| {
+            if a.is_negative() == b.is_negative() {
+                RealSign::Positive
+            } else {
+                RealSign::Negative
+            }
+        })
+    }
+
     /// Returns whether both values have the same exact symbolic basis and
     /// opposite rational scales.
     ///

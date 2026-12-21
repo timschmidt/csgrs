@@ -47158,6 +47158,77 @@ Local evidence branch `rustdoc-mesh-construction-20261221` at
 `3f9c2ccaa26e259e49e50b0acb974b3ad73d7af4` retains `docs/evidence/2026-12-21-mesh-construction`
 (74 files, 427,856 bytes, digest `3ffa0cdb3286b0ec2955d95d2cf80ee53755a826f868d1df55385fc0a55b18fb`).
 
+## Symbolic directions and JavaScript geometry errors (21 December 2026)
+
+Reviewed from `345b1480c` under P3–P6, P8–P9, P25, P28–P30 and P35–P37.
+Read the nine modules under `src/wasm/`, the generated binding guide
+`bindings/js/WASM.md`, both `tests/wasm/mesh_errors` clients and
+`crates/hyperreal/src/real/arithmetic/comparison.rs` end to end.
+Traced the affected operations through scalar basis equality, vector
+normalization, plane degeneracy, dihedral angles and modeling error
+categories. The remaining kernel review covers those paths only.
+Updated the reviewed hashes after verifying the two insertions into
+the migration guide and Hyperreal changelog.
+
+Six new Node tests failed on the optimized original. Rotating a vector
+by one then two radians and subtracting the three-radian result supplies
+an exact zero through the addition law. Crossing with X then adding
+2^-1024 along Z gives a nonzero normal. The analogous bounds case uses
+10 + 20 degrees and a positive 2^-1024 XY determinant. Both constructors
+previously reported the same failure as certified degeneracy under
+approximate policy. Now strict uncertainty and a terminal refusal are
+`undecided`. Only the latter sets `approximate512Consumed` on the error.
+The original strict triangle refinement diagnostic remains visible.
+An exact dyadic normal of the same magnitude gives certified reflection.
+
+Shared WASM scalar promotion and error conversion keep the modeling
+category and diagnostic across points, vectors, planes, matrices, curve
+Booleans, profiles, sweeps and mesh callers. The error remains usable
+after input disposal. Nested native payloads are not exported by this
+mapping. Structured query statuses and format errors remain separate.
+Tests distinguish malformed profile records, indexed nonfinite coordinates,
+zero axes, unknown normalization and success after exact rotations.
+
+The native regressions reproduced exhaustion for proportional vectors
+and normals. Hyperreal checks that all retained coefficient pairs share
+one nonzero rational factor by exact cross multiplication. It requires
+matching symbolic bases but never divides by one. A factor alone cannot
+establish nonzero length. After checked normalization, the angle paths
+can consume the original relation even if normalization hid it. A
+structurally zero source dot product recovers π/2. Strict quaternion
+selection can resolve an otherwise undecided antipode with the same
+factor sign. Independently represented proportional expressions can
+still need refinement. These changes introduce no global work bound.
+
+The main native run passed 1,723 cases including doctests. Three tests
+requiring magnitudes over two billion bits stayed ignored. The additional
+feature runs passed 21 cases with overlap. WASI passed six mesh and ten
+lattice cases. The latter used the test source directly against the
+Cargo-built WASI library to avoid the unsupported GMP development
+dependency. Workspace all-feature library checking, formatting, focused
+host and wasm32 Clippy, and the optimized JS and TypeScript suite passed.
+
+On matching optimized builds, raw WASM declarations matched and the
+TypeScript API gained only the optional terminal flag after removing
+comments. Reflection, mirrored cube arrays, profile replay, quaternion
+views and corresponding receipts matched through strict, approximate,
+strict calls. The raw module grew from 14,749,094 to 14,751,119 bytes.
+The Node module grew from 13,306,984 to 13,308,026 bytes. These are
+artifact sizes for added functionality. No speedup, serialization
+identity or end-to-end source fidelity is inferred.
+
+Rust 1.95 built public and private all-feature docs for the four affected
+crates and private CSGRS docs for wasm32. Nightly checked 7,371 HTML
+pages, including local links and rendered derived members. The private
+JSON inventories with and without hidden items found documentation on
+8,345 default and 8,998 all-feature non-derived entries. Five expanded
+test targets covered 1,298 documented registrations. These counts
+remain separate from manual semantic review.
+
+Local evidence branch `rustdoc-symbolic-directions-20261221` at
+`0a61bd3f4c3fcec9d82cb4b93b2389ddf9082471` retains `docs/evidence/2026-12-21-symbolic-directions`
+(60 files, 481,344 bytes, digest `a1a5c09791fe442e5b24752497742600982db08ff54d8de875eed92f7b937bbf`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -47333,11 +47404,14 @@ when three or more source faces contribute coincident constraints.
 Trace propagation of sign uncertainty when a different consecutive support
 triple can certify an authored boundary. Check the remaining arrangement
 lookup tables.
-Check which qualified normal signs are reachable from JavaScript in
-`PlaneJs` constructors and how the string exceptions describe them.
-Exercise proportional normals that do not share a structural identity
-or negation. Review infallible allocations outside the checked reservation
-helpers, including the hull candidate, horizon and smoothing tables.
+Validate JavaScript integer counts before the WebAssembly ABI can
+truncate or wrap them. In the generated Node library, subdivision
+accepted both 1.5 and 2^32 + 1 as one level. A circle and cylinder
+accepted 3.5 segments as three. Preserve the Rust signatures, exact
+integer domain, native errors and phase ordering. Check the remaining
+curve, sweep and mesh counts, including calls on empty geometry.
+Review infallible allocations outside the checked reservation helpers,
+including the hull candidate, horizon and smoothing tables.
 
 Continue semantic review of the existing tangent and contact specializations in
 the selected semicircle fragment. The named-item count above establishes

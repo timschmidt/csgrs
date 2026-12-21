@@ -2,6 +2,12 @@
 
 ## [0.14.0] - Unreleased
 
+### Structural facts
+
+- `Real::structural_scale_sign` can certify that two arrays differ by
+  a common positive or negative rational scale without dividing by a
+  symbolic component. Consumers still have to establish nonzero length.
+
 ### Checked fixed-point output
 
 - `Real::try_fixed_decimal` rounds to a fixed number of fractional

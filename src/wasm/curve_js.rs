@@ -5,20 +5,21 @@
 //! finite profile/array exports have their own source-fidelity limits. Counts
 //! typed as `usize` use the binding's integer ABI before native validation.
 //! Context outcomes expose consumed predicate certainty, not an independent proof
-//! of source fidelity. Most modeling failures become `GeometryError` objects;
-//! profile/Boolean helpers and some scalar arguments still return JS strings.
+//! of source fidelity. Profile conversion, scalar ingress and modeling
+//! failures throw host-owned `GeometryError` objects.
 
 use crate::curve;
+use crate::errors::ValidationErrorKind;
 use crate::wasm::{
     context_js::{
         GeometryBoolResultJs, GeometryBoundsResultJs, GeometryCertaintyJs,
         GeometryQueryStatusJs,
     },
-    display_arrays, geometry_context, property,
+    display_arrays, geometry_context, geometry_error, geometry_exception, geometry_scalar,
+    property,
 };
 use crate::wasm::{
-    matrix_js::Matrix4Js, mesh_js::MeshJs, point_js::Point3Js, real_from_js,
-    real_from_js_named, real_to_js,
+    matrix_js::Matrix4Js, mesh_js::MeshJs, point_js::Point3Js, real_from_js, real_to_js,
 };
 use crate::{GeometryCertainty, GeometryOutcome, TriangleMesh};
 use hypercurve::{Contour2, CurveCertainty, CurveRegion2};
@@ -54,7 +55,7 @@ struct RegionProfileJs {
     holes: Vec<Vec<[f64; 2]>>,
 }
 
-/// Promotes finite ring coordinates exactly in vertex/X/Y order, with indexed string errors.
+/// Promotes finite ring coordinates exactly in vertex/X/Y order, naming the invalid field.
 /// Does not itself close or validate a contour, remove duplicates or recover a sampled source.
 fn promote_ring(points: Vec<[f64; 2]>, label: &str) -> Result<Vec<[Real; 2]>, JsValue> {
     points
@@ -63,19 +64,25 @@ fn promote_ring(points: Vec<[f64; 2]>, label: &str) -> Result<Vec<[Real; 2]>, Js
         .map(|(index, [x, y])| {
             Ok([
                 real_from_js(x).ok_or_else(|| {
-                    JsValue::from_str(&format!("{label}[{index}] has invalid x"))
+                    geometry_exception(
+                        &format!("{label}[{index}] has invalid x"),
+                        ValidationErrorKind::InvalidInput,
+                    )
                 })?,
                 real_from_js(y).ok_or_else(|| {
-                    JsValue::from_str(&format!("{label}[{index}] has invalid y"))
+                    geometry_exception(
+                        &format!("{label}[{index}] has invalid y"),
+                        ValidationErrorKind::InvalidInput,
+                    )
                 })?,
             ])
         })
         .collect()
 }
 
-/// Copies a native diagnostic into a JS string, discarding typed categories and source payloads.
-fn js_error(error: impl std::fmt::Display) -> JsValue {
-    JsValue::from_str(&error.to_string())
+/// Failure to encode an already projected native profile is an output failure.
+fn profile_encoding_error(error: serde_wasm_bindgen::Error) -> JsValue {
+    geometry_exception(&error.to_string(), ValidationErrorKind::Geometry)
 }
 
 /// Owned native filled region, including holes, disconnected components and canonical emptiness.
@@ -184,8 +191,8 @@ impl GeometryMeshResultJs {
 }
 
 /// Runs a region closure through [`hypercurve::evaluate_under`] with the selected policy.
-/// On success retains the evaluated certainty; on failure returns only diagnostic
-/// text. The approximate flag authorizes terminal consumption but does not imply it occurred.
+/// Keep the evaluated certainty on success and the modeling category on failure.
+/// Selecting the approximate policy does not imply terminal consumption.
 fn region_result(
     approximate_512: bool,
     operation: impl FnOnce() -> hypercurve::ExactCurveResult<CurveRegion2>,
@@ -200,7 +207,7 @@ fn region_result(
     let region = provisional.into_unverified();
     region
         .map(|region| CurveBooleanResultJs { region, certainty })
-        .map_err(js_error)
+        .map_err(geometry_error)
 }
 
 #[wasm_bindgen]
@@ -215,14 +222,17 @@ impl CurveRegionJs {
     /// Coordinates are promoted exactly, then native contour validation runs before
     /// the selected-policy region closure. Material/hole roles are flattened across
     /// records; native admission validates and reconstructs their topology.
-    /// An empty list yields an empty region. Failures are JS strings; serialized
-    /// records contain no evidence of a preceding analytic or exact-curve source.
+    /// An empty list yields an empty region. Malformed records and nonfinite
+    /// coordinates throw `invalid_input`. Native failures keep their modeling
+    /// category. Records contain no evidence of a preceding analytic source.
     #[wasm_bindgen(js_name = fromRegionProfiles)]
     pub fn from_region_profiles(
         value: JsValue,
         approximate_512: bool,
     ) -> Result<CurveBooleanResultJs, JsValue> {
-        let profiles: Vec<RegionProfileJs> = from_value(value).map_err(js_error)?;
+        let profiles: Vec<RegionProfileJs> = from_value(value).map_err(|error| {
+            geometry_exception(&error.to_string(), ValidationErrorKind::InvalidInput)
+        })?;
         let mut materials = Vec::with_capacity(profiles.len());
         let mut holes = Vec::new();
         for (profile_index, profile) in profiles.into_iter().enumerate() {
@@ -230,13 +240,13 @@ impl CurveRegionJs {
                 profile.material,
                 &format!("profiles[{profile_index}].material"),
             )?;
-            materials.push(Contour2::from_real_ring(&material).map_err(js_error)?);
+            materials.push(Contour2::from_real_ring(&material).map_err(geometry_error)?);
             for (hole_index, hole) in profile.holes.into_iter().enumerate() {
                 let hole = promote_ring(
                     hole,
                     &format!("profiles[{profile_index}].holes[{hole_index}]"),
                 )?;
-                holes.push(Contour2::from_real_ring(&hole).map_err(js_error)?);
+                holes.push(Contour2::from_real_ring(&hole).map_err(geometry_error)?);
             }
         }
         region_result(approximate_512, || {
@@ -249,13 +259,13 @@ impl CurveRegionJs {
     /// every coordinate, including exact line vertices. Record conversion omits
     /// chord-error metadata and source history; the receipt covers native decisions,
     /// not post-projection topology/fidelity. Empty geometry yields no profiles.
-    /// Native and serialization failures become strings. Each record owns its named
-    /// fields, including the material and hole rings of each profile.
+    /// Native failures keep their modeling category. Record encoding failures
+    /// throw `geometry_failure`. Each record owns its material and hole fields.
     #[wasm_bindgen(js_name = toRegionProfiles)]
     pub fn to_region_profiles(&self, approximate_512: bool) -> Result<JsValue, JsValue> {
         let outcome =
             curve::try_finite_profiles(&self.inner, geometry_context(approximate_512))
-                .map_err(js_error)?;
+                .map_err(geometry_error)?;
         let profiles = Array::new();
         for profile in outcome.value {
             let record = Object::new();
@@ -267,9 +277,13 @@ impl CurveRegionJs {
             property(
                 &record,
                 "material",
-                &to_value(profile.material().points()).map_err(js_error)?,
+                &to_value(profile.material().points()).map_err(profile_encoding_error)?,
             );
-            property(&record, "holes", &to_value(&holes).map_err(js_error)?);
+            property(
+                &record,
+                "holes",
+                &to_value(&holes).map_err(profile_encoding_error)?,
+            );
             profiles.push(&record);
         }
         let result = Object::new();
@@ -294,7 +308,7 @@ impl CurveRegionJs {
     #[wasm_bindgen(js_name = toArrays)]
     pub fn to_arrays(&self, approximate_512: bool) -> Result<Object, JsValue> {
         let outcome = curve::try_triangulate(&self.inner, geometry_context(approximate_512))
-            .map_err(crate::wasm::mesh_js::geometry_error)?;
+            .map_err(geometry_error)?;
         let mesh = outcome.value;
         let positions = mesh
             .positions
@@ -314,7 +328,8 @@ impl CurveRegionJs {
         Ok(object)
     }
 
-    /// Returns the regularized native union with selected-policy certainty; failures become strings.
+    /// Returns the regularized native union with selected-policy certainty.
+    /// Failures throw a categorized `GeometryError`.
     pub fn union(
         &self,
         other: &Self,
@@ -326,7 +341,8 @@ impl CurveRegionJs {
         })
     }
 
-    /// Returns regularized `self` minus `other` with selected-policy certainty; failures become strings.
+    /// Returns regularized `self` minus `other` with selected-policy certainty.
+    /// Failures throw a categorized `GeometryError`.
     pub fn difference(
         &self,
         other: &Self,
@@ -338,7 +354,8 @@ impl CurveRegionJs {
         })
     }
 
-    /// Returns the regularized native intersection with selected-policy certainty; failures become strings.
+    /// Returns the regularized native intersection with selected-policy certainty.
+    /// Failures throw a categorized `GeometryError`.
     pub fn intersection(
         &self,
         other: &Self,
@@ -350,7 +367,8 @@ impl CurveRegionJs {
         })
     }
 
-    /// Returns the regularized native symmetric difference with selected-policy certainty; failures become strings.
+    /// Returns the regularized native symmetric difference with selected-policy certainty.
+    /// Failures throw a categorized `GeometryError`.
     pub fn xor(
         &self,
         other: &Self,
@@ -368,29 +386,26 @@ impl CurveRegionJs {
     pub fn transform(&self, matrix: &Matrix4Js) -> Result<Self, JsValue> {
         curve::transformed(&self.inner, &matrix.inner)
             .map(Into::into)
-            .map_err(crate::wasm::mesh_js::geometry_error)
+            .map_err(geometry_error)
     }
 
     /// Translates by exactly promoted finite XY offsets under strict native decisions, without a separate receipt.
     pub fn translate(&self, x: f64, y: f64) -> Result<Self, JsValue> {
         curve::translated(
             &self.inner,
-            crate::wasm::mesh_js::geometry_scalar(x, "x")?,
-            crate::wasm::mesh_js::geometry_scalar(y, "y")?,
+            geometry_scalar(x, "x")?,
+            geometry_scalar(y, "y")?,
         )
         .map(Into::into)
-        .map_err(crate::wasm::mesh_js::geometry_error)
+        .map_err(geometry_error)
     }
 
     /// Rotates counterclockwise about the origin by finite degrees with native trig and strict decisions.
     /// Returns geometry without a separate receipt; it does not rotate display chords in binary64.
     pub fn rotate(&self, degrees: f64) -> Result<Self, JsValue> {
-        curve::rotated(
-            &self.inner,
-            crate::wasm::mesh_js::geometry_scalar(degrees, "degrees")?,
-        )
-        .map(Into::into)
-        .map_err(crate::wasm::mesh_js::geometry_error)
+        curve::rotated(&self.inner, geometry_scalar(degrees, "degrees")?)
+            .map(Into::into)
+            .map_err(geometry_error)
     }
 
     /// Scales about the origin strictly; finite factors must be nonzero even for empty input.
@@ -398,11 +413,11 @@ impl CurveRegionJs {
     pub fn scale(&self, x: f64, y: f64) -> Result<Self, JsValue> {
         curve::scaled(
             &self.inner,
-            crate::wasm::mesh_js::geometry_scalar(x, "x")?,
-            crate::wasm::mesh_js::geometry_scalar(y, "y")?,
+            geometry_scalar(x, "x")?,
+            geometry_scalar(y, "y")?,
         )
         .map(Into::into)
-        .map_err(crate::wasm::mesh_js::geometry_error)
+        .map_err(geometry_error)
     }
 
     #[wasm_bindgen(js_name = containsXY)]
@@ -411,12 +426,12 @@ impl CurveRegionJs {
     pub fn contains_xy(&self, x: f64, y: f64) -> Result<Option<bool>, JsValue> {
         curve::contains_xy_with_context(
             &self.inner,
-            crate::wasm::mesh_js::geometry_scalar(x, "x")?,
-            crate::wasm::mesh_js::geometry_scalar(y, "y")?,
+            geometry_scalar(x, "x")?,
+            geometry_scalar(y, "y")?,
             crate::GeometryContext::STRICT,
         )
         .map(GeometryOutcome::into_value)
-        .map_err(crate::wasm::mesh_js::geometry_error)
+        .map_err(geometry_error)
     }
 
     /// Applies [`curve::transformed_with_context`]'s planar matrix contract and retains operation certainty.
@@ -430,7 +445,7 @@ impl CurveRegionJs {
         let context = geometry_context(approximate_512);
         curve::transformed_with_context(&self.inner, &matrix.inner, context)
             .map(Into::into)
-            .map_err(crate::wasm::mesh_js::geometry_error)
+            .map_err(geometry_error)
     }
 
     /// Translates by finite XY offsets under the chosen native policy and returns the consumed certainty.
@@ -444,12 +459,12 @@ impl CurveRegionJs {
         let context = geometry_context(approximate_512);
         curve::translated_with_context(
             &self.inner,
-            crate::wasm::mesh_js::geometry_scalar(x, "x")?,
-            crate::wasm::mesh_js::geometry_scalar(y, "y")?,
+            geometry_scalar(x, "x")?,
+            geometry_scalar(y, "y")?,
             context,
         )
         .map(Into::into)
-        .map_err(crate::wasm::mesh_js::geometry_error)
+        .map_err(geometry_error)
     }
 
     /// Rotates by finite counterclockwise degrees about the origin and retains selected-policy certainty.
@@ -460,13 +475,9 @@ impl CurveRegionJs {
         approximate_512: bool,
     ) -> Result<CurveBooleanResultJs, JsValue> {
         let context = geometry_context(approximate_512);
-        curve::rotated_with_context(
-            &self.inner,
-            crate::wasm::mesh_js::geometry_scalar(degrees, "degrees")?,
-            context,
-        )
-        .map(Into::into)
-        .map_err(crate::wasm::mesh_js::geometry_error)
+        curve::rotated_with_context(&self.inner, geometry_scalar(degrees, "degrees")?, context)
+            .map(Into::into)
+            .map_err(geometry_error)
     }
 
     /// Applies finite nonzero axis factors, including reflections, and retains native decision certainty.
@@ -481,12 +492,12 @@ impl CurveRegionJs {
         let context = geometry_context(approximate_512);
         curve::scaled_with_context(
             &self.inner,
-            crate::wasm::mesh_js::geometry_scalar(x, "x")?,
-            crate::wasm::mesh_js::geometry_scalar(y, "y")?,
+            geometry_scalar(x, "x")?,
+            geometry_scalar(y, "y")?,
             context,
         )
         .map(Into::into)
-        .map_err(crate::wasm::mesh_js::geometry_error)
+        .map_err(geometry_error)
     }
 
     /// Classifies an exactly promoted finite XY point, preserving boundary and unresolved statuses.
@@ -500,10 +511,8 @@ impl CurveRegionJs {
         y: f64,
         approximate_512: bool,
     ) -> Result<GeometryBoolResultJs, JsValue> {
-        let point = hypercurve::Point2::new(
-            crate::wasm::mesh_js::geometry_scalar(x, "x")?,
-            crate::wasm::mesh_js::geometry_scalar(y, "y")?,
-        );
+        let point =
+            hypercurve::Point2::new(geometry_scalar(x, "x")?, geometry_scalar(y, "y")?);
         let evaluated = hypercurve::evaluate_under(
             geometry_context(approximate_512).predicate_policy(),
             || self.inner.classify_point(&point.into()),
@@ -530,7 +539,7 @@ impl CurveRegionJs {
                     format!("{:?}", blocker.reason()),
                 ))
             },
-            Err(error) => Err(crate::wasm::mesh_js::geometry_error(error.into())),
+            Err(error) => Err(geometry_error(error)),
         }
     }
 
@@ -543,7 +552,7 @@ impl CurveRegionJs {
     ) -> Result<GeometryBoundsResultJs, JsValue> {
         curve::bounding_box_with_context(&self.inner, geometry_context(approximate_512))
             .map(Into::into)
-            .map_err(crate::wasm::mesh_js::geometry_error)
+            .map_err(geometry_error)
     }
 
     /// Extrudes from Z zero to finite signed nonzero height, retaining local certainty and mesh history.
@@ -556,11 +565,11 @@ impl CurveRegionJs {
     ) -> Result<GeometryMeshResultJs, JsValue> {
         curve::try_extrude(
             &self.inner,
-            crate::wasm::mesh_js::geometry_scalar(height, "height")?,
+            geometry_scalar(height, "height")?,
             geometry_context(approximate_512),
         )
         .map(Into::into)
-        .map_err(crate::wasm::mesh_js::geometry_error)
+        .map_err(geometry_error)
     }
 
     /// Builds [`curve::revolve`]'s segmented swept boundary about Y from finite signed degrees.
@@ -568,7 +577,7 @@ impl CurveRegionJs {
     /// three for full coverage; zero and oversized noninteger turns fail before
     /// empty handling. Partial loops crossing the axis fail. The sampled result
     /// and its receipt do not imply an analytic or embedded solid; use `revolveSolid`
-    /// for regularized partial material. Invalid angle ingress returns a string.
+    /// for regularized partial material. A nonfinite angle throws `invalid_input`.
     pub fn revolve(
         &self,
         angle_degrees: f64,
@@ -577,18 +586,18 @@ impl CurveRegionJs {
     ) -> Result<GeometryMeshResultJs, JsValue> {
         curve::revolve(
             &self.inner,
-            real_from_js_named(angle_degrees, "angleDegrees")?,
+            geometry_scalar(angle_degrees, "angleDegrees")?,
             segments,
             geometry_context(approximate_512),
         )
         .map(Into::into)
-        .map_err(crate::wasm::mesh_js::geometry_error)
+        .map_err(geometry_error)
     }
 
     /// Builds [`curve::revolve_solid`]'s regularized material from a segmented Y-axis revolution.
     /// Admits axis-crossing profiles and resolves overlapping pieces through native
     /// arrangement. Shares `revolve`'s angle/count domain; closed-PWN output can
-    /// have a nonmanifold boundary. Invalid angle ingress returns a string.
+    /// have a nonmanifold boundary. A nonfinite angle throws `invalid_input`.
     #[wasm_bindgen(js_name = revolveSolid)]
     pub fn revolve_solid(
         &self,
@@ -598,12 +607,12 @@ impl CurveRegionJs {
     ) -> Result<GeometryMeshResultJs, JsValue> {
         curve::revolve_solid(
             &self.inner,
-            real_from_js_named(angle_degrees, "angleDegrees")?,
+            geometry_scalar(angle_degrees, "angleDegrees")?,
             segments,
             geometry_context(approximate_512),
         )
         .map(Into::into)
-        .map_err(crate::wasm::mesh_js::geometry_error)
+        .map_err(geometry_error)
     }
 
     /// Consumes the supplied point handles and sweeps along their native 3D positions.
@@ -619,14 +628,14 @@ impl CurveRegionJs {
         let path = path.into_iter().map(|point| point.inner).collect::<Vec<_>>();
         curve::try_sweep(&self.inner, &path, geometry_context(approximate_512))
             .map(Into::into)
-            .map_err(crate::wasm::mesh_js::geometry_error)
+            .map_err(geometry_error)
     }
 
     /// Connects `slices + 1` sections with linearly varying height, degree twist and XY scale.
     /// Requires nonzero finite height, at least one slice and both end scales
     /// positive or both zero (an apex). Uses [`curve::extrude_twisted`]'s fixed
     /// triangle bands and validation; self-overlap is not regularized. Scalar
-    /// ingress failures are strings. No construction-wide work/allocation bound is added.
+    /// ingress failures throw `invalid_input`. No total work or memory bound is added.
     #[wasm_bindgen(js_name = extrudeTwisted)]
     pub fn extrude_twisted(
         &self,
@@ -639,47 +648,44 @@ impl CurveRegionJs {
     ) -> Result<GeometryMeshResultJs, JsValue> {
         curve::extrude_twisted(
             &self.inner,
-            real_from_js_named(height, "height")?,
-            real_from_js_named(twist_degrees, "twistDegrees")?,
+            geometry_scalar(height, "height")?,
+            geometry_scalar(twist_degrees, "twistDegrees")?,
             [
-                real_from_js_named(end_scale_x, "endScaleX")?,
-                real_from_js_named(end_scale_y, "endScaleY")?,
+                geometry_scalar(end_scale_x, "endScaleX")?,
+                geometry_scalar(end_scale_y, "endScaleY")?,
             ],
             slices,
             geometry_context(approximate_512),
         )
         .map(Into::into)
-        .map_err(crate::wasm::mesh_js::geometry_error)
+        .map_err(geometry_error)
     }
 
     /// Constructs `[0,width] × [0,height]` strictly from finite nonnegative dimensions.
     /// A zero dimension yields canonical empty only after both inputs are validated.
     pub fn rectangle(width: f64, height: f64) -> Result<Self, JsValue> {
         curve::rectangle(
-            crate::wasm::mesh_js::geometry_scalar(width, "width")?,
-            crate::wasm::mesh_js::geometry_scalar(height, "height")?,
+            geometry_scalar(width, "width")?,
+            geometry_scalar(height, "height")?,
         )
         .map(Into::into)
-        .map_err(crate::wasm::mesh_js::geometry_error)
+        .map_err(geometry_error)
     }
 
     /// Constructs an origin-corner square from a finite nonnegative width; zero yields canonical empty.
     pub fn square(width: f64) -> Result<Self, JsValue> {
-        curve::square(crate::wasm::mesh_js::geometry_scalar(width, "width")?)
+        curve::square(geometry_scalar(width, "width")?)
             .map(Into::into)
-            .map_err(crate::wasm::mesh_js::geometry_error)
+            .map_err(geometry_error)
     }
 
     /// Constructs a regular polygon centered at the origin, starting at `(radius,0)` counterclockwise.
     /// Requires finite nonnegative radius and at least three segments, even at zero
     /// radius. Native exact samples are joined by chords, not analytic circular arcs.
     pub fn circle(radius: f64, segments: usize) -> Result<Self, JsValue> {
-        curve::circle(
-            crate::wasm::mesh_js::geometry_scalar(radius, "radius")?,
-            segments,
-        )
-        .map(Into::into)
-        .map_err(crate::wasm::mesh_js::geometry_error)
+        curve::circle(geometry_scalar(radius, "radius")?, segments)
+            .map(Into::into)
+            .map_err(geometry_error)
     }
 
     /// Constructs an origin-centered sampled ellipse using full finite nonnegative axis lengths.
@@ -687,12 +693,12 @@ impl CurveRegionJs {
     /// `(width/2,0)`. Straight chords carry no analytic ellipse error guarantee.
     pub fn ellipse(width: f64, height: f64, segments: usize) -> Result<Self, JsValue> {
         curve::ellipse(
-            crate::wasm::mesh_js::geometry_scalar(width, "width")?,
-            crate::wasm::mesh_js::geometry_scalar(height, "height")?,
+            geometry_scalar(width, "width")?,
+            geometry_scalar(height, "height")?,
             segments,
         )
         .map(Into::into)
-        .map_err(crate::wasm::mesh_js::geometry_error)
+        .map_err(geometry_error)
     }
 
     /// Constructs the triangle `(0,0),(width,0),(0,height)` from finite nonnegative dimensions.
@@ -700,23 +706,20 @@ impl CurveRegionJs {
     #[wasm_bindgen(js_name = rightTriangle)]
     pub fn right_triangle(width: f64, height: f64) -> Result<Self, JsValue> {
         curve::right_triangle(
-            crate::wasm::mesh_js::geometry_scalar(width, "width")?,
-            crate::wasm::mesh_js::geometry_scalar(height, "height")?,
+            geometry_scalar(width, "width")?,
+            geometry_scalar(height, "height")?,
         )
         .map(Into::into)
-        .map_err(crate::wasm::mesh_js::geometry_error)
+        .map_err(geometry_error)
     }
 
     /// Constructs an origin-centered regular polygon with finite nonnegative circumradius and at least three sides.
     /// Starts on positive X and traverses counterclockwise; zero radius yields empty after validation.
     #[wasm_bindgen(js_name = regularNgon)]
     pub fn regular_ngon(sides: usize, radius: f64) -> Result<Self, JsValue> {
-        curve::regular_ngon(
-            sides,
-            crate::wasm::mesh_js::geometry_scalar(radius, "radius")?,
-        )
-        .map(Into::into)
-        .map_err(crate::wasm::mesh_js::geometry_error)
+        curve::regular_ngon(sides, geometry_scalar(radius, "radius")?)
+            .map(Into::into)
+            .map_err(geometry_error)
     }
 
     /// Constructs a polygon alternating radii, with `points` outer tips and twice as many vertices.
@@ -725,11 +728,11 @@ impl CurveRegionJs {
     pub fn star(points: usize, outer_radius: f64, inner_radius: f64) -> Result<Self, JsValue> {
         curve::star(
             points,
-            crate::wasm::mesh_js::geometry_scalar(outer_radius, "outerRadius")?,
-            crate::wasm::mesh_js::geometry_scalar(inner_radius, "innerRadius")?,
+            geometry_scalar(outer_radius, "outerRadius")?,
+            geometry_scalar(inner_radius, "innerRadius")?,
         )
         .map(Into::into)
-        .map_err(crate::wasm::mesh_js::geometry_error)
+        .map_err(geometry_error)
     }
 
     /// Joins an origin tip to a sampled upper semicircle as specified by [`curve::teardrop`].
@@ -737,12 +740,12 @@ impl CurveRegionJs {
     /// semicircle chords. The top reaches length only when its angular sample is present.
     pub fn teardrop(width: f64, length: f64, segments: usize) -> Result<Self, JsValue> {
         curve::teardrop(
-            crate::wasm::mesh_js::geometry_scalar(width, "width")?,
-            crate::wasm::mesh_js::geometry_scalar(length, "length")?,
+            geometry_scalar(width, "width")?,
+            geometry_scalar(length, "length")?,
             segments,
         )
         .map(Into::into)
-        .map_err(crate::wasm::mesh_js::geometry_error)
+        .map_err(geometry_error)
     }
 
     /// Constructs [`curve::egg`]'s chordal profile, centered by its sampled bounds.
@@ -750,12 +753,12 @@ impl CurveRegionJs {
     /// sample extrema, not continuous extrema, establish the requested dimensions.
     pub fn egg(width: f64, length: f64, segments: usize) -> Result<Self, JsValue> {
         curve::egg(
-            crate::wasm::mesh_js::geometry_scalar(width, "width")?,
-            crate::wasm::mesh_js::geometry_scalar(length, "length")?,
+            geometry_scalar(width, "width")?,
+            geometry_scalar(length, "length")?,
             segments,
         )
         .map(Into::into)
-        .map_err(crate::wasm::mesh_js::geometry_error)
+        .map_err(geometry_error)
     }
 
     /// Subtracts concentric sampled polygons with selected-policy certainty.
@@ -769,25 +772,25 @@ impl CurveRegionJs {
         approximate_512: bool,
     ) -> Result<CurveBooleanResultJs, JsValue> {
         curve::ring(
-            crate::wasm::mesh_js::geometry_scalar(inner_diameter, "innerDiameter")?,
-            crate::wasm::mesh_js::geometry_scalar(thickness, "thickness")?,
+            geometry_scalar(inner_diameter, "innerDiameter")?,
+            geometry_scalar(thickness, "thickness")?,
             segments,
             geometry_context(approximate_512),
         )
         .map(Into::into)
-        .map_err(crate::wasm::mesh_js::geometry_error)
+        .map_err(geometry_error)
     }
 
     /// Constructs [`curve::heart`]'s sampled polygon normalized to `[0,width] × [0,height]`.
     /// Requires positive finite dimensions and at least eight samples; no analytic-curve bound is supplied.
     pub fn heart(width: f64, height: f64, segments: usize) -> Result<Self, JsValue> {
         curve::heart(
-            crate::wasm::mesh_js::geometry_scalar(width, "width")?,
-            crate::wasm::mesh_js::geometry_scalar(height, "height")?,
+            geometry_scalar(width, "width")?,
+            geometry_scalar(height, "height")?,
             segments,
         )
         .map(Into::into)
-        .map_err(crate::wasm::mesh_js::geometry_error)
+        .map_err(geometry_error)
     }
 
     /// Subtracts an X-shifted sampled inner circle with selected-policy certainty.
@@ -802,14 +805,14 @@ impl CurveRegionJs {
         approximate_512: bool,
     ) -> Result<CurveBooleanResultJs, JsValue> {
         curve::crescent(
-            crate::wasm::mesh_js::geometry_scalar(outer_radius, "outerRadius")?,
-            crate::wasm::mesh_js::geometry_scalar(inner_radius, "innerRadius")?,
-            crate::wasm::mesh_js::geometry_scalar(offset, "offset")?,
+            geometry_scalar(outer_radius, "outerRadius")?,
+            geometry_scalar(inner_radius, "innerRadius")?,
+            geometry_scalar(offset, "offset")?,
             segments,
             geometry_context(approximate_512),
         )
         .map(Into::into)
-        .map_err(crate::wasm::mesh_js::geometry_error)
+        .map_err(geometry_error)
     }
 }
 

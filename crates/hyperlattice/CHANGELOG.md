@@ -103,8 +103,9 @@
 
 ### Fixed
 
-- Resolve exact zero and π angles for structurally equal or opposite
-  vectors when a symbolic cosine would require an endpoint proof.
+- Resolve exact zero and π angles for vectors related by a recognized
+  rational scale. Preserve right angles when the original dot product
+  has a structural zero certificate and the normalized cosine is symbolic.
   Both checked normalizations still have to succeed.
 
 - `ProductSum2Facts::all_terms_known_zero` now recognizes all-zero packets

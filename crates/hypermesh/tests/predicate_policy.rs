@@ -602,6 +602,32 @@ fn dihedral_certified_normal_reaches_angle_construction() {
     }
 }
 
+/// Doubling one triangle edge scales its oriented normal by two.
+/// Unit normalization must not obscure the exact same-plane relation.
+#[test]
+fn dihedral_angles_preserve_scaled_symbolic_normals() {
+    let triangle = Triangle::new(0, 1, 2);
+    let mesh = TriangleMesh::new(
+        vec![
+            Point3::origin(),
+            Point3::new(1.into(), 0.into(), 0.into()),
+            Point3::new(0.into(), 1.into(), Real::one().sin()),
+            Point3::new(2.into(), 0.into(), 0.into()),
+        ],
+        vec![triangle],
+    );
+    for context in [&STRICT, &APPROXIMATE] {
+        for (other, expected) in [
+            (Triangle::new(0, 3, 2), Real::zero()),
+            (Triangle::new(0, 2, 3), Real::pi()),
+        ] {
+            let result = mesh.dihedral_angle(context, triangle, other).unwrap();
+            assert_eq!(result.value, expected);
+            assert_eq!(result.certainty, MeshCertainty::Certified);
+        }
+    }
+}
+
 /// The addition formula cancels the symbolic residual. The remaining
 /// component is 2^-1024, so the normal cannot be certified degenerate.
 #[test]

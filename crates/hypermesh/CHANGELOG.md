@@ -2,6 +2,8 @@
 
 ## [0.1.0] - Unreleased
 
+- Recognize shared rational scales between original triangle normals
+  for exact zero and π dihedral angles after checked normalization.
 - Validate all source indices before subdivision. Check output size
   before splitting and preserve working buffer reservation failures.
 - Distinguish inconsistent contacts, scalar failures and unresolved

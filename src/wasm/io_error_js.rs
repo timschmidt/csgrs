@@ -13,6 +13,9 @@ const IO_ERROR_TYPES: &str = r#"
 /** A native validation category carried by an ordinary JavaScript Error. */
 export type GeometryValidationError = Error & {
     readonly name: "GeometryError";
+    /** Present on plane constructor refusals caused by a terminal zero.
+     * Absence is not a certification of any other failed operation. */
+    readonly approximate512Consumed?: true;
     readonly code: "invalid_input" | "unsupported" | "undecided" |
         "resource_exhausted" | "resource_unavailable" | "unbounded" | "geometry_failure";
 };
@@ -112,7 +115,7 @@ pub(super) fn io_error(error: IoError, format: &'static str) -> JsValue {
         },
         IoError::Construction { format, source } => {
             text_property(&exception, "format", format);
-            property(&exception, "cause", &super::mesh_js::geometry_error(source));
+            property(&exception, "cause", &super::geometry_error(source));
             "construction"
         },
         #[cfg(feature = "dxf-io")]

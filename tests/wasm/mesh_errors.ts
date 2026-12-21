@@ -1,14 +1,14 @@
 // TypeScript consumer of categorized modeling errors and consuming empty-mesh
 // outcomes. Diagnostics must remain readable after native inputs are freed.
-import { MeshJs, GeometryCertaintyJs } from "./csgrs";
+import { MeshJs, GeometryCertaintyJs, PlaneJs, Vector3Js } from "./csgrs";
 import type { GeometryValidationError } from "./csgrs";
 
 /** Throw on a failed witness and narrow the checked condition for TypeScript. */
 function check(condition: boolean, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
-/** Require an invalid_input host Error, retaining its typed view after native input cleanup. */
-function capture(operation: () => unknown): GeometryValidationError {
+/** Retain the expected host error and its typed view after native input cleanup. */
+function capture(operation: () => unknown, expected: GeometryValidationError["code"] = "invalid_input"): GeometryValidationError {
   let value: unknown;
   try { value = operation(); }
   catch (error: unknown) {
@@ -16,7 +16,7 @@ function capture(operation: () => unknown): GeometryValidationError {
     check(error.name === "GeometryError" && "code" in error, "typed native category missing");
     const typed = error as GeometryValidationError;
     const category: GeometryValidationError["code"] = typed.code;
-    check(category === "invalid_input", "incorrect native category");
+    check(category === expected, "incorrect native category");
     check(typed.message.length > 0, "native diagnostic missing");
     return typed;
   }
@@ -41,3 +41,18 @@ try {
   } finally { mesh.free(); }
 } finally { bad.free(); empty.free(); }
 check(diagnostic.name === "GeometryError" && diagnostic.message.length > 0,"diagnostic died with native handles");
+
+const x = new Vector3Js(1, 0, 0), z = new Vector3Js(0, 0, 1);
+const first = x.rotate(z, 1), composed = first.rotate(z, 2), direct = x.rotate(z, 3);
+const difference = composed.subtract(direct), residual = difference.cross(x);
+const tiny = z.scale(2 ** -1024), normal = residual.add(tiny);
+let terminal: GeometryValidationError;
+try {
+  capture(() => PlaneJs.FromNormalComponents(0, 0, 0, 0));
+  const strict = capture(() => PlaneJs.FromNormal(normal, 0), "undecided");
+  check(strict.approximate512Consumed === undefined, "strict refusal claimed terminal use");
+  terminal = capture(() => PlaneJs.FromNormalWithContext(normal, 0, true), "undecided");
+} finally {
+  for (const handle of [normal, tiny, residual, difference, direct, composed, first, z, x]) handle.free();
+}
+check(terminal.approximate512Consumed === true, "terminal refusal lost its receipt");

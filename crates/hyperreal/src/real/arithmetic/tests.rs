@@ -147,6 +147,31 @@ mod tests {
         assert_eq!(&a + &b, Real::new(Rational::new(5)));
     }
 
+    /// Cross multiplication checks every coefficient, including signs and
+    /// leading zeros. No common scale is inferred from a missing pivot.
+    #[test]
+    fn structural_scale_sign_requires_one_exact_ratio() {
+        let zero = Real::zero();
+        let sine = Real::one().sin();
+        let input = [zero.clone(), -Real::pi(), sine.clone(), Real::from(7)];
+        let scale = Real::new(Rational::fraction(5, 13).unwrap());
+        let mut output = input.each_ref().map(|v| v * &scale);
+        assert_eq!(Real::structural_scale_sign(&input, &output), Some(RealSign::Positive));
+        let opposite = output.each_ref().map(|v| -v);
+        assert_eq!(Real::structural_scale_sign(&opposite, &input), Some(RealSign::Negative));
+        output[3] = -&output[3];
+        assert_eq!(Real::structural_scale_sign(&input, &output), None);
+        output[3] = Real::from(8) * &scale;
+        assert_eq!(Real::structural_scale_sign(&input, &output), None);
+        assert_eq!(Real::structural_scale_sign(&[sine], &[Real::pi()]), None);
+        let zeros = [zero];
+        let nonzero = [scale];
+        assert_eq!(Real::structural_scale_sign(&zeros, &nonzero), None);
+        assert_eq!(Real::structural_scale_sign(&nonzero, &zeros), None);
+        assert_eq!(Real::structural_scale_sign(&zeros, &zeros), None);
+        assert_eq!(Real::structural_scale_sign(&[], &[]), None);
+    }
+
     /// Recognize opposite scales of a shared rational, named or opaque basis in either order,
     /// including zero paired with itself.
     #[test]

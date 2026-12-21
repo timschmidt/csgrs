@@ -4,11 +4,13 @@
 //! exact finite binary64 values; numeric getters are lossy views and return NaN
 //! when no finite view is available. For example, `0.1` is not the rational 1/10.
 //! Context results expose decision certainty separately from construction history
-//! and source fidelity. Some value/plane helpers still flatten failures to strings
-//! or consume receipts; their individual contracts describe those boundaries.
+//! and source fidelity. Modeling and input failures throw a host-owned
+//! `GeometryError` with a stable category in `code` and diagnostic text in
+//! `message`. Native payloads stay in Rust. Query statuses, interchange
+//! errors and failures of the generated JavaScript glue have separate contracts.
 
 use crate::hyper_math::{hreal_from_f64, hreal_to_f64};
-use hyperlattice::{Matrix4, Point3, Real, Vector3};
+use hyperlattice::{Point3, Real, Vector3};
 use js_sys::{Float64Array, Object, Reflect, Uint32Array};
 use wasm_bindgen::{JsCast, JsValue};
 
@@ -76,25 +78,35 @@ pub(crate) const fn geometry_context(approximate_512: bool) -> crate::GeometryCo
     }
 }
 
-/// Wraps sixteen native values as a row-major matrix, always returning `Some`.
-/// Despite its historical name, performs no validation or finite projection;
-/// JavaScript-number finiteness is checked before callers reach this helper.
-pub(crate) fn finite_matrix4(values: [Real; 16]) -> Option<Matrix4> {
-    Some(Matrix4::from_row_major(values))
-}
-
 /// Promotes a finite binary64 value exactly; collapses invalid-number errors to `None`.
 pub(crate) fn real_from_js(value: f64) -> Option<Real> {
     hreal_from_f64(value).ok()
 }
 
-/// Promotes one finite number or returns a field-named JS string, not a typed error object.
-pub(crate) fn real_from_js_named(
-    value: f64,
-    name: &str,
-) -> Result<Real, wasm_bindgen::JsValue> {
-    real_from_js(value)
-        .ok_or_else(|| wasm_bindgen::JsValue::from_str(&format!("{name} must be finite")))
+/// Preserves a modeling failure's stable category and display message in a JS Error.
+/// Nested native payloads/source objects are not retained by this conversion.
+fn geometry_error(error: impl Into<crate::errors::ValidationError>) -> JsValue {
+    let error = error.into();
+    geometry_exception(&error.to_string(), error.kind())
+}
+
+/// Creates a `GeometryError` with its category in `code` and owned diagnostic text.
+/// The name and code are own data properties. The result has no native handle.
+fn geometry_exception(message: &str, kind: crate::errors::ValidationErrorKind) -> JsValue {
+    let exception = js_sys::Error::new(message);
+    property(&exception, "name", &"GeometryError".into());
+    property(&exception, "code", &kind.as_str().into());
+    exception.into()
+}
+
+/// Promotes a finite binary64 number exactly or throws an axis/field-named `invalid_input` Error.
+fn geometry_scalar(value: f64, name: &str) -> Result<crate::Real, JsValue> {
+    real_from_js(value).ok_or_else(|| {
+        geometry_exception(
+            &format!("{name} must be finite"),
+            crate::errors::ValidationErrorKind::InvalidInput,
+        )
+    })
 }
 
 /// Returns a lossy finite binary64 view, or NaN when projection cannot supply one.
@@ -103,25 +115,25 @@ pub(crate) fn real_to_js(value: &Real) -> f64 {
     hreal_to_f64(value).unwrap_or(f64::NAN)
 }
 
-/// Promotes X, then Y, then Z into a native point, returning the first invalid-axis string.
+/// Promotes X, then Y, then Z into a native point, naming the first invalid axis in a `GeometryError`.
 pub(crate) fn point3_from_js(x: f64, y: f64, z: f64) -> Result<Point3, wasm_bindgen::JsValue> {
     Ok(Point3::new(
-        real_from_js_named(x, "x")?,
-        real_from_js_named(y, "y")?,
-        real_from_js_named(z, "z")?,
+        geometry_scalar(x, "x")?,
+        geometry_scalar(y, "y")?,
+        geometry_scalar(z, "z")?,
     ))
 }
 
-/// Promotes X, then Y, then Z into a native vector, returning the first invalid-axis string.
+/// Promotes X, then Y, then Z into a native vector, naming the first invalid axis in a `GeometryError`.
 pub(crate) fn vector3_from_js(
     x: f64,
     y: f64,
     z: f64,
 ) -> Result<Vector3, wasm_bindgen::JsValue> {
     Ok(Vector3::from_xyz(
-        real_from_js_named(x, "x")?,
-        real_from_js_named(y, "y")?,
-        real_from_js_named(z, "z")?,
+        geometry_scalar(x, "x")?,
+        geometry_scalar(y, "y")?,
+        geometry_scalar(z, "z")?,
     ))
 }
 

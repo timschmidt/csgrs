@@ -1,6 +1,6 @@
 # JavaScript and TypeScript through WASM
 
-The `wasm` feature exports native mesh, curve, point, matrix, and plane
+The `wasm` feature exports native mesh, curve, point, vector, matrix, and plane
 wrappers. `wasm-bindgen` generates their JavaScript and TypeScript declarations
 from Rust; `bindings/js/csgrs.ts` is the separate native C-ABI loader adapter.
 
@@ -91,6 +91,30 @@ try {
   region.free();
 }
 ```
+
+## Handling geometry errors
+
+Modeling failures throw an ordinary JavaScript `Error` named
+`GeometryError`. The generated TypeScript type is `GeometryValidationError`.
+Use `code` to choose a recovery action and `message` for display. The error
+is owned by JavaScript and remains usable after the inputs are freed.
+STL failures have a separate `GeometryIoError` type. A construction
+failure during import carries its geometry error in `cause`.
+
+For example, `PlaneJs.FromNormalWithContext(normal, offset, true)`
+can fail in several ways.
+
+| Observation | Meaning |
+| --- | --- |
+| `code === "invalid_input"` | The normal is certified zero or the offset is nonfinite. The normal is checked first. |
+| `code === "undecided"` | The operation could not establish a valid normal. Keep the original vector for a later decision. |
+| Own field `approximate512Consumed === true` | A terminal zero prevented construction. It cannot prove that the vector is zero. |
+
+The same distinction applies to collinearity in `FromPointsWithContext`.
+The terminal flag is optional on errors. Its absence alone supplies no
+proof. Pass native points and vectors directly to preserve their exact
+components. Numeric getters and the quaternion from `rotationBetween`
+are potentially rounded views.
 
 ## Reproduce the boundary checks
 
