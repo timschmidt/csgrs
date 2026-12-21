@@ -6,6 +6,10 @@ mod body_sets;
 /// Construct and verify the cylinder with two single-vertex circular edges.
 #[path = "support/closed_cylinder.rs"]
 mod fixture;
+/// Send the native archive to a second process without carrying the producer's caches.
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "support/model_replay.rs"]
+mod model_replay;
 use hyperbrep::*;
 
 /// Keep the selected cylinders and consume the empty result of subtracting the final component.
@@ -301,4 +305,63 @@ fn untrusted_closed_edge_domains_points_and_pcurves_are_rechecked() {
             "accepted fault {fault}"
         );
     }
+}
+
+/// Serialize one circular edge with its single vertex evaluated at √2 radians.
+fn symbolic_seam_archive() -> String {
+    let start = Real::from(2).sqrt().unwrap();
+    let curve = Curve3::circle_arc(
+        Point3::origin(),
+        Vector3::x(),
+        Vector3::y(),
+        5.into(),
+        start.clone(),
+        &start + Real::tau(),
+    )
+    .unwrap();
+    let mut builder = ModelBuilder::new();
+    let vertex = builder.vertex(curve.start().unwrap().into()).unwrap();
+    let domain = curve.domain().clone();
+    let carrier = builder.curve(curve).unwrap();
+    builder.edge(&vertex, &vertex, &carrier, domain).unwrap();
+    builder.finish().unwrap().to_json().unwrap()
+}
+
+/// Verify byte stability, both incidences and the two restrictions of the full carrier.
+fn verify_symbolic_seam(document: &str) {
+    let loaded = RawModel::from_json(document, &ArchiveLimits::default())
+        .unwrap()
+        .validate()
+        .unwrap();
+    assert_eq!(loaded.to_json().unwrap(), document);
+    assert_eq!((loaded.counts().vertices, loaded.counts().edges), (1, 1));
+    let start = Real::from(2).sqrt().unwrap();
+    let edge = loaded.edges().next().unwrap();
+    assert_eq!(edge.start(), edge.end());
+    let split = edge
+        .split((start + Real::pi()).into())
+        .unwrap()
+        .into_model();
+    assert_eq!((split.counts().vertices, split.counts().edges), (2, 2));
+    let reloaded = fixture::replay(&split);
+    for edge in reloaded.edges() {
+        assert_ne!(edge.start(), edge.end());
+    }
+    for vertex in reloaded.vertices() {
+        assert_eq!(vertex.edges().count(), 2);
+    }
+}
+
+/// Recheck the seam in both processes on native hosts and in the guest on WebAssembly.
+#[test]
+fn full_turn_edge_with_symbolic_seam_survives_split_and_replay() {
+    #[cfg(not(target_arch = "wasm32"))]
+    model_replay::in_both(
+        "full_turn_edge_with_symbolic_seam_survives_split_and_replay",
+        "HYPERBREP_SYMBOLIC_SEAM_REPLAY",
+        symbolic_seam_archive,
+        verify_symbolic_seam,
+    );
+    #[cfg(target_arch = "wasm32")]
+    verify_symbolic_seam(&symbolic_seam_archive());
 }

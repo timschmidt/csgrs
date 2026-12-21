@@ -45939,6 +45939,68 @@ Local evidence branch `rustdoc-taylor-associations-20261221` at
 `fb23c81020f1eae7b2633c136b9caa9cc92335a0` retains `docs/evidence/2026-12-21-taylor-associations`
 (48 files, 221,101 bytes, digest `a93195e64c0c470ea7024429438e4f4dcebfd91389ad69e7f5f82275d496d6ed`).
 
+## HyperBRep conic seam visits (21 December 2026)
+
+At `339c5bfaedf9ee12079104bba501fd07afbee48f`, reviewed
+`crates/hyperbrep/docs/PHASE_0_INVENTORY.md` through its first milestone.
+Labeled the July baseline historical. The old commit was unavailable in
+both local checkouts. Its declaration and test totals remain unverified.
+Locked Cargo metadata now lists HyperBRep IO as a consumer. The root
+exports scoped builder keys and edge references over private arenas.
+
+For P1, P3, P6, P17–P20, P27 and P35–P37, reread
+`crates/hyperbrep/src/geometry/location.rs` and followed the native arc
+domain, traversal, inverse and lift paths in
+`crates/hyperbrep/src/geometry.rs` through line contacts and edge admission.
+At √2 radians the endpoint coordinates of a radius-five circle compared
+as unknown. Both inverse paths and a transverse line lost one visit.
+Building the closed edge failed at its end. Each native chart advances
+or retreats one radian per parameter unit for at most one turn. Given
+one endpoint match, a second visit therefore requires exactly one period.
+Both inverse paths share that strict width comparison when the other
+match is undecided. No point identity or archive data changes.
+
+Reviewed the additions in `crates/hyperbrep/src/geometry/periodic_tests.rs`,
+`crates/hyperbrep/tests/retained_parameters.rs` and
+`crates/hyperbrep/tests/closed_edges.rs`. Tests require both limits on
+circles and ellipses in both traversals and both line orders at parameter
+½. A gap of 10⁻⁸⁰ radians leaves one visit per endpoint. Native replay
+validates identical bytes in the producer and a fresh process before
+splitting and replaying two edge restrictions. Independent shorter curve
+charts still gave unresolved predicates or numeric exhaustion for the
+original symbolic seam. See the angular chart support matrix and increment
+`native-conic-seam-visits`.
+
+All 48 queries across twelve phases now return both visits. Under
+STRICT and APPROXIMATE_512, the zero-phase query kept 13 scalar comparisons.
+The √2 query increased from 12 to 13 with certified completion. Three
+warm debug measurements of that query used 3,418 allocations each and
+193,033 requested bytes, up five allocations and 184 bytes over the
+incomplete answer. Reusing just the period check saved 69 allocations
+and 4,400 requested bytes against the complete general lift experiment.
+Peak requested live growth was 8,170 bytes with zero residue after drop.
+The local probe's text section grew 2,936 bytes over baseline. These are
+development observations without release speed or total resource claims.
+
+Locked all-feature runs passed 29 filtered library tests, 83 cases across
+nine geometry and topology targets, and 16 STEP tests. The four default
+regressions and five all-feature WASI regressions passed. Guest replay
+ran in process. Workspace formatting, focused warning-denied Clippy and
+115 integration hashes passed. Full workflows waived.
+
+Private test helpers rendered with the matching Cargo test artifacts.
+Warning-denied Rustdoc and expansion checks covered 445 library tests,
+18 inverse tests and nine closed-edge tests. All 12 location items carry
+prose. Raw geometry coverage was 758/858 with 100 derived members lacking
+direct prose. Matching ordinary HTML passed 1,159 private and re-exported
+method checks and 355 public checks. Hidden HTML still fails for the 37
+generated `Eq::assert_fields_are_eq` methods. Verified all 37 supplementary
+links separately. They supply no direct coverage.
+
+Local evidence branch `rustdoc-conic-seam-visits-20261221` at
+`73a43d8c57fe9571085940e5de6ed31a1f29ac07` retains `docs/evidence/2026-12-21-conic-seam-visits`
+(48 files, 138,227 bytes, digest `f6fb586578c44a503fc45a9d009506efbe2fdf8d3f90225026a242b6800f5e71`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

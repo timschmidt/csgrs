@@ -96,6 +96,16 @@ Boolean witnesses](../../../docs/research/rustdoc-audit.md#full-turn-meridian-ad
 
 ## Angular chart selection
 
+For a native circular or elliptic arc spanning one turn, a match at either
+endpoint proves both seam visits. The inverse uses the chart period when
+direct coordinate comparison at the other endpoint is undecided. The
+[inverse and crossing tests](../tests/retained_parameters.rs) cover both
+traversals at √2 radians and distinguish a circular arc short of a turn by
+10⁻⁸⁰ radians. [Closed-edge replay](../tests/closed_edges.rs) preserves the
+full carrier when splitting its edge. Splitting the curve itself creates
+shorter charts. Comparing an independently expressed seam point against a
+shorter chart can still return an unresolved predicate or numeric exhaustion.
+
 An axial plane/cylinder intersection can retain an unwrapped longitude on
 either side of a meridian when the radial x coordinate proves the half-plane.
 The same construction gives a canonical cone longitude through π. Selecting a

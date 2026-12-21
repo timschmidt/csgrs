@@ -753,3 +753,105 @@ fn planar_cut_preserves_undecided_boundary_incidence() {
     }
     assert_eq!(sheet.model().to_json().unwrap(), before);
 }
+
+/// A turn beginning at √2 has two seam visits even when the equivalent
+/// trigonometric endpoint expressions cannot be compared directly.
+#[test]
+fn full_turn_inverse_keeps_both_parameter_pairs_at_a_transverse_crossing() {
+    use hyperbrep::{CurveCurveIntersection, Vector3};
+
+    let start = Real::from(2).sqrt().unwrap();
+    let end = &start + Real::tau();
+    let half = Parameter::from_real(rational(1, 2));
+    for curve in [
+        Curve3::circle_arc(
+            Point3::origin(),
+            Vector3::x(),
+            Vector3::y(),
+            5.into(),
+            start.clone(),
+            end.clone(),
+        )
+        .unwrap(),
+        Curve3::ellipse_arc(
+            Point3::origin(),
+            Vector3::x(),
+            Vector3::y(),
+            5.into(),
+            3.into(),
+            start,
+            end,
+        )
+        .unwrap(),
+    ] {
+        for curve in [curve.clone(), curve.reversed().unwrap()] {
+            let expected = [curve.domain().start(), curve.domain().end()];
+            for point in [curve.start().unwrap(), curve.end().unwrap()] {
+                let visits = parameters(&curve, &point);
+                assert_eq!(visits.len(), 2);
+                for (visit, endpoint) in visits.iter().zip(expected) {
+                    assert_eq!(visit.compare(endpoint).unwrap(), Ordering::Equal);
+                }
+
+                let line =
+                    Curve3::line(point.clone() - Vector3::z(), point + Vector3::z()).unwrap();
+                for swapped in [false, true] {
+                    let (first, second) = if swapped {
+                        (&curve, &line)
+                    } else {
+                        (&line, &curve)
+                    };
+                    let CurveCurveIntersection::Points(hits) =
+                        first.intersect_curve(second).unwrap()
+                    else {
+                        panic!("expected isolated seam visits");
+                    };
+                    assert_eq!(hits.len(), 2);
+                    for (hit, endpoint) in hits.iter().zip(expected) {
+                        let (angle, t) = if swapped {
+                            (&hit.first, &hit.second)
+                        } else {
+                            (&hit.second, &hit.first)
+                        };
+                        assert_eq!(angle.compare(endpoint).unwrap(), Ordering::Equal);
+                        assert_eq!(t.compare(&half).unwrap(), Ordering::Equal);
+                        assert!(
+                            hit.point
+                                .coincides_with(&line.point_at(t).unwrap())
+                                .unwrap()
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A positive angular gap, even below binary64 resolution, separates the endpoints.
+#[test]
+fn less_than_a_full_turn_keeps_distinct_endpoint_images() {
+    use hyperbrep::Vector3;
+
+    let start = Real::from(2).sqrt().unwrap();
+    let gap: Real = "1e-80".parse().unwrap();
+    let end = &start + (Real::tau() - gap);
+    let curve = Curve3::circle_arc(
+        Point3::origin(),
+        Vector3::x(),
+        Vector3::y(),
+        5.into(),
+        start,
+        end,
+    )
+    .unwrap();
+    for curve in [curve.clone(), curve.reversed().unwrap()] {
+        for (point, endpoint) in [
+            (curve.start().unwrap(), curve.domain().start()),
+            (curve.end().unwrap(), curve.domain().end()),
+        ] {
+            let visits = parameters(&curve, &point);
+            assert_eq!(visits.len(), 1);
+            assert_eq!(visits[0].compare(endpoint).unwrap(), Ordering::Equal);
+        }
+    }
+}

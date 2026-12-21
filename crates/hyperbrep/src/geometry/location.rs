@@ -316,6 +316,38 @@ pub(super) fn locate_nurbs_parameters(
     }
 }
 
+/// Return the chart visits proved by either endpoint, or an empty list
+/// when the caller still needs to locate the point. Native conics traverse
+/// at most one turn at unit angular speed in either direction. If only one
+/// endpoint is proved incident and the other comparison is undecided, the
+/// exact period determines whether that same point is visited twice.
+fn ellipse_arc_endpoint_parameters(
+    curve: &Curve3,
+    point: &Point3,
+) -> GeometryResult<Vec<Parameter>> {
+    let start = point3_equal(&curve.start()?, point, crate::STRICT_PREDICATES).value();
+    let end = point3_equal(&curve.end()?, point, crate::STRICT_PREDICATES).value();
+    let domain = curve.domain();
+    let both = match (start, end) {
+        (Some(true), Some(true)) => domain.start().compare(domain.end())? != Ordering::Equal,
+        (Some(true), None) | (None, Some(true)) => super::spans_one_period(
+            domain.represented_start()?,
+            domain.represented_end()?,
+            &Real::tau(),
+        )?,
+        _ => false,
+    };
+    Ok(if both {
+        vec![domain.start().clone(), domain.end().clone()]
+    } else if start == Some(true) {
+        vec![domain.start().clone()]
+    } else if end == Some(true) {
+        vec![domain.end().clone()]
+    } else {
+        Vec::new()
+    })
+}
+
 /// Check endpoints first, then certify the plane and normalized ellipse equation
 /// before recovering angular parameters in the finite chart.
 pub(super) fn locate_ellipse_arc_parameters(
@@ -323,15 +355,7 @@ pub(super) fn locate_ellipse_arc_parameters(
     arc: &EllipseArc3,
     point: &Point3,
 ) -> GeometryResult<CurveParameterLocation> {
-    let mut endpoints = Vec::new();
-    if point3_equal(&curve.start()?, point, crate::STRICT_PREDICATES).value() == Some(true) {
-        endpoints.push(curve.domain().start().clone());
-    }
-    if point3_equal(&curve.end()?, point, crate::STRICT_PREDICATES).value() == Some(true)
-        && (endpoints.is_empty() || endpoints[0].compare(curve.domain().end())? != Ordering::Equal)
-    {
-        endpoints.push(curve.domain().end().clone());
-    }
+    let endpoints = ellipse_arc_endpoint_parameters(curve, point)?;
     if !endpoints.is_empty() {
         return Ok(CurveParameterLocation::Parameters(endpoints));
     }
@@ -384,15 +408,7 @@ pub(super) fn locate_ellipse_arc_parameters_on_conic(
     arc: &EllipseArc3,
     point: &Point3,
 ) -> GeometryResult<CurveParameterLocation> {
-    let mut endpoints = Vec::new();
-    if point3_equal(&curve.start()?, point, crate::STRICT_PREDICATES).value() == Some(true) {
-        endpoints.push(curve.domain().start().clone());
-    }
-    if point3_equal(&curve.end()?, point, crate::STRICT_PREDICATES).value() == Some(true)
-        && (endpoints.is_empty() || endpoints[0].compare(curve.domain().end())? != Ordering::Equal)
-    {
-        endpoints.push(curve.domain().end().clone());
-    }
+    let endpoints = ellipse_arc_endpoint_parameters(curve, point)?;
     if !endpoints.is_empty() {
         return Ok(CurveParameterLocation::Parameters(endpoints));
     }

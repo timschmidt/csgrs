@@ -2033,7 +2033,10 @@ impl Curve3 {
     /// plane when variation or planar incidence is undecided. It checks each
     /// returned parameter on the spatial curve. On a circle or ellipse a certified
     /// open half-plane can determine the phase modulo a full turn even if the
-    /// principal quadrant is unresolved. The finite angular domain selects the admissible lifts.
+    /// principal quadrant is unresolved. The finite angular domain selects the
+    /// admissible lifts. On a native full-turn arc, a proved match at either
+    /// endpoint yields both parameters in increasing order, even when the other
+    /// endpoint's trigonometric coordinates cannot be compared directly.
     pub fn parameters_of(
         &self,
         point: impl Into<GeometricPoint3>,
@@ -6309,6 +6312,16 @@ fn ellipse_arc_parameters_at_angle(
     result
 }
 
+/// Decide whether the two chart limits are exactly one period apart.
+/// Propagate an undecided width rather than losing a possible second visit.
+fn spans_one_period(start: &Real, end: &Real, period: &Real) -> GeometryResult<bool> {
+    Ok(decided_order(compare_reals(
+        &(end - start),
+        period,
+        crate::STRICT_PREDICATES,
+    ))? == Ordering::Equal)
+}
+
 /// All equivalent unit-speed conic parameters in a validated at-most-one-turn
 /// domain. The integer quotient selects the first possible lift directly, so
 /// enumeration does not grow with the chart's turn number. Scalar quotient and
@@ -6350,13 +6363,7 @@ pub(crate) fn angular_parameter_lifts(
     }
     let at_start = from_start == Ordering::Equal;
     let at_end = to_end == Ordering::Equal;
-    if (at_start || at_end)
-        && decided_order(compare_reals(
-            &(domain.end() - domain.start()),
-            &tau,
-            crate::STRICT_PREDICATES,
-        ))? == Ordering::Equal
-    {
+    if (at_start || at_end) && spans_one_period(domain.start(), domain.end(), &tau)? {
         return Ok(vec![domain.start().clone(), domain.end().clone()]);
     }
     Ok(vec![if at_start {

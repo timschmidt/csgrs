@@ -6387,6 +6387,22 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#hyperbrep-section-charts-21-december-2026",
       "limits": "Requires decided comparisons and an admitted source restriction. Internal atlas pieces still lack both operand charts. A single tensor map cannot clip a bounded angular face."
+    },
+    {
+      "id": "native-conic-seam-visits",
+      "source_base_revision": "339c5bfae",
+      "properties": ["P1", "P3", "P6", "P17", "P18", "P19", "P20", "P27", "P35", "P36", "P37"],
+      "change": "Recover every endpoint visit from one proved incidence and the native angular chart when the other endpoint comparison is undecided. Preserve both visits through line contacts and closed-edge validation.",
+      "source": "../src/geometry/location.rs",
+      "regressions": [
+        "full_turn_on_conic_inverse_retains_both_limits",
+        "full_turn_inverse_certifies_both_visits_under_each_policy",
+        "full_turn_inverse_keeps_both_parameter_pairs_at_a_transverse_crossing",
+        "less_than_a_full_turn_keeps_distinct_endpoint_images",
+        "full_turn_edge_with_symbolic_seam_survives_split_and_replay"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#hyperbrep-conic-seam-visits-21-december-2026",
+      "limits": "Native circles and ellipses with a proved endpoint match and a decidable sweep. Independent subarcs can still require unresolved trigonometric comparisons."
     }
   ],
   "work_packages": [

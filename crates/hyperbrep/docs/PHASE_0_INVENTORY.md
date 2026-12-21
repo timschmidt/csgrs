@@ -1,12 +1,14 @@
-# Phase 0 Replacement Inventory
+# Phase 0 Replacement Inventory (historical)
 
-Status: Baseline recorded
-Date: 2026-07-29
-Current plan: [HyperBRep development plan](DEVELOPMENT_PLAN.md)
+This inventory records the 29 July 2026 baseline before the HyperBRep
+rebuild. The caller list, declaration counts, test results and references
+to “current” files below describe that checkout. The deletion matrix and
+first milestone record the proposed work at that time.
 
-This inventory defines what the clean-break rebuild must replace or delete. It
-is deliberately not a migration map: no legacy public item survives solely to
-support an old caller.
+For present capabilities and limitations, see the
+[support matrix](SUPPORT_MATRIX.md) and
+[implementation record](IMPLEMENTATION_STATUS.json). The
+[development plan](DEVELOPMENT_PLAN.md) tracks the remaining work.
 
 ## Repository Baseline
 

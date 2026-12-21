@@ -181,3 +181,77 @@ fn a_full_circle_contact_retains_both_seam_parameters() {
         }
     }
 }
+
+/// An evaluated endpoint supplies the on-conic proof normally provided by
+/// a pulled-back equation. Both chart limits must survive this shortcut.
+#[test]
+fn full_turn_on_conic_inverse_retains_both_limits() {
+    let start = Real::from(2).sqrt().unwrap();
+    let curve = Curve3::circle_arc(
+        Point3::origin(),
+        Vector3::x(),
+        Vector3::y(),
+        5.into(),
+        start.clone(),
+        start + Real::tau(),
+    )
+    .unwrap();
+    let CurveGeometry3::CircleArc(arc) = &curve.data.geometry else {
+        panic!("expected a native circle");
+    };
+    for point in [curve.start().unwrap(), curve.end().unwrap()] {
+        let CurveParameterLocation::Parameters(visits) =
+            location::locate_ellipse_arc_parameters_on_conic(&curve, arc, &point).unwrap()
+        else {
+            panic!("expected two seam visits");
+        };
+        assert_eq!(visits.len(), 2);
+        assert_eq!(
+            visits[0].compare(curve.domain().start()).unwrap(),
+            Ordering::Equal
+        );
+        assert_eq!(
+            visits[1].compare(curve.domain().end()).unwrap(),
+            Ordering::Equal
+        );
+    }
+}
+
+/// At zero both endpoints compare directly. At √2 a single sweep
+/// comparison completes the old twelve comparisons without searching lifts.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn full_turn_inverse_certifies_both_visits_under_each_policy() {
+    use hyperreal::dispatch_trace;
+
+    for (phase, rational) in [(Real::zero(), 7), (Real::from(2).sqrt().unwrap(), 2)] {
+        for policy in [
+            hypercurve::PredicatePolicy::STRICT,
+            hypercurve::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            let receipt = hypercurve::evaluate_under(policy, || {
+                let curve = Curve3::circle_arc(
+                    Point3::origin(),
+                    Vector3::x(),
+                    Vector3::y(),
+                    5.into(),
+                    phase.clone(),
+                    &phase + Real::tau(),
+                )
+                .unwrap();
+                let point = curve.start().unwrap();
+                dispatch_trace::reset();
+                let visits =
+                    dispatch_trace::with_recording(|| curve.parameters_of(&point).unwrap());
+                let trace = dispatch_trace::take_trace();
+                assert!(matches!(visits, CurveParameterLocation::Parameters(p) if p.len() == 2));
+                assert_eq!(trace.operation_count("hyperlimit", "compare_reals"), 13);
+                assert_eq!(
+                    trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                    rational
+                );
+            });
+            assert_eq!(receipt.certainty(), hypercurve::CurveCertainty::Certified);
+        }
+    }
+}
