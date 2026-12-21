@@ -26,8 +26,9 @@
 //!
 //! The default `std` feature supplies standard-error integration. `parallel`
 //! enables Rayon batch entry points, `dispatch-trace` enables shared scalar and
-//! predicate instrumentation, and `serde` forwards serialization support to the
-//! scalar and lattice dependencies. Disabling default features does not declare
+//! predicate instrumentation, and `serde` supports [`PredicateRefinement`] and
+//! forwards serialization to the scalar and lattice dependencies.
+//! Disabling default features does not declare
 //! this crate `no_std`. For internal helper documentation, build with
 //! `cargo doc -p hyperlimit --no-deps --document-private-items`;
 //! test-only modules still require a separate source review.
@@ -515,6 +516,9 @@ pub use predicate::PredicateOutcome;
 /// Controls whether an approximate terminal may follow certification attempts.
 ///
 pub use predicate::PredicatePolicy;
+/// Keeps the capability and stage together when an operation needs a decision.
+///
+pub use predicate::PredicateRefinement;
 /// Describes what an unresolved predicate may need to proceed.
 ///
 pub use predicate::RefinementNeed;

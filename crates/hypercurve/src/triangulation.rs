@@ -23,6 +23,9 @@ pub type FiniteTriangle2 = [[f64; 2]; 3];
 /// connected, nondegenerate line edges. The explicit policy governs replay of
 /// the junction evidence and ear clipping. Each triangle uses the original
 /// start vertex at each selected junction. Its receipt includes both stages.
+/// Unresolved edge lengths and junctions carry their contour diagnostic with
+/// no Hyperlimit refinement record. During clipping, Hypertri preserves
+/// the request from the predicate that blocked the triangulation.
 pub fn triangulate_linear_contours(
     context: &hypertri::TriangulationContext,
     material: &crate::Contour2,
@@ -102,6 +105,7 @@ fn append_linear_ring_vertices(
                 None => {
                     return Err(hypertri::Error::PredicateUndecided {
                         predicate: "contour edge length",
+                        refinement: None,
                     });
                 }
             }
@@ -113,6 +117,7 @@ fn append_linear_ring_vertices(
             CurveError::AmbiguousCurveStringConnection
             | CurveError::IncompatiblePredicatePolicy => hypertri::Error::PredicateUndecided {
                 predicate: "contour junction",
+                refinement: None,
             },
             _ => hypertri::Error::InvalidInput {
                 reason: "expected a nonempty connected contour",

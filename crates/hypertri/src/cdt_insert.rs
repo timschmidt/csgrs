@@ -280,6 +280,7 @@ fn segment_intersection_point(
         .ok_or(if qualified {
             Error::PredicateUndecided {
                 predicate: "proper crossing with an approximately zero line determinant",
+                refinement: None,
             }
         } else {
             Error::InvalidInput {
@@ -2432,7 +2433,15 @@ mod tests {
                     Constraint::new(0, 1),
                     Constraint::new(2, 3)
                 ),
-                Err(Error::PredicateUndecided { predicate })
+                Err(Error::PredicateUndecided {
+                    predicate,
+                    refinement: (policy == hyperlimit::PredicatePolicy::STRICT).then_some(
+                        hyperlimit::PredicateRefinement {
+                            needed: hyperlimit::RefinementNeed::RealRefinement,
+                            stage: hyperlimit::Escalation::Undecided,
+                        },
+                    ),
+                })
             );
             assert_eq!(evaluator.finish(()).certainty, receipt);
         }

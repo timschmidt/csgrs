@@ -5,6 +5,29 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Predicate refinement diagnostics (2026-12-21)
+
+When matching `hypertri::Error::PredicateUndecided` or
+`hypermesh::HypermeshError::PredicateUndecided`, bind the new
+`refinement` field or use `{ predicate, .. }`. Hypermesh's
+`ConvexHullPredicate` keeps its hull `stage` and now also contains
+`predicate` and `refinement`. Existing variant names remain available.
+
+Use `Some(hyperlimit::PredicateRefinement { needed, stage })` for a
+request from one unresolved Hyperlimit predicate. The dispatch stage
+is distinct from the hull stage. Use `None` when constructing an error
+without such a request. A qualified determinant of zero, for example,
+cannot justify dividing to construct a unique crossing. The source
+chain exposes the request when present. The modeling category remains
+`Undecided`, including when the classifier requested `Unsupported`.
+Matching on the displayed error text can now miss the added detail.
+
+Hypertri's `TdsGeometricViolationD` and `BistellarFlipReportD` expose
+`refinement()`. With Serde, the new trailing field is an object with
+`needed` and `stage` or null in JSON. Older JSON reports decode with
+`None`. For positional formats, decode older reports with their original
+schema before migrating. Revalidate geometry to obtain fresh evidence.
+
 ## Checked geometry buffer reservations (2026-12-21)
 
 Handle `ValidationErrorKind::ResourceUnavailable` for a refused modeling

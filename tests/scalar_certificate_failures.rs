@@ -1,9 +1,43 @@
-//! Scalar certificate/domain failures retained through modeling and native-SVG import boundaries.
-//! Hand-authored inconsistent or undefined scalar wires must fail before a model
-//! constructor runs; category-only checks are distinct from source-chain checks.
+//! Check how modeling errors carry predicate requests, scalar certificate
+//! failures and domain errors. Inspect the original cause separately from
+//! the modeling category. With native SVG import enabled, inconsistent or
+//! undefined scalar wires must fail before the model constructor runs.
 
 use csgrs::errors::{ValidationError, ValidationErrorKind};
 use hyperreal::Problem;
+
+/// A requested capability is a diagnostic. Even an unsupported predicate
+/// stage does not prove a geometric input invalid or a work budget exhausted.
+#[test]
+fn predicate_refinement_survives_triangulation_curve_and_mesh_wrappers() {
+    use std::error::Error;
+    let request = hyperlimit::PredicateRefinement {
+        needed: hyperlimit::RefinementNeed::Unsupported,
+        stage: hyperlimit::Escalation::Exact,
+    };
+    let triangle = hypertri::Error::PredicateUndecided {
+        predicate: "orient2",
+        refinement: Some(request),
+    };
+    let mesh = hypermesh::HypermeshError::PredicateUndecided {
+        predicate: "orient2",
+        refinement: Some(request),
+    };
+    for wrapper in [
+        ValidationError::from(triangle.clone()),
+        ValidationError::from(hypercurve::CurveError::Triangulation(triangle)),
+        ValidationError::from(mesh),
+    ] {
+        assert_eq!(wrapper.kind(), ValidationErrorKind::Undecided);
+        assert!(wrapper.to_string().contains("orient2"));
+        assert!(wrapper.to_string().contains(&request.to_string()));
+        let mut cause = wrapper.source().unwrap();
+        while let Some(inner) = cause.source() {
+            cause = inner;
+        }
+        assert_eq!(cause.downcast_ref(), Some(&request));
+    }
+}
 
 /// The solver's field invariant survives both public curve wrappers and retains its modeling category.
 #[test]

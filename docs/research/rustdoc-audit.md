@@ -46996,6 +46996,91 @@ Local evidence branch `rustdoc-rendered-links-20261221` at
 `ff3f2a931e88a4bc84898eea522de22b9a54b8b6` retains `docs/evidence/2026-12-21-rendered-links`
 (101 files, 680,633 bytes, digest `776ae81625a19a97434e6df03dc4e522f4443ef3e1df7899b7e02239ba63ac57`).
 
+## Predicate refinement in triangulation and mesh operations (21 December 2026)
+
+On `3b28352fa12a2f1f732091e0a74d738a6a84d705`, two required
+decisions with the same name but different requests produced equal
+errors. Failed scalar division in the triangulation evaluator also
+lost `Problem::DivideByZero`. All three regressions failed before
+the fix. Two further failures showed hull diagnostics attributing an
+empty cloud to a mesh set and a missing coordinate identity row to
+an acceleration structure. The permanent tests check the typed
+variants as well as the corrected messages.
+
+Reviewed `crates/hyperlimit/src/predicate.rs`,
+`crates/hypertri/src/context.rs`, `crates/hypertri/src/error.rs`,
+`crates/hypertri/src/predicate_evaluator.rs`,
+`crates/hypermesh/src/context.rs` and `crates/hypermesh/src/error.rs`,
+including embedded tests. Other paths in the evidence list have
+partial review credit for the affected declarations, callers and
+fixtures. Traced CDT insertion, ear clipping, geometric validation,
+bistellar flips, contour admission, projection, point equality,
+plane and ray tests, winding, hull seeding, Minkowski construction,
+pairwise contacts and modeling error conversion. The two point-count
+fields cover query points, approximate keys and identity rows.
+
+Under P3, P4, P6, P8, P9, P21, P25 and P30 an unresolved required
+classifier now retains the requested capability and reported stage
+as one `PredicateRefinement`. A request alone proves neither
+exhaustion nor invalidity. Optional probes can still decline.
+Composite tests keep their first unresolved request while allowing
+a later sufficient proof. The hull stage remains separate.
+Qualified zero divisors and unresolved contour checks can lack a
+single request. The evaluator passes through the scalar cause on
+division failure. No change to predicate order or terminal policy
+was needed. The higher-dimensional validators build reports before
+returning their first violation. A symbolic sphere test followed
+by a proved interior violation checks continued traversal.
+See `docs/MIGRATIONS.md` for variant patterns, constructors and
+the positional report format transition. Tests cover older JSON
+and typed requests through modeling wrappers.
+
+Rechecked P5 and P6 at the mesh arena, interner, pair buffers,
+reduction and cell assembly. The expanded all-feature library had
+eight direct vector or table reservation calls. Three checked
+helpers distinguish capacity and native refusal. Two GPU hints
+precede checked row growth. Three optional reduction scratch
+reservations can decline while retaining the original expressions.
+The refusal and retry tests passed. This inventory says nothing
+about the bound on infallible allocations.
+
+For P35–P37 the three-crate all-feature run passed 1,184 tests with
+nine opt-in tests ignored. It included the ordinary dense crossing
+grid under both policies. Cargo warned of a shared example filename
+in Hyperlimit and Hypertri. Each crate's examples built separately.
+After the report and message edits the Hypertri all-feature and ND
+runs passed 311 checks including repeats, and Hypermesh passed
+341 unit, point BVH and policy tests. The downstream Hypercurve
+and CSGRS suites passed 48 tests. The WASI run passed 23.
+The modeling cause tests passed with defaults (5), SVG enabled
+(9) and defaults disabled (4). Both default and SVG compiler
+expansions matched their registered, documented tests.
+Formatting, affected Clippy targets, both fuzz bin checks, the
+all-feature workspace library check and the CSGRS WebAssembly
+library check and private docs passed. On x86_64 Rust 1.95.0 the
+inline triangulation and mesh errors stayed at 32 and 40 bytes.
+Adding the request initially grew a geometric violation from 64
+to 72 bytes. Boxed immutable text brought it to 56 and reduced
+the flip report from 120 to 104. These are type sizes only.
+
+Rust 1.95.0 built public and private all-feature library docs for
+Hyperlimit, Hypertri, Hypermesh and Hypercurve. Nightly `8006091eb`
+checked both views at joint defaults and with all features.
+A standalone Hypertri default rebuild had removed a module needed
+by the default Hypermesh pages. Rebuilding all four together
+restored the matching feature set. All 14,273 rendered pages passed
+the file-link checks. Private JSON with and without hidden items
+had 16,854 non-derived entries at joint defaults and 17,888 with
+all features, all documented. Rendered derived methods were
+checked separately. Hidden derived items can still lack direct
+comments. Eight expanded targets accounted for 793 documented
+registered tests. These inventories do not establish a whole-file
+semantic review. Full workflows were waived.
+
+Local evidence branch `rustdoc-predicate-refinement-20261221` at
+`d13955ab30e85f10916961d12f1f5612fc3e8593` retains `docs/evidence/2026-12-21-predicate-refinement`
+(80 files, 774,360 bytes, digest `3b87a8eeedc88a524fb22fe4c5aa74e8d392eb6f9b4d423f9caecd244d576857`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -47171,10 +47256,12 @@ when three or more source faces contribute coincident constraints.
 Trace propagation of sign uncertainty when a different consecutive support
 triple can certify an authored boundary. Check the remaining arrangement
 lookup tables.
-Check how triangulation errors carry lower-level refinement reasons. Continue
-the reservation audit at the arena, point interner, pairwise intersection,
-surface reduction, cell assembly and pairwise incidence buffers. Some sites still discard
-the native reservation failure.
+Trace `UnknownClassification` in `crates/hypermesh/src/intersection.rs`
+and `crates/hypermesh/src/mesh.rs`. A contradictory construction recipe,
+a missing internal record and a failed scalar construction can currently
+share a diagnostic. Check the modeling and WebAssembly mappings with
+each failure. Review infallible allocations outside the checked reservation
+helpers, including the hull candidate and horizon tables.
 
 Continue semantic review of the existing tangent and contact specializations in
 the selected semicircle fragment. The named-item count above establishes

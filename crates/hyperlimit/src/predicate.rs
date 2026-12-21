@@ -95,6 +95,7 @@ impl SignKnowledge {
 /// This is not a proof object or a chronological trace. In particular, exact
 /// normal-form work may run after refinement, and composite outcomes retain a
 /// ranked stage rather than every child's history.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Escalation {
     /// Decided using structural Real facts.
@@ -365,6 +366,7 @@ const fn escalation_rank(stage: Escalation) -> u8 {
 /// This is not an exhaustive error taxonomy, an exhaustion receipt or a promise
 /// that further work will decide the result. Inspect the individual classifier's
 /// input contract: some use [`Self::Unsupported`] for invalid input as well.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RefinementNeed {
     /// Exact arithmetic is needed.
@@ -374,6 +376,35 @@ pub enum RefinementNeed {
     /// The Real-backed predicate pipeline cannot decide this case.
     Unsupported,
 }
+
+/// Diagnostic carried from an unresolved predicate into a consuming operation.
+///
+/// Both fields come from one [`PredicateOutcome::Unknown`]. They describe
+/// the missing capability and the reported stage, without establishing that
+/// a resource limit was reached or that a retry will succeed.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PredicateRefinement {
+    /// Capability requested by the classifier for this input.
+    pub needed: RefinementNeed,
+    /// Dispatch stage reported for the unresolved decision.
+    pub stage: Escalation,
+}
+
+impl core::fmt::Display for PredicateRefinement {
+    /// Keep both classifier labels visible when a consumer prints its cause.
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "refinement request {:?} at stage {:?}",
+            self.needed, self.stage
+        )
+    }
+}
+
+/// Expose the outstanding request as the cause of a required decision failure.
+#[cfg(feature = "std")]
+impl std::error::Error for PredicateRefinement {}
 
 /// Predicate escalation policy shared with downstream geometry algorithms.
 ///

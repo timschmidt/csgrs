@@ -37,7 +37,7 @@ struct HullFace {
 /// input points. Output order follows construction and can change under
 /// permutation. The local receipt and mesh construction evidence record
 /// any approximate predicate consumed. A strict undecided orientation
-/// returns an error identifying the hull stage.
+/// returns the hull stage, the required predicate and its refinement request.
 ///
 /// Empty input returns [`HypermeshError::EmptyInput`]. A nonempty set with
 /// fewer than four affinely independent points, when decidable, returns
@@ -290,7 +290,14 @@ fn approximate_volume_score(points: &[[f64; 3]], face: [usize; 3], point: usize)
 /// Attach the stage to an undecided predicate and pass other failures through.
 fn hull_stage<T>(result: HypermeshResult<T>, stage: &'static str) -> HypermeshResult<T> {
     result.map_err(|error| match error {
-        HypermeshError::PredicateUndecided { .. } => HypermeshError::ConvexHullPredicate { stage },
+        HypermeshError::PredicateUndecided {
+            predicate,
+            refinement,
+        } => HypermeshError::ConvexHullPredicate {
+            stage,
+            predicate,
+            refinement,
+        },
         other => other,
     })
 }
@@ -378,27 +385,30 @@ fn seed_tetrahedron(
     let p0 = 0;
     let p1 = 1;
     let mut p2 = None;
-    let mut p2_unknown = false;
+    let mut p2_refinement = None;
     for (candidate, point) in points.iter().enumerate().skip(2) {
-        match decisions.probe(hyperlimit::classify_triangle3_degeneracy(
+        match decisions.resolve(hyperlimit::classify_triangle3_degeneracy(
             &points[p0],
             &points[p1],
             point,
             decisions.policy(),
         )) {
-            Some(hyperlimit::TriangleDegeneracy::NonDegenerate) => {
+            Ok(hyperlimit::TriangleDegeneracy::NonDegenerate) => {
                 p2 = Some(candidate);
                 break;
             }
-            Some(hyperlimit::TriangleDegeneracy::Degenerate) => {}
-            None => p2_unknown = true,
+            Ok(hyperlimit::TriangleDegeneracy::Degenerate) => {}
+            Err(request) => {
+                p2_refinement.get_or_insert(request);
+            }
         }
     }
     let p2 = match p2 {
         Some(p2) => p2,
-        None if p2_unknown => {
+        None if p2_refinement.is_some() => {
             return Err(HypermeshError::PredicateUndecided {
                 predicate: "convex hull seed triangle degeneracy",
+                refinement: p2_refinement,
             });
         }
         None => return Err(HypermeshError::DegeneratePointSet),
@@ -698,6 +708,40 @@ mod tests {
         Point3::new(Real::from(x), Real::from(y), Real::from(z))
     }
 
+    /// A fourth point on the seed plane needs an orientation decision even
+    /// when all four points have distinct rational projections.
+    #[test]
+    fn unresolved_hull_seed_retains_orientation_request() {
+        let sine = Real::e().sin();
+        let cosine = Real::e().cos();
+        let zero =
+            crate::test_uncertainty::terminal_zero(&sine * &sine + &cosine * &cosine - Real::one());
+        let points = [
+            p(0, 0, 0),
+            p(1, 0, 0),
+            p(0, 1, 0),
+            Point3::new(Real::one(), Real::one(), zero),
+        ];
+        let strict = MeshContext::new(hyperlimit::PredicatePolicy::STRICT);
+        let error = convex_hull(&strict, &points).unwrap_err();
+        let request = hyperlimit::PredicateRefinement {
+            needed: hyperlimit::RefinementNeed::RealRefinement,
+            stage: hyperlimit::Escalation::Undecided,
+        };
+        assert_eq!(
+            error,
+            HypermeshError::ConvexHullPredicate {
+                stage: "seed selection",
+                predicate: "convex hull orientation",
+                refinement: Some(request),
+            }
+        );
+        assert_eq!(
+            std::error::Error::source(&error).unwrap().downcast_ref(),
+            Some(&request)
+        );
+    }
+
     /// Permute equal-score candidates and require identical eye selection order.
     #[test]
     fn equal_eye_scores_choose_the_least_input_index_in_any_discovery_order() {
@@ -887,21 +931,26 @@ mod tests {
     #[test]
     fn hull_validates_point_counts_and_group_indices() {
         let context = MeshContext::new(hyperlimit::PredicatePolicy::STRICT);
-        assert_eq!(
-            convex_hull(&context, &[]).unwrap_err(),
-            HypermeshError::EmptyInput
-        );
+        let empty = convex_hull(&context, &[]).unwrap_err();
+        assert_eq!(empty, HypermeshError::EmptyInput);
         let points = [p(0, 0, 0)];
         assert_eq!(
             convex_hull(&context, &points).unwrap_err(),
             HypermeshError::DegeneratePointSet
         );
+        let mismatch =
+            convex_hull_with_retained_facts(&context, &points, &[vec![1]], &[]).unwrap_err();
         assert_eq!(
-            convex_hull_with_retained_facts(&context, &points, &[vec![1]], &[]).unwrap_err(),
+            mismatch,
             HypermeshError::PointCountMismatch {
                 expected: 1,
                 actual: 0
             }
+        );
+        assert_eq!(empty.to_string(), "mesh operation received empty input");
+        assert_eq!(
+            mismatch.to_string(),
+            "point count mismatch (expected 1, received 0)"
         );
         assert_eq!(
             convex_hull_with_coplanar_groups(&context, &points, &[vec![1]]).unwrap_err(),

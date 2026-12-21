@@ -671,7 +671,7 @@ pub(crate) fn coordinates3_equal(
     left: [&Real; 3],
     right: [&Real; 3],
 ) -> HypermeshResult<bool> {
-    let mut saw_unknown = false;
+    let mut unresolved = None;
     for (left, right) in left.into_iter().zip(right) {
         if let (Some(left), Some(right)) = (left.exact_rational_ref(), right.exact_rational_ref()) {
             if left != right {
@@ -682,15 +682,18 @@ pub(crate) fn coordinates3_equal(
         if left == right {
             continue;
         }
-        match decisions.probe(hyperlimit::compare_reals(left, right, decisions.policy())) {
-            Some(Ordering::Equal) => {}
-            Some(_) => return Ok(false),
-            None => saw_unknown = true,
+        match decisions.resolve(hyperlimit::compare_reals(left, right, decisions.policy())) {
+            Ok(Ordering::Equal) => {}
+            Ok(_) => return Ok(false),
+            Err(request) => {
+                unresolved.get_or_insert(request);
+            }
         }
     }
-    if saw_unknown {
+    if let Some(request) = unresolved {
         Err(HypermeshError::PredicateUndecided {
             predicate: "3D coordinate equality",
+            refinement: Some(request),
         })
     } else {
         Ok(true)
@@ -1075,7 +1078,11 @@ mod tests {
         assert_eq!(
             coordinates3_equal(&strict, left, [&zero; 3]),
             Err(HypermeshError::PredicateUndecided {
-                predicate: "3D coordinate equality"
+                predicate: "3D coordinate equality",
+                refinement: Some(hyperlimit::PredicateRefinement {
+                    needed: hyperlimit::RefinementNeed::RealRefinement,
+                    stage: hyperlimit::Escalation::Undecided,
+                })
             })
         );
         assert_eq!(

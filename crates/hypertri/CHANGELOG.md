@@ -2,6 +2,11 @@
 
 ## [0.5.0] - Unreleased
 
+- Preserve the requested capability and stage on unresolved predicates
+  and D-dimensional validation reports. See the
+  [error and report migration](../../docs/MIGRATIONS.md#predicate-refinement-diagnostics-2026-12-21).
+  Coordinate division failures retain the original scalar cause.
+
 - Constraint recovery now preserves a protected chord when the crossed
   triangles wrap around its tip. The hull builder could previously reject
   a valid input because the replacement lost that edge.

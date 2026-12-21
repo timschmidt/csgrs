@@ -117,6 +117,7 @@ use crate::context::{TriangulationContext, TriangulationOutcome};
 use crate::error::{Error, Result};
 use crate::predicate_evaluator::PredicateEvaluator;
 use crate::types::{Real, Sign};
+use hyperlimit::PredicateRefinement;
 use std::collections::BTreeMap;
 
 /// Opaque stable handle for a D-dimensional TDS vertex.
@@ -381,7 +382,8 @@ impl Cell {
 ///
 /// The report is deliberately handle-based. Callers can map the offending cell
 /// and slot back to their own construction step without parsing an error
-/// string, while the legacy fail-fast API still returns the same reason.
+/// string. [`TriangulationDataStructureD::validate_combinatorial`] builds
+/// the report and returns the first violation as an error.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TdsCombinatorialViolationD {
@@ -389,7 +391,7 @@ pub struct TdsCombinatorialViolationD {
     cell: Option<CellHandle>,
     /// Local slot when the defect is confined to one vertex or neighbor.
     slot: Option<usize>,
-    /// Diagnostic retained for presentation and fail-fast conversion.
+    /// Diagnostic retained for presentation and conversion to an input error.
     reason: String,
 }
 
@@ -413,7 +415,7 @@ impl TdsCombinatorialViolationD {
         self.slot
     }
 
-    /// Stable human-readable reason also used by the fail-fast API.
+    /// Human-readable reason used when returning the first violation.
     pub fn reason(&self) -> &str {
         &self.reason
     }
@@ -546,7 +548,7 @@ impl TdsManifoldViolationD {
         &self.cells
     }
 
-    /// Stable human-readable reason also used by the fail-fast API.
+    /// Human-readable reason used when returning the first violation.
     pub fn reason(&self) -> &str {
         &self.reason
     }
@@ -629,10 +631,13 @@ pub struct TdsGeometricViolationD {
     /// Finite cell under test, absent when table validation failed first.
     cell: Option<CellHandle>,
     /// Geometric diagnostic or name of the undecided predicate.
-    reason: String,
+    reason: Box<str>,
     #[cfg_attr(feature = "serde", serde(default))]
     /// Predicate identity retained for typed failure when the decision was inconclusive.
-    predicate_undecided: Option<String>,
+    predicate_undecided: Option<Box<str>>,
+    /// Hyperlimit request behind the inconclusive decision, absent in older reports.
+    #[cfg_attr(feature = "serde", serde(default))]
+    refinement: Option<PredicateRefinement>,
 }
 
 impl TdsGeometricViolationD {
@@ -640,17 +645,23 @@ impl TdsGeometricViolationD {
     pub fn new(cell: Option<CellHandle>, reason: &'static str) -> Self {
         Self {
             cell,
-            reason: reason.to_owned(),
+            reason: reason.into(),
             predicate_undecided: None,
+            refinement: None,
         }
     }
 
     /// Record the inconclusive predicate separately so clients can distinguish uncertainty from invalid geometry.
-    fn predicate_undecided(cell: Option<CellHandle>, predicate: &'static str) -> Self {
+    fn predicate_undecided(
+        cell: Option<CellHandle>,
+        predicate: &'static str,
+        refinement: Option<PredicateRefinement>,
+    ) -> Self {
         Self {
             cell,
-            reason: predicate.to_owned(),
-            predicate_undecided: Some(predicate.to_owned()),
+            reason: predicate.into(),
+            predicate_undecided: Some(predicate.into()),
+            refinement,
         }
     }
 
@@ -659,15 +670,20 @@ impl TdsGeometricViolationD {
         self.cell
     }
 
-    /// Stable human-readable reason also used by the fail-fast API.
+    /// Human-readable reason used when returning the first violation.
     pub fn reason(&self) -> &str {
         &self.reason
     }
 
-    /// Predicate whose certainty budget was exhausted, when this is not a
-    /// decided geometric violation.
+    /// Required predicate left undecided by the selected policy, if any.
     pub fn undecided_predicate(&self) -> Option<&str> {
         self.predicate_undecided.as_deref()
+    }
+
+    /// Return the reported capability and stage, when available. Older reports
+    /// can name an undecided predicate without recording its refinement request.
+    pub const fn refinement(&self) -> Option<PredicateRefinement> {
+        self.refinement
     }
 }
 
@@ -740,9 +756,16 @@ impl TdsGeometricValidationReportD {
     }
 
     /// Attach a named undecided predicate to the affected cell.
-    fn push_predicate_undecided(&mut self, cell: Option<CellHandle>, predicate: &'static str) {
+    fn push_predicate_undecided(
+        &mut self,
+        cell: Option<CellHandle>,
+        predicate: &'static str,
+        refinement: Option<PredicateRefinement>,
+    ) {
         self.violations
-            .push(TdsGeometricViolationD::predicate_undecided(cell, predicate));
+            .push(TdsGeometricViolationD::predicate_undecided(
+                cell, predicate, refinement,
+            ));
     }
 }
 
@@ -1041,7 +1064,10 @@ impl TriangulationDataStructureD {
         Ok(())
     }
 
-    /// Builds a geometric validation report for finite cells.
+    /// Check finite cells after combinatorial validation. An unresolved
+    /// orientation skips sphere tests for that cell. An unresolved sphere
+    /// test leaves later sites eligible for testing. Inspect the violations
+    /// alongside the certainty of decisions that were actually consumed.
     pub fn validate_geometric_report(
         &self,
         context: &TriangulationContext,
@@ -1100,8 +1126,11 @@ impl TriangulationDataStructureD {
             );
             let orientation = match orientation {
                 Ok(orientation) => orientation,
-                Err(Error::PredicateUndecided { predicate }) => {
-                    report.push_predicate_undecided(Some(cell_handle), predicate);
+                Err(Error::PredicateUndecided {
+                    predicate,
+                    refinement,
+                }) => {
+                    report.push_predicate_undecided(Some(cell_handle), predicate, refinement);
                     continue;
                 }
                 Err(error) => {
@@ -1132,8 +1161,11 @@ impl TriangulationDataStructureD {
                 );
                 let sphere = match sphere {
                     Ok(sphere) => sphere,
-                    Err(Error::PredicateUndecided { predicate }) => {
-                        report.push_predicate_undecided(Some(cell_handle), predicate);
+                    Err(Error::PredicateUndecided {
+                        predicate,
+                        refinement,
+                    }) => {
+                        report.push_predicate_undecided(Some(cell_handle), predicate, refinement);
                         continue;
                     }
                     Err(error) => {
@@ -1154,7 +1186,10 @@ impl TriangulationDataStructureD {
         report
     }
 
-    /// Validates finite-cell geometric facts.
+    /// Build the finite-cell report and return its first violation as an
+    /// error. An undecided predicate retains its refinement request. To
+    /// inspect all violations and their cell handles, use
+    /// [`Self::validate_geometric_report`].
     pub fn validate_geometric(
         &self,
         context: &TriangulationContext,
@@ -1165,6 +1200,7 @@ impl TriangulationDataStructureD {
             if let Some(predicate) = violation.undecided_predicate() {
                 return Err(Error::PredicateUndecided {
                     predicate: tds_validation_reason(predicate),
+                    refinement: violation.refinement(),
                 });
             }
             return Err(Error::InvalidInput {
@@ -1543,10 +1579,13 @@ pub struct BistellarFlipReportD {
     /// Whether an inserted simplex has another site strictly inside its sphere.
     blocks_delaunay: bool,
     /// Diagnostic when validation stopped before deciding Delaunay legality.
-    reason: Option<String>,
+    reason: Option<Box<str>>,
     #[cfg_attr(feature = "serde", serde(default))]
     /// Name of the predicate that the selected policy could not decide.
-    predicate_undecided: Option<String>,
+    predicate_undecided: Option<Box<str>>,
+    /// Hyperlimit request behind the inconclusive decision, absent in older reports.
+    #[cfg_attr(feature = "serde", serde(default))]
+    refinement: Option<PredicateRefinement>,
 }
 
 /// Report from applying a validated flip to the exact complex oracle.
@@ -1607,10 +1646,15 @@ impl BistellarFlipReportD {
         self.reason.as_deref()
     }
 
-    /// Predicate whose certainty budget was exhausted, when validation did
-    /// not decide an invalid flip.
+    /// Required predicate left undecided by the selected policy, if any.
     pub fn undecided_predicate(&self) -> Option<&str> {
         self.predicate_undecided.as_deref()
+    }
+
+    /// Return the reported capability and stage, when available. Older reports
+    /// can name an undecided predicate without recording its refinement request.
+    pub const fn refinement(&self) -> Option<PredicateRefinement> {
+        self.refinement
     }
 
     /// Returns true when the flip is structurally valid and Delaunay-legal.
@@ -1773,9 +1817,12 @@ impl DelaunayComplex {
         let report = self
             .validate_bistellar_flip_inner(&evaluator, flip)
             .unwrap_or_else(|error| {
-                let predicate_undecided = match &error {
-                    Error::PredicateUndecided { predicate } => Some((*predicate).to_owned()),
-                    _ => None,
+                let (predicate_undecided, refinement) = match &error {
+                    Error::PredicateUndecided {
+                        predicate,
+                        refinement,
+                    } => (Some((*predicate).into()), *refinement),
+                    _ => (None, None),
                 };
                 BistellarFlipReportD {
                     p: flip.removed_opposite_vertices.len(),
@@ -1786,8 +1833,9 @@ impl DelaunayComplex {
                     removed_cells: Vec::new(),
                     inserted_cells: Vec::new(),
                     blocks_delaunay: false,
-                    reason: Some(error_reason(error).to_owned()),
+                    reason: Some(error_reason(error).into()),
                     predicate_undecided,
+                    refinement,
                 }
             });
         evaluator.finish(report)
@@ -1964,6 +2012,7 @@ impl DelaunayComplex {
             blocks_delaunay,
             reason: None,
             predicate_undecided: None,
+            refinement: None,
         })
     }
 
@@ -2324,7 +2373,7 @@ fn canonicalize_simplex_list(cells: &mut [Simplex]) {
     cells.sort_by(|left, right| left.indices.cmp(&right.indices));
 }
 
-/// Consume a Hyperlimit decision, retaining its certainty or the undecided predicate name.
+/// Retain the consumed certainty or the predicate name and outstanding request.
 fn nd_sign(
     evaluator: &PredicateEvaluator,
     outcome: hyperlimit::PredicateOutcome<hyperlimit::Sign>,
@@ -2351,14 +2400,14 @@ fn error_reason(error: Error) -> &'static str {
         Error::CollinearLineCountOverflow => "collinear line count exceeds u32",
         Error::EarcutCounterOverflow => "earcut diagnostic count exceeds u64",
         Error::Scalar(_) => "exact coordinate construction failed",
-        Error::PredicateUndecided { predicate } => predicate,
+        Error::PredicateUndecided { predicate, .. } => predicate,
         Error::InvalidInput { reason } => reason,
         Error::NoEarFound => "no valid polygon ear could be found",
         Error::UnsupportedFeature { feature } => feature,
     }
 }
 
-/// Map report text to the static messages exposed by the fail-fast interface, with a fallback for unknown text.
+/// Map a first violation to its static error message, with a fallback for unknown text.
 fn tds_validation_reason(reason: &str) -> &'static str {
     match reason {
         "D-dimensional TDS dimension must be positive" => {
@@ -2975,7 +3024,51 @@ mod tests {
         }));
     }
 
-    /// Require the strict report and fail-fast error to retain an undecided orientation.
+    /// An unresolved sphere test must not hide the next site's proved violation.
+    #[test]
+    fn geometric_report_continues_after_unresolved_sphere() {
+        let sine = Real::e().sin();
+        let cosine = Real::e().cos();
+        let zero =
+            crate::test_uncertainty::terminal_zero(&sine * &sine + &cosine * &cosine - Real::one());
+        let mut tds = TriangulationDataStructureD::new(2).unwrap();
+        let vertices =
+            [p(&[0, 0]), p(&[2, 0]), p(&[0, 2])].map(|point| tds.add_finite_vertex(point).unwrap());
+        let cell = tds
+            .add_cell(Cell::new(vertices.to_vec(), vec![None; 3]))
+            .unwrap();
+        tds.add_finite_vertex(PointD::new(vec![Real::from(2) + zero, Real::from(2)]))
+            .unwrap();
+        tds.add_finite_vertex(p(&[1, 1])).unwrap();
+        let strict = TriangulationContext::new(hyperlimit::PredicatePolicy::STRICT);
+        let report = tds.validate_geometric_report(&strict).value;
+        let [unknown, interior] = report.violations() else {
+            panic!("expected an unresolved tie and a proved interior site: {report:?}");
+        };
+        let predicate = "D-dimensional in-sphere";
+        let refinement = Some(PredicateRefinement {
+            needed: hyperlimit::RefinementNeed::RealRefinement,
+            stage: hyperlimit::Escalation::Undecided,
+        });
+        assert_eq!(unknown.cell(), Some(cell));
+        assert_eq!(unknown.undecided_predicate(), Some(predicate));
+        assert_eq!(unknown.refinement(), refinement);
+        assert_eq!(
+            interior.reason(),
+            "D-dimensional simplex violates empty-sphere legality"
+        );
+        assert_eq!(interior.undecided_predicate(), None);
+        assert_eq!(interior.refinement(), None);
+        assert_eq!(
+            tds.validate_geometric(&strict),
+            Err(Error::PredicateUndecided {
+                predicate,
+                refinement
+            })
+        );
+    }
+
+    /// Require the strict report and first error to retain an undecided orientation.
     #[test]
     fn strict_geometric_report_retains_undecided_predicate_identity() {
         let sine = Real::e().sin();
@@ -3005,10 +3098,100 @@ mod tests {
             report.violations()[0].undecided_predicate(),
             Some("D-dimensional orientation")
         );
-        assert!(matches!(
+        let refinement = Some(PredicateRefinement {
+            needed: hyperlimit::RefinementNeed::RealRefinement,
+            stage: hyperlimit::Escalation::Undecided,
+        });
+        assert_eq!(report.violations()[0].refinement(), refinement);
+        assert_eq!(
             tds.validate_geometric(&strict),
-            Err(Error::PredicateUndecided { .. })
-        ));
+            Err(Error::PredicateUndecided {
+                predicate: "D-dimensional orientation",
+                refinement,
+            })
+        );
+        #[cfg(feature = "serde")]
+        {
+            let violation = &report.violations()[0];
+            let mut json = serde_json::to_value(violation).unwrap();
+            assert_eq!(json["refinement"]["needed"], "RealRefinement");
+            assert_eq!(json["refinement"]["stage"], "Undecided");
+            let decoded: TdsGeometricViolationD = serde_json::from_value(json.clone()).unwrap();
+            assert_eq!(&decoded, violation);
+            json.as_object_mut().unwrap().remove("refinement");
+            assert_eq!(
+                json,
+                serde_json::json!({
+                    "cell": 0,
+                    "predicate_undecided": "D-dimensional orientation",
+                    "reason": "D-dimensional orientation",
+                })
+            );
+            let legacy: TdsGeometricViolationD = serde_json::from_value(json).unwrap();
+            assert_eq!(
+                legacy.undecided_predicate(),
+                violation.undecided_predicate()
+            );
+            assert_eq!(legacy.refinement(), None);
+        }
+    }
+
+    /// A symbolic point on the new diagonal blocks strict orientation before
+    /// the flip can be rejected for a proved affine dependence.
+    #[test]
+    fn flip_report_and_application_agree_on_unresolved_orientation() {
+        let sine = Real::e().sin();
+        let cosine = Real::e().cos();
+        let zero =
+            crate::test_uncertainty::terminal_zero(&sine * &sine + &cosine * &cosine - Real::one());
+        let complex = DelaunayComplex::from_parts(
+            2,
+            vec![
+                p(&[0, 0]),
+                PointD::new(vec![Real::one(), zero]),
+                p(&[2, 0]),
+                p(&[0, 1]),
+            ],
+            vec![Simplex::new(vec![1, 2, 3]), Simplex::new(vec![0, 1, 3])],
+        );
+        let flip = BistellarFlipD::new(vec![0, 1, 2, 3], vec![0, 2]);
+        let strict = TriangulationContext::new(hyperlimit::PredicatePolicy::STRICT);
+        let report = complex.validate_bistellar_flip(&strict, &flip).value;
+        assert!(!report.is_valid());
+        let predicate = "D-dimensional orientation";
+        let refinement = Some(PredicateRefinement {
+            needed: hyperlimit::RefinementNeed::RealRefinement,
+            stage: hyperlimit::Escalation::Undecided,
+        });
+        assert_eq!(report.undecided_predicate(), Some(predicate));
+        assert_eq!(report.refinement(), refinement);
+        assert_eq!(
+            complex.flip_oracle(&strict, &flip).unwrap_err(),
+            Error::PredicateUndecided {
+                predicate,
+                refinement
+            }
+        );
+        #[cfg(feature = "serde")]
+        {
+            let mut json = serde_json::to_value(&report).unwrap();
+            let decoded: BistellarFlipReportD = serde_json::from_value(json.clone()).unwrap();
+            assert_eq!(decoded, report);
+            json.as_object_mut().unwrap().remove("refinement");
+            assert_eq!(
+                json,
+                serde_json::json!({
+                    "p": 2, "q": 2,
+                    "removed_cells": [], "inserted_cells": [],
+                    "blocks_delaunay": false,
+                    "predicate_undecided": "D-dimensional orientation",
+                    "reason": "D-dimensional orientation",
+                })
+            );
+            let legacy: BistellarFlipReportD = serde_json::from_value(json).unwrap();
+            assert_eq!(legacy.undecided_predicate(), Some(predicate));
+            assert_eq!(legacy.refinement(), None);
+        }
     }
 
     /// Verify that a proposed collinear replacement fails before its in-sphere verdict.
@@ -3044,7 +3227,10 @@ mod tests {
             "probe"
         );
         assert_eq!(
-            error_reason(Error::PredicateUndecided { predicate: "probe" }),
+            error_reason(Error::PredicateUndecided {
+                predicate: "probe",
+                refinement: None
+            }),
             "probe"
         );
 

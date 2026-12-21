@@ -33,7 +33,7 @@ impl MeshContext {
 pub enum MeshCertainty {
     /// Every consumed predicate was exact or certified.
     Certified,
-    /// At least one decision consumed the policy-authorized 512-bit terminal.
+    /// At least one decision consumed the authorized terminal at precision exponent -512.
     Approximate512Consumed,
 }
 
@@ -54,12 +54,13 @@ impl<T> MeshOutcome<T> {
         Self { value, certainty }
     }
 
-    /// Transform the completed value without changing its certainty.
+    /// Transform the value while carrying its existing receipt. Any further
+    /// decisions made inside the closure require separate accounting.
     pub fn map<U>(self, map: impl FnOnce(T) -> U) -> MeshOutcome<U> {
         MeshOutcome::new(map(self.value), self.certainty)
     }
 
-    /// Consume the outcome and return its value.
+    /// Return the value and discard the operation-local certainty receipt.
     pub fn into_value(self) -> T {
         self.value
     }
@@ -161,19 +162,31 @@ impl DecisionContext {
         }
     }
 
-    /// Consume one required Hyperlimit decision.
+    /// Attach the operation's predicate name to an unresolved Hyperlimit request.
     pub(crate) fn decide<T>(
         &self,
         outcome: PredicateOutcome<T>,
         predicate: &'static str,
     ) -> HypermeshResult<T> {
-        self.probe(outcome)
-            .ok_or(HypermeshError::PredicateUndecided { predicate })
+        self.resolve(outcome)
+            .map_err(|request| HypermeshError::PredicateUndecided {
+                predicate,
+                refinement: Some(request),
+            })
     }
 
     /// Consume one optional decision while allowing a caller to try another
     /// sufficient proof path when this predicate is undecided.
     pub(crate) fn probe<T>(&self, outcome: PredicateOutcome<T>) -> Option<T> {
+        self.resolve(outcome).ok()
+    }
+
+    /// Consume a decision or retain its request while another component can
+    /// still prove a composite result. An unknown leaves certainty unchanged.
+    pub(crate) fn resolve<T>(
+        &self,
+        outcome: PredicateOutcome<T>,
+    ) -> Result<T, hyperlimit::PredicateRefinement> {
         match outcome {
             PredicateOutcome::Decided {
                 value, certainty, ..
@@ -181,9 +194,11 @@ impl DecisionContext {
                 if certainty == Certainty::Approximate {
                     self.certainty.set(MeshCertainty::Approximate512Consumed);
                 }
-                Some(value)
+                Ok(value)
             }
-            PredicateOutcome::Unknown { .. } => None,
+            PredicateOutcome::Unknown { needed, stage } => {
+                Err(hyperlimit::PredicateRefinement { needed, stage })
+            }
         }
     }
 }
@@ -234,6 +249,27 @@ impl CertaintyFact {
 /// Receipt-scope and compact storage regressions.
 mod tests {
     use super::*;
+
+    /// Required decisions retain the unresolved capability and the stopping stage.
+    #[test]
+    fn mesh_decisions_retain_refinement_diagnostics() {
+        use hyperlimit::{Escalation, RefinementNeed};
+        let ctx = DecisionContext::new(&MeshContext::new(PredicatePolicy::STRICT));
+        let failure = |needed, stage| {
+            ctx.decide(PredicateOutcome::<()>::unknown(needed, stage), "probe")
+                .unwrap_err()
+        };
+        let first = failure(RefinementNeed::ExactArithmetic, Escalation::Filter);
+        assert_ne!(
+            first,
+            failure(RefinementNeed::RealRefinement, Escalation::Filter)
+        );
+        assert_ne!(
+            first,
+            failure(RefinementNeed::ExactArithmetic, Escalation::Undecided)
+        );
+        assert_eq!(ctx.certainty(), MeshCertainty::Certified);
+    }
 
     /// Nested evidence is local to each result and the enclosing aggregate
     /// survives a typed error or, on unwind-enabled targets, a panic.

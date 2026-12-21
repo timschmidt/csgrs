@@ -13,11 +13,14 @@ pub enum Error {
         /// Original scalar-domain, certification or resource diagnostic.
         hyperreal::Problem,
     ),
-    /// The requested policy left a decision unresolved. The error records the
-    /// consuming predicate name, without the lower-level refinement history.
+    /// The selected policy could not settle a required decision.
     PredicateUndecided {
-        /// Predicate or Real decision that failed.
+        /// Predicate or construction whose result the operation required.
         predicate: &'static str,
+        /// One unresolved Hyperlimit request, if available. A composite
+        /// decision can lack a single request, for example when a qualified
+        /// zero cannot justify division. This field carries no work budget.
+        refinement: Option<hyperlimit::PredicateRefinement>,
     },
     /// Input data violates the API contract.
     InvalidInput {
@@ -49,8 +52,15 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Scalar(problem) => write!(f, "coordinate construction failed: {problem}"),
-            Self::PredicateUndecided { predicate } => {
-                write!(f, "predicate could not be decided: {predicate}")
+            Self::PredicateUndecided {
+                predicate,
+                refinement,
+            } => {
+                write!(f, "predicate could not be decided: {predicate}")?;
+                if let Some(request) = refinement {
+                    write!(f, " ({request})")?;
+                }
+                Ok(())
             }
             Self::InvalidInput { reason } => write!(f, "invalid input: {reason}"),
             Self::EarcutCounterOverflow => write!(f, "earcut diagnostic count exceeds u64"),
@@ -65,10 +75,14 @@ impl fmt::Display for Error {
 }
 
 impl std::error::Error for Error {
-    /// Expose the original scalar or collection reservation failure when available.
+    /// Expose the original scalar, predicate or collection reservation diagnostic.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Scalar(problem) => Some(problem),
+            Self::PredicateUndecided {
+                refinement: Some(request),
+                ..
+            } => Some(request),
             Self::ReservationFailed { source, .. } => Some(source),
             _ => None,
         }

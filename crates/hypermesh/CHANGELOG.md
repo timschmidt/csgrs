@@ -2,6 +2,12 @@
 
 ## [0.1.0] - Unreleased
 
+- Keep unresolved predicate requests in mesh decisions, including
+  projected triangulations and hull construction. See the
+  [error migration](../../docs/MIGRATIONS.md#predicate-refinement-diagnostics-2026-12-21).
+- Correct the messages for empty input and mismatched point counts
+  when constructing a hull from points and retained coordinate identities.
+
 - Complete strict [symbolic point contact](FUTURE_WORK.md#coordinate-drop-projection-and-symbolic-point-contact)
   by trying later projection axes, testing all source faces when winding
   bounds are undecided and retaining source corner incidence until clipping

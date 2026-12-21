@@ -287,7 +287,7 @@ pub(crate) fn mesh_winding_number_decision(
         .ok_or(HypermeshError::CapacityOverflow {
             operation: "mesh winding rays",
         })?;
-    let mut unknown = false;
+    let mut unresolved = None;
     'directions: for parameter in 0..candidates {
         check_cancelled()?;
         let t =
@@ -319,8 +319,8 @@ pub(crate) fn mesh_winding_number_decision(
                         reason: "mesh winding query lies on a source triangle",
                     });
                 }
-                Err(HypermeshError::PredicateUndecided { .. }) => {
-                    unknown = true;
+                Err(HypermeshError::PredicateUndecided { refinement, .. }) => {
+                    unresolved.get_or_insert(refinement);
                     continue 'directions;
                 }
                 Err(error) => return Err(error),
@@ -329,9 +329,10 @@ pub(crate) fn mesh_winding_number_decision(
         decisions.absorb(local.certainty());
         return Ok(winding);
     }
-    if unknown {
+    if let Some(refinement) = unresolved {
         Err(HypermeshError::PredicateUndecided {
             predicate: "mesh point winding",
+            refinement,
         })
     } else {
         Err(HypermeshError::SurfaceArrangementFailed {

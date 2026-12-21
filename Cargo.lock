@@ -2704,6 +2704,7 @@ dependencies = [
  "proptest",
  "rayon",
  "robust",
+ "serde",
  "serde_json",
 ]
 

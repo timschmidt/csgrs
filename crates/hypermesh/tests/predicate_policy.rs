@@ -36,10 +36,15 @@ fn point_classification_reports_terminal_policy_consumption() {
     let plane = Plane::axis_aligned(0, left);
     let point = Point3::new(right, Real::zero(), Real::zero());
 
-    assert!(matches!(
-        classify_point(&STRICT, &point, &plane),
-        Err(HypermeshError::PredicateUndecided { .. })
-    ));
+    let error = classify_point(&STRICT, &point, &plane).unwrap_err();
+    assert!(matches!(error, HypermeshError::PredicateUndecided { .. }));
+    assert_eq!(
+        std::error::Error::source(&error).unwrap().downcast_ref(),
+        Some(&hyperlimit::PredicateRefinement {
+            needed: hyperlimit::RefinementNeed::RealRefinement,
+            stage: hyperlimit::Escalation::Undecided,
+        })
+    );
 
     let outcome = classify_point(&APPROXIMATE, &point, &plane).unwrap();
     assert_eq!(outcome.value, Classification::On);
@@ -182,7 +187,13 @@ fn reflection_normal_domain_obeys_the_selected_policy() {
 
     assert!(matches!(
         plane.reflection_matrix(&STRICT),
-        Err(HypermeshError::PredicateUndecided { .. })
+        Err(HypermeshError::PredicateUndecided {
+            predicate: "plane normal nonzero",
+            refinement: Some(hyperlimit::PredicateRefinement {
+                needed: hyperlimit::RefinementNeed::RealRefinement,
+                stage: hyperlimit::Escalation::Undecided,
+            })
+        })
     ));
     assert_eq!(
         plane.reflection_matrix(&APPROXIMATE),
@@ -223,7 +234,8 @@ fn projective_transform_finiteness_obeys_the_selected_policy() {
     assert_eq!(
         mesh.try_transformed(&APPROXIMATE, &matrix),
         Err(HypermeshError::PredicateUndecided {
-            predicate: "nonzero homogeneous weight"
+            predicate: "nonzero homogeneous weight",
+            refinement: None
         })
     );
 }
@@ -371,7 +383,8 @@ fn empty_and_invalid_projective_polygon_queries_remain_distinct() {
             assert_eq!(
                 query(polygon, &APPROXIMATE, &invalid),
                 Err(HypermeshError::PredicateUndecided {
-                    predicate: "nonzero homogeneous weight"
+                    predicate: "nonzero homogeneous weight",
+                    refinement: None
                 })
             );
             let finite = HomogeneousPoint3::new(1.into(), 1.into(), 0.into(), 1.into());

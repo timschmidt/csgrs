@@ -334,24 +334,27 @@ fn source_is_full_dimensional(
     let triangle = source.triangles[0];
     let [a, b, c] = source.triangle_points(triangle)?;
     let coplanar = decisions.isolated();
-    let mut unknown = false;
+    let mut unresolved = None;
     for (index, point) in source.positions.iter().enumerate() {
         if triangle.indices().contains(&index) {
             continue;
         }
         let local = decisions.isolated();
-        match local.probe(hyperlimit::orient3(a, b, c, point, decisions.policy())) {
-            Some(hyperlimit::Sign::Zero) => coplanar.absorb(local.certainty()),
-            Some(hyperlimit::Sign::Positive | hyperlimit::Sign::Negative) => {
+        match local.resolve(hyperlimit::orient3(a, b, c, point, decisions.policy())) {
+            Ok(hyperlimit::Sign::Zero) => coplanar.absorb(local.certainty()),
+            Ok(hyperlimit::Sign::Positive | hyperlimit::Sign::Negative) => {
                 decisions.absorb(local.certainty());
                 return Ok(true);
             }
-            None => unknown = true,
+            Err(request) => {
+                unresolved.get_or_insert(request);
+            }
         }
     }
-    if unknown {
+    if let Some(request) = unresolved {
         Err(HypermeshError::PredicateUndecided {
             predicate: "Minkowski source dimension",
+            refinement: Some(request),
         })
     } else {
         decisions.absorb(coplanar.certainty());

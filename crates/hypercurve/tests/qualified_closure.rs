@@ -248,7 +248,10 @@ fn linear_profile_replays_the_qualified_seam() {
                 if policy == PredicatePolicy::STRICT {
                     assert!(matches!(
                         mesh,
-                        Err(hypertri::Error::PredicateUndecided { .. })
+                        Err(hypertri::Error::PredicateUndecided {
+                            predicate: "contour junction",
+                            refinement: None,
+                        })
                     ));
                 } else {
                     let mesh = mesh.unwrap();

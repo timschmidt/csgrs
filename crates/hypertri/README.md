@@ -160,8 +160,10 @@ Every predicate-bearing operation takes a [`TriangulationContext`] selecting
 either `PredicatePolicy::STRICT` or `PredicatePolicy::APPROXIMATE_512`.
 Successful operations return a [`TriangulationOutcome`]. Its `certainty` is
 `Certified` unless at least one decision consumed the policy-authorized
-512-bit terminal approximation. Strict mode returns
-`Error::PredicateUndecided` at that same boundary.
+terminal approximation at precision exponent -512. If a required decision
+remains unresolved, `Error::PredicateUndecided` records its name and any
+available Hyperlimit refinement request. An approximate zero can still
+prevent construction of a unique line intersection.
 
 ### Build 2D Delaunay topology (`cdt`)
 

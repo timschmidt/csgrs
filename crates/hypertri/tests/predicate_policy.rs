@@ -71,7 +71,11 @@ fn runtime_cdt_preserves_the_ring_opening_receipt() {
     assert!(matches!(
         hypertri::runtime::triangulate_polygon_points(&STRICT, &points, &[], options),
         Err(Error::PredicateUndecided {
-            predicate: "point2_equal"
+            predicate: "point2_equal",
+            refinement: Some(hyperlimit::PredicateRefinement {
+                needed: hyperlimit::RefinementNeed::RealRefinement,
+                stage: hyperlimit::Escalation::Undecided,
+            })
         })
     ));
     let result =
@@ -259,7 +263,11 @@ fn closed_polygon_legalization_carries_its_circle_receipt() {
         matches!(
             strict,
             Err(Error::PredicateUndecided {
-                predicate: "incircle2"
+                predicate: "incircle2",
+                refinement: Some(hyperlimit::PredicateRefinement {
+                    needed: hyperlimit::RefinementNeed::RealRefinement,
+                    stage: hyperlimit::Escalation::Undecided,
+                })
             })
         ),
         "{strict:?}"

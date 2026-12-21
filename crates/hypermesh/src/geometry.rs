@@ -29,9 +29,10 @@ pub(crate) fn zero_weight_error(
     if certainty == MeshCertainty::Approximate512Consumed {
         return HypermeshError::PredicateUndecided {
             predicate: "nonzero homogeneous weight",
+            refinement: None,
         };
     }
-    let mut unresolved = false;
+    let mut unresolved = None;
     for coordinate in [&point.x, &point.y, &point.z] {
         match hyperlimit::classify_real_sign(coordinate, hyperlimit::PredicatePolicy::STRICT) {
             hyperlimit::PredicateOutcome::Decided {
@@ -39,12 +40,15 @@ pub(crate) fn zero_weight_error(
                 ..
             } => {}
             hyperlimit::PredicateOutcome::Decided { .. } => return HypermeshError::PointAtInfinity,
-            hyperlimit::PredicateOutcome::Unknown { .. } => unresolved = true,
+            hyperlimit::PredicateOutcome::Unknown { needed, stage } => {
+                unresolved.get_or_insert(hyperlimit::PredicateRefinement { needed, stage });
+            }
         }
     }
-    if unresolved {
+    if let Some(request) = unresolved {
         HypermeshError::PredicateUndecided {
             predicate: "nonzero homogeneous direction",
+            refinement: Some(request),
         }
     } else {
         HypermeshError::InvalidHomogeneousPoint
@@ -414,27 +418,28 @@ impl Plane {
         Ok(decisions.finish(valid))
     }
 
-    /// Decides whether the normal is non-zero, preserving exhausted predicate
-    /// certainty for geometry-producing callers.
+    /// Retain the first unresolved component request unless another component
+    /// proves the normal nonzero.
     #[inline]
     pub(crate) fn decide_is_valid(
         &self,
         decisions: &DecisionContext,
     ) -> crate::error::HypermeshResult<bool> {
-        let mut saw_unknown = false;
+        let mut unresolved = None;
         for component in [&self.normal.x, &self.normal.y, &self.normal.z] {
             match crate::predicate::classify_real(decisions, component) {
                 Ok(Classification::Negative | Classification::Positive) => return Ok(true),
                 Ok(Classification::On) => {}
-                Err(crate::error::HypermeshError::PredicateUndecided { .. }) => {
-                    saw_unknown = true;
+                Err(crate::error::HypermeshError::PredicateUndecided { refinement, .. }) => {
+                    unresolved.get_or_insert(refinement);
                 }
                 Err(error) => return Err(error),
             }
         }
-        if saw_unknown {
+        if let Some(refinement) = unresolved {
             Err(crate::error::HypermeshError::PredicateUndecided {
                 predicate: "plane normal nonzero",
+                refinement,
             })
         } else {
             Ok(false)

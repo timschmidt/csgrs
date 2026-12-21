@@ -12,8 +12,11 @@
 //! [`MeshContext`] selects the policy for mesh decisions. Under
 //! [`PredicatePolicy::STRICT`], a required sign must be certified. Under
 //! [`PredicatePolicy::APPROXIMATE_512`], the operation may consume a
-//! deterministic 512-bit terminal decision. The [`MeshOutcome`] reports
+//! terminal decision at precision exponent -512. The [`MeshOutcome`] reports
 //! which occurred. The batch also carries the inputs’ [`ConstructionEvidence`].
+//! [`HypermeshError::PredicateUndecided`] names the required decision and
+//! retains a Hyperlimit refinement request when available. A request for
+//! further refinement alone cannot establish resource exhaustion.
 //!
 //! Cell truth selects the Boolean boundary. Output certification rejects
 //! degenerate, duplicate, open, or directionally unbalanced triangles.

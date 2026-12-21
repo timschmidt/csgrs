@@ -2828,18 +2828,21 @@ impl CoplanarClassificationMatrix<'_, '_, '_> {
             return Ok(false);
         }
 
-        let mut saw_unknown = false;
+        let mut unresolved = None;
         for edge in 0..self.edges.len() {
             match self.classification(edge, vertex) {
                 Ok(Classification::Positive) => return Ok(false),
                 Ok(Classification::Negative | Classification::On) => {}
-                Err(HypermeshError::PredicateUndecided { .. }) => saw_unknown = true,
+                Err(HypermeshError::PredicateUndecided { refinement, .. }) => {
+                    unresolved.get_or_insert(refinement);
+                }
                 Err(error) => return Err(error),
             }
         }
-        if saw_unknown {
+        if let Some(refinement) = unresolved {
             Err(HypermeshError::PredicateUndecided {
                 predicate: "affine point/polygon containment",
+                refinement,
             })
         } else {
             Ok(true)
@@ -4036,11 +4039,15 @@ fn support_line_order_axis(
         ),
     ];
     let mut unresolved = 0_u8;
+    let mut refinement = None;
     for (index, &(axis, a, b, c, d)) in components.iter().enumerate() {
         match probe_two_product_difference_strict(decisions, a, b, c, d) {
-            Some(Classification::Negative | Classification::Positive) => return Ok(Some(axis)),
-            Some(Classification::On) => {}
-            None => unresolved |= 1 << index,
+            Ok(Classification::Negative | Classification::Positive) => return Ok(Some(axis)),
+            Ok(Classification::On) => {}
+            Err(request) => {
+                refinement.get_or_insert(request);
+                unresolved |= 1 << index;
+            }
         }
     }
     if unresolved == 0 {
@@ -4049,6 +4056,7 @@ fn support_line_order_axis(
     if decisions.policy() == hyperlimit::PredicatePolicy::STRICT {
         return Err(HypermeshError::PredicateUndecided {
             predicate: "polygon support-plane parallelism",
+            refinement,
         });
     }
 
@@ -4074,13 +4082,13 @@ fn probe_two_product_difference_strict(
     b: &Real,
     c: &Real,
     d: &Real,
-) -> Option<Classification> {
+) -> Result<Classification, hyperlimit::PredicateRefinement> {
     if let Some(classification) = classify_exact_two_product_difference(a, b, c, d) {
-        return Some(classification);
+        return Ok(classification);
     }
     let value = Real::signed_product_sum([true, false], [[a, b], [c, d]]);
     decisions
-        .probe(hyperlimit::classify_real_sign(
+        .resolve(hyperlimit::classify_real_sign(
             &value,
             hyperlimit::PredicatePolicy::STRICT,
         ))
@@ -4811,7 +4819,10 @@ mod tests {
                     &unresolved.normal.z,
                     &right.normal.y
                 ),
-                None
+                Err(hyperlimit::PredicateRefinement {
+                    needed: hyperlimit::RefinementNeed::RealRefinement,
+                    stage: hyperlimit::Escalation::Undecided,
+                })
             );
             for left in [&original, &unresolved] {
                 assert!(matches!(

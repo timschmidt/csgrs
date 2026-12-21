@@ -114,7 +114,7 @@ pub enum HypermeshError {
         /// Number of vertices in the input slice.
         vertex_count: usize,
     },
-    /// A mesh operation needs at least one point.
+    /// An operation requiring a nonempty collection received no elements.
     EmptyInput,
     /// The selected policy classified a lower box endpoint above its upper endpoint.
     InvertedBounds {
@@ -130,12 +130,12 @@ pub enum HypermeshError {
         /// Weakest decision consumed up to the rejecting test.
         certainty: crate::MeshCertainty,
     },
-    /// A query supplied a point slice different from the one used to build an
-    /// acceleration structure.
+    /// A point query, approximate key table or coordinate identity table
+    /// has the wrong length. This check alone cannot detect reordered points.
     PointCountMismatch {
-        /// Point count retained by the acceleration structure.
+        /// Number of indexed points or input points requiring a row.
         expected: usize,
-        /// Point count supplied to the query.
+        /// Number of supplied query points, keys or identity rows.
         actual: usize,
     },
     /// Boolean output triangles and their provenance rows are not parallel.
@@ -199,15 +199,23 @@ pub enum HypermeshError {
     WindingOverflow,
     /// A convex hull requires a three-dimensional point set.
     DegeneratePointSet,
-    /// A numeric predicate could not be decided under the selected policy.
+    /// The selected policy could not settle a required decision.
     PredicateUndecided {
-        /// Predicate or construction decision that failed.
+        /// Predicate or construction whose result the operation required.
         predicate: &'static str,
+        /// One unresolved Hyperlimit request, if available. A composite
+        /// decision can lack a single request, for example when a qualified
+        /// zero cannot justify division. This field carries no work budget.
+        refinement: Option<hyperlimit::PredicateRefinement>,
     },
     /// Convex hull construction could not certify a required predicate.
     ConvexHullPredicate {
         /// Hull stage that required the undecidable predicate.
         stage: &'static str,
+        /// Underlying predicate or composite decision used by this stage.
+        predicate: &'static str,
+        /// Outstanding request, when the failing decision supplied one.
+        refinement: Option<hyperlimit::PredicateRefinement>,
     },
     /// An individual input mesh has no positions or no triangles.
     EmptyMesh {
@@ -316,10 +324,10 @@ impl fmt::Display for HypermeshError {
                 };
                 write!(f, "{message} ({certainty:?})")
             }
-            Self::EmptyInput => f.write_str("input mesh set is empty"),
+            Self::EmptyInput => f.write_str("mesh operation received empty input"),
             Self::PointCountMismatch { expected, actual } => write!(
                 f,
-                "point acceleration structure contains {expected} points but query supplied {actual}"
+                "point count mismatch (expected {expected}, received {actual})"
             ),
             Self::TriangleSourceCountMismatch { triangles, sources } => write!(
                 f,
@@ -360,11 +368,29 @@ impl fmt::Display for HypermeshError {
             Self::DegeneratePointSet => {
                 f.write_str("convex hull input does not span three dimensions")
             }
-            Self::PredicateUndecided { predicate } => {
-                write!(f, "predicate could not be decided: {predicate}")
+            Self::PredicateUndecided {
+                predicate,
+                refinement,
+            } => {
+                write!(f, "predicate could not be decided: {predicate}")?;
+                if let Some(request) = refinement {
+                    write!(f, " ({request})")?;
+                }
+                Ok(())
             }
-            Self::ConvexHullPredicate { stage } => {
-                write!(f, "convex hull could not certify predicate during {stage}")
+            Self::ConvexHullPredicate {
+                stage,
+                predicate,
+                refinement,
+            } => {
+                write!(
+                    f,
+                    "convex hull could not certify {predicate} during {stage}"
+                )?;
+                if let Some(request) = refinement {
+                    write!(f, " ({request})")?;
+                }
+                Ok(())
             }
             Self::EmptyMesh { mesh_index } => {
                 write!(f, "input mesh {mesh_index} has no positions or triangles")
@@ -418,7 +444,7 @@ impl fmt::Display for HypermeshError {
 }
 
 impl Error for HypermeshError {
-    /// Return the originating scalar or reservation failure when supplied.
+    /// Return the originating scalar, predicate or reservation diagnostic when supplied.
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::TriangulationScalar(problem)
@@ -427,6 +453,14 @@ impl Error for HypermeshError {
             | Self::SectionEdgeScalar {
                 source: problem, ..
             } => Some(problem),
+            Self::PredicateUndecided {
+                refinement: Some(request),
+                ..
+            }
+            | Self::ConvexHullPredicate {
+                refinement: Some(request),
+                ..
+            } => Some(request),
             Self::ReservationFailed { source, .. } => Some(source),
             _ => None,
         }

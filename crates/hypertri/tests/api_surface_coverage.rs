@@ -45,7 +45,11 @@ fn square() -> Vec<Point2> {
 /// Check error messages, sign reversal, ring ranges and polygon input facts and ownership.
 fn public_error_polygon_and_value_surfaces_are_executable() {
     assert_eq!(
-        Error::PredicateUndecided { predicate: "probe" }.to_string(),
+        Error::PredicateUndecided {
+            predicate: "probe",
+            refinement: None
+        }
+        .to_string(),
         "predicate could not be decided: probe"
     );
     assert_eq!(

@@ -86,7 +86,8 @@ impl PredicateEvaluator {
     }
 
     #[cfg(any(feature = "earcut", feature = "cdt", feature = "nd"))]
-    /// Consume a decided value, recording any approximate terminal. An unknown outcome returns the caller’s predicate name.
+    /// Record a consumed approximate terminal. If the decision is unavailable,
+    /// keep the classifier's requested capability and stage with the caller's name.
     pub(crate) fn decide<T>(
         &self,
         outcome: PredicateOutcome<T>,
@@ -102,7 +103,10 @@ impl PredicateEvaluator {
                 }
                 Ok(value)
             }
-            PredicateOutcome::Unknown { .. } => Err(Error::PredicateUndecided { predicate }),
+            PredicateOutcome::Unknown { needed, stage } => Err(Error::PredicateUndecided {
+                predicate,
+                refinement: Some(hyperlimit::PredicateRefinement { needed, stage }),
+            }),
         }
     }
 
@@ -131,11 +135,9 @@ impl PredicateEvaluator {
     }
 
     #[cfg(any(feature = "earcut", feature = "cdt"))]
-    /// Form the scalar quotient or return the triangulation input error for a failed Real division.
+    /// Form the quotient and preserve the scalar cause if division fails.
     pub(crate) fn div(left: &Real, right: &Real) -> Result<Real> {
-        (left / right).map_err(|_| Error::InvalidInput {
-            reason: "Real division failed",
-        })
+        (left / right).map_err(Error::Scalar)
     }
 
     #[cfg(feature = "earcut")]
@@ -348,7 +350,11 @@ mod tests {
                 assert_eq!(
                     result,
                     Err(Error::PredicateUndecided {
-                        predicate: "orient2"
+                        predicate: "orient2",
+                        refinement: Some(hyperlimit::PredicateRefinement {
+                            needed: hyperlimit::RefinementNeed::RealRefinement,
+                            stage: hyperlimit::Escalation::Undecided,
+                        })
                     })
                 );
             } else {
@@ -383,14 +389,39 @@ mod tests {
         );
     }
 
+    /// The same operation can stop for different reasons, or at different stages.
     #[test]
-    /// Map division by zero to the documented triangulation error.
-    fn predicate_evaluator_maps_real_division_failure() {
+    fn predicate_evaluator_retains_refinement_diagnostics() {
+        use hyperlimit::{Escalation, RefinementNeed};
+        let evaluator = evaluator();
+        let failure = |needed, stage| {
+            evaluator
+                .decide(PredicateOutcome::<()>::unknown(needed, stage), "probe")
+                .unwrap_err()
+        };
+        let first = failure(RefinementNeed::RealRefinement, Escalation::Filter);
+        assert_ne!(
+            first,
+            failure(RefinementNeed::Unsupported, Escalation::Filter)
+        );
+        assert_ne!(
+            first,
+            failure(RefinementNeed::RealRefinement, Escalation::Undecided)
+        );
         assert_eq!(
-            PredicateEvaluator::div(&Real::one(), &Real::zero()),
-            Err(Error::InvalidInput {
-                reason: "Real division failed"
-            })
+            evaluator.finish(()).certainty,
+            TriangulationCertainty::Certified
+        );
+    }
+
+    #[test]
+    /// Preserve the scalar division error for callers inspecting the source chain.
+    fn predicate_evaluator_maps_real_division_failure() {
+        let error = PredicateEvaluator::div(&Real::one(), &Real::zero()).unwrap_err();
+        assert_eq!(error, Error::Scalar(hyperreal::Problem::DivideByZero));
+        assert_eq!(
+            std::error::Error::source(&error).unwrap().downcast_ref(),
+            Some(&hyperreal::Problem::DivideByZero)
         );
     }
 
@@ -482,7 +513,11 @@ mod tests {
         assert!(matches!(
             crate::predicates::points_equal(&strict_evaluator, &left_point, &right_point),
             Err(Error::PredicateUndecided {
-                predicate: "point2_equal"
+                predicate: "point2_equal",
+                refinement: Some(hyperlimit::PredicateRefinement {
+                    needed: hyperlimit::RefinementNeed::RealRefinement,
+                    stage: hyperlimit::Escalation::Undecided,
+                })
             })
         ));
         assert_eq!(

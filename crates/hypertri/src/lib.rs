@@ -12,6 +12,9 @@
 //! A triangulation outcome reports the weakest predicate decision it consumed. Under
 //! `APPROXIMATE_512` this can include an approximate terminal. Indexed output
 //! and validation reports describe the input presented to that operation.
+//! [`Error::PredicateUndecided`] identifies the required decision. When
+//! Hyperlimit returns an unresolved request, the error retains its capability
+//! and stage. A request alone gives no guarantee that further work will suffice.
 
 #[cfg(feature = "cdt")]
 pub mod cdt;

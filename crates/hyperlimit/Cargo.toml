@@ -22,6 +22,7 @@ all-features = true
 hyperreal = { version = "0.14.0", path = "../hyperreal" }
 hyperlattice = { version = "0.7.0", path = "../hyperlattice" }
 rayon = { version = "1.10", optional = true }
+serde = { version = "1.0.228", features = ["derive"], optional = true }
 
 [dev-dependencies]
 apfp = "0.1.1"
@@ -46,7 +47,7 @@ default = ["std"]
 std = []
 dispatch-trace = ["hyperreal/dispatch-trace"]
 parallel = ["std", "dep:rayon"]
-serde = ["hyperreal/serde", "hyperlattice/serde"]
+serde = ["dep:serde", "hyperreal/serde", "hyperlattice/serde"]
 
 [[example]]
 name = "allocation_profile"

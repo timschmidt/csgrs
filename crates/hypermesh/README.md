@@ -22,11 +22,16 @@ Hyperlimit policy:
 - `PredicatePolicy::STRICT` consumes only exact or certified decisions. If a
   required decision cannot be certified, the operation returns a typed error.
 - `PredicatePolicy::APPROXIMATE_512` uses the same cascade and may terminate in
-  Hyperlimit's deterministic 512-bit equality/sign decision.
+  Hyperlimit's equality or sign decision at precision exponent -512.
 
 Successful operations return `MeshOutcome<T>`. Its `MeshCertainty` is
 `Approximate512Consumed` if any required decision used that terminal; it is
 otherwise `Certified`. No internal default changes predicate semantics.
+
+`HypermeshError::PredicateUndecided` names the required decision.
+`ConvexHullPredicate` also identifies the hull stage. Inspect
+`refinement` for the capability and dispatch stage of an unresolved
+predicate when available. The request alone gives no work or memory bound.
 
 ## Boolean pipeline
 

@@ -2777,7 +2777,7 @@ fn seed_surface_cell_winding(
         .ok_or(HypermeshError::CapacityOverflow {
             operation: "surface cell seed direction candidates",
         })?;
-    let mut saw_unknown = false;
+    let mut unresolved = None;
     let mut try_direction =
         |primary_axis: usize, direction: &Vector3| -> HypermeshResult<Option<(u32, Vec<i32>)>> {
             let local = decisions.isolated();
@@ -2802,8 +2802,8 @@ fn seed_surface_cell_winding(
                     Ok(Some(result))
                 }
                 Ok(None) => Ok(None),
-                Err(HypermeshError::PredicateUndecided { .. }) => {
-                    saw_unknown = true;
+                Err(HypermeshError::PredicateUndecided { refinement, .. }) => {
+                    unresolved.get_or_insert(refinement);
                     Ok(None)
                 }
                 Err(error) => Err(error),
@@ -2838,9 +2838,10 @@ fn seed_surface_cell_winding(
             return Ok(result);
         }
     }
-    if saw_unknown {
+    if let Some(refinement) = unresolved {
         Err(HypermeshError::PredicateUndecided {
             predicate: "surface cell seed direction separation",
+            refinement,
         })
     } else {
         Err(HypermeshError::SurfaceArrangementFailed {
@@ -4717,7 +4718,7 @@ fn lift_planar_point(
     })
 }
 
-/// Carry predicate names, scalar causes, count limits and reservation causes
+/// Carry predicate names and refinement requests, scalar causes, count limits and reservation causes
 /// across the planar triangulation boundary. Input and topology errors supply
 /// the arrangement diagnostic.
 pub(crate) fn map_triangulation_error(error: hypertri::Error) -> HypermeshError {
@@ -4732,9 +4733,13 @@ pub(crate) fn map_triangulation_error(error: hypertri::Error) -> HypermeshError 
             operation: "earcut diagnostic count",
         },
         hypertri::Error::Scalar(problem) => HypermeshError::TriangulationScalar(problem),
-        hypertri::Error::PredicateUndecided { predicate } => {
-            HypermeshError::PredicateUndecided { predicate }
-        }
+        hypertri::Error::PredicateUndecided {
+            predicate,
+            refinement,
+        } => HypermeshError::PredicateUndecided {
+            predicate,
+            refinement,
+        },
         hypertri::Error::InvalidInput { reason } => {
             HypermeshError::SurfaceArrangementFailed { reason }
         }
@@ -6089,6 +6094,40 @@ mod tests {
                 operation: "earcut diagnostic count",
             }
         );
+    }
+
+    /// The closing vertex equals the first by the sine addition identity.
+    /// Carry the strict refusal through the arrangement and retry with a terminal.
+    #[test]
+    fn triangulation_refinement_reaches_surface_arrangement() {
+        use std::error::Error;
+        let mut points = [(0, 0), (1, 0), (1, 1), (0, 1), (0, 0)]
+            .map(|(x, y)| hypertri::Point2::new(Real::from(x), Real::from(y)));
+        points[4].x = terminally_unresolved_zero();
+        let run = |policy| {
+            hypertri::earcut(&hypertri::TriangulationContext::new(policy), &points, &[])
+                .map_err(map_triangulation_error)
+        };
+        let error = run(hyperlimit::PredicatePolicy::STRICT).unwrap_err();
+        let request = hyperlimit::PredicateRefinement {
+            needed: hyperlimit::RefinementNeed::RealRefinement,
+            stage: hyperlimit::Escalation::Undecided,
+        };
+        assert_eq!(
+            error,
+            HypermeshError::PredicateUndecided {
+                predicate: "point2_equal",
+                refinement: Some(request),
+            }
+        );
+        assert_eq!(error.source().unwrap().downcast_ref(), Some(&request));
+        let retry = run(hyperlimit::PredicatePolicy::APPROXIMATE_512).unwrap();
+        assert_eq!(
+            retry.certainty,
+            hypertri::TriangulationCertainty::Approximate512Consumed
+        );
+        assert_eq!(retry.value.len(), 6);
+        assert_eq!(run(hyperlimit::PredicatePolicy::STRICT).unwrap_err(), error);
     }
 
     /// Preserve both the public variant and source of a projected coordinate failure.

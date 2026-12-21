@@ -28,7 +28,7 @@ impl TriangulationContext {
 pub enum TriangulationCertainty {
     /// Every consumed predicate was exact or certified.
     Certified,
-    /// At least one decision consumed the policy-authorized 512-bit terminal.
+    /// At least one decision consumed the authorized terminal at precision exponent -512.
     Approximate512Consumed,
 }
 

@@ -2,6 +2,9 @@
 
 ## [0.5.0] - Unreleased
 
+- Added `PredicateRefinement` to carry the capability and stage of a
+  single unknown predicate into errors and serialized reports.
+
 - Planar box intersections now retain zero extents decided while ordering
   corners. A contained point or segment counts as `Touching` even when
   structural checks were inconclusive. The facts overload ignores snapshot
