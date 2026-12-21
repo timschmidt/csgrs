@@ -118,12 +118,17 @@ impl Model {
         }
     }
 
-    /// Encodes the exact model into an untrusted archival carrier.
+    /// Encodes the complete model into an untrusted archival carrier.
+    ///
+    /// The archive preserves selected geometric definitions, such as roots and
+    /// source parameters. It does not record which solids or faces a [`BodySet`]
+    /// or [`SheetSet`] selected for an operation.
     pub fn to_raw(&self) -> Result<RawModel, PersistenceError> {
         self.inner.to_raw().map(|inner| RawModel { inner })
     }
 
-    /// Encodes deterministic exact JSON. Runtime identity is not serialized.
+    /// Encodes the complete [`Self::to_raw`] archive as deterministic exact JSON.
+    /// Validation after decoding creates a new revision with fresh entity identities.
     pub fn to_json(&self) -> Result<String, PersistenceError> {
         self.inner.to_json()
     }
@@ -158,6 +163,21 @@ impl BodySet {
     ///
     /// Geometry, selected roots and source parameters are retained without
     /// reconstruction. Other solids in the same model are not selected.
+    ///
+    /// ```
+    /// use hyperbrep::{BodySet, Point3, boolean, builder};
+    ///
+    /// let block = |x: i32| builder::cuboid(
+    ///     Point3::new(x.into(), 0.into(), 0.into()),
+    ///     Point3::new((x + 1).into(), 1.into(), 1.into()),
+    /// );
+    /// let pair = boolean::union(&block(0)?, &block(3)?)?;
+    /// let one = BodySet::from_solid(pair.bodies().next().unwrap());
+    /// assert_eq!(one.bodies().len(), 1);
+    /// assert_eq!(one.model().solids().len(), 2);
+    /// assert_eq!(one.model().to_json()?, pair.model().to_json()?);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn from_solid(solid: SolidRef<'_>) -> Self {
         Self {
             model: solid.model.clone(),
@@ -173,7 +193,8 @@ impl BodySet {
         }
     }
 
-    /// Borrows the immutable model containing these bodies.
+    /// Borrows the complete revision. [`Model::solids`] and [`Model::to_json`]
+    /// include unselected siblings. Use [`Self::bodies`] to visit only this operand.
     pub fn model(&self) -> &Model {
         &self.model
     }
@@ -230,7 +251,8 @@ impl SheetSet {
         }
     }
 
-    /// Borrows the immutable model containing these sheets.
+    /// Borrows the complete revision. Use [`Self::faces`] for the selection.
+    /// [`Model::to_json`] archives the model without the ordered face list of this set.
     pub fn model(&self) -> &Model {
         &self.model
     }

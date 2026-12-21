@@ -46432,6 +46432,52 @@ Local evidence branch `rustdoc-qualification-inputs-20261221` at
 `ae6fcbc1534411d8240976e4486899e3cdab870a` retains `docs/evidence/2026-12-21-qualification-inputs`
 (35 files, 257,637 bytes, digest `9f5c94c37177d39055b0a2fad37dbfdd6e7ceff6b5f59c08cb37a69bae9294dc`).
 
+## HyperBRep solid selections and native archives (21 December 2026)
+
+Reviewed `crates/hyperbrep/docs/history/README-2026-11-09.md` in full.
+Its body matches the README at `69ba87a4eaa46f5ac617c0d469107383769d5fee`
+after rebasing 24 local links. Checked seven anchors and 22 pinned evidence
+objects. The historical cuboid example ran against the current crate.
+Historical performance and qualification claims were not remeasured.
+
+Traced the selection and identity paths in `crates/hyperbrep/src/ownership/mod.rs`
+and `crates/hyperbrep/src/ownership/boolean.rs` through the set kernel,
+model iterators and native encoder. Reviewed the private pair, collection,
+bounds and invalid-index paths in `crates/hyperbrep/src/boolean_kernel/sets.rs`.
+Reviewed `crates/hyperbrep/tests/body_sets.rs`
+and `crates/hyperbrep/tests/support/body_sets.rs`. The old sibling test
+covers collection into a new model. The identity path can retain siblings
+outside the operand. Documented this boundary in the API,
+`crates/hyperbrep/README.md` and `crates/hyperbrep/docs/SELECTED_ARCHIVE.md`.
+The archive preserves geometric selections and the complete model.
+Callers must reselect the intended solid after validation.
+
+For P17–P19, P26–P27 and P35–P37 the new regression selects one of two
+disjoint prisms. Five Boolean identities preserve that selection. JSON
+replay into a new revision in the same process retains both volumes, 8 and
+16. Reselecting by interior point and cutting the larger prism leaves
+one body of volume 8 at the expected location. An isolated mutation
+returning both siblings on same-selection union failed at the body count.
+The new Rustdoc example exercises the same ownership boundary.
+`scripts/test-hyperbrep-fixture-rustdoc.py` now runs the kernel README
+alongside the four IO examples. The live example checks exact volume 30.
+An isolated expectation of 31 failed.
+
+Rust 1.95 passed the private invalid-index test with empty on either side,
+45 native integration tests, nine doctests, six STEP
+writer tests, the basic example, five private fixture renders, both
+README suites, all-feature all-target HyperBRep Clippy and workspace
+formatting. Nightly rendered the public and private all-feature library
+with warnings denied. The inventory covered 4,862 declarations, 191
+named exports and 170 implementation members. Checked 404 public and
+1,208 private derived method renderings. All 11 expanded body-set cases
+had documentation and passed. These are host checks. The owner waived
+the full workflow suite. No modeling behavior or archive format changed.
+
+Local evidence branch `rustdoc-body-selections-20261221` at
+`f0caff4492a8c70f8beccec9ab0abe9e64667334` retains `docs/evidence/2026-12-21-body-selections`
+(22 files, 51,328 bytes, digest `367d88a6fdf4d835b503d787929998c401b3f41366cb36c51c0f50d26b5ab3b0`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

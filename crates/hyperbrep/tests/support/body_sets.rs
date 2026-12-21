@@ -275,6 +275,49 @@ pub fn unselected_bodies_never_reappear() {
     assert!(!inside(&cut, &point(5, 1, 1)));
 }
 
+/// Select the larger prism, replay both prisms and reselect by interior point before cutting.
+pub fn identity_preserves_selection_but_archives_whole_model() {
+    let pair = rects(&[[0, 0, 2, 2], [4, 0, 8, 2]]);
+    let select_at = |model: &Model, x| {
+        let solid = model
+            .solids()
+            .find(|s| s.classify_point(&point(x, 1, 1)).unwrap() == SolidPointLocation::Inside)
+            .unwrap();
+        BodySet::from_solid(solid)
+    };
+    let right = select_at(pair.model(), 5);
+    let empty = BodySet::empty();
+    let retained = boolean::intersection(&right, &right).unwrap();
+    for result in [
+        boolean::union(&empty, &right).unwrap(),
+        boolean::union(&right, &empty).unwrap(),
+        boolean::difference(&right, &empty).unwrap(),
+        boolean::union(&right, &right).unwrap(),
+        retained.clone(),
+    ] {
+        assert!(result.model().same_revision(pair.model()));
+        assert_eq!(result.len(), 1);
+        assert_eq!(volume(&result), Real::from(16));
+        assert!(!inside(&result, &point(1, 1, 1)));
+        assert!(inside(&result, &point(5, 1, 1)));
+        assert!(result.into_model().same_revision(pair.model()));
+    }
+
+    let loaded = replay(&retained);
+    assert!(!loaded.same_revision(pair.model()));
+    assert_eq!(loaded.solids().count(), 2);
+    assert_eq!(loaded.to_json().unwrap(), pair.model().to_json().unwrap());
+    assert_eq!(volume(&select_at(&loaded, 1)), Real::from(8));
+    let selected = select_at(&loaded, 5);
+    assert_eq!(volume(&selected), Real::from(16));
+    let cut = boolean::difference(&selected, &cuboid(6, 9)).unwrap();
+    assert_eq!(cut.len(), 1);
+    assert_eq!(volume(&cut), Real::from(8));
+    assert!(!inside(&cut, &point(1, 1, 1)));
+    assert!(inside(&cut, &point(5, 1, 1)));
+    assert!(!inside(&cut, &point(7, 1, 1)));
+}
+
 /// Track translated prism material, a through-hole and an enclosed spherical void through composition.
 pub fn holes_symbolic_coordinates_and_cavities() {
     let outer = cuboid(0, 6);

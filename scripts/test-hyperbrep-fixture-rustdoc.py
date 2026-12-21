@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render private HyperBREP builders and run the STEP README from its crate directory.
+"""Render private HyperBRep builders and run the kernel and STEP examples in their crate directories.
 
 Rustdoc traverses the complete geometry graph for Grid and Staged auto traits.
 The library's recursion limit does not apply to integration tests or benchmarks.
@@ -69,23 +69,23 @@ def check():
                     raise SystemExit(f"{source} did not render {name}")
 
 
-def check_exchange_readme():
-    """Exercise fixture paths with the Markdown file as the source instead of src/lib.rs."""
+def check_readme(package, externs, minimum):
+    """Run Markdown examples with crate-relative paths and catch missing or ignored tests."""
     flags = dependency_flags(
-        ["cargo", "build", "--locked", "-p", "hyperbrep-io", "--lib"],
-        {"hyperbrep_io", "hyperbrep", "hyperreal"}, ".rlib",
+        ["cargo", "build", "--locked", "-p", package, "--lib"], externs, ".rlib",
     )
     result = subprocess.run(
         ["rustdoc", "--edition=2024", "--test", *flags, "README.md"],
-        cwd="crates/hyperbrep-io", stdout=subprocess.PIPE, text=True,
+        cwd=Path("crates") / package, stdout=subprocess.PIPE, text=True,
     )
     print(result.stdout, end="")
     result.check_returncode()
     passed = re.findall(r"test result: ok\. (\d+) passed; 0 failed; 0 ignored;", result.stdout)
-    if sum(map(int, passed)) < 4:
-        raise SystemExit("expected the four runnable HyperBRep IO README examples")
+    if sum(map(int, passed)) < minimum:
+        raise SystemExit(f"expected at least {minimum} runnable examples in {package}/README.md")
 
 
 if __name__ == "__main__":
     check()
-    check_exchange_readme()
+    check_readme("hyperbrep", {"hyperbrep"}, 1)
+    check_readme("hyperbrep-io", {"hyperbrep_io", "hyperbrep", "hyperreal"}, 4)

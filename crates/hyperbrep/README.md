@@ -48,7 +48,7 @@ let bodies = builder::cuboid(
     Point3::new(Real::from(2), Real::from(3), Real::from(5)),
 )?;
 let exact_volume = bodies.bodies().next().expect("one cuboid").volume()?;
-# let _ = exact_volume;
+assert_eq!(exact_volume, Real::from(30));
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
@@ -72,9 +72,13 @@ and explicit blockers. The [implementation ledger](docs/IMPLEMENTATION_STATUS.js
 records the same work; constructor or carrier inventories do not prove closure.
 The [architecture](docs/ARCHITECTURE.md) explains ownership and proof boundaries.
 
-`BodySet` Boolean operations consume and return body selections, including
-canonical empty and multiple-body results. Selected planar, analytic, spline
-and retained-source workflows support the operations declared in that matrix.
+`BodySet` Boolean operations act on the regularized union of the selected
+solids and can return zero, one or many bodies. Use `bodies()` to iterate
+the selection. A call to `BodySet::from_solid` shares the entire model, so
+`model().to_json()` also saves any unselected siblings.
+
+The matrix lists supported operations for planar, analytic, spline and
+retained-source workflows.
 A selected point or parameter need not have independent scalar coordinates.
 Checked native replay reconstructs the required geometry and topology evidence;
 see the [archive contract](docs/SELECTED_ARCHIVE.md).

@@ -19,10 +19,15 @@ fn disconnected_accumulation_removal_and_bridge() {
 fn overlapping_selections_follow_union_semantics() {
     cases::overlapping_selections_follow_union_semantics();
 }
-/// Exclude siblings outside the selection from results and replay.
+/// Collect only the participating solids when building a disjoint union.
 #[test]
 fn unselected_bodies_never_reappear() {
     cases::unselected_bodies_never_reappear();
+}
+/// Distinguish selected material from the complete revision saved by an identity result.
+#[test]
+fn identity_preserves_selection_but_archives_whole_model() {
+    cases::identity_preserves_selection_but_archives_whole_model();
 }
 /// Track holes and cavities under Boolean composition and exact translation.
 #[test]

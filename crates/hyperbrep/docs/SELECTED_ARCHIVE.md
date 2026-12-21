@@ -1,5 +1,12 @@
 # Selected geometry in archive version 17
 
+The archive stores a complete `Model`. Its `selection` graph describes exact
+geometric choices such as a root or a source parameter. It does not store
+the membership of a `BodySet` or `SheetSet`. For example, saving the model
+behind `BodySet::from_solid` includes every sibling solid. After validating
+the archive, identify the intended solid in the new revision and select it
+again before applying a Boolean.
+
 Version 17 adds `PointOnChord { chord, point }` to the selected-definition
 DAG. The chord is a typed backward reference to an oriented segment. The
 point retains its defining selected fields. Replay reconstructs that line,

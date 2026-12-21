@@ -22,17 +22,21 @@ fn bodies(result: ArenaBooleanResult) -> BodySet {
     }
 }
 
-/// Returns material belonging to either operand.
+/// Returns material in either selection, counting overlaps once.
+/// See [`boolean()`] for identity cases, supported geometry and failures.
 pub fn union(first: &BodySet, second: &BodySet) -> Result<BodySet, BooleanError> {
     boolean(first, second, BooleanOperation::Union)
 }
 
-/// Returns material common to both operands.
+/// Returns the regularized volume common to both selections. Contact only
+/// along a face, edge or point contributes no volume. See [`boolean()`] for
+/// supported geometry and failures.
 pub fn intersection(first: &BodySet, second: &BodySet) -> Result<BodySet, BooleanError> {
     boolean(first, second, BooleanOperation::Intersection)
 }
 
-/// Returns material in the first operand outside the second.
+/// Removes the second selection's material from the first. A cut can leave
+/// multiple solids or none. See [`boolean()`] for supported geometry and failures.
 pub fn difference(first: &BodySet, second: &BodySet) -> Result<BodySet, BooleanError> {
     boolean(first, second, BooleanOperation::Difference)
 }
@@ -50,10 +54,15 @@ pub fn symmetric_difference(first: &BodySet, second: &BodySet) -> Result<BodySet
 
 /// Applies a regularized operation to the unions represented by two selections.
 ///
-/// Empty and same-selection identities retain the surviving immutable selection. Nontrivial results
-/// contain all selected components; a failed constituent operation fails the
-/// whole call without changing either input. Single-solid kernels and their
-/// supported geometry matrix are shared with the multi-body path.
+/// Union with empty and subtraction of empty preserve the surviving selection.
+/// When both operands share a revision and the same ordered solid IDs, union
+/// and intersection reuse that selection and difference returns empty. These
+/// identities can retain unselected solids in the backing [`Model`]. Iterate
+/// [`BodySet::bodies`] to consume just the result.
+///
+/// A failed constituent operation fails the whole call without changing
+/// either input. Multi-body operations use the same single-solid kernels
+/// and inherit their geometric restrictions.
 /// Certified full-turn revolutions of strictly positive-radius profiles use
 /// the same Hypercurve filled-region operation when their exact axis lines
 /// coincide. Native and retained procedural boundaries, cavities, opposite
