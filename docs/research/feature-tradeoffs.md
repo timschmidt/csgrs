@@ -14,6 +14,30 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypercircuit Shockley current replay (20 December 2026)
+
+Keep the [stable current calculation](rustdoc-audit.md#hypercircuit-shockley-current-replay-20-december-2026).
+A single grounded diode with unit scales and half damping reaches
+±2⁻ⁿ after one Newton proposal. Each row covers ten solves per sign
+including AC promotion of the converged reports. Two fresh processes
+per revision gave the same counts on x86-64 Linux with Rust 1.100.0.
+Requests include reallocations. Compare costs only for the two rows
+where the parent also completed all 20 solves.
+
+| n | Completed before | Completed after | Requests before | Requests after | Bytes before | Bytes after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 64 | 20 | 20 | 4,763 | 2,784 | 359,664 | 293,616 |
+| 256 | 20 | 20 | 5,027 | 2,572 | 376,896 | 279,592 |
+| 1024 | 0 | 20 | — | 2,672 | — | 291,944 |
+| 4096 | 0 | 20 | — | 2,572 | — | 285,352 |
+| 16384 | 0 | 20 | — | 2,572 | — | 303,784 |
+
+Each incomplete attempt returned `UnknownResidual`. Development
+executable text grew from 3,983,821 to 3,987,733 bytes. This leaves
+runtime, peak memory and shipped size open. At phase close, recheck
+the shared cutoff on networks with opposing currents and multiple
+exponential sources.
+
 ### Hypercircuit pulse timing and exponential ramps (20 December 2026)
 
 Keep the [timing checks and stable ramp](rustdoc-audit.md#hypercircuit-pulse-timing-and-exponential-ramps-20-december-2026).

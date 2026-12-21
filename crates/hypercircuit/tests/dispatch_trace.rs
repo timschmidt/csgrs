@@ -32,3 +32,34 @@ fn exact_mna_replay_does_not_request_approximation() {
     assert_eq!(correlation.approximation_events, 0);
     assert_eq!(correlation.unknown_fact_events, 0);
 }
+
+/// Check both sides of the normalized ramp cutoff. A symbolic half
+/// logarithm must still use the ordinary exponential and reduce exactly.
+#[test]
+fn exponential_ramp_dispatch_preserves_exact_logarithms() {
+    let wave = hypercircuit::SourceWaveform::Exponential {
+        initial: Real::zero(),
+        pulsed: Real::one(),
+        rise_delay: Real::zero(),
+        rise_time_constant: Real::from(2),
+        fall_delay: Real::from(3),
+        fall_time_constant: Real::one(),
+    };
+    let log_four = Real::from(4).ln().unwrap();
+    hyperreal::dispatch_trace::reset();
+    let _recording = hyperreal::dispatch_trace::recording_scope();
+    for time in [Real::one(), Real::from(2)] {
+        let _ = wave.value_at(&time).unwrap();
+    }
+    assert_eq!(
+        wave.value_at(&log_four).unwrap(),
+        (Real::one() / Real::from(2)).unwrap()
+    );
+    let trace = hyperreal::dispatch_trace::snapshot_trace();
+    assert_eq!(trace.operation_count("real", "expm1"), 1);
+    assert_eq!(trace.operation_count("real", "exp"), 2);
+    assert_eq!(
+        trace.path_count("real", "exp", "rational-exp-special-form"),
+        1
+    );
+}

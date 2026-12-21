@@ -62772,6 +62772,58 @@ Local evidence branch `rustdoc-pulse-timing-signals-20261220` at
 `1ed6a0a50127622093ad23d34c3996f20ac40dab` retains `docs/evidence/2026-12-20-pulse-timing-signals`
 (47 files, 1,774,955 bytes, digest `67bac91d3b480a0dc4cc6670a31bbc1a278bda4a53e05623428a20718e46ef6c`).
 
+## Hypercircuit Shockley current replay (20 December 2026)
+
+At `3d087df84257459c2f5158c1a9f7cf1758bc5455`, a grounded
+unit-scale diode with no linear stamps returned MNA UnknownResidual
+for both signs of 2⁻¹⁰²⁴, 2⁻²⁰⁴⁸, 2⁻⁴⁰⁹⁶ and 2⁻¹⁶³⁸⁴. The binary64
+proposal has zero intercept here. With a starting voltage of twice
+the target and damping 1/2, the exact candidate is the target.
+The sole KCL contribution exp(x) − 1 has the sign of x.
+
+Read `crates/hypercircuit/src/nonlinear.rs` throughout. Checked
+the exponential ramp and transient handoff in
+`crates/hypercircuit/src/simulation.rs`, the dense residual classifier
+and AC promotion. The source and diode laws now share a rational
+magnitude check after scaling. Below unit magnitude the diode replay
+uses expm1. Half logarithms still give exact roots. Current tolerances
+and the lossy proposal remain unchanged. Sums can still be unresolved.
+
+In `crates/hypercircuit/tests/nonlinear.rs`, the public solver
+regression checks both signs at those four scales and at 2⁻⁶⁴,
+the Taylor bounds x + x²/4 and x + 3x²/4, and AC promotion of a
+converged result with nonzero current. Formed the reference square
+by rational multiplication after eager powering left rational storage.
+Discarded a shared-target parent run. With separate Cargo targets,
+the final test failed at positive 2⁻¹⁰²⁴ on the parent and passed
+on the fix. The source path counts in
+`crates/hypercircuit/tests/dispatch_trace.rs` matched on both builds.
+Read and ran `crates/hypercircuit/examples/diode_transient.rs`.
+All four endpoints passed replay. Only the first had exact zero.
+The [allocation results](feature-tradeoffs.md#hypercircuit-shockley-current-replay-20-december-2026)
+separate completed solves from refusals. Development executable text
+grew by 3,912 bytes. No runtime or peak memory claim.
+
+Passed 107 default tests and one doctest, 110 with dispatch tracing,
+asynchronous behavior and interval residuals, nine WASI cases, targeted
+Clippy, formatting, 115 review hashes and 22 inventory tests. Expanded
+test documentation matched nine library, 15 nonlinear, two dispatch
+and 42 simulation cases. All seven nonlinear helpers had prose.
+
+Warning-denied default and all-feature public and private HTML passed.
+Root checks counted 314 and 787 documented re-exports. Ordinary JSON
+gaps were derived members only. Rendered checks passed on 1,126 and
+3,110 methods respectively. The first hidden JSON matched ordinary
+output byte for byte in the item inventory. Explicit cargo rustdoc
+flags restored 361 compiler Eq field checks to the inventory. Hidden
+HTML lacks direct prose on those checks. The companion links all 361.
+This scoped review leaves repository-wide coverage open. Full workflows
+waived.
+
+Local evidence branch `rustdoc-diode-residuals-20261220` at
+`75cc87d91ee07cb9f3c4b11a1e3947ed87fbca12` retains `docs/evidence/2026-12-20-diode-residuals`
+(57 files, 3,664,362 bytes, digest `a852317dc0d440709741238e3eceee51d13084ca7b35ca4d480e75c1ca0b7a3d`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

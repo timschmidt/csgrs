@@ -277,10 +277,14 @@ impl Default for DiodeNewtonPolicy {
     }
 }
 
-/// True-law nonlinear residual replay for one exact candidate.
+/// Signed residuals of the original device equations at the damped
+/// candidate. Passing the tolerance checks permits nonzero currents.
+/// Newton convergence additionally requires a small node-voltage update.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DiodeResidualReplayReport {
-    /// KCL residual by non-ground net.
+    /// Net current leaving each non-ground node. A diode contributes
+    /// positive current at its anode and negative at its cathode for
+    /// positive junction voltage.
     pub kcl_residuals: BTreeMap<NetId, Real>,
     /// Ideal-source constraint residual by branch identity.
     pub branch_residuals: BTreeMap<BranchId, Real>,
@@ -455,7 +459,18 @@ impl std::error::Error for DiodeNewtonSolveError {
 /// Primitive floats decide only the next linearization proposal. Each proposal
 /// is imported as exact `Real` coefficients and the linearized MNA problem is
 /// solved exactly; accepted convergence is decided by evaluating the true
-/// exponential law and exact MNA residuals at the resulting candidate.
+/// exponential law and exact MNA residuals at the damped candidate.
+/// For rational junction voltage divided by thermal voltage with
+/// magnitude below one, replay uses [`Real::expm1`] to preserve tiny
+/// signed currents. A sum of currents can still have an unresolved sign.
+///
+/// Omitted initial voltages and branch currents start at zero. Require
+/// positive diode scales, iteration count and tolerances, and damping
+/// in `(0, 1]`. Convergence checks the largest node update, KCL currents
+/// and branch constraints. Inspect [`DiodeNewtonSolveReport::status`]
+/// even on success. Reaching the iteration limit returns the history
+/// without certifying convergence. Invalid inputs, failed proposals,
+/// MNA errors and undecided comparisons return errors instead.
 pub fn solve_shockley_diode_newton(
     nets: Vec<NetId>,
     linear_stamps: &[LinearStamp],
@@ -660,7 +675,10 @@ impl Circuit {
             .collect()
     }
 
-    /// Executes a retained mixed linear/diode DC solve.
+    /// Extract diodes, lower the linear network with independent sources
+    /// sampled at time zero, and call [`solve_shockley_diode_newton`].
+    /// Reject a missing diode or any remaining lowering issue. Check
+    /// the returned status before using the candidate as a DC bias.
     pub fn solve_diode_dc(
         &self,
         policy: &DiodeNewtonPolicy,
@@ -821,17 +839,35 @@ fn replay_shockley_candidate(
     })
 }
 
-/// Evaluate the retained current law using exact scalars for normalized voltage and the exponential.
+/// Select the stable expm1 path for source ramps and diode currents.
+/// Comparing magnitudes in rational storage proves |x| < 1 without
+/// reducing the fraction or refining a symbolic argument. Keep `exp`
+/// for symbolic inputs so, for example, exp(ln(4)/2) stays exactly two.
+pub(crate) fn small_rational_exponent(exponent: &Real) -> bool {
+    exponent.exact_rational_ref().is_some_and(|ratio| {
+        let (_, numerator, denominator) = ratio.ratio_parts();
+        numerator < denominator
+    })
+}
+
+/// Evaluate Is · (exp(V/Vt) − 1) with the retained scales. Preserve
+/// small rational exponents with expm1. Report failed division or
+/// exponential construction before stamping the candidate.
 fn exact_diode_current(
     diode: &ShockleyDiode,
     voltage: &Real,
 ) -> Result<Real, DiodeNewtonSolveError> {
     let normalized = (voltage.clone() / diode.thermal_voltage.clone())
         .map_err(|_| DiodeNewtonSolveError::ExactLawArithmetic)?;
-    let exponential = normalized
-        .exp()
-        .map_err(|_| DiodeNewtonSolveError::ExactLawArithmetic)?;
-    Ok(diode.saturation_current.clone() * (exponential - Real::one()))
+    let increment = if small_rational_exponent(&normalized) {
+        normalized.expm1()
+    } else {
+        normalized
+            .exp()
+            .map_err(|_| DiodeNewtonSolveError::ExactLawArithmetic)?
+            - Real::one()
+    };
+    Ok(diode.saturation_current.clone() * increment)
 }
 
 /// Read the exact anode-to-cathode voltage from a validated solver state.
@@ -892,5 +928,47 @@ fn exact_abs(value: &Real) -> Result<Real, DiodeNewtonSolveError> {
         Some(Ordering::Less) => Ok(-value.clone()),
         Some(Ordering::Equal | Ordering::Greater) => Ok(value.clone()),
         None => Err(DiodeNewtonSolveError::IndeterminateComparison),
+    }
+}
+
+/// Unit boundaries use the ordinary exponential, smaller rational
+/// voltages use expm1, and half logarithms retain their exact roots.
+/// Check the thermal divisor and saturation scale independently.
+#[test]
+fn diode_replay_selects_the_increment_after_normalization() {
+    let diode = ShockleyDiode {
+        component: ComponentId::new("D").unwrap(),
+        anode: None,
+        cathode: None,
+        saturation_current: Real::from(6),
+        thermal_voltage: Real::from(2),
+    };
+    let log_four = Real::from(4).ln().unwrap();
+    #[cfg(feature = "dispatch-trace")]
+    let _recording = {
+        hyperreal::dispatch_trace::reset();
+        hyperreal::dispatch_trace::recording_scope()
+    };
+    for sign in [-1, 1] {
+        let voltage = Real::from(sign);
+        for v in [&voltage, &(&voltage * Real::from(2))] {
+            let current = exact_diode_current(&diode, v).unwrap();
+            assert_eq!(current.predicate_sign(), voltage.predicate_sign());
+        }
+        let expected = if sign > 0 { 6 } else { -3 };
+        assert_eq!(
+            exact_diode_current(&diode, &(&voltage * &log_four)),
+            Ok(Real::from(expected))
+        );
+    }
+    #[cfg(feature = "dispatch-trace")]
+    {
+        let trace = hyperreal::dispatch_trace::snapshot_trace();
+        assert_eq!(trace.operation_count("real", "expm1"), 2);
+        assert_eq!(trace.operation_count("real", "exp"), 4);
+        assert_eq!(
+            trace.path_count("real", "exp", "rational-exp-special-form"),
+            2
+        );
     }
 }

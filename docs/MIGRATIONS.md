@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercircuit Shockley current replay (2026-12-20)
+
+Recheck stored diode reports that depend on expression structure.
+When the normalized junction voltage is rational and its magnitude
+is below one, replay now uses `expm1`. This preserves the sign of
+tiny forward and reverse currents even when the proposal voltage
+rounds to zero. A solve that stopped at `UnknownResidual` can now
+produce a candidate and a tolerance decision.
+
+Check `DiodeNewtonSolveReport::status` for convergence. A converged
+bias can still have `replay.exact_zero == false`. AC promotion retains
+that qualification and the lossy origin of the linearization. A sum of
+opposing currents can still leave a strict residual sign unresolved.
+
 ## Hypercircuit pulse timing and exponential sources (2026-12-20)
 
 For an admitted pulse, handle `SourceWaveformEvaluationError::Scalar`

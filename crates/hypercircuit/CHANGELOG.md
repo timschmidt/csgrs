@@ -252,6 +252,9 @@
 
 ### Changed
 
+- Shockley replay preserves tiny forward and reverse currents at rational
+  normalized voltages. The convergence tolerances and proposal arithmetic
+  are unchanged. See the [migration notes](../../docs/MIGRATIONS.md#hypercircuit-shockley-current-replay-2026-12-20).
 - Pulse samples and breakpoint queries preserve cancellation across exact
   cycle reduction. Exponential ramps retain the sign of tiny rational
   transitions. See the [migration notes](../../docs/MIGRATIONS.md#hypercircuit-pulse-timing-and-exponential-sources-2026-12-20).

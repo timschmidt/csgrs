@@ -527,3 +527,66 @@ fn overlapping_regions_require_decided_state_equality() {
         PiecewiseLinearSolveError::IndeterminateStateEquality
     );
 }
+
+/// A single grounded junction has zero proposal intercept at these
+/// anchors. Half damping leaves ±2⁻ⁿ even if the proposal saw signed
+/// zero. Its only KCL term is exp(x) − 1. For |x| ≤ 1/2, the Taylor
+/// tail after x²/2 has magnitude at most |x|³/(6(1 − |x|/4)) < x²/4.
+#[test]
+fn shockley_replay_preserves_tiny_signed_currents_through_ac_promotion() {
+    use hypercircuit::{
+        AcOperatingPoint, AcOperatingPointProvenance, ShockleyDiode, solve_shockley_diode_newton,
+    };
+    use hyperreal::{Rational, RealSign};
+
+    let node = NetId::new("out").unwrap();
+    let diode = ShockleyDiode {
+        component: ComponentId::new("D").unwrap(),
+        anode: Some(node.clone()),
+        cathode: None,
+        saturation_current: Real::one(),
+        thermal_voltage: Real::one(),
+    };
+    let policy = DiodeNewtonPolicy {
+        maximum_iterations: 1,
+        damping: (Real::one() / Real::from(2)).unwrap(),
+        ..Default::default()
+    };
+    for n in [64, 1024, 2048, 4096, 16384] {
+        let magnitude = Real::from(2).powi_i64(-i64::from(n)).unwrap();
+        let m = magnitude.exact_rational_ref().unwrap();
+        let q = &(m * m * Rational::fraction(1, 4).unwrap());
+        for (voltage, sign) in [
+            (magnitude.clone(), RealSign::Positive),
+            (-magnitude, RealSign::Negative),
+        ] {
+            let report = solve_shockley_diode_newton(
+                vec![node.clone()],
+                &[],
+                std::slice::from_ref(&diode),
+                &policy,
+                &BTreeMap::from([(node.clone(), &voltage * Real::from(2))]),
+            )
+            .unwrap_or_else(|error| panic!("{sign:?} 2^-{n}: {error:?}"));
+            assert_eq!(report.status, DiodeNewtonStatus::Converged);
+            assert_eq!(report.net_voltage(&node), Some(&voltage));
+            assert!(report.replay.accepted);
+            assert!(!report.replay.exact_zero);
+            let residual = &report.replay.kcl_residuals[&node];
+            assert_eq!(residual.certified_sign_until(-16).sign(), Some(sign));
+            let [lo, hi] = residual.certified_rational_interval(-2 * n - 8).unwrap();
+            let x = voltage.exact_rational_ref().unwrap();
+            assert!(x + q < lo && lo <= hi && hi < x + q * Rational::new(3));
+            let point = AcOperatingPoint::from_diode_newton(&report).unwrap();
+            assert_eq!(
+                point.provenance(),
+                &AcOperatingPointProvenance::DiodeNewton {
+                    iterations: 1,
+                    used_lossy_linearization: true,
+                    exact_zero_replay: false,
+                }
+            );
+            assert_eq!(point.current_tolerance(), &policy.current_tolerance);
+        }
+    }
+}

@@ -620,11 +620,8 @@ fn exponential_transition(
 ) -> Result<Real, SourceWaveformEvaluationError> {
     let exponent = (-elapsed.clone() / time_constant.clone())
         .map_err(SourceWaveformEvaluationError::Scalar)?;
-    if let Some(ratio) = exponent.exact_rational_ref() {
-        let (_, numerator, denominator) = ratio.ratio_parts();
-        if numerator < denominator {
-            return Ok(-exponent.expm1());
-        }
+    if crate::nonlinear::small_rational_exponent(&exponent) {
+        return Ok(-exponent.expm1());
     }
     let decay = exponent
         .exp()
