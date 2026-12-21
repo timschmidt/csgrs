@@ -1,36 +1,80 @@
 # HyperBRep IO performance
 
+The dated entries describe the source and workloads at each measurement.
+See the [STEP mapping](docs/STEP_MAPPING.md) for the current exchange contract.
+
+## Certified coordinates in faceted export (21 December 2026)
+
+At `3f32b2588`, a cuboid of width `(√3 + √2)(√3 − √2)` exported through
+the advanced writer, but the faceted writer refused a vertex with
+`NonRational`. Both writers now use the same exact geometric recognition.
+The [coordinate tests](tests/step_write_geometry.rs) check the stored
+source, bit limits before scaling, physical reimport, deterministic output
+and a second occurrence whose coordinate cannot be encoded.
+
+Three pairs of fresh processes ran each of [the faceted](benches/export.rs)
+and [advanced](benches/analytic_export.rs) benchmarks with Rust 1.95 on
+x86-64 Linux, pinned to CPU 5. All existing cases retained their outcomes,
+output checksums or receipts, allocation calls and requested bytes.
+The first series used unoptimized development builds without debug info.
+The second optimized only `hyperbrep-io` at level 3, keeping dependencies
+unoptimized. Original ran first in pairs one and three of the first series.
+The second series reversed that order.
+
+Ratios compare revised to original median elapsed time per iteration within
+each series. The two time columns show the second series. Timings include
+allocator instrumentation. These shared-host observations, some concurrent
+with builds, cannot establish release performance or isolate code layout
+from the cost of checking a coordinate.
+
+| Case | Dev ratio | Level 3 original (ns) | Level 3 revised (ns) | Level 3 ratio |
+| --- | ---: | ---: | ---: | ---: |
+| `export/box` | 1.012166 | 266,747.90 | 269,900.13 | 1.011817 |
+| `export/hole` | 1.004464 | 507,026.92 | 510,032.53 | 1.005928 |
+| `export/concave` | 1.006933 | 436,101.45 | 439,399.76 | 1.007563 |
+| `export/split` | 1.016036 | 279,065.99 | 282,480.29 | 1.012235 |
+| `export/32_bodies` | 1.015293 | 8,213,387.67 | 8,288,116.30 | 1.009098 |
+| `export/reject_third` | 1.031295 | 10,193.45 | 10,439.74 | 1.024162 |
+| `analytic_export/native_cylinder` | 1.053720 | 506,578.22 | 496,696.24 | 0.980493 |
+| `analytic_export/32_bodies` | 1.054733 | 15,928,539.93 | 15,481,649.07 | 0.971944 |
+| `analytic_export/closed_imported` | 1.034940 | 422,821.22 | 423,081.03 | 1.000614 |
+| `analytic_export/partial_imported` | 1.038830 | 996,942.94 | 1,006,877.89 | 1.009965 |
+| `analytic_export/radical_imported` | 1.035532 | 998,587.55 | 1,009,284.33 | 1.010712 |
+| `analytic_export/planar_hole` | 1.048453 | 1,155,609.47 | 1,126,749.43 | 0.975026 |
+| `analytic_export/edit_roundtrip` | 1.014050 | 1,080,097,865.35 | 1,098,820,142.35 | 1.017334 |
+| `analytic_export/reject_third` | 1.042025 | 57,540.34 | 56,349.22 | 0.979299 |
+
+A separate unoptimized probe measured a unit cube after warm-up. With
+stored coordinates both revisions made 673 allocations and 12 reallocations,
+requesting 17,149 bytes including positive growth. With the symbolic width
+above, the revised faceted writer made 865 allocations and 20 reallocations,
+requesting 28,253 bytes. The two inputs produced identical STEP text, peaked
+at 7,898 additional live bytes and held 5,216 bytes until the result was
+dropped, with zero residue on all three calls. The original refusal supplies
+no completed comparison for that input. See the [audit record](../../docs/research/rustdoc-audit.md#certified-coordinates-in-faceted-step-export-21-december-2026)
+for the raw data and the scope of the dispatch checks.
+
 ## 2026-10-23: exchange-continuation recheck, no change
 
-The 2026-10-22 research queue (C06, written from older sources) asked whether
-selected STEP export of a `1/3` or irrational coordinate fails, rounds or
-mislabels exactness. Rechecked at `1a279a3f6f`: it fails explicitly with the
-source body and entity, and returns no artifact. `1/3` gives
-`NonTerminatingDecimal` (`tests/step_write.rs`,
-`strict_writer_diagnoses_nonrepresentable_coordinates_units_and_limits`); a
-coordinate without a retained exact rational view gives `NonRational`, which
-is documented as missing evidence, not a proof of irrationality
-(`tests/support/prism_export.rs`, the rotated covering cut); unit factors 0,
--1, `pi` and `1/3` are rejected, and an inch output unit, `127/5000` m, makes
-metre-decimal coordinates fail unless they lie on its grid
-(`exact_output_units_preserve_inch_grid_and_nearby_distinct_bodies`).
-Selected points without coordinates and cavity shells fail with their sites
-(`unsupported_curves_cavities_and_selected_images_fail_with_source_sites`).
-No source file in this crate formats a binary float. There is no exactness
-defect to fix.
+The 2026-10-22 research queue (C06) asked how selected STEP export
+handled a third or an irrational coordinate. At `1a279a3f6f` each failed
+with a body and entity site and no artifact. The [writer tests](tests/step_write.rs)
+reported `NonTerminatingDecimal` for `1/3` and rejected unit factors 0,
+-1, `pi` and `1/3`. The [rotated covering cut](tests/support/prism_export.rs)
+gave `NonRational` for missing rational evidence. That diagnosis alone
+cannot establish irrationality. The [geometry tests](tests/step_write_geometry.rs)
+checked the inch grid (`127/5000` m), nearby distinct bodies, selected
+points without coordinates and cavity shells. These refusals preserved
+the exact source. The later faceted extension above addresses a proved
+rational with a symbolic representation.
 
-Not present: a per-entity export preflight. Both writers stop at the first
-entity they cannot encode. A report would walk the same selection without
-emitting and classify each vertex, edge, face and body as an exact selected
-mapping, not representable in the encoding under the chosen unit
-(`NonTerminatingDecimal`, `NonRational`), or unsupported (`UnsupportedSurface`,
-`UnsupportedCurve`, `UnmaterializedPoint`, `VoidShells`), with an explicit
-approximation class left empty until an approximate exporter with its own
-error and topology report exists. It must reuse the writers' encoders and
-`WriteLimits`, so that the report cannot disagree with the writer. Deferred:
-it is new public API on a crate prepared for release, and it improves
-diagnostics, not exactness or completion. Root mesh exports were rechecked in
-the same pass; AMF's fixed-digit spelling was fixed there (root `CHANGELOG.md`).
+Neither writer provides a separate per-entity export preflight. Both stop
+at the first failure after any applicable encoding alternatives. A future
+report would need the same encoders and `WriteLimits`. It should distinguish
+a proved nonterminating decimal from missing rational evidence, unavailable
+coordinates, unsupported carriers and cavity shells. The proposal was
+deferred. The same review corrected AMF's fixed-digit spelling in the
+root crate (see the [changelog](../../CHANGELOG.md)).
 
 ## 2026-10-17: partial-depth axial shells and continued modeling
 
@@ -72,12 +116,18 @@ instrument Rust allocator calls; timings include that instrumentation. All four
 case names, iterations, output bytes and checksums match. Expected output is
 constructed independently of the production parser/writer.
 
-| Case | Iterations/process | Baseline median | Retained median | Ratio | Allocation requests/cycle, before → after |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Small exact-lexeme record | 1,000 | 3.448 µs | 3.040 µs | 0.881671 | 21 → 15 |
-| 10,000 referenced point records | 20 | 8.898959 ms | 7.371986 ms | 0.828410 | 20,078 → 74 |
-| 20,000 nested aggregates | 20 | 1.128832 ms | 1.089528 ms | 0.965182 | 64 → 58 |
-| Byte-limit rejection | 100,000 | 5 ns | 5 ns | 1.000000 | 0 → 0 |
+| Case | Iterations/process | Baseline median | Retained median | Original ratio | Ratio from totals | Allocation requests/cycle, before → after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Small exact-lexeme record | 1,000 | 3.448 µs | 3.040 µs | 0.881671 | 0.881670 | 21 → 15 |
+| 10,000 referenced point records | 20 | 8.898959 ms | 7.371986 ms | 0.828410 | 0.828410 | 20,078 → 74 |
+| 20,000 nested aggregates | 20 | 1.128832 ms | 1.089528 ms | 0.965182 | 0.965182 | 64 → 58 |
+| Byte-limit rejection | 100,000 | 5 ns | 5 ns | 1.000000 | 1.009602 | 0 → 0 |
+
+The original ratios use the printed medians, truncated to whole nanoseconds
+per iteration. The corrected column divides the median retained elapsed time
+by the median baseline elapsed time for equal iteration counts. For byte-limit
+rejection the totals were 505,035 ns and 500,232 ns respectively. The small
+increase is descriptive. Three pairs cannot establish a slowdown.
 
 Requested allocator bytes per cycle are 4,682 → 4,202, 18,508,330 → 16,908,010,
 5,857,866 → 5,857,386, and zero respectively. These sum Rust allocation and
@@ -336,8 +386,8 @@ and their replay dependencies. The complete final 66-process campaign preserves
 131 of 132 prior receipts. One radical-cylinder archive has an explicit exact
 expression migration: all 32 changed scalar values prove equal, every non-scalar
 field agrees, and both full archives validate. No other receipt is waived.
-The largest final case-median timing ratio is 1.150828; 1 rows
-exceed 10%, and 5 rows change allocator observations. All raw
+The largest final case-median timing ratio is 1.150828. One row
+exceeds 10%, and 5 rows change allocator observations. All raw
 timing, allocation, requested-byte, executable-size and process-resource records
 remain. These are shared-host observations, not statistical performance admission.
 
@@ -403,7 +453,7 @@ Retain this as an exact feature extension with the disclosed adverse costs, not 
 
 ## Exact conical STEP exchange (2026-10-17)
 
-All 175 preceding main benchmark cases retain their exact receipts across 18 preserved corpora. One new complete cone exchange workflow adds absolute cost, for 19 corpora and 111 processes. 1 existing timing rows exceed a 1.10 ratio; maximum 1.123806. 40 rows increase allocation calls or requested bytes. The dependency supplement preserves all 196 cases in 18 processes, with 2 ratios above 1.10 and maximum 1.223467.
+All 175 preceding main benchmark cases retain their exact receipts across 18 preserved corpora. One new complete cone exchange workflow adds absolute cost, for 19 corpora and 111 processes. One existing timing row exceeds a 1.10 ratio at 1.123806. Forty rows increase allocation calls or requested bytes. The dependency supplement preserves all 196 cases in 18 processes, with 2 ratios above 1.10 and maximum 1.223467.
 
 The new completed workflow has median 2850.531 ms per call, 19204391 allocation requests and 1213465037 requested bytes. It includes exact checks, STEP materialization/reimport, source maps, cold native replay, repeated Booleans and empty recovery. The prior unsupported result is not a successful-work comparison.
 

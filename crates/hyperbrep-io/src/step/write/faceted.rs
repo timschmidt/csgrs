@@ -137,14 +137,15 @@ impl<'a> Body<'a> {
             .point()
             .try_coordinates()
             .ok_or_else(|| out.site.error(WriteErrorKind::UnmaterializedPoint))?;
-        // Admission applies before the requested unit conversion, and again to its exact result.
-        for value in [&point.x, &point.y, &point.z] {
-            number::exact(value, &out.limits, out.site)?;
-        }
+        // Admit the whole native point before division. Keep the certified ratios for
+        // the plane frame, while the report continues to refer to the original vertex.
+        let x = out.rational(&point.x)?;
+        let y = out.rational(&point.y)?;
+        let z = out.rational(&point.z)?;
         let convert = |value: &Real| {
             (value / scale).map_err(|problem| out.site.error(WriteErrorKind::Numeric(problem)))
         };
-        let point = Point3::new(convert(&point.x)?, convert(&point.y)?, convert(&point.z)?);
+        let point = Point3::new(convert(&x)?, convert(&y)?, convert(&z)?);
         let entity = out.entity("CARTESIAN_POINT", |out| {
             out.put("'',(")?;
             out.number(&point.x)?;

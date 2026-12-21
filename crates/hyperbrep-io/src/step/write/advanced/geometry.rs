@@ -23,29 +23,12 @@ pub(super) fn order(a: &Real, b: &Real, site: Site) -> Result<Ordering, WriteErr
     }
 }
 
-/// Preserve a directly retained ratio or ask the scalar layer for an exact rational normal
-/// form. A declined recognition returns `NonRational`. The width limit applies to the ratio
-/// obtained here and does not bound the recognition work.
-pub(super) fn rational(value: &Real, out: &Output) -> Result<Real, WriteError> {
-    let value = if value.exact_rational_ref().is_some() {
-        value.clone()
-    } else {
-        Real::new(
-            value
-                .exact_rational_normal_form()
-                .ok_or_else(|| out.site.error(WriteErrorKind::NonRational))?,
-        )
-    };
-    number::exact(&value, &out.limits, out.site)?;
-    Ok(value)
-}
-
 /// Admit the native length, divide by metres per output unit and admit the converted ratio.
 pub(super) fn length(value: &Real, scale: &Real, out: &Output) -> Result<Real, WriteError> {
-    let value = rational(value, out)?;
-    let value =
-        (&value / scale).map_err(|problem| out.site.error(WriteErrorKind::Numeric(problem)))?;
-    rational(&value, out)
+    let value = out.rational(value)?;
+    let value = (value.as_ref() / scale)
+        .map_err(|problem| out.site.error(WriteErrorKind::Numeric(problem)))?;
+    Ok(out.rational(&value)?.into_owned())
 }
 
 /// Convert all three native Cartesian lengths to rational coordinates in the selected unit.
@@ -99,11 +82,9 @@ pub(super) fn direction_values(vector: &Vector3, out: &Output) -> Result<Vector3
                 pivot.ok_or_else(|| out.site.error(WriteErrorKind::Invalid("zero direction")))?;
             let mut ratios = [Real::zero(), Real::zero(), Real::zero()];
             for i in 0..3 {
-                ratios[i] = rational(
-                    &(&vector[i] / &pivot)
-                        .map_err(|problem| out.site.error(WriteErrorKind::Numeric(problem)))?,
-                    out,
-                )?;
+                let ratio = (&vector[i] / &pivot)
+                    .map_err(|problem| out.site.error(WriteErrorKind::Numeric(problem)))?;
+                ratios[i] = out.rational(&ratio)?.into_owned();
             }
             number::primitive_direction(&Vector3::new(ratios), &out.limits, out.site)?
         }

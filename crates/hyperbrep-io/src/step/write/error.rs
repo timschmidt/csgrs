@@ -25,7 +25,9 @@ pub enum WriteResource {
 /// A typed refusal to replace exact source geometry with an approximation.
 #[derive(Debug)]
 pub enum WriteErrorKind {
-    /// A scalar has no retained exact rational view.
+    /// No rational representation was available to the selected encoder.
+    /// This can mean that exact recognition declined a geometric value or
+    /// that the declared unit lacked a stored ratio. It does not prove irrationality.
     NonRational,
     /// The reduced denominator contains a prime other than two or five.
     NonTerminatingDecimal,

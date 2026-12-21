@@ -134,12 +134,16 @@ assert!(output.bodies()[0].edges().iter().any(|e| e.source.curve().circular_geom
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-Both writers preserve exact representability. They reject unsupported coordinate
-encodings such as `1/3`, unmaterialized selected vertices, unsupported carriers
-and cavity shells with typed errors; they never round or drop them. Output unit
-selection can itself make coordinates unrepresentable. Native exact support
-does not imply STEP encodability, and validating a reimport does not certify the
-fidelity of an earlier demotion.
+Both writers can recover exact rational coordinates from symbolic expressions
+when Hyperreal proves the value. The converted coordinates must have finite
+decimal encodings. For example, one metre converts to `5000/127` inches and
+fails with `NonTerminatingDecimal`. A missing rational proof gives
+`NonRational`. Supply the unit scale itself as a positive, directly stored
+ratio with a finite decimal encoding.
+
+Unmaterialized selected vertices, unsupported carriers and cavity shells
+fail the whole selection. The writers never round or drop them. Validating a
+reimport does not certify the fidelity of an earlier demotion.
 
 ## Build and examples
 

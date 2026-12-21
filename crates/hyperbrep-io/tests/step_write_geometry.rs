@@ -8,7 +8,7 @@ use hyperbrep_io::{
     part21::{NumberLimits, Value, ValueKind},
     step::{
         FacetedStep, ImportLimits, StepBody, StepFile, StepReadOptions, StepWriteOptions,
-        WriteErrorKind, WriteLengthUnit, write_faceted,
+        WriteErrorKind, WriteLengthUnit, write_advanced, write_faceted,
     },
 };
 
@@ -340,4 +340,195 @@ fn unsupported_curves_cavities_and_selected_images_fail_with_source_sites() {
     .unwrap_err();
     assert!(matches!(error.kind, WriteErrorKind::UnmaterializedPoint));
     assert_eq!(error.body, Some(1));
+}
+
+/// Exercise a rational identity that retains its radical expression in the native model.
+fn symbolic_one() -> Real {
+    let a = Real::from(3).sqrt().unwrap();
+    let b = Real::from(2).sqrt().unwrap();
+    let one = (&a + &b) * (&a - &b);
+    assert!(one.exact_rational_ref().is_none());
+    one
+}
+
+/// Each writer must encode the original symbolic unit cubes exactly like its integer
+/// reference, including trigonometric cancellation and two distinct radical products.
+#[test]
+fn symbolic_unit_cubes_match_each_writers_integer_output() {
+    let encode = |width| {
+        let model =
+            builder::cuboid(Point3::origin(), Point3::new(width, 1.into(), 1.into())).unwrap();
+        let inputs = [StepBody {
+            solid: model.bodies().next().unwrap(),
+            name: "cube",
+        }];
+        let options = StepWriteOptions::new("test.step", "2026-12-21T00:00:00");
+        let faceted = write_faceted(&inputs, &options, &context())
+            .result
+            .unwrap()
+            .unwrap();
+        let advanced = write_advanced(&inputs, &options, &context())
+            .result
+            .unwrap()
+            .unwrap();
+        (faceted.text().to_owned(), advanced.text().to_owned())
+    };
+    let reference = encode(Real::one());
+    let root = Real::from(2).sqrt().unwrap();
+    let sin = Real::e().sin();
+    let cos = Real::e().cos();
+    for width in [
+        &sin * &sin + &cos * &cos,
+        (&root + Real::one()) * (&root - Real::one()),
+        symbolic_one(),
+        (&sin + Real::one()) - sin,
+    ] {
+        assert_eq!(encode(width), reference);
+    }
+}
+
+/// Exact recognition precedes unit conversion. Retry a refused width and preserve both
+/// the physical solid and the correspondence to its original symbolic vertices.
+#[test]
+fn certified_coordinates_survive_unit_conversion_and_reimport() {
+    let width = Real::from(128) * symbolic_one();
+    assert!(width.exact_rational_ref().is_none());
+    let model = builder::cuboid(Point3::origin(), Point3::new(width, 2.into(), 2.into())).unwrap();
+    let inputs = [StepBody {
+        solid: model.bodies().next().unwrap(),
+        name: "box",
+    }];
+    let mut options = StepWriteOptions::new("symbolic.step", "2026-12-21T00:00:00");
+    options.length_unit.metres_per_unit = 2.into();
+    options.length_unit.name = "two metres";
+    options.limits.number_bits = 7;
+    // 128 needs eight bits even though the converted width 64 needs only seven.
+    let error = write_faceted(&inputs, &options, &context())
+        .result
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(error.body, Some(0));
+    assert!(matches!(
+        error.entity,
+        Some((hyperbrep::EntityKind::Vertex, _))
+    ));
+    assert!(
+        matches!(
+            error.kind,
+            WriteErrorKind::Limit {
+                resource: hyperbrep_io::step::WriteResource::NumberBits,
+                limit: 7,
+                observed: 8
+            }
+        ),
+        "{error:?}"
+    );
+    options.limits.number_bits = 8;
+    let output = write_faceted(&inputs, &options, &context())
+        .result
+        .unwrap()
+        .unwrap();
+    assert_eq!(output.bodies()[0].source(), inputs[0].solid);
+    let file = StepFile::read(output.text().as_bytes(), &StepReadOptions::default()).unwrap();
+    let mut symbolic = 0;
+    for vertex in output.bodies()[0].vertices() {
+        let original = vertex.source.point().try_coordinates().unwrap();
+        let [x, y, z] = triple(&file, vertex.entity);
+        if original.x.exact_rational_ref().is_none() {
+            symbolic += 1;
+            assert_eq!(x, Real::from(64));
+        } else {
+            assert_eq!(x, Real::zero());
+        }
+        assert_eq!(y * Real::from(2), original.y);
+        assert_eq!(z * Real::from(2), original.z);
+    }
+    assert_eq!(symbolic, 4);
+    let imported = file
+        .import_representation(
+            output.representation(),
+            &ImportLimits::default(),
+            &context(),
+        )
+        .result
+        .unwrap()
+        .unwrap();
+    let solid = imported.bodies()[0].solid();
+    assert_eq!(solid.volume().unwrap(), Real::from(512));
+    assert_eq!(
+        solid.classify_point(&point(128, 1, 1)).unwrap(),
+        hyperbrep::SolidPointLocation::Boundary
+    );
+    let direct = builder::cuboid(Point3::origin(), point(128, 2, 2)).unwrap();
+    let reference = write_faceted(
+        &[StepBody {
+            solid: direct.bodies().next().unwrap(),
+            name: "box",
+        }],
+        &options,
+        &context(),
+    )
+    .result
+    .unwrap()
+    .unwrap();
+    check_graph(&reference, &Real::from(2));
+    assert_eq!(output.text(), reference.text());
+}
+
+/// Do not round a certified third or infer rationality from a nearby irrational. Retain the
+/// second occurrence's source vertex even inside an approximate caller scope.
+#[test]
+fn symbolic_coordinate_failures_distinguish_the_encoding_from_missing_evidence() {
+    let unit = builder::cuboid(Point3::origin(), point(1, 1, 1)).unwrap();
+    let options = StepWriteOptions::new("refusal.step", "2026-12-21T00:00:00");
+    let third = (symbolic_one() / Real::from(3)).unwrap();
+    let nearby =
+        Real::one() + Real::from(2).sqrt().unwrap() * ratio(1, 1_000_000) * ratio(1, 1_000_000);
+    for (width, is_third) in [(third, true), (nearby, false)] {
+        let model = builder::cuboid(
+            Point3::origin(),
+            Point3::new(width.clone(), 1.into(), 1.into()),
+        )
+        .unwrap();
+        let inputs = [
+            StepBody {
+                solid: unit.bodies().next().unwrap(),
+                name: "unit",
+            },
+            StepBody {
+                solid: model.bodies().next().unwrap(),
+                name: "second",
+            },
+        ];
+        for policy in [
+            hypercurve::PredicatePolicy::STRICT,
+            hypercurve::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            let error = hypercurve::evaluate_under(policy, || {
+                write_faceted(&inputs, &options, &context())
+                    .result
+                    .unwrap()
+                    .unwrap_err()
+            })
+            .certified()
+            .unwrap();
+            assert_eq!(error.body, Some(1));
+            let Some((hyperbrep::EntityKind::Vertex, index)) = error.entity else {
+                panic!("{error:?}")
+            };
+            let vertex = inputs[1].solid.model().vertices().nth(index).unwrap();
+            assert_eq!(vertex.point().try_coordinates().unwrap().x, width);
+            if is_third {
+                assert!(
+                    matches!(error.kind, WriteErrorKind::NonTerminatingDecimal),
+                    "{error:?}"
+                );
+            } else {
+                assert!(
+                    matches!(error.kind, WriteErrorKind::NonRational),
+                    "{error:?}"
+                );
+            }
+        }
+    }
 }

@@ -46278,6 +46278,67 @@ Local evidence branch `rustdoc-library-roots-20261221` at
 `7f7797edd02164b1e619835e8040fba7f2fe4082` retains `docs/evidence/2026-12-21-library-roots`
 (76 files, 267,230 bytes, digest `46a92f45f34cc430892a82ecaa954295ba95ed4c49db66bb08b7e926237891cd`).
 
+## Certified coordinates in faceted STEP export (21 December 2026)
+
+**Contract and reproduction.** HyperBRep IO owns the STEP selection and
+encoding above Hyperreal's rational proof (P1, P3, P6, P10, P19, P24,
+P26–P27, P30, P35–P37). At `3f32b2588` the advanced writer accepted
+four symbolic unit cubes that the faceted writer refused, including
+`(√3 + √2)(√3 − √2)`. A symbolic third lacked the correct decimal
+diagnostic. All three new tests in
+`crates/hyperbrep-io/tests/step_write_geometry.rs` failed on that revision
+while the three existing tests passed.
+
+Reviewed the coordinate conversion, plane construction, decimal output,
+unit metadata, direction and spline paths. In
+`crates/hyperbrep-io/src/step/write/output.rs` both writers borrow stored
+ratios or ask for a proof on defined geometric values. All three faceted
+coordinates must pass before scaling. The tests require seven-bit refusal
+for native 128 even when converted to 64, eight-bit retry, four symbolic
+source vertices, exact bytes, physical reimport, volume 512 and a boundary
+point. They distinguish a proved third from `1 + √2/10^12` on the second
+body under both caller policies. Recognition work lies outside the number
+width allowance. Caller-supplied units still require a stored ratio.
+
+**Documentation and evidence.** Read
+`crates/hyperbrep-io/PERFORMANCE.md` throughout and checked 20 historical
+links and 29 rows against retained process logs. The byte-limit medians
+both display 5 ns, but the elapsed totals give 1.009602. Preserved the
+published ratios and tested the four corrected ratios in
+`scripts/test-evidence-archive.py`. Reviewed the corresponding README,
+mapping and Rustdoc contracts. Historical campaigns were not rerun.
+
+Three paired processes per series retained all 14 existing export receipts
+and allocator observations. The [measurements](../../crates/hyperbrep-io/PERFORMANCE.md#certified-coordinates-in-faceted-export-21-december-2026)
+include adverse timing and development size changes. A separate warm cube
+probe compared the original and revised integer exports and symbolic
+advanced export. Bytes, heap observations and recorded dispatch matched
+under a strict operation context with both outer policies for the trace
+checks. No release performance or general complexity claim follows.
+
+**Checks.** Rust 1.95 passed all 160 tests including four doctests, strict
+all-target Clippy for this crate, warning-denied private docs and workspace
+formatting. Nightly passed all six geometry tests. The private library
+inventory found direct descriptions on 859 declarations, 64 named exports
+and 15 non-derived trait members. All 136 derived members relied on
+rendered documentation. Checked 104 methods on 56 public pages and 220
+on 123 private pages. The 27 integration test targets, 10 examples,
+13 benches and two additional test configurations built private HTML and
+JSON without direct non-derived gaps. All 156 registered tests matched
+documented expanded definitions. Five derived methods in the integration
+and bench targets passed their page checks.
+
+The library test build also passed ordinary private rendering. Matched
+hidden JSON and HTML still failed on eight compiler-generated
+`Eq::assert_fields_are_eq` signatures without prose. Verified eight unique
+supplemental notes and anchors separately. These checks leave the raw
+failures visible. The target inventory does not establish line-by-line
+review of every consumer. Full workflows were waived.
+
+Local evidence branch `rustdoc-faceted-coordinates-20261221` at
+`f5fefedb57a6014ecee6866b858eb4431bf293bd` retains `docs/evidence/2026-12-21-faceted-coordinates`
+(99 files, 274,678 bytes, digest `c9a52ec0c2181739c90bc06889f2e1f226222d566fa4b9be87a82f24a897b0a9`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

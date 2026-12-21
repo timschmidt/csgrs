@@ -2,6 +2,7 @@
 """Regression tests for Git blob framing and the distributed evidence manifest."""
 
 from contextlib import redirect_stdout
+from decimal import Decimal
 import hashlib
 import io
 from pathlib import Path
@@ -16,6 +17,28 @@ import evidence_archive as archive
 
 class EvidenceArchiveTests(unittest.TestCase):
     """Check the independent digest framing, package exclusion and Git stream contracts."""
+
+    def test_part21_ratios_use_elapsed_totals(self):
+        """Integer nanoseconds per iteration obscure the difference between two 5 ns rows."""
+        # Median elapsed nanoseconds from the three baseline and candidate logs
+        # in the 2026-10-15-step-syntax archive. Each pair uses the same work.
+        elapsed = {
+            "Small exact-lexeme record": (1_000, 3_448_644, 3_040_565),
+            "10,000 referenced point records": (20, 177_979_187, 147_439_736),
+            "20,000 nested aggregates": (20, 22_576_659, 21_790_578),
+            "Byte-limit rejection": (100_000, 500_232, 505_035),
+        }
+        guide = Path(__file__).resolve().parents[1] / "crates/hyperbrep-io/PERFORMANCE.md"
+        section = guide.read_text().split("## Part 21 syntax")[1].split("\n## ")[0]
+        table = [[cell.strip() for cell in line.strip("|").split("|")]
+                 for line in section.splitlines() if line.startswith("|")]
+        column = table[0].index("Ratio from totals")
+        self.assertCountEqual([row[0] for row in table[2:]], elapsed.keys())
+        for row in table[2:]:
+            iterations, before, after = elapsed[row[0]]
+            with self.subTest(case=row[0]):
+                self.assertEqual(int(row[1].replace(",", "")), iterations)
+                self.assertEqual(row[column], f"{Decimal(after) / before:.6f}")
 
     def test_rustdoc_evidence_references(self):
         """Keep evidence out of filenames and reconcile each receipt with the manifest."""

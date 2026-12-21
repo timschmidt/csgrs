@@ -338,7 +338,7 @@ in an actual WASM runtime; this is not an arbitrary-hostile-input safety proof.
 
 `StepBody` explicitly selects a validated native `SolidRef` and output name.
 Native coordinates are interpreted as metres. `StepWriteOptions` supplies a
-positive rational metres-per-output-unit factor, unit name, file/product metadata,
+positive, directly stored rational metres-per-output-unit factor, unit name, file/product metadata,
 caller-authored timestamp and `WriteLimits`. The writer emits `AUTOMOTIVE_DESIGN`
 with implementation level `2;1`, a product/definition/shape association and one
 `FACETED_BREP_SHAPE_REPRESENTATION`. Repeating the same input solid produces a
@@ -369,12 +369,20 @@ Native curve domains, pcurves, authored charts, history and unrelated document
 records are not encoded by selected geometry export. Keep native persistence
 when those representations must remain unchanged.
 
+Both writers first look for a stored rational on each materialized native
+vertex coordinate. Otherwise they ask Hyperreal for an exact rational normal
+form. For example, `(√3 + √2)(√3 − √2)` can retain its symbolic source in the
+vertex report while the writer uses the proved value one for conversion.
+Faceted output also uses the converted ratios to construct the plane frame.
+This recognition applies to defined geometric values. The caller's unit
+declaration needs its own stored ratio.
+
 Finite STEP decimal reals preserve a reduced rational only when its denominator
 contains no prime other than two or five. The writer factors that denominator,
 forms an integer coefficient, removes decimal trailing zeros and writes a signed
 mantissa/exponent without binary floating point. `NonTerminatingDecimal` and
-`NonRational` are explicit refusals; the latter means no retained exact rational
-view, not a proof of mathematical irrationality. The declared unit factor must
+`NonRational` are explicit refusals. The latter means the encoder lacks a
+rational certificate. It does not prove irrationality. The declared unit factor must
 also be exactly representable. A one-metre coordinate expressed in inches is `5000/127` and is
 rejected. Neither an approximate predicate scope nor a display projection can
 authorize rounding. Future approximation is a separate operation/report.
@@ -395,12 +403,14 @@ succeed together; no partial artifact escapes failure or solver-budget exhaustio
 source/converted rational component bits, decimal significand/exponent sizes and
 the integer buffers used by decimal/direction encoding. At scalar admission,
 `number_bits` bounds the larger stored numerator or denominator magnitude
-before reduction. A cached canonical form has no effect on this charge. Two
-equal values can therefore require different allowances. Denominator factor counts
+before reduction. A cached canonical form has no effect on this charge. If
+recognition was needed, the recovered ratio must fit before conversion.
+The converted ratio must fit too. Two equal values can therefore require
+different allowances. Denominator factor counts
 also charge the exponent limit. Integer products in these encoders check a
 conservative bound before multiplication; it may reject a product that would fit
 after cancellation. IO collection reservations are fallible. Native unit-conversion
-arithmetic, polygon area-vector arithmetic, scalar backend allocations and total
+arithmetic, scalar recognition, polygon area-vector arithmetic, scalar backend allocations and total
 heap/time are **not** bounded by these allowances. The explicit solver scope
 retains its existing instrumented-work meaning.
 

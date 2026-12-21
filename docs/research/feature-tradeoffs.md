@@ -14,6 +14,26 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Faceted STEP coordinates with rational proofs (21 December 2026)
+
+Keep the [shared geometric conversion](../../crates/hyperbrep-io/PERFORMANCE.md#certified-coordinates-in-faceted-export-21-december-2026).
+At `3f32b2588` only the advanced writer could encode a cube with
+width `(√3 + √2)(√3 − √2)`. The faceted writer now borrows stored
+ratios and asks for a proof when one is missing. For this cube the
+proof path requested 28,253 bytes versus 17,149 with stored coordinates.
+Both had 7,898 bytes of peak live growth and zero residue after drop.
+The width limit applies to the ratio and does not bound proof work.
+
+All 14 existing benchmark cases retained their allocation counts and
+requested bytes. Median time ratios ranged from 1.004464 to 1.054733
+unoptimized and 0.971944 to 1.024162 with just the exchange crate
+optimized. Linked text grew by 3,276 and 1,980 bytes for the unoptimized
+faceted and advanced benches, by 2,304 and 408 bytes with the crate
+optimized, and by 2,956 bytes for the unoptimized cube probe. Production
+Rust grew by 11 lines. These are development images. Recheck common
+stored-coordinate paths and recognition costs on larger expressions
+at release or when the scalar proof changes.
+
 ### Signed quarter turns on split conics (21 December 2026)
 
 Keep the [bounded scalar proof](rustdoc-audit.md#signed-quarter-turns-on-split-conics-21-december-2026).

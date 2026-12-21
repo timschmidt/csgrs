@@ -64,14 +64,14 @@ pub(super) fn curve(out: &mut Output, curve: &Curve3, scale: &Real) -> Result<u6
             if index != 0 {
                 out.put(",")?;
             }
-            out.number(&geometry::rational(knot, out)?)?;
+            out.number(out.rational(knot)?.as_ref())?;
         }
         out.put("),.UNSPECIFIED.)CURVE()GEOMETRIC_REPRESENTATION_ITEM()RATIONAL_B_SPLINE_CURVE((")?;
         for (index, weight) in weights.iter().enumerate() {
             if index != 0 {
                 out.put(",")?;
             }
-            out.number(&geometry::rational(weight, out)?)?;
+            out.number(out.rational(weight)?.as_ref())?;
         }
         out.put("))REPRESENTATION_ITEM('')")
     })

@@ -2,6 +2,7 @@
 
 use super::{WriteError, WriteErrorKind, WriteLimits, WriteResource, error::Site, number};
 use hyperbrep::Real;
+use std::borrow::Cow;
 
 /// Partial exchange owned by one export attempt. Public writers release the text only after
 /// every body succeeds.
@@ -97,6 +98,22 @@ impl Output {
             self.reference(*id)?;
         }
         self.put(")")
+    }
+    /// Borrow a stored ratio or recover one from a defined native geometric value.
+    /// Check the stored width before any reduction, or the recovered width after
+    /// recognition. The bit allowance does not bound the recognition work.
+    /// A declined proof supplies no evidence of irrationality.
+    pub fn rational<'a>(&self, value: &'a Real) -> Result<Cow<'a, Real>, WriteError> {
+        let value = if value.exact_rational_ref().is_some() {
+            Cow::Borrowed(value)
+        } else {
+            let ratio = value
+                .exact_rational_normal_form()
+                .ok_or_else(|| self.site.error(WriteErrorKind::NonRational))?;
+            Cow::Owned(Real::new(ratio))
+        };
+        number::exact(&value, &self.limits, self.site)?;
+        Ok(value)
     }
     /// Obtain an admitted exact decimal encoding before appending the token.
     pub fn number(&mut self, value: &Real) -> Result<(), WriteError> {

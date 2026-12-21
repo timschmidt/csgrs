@@ -69,7 +69,9 @@ pub use types::WrittenWire;
 pub struct WriteLengthUnit<'a> {
     /// Authored conversion-based unit label.
     pub name: &'a str,
-    /// Positive exact metres per output coordinate unit, itself decimal-representable.
+    /// Positive metres per output coordinate unit. Supply a directly stored
+    /// rational with a finite decimal encoding, such as 127/5000 for inches.
+    /// The writer does not run geometric recognition on the unit declaration.
     pub metres_per_unit: Real,
 }
 /// Explicit output admission; it does not bound all scalar arithmetic or heap work.
@@ -82,9 +84,11 @@ pub struct WriteLimits {
     /// All directed boundary segments, including closing segments and holes.
     pub edge_uses: usize,
     /// Rational source/converted components and decimal/direction integer buffers.
-    /// Source and converted ratios are checked before reduction, including when a
-    /// canonical form has already been cached. Products use conservative bounds.
-    /// Native unit conversion and plane-vector arithmetic are not precharged here.
+    /// Stored ratios are charged before reduction, even with a cached canonical
+    /// form. For geometry without a stored ratio, the recovered rational must
+    /// fit before unit conversion. Converted ratios are checked again.
+    /// Products use conservative bounds. Recognition, unit conversion and
+    /// plane-vector arithmetic are not precharged here.
     pub number_bits: usize,
     /// Decimal mantissa and exponent allowances; denominator factorization also uses the exponent allowance.
     pub number: NumberLimits,
@@ -147,6 +151,12 @@ impl<'a> StepWriteOptions<'a> {
 /// plane charts and implicit straight-edge encodings are reported with their
 /// original model-bound sources. Cavity shells and curved families remain typed
 /// blockers. No partial artifact escapes an error or exhausted solver scope.
+///
+/// For materialized coordinates the writer uses a stored rational first, then
+/// asks Hyperreal for an exact rational normal form. A missing proof gives
+/// [`WriteErrorKind::NonRational`]. A proved ratio such as 1/3 in output units
+/// gives [`WriteErrorKind::NonTerminatingDecimal`] when decimal encoding
+/// encounters a denominator factor other than two or five.
 pub fn write_faceted<'a>(
     bodies: &[StepBody<'a>],
     options: &StepWriteOptions<'_>,
