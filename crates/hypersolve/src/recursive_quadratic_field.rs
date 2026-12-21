@@ -349,8 +349,20 @@ impl RecursiveQuadraticField {
         Some((target_base, embeddings))
     }
 
-    /// Embeds a value through the supplied generator correspondence, then
-    /// lifts it through any remaining target descendants.
+    /// Transport a value along a generator correspondence, then lift it
+    /// through the remaining target levels. Ancestor values lift directly.
+    ///
+    /// For a shared base, supply the generator pairs proved by
+    /// [`Self::joined_with`]. For separately allocated equivalent bases,
+    /// supply the nonempty ordered map from [`Self::rebased_to_equivalent_base`]
+    /// or [`Self::extension_embeddings_to_equivalent_tower`]. This path
+    /// rechecks the entire prefix, including its radicands, before moving
+    /// the coordinates. Missing correspondences, incompatible bases or
+    /// unavailable coefficient operations give `None`.
+    ///
+    /// An empty map cannot identify a foreign base. To move between two
+    /// bases without extensions, explicitly select the target with
+    /// [`RecursiveQuadraticValue::rebased_to_equivalent_base`].
     pub fn embed_value(
         &self,
         value: &RecursiveQuadraticValue,
@@ -358,6 +370,30 @@ impl RecursiveQuadraticField {
     ) -> Option<RecursiveQuadraticValue> {
         if let Some(value) = self.lift(value) {
             return Some(value);
+        }
+        if let Some(first) = embeddings.first()
+            && let (Self::Base(source), Self::Base(target)) =
+                (&first.source.parent, &first.target.parent)
+            && !Arc::ptr_eq(source, target)
+        {
+            // Public generator pairs carry no independent proof. Reconstruct
+            // the prefix from the two towers before using the foreign base.
+            let tower = Self::Extension(embeddings.last()?.source.clone());
+            let (base, checked) = tower.extension_embeddings_to_equivalent_tower(self)?;
+            if checked.len() != embeddings.len()
+                || !checked.iter().zip(embeddings).all(|(actual, supplied)| {
+                    Arc::ptr_eq(&actual.source, &supplied.source)
+                        && Arc::ptr_eq(&actual.target, &supplied.target)
+                })
+            {
+                return None;
+            }
+            if let RecursiveQuadraticValueData::Base { field, .. } = value.data.as_ref()
+                && !Arc::ptr_eq(source, field)
+            {
+                return None;
+            }
+            return self.lift(&value.rebased_to_equivalent_base(base, &checked)?);
         }
         let RecursiveQuadraticValueData::Extension {
             field,
@@ -757,11 +793,13 @@ impl RecursiveQuadraticValue {
         }
     }
 
-    /// Returns whether both values have the same retained coefficient
-    /// representation in the same recursive field. `Real::PartialEq` is a
-    /// conservative symbolic-basis test, so a positive answer is an exact
-    /// equality certificate while a negative answer merely declines this
-    /// constant-work field-join fast path.
+    /// Try to certify equal values from shared storage, corresponding
+    /// coefficients in one field, or exact scalar witnesses. The witness
+    /// comparison can succeed across independently constructed fields.
+    /// Use [`RecursiveQuadraticField::same_field`] to decide whether the
+    /// coordinates can be combined directly. A negative result here leaves
+    /// equality undecided. Work can include recursive coefficient comparisons
+    /// and reconstruction of exact witnesses.
     pub fn is_stored_equivalent_to(&self, other: &Self) -> bool {
         if Arc::ptr_eq(&self.data, &other.data) {
             return true;

@@ -981,8 +981,11 @@ pub fn represented_strict_order(
 
 /// Sign an upstream-isolated root under strict policy. A replayable interval
 /// lying strictly to one side of zero certifies the sign immediately. Otherwise
-/// compare the selected root with the exact zero point. Invalid evidence or an
-/// unresolved comparison yields no sign.
+/// compare the selected root with the exact zero point. If that comparison
+/// cannot separate them, replay the local evidence and sign the polynomial
+/// `x` at the selected root. This last query relies on the upstream singleton
+/// proof and can decline at endpoints. Invalid evidence or an unresolved
+/// query yields no sign.
 pub fn represented_strict_sign(value: &AlgebraicRootRepresentation) -> Option<RealSign> {
     let bound_sign = if strict_compare_reals(&value.interval.upper, &Real::zero())
         == Some(Ordering::Less)
@@ -996,6 +999,16 @@ pub fn represented_strict_sign(value: &AlgebraicRootRepresentation) -> Option<Re
             value,
             &AlgebraicRootRepresentation::from_exact_value(&Real::zero()),
         )
+        .or_else(|| {
+            if crate::work_budget::exhaustion().is_some() || !value.has_valid_local_evidence() {
+                return None;
+            }
+            sign_at_selected_root(
+                &value.polynomial_coefficients,
+                &[Real::zero(), Real::one()],
+                &value.interval,
+            )
+        })
         .map(|order| match order {
             Ordering::Less => RealSign::Negative,
             Ordering::Equal => RealSign::Zero,

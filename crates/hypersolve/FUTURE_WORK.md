@@ -42,24 +42,21 @@ remain separate open contracts.
 
 ## Recursive quadratic field contracts
 
-Two contract gaps were found while writing the independent recursive quadratic
-field tests (`tests/recursive_quadratic_field*.rs`). Neither gives a wrong
-result for current callers.
+The [field tests](tests/recursive_quadratic_fields.rs) distinguish equality
+of two values from permission to combine their coordinates. For example,
+`1 + 2√2 + 3√3 + 4√6` can have the same exact witness in independently
+allocated fields. `is_stored_equivalent_to` can prove this equality.
+Direct arithmetic requires `same_field` or transport into a common field.
 
-- **`RecursiveQuadraticValue::is_stored_equivalent_to` field identity.** The
-  documentation describes a comparison of representations in the same
-  recursive field. Its exact-witness fallback, however, never checks field
-  identity: the value `1 + 2√2 + 3√3 + 4√6`, built in two separately
-  constructed but equivalent base fields, compares equivalent. Its two
-  production callers, `joined_with` and `recursive_embed_foreign_field`, only
-  compare values from one field. Either require the same field or document
-  the cross-field case as a value comparison.
-- **`embed_value` with equivalent-base embeddings.** Embeddings from
-  `rebased_to_equivalent_base` or `extension_embeddings_to_equivalent_tower`
-  map base-level values only when the base is the identical object. A value
-  with base-level components therefore embeds as `None`. Downstream callers
-  pair these embeddings with `RecursiveQuadraticValue::rebased_to_equivalent_base`
-  instead. Composing them directly would remove that two-step requirement.
+For independent equivalent bases, `embed_value` accepts a nonempty ordered
+map from `rebased_to_equivalent_base` or
+`extension_embeddings_to_equivalent_tower`. It checks that the selected
+sources, speed polynomials and successive radicands match before moving the
+coefficients and lifting into the target. This also works for a retained
+cube root with no explicit scalar witness. An empty generator map carries
+no base identity. To move between bare bases, pass the target explicitly
+to `RecursiveQuadraticValue::rebased_to_equivalent_base`. These structural
+checks can decline other mathematically equivalent presentations.
 
 ### Unused tensor generators (2026-10-29)
 
@@ -110,8 +107,9 @@ rational-field workload.
 
 ## Finite-fiber topology domains
 
-`decompose_bivariate_curve` reproduces its documented blockers at
-`61da737db3`. With the circle `F = 16x^2 + 16y^2 - 4` on `[-1, 1]^2`:
+At `61da737db3`, `decompose_bivariate_curve` gave the following results
+for the circle `F = 16x^2 + 16y^2 - 4` on `[-1, 1]^2`. The table records
+the original failures for comparison with later qualifications.
 
 | Input | Result |
 | --- | --- |
@@ -121,20 +119,15 @@ rational-field workload.
 | `(2x - 1)F`, `(x + 1)F` | `VerticalComponent`, also with the root on the boundary |
 | `(y - 1)F` | `BoundaryComponent` |
 
-Square-free reduction is exact and needs no selected field: divide the
-`x`-content `c(x)` out first, then any common factor of the primitive part
-`p` and `p_y` has every irreducible factor at least squared in `p`, so
-dividing it out keeps the zero set. Dividing `F` by a common factor of `F` and
-`F_y` instead would remove a simple vertical component `c(x)`. The reduction
-was not adopted inside `decompose_bivariate_curve`. The topology is a set
-package, and its consumers read multiplicity from the absence of the blocker:
-HyperBRep's plane–tensor section expects `RepeatedComponent` for a plane
-tangent along a line (`(y - 1/2)^2`), and admitting it as an ordinary section
-would present a tangential contact as a crossing curve. Admission needs a
-published multiplicity record for each branch and isolated point, and
-consumers that read it. Vertical components need a topology carrier for
-vertical segments and their adjacency to graph branches. Both are new public
-API on a crate prepared for release, so they are deferred.
+Dividing by a common factor of `F` and `F_y` can discard an entire vertical
+component. Discarding multiplicity can also make a plane tangent along
+`(y - 1/2)^2 = 0` look like a crossing in a BRep section. Later work retains
+[defining powers](#repeated-rational-polynomial-factors-2026-10-29),
+[horizontal boundary contacts](#horizontal-boundary-components-2026-10-27)
+and [whole vertical intervals](#vertical-component-topology-r06-2026-11-04).
+At a live vertical component, `rational_fiber` still reports
+`VerticalComponent` because the answer cannot be a finite list of points.
+Read the interval from `vertical_components` on the decomposition.
 
 ### Horizontal boundary components (2026-10-27)
 
@@ -159,20 +152,24 @@ checked similarity view of the retained rational maps; the original definitions
 and denominator guards remain authoritative.
 
 The [Hypercurve qualification ledger](../hypercurve/FUTURE_WORK.md) records
-commands, raw evidence and the remaining pre-push gate. Vertical and repeated
-components, algebraic coefficient fields and total resource bounds remain open;
-this does not adopt the multiplicity reduction discussed above.
+commands and raw evidence for the boundary extension. Repeated factors and
+vertical components were qualified separately. General algebraic coefficient
+fields and total resource bounds remain open.
 
 ## Represented-root completeness
 
-`represented_strict_sign` refines a represented value's image interval at
-most 16 times. A tiny but nonzero value, such as `p√3 - q` near `2^-78` for
-consecutive Pell numbers, stays undecided. Nested and tensor ratios with such
-a denominator then return `Predicate`, although the quotient is well defined.
-The answer is honest but incomplete. `tests/represented_roots.rs`
-(`nearly_vanishing_denominators_are_never_misclassified`) accepts either the
-correct value or `Predicate`. A deeper refinement schedule, or an exact
-algebraic sign for the denominator, would decide these cases.
+For `q + p√3 = (2 + √3)^41`, the identity `q² - 3p² = 1` gives
+`1/(p√3 - q) = -(q + p√3)`. The denominator is about `-2^-78`. The
+comparison with zero can still overlap after its default 16 refinement
+rounds. In that case `represented_strict_sign` can now sign the polynomial
+`x` at the selected root using the existing exact sign query. It replays
+local evidence and relies on the upstream singleton proof.
+
+The [represented-root tests](tests/represented_roots.rs) require the exact
+quotient for both nested and ordinary tensors after a denied attempt. They
+also check both signs without an approximation receipt. An unresolved
+singleton query can still leave a sign undecided. The fallback does not
+certify arbitrary isolators or bound the cost of general coefficients.
 
 ## Selected-field chord composition (2026-10-29)
 
@@ -218,7 +215,7 @@ The six original circle, parabola, node, cusp, isolated-point and mixed-power
 witnesses failed with `RepeatedComponent` on clean `6296155cf7`. They now pass,
 with independent Sturm fiber counts, exact incidence, factor reconstruction,
 rootless axis factors, degree refusal, exhaustion during reduction and retry.
-Original zero-polynomial and vertical-component rejections remain unchanged.
+That change left the zero-polynomial and vertical-component rejections in place.
 
 All eight focused groups and all 24 affected qualification groups pass.
 The latter include full Hypersolve (1,312 passed),
@@ -235,15 +232,15 @@ The bounded component path respects configured projection limits. Existing
 work counters do not bound total arithmetic, coefficient growth, retained heap
 or cancellation. Recorded process RSS and command timings include builds;
 allocation lifetime checks are not a matched multiplicity benchmark. No
-performance improvement is claimed. Arbitrary algebraic coefficients, vertical
-components and the broader exact-closure target remain open.
+performance improvement is claimed. The later R06 work handles vertical
+components. Arbitrary algebraic coefficients and broader closure remain open.
 
 ## Empty first-coordinate polynomial topology (2026-10-29)
 
 Removing an early nonconstant-axis rejection lets the existing exact projection
 and closed-fiber census distinguish an empty rectangle from a live vertical
 component. Every first-coordinate root in the closed domain enters that census;
-an identically zero fiber still returns `VerticalComponent`. The original
+at this revision an identically zero fiber returned `VerticalComponent`. The original
 equation, domain checks, root selection and resource controls remain authoritative.
 
 On unchanged `d31ef199c3`, `x^2+1` and `x-3` incorrectly failed on
@@ -264,8 +261,8 @@ advertised outcomes, including explicit blocker witnesses. Evidence:
 `docs/evidence/2026-10-29-hypercurve-closure-empty-axis-topology`, SHA-256 `87bc3fab2d2ee245cab8b2877f1966e8eeeb563b01c54c60d6679f86d79b447c`. These local admission checks do not establish
 full pre-push qualification or complete general algebraic operation closure.
 
-This is empty-support admission. Actual vertical components and algebraic
-coefficient topology remain open. Existing work counters do not bound total
+R06 subsequently admitted live vertical intervals. General algebraic
+coefficient topology remains open. Existing work counters do not bound total
 arithmetic, coefficient growth, retained memory or cancellation. Command timing
 and process RSS include builds; no performance improvement is claimed.
 
@@ -357,9 +354,10 @@ SHA-256 `ec3646428eada106e37ebdd690544487843ea60119033adc5af7a4d04282a5ac`.
 ## Simplification program: current dispositions (2026-11-04)
 
 The [program outcomes](../../docs/research/simplification-and-api-program.md#outcomes)
-supersede the original planned inventory. Current source has one
-`sort_reals_exact` in `algebraic.rs`; the former four private Real endpoint
-structs use `RealInterval`. Derivative and trimming helpers retain distinct
+supersede the original planned inventory. The shared insertion sort in
+[`algebraic.rs`](src/algebraic.rs) is `sort_reals_with_policy`. Certified
+enclosures require its caller to select certified comparisons. The four
+former private endpoint structs use `RealInterval`. Derivative and trimming helpers retain distinct
 failure/predicate contracts. K05 was rejected because the rational Bézier
 isolator is not equivalent to Hypersolve's row/field isolators; Hypercurve
 already delegates its nonrational coefficient path to the shared ordered-field

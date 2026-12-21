@@ -2118,36 +2118,85 @@ fn pell_three(iterations: usize) -> (Real, Real) {
     (q, p)
 }
 
+/// The two conjugate quadratics have constant term one. The small roots
+/// have opposite signs, even when the isolators still straddle zero.
+#[test]
+fn pell_images_have_certified_signs_without_approximation() {
+    let (q, p) = pell_three(40);
+    for (coefficients, sign) in [
+        (vec![-q.clone(), p.clone()], RealSign::Negative),
+        (vec![q, -p], RealSign::Positive),
+    ] {
+        let mut image = decided(represented_dense_value_refined(
+            &tensor(&[2, 1], coefficients),
+            &[sqrt3()],
+        ));
+        assert_eq!(represented_strict_sign(&image), Some(sign));
+        for mode in [
+            Mode::Strict,
+            Mode::Approximate,
+            Mode::StrictPassOfApproximate,
+        ] {
+            let policy = Policy::new(mode);
+            assert_eq!(decided(represented_policy_sign(&image, &policy)), sign);
+            assert_eq!(policy.observed.get(), 0);
+        }
+        image.interval.exact_root = Some(Real::zero());
+        assert!(!image.has_valid_local_evidence());
+        assert_eq!(represented_strict_sign(&image), None);
+    }
+}
+
 /// Use a Pell identity to distinguish a tiny nonzero denominator from a true pole.
 #[test]
 fn nearly_vanishing_denominators_are_never_misclassified() {
-    // p is about 2^76, so p*sqrt(3) - q = -1/(q + p*sqrt(3)) is about
-    // -2^-78: sixty-four bisections of sqrt(3) cannot exclude zero from its
-    // enclosure. A decided quotient must be -(q + p*sqrt(3)); otherwise the
-    // nonzero proof of the denominator is reported as undecided.
+    // p is about 2^76. Even 128 bisections of sqrt(3) cannot exclude
+    // zero from the enclosure of p*sqrt(3) - q, about -2^-78.
     let (q, p) = pell_three(40);
     let one = tensor(&[1, 1], ints(&[1]));
     let zero = tensor(&[1, 1], ints(&[0]));
     let expected = -(&q + &p * sqrt(3));
-    match represented_tensor_nested_ratio(
-        &one,
-        &zero,
-        &tensor(&[2, 1], vec![-q.clone(), p.clone()]),
-        &zero,
-        &tensor(&[1, 1], ints(&[2])),
-        &[sqrt3()],
-        &sqrt2(),
-    ) {
-        Classification::Decided(image) => assert_selects(&image, &expected),
-        Classification::Uncertain(reason) => assert_eq!(reason, UncertaintyReason::Predicate),
+    let nested = || {
+        represented_tensor_nested_ratio(
+            &one,
+            &zero,
+            &tensor(&[2, 1], vec![-q.clone(), p.clone()]),
+            &zero,
+            &tensor(&[1, 1], ints(&[2])),
+            &[sqrt3()],
+            &sqrt2(),
+        )
+    };
+    let ordinary = || {
+        represented_tensor_ratio(
+            &tensor(&[1, 1, 1], ints(&[1])),
+            &tensor(&[1, 2, 1], vec![-q.clone(), p.clone()]),
+            &[sqrt2(), sqrt3()],
+        )
+    };
+    #[cfg(feature = "dispatch-trace")]
+    hyperreal::dispatch_trace::reset();
+    for quotient in [&nested as &dyn Fn() -> _, &ordinary] {
+        let denied = work_budget::with_budget(WorkBudget::ZERO, || {
+            assert_eq!(uncertain(quotient()), UncertaintyReason::BudgetExhausted);
+        });
+        assert_eq!(denied.result.unwrap_err().used(), 0);
+        #[cfg(feature = "dispatch-trace")]
+        let _guard = hyperreal::dispatch_trace::recording_scope();
+        assert_selects(&decided(quotient()), &expected);
     }
-    match represented_tensor_ratio(
-        &tensor(&[1, 1, 1], ints(&[1])),
-        &tensor(&[1, 2, 1], vec![-q.clone(), p.clone()]),
-        &[sqrt2(), sqrt3()],
-    ) {
-        Classification::Decided(image) => assert_selects(&image, &expected),
-        Classification::Uncertain(reason) => assert_eq!(reason, UncertaintyReason::Predicate),
+    #[cfg(feature = "dispatch-trace")]
+    {
+        let trace = hyperreal::dispatch_trace::take_trace();
+        for operation in [
+            "represented-nested-ratio-image-separation",
+            "represented-ratio-image-separation",
+        ] {
+            assert_eq!(
+                trace.path_count("hypersolve", operation, "unbounded-cold-continuation"),
+                1
+            );
+        }
     }
 }
 

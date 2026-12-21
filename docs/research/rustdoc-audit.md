@@ -63682,6 +63682,63 @@ Local evidence branch `rustdoc-fiber-counts-20261220` at
 `e6da12ecff7dc69efd6b7512ed837d0c882d4598` retains `docs/evidence/2026-12-20-fiber-counts`
 (90 files, 1,345,260 bytes, digest `7e9e93c0879257e189742f392365742d9f233e2cc8f0e62ae56acbf5dbc5e5dc`).
 
+## Equivalent quadratic towers and represented signs (20 December 2026)
+
+Reviewed `crates/hypersolve/FUTURE_WORK.md` against the field, sign,
+topology and sorting owners (P1–P6, P8–P10, P12–P20, P35–P37).
+The initial observations on `9210c24636ad0c769eb3799d6a29ce68a47c89d9`
+were reproduced on parent `e0c89f67bf45a40d6e6df8e90a171f7dedae0b0e`. Five of six focused
+tests failed there. The sixth preserves a cross-field equality proof.
+
+In `crates/hypersolve/src/recursive_quadratic_field.rs`, distinguish
+exact scalar equality from permission to combine coordinates. A nonempty
+ordered map can now carry coefficients across separately allocated
+equivalent bases. Reconstruct the target prefix and check the supplied
+pairs before rebasing and lifting. Shared-base joins keep their existing
+proof requirement. A bare base still needs an explicit destination.
+`crates/hypersolve/tests/recursive_quadratic_fields.rs` checks nested
+values, selected cubic axes without scalar witnesses, both policies,
+changed radicands and invalid correspondences. Removing the map checks
+broke two tests.
+
+Both tensor quotient paths formerly returned `Predicate` for a valid
+isolated denominator near −2⁻⁷⁸. In
+`crates/hypersolve/src/represented_root.rs`, when the strict zero
+comparison fails, check for exhaustion, replay local evidence and query
+the sign of x at the selected root. Upstream singleton ownership remains
+required. In `crates/hypersolve/tests/represented_roots.rs` the identity
+q² − 3p² = 1 now requires both quotients to equal −(q + p√3), including
+retry after denial. Check one cold continuation per quotient, both signs
+and zero approximate receipts. Removing local replay accepted a stale
+point and failed the sign regression.
+
+Distinguished historical topology blockers from retained powers, horizontal
+contacts and vertical intervals. Verified 13 links and seven archive
+digests. All 355 selected solver tests passed in each of two feature
+configurations, plus 78 Hypercurve library tests and eight vertical-chart
+integration tests in release. With SVG enabled all nine integration tests
+passed, including cold replay. Six focused cases passed on Rust 1.95.0 and
+WASI. The release trace remained byte-identical.
+Verified documentation for 837 expanded registrations and 9,543
+library and support items, including 1,522 derived methods checked in
+HTML. Clippy, formatting, private Rustdoc, scope, ledger tests and 115
+integration digests passed. Full workflow checks were waived.
+No timing or total-work claim.
+
+Separately verified the historical resource attribution in
+`docs/research/solver-five-trace-attribution.md`. Re-read the raw
+stdout and stderr for 56 archived runs, checked image and stream
+digests, symbolized 22 offsets per image and compared complete output
+and trace strings within each recording mode. All 54 comparisons and
+four rows matched. Of 1,551 captured 632-byte allocations, 171 had
+the observer frame. The retained 10,381 bytes describe the measured
+active operation only. No rerun of those binaries, new allocation
+allowance or inference about current process memory.
+
+Local evidence branch `rustdoc-tower-transport-20261220` at
+`266237637071ac456a75727e0875e513449f5fda` retains `docs/evidence/2026-12-20-tower-transport`
+(62 files, 1,446,934 bytes, digest `1fd348022b38a28d54841a093d0043f9152cabdddac6cdb38e4a93857db0d7e0`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

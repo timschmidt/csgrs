@@ -1458,3 +1458,158 @@ fn base_product_oracle_keeps_wide_integer_radicands_exact() {
         &expected,
     );
 }
+
+/// Equal exact scalar witnesses do not make independent towers interchangeable.
+#[test]
+fn cross_base_witness_equality_does_not_authorize_field_arithmetic() {
+    let left = quadratic_base(2, 3);
+    let right = quadratic_base(2, 3);
+    let a = int_value(&left, [1, 2, 3, 4]);
+    let b = int_value(&right, [1, 2, 3, 4]);
+    assert!(!left.same_field(&right));
+    assert!(a.is_stored_equivalent_to(&b));
+    assert!(b.is_stored_equivalent_to(&a));
+    assert!(a.add(&b).is_none());
+    assert!(right.lift(&a).is_none());
+    assert!(right.embed_value(&a, &[]).is_none());
+    let moved = a.rebased_to_equivalent_base(base_arc(&right), &[]).unwrap();
+    assert!(moved.subtract(&b).unwrap().is_structurally_zero());
+}
+
+/// Carry both coefficients of a nested generator across an independently
+/// allocated base and reuse the resulting value in target arithmetic.
+#[test]
+fn direct_embedding_consumes_rebased_tower_correspondences() {
+    let source = Tower::new();
+    let target_base = quadratic_base(2, 3);
+    let (target, map) = source
+        .second
+        .rebased_to_equivalent_base(base_arc(&target_base))
+        .unwrap();
+    let value = source
+        .second
+        .element(
+            generator(&source.first).scale(&real(3)).unwrap(),
+            source
+                .first
+                .lift(&int_value(&source.base, [0, 1, 0, 0]))
+                .unwrap(),
+        )
+        .unwrap();
+    let moved = target.embed_value(&value, &map).unwrap();
+    assert!(moved.field().same_field(&target));
+    let expected = real(3) * Tower::first_closed_form() + root_of(2) * Tower::second_closed_form();
+    assert_value(&moved, &expected);
+    let replay = value
+        .rebased_to_equivalent_base(base_arc(&target), &map)
+        .unwrap();
+    assert!(moved.subtract(&replay).unwrap().is_structurally_zero());
+    assert!(target.embed_value(&value, &map[..1]).is_none());
+    assert!(target.embed_value(&value, &map[1..]).is_none());
+    let mut reversed = map;
+    reversed.reverse();
+    assert!(target.embed_value(&value, &reversed).is_none());
+    reversed.reverse();
+    reversed[1].target = extension_arc(&Tower::new().second);
+    assert!(target.embed_value(&value, &reversed).is_none());
+    assert!(
+        target
+            .embed_value(&generator(&source.first), &reversed)
+            .is_none()
+    );
+}
+
+/// The explicit prefix transports base and generator values into a
+/// deeper tower without authorizing unrelated bases or a new radicand.
+#[test]
+fn direct_embedding_checks_the_equivalent_prefix_before_lifting() {
+    let source = Tower::new();
+    let target = Tower::new();
+    let (_, map) = source
+        .first
+        .extension_embeddings_to_equivalent_tower(&target.second)
+        .unwrap();
+    let base_value = int_value(&source.base, [1, 2, 3, 4]);
+    let moved = target.second.embed_value(&base_value, &map).unwrap();
+    assert!(moved.field().same_field(&target.second));
+    assert_value(&moved, &base_closed_form(2, 3, [1, 2, 3, 4]));
+    let root = generator(&source.first);
+    let image = target.second.embed_value(&root, &map).unwrap();
+    assert_value(&image, &Tower::first_closed_form());
+    let square = image.square().unwrap();
+    let expected = target
+        .second
+        .lift(&int_value(&target.base, [1, 1, 0, 0]))
+        .unwrap();
+    assert!(square.subtract(&expected).unwrap().is_structurally_zero());
+    assert!(
+        target
+            .second
+            .embed_value(&int_value(&quadratic_base(2, 3), [1, 2, 3, 4]), &map)
+            .is_none()
+    );
+    let different = target
+        .base
+        .extension(int_value(&target.base, [2, 1, 0, 0]))
+        .unwrap();
+    let invalid = [RecursiveQuadraticExtensionEmbedding {
+        source: extension_arc(&source.first),
+        target: extension_arc(&different),
+    }];
+    assert!(different.embed_value(&root, &invalid).is_none());
+    assert!(different.embed_value(&base_value, &invalid).is_none());
+    assert!(target.second.embed_value(&root, &map).is_some());
+}
+
+/// Move an unwitnessed cubic axis and its positive square root as one
+/// selection. A different cubic with the same isolating bounds cannot replace it.
+#[test]
+fn direct_embedding_preserves_the_selected_cubic_under_a_generator() {
+    let build = |axis| {
+        RecursiveQuadraticField::base(
+            vec![axis],
+            constant_tensor(1, real(2)),
+            constant_tensor(1, real(3)),
+        )
+        .unwrap()
+    };
+    let source_base = build(cube_root_two());
+    let c = source_base.retained_root_value(&cube_root_two()).unwrap();
+    let source = source_base.extension(c.clone()).unwrap();
+    let target_base = build(cube_root_two());
+    let (target, map) = source
+        .rebased_to_equivalent_base(base_arc(&target_base))
+        .unwrap();
+    let foreign = build(cube_root_three());
+    let other = foreign
+        .extension(foreign.retained_root_value(&cube_root_three()).unwrap())
+        .unwrap();
+    let changed = [RecursiveQuadraticExtensionEmbedding {
+        source: extension_arc(&source),
+        target: extension_arc(&other),
+    }];
+    let root = generator(&source);
+    assert!(other.embed_value(&root, &changed).is_none());
+    assert!(other.embed_value(&c, &changed).is_none());
+    let moved = target.embed_value(&root, &map).unwrap();
+    assert!(moved.exact_real_value_with_retained_witnesses().is_none());
+    let axis = target.embed_value(&c, &map).unwrap();
+    assert!(
+        moved
+            .square()
+            .unwrap()
+            .subtract(&axis)
+            .unwrap()
+            .is_structurally_zero()
+    );
+    let cube = axis.square().unwrap().multiply(&axis).unwrap();
+    assert!(
+        cube.subtract(&target.constant(real(2)).unwrap())
+            .unwrap()
+            .is_structurally_zero()
+    );
+    for policy in [TestContext::strict(), TestContext::approximate()] {
+        assert_sign(moved.sign(&policy), RealSign::Positive);
+        assert_eq!(policy.approximations(), 0);
+    }
+}
