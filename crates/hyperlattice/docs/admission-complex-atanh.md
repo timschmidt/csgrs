@@ -4,11 +4,13 @@ Baseline `7042b1ef2`, branch `hyperspatial`, after the epsilon increment.
 Hyperlattice owns complex assembly, with existing Hyperreal primitives.
 P1–P7 and P17–P20 apply. The missing API is Complex::atanh for the principal
 analytic branch on the complex plane excluding real cuts (-infinity,-1] and
-[1,infinity). The real interval (-1,1) reuses Real::atanh; poles at +/-1 retain
-its Infinity error and other real cut inputs return NotANumber. An unresolved
-cut-membership decision returns Exhausted. There is no signed-zero convention
-or silently selected bank of the cut. This is a prerequisite for reconstructing
-the isometric coordinate from a later native Thompson continuation.
+[1,infinity). The real axis reuses `Real::atanh`. The logarithmic branch
+points at ±1 return `Infinity` when recognized. Proved exterior real points
+return `NotANumber`. An unresolved complex cut test returns `Exhausted`.
+The scalar real-axis formula can also propagate `UnknownZero` for an
+unresolved `1-x` divisor before checking the logarithm's domain. No signed-zero
+convention chooses a bank of the cut. This operation is a prerequisite for
+reconstructing the isometric coordinate from a native Thompson continuation.
 
 The [DLMF principal-value/logarithm definitions](https://dlmf.nist.gov/4.37)
 give, for z=x+i*y off the cuts:
@@ -28,7 +30,7 @@ Acceptance starts with a missing-method compile failure. Add an independent
 MPFR interval power-series oracle with its whole-tail bound, reciprocal
 continuation for large nonreal inputs and explicit coverage of its restricted
 comparison domain. Exercise both axes, exact endpoints and cuts, all scalar
-families, parity/conjugation, huge and tiny values, near-pole offsets on both
+families, parity/conjugation, huge and tiny values, offsets near ±1 on both
 sides, genuinely unresolved domains, precision order, cancellation, concurrency
 and serialized component replay. Feed outputs into subsequent native arithmetic
 and spatial consumers with qualification preserved. Keep existing complex,
@@ -40,6 +42,8 @@ Thompson/Lee inversion or establish any physical observational accuracy. Native
 scalar precision/cancellation behavior applies; no total-work or heap bound is
 claimed. Record executed evidence separately before retaining the increment.
 
+## Original verification
+
 The missing-method failure was reproduced on `7042b1ef2` before integration.
 The candidate's 732 frozen runtime, test, README and tooling files match
 the integrated tree byte for byte. Complete stable/MSRV checks, native suites,
@@ -47,3 +51,29 @@ all four cache configurations, directed/ASan campaigns, twelve independent
 coverage floors and all thirteen root integration checks pass. The
 [verification record](https://github.com/timschmidt/csgrs-evidence/blob/b20000e377626a41b6ff8e6f87aee2b20ebd7865/crates/hyperspatial/verification/2026-10-19-e2-complex-atanh/README.md)
 records commands, failures, hashes, benchmark scope and remaining limits.
+
+## Axis cancellation
+
+On a recognized real axis, refinement of the real component follows the
+flag attached to x. On the imaginary axis, refinement of the angle follows
+the flag attached to y. The other component is exact zero. The scalar
+[quadrant contract](../../hyperreal/docs/admission-atan2-right-half-plane.md)
+covers the inverse tangent reductions. Mixed complex arithmetic has no
+general rule combining independent cancellation signals.
+
+## Directed series bounds
+
+The [series reference](../tests/support/complex_atanh_oracle.rs) takes
+native input intervals and uses MPFR for the independent formula. After
+possible reciprocal continuation, require an upper bound
+`q = max |Re z| + max |Im z| ≤ 3/4`. The first omitted power is 771.
+Dropping the odd divisors bounds the absolute remainder by
+`q^771 / (1 - q²)`. Round the radius, numerator, square and quotient up
+and the denominator down. Borrow MPFR operands through each directed
+operation so an intermediate cannot first round to nearest.
+
+The [tests](../tests/complex_atanh.rs) and
+[benchmark](../benches/complex_atanh.rs) require overlap and strict upper
+width bounds on both intervals. These checks apply to ordered finite
+bounds in the working exponent range. The original verification predates
+the rounding repair and its four dyadic regressions.

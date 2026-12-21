@@ -123,9 +123,9 @@ See the [epsilon admission](docs/admission-jacobi-epsilon.md) for the native
 construction and independent development oracle.
 
 `Complex::atanh()` evaluates the principal analytic inverse hyperbolic tangent.
-It excludes the real cuts outside (-1,1), reports the poles as `Infinity`,
-and keeps unresolved domain decisions typed. Components remain native Real
-expressions. The [atanh admission](docs/admission-complex-atanh.md) records
+It excludes the real cuts outside (-1,1), reports the logarithmic branch
+points at ±1 as `Infinity` and keeps unresolved domain decisions typed.
+Components remain native Real expressions. The [atanh admission](docs/admission-complex-atanh.md) records
 independent series and reciprocal references, cut-bank tests, and the
 [checked scalar quadrant extension](../hyperreal/docs/admission-atan2-right-half-plane.md).
 

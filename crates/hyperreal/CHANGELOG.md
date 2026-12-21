@@ -229,6 +229,11 @@
 
 ### Fixed
 
+- `Real::atan` and `Real::atanh` retain the input's cancellation flag
+  through exact reductions and deferred evaluation. `Real::try_atan2` and
+  `Real::atan2` retain a single flag supplied by either or both coordinates.
+  Distinct flags continue to follow the selected arithmetic path.
+
 - Compact retained line parameters promote to arbitrary-size rational parts when
   their reduced quotient exceeds `u128`, instead of panicking after a successful
   intersection. Regression coverage includes the original `2^-200` witness,

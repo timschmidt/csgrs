@@ -1,4 +1,4 @@
-//! Quadrant selection, axis conventions and refinement for atan2 with an unresolved coordinate.
+//! Quadrant selection, axis conventions and cancellation for atan, atan2 and atanh.
 
 use hyperreal::{Problem, Rational, Real};
 
@@ -200,4 +200,133 @@ fn deferred_atan_keeps_input_cancellation_cold_and_after_warming() {
             assert!(actual[0] <= expected[1] && expected[0] <= actual[1]);
         }
     }
+}
+
+/// A pending stop must reach a nonrational result before and after warming.
+/// On retry check an independent open interval and overlap at higher precision.
+fn check_stop_and_retry(value: Real, stop: &std::sync::atomic::AtomicBool, lo: i32, hi: i32) {
+    use std::sync::atomic::Ordering;
+    let mut previous: Option<[Rational; 2]> = None;
+    for precision in [-96, -192] {
+        stop.store(true, Ordering::Relaxed);
+        assert!(value.certified_rational_interval(precision).is_none());
+        assert!(value.cached_rational_interval(-96).is_none());
+        stop.store(false, Ordering::Relaxed);
+        let bounds = value.certified_rational_interval(precision).unwrap();
+        assert!(Rational::from(lo) < bounds[0] && bounds[0] <= bounds[1]);
+        assert!(bounds[1] < Rational::from(hi));
+        if let Some(old) = previous {
+            assert!(old[0] <= bounds[1] && bounds[0] <= old[1]);
+        }
+        previous = Some(bounds);
+    }
+}
+
+/// Exact π/4, the reciprocal reduction at 2 and a rational deferred atan
+/// all require refinement even though the source coordinate is rational.
+#[test]
+fn atan_reductions_retain_cancellation() {
+    for (mut input, lower) in [
+        (Real::one(), 0),
+        (Real::from(2), 1),
+        ("0.5".parse().unwrap(), 0),
+    ] {
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        input.abort(stop.clone());
+        check_stop_and_retry(input.atan().unwrap(), &stop, lower, lower + 1);
+    }
+}
+
+/// Exercise the half-log, asinh(1), endpoint-adjacent and general log-ratio
+/// forms. All arguments lie in (0,tanh(2)).
+#[test]
+fn atanh_reductions_retain_cancellation() {
+    let half: Real = "0.5".parse().unwrap();
+    for mut input in [
+        half.clone(),
+        half.clone().sqrt().unwrap(),
+        "0.9".parse().unwrap(),
+        opaque_zero() + half,
+    ] {
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        input.abort(stop.clone());
+        check_stop_and_retry(input.atanh().unwrap(), &stop, 0, 2);
+    }
+}
+
+/// Check the horizontal coordinate alone, the vertical coordinate alone and
+/// one shared flag across both operands. The angle lies between 0 and π/2.
+#[test]
+fn atan2_reductions_retain_cancellation() {
+    for (horizontal, vertical) in [(true, false), (false, true), (true, true)] {
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut x = "0.5".parse::<Real>().unwrap().sqrt().unwrap();
+        let mut y = Real::one();
+        if horizontal {
+            x.abort(stop.clone());
+        }
+        if vertical {
+            y.abort(stop.clone());
+        }
+        check_stop_and_retry(y.try_atan2(x).unwrap(), &stop, 0, 2);
+    }
+}
+
+/// A recognized axis and a half-angle reduction with unresolved x both
+/// return π/2 for these inputs. Each must keep the coordinate's flag.
+#[test]
+fn atan2_axis_and_half_angle_stop_and_retry() {
+    for mut x in [Real::zero(), opaque_zero()] {
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        x.abort(stop.clone());
+        check_stop_and_retry(Real::one().atan2(x), &stop, 1, 2);
+    }
+}
+
+/// Distinct controllers cannot be collapsed into one new flag. In particular
+/// a horizontal flag must not replace the deferred vertical kernel's flag.
+#[test]
+fn atan2_distinct_flags_preserve_the_deferred_vertical_signal() {
+    let mut y = Real::e().sin();
+    let mut x = Real::one();
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    y.abort(stop.clone());
+    x.abort(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+        false,
+    )));
+    check_stop_and_retry(y.try_atan2(x).unwrap(), &stop, 0, 1);
+}
+
+/// The signal transfer must leave each selected exact or deferred scalar
+/// route intact. Count the inner reduced atan as well as its outer call.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn cancellation_preserves_inverse_tangent_dispatch() {
+    use hyperreal::dispatch_trace::{reset, take_trace, with_recording};
+    let mut unit = Real::one();
+    let mut two = Real::from(2);
+    let mut root = "0.5".parse::<Real>().unwrap().sqrt().unwrap();
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    for input in [&mut unit, &mut two, &mut root] {
+        input.abort(stop.clone());
+    }
+    reset();
+    with_recording(|| {
+        unit.clone().try_atan2(unit).unwrap();
+        two.atan().unwrap();
+        root.atanh().unwrap();
+    });
+    let trace = take_trace();
+    for (operation, path) in [
+        ("atan2", "quadrant-right"),
+        ("atan", "exact-special-form"),
+        ("atan", "rational-reciprocal-form"),
+        ("atan", "generic-computable"),
+        ("atanh", "sqrt-half-asinh-one"),
+    ] {
+        assert_eq!(trace.path_count("real", operation, path), 1);
+    }
+    assert_eq!(trace.operation_count("real", "atan"), 3);
+    assert_eq!(trace.operation_count("real", "atan2"), 1);
+    assert_eq!(trace.operation_count("real", "atanh"), 1);
 }

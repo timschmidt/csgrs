@@ -63236,6 +63236,64 @@ Local evidence branch `rustdoc-spatial-audit-20261220` at
 `16f1f3ac6796992ca501a46f5e549acbb2e664c3` retains `docs/evidence/2026-12-20-spatial-audit`
 (108 files, 1,094,297 bytes, digest `510cd00213403e5420b96b9aa5e50e132ea5f5378b8cdc04006c12c57964d6c3`).
 
+## Inverse tangent cancellation and complex series bounds (20 December 2026)
+
+At `61de3f86c8b49034961cddf16251e14de8ee217c`, refinement of a stopped √(1/2)
+returned no interval. Its inverse hyperbolic tangent and the angle of
+(√(1/2), 1) still returned intervals. Three scalar regressions and the
+complex axis regression failed. Reviewed the inverse tangent reductions in
+`crates/hyperreal/src/real/arithmetic/elementary_functions.rs`, their
+signal and sign dependencies, and `crates/hyperlattice/src/complex/elementary.rs`.
+A single operand flag now reaches the reduced result, including exact
+angles and logarithmic constants. Distinct coordinate flags follow the
+selected arithmetic. Exact rational point intervals need no refinement.
+There is no combined cancellation controller or stop-latency guarantee.
+
+Read `crates/hyperlattice/CHANGELOG.md`,
+`crates/hyperlattice/docs/admission-complex-atanh.md`,
+`crates/hyperlattice/docs/admission-complex-jacobi.md`,
+`crates/hyperlattice/docs/admission-jacobi-epsilon.md` and
+`crates/hyperreal/docs/admission-atan2-right-half-plane.md` throughout.
+Checked axis guards, complementary and reciprocal parameters, shared
+denominators, poles and epsilon corrections in
+`crates/hyperlattice/src/complex/jacobi.rs`. Verified four pinned evidence
+links locally. Historical campaigns were not rerun. Corrected the
+zero-power distinction against the existing tests. Clarified the logarithmic
+branch points in `crates/hyperlattice/README.md` and checked the new entry
+in `crates/hyperreal/CHANGELOG.md`. An opaque zero added to +1 leaves a
+divisor unresolved. At −1 the log sign remains unresolved. The two
+real-axis outcomes retain UnknownZero and Exhausted respectively.
+
+Reviewed `crates/hyperlattice/tests/support/complex_atanh_oracle.rs` and
+`crates/hyperlattice/benches/complex_atanh.rs`. Four dyadic witnesses
+failed with nearest-rounded intermediates. The reference now rounds the
+L1 radius and quotient up, the geometric divisor down and both widths up.
+This covers the local and reciprocal series with q ≤ 3/4, finite ordered
+input enclosures and the stated MPFR range. Input refinement remains
+shared. All 165 comparisons in 45 benchmark rows passed. No speed or
+exact-equality inference follows from narrow overlap.
+
+`crates/hyperreal/tests/atan2_right_half_plane.rs` and
+`crates/hyperlattice/tests/complex_atanh.rs` exercise stop, warm cache,
+retry and domain errors. The 675 parent/candidate JSON or error rows with
+dispatch counts matched byte for byte. All four scalar cache configurations
+and 40 downstream Hyperspatial cases passed, including both signs of the
+Jacobi and epsilon pair matrices. Focused LLVM coverage was 49/50 physical
+executable lines for Real atan2 and 13/13 for deferred atan.
+
+Public and private library Rustdoc passed with warnings denied under
+default and all features. Checked derived methods in HTML for Hyperreal
+(228 and 307) and Hyperlattice (119 and 121), both derived Clone methods
+in the test and benchmark, and all 14 and 15 expanded tests. Native
+all-target Clippy, Rust 1.95 checks, bare Wasm library checks and Clippy,
+formatting, driver tests and 115 integration hashes passed. Full checks
+were waived. Evidence is limited to the reviewed paths and selected
+configurations (P1–P7, P17–P20, P35–P37).
+
+Local evidence branch `rustdoc-complex-audit-20261220` at
+`8581824e3f09ab8add534537fd48395af97f3158` retains `docs/evidence/2026-12-20-complex-audit`
+(81 files, 1,117,376 bytes, digest `32f7f8eefe43d5d5178a32b41ef4d74a57b11488f8e9a37f7b8dd89d1d70724a`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

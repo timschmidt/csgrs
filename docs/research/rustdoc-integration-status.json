@@ -550,9 +550,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "5d5848e14b306ecf9b23600cbdc2f889455dbad8c4ed948656e631fa11560412",
-      "generated_scope": "Read the release notes, checked the public migration and recovered the source and historical measurement behind the spring-retention account. Distinguished per-target magnitude limits from total graph size, and the measured spring runs from a general storage bound. Checked the integer-rounding entry against both zero-cell bounds, scaled values, observed cancellation and retry. Verified the structural comparison entry against independent and reimported three-term dot products, including signed weights, changed coefficients and exact subtraction. Checked the exact norm retry against small rational legs, cancellation and reuse. Checked both debug modes against the native representation tests and circuit fingerprint consumers. Checked fixed decimal tie handling and shared enclosure search against the implementation and boundary tests.",
+      "generated_scope": "Read the release notes, checked the public migration and recovered the source and historical measurement behind the spring-retention account. Distinguished per-target magnitude limits from total graph size, and the measured spring runs from a general storage bound. Checked the integer-rounding entry against both zero-cell bounds, scaled values, observed cancellation and retry. Verified the structural comparison entry against independent and reimported three-term dot products, including signed weights, changed coefficients and exact subtraction. Checked the exact norm retry against small rational legs, cancellation and reuse. Checked both debug modes against the native representation tests and circuit fingerprint consumers. Checked fixed decimal tie handling and shared enclosure search against the implementation and boundary tests. Checked cancellation on inverse tangent reductions and complex axis results, including retry and distinct coordinate flags.",
       "review_base_revision": "79eadfca7",
-      "reviewed_sha256": "60a52c2f40226733d569cc41a06fa034ad5935e31a70f6ba1be9e76eecfec916"
+      "reviewed_sha256": "f2bdc3e9269b8fb2d962e13f46e488e637aa9d6456be120b605faa8a49cf6e78"
     },
     {
       "path": "crates/hyperreal/examples/perf_atlas.rs",

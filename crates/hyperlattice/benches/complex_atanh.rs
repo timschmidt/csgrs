@@ -2,13 +2,12 @@
 //!
 //! Timed batches retain their results until validation, which follows the timer.
 //! Native construction and clone reuse may share warm inputs/global scalar state.
-//! The reference has documented radius, tail and width-rounding limitations:
-//! accepted rows record its overlap/rounded-width checks, not uniformly certified
-//! reference enclosures. The printed contract is not a proof that those limitations
-//! are resolved. Different precisions and cache states imply no comparative speedup.
+//! Both interval widths are bounded upward before the strict comparison.
+//! Narrow overlap checks consistency on these inputs. Different precisions
+//! and cache states preclude a direct speed comparison.
 use hyperlattice::{Complex, Real};
 use std::{hint::black_box, time::Instant};
-/// Shared series/reciprocal reference with known rounding qualifications; its formula is separate from production log/atan2, but native input refinement is shared.
+/// Shared series and reciprocal reference. Its formula is independent of the production log and angle, while input refinement uses native Real.
 #[path = "../tests/support/complex_atanh_oracle.rs"]
 mod oracle;
 
@@ -24,9 +23,9 @@ fn components(argument: &Complex) -> [Real; 2] {
 /// five native repeats and one reference repeat. Prepare the independent-formula
 /// comparison, reference, native outputs and -112 bounds before timing. Time each
 /// batch's construction/evaluation and row storage, then validate with the existing
-/// 2^-96 rounded-width/overlap check. Print each JSON row before asserting every
-/// repeat passed. The reference's rounding qualifications remain; there is no
-/// statistical aggregation, cache isolation, work cap or process timeout here.
+/// 2^-96 upper width and overlap checks. Print each JSON row before asserting
+/// every repeat passed. There is no statistical aggregation, cache isolation,
+/// work cap or process timeout here.
 fn main() {
     let smoke = std::env::args().any(|arg| arg == "--test");
     let local = Complex::new("0.125".parse().unwrap(), "0.0625".parse().unwrap());

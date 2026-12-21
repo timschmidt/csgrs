@@ -1,9 +1,12 @@
 //! Finite branch, scaling, replay, and oracle regressions for complex atanh.
 //!
 //! Exact axis/error assertions are separate from bounded interval comparisons.
-//! The independent-formula oracle has documented MPFR rounding gaps; passing it
-//! is not a universal certified-enclosure or exact-equality proof. Test names do
+//! The series oracle uses directed MPFR arithmetic on a restricted domain.
+//! Overlap tests do not prove exact equality. Test names do
 //! not establish exhaustive scalar coverage or fresh-process replay.
+
+/// Shared exact scalar constructors and cooperative cancellation flag.
+mod common;
 
 use hyperlattice::{Complex, Problem, Rational, Real, RealSign};
 
@@ -39,17 +42,17 @@ fn axes_and_principal_cuts_have_explicit_semantics() {
     }
 }
 
-/// Shared thread-local MPFR cache cleanup; used by the two independent-reference tests.
+/// Shared thread-local MPFR cache cleanup; used by series comparisons and rounding regressions.
 #[path = "../../hyperreal/tests/support/mpfr.rs"]
 mod mpfr;
-/// Local-series/reciprocal reference with documented radius/tail rounding limitations; also consumed by a benchmark.
+/// Local and reciprocal series with an outward geometric tail, shared with the benchmark.
 #[path = "support/complex_atanh_oracle.rs"]
 mod oracle;
 /// Shared finite labeled scalar recipes; labels are not distinct private-tag assertions in this test.
 #[path = "../../hyperreal/tests/support/representations.rs"]
 mod representations;
 
-/// Compare nine small fixtures and ten large nonreal fixtures against the series/reciprocal reference, requiring overlap and narrow rounded widths rather than exact equality.
+/// Compare nine small fixtures and ten large nonreal fixtures against the series/reciprocal reference, requiring overlap and strict upper width bounds.
 #[test]
 fn independent_series_and_reciprocal_enclosures() {
     mpfr::cleanup_on_thread_exit();
@@ -69,7 +72,7 @@ fn independent_series_and_reciprocal_enclosures() {
 ///
 /// For each current recipe use small=v/(4*(v+1)), both real signs, and imaginary
 /// part small/2. The recipe list currently has 22 entries; this test does not assert
-/// its count or distinguish every private representation. Oracle limitations remain.
+/// its count or distinguish every private representation.
 #[test]
 fn every_scalar_family_reaches_the_independent_reference() {
     mpfr::cleanup_on_thread_exit();
@@ -158,7 +161,7 @@ fn conjugation_parity_and_forward_composition_preserve_the_branch() {
 /// These finite asymptotic checks preserve the original hard cases but do not prove
 /// a uniform remainder bound or all branch-cut behavior.
 #[test]
-fn both_banks_and_tiny_pole_offsets_remain_distinct() {
+fn both_banks_and_tiny_branch_point_offsets_remain_distinct() {
     for text in ["1e-40", "1e-320"] {
         let delta: Real = text.parse().unwrap();
         let delta2 = &delta * &delta;
@@ -203,6 +206,7 @@ fn both_banks_and_tiny_pole_offsets_remain_distinct() {
 /// Use opaque sin(e)^2+cos(e)^2-1 to reproduce unresolved zero sign and cut refusal.
 ///
 /// Assert no immediate/refined sign, require Exhausted with real part two, and
+/// distinguish unresolved real-axis division from an undecided log sign, and
 /// compare two cut-free interior/imaginary-axis constructions within 2^-192.
 /// The fixture is mathematically zero; unavailable sign knowledge is not nonzero.
 #[test]
@@ -219,6 +223,15 @@ fn unknown_signs_are_not_silently_classified_as_cuts() {
         Complex::new(Real::from(2), zero.clone()).atanh(),
         Err(Problem::Exhausted)
     );
+    // Real atanh forms ln((1+x)/(1-x))/2. Near +1 the divisor needs
+    // a nonzero proof first. Near -1 the logarithm needs a positive sign.
+    for (x, expected) in [
+        (Real::one() + &zero, Problem::UnknownZero),
+        (-Real::one() + &zero, Problem::Exhausted),
+    ] {
+        assert_eq!(x.clone().atanh(), Err(expected));
+        assert_eq!(Complex::from(x).atanh(), Err(expected));
+    }
     let x: Real = "0.25".parse().unwrap();
     complex_close(
         &Complex::new(x.clone(), zero.clone()).atanh().unwrap(),
@@ -328,5 +341,29 @@ fn tiny_values_and_huge_reciprocal_corrections_are_not_erased() {
             &(Real::from(-sign) / Real::from(2)).unwrap(),
             128,
         );
+    }
+}
+
+/// The real and imaginary axis shortcuts must pass the active coordinate's
+/// stop flag to the resulting logarithm or angle. Clearing it permits retry.
+#[test]
+fn axis_reductions_retain_cancellation() {
+    use std::sync::atomic::Ordering;
+
+    let stop = common::abort_signal();
+    let mut x = common::frac(1, 2).sqrt().unwrap();
+    let mut y = common::r(1);
+    x.abort(stop.clone());
+    y.abort(stop.clone());
+    let real = Complex::from(x).atanh().unwrap();
+    let imaginary = Complex::new(Real::zero(), y).atanh().unwrap();
+    assert_eq!(real.im, Real::zero());
+    assert_eq!(imaginary.re, Real::zero());
+    for component in [real.re, imaginary.im] {
+        stop.store(true, Ordering::Relaxed);
+        assert!(component.certified_rational_interval(-96).is_none());
+        stop.store(false, Ordering::Relaxed);
+        let [lo, hi] = component.certified_rational_interval(-96).unwrap();
+        assert!(Rational::zero() < lo && lo <= hi && hi < Rational::one());
     }
 }

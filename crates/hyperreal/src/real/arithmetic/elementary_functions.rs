@@ -3395,11 +3395,32 @@ impl Real {
         Ok(self.make_computable(|value| value.acos()))
     }
 
-    /// The inverse tangent of this Real.
+    /// Carry a selected input flag across reductions that replace the root,
+    /// including exact constants and reciprocal forms. Leave the constructed
+    /// graph alone when no common flag was selected. This does not merge flags
+    /// on descendants or change the value's exact rational certificate.
+    fn with_result_signal(mut self, signal: Option<Signal>) -> Self {
+        if let Some(signal) = signal {
+            self.abort(signal);
+        }
+        self
+    }
+
+    /// The principal inverse tangent in `(-π/2, π/2)` for any real input.
     /// Exact rational and pure quadratic-surd arguments with magnitude greater
     /// than one retain `sign(x)*pi/2 - atan(1/x)`, so complementary angles can
     /// cancel symbolically in subsequent exact compositions.
+    /// Other inputs use recognized special angles or a computable expression.
+    /// The result retains the input's [stop flag](Self::abort) for refinement.
+    /// Scalar errors from the reciprocal reduction propagate.
     pub fn atan(self) -> Result<Real, Problem> {
+        let signal = self.abort_signal().cloned();
+        Ok(self.atan_value()?.with_result_signal(signal))
+    }
+
+    /// Select the exact angle, signed reciprocal identity or deferred kernel.
+    /// The caller carries the original stop flag across any change of basis.
+    fn atan_value(self) -> Result<Real, Problem> {
         if let Some(exact) = self.atan_exact() {
             crate::trace_dispatch!("real", "atan", "exact-special-form");
             return Ok(exact);
@@ -3441,13 +3462,13 @@ impl Real {
     /// axis in the principal range `(-pi, pi]`.
     ///
     /// `self` is the `y` coordinate and `x` is the `x` coordinate, matching
-    /// the IEEE 754 `atan2(y, x)` convention. The implementation reduces to
-    /// the single-argument [`Real::atan`] kernel after a signed-pi quadrant
-    /// correction, so existing `atan` exact special forms (such as
+    /// the argument order of `f64::atan2`. For certified nonzero x the
+    /// implementation applies [`Real::atan`] to the ratio and adds a signed π
+    /// correction on the left. Exact special forms (such as
     /// `atan(1) = pi/4` or `atan(sqrt(3)) = pi/3`) flow through unchanged
-    /// when the ratio `self / x` lands on one of them. Axes return exact
-    /// pi multiples; the origin `(0, 0)` returns zero, matching the
-    /// `f64::atan2` convention.
+    /// when the ratio `self / x` lands on one of them. Certified axes return
+    /// exact π multiples, including zero at the origin. Other cases and
+    /// cancellation follow [`Real::try_atan2`].
     ///
     /// # Example
     ///
@@ -3486,8 +3507,26 @@ impl Real {
     /// sign as zero can silently select an angle on the wrong side of the branch
     /// cut. On the positive x half-plane, only x's sign is required:
     /// the exact analytic expression `atan(self / x)` also covers unresolved y.
+    /// For unresolved x and certified nonzero y, the computable half-angle
+    /// formula can still select a continuous branch. Division errors propagate.
+    ///
+    /// A single [stop flag](Self::abort) attached to either or both inputs
+    /// follows the result through axis and quadrant reductions. With distinct
+    /// flags, signal handling depends on the selected arithmetic path. There
+    /// is no combined controller or total-work bound.
     #[inline]
     pub fn try_atan2(self, x: Real) -> Result<Real, Problem> {
+        let signal = match (self.abort_signal(), x.abort_signal()) {
+            (Some(y), Some(x)) if !Arc::ptr_eq(y, x) => None,
+            (y, x) => y.or(x).cloned(),
+        };
+        Ok(self.atan2_value(x)?.with_result_signal(signal))
+    }
+
+    /// Resolve structural axes first, then the horizontal sign and only the
+    /// vertical sign required by the remaining branch. Delegate an unresolved
+    /// horizontal coordinate to the checked computable kernel at the same floor.
+    fn atan2_value(self, x: Real) -> Result<Real, Problem> {
         let y_sign = self.structural_facts().sign.map(num_sign_from_real);
         let x_sign = x.structural_facts().sign.map(num_sign_from_real);
         match (y_sign, x_sign) {
@@ -3866,11 +3905,21 @@ impl Real {
         Ok(self.make_computable(Computable::acosh_direct_deferred))
     }
 
-    /// The inverse hyperbolic tangent of this Real.
+    /// The real inverse hyperbolic tangent on `(-1, 1)`.
     ///
-    /// Returns [`Problem::Infinity`] at the endpoints `-1` and `1`, or
-    /// [`Problem::NotANumber`] outside `(-1, 1)`.
+    /// Recognized endpoints return [`Problem::Infinity`] and proven exterior
+    /// inputs return [`Problem::NotANumber`]. The general logarithmic formula
+    /// can return [`Problem::UnknownZero`] for an unresolved divisor `1-x` or
+    /// [`Problem::Exhausted`] for an unresolved logarithm argument sign.
+    /// The result retains the input's [stop flag](Self::abort) for refinement.
     pub fn atanh(self) -> Result<Real, Problem> {
+        let signal = self.abort_signal().cloned();
+        Ok(self.atanh_value()?.with_result_signal(signal))
+    }
+
+    /// Preserve exact rational and square-root identities before falling back
+    /// to `ln((1+x)/(1-x))/2`. The caller restores the input's stop flag.
+    fn atanh_value(self) -> Result<Real, Problem> {
         if self.definitely_zero() {
             crate::trace_dispatch!("real", "atanh", "exact-zero");
             return Ok(Self::zero());
@@ -3959,7 +4008,7 @@ impl Real {
                     return Err(Problem::NotANumber);
                 }
                 std::cmp::Ordering::Equal => {
-                    // Exact sqrt endpoint, e.g. sqrt(2)/2 scaled to magnitude one.
+                    // Exact endpoint when the squared magnitude is one.
                     crate::trace_dispatch!("real", "atanh", "sqrt-endpoint-infinity");
                     return Err(Problem::Infinity);
                 }

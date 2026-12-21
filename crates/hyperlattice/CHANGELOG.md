@@ -45,8 +45,10 @@
   through `SharedScaleVec::facts()`, whose `exact` field holds the exact-set
   summary.
 - `Complex::powi(0)` and `Complex::powi_checked(0)` return
-  `Err(Problem::UnknownZero)` when the base is not proven nonzero. 0.6.0
-  returned one unless the base was structurally known to be zero.
+  `Err(Problem::UnknownZero)` when cheap component facts leave zero
+  unresolved. A known zero still returns `Err(Problem::NotANumber)` and a
+  known nonzero base returns one. Version 0.6.0 also returned one for an
+  unresolved base.
 - `Real`, `Rational` and the other re-exported types come from Hyperreal
   0.14.
 
@@ -70,9 +72,11 @@
   including negative parameters. Poles return `Problem::DivideByZero` and an
   unresolved denominator returns `Problem::UnknownZero`.
 - `Complex::atanh` evaluates the principal inverse hyperbolic tangent off the
-  real cuts `(-∞,-1]` and `[1,∞)`. The endpoints return `Problem::Infinity`,
-  other cut points `Problem::NotANumber`, and undecided cut membership
-  `Problem::Exhausted`.
+  real cuts `(-∞,-1]` and `[1,∞)`. Recognized endpoints return
+  `Problem::Infinity` and proved exterior real points return
+  `Problem::NotANumber`. An unresolved cut test returns `Problem::Exhausted`.
+  Real-axis evaluation can also propagate `Problem::UnknownZero` if it
+  cannot establish that `1-x` is nonzero.
 - `Matrix3::transform_vec3`, `Matrix4::transform_vec4`,
   `Matrix4::transform_point3_batch` and `Matrix4::transform_direction3_batch`.
 - A `serde` feature that derives `Serialize` and `Deserialize` for `Point2`

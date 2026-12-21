@@ -2,17 +2,15 @@
 //!
 //! Uses the [local series](https://dlmf.nist.gov/4.38.E5) and
 //! [reciprocal continuation](https://dlmf.nist.gov/4.38.E6), not production log/atan2.
-//! Input bounds still come from native Real interval evaluation. The intended tail
+//! Input bounds still come from native Real interval evaluation. The tail
 //! bound is q^(2*DEGREE+3)/(1-q^2) for an upper L1 radius q<1, discarding the
 //! positive odd-denominator factors conservatively.
 //!
-//! The implementation does not currently certify every such bound: Pair::radius
-//! adds owned Floats with nearest rounding before the outer Round::Up conversion.
-//! The tail denominator and final division likewise finish owned arithmetic before
-//! the requested directed conversion. Those conversions cannot recover lost bits.
-//! Width checks also use nearest-rounded differences. These existing limitations
-//! must be resolved before treating the helper as a uniformly certified oracle;
-//! passing comparisons remain finite overlap/width observations, not exact equality.
+//! Borrow both MPFR operands until the directed operation is evaluated.
+//! An owned intermediate can round to nearest before the requested direction
+//! takes effect. The radius, tail and interval widths are upper bounds.
+//! Comparisons assume ordered finite input bounds in MPFR's exponent range.
+//! Narrow overlapping enclosures alone do not prove exact equality.
 
 use hyperlattice::{Complex, Rational, Real};
 use rug::{Float, float::Round};
@@ -180,16 +178,12 @@ impl Pair {
         )
     }
 
-    /// Compute max-absolute-real plus max-absolute-imaginary at the working precision.
-    ///
-    /// The mathematical sum bounds modulus, but the owned Float addition rounds to
-    /// nearest before with_val_round(..., Up). Consequently this implementation is not
-    /// always an upper bound: components 1 and 2^-800 yield 1 at 768 bits. Used for
-    /// domain selection and the tail; the outer conversion does not repair that loss.
+    /// Round the sum of component magnitudes up. This L1 bound on the
+    /// modulus controls both the series domain and the omitted terms.
     fn radius(&self) -> Float {
         Float::with_val_round(
             PRECISION,
-            self.0.magnitude() + self.1.magnitude(),
+            &self.0.magnitude() + &self.1.magnitude(),
             Round::Up,
         )
         .0
@@ -202,13 +196,24 @@ impl Pair {
     }
 }
 
+/// Bound the first omitted power and its geometric successors for 0 ≤ q ≤ 3/4.
+/// Upper powers and a lower divisor give an upper bound required by both components.
+fn geometric_tail(q: &Float) -> Float {
+    let mut tail = Float::with_val(PRECISION, 1);
+    for _ in 0..2 * DEGREE + 3 {
+        tail = Float::with_val_round(PRECISION, &tail * q, Round::Up).0;
+    }
+    let q2 = Float::with_val_round(PRECISION, q * q, Round::Up).0;
+    let denominator = Float::with_val_round(PRECISION, 1 - &q2, Round::Down).0;
+    Float::with_val_round(PRECISION, &tail / &denominator, Round::Up).0
+}
+
 /// Compute local-series or reciprocal-series rectangles for a restricted input domain.
 ///
 /// If the original computed L1 radius exceeds 3/4, invert the rectangle. Assert the
 /// selected computed radius is <=3/4; many otherwise valid atanh inputs fail this
-/// oracle-domain assertion. Sum 385 odd-power terms, then widen by the intended
-/// geometric tail. The current radius and owned denominator/division rounding gaps
-/// prevent a blanket certified-tail claim; see the module contract.
+/// oracle-domain assertion. Sum 385 odd-power terms, then widen each component
+/// by the geometric tail starting at power 771.
 ///
 /// Reciprocal continuation adds +i*pi/2 for a strictly positive original imaginary
 /// interval, or -i*pi/2 for a strictly negative one; an unresolved/zero interval
@@ -239,13 +244,7 @@ pub(crate) fn reference(argument: &Complex) -> [Interval; 2] {
         sum.1 = sum.1.add(&power.1.div_count(2 * n + 1));
         power = power.mul(&z2);
     }
-    let mut tail = Float::with_val(PRECISION, 1);
-    for _ in 0..2 * DEGREE + 3 {
-        tail = Float::with_val_round(PRECISION, &tail * &q, Round::Up).0;
-    }
-    let q2 = Float::with_val_round(PRECISION, &q * &q, Round::Up).0;
-    let denominator = Float::with_val_round(PRECISION, 1 - q2, Round::Down).0;
-    let tail = Float::with_val_round(PRECISION, tail / denominator, Round::Up).0;
+    let tail = geometric_tail(&q);
     sum.0 = sum.0.with_tail(&tail);
     sum.1 = sum.1.with_tail(&tail);
     if large {
@@ -264,20 +263,17 @@ pub(crate) fn reference(argument: &Complex) -> [Interval; 2] {
 }
 
 impl Interval {
-    /// Test endpoint overlap and two rounded widths strictly below 2^-bits.
-    ///
-    /// Convert the native rational endpoints outward, then compare the two intervals.
-    /// Widths use nearest rounding rather than upward rounding; they are not certified
-    /// upper widths. Assumes ordered intervals and does not repair reference rounding
-    /// gaps. Overlap and small widths alone do not establish exact equality.
+    /// Require overlapping intervals with both upper width bounds strictly
+    /// below 2^-bits. Convert ordered native rational endpoints outward first.
+    /// Upward rounding can conservatively reject widths just below the limit.
     pub(crate) fn agrees_with(&self, native: &[Rational; 2], bits: u32) -> bool {
         let lo = Self::rational(&native[0]).lo;
         let hi = Self::rational(&native[1]).hi;
         let width = Float::with_val(PRECISION, 1) >> bits;
         lo <= self.hi
             && self.lo <= hi
-            && Float::with_val(PRECISION, hi - lo) < width
-            && Float::with_val(PRECISION, &self.hi - &self.lo) < width
+            && Float::with_val_round(PRECISION, &hi - &lo, Round::Up).0 < width
+            && Float::with_val_round(PRECISION, &self.hi - &self.lo, Round::Up).0 < width
     }
 }
 
@@ -285,8 +281,7 @@ impl Interval {
 ///
 /// Production bounds use -240; agrees_with uses width threshold 2^-200. Errors and
 /// missing bounds unwrap-panic, and failed comparison asserts. The reference formula
-/// is independent, but input bounds and production result share scalar machinery;
-/// the documented oracle rounding gaps remain part of this test's evidence limits.
+/// is independent. Input bounds and the production result share scalar machinery.
 pub(crate) fn compare(argument: &Complex) {
     let expected = reference(argument);
     let actual = argument.clone().atanh().unwrap();
@@ -297,4 +292,55 @@ pub(crate) fn compare(argument: &Complex) {
             "disjoint or wide native/reference enclosures"
         );
     }
+}
+
+/// At 768 bits even this positive imaginary part disappears if the
+/// component magnitudes are summed with nearest rounding.
+#[test]
+fn radius_includes_tiny_imaginary_magnitude() {
+    super::mpfr::cleanup_on_thread_exit();
+    let tiny = Float::with_val(PRECISION, 1) >> 800_u32;
+    let z = Pair(
+        Interval::integer(1),
+        Interval {
+            lo: tiny.clone(),
+            hi: tiny,
+        },
+    );
+    assert!(z.radius() > 1);
+}
+
+/// At q = 2^-400 the exact divisor is 1 − 2^-800, strictly below one.
+/// The geometric bound must exceed its exactly representable numerator.
+#[test]
+fn geometric_divisor_rounds_down() {
+    super::mpfr::cleanup_on_thread_exit();
+    let q = Float::with_val(PRECISION, 1) >> 400_u32;
+    assert!(geometric_tail(&q) > Float::with_val(PRECISION, 1) >> (400 * 771));
+}
+
+/// At q = 1/32 the bound is exactly 2^-3845 / 1023. Ten extra
+/// significand bits suffice for exact multiplication by 1023.
+#[test]
+fn geometric_quotient_rounds_up() {
+    super::mpfr::cleanup_on_thread_exit();
+    let q = Float::with_val(PRECISION, 1) >> 5_u32;
+    let tail = geometric_tail(&q);
+    let scaled = Float::with_val(PRECISION + 10, &tail * 1023);
+    assert!(scaled >= Float::with_val(PRECISION, 1) >> 3845);
+}
+
+/// The predecessor of 1/2 plus 2^-1000 rounds up to the strict limit.
+/// Neither operand may pass on a nearest-rounded width below that limit.
+#[test]
+fn both_widths_require_an_upper_bound_below_the_limit() {
+    super::mpfr::cleanup_on_thread_exit();
+    let lo = -Rational::from(2).powi((-1000).into()).unwrap();
+    let hi = Rational::fraction(1, 2).unwrap() - Rational::from(2).powi((-769).into()).unwrap();
+    let reference = Interval {
+        lo: Interval::rational(&lo).lo,
+        hi: Interval::rational(&hi).hi,
+    };
+    assert!(!reference.agrees_with(&[Rational::zero(), Rational::zero()], 1));
+    assert!(!Interval::integer(0).agrees_with(&[lo, hi], 1));
 }

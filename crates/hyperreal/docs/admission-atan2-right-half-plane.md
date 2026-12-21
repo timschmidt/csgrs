@@ -64,3 +64,20 @@ retains all failures and commands. Complete-function line coverage is 42/43
 for the changed Real atan2 functions and 13/13 for deferred atan. All 1,936
 before/after serialized rows remain byte-identical. These results do not
 establish native total-work or heap bounds.
+
+## Cancellation after scalar reduction
+
+The original deferred-node regression covers only one route. Exact-angle
+substitution, reciprocal reduction, logarithmic identities and quadrant
+correction can replace the graph root. `Real::atan` and `Real::atanh` carry
+the operand's flag to the result. `Real::try_atan2` and its infallible wrapper
+carry a flag attached to one coordinate or shared by both. Distinct flags
+follow the underlying arithmetic without a combined controller.
+
+The stop request applies to refinement. An exact rational enclosure can
+still be read directly. The regression in
+[`atan2_right_half_plane.rs`](../tests/atan2_right_half_plane.rs) toggles
+the original flag after construction, checks cold and warmed interval
+reads, and retries with the flag cleared. The
+[complex axis test](../../hyperlattice/tests/complex_atanh.rs) exercises
+both scalar delegates. These checks do not establish a bound on stop latency.

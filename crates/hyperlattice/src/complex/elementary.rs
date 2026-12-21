@@ -28,7 +28,10 @@ impl Complex {
     /// The real interval `(-1,1)` uses [`Real::atanh`]. Certified endpoints return
     /// [`Problem::Infinity`]; certified exterior real cut points return
     /// [`Problem::NotANumber`]. No signed-zero convention chooses a bank of a cut.
-    /// Undecided branch decisions remain typed failures, not guessed zero signs.
+    /// On the real axis an unresolved `1-x` divisor can propagate
+    /// [`Problem::UnknownZero`] before the logarithm's sign check. Each axis
+    /// shortcut retains the active coordinate's stop flag on the corresponding
+    /// output component. General mixed arithmetic does not combine controllers.
     /// The scalar precision/cancellation contract applies; no total-work, retained-heap,
     /// wall-time bound, predicate-policy argument, or separate certainty receipt is added.
     pub fn atanh(self) -> BlasResult<Self> {
