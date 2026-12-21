@@ -3,7 +3,9 @@
 //! same source or pass a [separation test](MixedCurveFragmentSeparationClass).
 //! For two quadratic fragments an extremal coordinate can restrict
 //! all contacts to their endpoints, even when their boxes share a
-//! whole side. Callers must supply any required curve-curve splits.
+//! whole side. A stationary cubic return to an endpoint can also
+//! supply an interior visit. Callers must supply other required
+//! curve-curve splits.
 //! A line/quadratic event that remains unknown suppresses the shared
 //! graph. Unresolved cubic and conic contacts can retain endpoint
 //! incidence without successors. Check the event and promotion records
@@ -21,7 +23,7 @@ use crate::arrangement::{
     arrange_line_segments_with_explicit_arcs,
 };
 use crate::bezier::{BezierParameter, CubicBezier, QuadraticBezier, RationalQuadraticBezier};
-use crate::bezier_arrangement::eval_quadratic_at_real;
+use crate::bezier_arrangement::{derivative_cubic_real, eval_quadratic_at_real};
 use crate::curve_cell::{
     CurveArrangementCellError, CurveArrangementCellGraph, WalkMode,
     build_line_mixed_bezier_cell_graph, stationary_endpoint_direction, vector_is_zero,
@@ -45,7 +47,7 @@ use crate::mixed_conic_arrangement::{
     conic_events_allow_walks,
 };
 use crate::mixed_cubic_arrangement::{
-    CubicBezierRealFragment, LineCubicBezierAlgebraicBreakpoint,
+    CubicBezierRealBreakpoint, CubicBezierRealFragment, LineCubicBezierAlgebraicBreakpoint,
     LineCubicBezierAlgebraicBreakpointOrder, LineCubicBezierAlgebraicBreakpointSequence,
     LineCubicBezierAlgebraicEndpointEnvelope, LineCubicBezierAlgebraicOverlapBreakpoint,
     LineCubicBezierAlgebraicOverlapBreakpointOrder,
@@ -56,6 +58,7 @@ use crate::mixed_cubic_arrangement::{
     LineCubicBezierExactAlgebraicOverlapBreakpointPromotion,
     LineCubicBezierSupportOverlapCandidate, MixedCubicLineArrangementBreakpoint,
     arrange_line_segments_with_cubic_beziers, cubic_events_allow_walks,
+    restrict_cubic_with_endpoints,
 };
 use crate::segment::{Axis, LinePathSegment};
 
@@ -464,7 +467,9 @@ pub struct LineMixedBezierArrangementReport {
     pub arc_fragments: Vec<ExplicitArcArrangementFragment>,
     /// Positive-length quadratic fragments from the pairwise exact scheduler.
     pub quadratic_fragments: Vec<QuadraticBezierRealFragment>,
-    /// Positive-length cubic fragments from the pairwise exact scheduler.
+    /// Line-induced cubic fragments, further split at certified stationary
+    /// returns to an endpoint and the matching limits of the retraced span.
+    /// Breakpoints retain parameters on the input cubic.
     pub cubic_fragments: Vec<CubicBezierRealFragment>,
     /// Positive parameter intervals of the homogeneous conics.
     pub rational_quadratic_fragments: Vec<RationalQuadraticBezierRealFragment>,
@@ -515,8 +520,12 @@ pub fn arrange_line_segments_with_mixed_beziers(
 /// record can describe zero, one or multiple endpoint contacts.
 /// At a shared box corner one certified turn suffices for pair
 /// admission. Check the other endpoint relations for unresolved
-/// turns on returning fragments. Ordering the graph and deciding
-/// face areas are separate steps.
+/// turns on returning fragments. Cubics with unequal endpoints and
+/// a certified stationary return to one endpoint contribute three
+/// to five monotone spans per such restriction. A return can appear
+/// in several pair records. Inspect the cubic source parameters to
+/// distinguish visits. Ordering the graph and deciding face areas
+/// are separate steps.
 pub fn arrange_line_segments_with_mixed_curves(
     lines: &[LinePathSegment],
     arcs: &[ExplicitCircularArc],
@@ -560,10 +569,11 @@ pub fn arrange_line_segments_with_mixed_curves(
     sort_and_dedup_line_breakpoints(&mut line_breakpoints, policy)?;
 
     let line_fragments = build_line_fragments(&line_breakpoints, policy)?;
+    let mut cubic_fragments = cubic_report.cubic_fragments;
     let fragment_boxes = build_curve_fragment_boxes(
         &arc_report.arc_fragments,
         &quadratic_report.bezier_fragments,
-        &cubic_report.cubic_fragments,
+        &mut cubic_fragments,
         &rational_quadratic_report.conic_fragments,
         policy,
     )?;
@@ -572,7 +582,7 @@ pub fn arrange_line_segments_with_mixed_curves(
         .map(MixedCurveFragmentEnvelope::from_box)
         .collect::<Vec<_>>();
     let fragment_separations =
-        validate_curve_fragment_separation(&fragment_boxes, &cubic_report.cubic_fragments, policy)?;
+        validate_curve_fragment_separation(&fragment_boxes, &cubic_fragments, policy)?;
     // An unresolved quadratic pair excludes topology in its owning
     // scheduler. Merging line breakpoints cannot supply the missing proof.
     let cell_graph = if quadratic_report
@@ -595,7 +605,7 @@ pub fn arrange_line_segments_with_mixed_curves(
             &line_fragments,
             &arc_report.arc_fragments,
             &quadratic_report.bezier_fragments,
-            &cubic_report.cubic_fragments,
+            &cubic_fragments,
             &rational_quadratic_report.conic_fragments,
             walk_mode,
             policy,
@@ -614,7 +624,7 @@ pub fn arrange_line_segments_with_mixed_curves(
             &line_fragments,
             &arc_report.arc_fragments,
             &quadratic_report.bezier_fragments,
-            &cubic_report.cubic_fragments,
+            &cubic_fragments,
             &rational_quadratic_report.conic_fragments,
         ),
     };
@@ -664,7 +674,7 @@ pub fn arrange_line_segments_with_mixed_curves(
         line_fragments,
         arc_fragments: arc_report.arc_fragments,
         quadratic_fragments: quadratic_report.bezier_fragments,
-        cubic_fragments: cubic_report.cubic_fragments,
+        cubic_fragments,
         rational_quadratic_fragments: rational_quadratic_report.conic_fragments,
         fragment_envelopes,
         fragment_separations,
@@ -960,12 +970,13 @@ impl MixedCurveFragmentEnvelope {
     }
 }
 
-/// Compute bounds in arc, quadratic, cubic and conic order. Indices
-/// restart at zero in each family of emitted fragments.
+/// Compute bounds in arc, quadratic, cubic and conic order. Split
+/// stationary cubic returns before assigning final fragment indices.
+/// Indices restart at zero in each family of emitted fragments.
 fn build_curve_fragment_boxes(
     arcs: &[ExplicitArcArrangementFragment],
     quadratics: &[QuadraticBezierRealFragment],
-    cubics: &[CubicBezierRealFragment],
+    cubics: &mut Vec<CubicBezierRealFragment>,
     conics: &[RationalQuadraticBezierRealFragment],
     policy: PredicatePolicy,
 ) -> Result<Vec<FragmentBox>, LineMixedBezierArrangementError> {
@@ -976,8 +987,31 @@ fn build_curve_fragment_boxes(
     for (index, fragment) in quadratics.iter().enumerate() {
         boxes.push(box_from_quadratic_fragment(index, fragment, policy)?);
     }
-    for (index, fragment) in cubics.iter().enumerate() {
-        boxes.push(box_from_cubic_fragment(index, fragment, policy)?);
+    let mut index = 0;
+    while index < cubics.len() {
+        let fragment = &cubics[index];
+        let (hull, revisit) = box_from_cubic_fragment(index, fragment, policy)?;
+        if let Some((endpoint, parameter)) = revisit {
+            let parts = split_cubic_return(fragment, endpoint, parameter, policy)?;
+            // Each piece follows a single monotone leg of a line.
+            // Its two endpoint images therefore give the exact bounds.
+            for (offset, part) in parts.iter().enumerate() {
+                let bounds = box_from_endpoints(
+                    MixedCurveFragmentRef::Cubic(index + offset),
+                    part.source_curve,
+                    [part.curve.start(), part.curve.end()],
+                    policy,
+                )?;
+                boxes
+                    .push(bounds.with_tangents(cubic_start_tangent(part), cubic_end_tangent(part)));
+            }
+            let count = parts.len();
+            cubics.splice(index..=index, parts);
+            index += count;
+        } else {
+            boxes.push(hull);
+            index += 1;
+        }
     }
     for (index, fragment) in conics.iter().enumerate() {
         boxes.push(box_from_conic_fragment(index, fragment, policy)?);
@@ -1137,20 +1171,18 @@ fn box_from_quadratic_fragment(
     ))
 }
 
-/// Build a certified coordinate-extrema box for a cubic Bezier fragment.
-///
-/// Cubic coordinate extrema occur at roots of the derivative quadratic. Roots
-/// are constructed exactly as `Real` values and admitted only when exact
-/// comparison certifies membership in the retained source interval `[0, 1]`.
-/// If that proof is unavailable, the scheduler reports an undecidable exact
-/// predicate rather than widening from samples. This follows Yap's exact
-/// object/predicate split and the Bernstein hodograph construction described
-/// by Farouki, *Pythagorean Hodograph Curves* (2008).
+/// Compute both coordinate ranges and look for a stationary return
+/// to an endpoint. For a nonconstant cubic with unequal endpoints
+/// such a return requires two distinct stationary parameters on
+/// every varying axis. Reuse the extrema already needed for the box.
 fn box_from_cubic_fragment(
     index: usize,
     fragment: &CubicBezierRealFragment,
     policy: PredicatePolicy,
-) -> Result<FragmentBox, LineMixedBezierArrangementError> {
+) -> Result<
+    (FragmentBox, Option<(MixedCurveFragmentEndpoint, Real)>),
+    LineMixedBezierArrangementError,
+> {
     let curve = &fragment.curve;
     let mut hull = box_from_endpoints(
         MixedCurveFragmentRef::Cubic(index),
@@ -1158,13 +1190,136 @@ fn box_from_cubic_fragment(
         [curve.start(), curve.end()],
         policy,
     )?;
-    for root in cubic_coordinate_extrema_parameters(curve, Coordinate::X, policy)? {
-        update_box_with_point(&mut hull, &eval_cubic_real(curve, &root), policy)?;
+    let mut revisit = None;
+    for coordinate in [Coordinate::X, Coordinate::Y] {
+        let roots = cubic_coordinate_extrema_parameters(curve, coordinate, policy)?;
+        let possible = !hull.equal_endpoints && roots.len() == 2;
+        for root in roots {
+            let point = eval_cubic_real(curve, &root);
+            // A stationary return is a one-sided extremum on every
+            // varying axis. Its endpoint bounds cannot have moved.
+            let corner = update_box_with_point(&mut hull, &point, policy)?;
+            if possible
+                && corner
+                && revisit.is_none()
+                && is_less(&Real::zero(), &root, policy)?
+                && is_less(&root, &Real::one(), policy)?
+            {
+                for (endpoint, target) in [
+                    (MixedCurveFragmentEndpoint::Start, curve.start()),
+                    (MixedCurveFragmentEndpoint::End, curve.end()),
+                ] {
+                    if point2_equal(&point, target, policy)
+                        .value()
+                        .ok_or(LineMixedBezierArrangementError::UndecidablePointEquality)?
+                        && vector_is_zero(&derivative_cubic_real(curve, &root), policy)
+                            .ok_or(LineMixedBezierArrangementError::UndecidablePointEquality)?
+                    {
+                        revisit = Some((endpoint, root));
+                        break;
+                    }
+                }
+            }
+        }
     }
-    for root in cubic_coordinate_extrema_parameters(curve, Coordinate::Y, policy)? {
-        update_box_with_point(&mut hull, &eval_cubic_real(curve, &root), policy)?;
+    Ok((
+        hull.with_tangents(cubic_start_tangent(fragment), cubic_end_tangent(fragment)),
+        revisit,
+    ))
+}
+
+/// Orient the repeated endpoint first. Subtracting its image gives
+/// a vector polynomial with a root at 0 and a double root at s, so
+/// the entire fragment has the form P + D t(t−s)². Its first turn
+/// at s/3 is reached again at 4s/3 if that parameter is in range.
+/// Otherwise the final endpoint lies inside the initial excursion.
+/// Dividing t(t−s)² − (1−s)² by t−1 gives the quadratic for its two
+/// earlier visits. These cuts align all traversals of the shared span.
+fn split_cubic_return(
+    fragment: &CubicBezierRealFragment,
+    endpoint: MixedCurveFragmentEndpoint,
+    parameter: Real,
+    policy: PredicatePolicy,
+) -> Result<Vec<CubicBezierRealFragment>, LineMixedBezierArrangementError> {
+    let reverse = endpoint == MixedCurveFragmentEndpoint::End;
+    let orient = |t: Real| if reverse { Real::one() - t } else { t };
+    let s = orient(parameter);
+    let turn = (&s / Real::from(3))
+        .map_err(|_| LineMixedBezierArrangementError::UndecidablePointEquality)?;
+    let reach = Real::from(4) * &turn;
+    let (origin, last) = if reverse {
+        (&fragment.end, &fragment.start)
+    } else {
+        (&fragment.start, &fragment.end)
+    };
+    let mut cuts = Vec::with_capacity(6);
+    cuts.push((Real::zero(), origin.point.clone()));
+    match compare_required(&reach, &Real::one(), policy)? {
+        Ordering::Less => {
+            let peak = eval_cubic_real(&fragment.curve, &orient(turn.clone()));
+            cuts.push((turn, peak.clone()));
+            cuts.push((s, origin.point.clone()));
+            cuts.push((reach, peak));
+        }
+        Ordering::Equal => {
+            cuts.push((turn, last.point.clone()));
+            cuts.push((s, origin.point.clone()));
+        }
+        Ordering::Greater => {
+            let remaining = Real::one() - &s;
+            let roots = solve_quadratic_real(
+                Real::one(),
+                Real::one() - Real::from(2) * &s,
+                &remaining * &remaining,
+                policy,
+            )?;
+            let [first, second] = roots
+                .try_into()
+                .map_err(|_| LineMixedBezierArrangementError::UndecidablePointEquality)?;
+            cuts.push((first, last.point.clone()));
+            let peak = eval_cubic_real(&fragment.curve, &orient(turn.clone()));
+            cuts.push((turn, peak));
+            cuts.push((second, last.point.clone()));
+            cuts.push((s, origin.point.clone()));
+        }
     }
-    Ok(hull.with_tangents(cubic_start_tangent(fragment), cubic_end_tangent(fragment)))
+    cuts.push((Real::one(), last.point.clone()));
+    if reverse {
+        cuts.reverse();
+        for (t, _) in &mut cuts {
+            *t = Real::one() - &*t;
+        }
+    }
+    let span = &fragment.end.parameter - &fragment.start.parameter;
+    let mut start = fragment.start.clone();
+    let mut parts = Vec::with_capacity(cuts.len() - 1);
+    for (i, pair) in cuts.windows(2).enumerate() {
+        let (t, point) = &pair[1];
+        let end = if i + 2 == cuts.len() {
+            fragment.end.clone()
+        } else {
+            CubicBezierRealBreakpoint {
+                curve: fragment.source_curve,
+                parameter: &fragment.start.parameter + &span * t,
+                point: point.clone(),
+            }
+        };
+        let curve = restrict_cubic_with_endpoints(
+            &fragment.curve,
+            &pair[0].0,
+            t,
+            start.point.clone(),
+            end.point.clone(),
+        );
+        parts.push(CubicBezierRealFragment {
+            source_curve: fragment.source_curve,
+            start,
+            end: end.clone(),
+            curve,
+        });
+        start = end;
+    }
+    Ok(parts)
 }
 
 /// Build a certified coordinate-extrema box for a rational-quadratic fragment.
@@ -1229,7 +1384,7 @@ fn box_from_endpoints(
         owner_index,
         start: start.clone(),
         end: end.clone(),
-        equal_endpoints: x == Ordering::Equal && y == Ordering::Equal,
+        equal_endpoints: x && y,
         start_tangent: Point2::new(Real::zero(), Real::zero()),
         end_tangent: Point2::new(Real::zero(), Real::zero()),
         x_min,
@@ -1239,15 +1394,16 @@ fn box_from_endpoints(
     })
 }
 
-/// Include both coordinates of a stationary point, propagating unresolved bounds.
+/// Include a stationary point. Report whether both coordinates
+/// matched bounds of the previous box, including a degenerate axis.
 fn update_box_with_point(
     hull: &mut FragmentBox,
     point: &Point2,
     policy: PredicatePolicy,
-) -> Result<(), LineMixedBezierArrangementError> {
-    update_min_max(&mut hull.x_min, &mut hull.x_max, &point.x, policy)?;
-    update_min_max(&mut hull.y_min, &mut hull.y_max, &point.y, policy)?;
-    Ok(())
+) -> Result<bool, LineMixedBezierArrangementError> {
+    let x = update_min_max(&mut hull.x_min, &mut hull.x_max, &point.x, policy)?;
+    let y = update_min_max(&mut hull.y_min, &mut hull.y_max, &point.y, policy)?;
+    Ok(x && y)
 }
 
 /// Select a scalar coordinate for an independent extrema calculation.
@@ -1551,26 +1707,24 @@ fn eval_cubic_real(curve: &CubicBezier, parameter: &Real) -> Point2 {
     )
 }
 
-/// Widen a coordinate range and return the new value's order
-/// relative to the original minimum. Propagate either undecided comparison.
+/// Widen a coordinate range and report equality to either previous
+/// bound. When both bounds started at one point this proves equality
+/// to that coordinate. Propagate either undecided comparison.
 fn update_min_max(
     min: &mut Real,
     max: &mut Real,
     value: &Real,
     policy: PredicatePolicy,
-) -> Result<Ordering, LineMixedBezierArrangementError> {
-    let order = compare_reals(value, min, policy)
-        .value()
-        .ok_or(LineMixedBezierArrangementError::UndecidablePointEquality)?;
-    if order == Ordering::Less {
+) -> Result<bool, LineMixedBezierArrangementError> {
+    let lower = compare_required(value, min, policy)?;
+    if lower == Ordering::Less {
         *min = value.clone();
     }
-    match compare_reals(value, max, policy).value() {
-        Some(Ordering::Greater) => *max = value.clone(),
-        Some(Ordering::Equal | Ordering::Less) => {}
-        None => return Err(LineMixedBezierArrangementError::UndecidablePointEquality),
+    let upper = compare_required(value, max, policy)?;
+    if upper == Ordering::Greater {
+        *max = value.clone();
     }
-    Ok(order)
+    Ok(lower == Ordering::Equal || upper == Ordering::Equal)
 }
 
 /// Return the first certified strict gap in x then y order. Touching bounds need a corner

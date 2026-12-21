@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperpath stationary cubic returns (2026-12-21)
+
+Rebuild mixed fragment indices, pair records and cell graphs when a
+cubic turns back to an endpoint inside its parameter interval. For
+example, the scalar coordinate 3t(2t−1)² returns to zero at 1/2.
+The mixed scheduler also cuts at 1/6 and 2/3, the two visits to the
+first peak. Each traversal keeps its own edge and source interval.
+
+Use `source_curve`, `start.parameter` and `end.parameter` to relate
+the mixed result to the original cubic. A fragment index from the
+line/cubic scheduler can refer to a different interval in the mixed
+report. Extra cuts do not qualify unresolved line contacts for walks.
+Other self-intersections still need explicit splits.
+
 ## Hyperpath repeated corner visits (2026-12-21)
 
 Add `MixedCurveFragmentSeparationClass::RepeatedCorner { relations }`

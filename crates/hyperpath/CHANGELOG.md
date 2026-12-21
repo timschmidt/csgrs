@@ -2,6 +2,10 @@
 
 ## [0.3.0] - Unreleased
 
+Mixed schedules split cubics at stationary returns to an endpoint
+and align the limits of the retraced spans. Use the original curve
+and parameter interval to track a visit across schedules.
+
 Mixed schedules retain repeated endpoint visits at a shared corner.
 Handle `RepeatedCorner` in exhaustive separation matches and use
 `endpoint_relations()` to read every turn, including unresolved ones.

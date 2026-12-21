@@ -2643,3 +2643,285 @@ fn mixed_closed_corners_reuse_endpoint_identity() {
         assert_eq!(trace.correlation_summary().approximation_events, 0);
     }
 }
+
+/// The scalar image is 3t(bt−a)². The excursion peaks at a/(3b)
+/// and returns to zero at a/b. The endpoint can lie above, on or
+/// below that peak. In each case coincident traversals must share
+/// the same vertex partition even after reversing the cubic.
+#[test]
+fn mixed_stationary_returns_partition_the_retraced_corner() {
+    use hyperpath::{
+        MixedCurveFragmentRef as Fragment, MixedCurveFragmentSeparationClass as Class,
+        MixedCurveSourceRef as Source, arrange_line_segments_with_mixed_beziers as mixed,
+    };
+    for policy in POLICIES {
+        for (a, b) in [(1, 2), (3, 4), (4, 5)] {
+            for reverse in [false, true] {
+                let controls = [0, a * a, -2 * a * (b - a), 3 * (b - a) * (b - a)].map(|x| p(x, x));
+                let [start, u, v, end] = controls;
+                let curve = if reverse {
+                    CubicBezier::new(end, v, u, start)
+                } else {
+                    CubicBezier::new(start, u, v, end)
+                };
+                let q = QuadraticBezier::new(p(-2, -1), p(-1, 0), p(0, 0));
+                let report = mixed(&[], &[q], &[curve], &[], policy).unwrap();
+                let mut visits = match (a, b) {
+                    (1, 2) => vec![
+                        (r(0), r(0)),
+                        (rq(1, 6), rq(2, 9)),
+                        (rq(1, 2), r(0)),
+                        (rq(2, 3), rq(2, 9)),
+                        (r(1), r(3)),
+                    ],
+                    (3, 4) => vec![
+                        (r(0), r(0)),
+                        (rq(1, 4), r(3)),
+                        (rq(3, 4), r(0)),
+                        (r(1), r(3)),
+                    ],
+                    _ => {
+                        let root = r(5).sqrt().unwrap();
+                        vec![
+                            (r(0), r(0)),
+                            ((r(3) - root.clone()) * rq(1, 10), r(3)),
+                            (rq(4, 15), rq(256, 45)),
+                            ((r(3) + root) * rq(1, 10), r(3)),
+                            (rq(4, 5), r(0)),
+                            (r(1), r(3)),
+                        ]
+                    }
+                };
+                if reverse {
+                    visits.reverse();
+                    for (t, _) in &mut visits {
+                        *t = r(1) - t.clone();
+                    }
+                }
+                assert_eq!(report.cubic_fragments.len(), visits.len() - 1);
+                for (i, span) in report.cubic_fragments.iter().enumerate() {
+                    assert_eq!(span.source_curve, 0);
+                    for (k, bp, point) in [
+                        (i, &span.start, span.curve.start()),
+                        (i + 1, &span.end, span.curve.end()),
+                    ] {
+                        let (t, x) = &visits[k];
+                        assert_eq!(bp.curve, 0);
+                        assert_eq!(
+                            hyperlimit::compare_reals(&bp.parameter, t, PredicatePolicy::STRICT)
+                                .value(),
+                            Some(std::cmp::Ordering::Equal)
+                        );
+                        let u = if reverse {
+                            r(1) - &bp.parameter
+                        } else {
+                            bp.parameter.clone()
+                        };
+                        let factor = r(b) * &u - r(a);
+                        let image = r(3) * u * &factor * factor;
+                        assert_eq!(
+                            hyperlimit::compare_reals(&image, x, PredicatePolicy::STRICT).value(),
+                            Some(std::cmp::Ordering::Equal)
+                        );
+                        assert_eq!(bp.point, Point2::new(x.clone(), x.clone()));
+                        assert_eq!(&bp.point, point);
+                    }
+                    let envelope = &report.fragment_envelopes[i + 1];
+                    assert_eq!(envelope.fragment, Fragment::Cubic(i));
+                    assert_eq!(envelope.source, Source::Cubic(0));
+                    let (lo, hi) = if visits[i].1 < visits[i + 1].1 {
+                        (&visits[i].1, &visits[i + 1].1)
+                    } else {
+                        (&visits[i + 1].1, &visits[i].1)
+                    };
+                    assert_eq!(
+                        (
+                            &envelope.x_min,
+                            &envelope.y_min,
+                            &envelope.x_max,
+                            &envelope.y_max
+                        ),
+                        (lo, lo, hi, hi)
+                    );
+                }
+                let graph = &report.cell_graph;
+                assert_eq!(graph.edges.len(), visits.len());
+                assert_eq!(graph.vertices.len(), if a == 3 { 3 } else { 4 });
+                let origin = graph.vertices.iter().find(|v| v.point == p(0, 0)).unwrap();
+                assert_eq!(origin.outgoing_half_edges.len(), 4);
+                assert_eq!(
+                    report
+                        .fragment_separations
+                        .iter()
+                        .filter(|s| s.class == Class::EndpointContact)
+                        .count(),
+                    3
+                );
+                assert!(graph.half_edges.iter().all(|e| e.next.is_some()));
+                assert!(graph.faces.is_empty());
+                assert!(graph.unresolved_walks.is_empty());
+            }
+        }
+    }
+}
+
+/// The vertical cut at x=9/16 selects t=3/4 after the return.
+/// Local extrema and inverse visits on the restricted cubic must
+/// map back to the unsplit chart without disturbing the line event.
+#[test]
+fn mixed_stationary_returns_keep_original_parameters_after_a_line_cut() {
+    use hyperpath::{
+        arrange_line_segments_with_cubic_beziers as pair,
+        arrange_line_segments_with_mixed_beziers as mixed,
+    };
+    for policy in POLICIES {
+        let x = rq(9, 16);
+        let cut = LinePathSegment::new(Point2::new(x.clone(), r(-1)), Point2::new(x, r(1)), policy)
+            .unwrap();
+        for reverse in [false, true] {
+            let mut controls = [0, 1, -2, 3];
+            let mut expected = [r(0), rq(1, 6), rq(1, 2), rq(2, 3), rq(3, 4), r(1)];
+            if reverse {
+                controls.reverse();
+                expected.reverse();
+                expected = expected.map(|t| r(1) - t);
+            }
+            let [a, b, c, d] = controls.map(|i| p(i, 0));
+            let curves = [CubicBezier::new(a, b, c, d)];
+            let lines = std::slice::from_ref(&cut);
+            let original = pair(lines, &curves, policy).unwrap();
+            let q = QuadraticBezier::new(p(-2, -1), p(-1, -1), p(0, 0));
+            let result = mixed(lines, &[q], &curves, &[], policy).unwrap();
+            assert_eq!(result.cubic_events, original.events);
+            assert_eq!(original.exact_algebraic_breakpoint_promotions.len(), 1);
+            assert_eq!(
+                result
+                    .cubic_algebraic_evidence
+                    .exact_algebraic_breakpoint_promotions,
+                original.exact_algebraic_breakpoint_promotions
+            );
+            assert_eq!(result.cubic_fragments.len(), 5);
+            for (piece, window) in result.cubic_fragments.iter().zip(expected.windows(2)) {
+                assert_eq!(piece.start.parameter, window[0]);
+                assert_eq!(piece.end.parameter, window[1]);
+                let t = (&window[0] + &window[1]) * rq(1, 2);
+                let t = if reverse { r(1) - t } else { t };
+                let u = r(2) * &t - r(1);
+                assert_eq!(
+                    piece.curve.eval(BezierParameter::new(1, 2).unwrap()),
+                    Point2::new(r(3) * t * &u * u, r(0))
+                );
+            }
+            assert_eq!(result.line_fragments.len(), 2);
+            assert_eq!(result.cell_graph.edges.len(), 8);
+            assert!(
+                result
+                    .cell_graph
+                    .half_edges
+                    .iter()
+                    .all(|h| h.next.is_some())
+            );
+        }
+    }
+}
+
+/// The abscissa returns to zero at t=1/2. A transverse ordinate
+/// or a different ordinate at the turn rules out a stationary visit
+/// to the endpoint. Two stationary endpoints are also insufficient.
+#[test]
+fn mixed_stationary_returns_require_both_coordinates_and_an_interior_turn() {
+    use hyperpath::arrange_line_segments_with_mixed_beziers as mixed;
+    for policy in POLICIES {
+        for curve in [
+            CubicBezier::new(p(0, 0), p(1, 1), p(-2, 0), p(3, -3)),
+            CubicBezier::new(p(0, 0), p(1, 1), p(-2, 2), p(3, 3)),
+            CubicBezier::new(p(0, 0), p(0, 0), p(3, 0), p(3, 0)),
+        ] {
+            let report = mixed(&[], &[], std::slice::from_ref(&curve), &[], policy).unwrap();
+            assert_eq!(report.cubic_fragments.len(), 1);
+            assert_eq!(report.cubic_fragments[0].curve, curve);
+        }
+    }
+}
+
+/// Two returns on opposing coordinate axes retain three incident
+/// legs each. Cross-source records carry all nine endpoint pairings.
+/// Sibling records preserve the source even after both expansions.
+#[test]
+fn mixed_stationary_returns_reindex_both_sources() {
+    use hyperpath::{
+        MixedCurveEndpointTangentClass::CounterClockwise, MixedCurveFragmentRef as F,
+        MixedCurveFragmentSeparationClass as Class, MixedCurveSourceRef as S,
+        arrange_line_segments_with_mixed_beziers as mixed,
+    };
+    for policy in POLICIES {
+        let curves = [
+            CubicBezier::new(p(0, 0), p(1, 0), p(-2, 0), p(3, 0)),
+            CubicBezier::new(p(0, 0), p(0, 9), p(0, -6), p(0, 3)),
+        ];
+        let report = mixed(&[], &[], &curves, &[], policy).unwrap();
+        assert_eq!(report.cubic_fragments.len(), 7);
+        assert_eq!(report.fragment_separations.len(), 21);
+        let mut contacts = 0;
+        for pair in &report.fragment_separations {
+            let (F::Cubic(left), F::Cubic(right)) = (pair.left, pair.right) else {
+                panic!("expected cubics")
+            };
+            assert_eq!(pair.left_source, S::Cubic(usize::from(left >= 4)));
+            assert_eq!(pair.right_source, S::Cubic(usize::from(right >= 4)));
+            if pair.left_source == pair.right_source {
+                assert_eq!(pair.class, Class::SameSourceSibling);
+            } else if pair.class == Class::EndpointContact {
+                assert_eq!(pair.endpoint_tangent_class, Some(CounterClockwise));
+                contacts += 1;
+            } else {
+                assert_eq!(pair.class, Class::RightBeforeLeftX);
+            }
+        }
+        assert_eq!(contacts, 9);
+        let origin = report
+            .cell_graph
+            .vertices
+            .iter()
+            .find(|v| v.point == p(0, 0))
+            .unwrap();
+        assert_eq!(origin.outgoing_half_edges.len(), 6);
+        assert_eq!(report.cell_graph.edges.len(), 7);
+        assert!(report.cell_graph.faces.is_empty());
+    }
+}
+
+/// With x=3t(2t−1)² and y=3t, the two interior x extrema
+/// are off both endpoint corners. Reusing the box comparisons rules
+/// out the return without additional point equality or sign tests.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn mixed_stationary_returns_reuse_the_existing_box_tests() {
+    use hyperpath::arrange_line_segments_with_mixed_beziers as mixed;
+    use hyperreal::dispatch_trace;
+    let curves = [CubicBezier::new(p(0, 0), p(1, 1), p(-2, 2), p(3, 3))];
+    for policy in POLICIES {
+        dispatch_trace::reset();
+        let report =
+            dispatch_trace::with_recording(|| mixed(&[], &[], &curves, &[], policy)).unwrap();
+        assert_eq!(report.cubic_fragments.len(), 1);
+        let trace = dispatch_trace::take_trace();
+        let comparisons: Vec<_> = trace
+            .dispatch
+            .iter()
+            .filter(|row| {
+                row.layer == "hyperlimit"
+                    && matches!(row.operation, "point2_equal" | "compare_reals")
+            })
+            .map(|row| (row.operation, row.path, row.count))
+            .collect();
+        assert_eq!(
+            comparisons,
+            [
+                ("compare_reals", "exact-rational", 24),
+                ("point2_equal", "exact-rational-x", 2)
+            ]
+        );
+        assert_eq!(trace.correlation_summary().approximation_events, 0);
+    }
+}

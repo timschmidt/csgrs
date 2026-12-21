@@ -14,6 +14,35 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hyperpath stationary cubic returns (21 December 2026)
+
+Keep the extra splits. At `110afe4b0` the mixed scheduler published
+one cubic edge even when a cubic reached a shared corner at both
+an endpoint and an interior turn. For 3t(bt−a)², the return at
+a/b needs both the peak and the matching limits of all coincident
+traversals. The previous timings below describe incomplete graphs.
+
+| Return | Cubic spans | Previous µs | Complete µs | Previous peak bytes | Complete peak bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1/2 | 4 | 73 | 288 | 16,120 | 21,872 |
+| 3/4 | 3 | 69 | 243 | 16,120 | 18,040 |
+| 4/5 | 5 | 80 | 1,497 | 16,456 | 57,788 |
+
+The last case needs two radical parameters. Retained live requests
+rose from 10,104 to 47,800 bytes. Review expression reuse on these
+spans as mixed schedules grow. A cubic with the same two stationary
+abscissas but a strictly increasing ordinate still took 24 rational
+comparisons and two point comparisons. Its medians were 46.740 and
+46.695 µs. Dispatch and heap records matched for all 34 unaffected
+policy and fixture combinations. The linked development probe grew
+by 34,032 bytes.
+
+The `2026-12-21-stationary-returns` evidence includes the full reports'
+construction and teardown counters, cold observations, and 56 strict
+repeat timings per side across eight alternating runs. Times measure
+construction through return. Peaks are additional requested heap
+bytes on the measurement host.
+
 ### Hyperpath repeated corner visits (21 December 2026)
 
 Keep the repeated corner evidence. At `b84d01ac1` two closed cubics

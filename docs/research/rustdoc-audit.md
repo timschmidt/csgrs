@@ -47549,6 +47549,56 @@ Local evidence branch `rustdoc-repeated-corners-20261221` at
 `8f6ca8d8cf1352e9bf2d25f8454c679b5adcb325` retains `docs/evidence/2026-12-21-repeated-corners`
 (88 files, 327,392 bytes, digest `7c5e5843f1e662b135682025e4474a464ded0241c375c8b8d2b9cd482f733a62`).
 
+## Hyperpath stationary cubic returns (21 December 2026)
+
+At `110afe4b0` the mixed scheduler retained just one cubic fragment
+for 3t(bt−a)² with a second visit to a shared corner at a/b. In
+both directions and both policies it reported two departures at the
+vertex. The opposing quadratic contributes one and the cubic contributes
+three. Reviewed the derivative roots, range updates, pair indices and
+graph handoff in `crates/hyperpath/src/mixed_curve_arrangement.rs`,
+the native source restrictions and promotion records in
+`crates/hyperpath/src/mixed_cubic_arrangement.rs` and the outgoing
+order and edge provenance in `crates/hyperpath/src/curve_cell.rs`
+(P1, P6, P8, P10, P19, P35–P37).
+
+With unequal endpoints, orient a cubic from the endpoint revisited at
+s. Each translated coordinate vanishes at 0 and has a double root at
+s. The curve is therefore P + D t(t−s)². Its first peak at s/3 has
+another preimage at 4s/3 when in range. Otherwise the last endpoint
+lies on the initial excursion and a quadratic supplies its two earlier
+visits. Reuse the certified point images, preserve source parameters
+and bound each monotone piece by its endpoints. This extension covers
+stationary endpoint returns on line-induced fragments. Other interior
+self-intersections and general overlaps still require separate splits.
+
+`crates/hyperpath/tests/bezier_cells.rs` checks both directions at
+1/2, 3/4 and 4/5, a prior promoted line cut, simultaneous horizontal
+and vertical returns, negative controls and unchanged dispatch for
+a transverse coordinate. Strict comparison proved both radical roots
+after a structural equality assertion failed on differently written
+expressions. The tests check the defining polynomial independently.
+A release probe also checked 576 schedules against exact point images
+and graph counts. See `docs/MIGRATIONS.md` and
+`crates/hyperpath/CHANGELOG.md` for indexing changes and the
+[measurements](feature-tradeoffs.md#hyperpath-stationary-cubic-returns-21-december-2026)
+for the extra cost of radical parameters.
+
+Passed 672 default and 681 all-feature tests including doctests,
+strict all-target Clippy, formatting, private Rustdoc and public exports.
+Both library inventories counted 5,215 items. All 1,241 without direct
+prose were derived members including 143 hidden equality markers.
+Checked 1,098 rendered methods per configuration. Regenerating a stale
+test list with the final expansion verified 72 default and 75 all-feature
+cell tests, 445 primitive tests in each and one separate trace test.
+HyperDRC and Hypercircuit layout checks, detached fuzz Clippy and
+build, 20 fixed seed runs, and 115 integration digests passed.
+Full CI waived.
+
+Local evidence branch `rustdoc-stationary-returns-20261221` at
+`8840ee30f5c1ef4d48380640f871492bbddbb28f` retains `docs/evidence/2026-12-21-stationary-returns`
+(96 files, 432,151 bytes, digest `faf9bdb74d8af5097c9100f5a6fb2389ca93c03803b76fe36efc63f043b3bf7e`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -47572,9 +47622,10 @@ native span validation on larger profiles.
 In Hyperpath check repeated order comparisons in the larger schedulers
 and transport of represented visits into later operations. Examine
 partially split coincident supports and shared tangents on retraced
-spans. Check cubics that revisit an isolated box corner in the
-interior as well as at an endpoint. Keep the explicit cubic
-edge-contact refusal fixture. Follow positive-ratio extrema beyond
+spans. Check stationary returns across multiple prior splits,
+particularly where an inverse visit remains algebraically selected.
+Keep the explicit cubic edge-contact refusal fixture. Follow
+positive-ratio extrema beyond
 midpoint splits into represented inverse spans with undecidable
 leading coefficients.
 

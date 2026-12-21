@@ -521,7 +521,11 @@ pub struct MixedCubicLineArrangementFragment {
     pub segment: LinePathSegment,
 }
 
-/// Exact cubic Bezier fragment induced by mixed line/cubic-Bezier events.
+/// Exact restriction of an input cubic. The line/cubic scheduler
+/// splits at native line contacts and promoted roots. A
+/// [mixed schedule](crate::arrange_line_segments_with_mixed_curves)
+/// can split again at stationary returns and coincident span limits.
+/// Fragment indices are local to the report that emitted them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CubicBezierRealFragment {
     /// Source cubic Bezier index.
@@ -530,7 +534,8 @@ pub struct CubicBezierRealFragment {
     pub start: CubicBezierRealBreakpoint,
     /// Fragment end witness.
     pub end: CubicBezierRealBreakpoint,
-    /// Retained exact cubic sub-curve.
+    /// Cubic on a local unit interval. Its parameter u maps to the
+    /// source parameter `start.parameter + u * (end.parameter - start.parameter)`.
     pub curve: CubicBezier,
 }
 
@@ -2509,6 +2514,19 @@ fn build_cubic_fragments(
 fn cubic_subcurve_real(curve: &CubicBezier, start: &Real, end: &Real) -> CubicBezier {
     let start_point = eval_cubic_real(curve, start);
     let end_point = eval_cubic_real(curve, end);
+    restrict_cubic_with_endpoints(curve, start, end, start_point, end_point)
+}
+
+/// Restrict an increasing parameter interval using its certified endpoint
+/// images. Inverse visits can reuse a known point even when evaluating
+/// the cubic at a radical expression would obscure that equality.
+pub(crate) fn restrict_cubic_with_endpoints(
+    curve: &CubicBezier,
+    start: &Real,
+    end: &Real,
+    start_point: Point2,
+    end_point: Point2,
+) -> CubicBezier {
     let delta = end.clone() - start.clone();
     let start_derivative = derivative_cubic_real(curve, start);
     let end_derivative = derivative_cubic_real(curve, end);
