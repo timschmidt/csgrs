@@ -8,7 +8,9 @@
   "compatibility": {
     "greenfield": true,
     "breaking_changes": true,
-    "compatibility_shims": false
+    "compatibility_shims": false,
+    "scope": "Original greenfield design. Current public modeling names follow the repository deprecation and migration rules.",
+    "migration_ledger": "../../../docs/MIGRATIONS.md"
   },
   "baseline": {
     "revision": "5f02aadec",
@@ -6438,6 +6440,25 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#hyperbrep-rotation-inverses-21-december-2026",
       "limits": "Interior recovery needs stored origin and query coordinates and decided predicates. A selected endpoint witness does not admit arbitrary selected angular parameters or complete revolution intersections."
+    },
+    {
+      "id": "translation-inverse",
+      "source_base_revision": "a61976bef",
+      "work_packages": ["WP02", "WP09", "WP13"],
+      "properties": ["P1", "P3", "P6", "P17", "P18", "P19", "P20", "P27", "P35", "P36", "P37"],
+      "change": "Recover a represented visit on a retained straight sweep by verified source translation, endpoint identity or a varying scalar coordinate. Preserve strict proof failures and re-use the result after native replay.",
+      "source": "../src/geometry/translation.rs",
+      "regressions": [
+        "selected_origin_lines_retain_source_and_replay",
+        "translation_inverse_certifies_the_query_independently_of_source_controls",
+        "translation_inverse_retains_resource_stops_and_retries",
+        "translation_inverse_preserves_certified_dispatch",
+        "joint_plane_images_compose_and_replay",
+        "joint_tensor_images_compose_transform_and_replay",
+        "selected_rational_extrusions_and_knot_boundaries"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#hyperbrep-translation-inverses-21-december-2026",
+      "limits": "No general subtraction of independent selected values or evaluation at independently selected sweep parameters. A failed proposal alone cannot exclude a point."
     }
   ],
   "work_packages": [
@@ -6643,7 +6664,7 @@
     "Requalify archive-admission native timings on a controlled host and investigate any stable over-budget cases. All raw samples and the failed pooled timing gate are retained; the diagnostic paired statistic does not establish release performance admission. The seam-cut increment remains a historical exact-feature baseline; native_nurbs_mobius_inverse_pcurve_partition retains a 1.150828 timing ratio and needs isolated cost investigation with the complete fixture, alongside the earlier archive/cached-arc gates. Four other first-campaign spline regressions are within budget after the representation precheck. The curved-composition increment retains its historical exact-feature baseline. Its complete 138-case final campaign and eleven successful new workloads are retained in evidence/2026-10-16-curved-coplanar/manifest.json. Strict native line-side exclusion improves the added source-inverse scheduling cost; isolate any remaining over-budget rows with complete inputs, all receipts, actual source identities and no weaker proof or policy. Preserve prior adverse campaigns and their unresolved causes.",
     "Expand the capability and verification ledgers by carrier pair, coefficient tier, degeneracy and composition; preserve all currently certified behavior.",
     "Continue WP14a from selected exact Plane/Cylinder/ring-Torus exchange, with LINE/CIRCLE edges, both torus angular maps, explicit periodic seams and finite-decimal failures. Preserve independent graph/measure/OCCT checks, transformed and unit-scaled native replay, canonical empty continuation and four rational-band split/reload cycles. Extend further families through native whole-image proofs and exact parameter/encoding contracts. WP14b retains general spline/trim/void/mapped/assembly exchange and explicit healing/approximation; source maps do not establish complete document/history persistence.",
-    "Continue every BREP work package and its cross-stack integration requirements. Supporting changes in other crates are authorized when needed to implement HyperBRep features while preserving crate boundaries and qualifying affected consumers. Unrelated known breakage remains with the concurrent thread; do not duplicate those repairs or postpone BREP work for broader dashboard failures. Check upstream at coherent checkpoints, preserve both histories and source-bound evidence, and requalify affected compositions after merges. Foundational progress does not close broader project gates.",
+    "Continue every BREP work package and its cross-stack integration requirements. Supporting changes in other crates are authorized when needed to implement HyperBRep features while preserving crate boundaries and qualifying affected consumers. Reproduce dependency failures on the target revision and track unrelated repairs separately. Check upstream at coherent checkpoints, preserve both histories and source-bound evidence, and requalify affected compositions after merges. Foundational progress does not close broader project gates.",
     "Preserve every historical baseline, failed probe and complete cost campaign. Exact finite conical LINE-revolution exchange is implemented in cone-exchange; its next-domains.md separates finite B-spline generator recognition, direct conical charts, singular apex topology and source-document persistence. Reproduce each next blocker on current source and admit native proof, exact exchange and continued modeling together. Broader torus chart/gluing, whole-operation resources and shipped-consumer gates remain open.",
     "Investigate the sector increment\u2019s paired/multi-hole affine-tensor bridge costs (1.389189 and 1.312397 observed ratios). Preserve full wire simplicity/nesting validation and the crossing-hole rejection control; reuse native evidence rather than restoring an unjustified simplicity certificate. Keep the three arc/STEP timing rows and the inherited scalar zero-factor failure visible. Coordinate unrelated scalar repair through upstream.",
     "Upstream 99b88f707 is integrated, including exact binary64 decimal export, binary32 projected-triangle validation and typed WASM STL import/export errors. Preserve the native and real JS/TS consumers, text/error migrations and documented source-fidelity limits. Use message/code/cause.code directly; no compatibility shim. Fetch again at coherent checkpoints, freeze each qualification source and preserve both histories and ledger ownership. BREP/IO remain the implementation focus; unrelated native timing, storage and remaining boundary work stays upstream-owned."
@@ -6681,7 +6702,7 @@
         "hyperbrep-io",
         "their tests, benchmarks and documentation"
       ],
-      "surrounding_crates": "Concurrent upstream development in another thread. Changes needed to implement BREP features or preserve their correctness, evidence, supported behavior or resources are allowed in the owning crate, with affected consumer qualification. Do not pursue unrelated breakage already owned by that thread.",
+      "surrounding_crates": "After integration, address each invariant in its owning crate and qualify affected consumers. Keep unrelated work separate from BREP support claims.",
       "updates": "Occasionally fetch and merge at coherent checkpoints; keep source fixed during checks/measurements, preserve both histories, and requalify affected BREP consumers.",
       "parked_scalar_investigation": "96c308f87af6f3491828ada3e9b8e92cec858cf1; unfinished, not admitted, not restored over upstream corrections."
     }

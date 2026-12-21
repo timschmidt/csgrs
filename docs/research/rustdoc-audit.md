@@ -46736,6 +46736,65 @@ Local evidence branch `rustdoc-rotation-inverses-20261221` at
 `ce067aa338aaed698c5f3b1c0382ff8784fe45b6` retains `docs/evidence/2026-12-21-rotation-inverses`
 (38 files, 187,462 bytes, digest `3eea08bbd8ecc53fbd76e93d49368a1ce57684ff971776e1b6b4a2aabbf3abd7`).
 
+## HyperBRep translation inverses (21 December 2026)
+
+Reviewed integration ownership, WP02, the property and review tables,
+selected pcurve and persistence claims, and the dated cylinder finding in
+`crates/hyperbrep/docs/DEVELOPMENT_PLAN.md`. Checked all 28 package IDs
+against `crates/hyperbrep/docs/IMPLEMENTATION_STATUS.json`, 60 local links
+including 24 fragments and 70 archived references. This is a partial
+source review of the plan. The link census does not qualify the other
+design proposals, historical experiments or release gates.
+
+On `a61976bef` the plan stopped at T14, retained instructions for a
+concurrent thread, omitted a pcurve error result and treated replacement
+of native version 8 as pending. Tests in `scripts/test-properties-ledger.py`
+now cover all 39 properties and 23 targets, migration and package records,
+the pcurve result types, the reader's version and the inverse witnesses.
+Checked the pcurve and archive tests, including version 8 rejection.
+Reproduced the later two-loop perpendicular cylinder section and its four
+plane contacts. They do not demonstrate a trimmed drill Boolean.
+
+For P1, P3, P6, P17–P20, P27 and P35–P37, traced strict inverse dispatch
+in `crates/hyperbrep/src/geometry.rs`, selected point comparisons, affine
+forms and the retained sweep in `crates/hyperbrep/src/geometry/translation.rs`.
+The quintic and clipped parallel regressions both reproduced
+`UnsupportedParameterLocation` before the fix. Nonzero displacement proves
+uniqueness. Reference positions propose a shift, never an exclusion.
+The unit domain and exact spatial coincidence certify each visit. A
+varying coordinate with scalar views also provides a necessary candidate.
+Independent selected differences can still lack a usable chart. The
+change adds no public names or archive representations.
+
+Reviewed the affected fixtures in `crates/hyperbrep/tests/retained_points.rs`,
+`crates/hyperbrep/tests/selected_procedural_profiles.rs` and the selected
+profile, plane and rational surface support modules. Covered reversal,
+restriction, shear, a tiny transverse miss, different descriptions of the
+same query, native child replay, exhaustion, cancellation and retry.
+Native workers retain all eight concurrent checks. Wasm now repeats the
+assertions serially after reproducing the thread trap. The selected
+fixture used 16 cold and 12 warm strict scalar comparisons under both
+caller policies. The native line used five each time. The diagnostic
+executable grew by 20,484 bytes. No shipped-size or speed claim.
+
+Rust 1.95 passed 430 unit tests, 106 integration cases across the selected
+default targets and filters, three downstream STEP cases, the all-feature
+dispatch fixture and 30 WASI cases. Default and all-feature focused Clippy,
+workspace formatting and private docs passed. Nightly matched documentation
+to all 445 expanded library tests and 40 integration tests across four
+targets. The all-feature private inventory found attached prose on 4,867
+declarations, 170 authored trait members, 191 named exports and nine globs.
+The 804 derived members rely on inherited prose. Including inlined copies,
+404 public and 1,208 private derived method renderings passed. Checked the
+translation owners' clone and debug semantics separately. Ordinary Rustdoc
+omits test entry pages, so the additional 20 rendered point tests used a
+temporary copy with registration attributes removed. Full workflows were
+waived. Repository-wide semantic and configuration review remains open.
+
+Local evidence branch `rustdoc-translation-inverses-20261221` at
+`9c43eec232971b8a879b613e2c9d950bf3fb4bf9` retains `docs/evidence/2026-12-21-translation-inverses`
+(55 files, 215,358 bytes, digest `1bf37b2ebf8bef766746f2101c0df849692ad82b55e93fed6470a9499f7e95e5`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

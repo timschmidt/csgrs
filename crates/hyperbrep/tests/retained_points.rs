@@ -1,5 +1,8 @@
 //! Exact evaluation and comparison of spatial points whose parameter is a selected algebraic root.
 
+// The selected point graph crosses the default trait depth when checking Send.
+#![recursion_limit = "256"]
+
 use std::cmp::Ordering;
 
 use hyperbrep::{
@@ -321,6 +324,141 @@ fn selected_line_inverse_recovers_a_proved_exclusion() {
     }
 }
 
+/// A selected quintic image survives an oblique sweep. A different source
+/// can supply an exact height even when its first control suggests a wrong visit.
+#[test]
+fn translation_inverse_certifies_the_query_independently_of_source_controls() {
+    let parameter = root();
+    let selected = |a, b| Curve3::line(a, b).unwrap().point_at(&parameter).unwrap();
+    let origin = selected(point(0, 0, 0), point(3, 6, 0));
+    let sweep =
+        Curve3::translation(origin.clone(), Vector3::new([3.into(), 6.into(), 9.into()])).unwrap();
+    let third = rational(1, 3);
+    let query = sweep.point_at(&third.clone().into()).unwrap();
+    let same = Curve3::line(point(4, 8, 3), point(1, 2, 3))
+        .unwrap()
+        .point_at(
+            &parameter
+                .affine_image(&(-Real::one()), &Real::one())
+                .unwrap(),
+        )
+        .unwrap();
+    let wrong = selected(point(1, 2, 3), point(4, 9, 3));
+    for query in [&query, &same] {
+        let CurveParameterLocation::Parameters(visits) = sweep.parameters_of(query).unwrap() else {
+            panic!("the translated point needs one visit");
+        };
+        assert_eq!(visits.len(), 1);
+        assert_eq!(visits[0].try_real(), Some(&third));
+        assert!(
+            sweep
+                .point_at(&visits[0])
+                .unwrap()
+                .coincides_with(query)
+                .unwrap()
+        );
+    }
+    for miss in [wrong, point(1, 2, 3).into(), point(1, 2, 10).into()] {
+        assert!(matches!(
+            sweep.parameters_of(miss).unwrap(),
+            CurveParameterLocation::None
+        ));
+    }
+    // Matching controls are insufficient. The only varying coordinate
+    // requires a difference of selected values without a represented view.
+    let horizontal =
+        Curve3::translation(selected(point(0, 0, 0), point(1, 0, 0)), Vector3::x()).unwrap();
+    let query = selected(point(0, 0, 0), point(2, 0, 0));
+    assert_eq!(
+        horizontal.parameters_of(query).unwrap_err(),
+        GeometryError::UnsupportedParameterLocation
+    );
+}
+
+/// Keep exact comparison counts on a represented line and the selected
+/// translation through the same displacement in both policy scopes.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn translation_inverse_preserves_certified_dispatch() {
+    use hyperreal::dispatch_trace;
+    for policy in [
+        hypercurve::PredicatePolicy::STRICT,
+        hypercurve::PredicatePolicy::APPROXIMATE_512,
+    ] {
+        let selected = Curve3::line(Point3::origin(), point(3, 6, 0))
+            .unwrap()
+            .point_at(&root())
+            .unwrap();
+        let line = Curve3::line(Point3::origin(), point(3, 6, 9)).unwrap();
+        let sweep =
+            Curve3::translation(selected, Vector3::new([3.into(), 6.into(), 9.into()])).unwrap();
+        let third = rational(1, 3);
+        let result = hypercurve::evaluate_under(policy, || {
+            for (curve, counts) in [(&line, [5, 5]), (&sweep, [16, 12])] {
+                let query = curve.point_at(&third.clone().into()).unwrap();
+                // The first query prepares the selected coordinate projections.
+                for expected in counts {
+                    dispatch_trace::reset();
+                    let location =
+                        dispatch_trace::with_recording(|| curve.parameters_of(&query)).unwrap();
+                    let trace = dispatch_trace::take_trace();
+                    assert_eq!(
+                        trace.operation_count("hyperlimit", "compare_reals"),
+                        expected
+                    );
+                    let CurveParameterLocation::Parameters(visits) = location else {
+                        panic!("expected one visit");
+                    };
+                    assert_eq!(visits.len(), 1);
+                    assert_eq!(visits[0].try_real(), Some(&third));
+                }
+            }
+        });
+        assert_eq!(result.certainty(), hypercurve::CurveCertainty::Certified);
+    }
+}
+
+/// An easy off-axis exclusion cannot override exhaustion or cancellation
+/// during an earlier endpoint comparison. A fresh attempt can still decide.
+#[test]
+fn translation_inverse_retains_resource_stops_and_retries() {
+    use hypersolve::work_budget::{CancellationToken, with_cancellable_budget};
+
+    let selected = Curve3::line(Point3::origin(), point(1, 0, 0))
+        .unwrap()
+        .point_at(&root())
+        .unwrap();
+    let sweep = Curve3::translation(selected, Vector3::z()).unwrap();
+    let query = Point3::new(rational(1, 2), Real::one(), rational(1, 2));
+    let locate = || sweep.parameters_of(&query);
+    let mut observed = None;
+    let denied = OperationContext::strict(WorkBudget::ZERO).evaluate(|| observed = Some(locate()));
+    assert_eq!(
+        denied.result.unwrap_err().kind(),
+        hyperbrep::WorkKind::RootRefinement
+    );
+    let failure = observed.take().unwrap().unwrap_err();
+    assert!(
+        matches!(&failure, GeometryError::PlanarCurve(hypercurve::ExactCurveError::Blocked(b))
+        if b.reason() == hypercurve::UncertaintyReason::BudgetExhausted)
+    );
+    let token = CancellationToken::new();
+    let cancelled = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+        token.cancel();
+        observed = Some(locate());
+    });
+    assert_eq!(
+        cancelled.result.unwrap_err().kind(),
+        hyperbrep::WorkKind::Cancellation
+    );
+    assert_eq!(observed.unwrap().unwrap_err(), failure);
+    assert!(matches!(locate().unwrap(), CurveParameterLocation::None));
+    assert!(matches!(
+        hypercurve::provisional(locate).into_unverified().unwrap(),
+        CurveParameterLocation::None
+    ));
+}
+
 /// Require strict point equality to decline an unresolved displacement inside either policy scope.
 #[test]
 fn point_comparison_cannot_consume_ambient_approximate_equality() {
@@ -402,7 +540,8 @@ fn weighted_selected_image_preserves_the_shared_denominator_in_every_coordinate(
     }
 }
 
-/// Repeat coincidence, order and bounds queries on shared selections from eight threads.
+/// Check shared selections on eight native threads. Single-threaded Wasm
+/// repeats the same evidence queries serially without claiming concurrency.
 #[test]
 fn concurrent_selected_queries_share_successful_evidence() {
     let parameter = root();
@@ -414,21 +553,27 @@ fn concurrent_selected_queries_share_successful_evidence() {
         .unwrap()
         .point_at(&root())
         .unwrap();
+    let check = || {
+        assert!(first.coincides_with(&second).unwrap());
+        for axis in [Axis::X, Axis::Y, Axis::Z] {
+            assert_eq!(
+                first.compare_coordinate(&second, axis).unwrap(),
+                Ordering::Equal
+            );
+        }
+        assert!(first.bounds().is_ok());
+        assert!(second.bounds().is_ok());
+    };
+    #[cfg(not(target_arch = "wasm32"))]
     std::thread::scope(|scope| {
         for _ in 0..8 {
-            scope.spawn(|| {
-                assert!(first.coincides_with(&second).unwrap());
-                for axis in [Axis::X, Axis::Y, Axis::Z] {
-                    assert_eq!(
-                        first.compare_coordinate(&second, axis).unwrap(),
-                        Ordering::Equal
-                    );
-                }
-                assert!(first.bounds().is_ok());
-                assert!(second.bounds().is_ok());
-            });
+            scope.spawn(check);
         }
     });
+    #[cfg(target_arch = "wasm32")]
+    for _ in 0..8 {
+        check();
+    }
 }
 
 /// Certify the same weighted linear form on a Bézier span and its nonunit NURBS chart.

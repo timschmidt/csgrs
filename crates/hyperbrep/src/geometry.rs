@@ -2044,8 +2044,14 @@ impl Curve3 {
     /// and query must both have stored coordinates. The inverse checks axial
     /// position and radius before lifting the angle into the signed chart.
     /// If coordinates are missing, an unresolved endpoint proof retains its
-    /// error. Otherwise the missing view, like a retained translation,
-    /// returns [`GeometryError::UnsupportedParameterLocation`].
+    /// error. Otherwise the missing view returns [`GeometryError::UnsupportedParameterLocation`].
+    ///
+    /// A retained translation has at most one visit. A translated source frame
+    /// or control can suggest a parameter, but only exact point equality
+    /// certifies that visit. Independently described points can also use a
+    /// varying coordinate with two scalar views. If neither this nor an
+    /// endpoint or constant-coordinate proof decides the query, an unresolved
+    /// predicate or unsupported parameter location remains an error.
     pub fn parameters_of(
         &self,
         point: impl Into<GeometricPoint3>,
@@ -2057,6 +2063,9 @@ impl Curve3 {
             }
             if let CurveGeometry3::Rotation(rotation) = &self.data.geometry {
                 return location::locate_rotation_parameters(self, rotation, &point);
+            }
+            if let CurveGeometry3::Translation(line) = &self.data.geometry {
+                return line.parameters_of(self.domain(), &point);
             }
             if let CurveGeometry3::PlanarImage(image) = &self.data.geometry {
                 return image.parameters_of(&point);
@@ -2093,7 +2102,7 @@ impl Curve3 {
                     unreachable!("retained affine query handled above")
                 }
                 CurveGeometry3::Rotation(_) => unreachable!("rotation query handled above"),
-                CurveGeometry3::Translation(_) => Err(GeometryError::UnsupportedParameterLocation),
+                CurveGeometry3::Translation(_) => unreachable!("translation query handled above"),
                 CurveGeometry3::PlanarImage(_) => {
                     unreachable!("retained point query handled above")
                 }

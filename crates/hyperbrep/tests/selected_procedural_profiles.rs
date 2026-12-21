@@ -4,6 +4,11 @@
 #[path = "support/selected_procedural_profiles.rs"]
 mod acceptance;
 
+/// Replay the sheared translation in an independent process on native targets.
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "support/model_replay.rs"]
+mod model_replay;
+
 /// Compare the lifted and projected endpoint domains, split at one half, and evaluate the extrusion.
 #[test]
 fn selected_profile_domains_retain_endpoints_and_projection() {
@@ -31,7 +36,17 @@ fn selected_chord_charts_keep_original_boundary() {
 /// Split and reverse a translation from a selected origin, then reload and transform its retained definition.
 #[test]
 fn selected_origin_lines_retain_source_and_replay() {
-    acceptance::selected_origin_lines_retain_source_and_replay();
+    #[cfg(not(target_arch = "wasm32"))]
+    model_replay::in_both(
+        "selected_origin_lines_retain_source_and_replay",
+        "HYPERBREP_TRANSLATION_REPLAY",
+        acceptance::selected_origin_lines_retain_source_and_replay,
+        acceptance::verify_translation_inverse,
+    );
+    #[cfg(target_arch = "wasm32")]
+    acceptance::verify_translation_inverse(
+        &acceptance::selected_origin_lines_retain_source_and_replay(),
+    );
 }
 
 /// Split an axial edge at one half and a profile edge at a plane contact. Check both uses and replay each result.

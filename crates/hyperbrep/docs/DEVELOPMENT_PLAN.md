@@ -1,7 +1,17 @@
 # HyperBRep development plan
 
-Status: implementation blueprint. Updated 2026-10-19 for retained surface
-evaluation, upstream `dbe99e3cc` and concurrent development ownership.
+This blueprint records the October 2026 development baseline at upstream
+`dbe99e3cc`. The [implementation tracker](IMPLEMENTATION_STATUS.json) and
+[support matrix](SUPPORT_MATRIX.md) record later increments and their limits.
+The integration and migration guidance below was reviewed on 21 December 2026.
+
+For WP02, a straight sweep can now recover a represented parameter from
+a selected point after transformation and native replay. The
+[inverse contract](ARCHITECTURE.md#retained-inverse-parameters) distinguishes
+a verified source translation from an unresolved coordinate difference.
+Independently selected sweep parameters remain outside that increment.
+
+## October 2026 baseline
 
 The [procedural solid-revolution increment](https://github.com/timschmidt/csgrs-evidence/blob/b20000e377626a41b6ff8e6f87aee2b20ebd7865/crates/hyperbrep/docs/evidence/2026-10-18-procedural-revolution/README.md)
 advances WP02/WP07/WP09/WP13 by consuming retained latitude generators in closed
@@ -96,13 +106,16 @@ APIs and paths below do not already exist.
 
 Implementation progress is recorded in
 [IMPLEMENTATION_STATUS.json](IMPLEMENTATION_STATUS.json), linked from the
-project property ledger. Development is greenfield: update callers directly
-when APIs or archives change; do not build compatibility shims or maintain
-parallel legacy interfaces.
+project property ledger. The initial design permitted breaking API and
+archive changes. For current changes, follow the [repository rules](../../../AGENTS.md)
+and [admission protocol](../../../docs/admission.md). Deprecate existing
+public modeling names for one release and record moves in the
+[migration ledger](../../../docs/MIGRATIONS.md). Version archive changes
+separately and preserve the documented replay contract.
 
 ## Agreed direction
 
-The following choices came from the project owner:
+The original design decisions were as follows.
 
 1. Prioritize general CAD modeling: Booleans, fillets, shelling, sweeps and STEP.
 2. Preserve exact authoritative topology. Fitting, healing and approximations
@@ -126,33 +139,24 @@ binary size > source size**. A lower-rung improvement cannot demote a higher
 one. Each extension declares its domain, proof, composition closure, resource
 units, failure vocabulary and validation evidence. Current accepted ADRs
 remain binding until the specific amendments below land with their types
-and tests. The permitted API/archive break does not authorize loss of an
-existing exact capability or its replay evidence.
+and tests. API and archive migrations must preserve existing exact
+capabilities and their replay evidence.
 
-### Implementation scope and concurrent development
+### Implementation scope after integration
 
-The project owner directs this branch's further implementation to
-`crates/hyperbrep`, `crates/hyperbrep-io`, and their tests, benchmarks and
-documentation. Surrounding crates are being developed concurrently in another
-thread. Their responsibilities remain in this architectural roadmap, but
-unrelated dependency repairs are not implementation tasks for this branch.
+The original branch concentrated on `crates/hyperbrep`, `crates/hyperbrep-io`,
+and their tests, benchmarks and documentation. The parallel development
+arrangement ended with integration. Assign each invariant to the crate that
+owns it. Reproduce dependency failures on the current revision, identify
+the affected domain and failing or missing acceptance test, then qualify
+the dependent consumers. Preserve typed blockers. Review parked prototypes
+against the current contract before considering reuse.
 
-Supporting changes in surrounding crates are in scope when needed to implement
-a BREP feature or preserve its correctness, supported behavior, evidence or
-resource/performance contract. Keep each invariant in its owning crate, declare
-the affected domain and missing or failing acceptance test, and qualify the
-dependent consumers. Reproduce existing failures on the current revision and
-check upstream before overlapping dependency work. Preserve typed blockers for unsupported work;
-do not duplicate another kernel or resume a parked dependency prototype merely
-because it exists. Report unrelated dependency findings for upstream ownership.
-
-Expect further merges. Occasionally fetch upstream at coherent work boundaries,
-especially before establishing a new baseline or diagnosing a dependency
-problem. Preserve local work and both histories, review conflicts against the
-latest upstream intent, and update BREP callers directly. Requalify the affected
-native, feature, WASM and composition paths after integration. Keep a fixed
-revision throughout checks and matched measurements; refresh source-specific
-evidence before making claims on the merged code.
+When integrating changes, preserve both histories and check conflicts
+against the current contracts. Requalify the affected native, feature, WASM
+and composition paths. Keep a fixed revision throughout checks and matched
+measurements. Refresh source-specific evidence before making claims on the
+merged code.
 
 The [equality integration](https://github.com/timschmidt/csgrs-evidence/blob/b20000e377626a41b6ff8e6f87aee2b20ebd7865/crates/hyperbrep/docs/evidence/2026-10-18-equality-upstream-integration/README.md)
 keeps shared exact rational facts in Hyperreal and their consumption in
@@ -164,7 +168,7 @@ keep original inputs and evidence without requiring permanent Unknown outcomes.
 Requalify BRep continuations after dependency changes. Upstream package and
 binding evidence retains its own source/domain and does not qualify the current
 BRep distribution. Historical adverse costs and rejected scalar experiments
-remain recorded; unrelated work remains with the concurrent thread.
+remain recorded.
 
 The [prism admission cost increment](https://github.com/timschmidt/csgrs-evidence/blob/b20000e377626a41b6ff8e6f87aee2b20ebd7865/crates/hyperbrep/docs/evidence/2026-10-17-prism-admission-cost/README.md)
 preserves the complete current domain and deterministic outputs while reducing
@@ -443,8 +447,9 @@ weaken the shared properties or close any work-package gate.
 ## Properties and acceptance obligations
 
 This mapping applies the existing properties; it does not create another
-admission specification. `P1`–`P39` are property IDs, `T1`–`T14` are the known
-open-target IDs, and `WP00` onward identify this plan's work packages.
+admission specification. The tables map the properties and numbered review
+targets in [properties.md](../../../properties.md) to HyperBRep. Identifiers
+starting with `WP` refer to this plan's work packages.
 The existing [execution ledger](../../../docs/properties-status.json) retains
 project-wide status and evidence. Link BREP work-package records to it;
 writing this plan does not verify or close a property or target.
@@ -527,11 +532,9 @@ the integrated revision and establish fresh matched baselines before cost
 claims. Performance work serves these acceptance milestones; it does not
 replace them. All work packages and research gates remain in scope.
 
-All fourteen known open targets remain in scope. Already verified ledger
-entries must be preserved and extended to new BREP paths, not treated as
-evidence for paths that do not yet exist.
-A historical verified label applies to its recorded source and domain;
-revised criteria require fresh evaluation and explicit remaining gaps.
+The following table includes both open targets and resolved obligations
+that new work must preserve. Each verification applies to its recorded
+source and domain. Recheck revised criteria and document remaining gaps.
 
 | Target | Ownership and planned completion evidence |
 | --- | --- |
@@ -543,12 +546,21 @@ revised criteria require fresh evaluation and explicit remaining gaps.
 | T6 Exhaustive testing | Retain the 100% coverage target with measured gaps, representation/dispatch matrices, independent lexicase buckets, ASan and competitive comparisons; track Verus coverage for Hyperreal, Hyperlattice and Hyperlimit and historical comparison revalidation. |
 | T7 Idiomatic bindings | Provide and exercise C/C++, Python and JavaScript/TypeScript APIs with ownership, errors, exact inputs and certainty appropriate to each language. |
 | T8 CI and site | Extend the complete workflow matrix, native/WASM demos and project static-site build; document genuinely unavailable hosted steps. |
-| T9 Documentation | Follow Hyperreal/root csgrs examples: purpose, rationale, quick start, public type/function index and educational rustdoc linked to deeper references. |
+| T9 Documentation | Document public and private items, including generated APIs and supporting targets. Check the rendered pages and record source review separately in the [Rustdoc audit](../../../docs/research/rustdoc-audit.md). |
 | T10 Paper | Prepare a publication/education manuscript with a claim-to-evidence index distinguishing proofs, measurements and open questions; revalidate imported claims before citing them as results. |
 | T11 Optimization | Maintain idea ledgers and evaluate combinations of prior ideas; measure exact-preserving SIMD/threaded paths, including `fearless_simd` as a candidate, under the governing ladder. |
 | T12 Release | Maintain a readiness record for every monorepo crate, including excluded workspaces; satisfy packaging, dependency, feature, documentation, license and binding requirements before each release claim. |
 | T13 File organization | Split and combine modules by responsibility, with navigable sizes and indexes; keep public APIs thin and avoid empty scaffolding. |
 | T14 Future work | Complete and follow the crate-specific future-work inventory in the execution ledger; assign every item an owner, evidence requirement and dependency without dropping it from scope. |
+| T15 Strict examples | Run shipped examples under strict policy and exercise their results in subsequent operations. Keep a refusal to decide a valid sweep distinct from invalid input. |
+| T16 Evidence retention | Archive raw measurements and failures with revision and digest. Run the [repository budget check](../../../scripts/check-repository-budget.sh). |
+| T17 Dependency direction | Check the release dependency graph. Keep downstream applications out of the geometry kernel's build and release dependencies. |
+| T18 Reviewable size | Check file budgets and identifier clarity. Split large changes along independently testable responsibilities. |
+| T19 Core type ownership | Use the owning layer's types for shared concepts. Document distinct semantics and migrate duplicate definitions explicitly. |
+| T20 API surface | Provide one entry point per operation. Keep policy choice explicit and preserve certainty across calls. |
+| T21 README scope | Keep the README focused on current use and architecture. Record compatibility changes in the migration ledger. |
+| T22 Existing CI gates | Preserve coverage thresholds and run affected consumer suites when dependencies change. Distinguish skipped tests from passing tests. |
+| T23 HyperBRep generality | Validate mixed shells independently of their construction family. Exercise intersection, trimming, stitching, cold replay and subsequent Booleans against the [review gates](#review-findings-2026-10-20). |
 
 The first CAD release is a product milestone within this broader program.
 It must satisfy every applicable property for its admitted paths. It cannot
@@ -727,8 +739,12 @@ impl GeometricPoint3 {
 }
 ```
 
-These are proposed interfaces. Retained values are exact geometric objects,
-not a second numerical backend and not approximations. Generic polynomial
+The sketch records the design proposal. In the implemented API,
+[`Parameter::compare`](../src/parameter.rs) takes the other parameter
+and uses strict predicates. Use `OperationContext::evaluate` around a batch
+to share instrumented solver work. [`GeometricPoint3::bounds`](../src/geometry/point.rs)
+returns an enclosure. Only `try_coordinates` borrows stored coordinates.
+Retained values remain exact when that view is unavailable. Generic polynomial
 and selected-field arithmetic lives in Hypersolve. Curve/surface evaluation,
 common-source incidence and chart mappings live in their geometry owners.
 
@@ -1240,9 +1256,13 @@ strict domain checks, including selected endpoints. Retained and iso mappings
 materialize selected restrictions with checked archive replay. Hypercurve owns
 the borrowed scalar-enclosure view; BRep uses a native degree-one spline to keep
 selected iso charts unchanged. Existing represented carriers remain preserved.
-The API break is direct: `spatial_parameter_at(&CurveParameter2) -> Parameter`
-and pcurve `subcurve(&Parameter, &Parameter)`. Consumers needing stored scalar
-views explicitly request them. General retained pcurve/surface evaluation,
+In the [pcurve implementation](../src/geometry/pcurve.rs),
+`MaterializedSurfacePcurve::spatial_parameter_at` returns `GeometryResult<Parameter>`
+for a borrowed `CurveParameter2`. An angular interior visit can require a
+coordinate view even when both seam parameters are known.
+`SurfaceIntersectionPcurve::subcurve` returns `GeometryResult<Self>`
+for two borrowed `Parameter` endpoints. Both methods check domain membership.
+Consumers needing stored scalar views explicitly request them. General retained pcurve/surface evaluation,
 whole-branch/event replay and complete section topology remain open; follow the
 [associated next domains](https://github.com/timschmidt/csgrs-evidence/blob/b20000e377626a41b6ff8e6f87aee2b20ebd7865/crates/hyperbrep/docs/evidence/2026-10-19-selected-pcurve-maps/next-domains.md).
 No work package or release gate is closed by this increment.
@@ -1628,10 +1648,13 @@ can build on these queries in downstream modules.
 
 ### Exact native persistence
 
-Replace version 8 with a documented, explicitly incompatible schema. Reject
-old versions with a clear error; compatibility migration is not required.
-Retain old behavior fixtures as construction recipes or explicitly versioned
-test inputs, so the clean break does not discard regression knowledge.
+The native reader accepts [archive version 17](SELECTED_ARCHIVE.md).
+It reports `PersistenceError::UnsupportedVersion` for a recognized
+incompatible version, including version 8. Keep the
+[envelope checks](../src/persistence/tests.rs) and
+[archive admission fixtures](../tests/archive_structure.rs) when changing
+the schema. Retain earlier behavior as construction recipes or explicitly
+versioned test inputs.
 
 Serialize authored scalar representations, selected-root/fiber definitions,
 carrier graphs, parameter relations, chart gluing, topology and semantic
@@ -2393,7 +2416,7 @@ claim links its evidence artifact and exact source/configuration. A new
 certificate may resolve an `Unknown`; it must preserve every previously
 certified outcome and its meaning.
 
-Package the clean API break as a documented breaking release under the
+After the migration window, document any breaking release under the
 crate's current pre-1.0 versioning policy. Give the archive an independent
 format version. Update minimum supported Rust declarations consistently with
 the workspace, verify published-package builds without path-only assumptions,
@@ -2424,8 +2447,8 @@ Maintain release-readiness records for all monorepo crates, including excluded
 workspaces and affected bindings. Each records MSRV, feature/target evidence,
 dependency versions/order, package contents, licenses, migration policy,
 examples and remaining blockers. A ready BREP package cannot mark unrelated
-packages release-ready. The permitted clean break still needs documented
-version rejection/migration behavior and preservation of prior evidence.
+packages release-ready. Document version rejection and migration behavior
+and preserve prior evidence.
 
 Complete the future-work inventory in
 [the shared ledger](../../../docs/properties-status.json), including each
@@ -2528,6 +2551,14 @@ for a retained analytic/NURBS carrier does not establish exact arithmetic or
 certified topology throughout its operation.
 
 ### Review findings (2026-10-20)
+
+The findings and source locations below describe the October review.
+Reproduce them against the target revision before acting on them. For
+example, the [cylinder atlas tests](../tests/cylinder_atlas_sections.rs)
+now recover two exact spatial loops on unequal perpendicular cylinders
+and four contacts with the plane `x = 0`. The [support matrix](SUPPORT_MATRIX.md)
+records the missing maps to the two authored face charts. These surface
+results leave the drilling, trimming and continuation gates open.
 
 An external review of the merged `brep` branch confirmed the topology
 refactor. That includes the immutable arena, revision-bound references,
@@ -2773,10 +2804,8 @@ original source revisions.
 
 Supporting changes in surrounding crates are permitted when a HyperBRep
 feature requires them. Preserve crate boundaries: implement the invariant in
-its owning crate and qualify its affected consumers. The concurrent upstream
-thread continues to handle unrelated breakage; do not duplicate that repair
-work or postpone BREP work for a broader dashboard failure. Check upstream at
-coherent checkpoints and retain the evidence needed to merge these changes.
+its owning crate and qualify its affected consumers. Record unrelated
+failures separately and retain the evidence needed for integration.
 The selected-profile increment keeps native image/root/integration proofs in
 Hypercurve and product-solid continuation in HyperBRep. Use its original seven
 profile recipes as permanent acceptance: all seven now complete native extrusion

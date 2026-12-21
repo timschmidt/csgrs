@@ -252,6 +252,22 @@ identity remain authoritative. These paths preserve shared fields and
 original denominator guards. An unavailable complete inverse is an explicit
 unsupported result, never a false outside classification.
 
+For a [retained translation](../src/geometry/translation.rs), the displacement
+`d` is nonzero, so at most one parameter maps to the query. A translation of
+a selected point moves its source frame origin or first control by the same
+vector. If the two reference positions are `a` and `b`, try
+`t = d · (b − a) / (d · d)`. This works even after a shear or a split, and
+does not require reconstructing the selected coordinates. Verify the unit
+domain and exact spatial coincidence before returning a visit.
+
+Different sources can describe the same point. A failed proposal leaves
+the endpoints and coordinate tests available. A discrepancy on a constant
+axis excludes the query. On a varying axis with scalar views, the coordinate
+difference divided by the displacement component fixes the only possible
+visit. An out-of-range value or a proved spatial mismatch there excludes the
+point. Exhaustion stops the search. An unavailable scalar difference with
+no other proof leaves a typed error.
+
 Tensor-image inverse location projects the retained tensor definition and
 joint query into coordinate planes. Hypercurve owns complete rational-map
 preimages for native rational/spline spans and selected polynomial branches;

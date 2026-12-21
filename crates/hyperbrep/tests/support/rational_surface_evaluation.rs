@@ -248,6 +248,7 @@ pub fn joint_tensor_images_compose_transform_and_replay() {
                 displaced.compare_linear_form(&normal, &11.into()).unwrap(),
                 Ordering::Greater
             );
+            check_surface_translation(&transformed);
             let mut builder = ModelBuilder::new();
             builder.surface(surface).unwrap();
             builder.vertex(transformed).unwrap();
@@ -284,6 +285,35 @@ pub fn joint_tensor_images_compose_transform_and_replay() {
     }
 }
 
+/// Translate the joint UV image independently of the sweep. One third
+/// of the authored displacement must give one represented parameter.
+fn check_surface_translation(point: &GeometricPoint3) {
+    let line = Curve3::translation(
+        point.clone(),
+        Vector3::new([3.into(), (-6).into(), 9.into()]),
+    )
+    .unwrap();
+    assert!(line.translation_geometry().is_some());
+    let query = point
+        .transformed(&Matrix4::affine_translation([
+            1.into(),
+            (-2).into(),
+            3.into(),
+        ]))
+        .unwrap();
+    let CurveParameterLocation::Parameters(visits) = line.parameters_of(&query).unwrap() else {
+        panic!("expected a unique visit on the translated UV image");
+    };
+    assert_eq!(visits.len(), 1);
+    assert_eq!(visits[0].try_real(), Some(&q(1, 3)));
+    assert!(
+        line.point_at(&visits[0])
+            .unwrap()
+            .coincides_with(&query)
+            .unwrap()
+    );
+}
+
 /// Check selected Y coordinates on extrusions of three profiles and X,Y at an interior tensor knot.
 pub fn selected_rational_extrusions_and_knot_boundaries() {
     let uv = point_recipe::joint_uv();
@@ -307,6 +337,7 @@ pub fn selected_rational_extrusions_and_knot_boundaries() {
         let is_line = profile.kind() == Curve3Kind::Line;
         let surface = Surface::extrusion(profile, Vector3::z()).unwrap();
         let point = surface.point_at(&uv).unwrap();
+        check_surface_translation(&point);
         assert_eq!(
             point
                 .compare_linear_form(&Vector3::y(), &if is_line { 0.into() } else { q(1, 8) })

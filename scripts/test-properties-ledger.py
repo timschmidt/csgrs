@@ -40,6 +40,59 @@ def requirements(source):
 class ClosurePlanTests(unittest.TestCase):
     """Check the supporting plans for closure (P17–P20) and HyperBREP generality (T23)."""
 
+    def test_hyperbrep_plan_covers_every_property_and_review_target(self):
+        """Compare grouped property ranges and target rows with the normative list."""
+        source = (ROOT / "properties.md").read_text(encoding="utf-8")
+        properties, targets = requirements(source)
+        plan = (ROOT / "crates/hyperbrep/docs/DEVELOPMENT_PLAN.md").read_text(encoding="utf-8")
+        grouped = re.findall(r"^\| P(\d+)(?:–P(\d+))? \|", plan, re.MULTILINE)
+        rows = [f"P{i}" for a, b in grouped for i in range(int(a), int(b or a) + 1)]
+        self.assertEqual(rows, [key for key, _ in properties])
+        target_rows = re.findall(r"^\| (T\d+) ", plan, re.MULTILINE)
+        self.assertEqual(target_rows, [key for key, _, _ in targets])
+
+    def test_hyperbrep_development_plan_tracks_current_ownership(self):
+        """Keep the package sequence and current migration authority consistent after integration."""
+        docs = ROOT / "crates/hyperbrep/docs"
+        status = json.loads((docs / "IMPLEMENTATION_STATUS.json").read_text(encoding="utf-8"))
+        plan = (docs / status["plan"]).read_text(encoding="utf-8")
+        packages = re.findall(r"^\| (WP\d+[a-z]?) \|", plan, re.MULTILINE)
+        self.assertTrue(packages)
+        self.assertEqual(len(packages), len(set(packages)))
+        self.assertEqual(packages, [row["id"] for row in status["work_packages"]])
+        ownership = status["acceptance_contract"]["implementation_ownership"]
+        instructions = " ".join([plan, *status["next_actions"], ownership["surrounding_crates"]])
+        normalized = " ".join(instructions.split())
+        for obsolete in [
+            "remains with the concurrent thread",
+            "thread continues to handle",
+            "being developed concurrently in another thread",
+            "Concurrent upstream development in another thread",
+        ]:
+            self.assertNotIn(obsolete, normalized, msg=f"Stale ownership instruction: {obsolete}")
+        migration = status["compatibility"]["migration_ledger"]
+        self.assertIn(f"]({migration})", plan)
+        self.assertEqual((docs / migration).resolve(), ROOT / "docs/MIGRATIONS.md")
+
+    def test_plan_preserves_pcurve_errors_and_current_archive_version(self):
+        """Keep the documented result types and current format tied to their owners."""
+        root = ROOT / "crates/hyperbrep"
+        plan = (root / "docs/DEVELOPMENT_PLAN.md").read_text(encoding="utf-8")
+        pcurve = (root / "src/geometry/pcurve.rs").read_text(encoding="utf-8")
+        for owner, method, value in [
+            ("MaterializedSurfacePcurve", "spatial_parameter_at", "Parameter"),
+            ("SurfaceIntersectionPcurve", "subcurve", "Self"),
+        ]:
+            signature = pcurve.split(f"impl {owner} {{")[1].split(f"pub fn {method}(")[1].split("{")[0]
+            self.assertTrue(signature.strip().endswith(f"-> GeometryResult<{value}>"))
+            claim = f"`{owner}::{method}` returns `GeometryResult<{value}>`"
+            self.assertTrue(claim in " ".join(plan.split()), claim)
+        persistence = (root / "src/persistence.rs").read_text(encoding="utf-8")
+        version, = re.findall(r"^const FORMAT_VERSION: u32 = (\d+);", persistence, re.MULTILINE)
+        guide = (root / "docs/SELECTED_ARCHIVE.md").read_text(encoding="utf-8")
+        self.assertIn(f"archive version {version}", guide.splitlines()[0])
+        self.assertIn(f"[archive version {version}](SELECTED_ARCHIVE.md)", plan)
+
     def test_spatial_inverse_coverage(self):
         """Connect inverse claims to the owning result types and executable witnesses."""
         root = ROOT / "crates/hyperbrep"
@@ -49,21 +102,37 @@ class ClosurePlanTests(unittest.TestCase):
         self.assertIn("CurveParameterLocation::Components", inverse)
         self.assertNotIn("Partly constant preimages remain an explicit unsupported result", inverse)
         matrix = (docs / "SUPPORT_MATRIX.md").read_text(encoding="utf-8")
-        row, = (line for line in matrix.splitlines() if line.startswith("| Rotation of retained point |"))
-        self.assertIn("selected", row.split("|")[4].lower())
+        self.assertIn("geometry/translation.rs", inverse)
         status = json.loads((docs / "IMPLEMENTATION_STATUS.json").read_text(encoding="utf-8"))
-        record, = (item for item in status["increments"] if item["id"] == "rotation-inverse")
-        for target, name in [
-            ("closed_edges", "rational_seams_replay_in_both_frames_and_split_at_the_antipode"),
-            ("selected_revolution", "rotation_inverse_checks_the_orbit_and_the_signed_chart"),
-            ("selected_revolution", "retained_rotation_closed_edges_split_and_replay"),
-            ("retained_parameters", "rotation_inverse_preserves_uncertainty_unless_radius_excludes_the_point"),
-            ("retained_parameters", "circular_and_rotation_inverse_dispatch_keeps_exact_phase"),
-        ]:
-            with self.subTest(witness=name):
-                self.assertIn(name, record["regressions"])
-                source = (root / "tests" / f"{target}.rs").read_text(encoding="utf-8")
-                self.assertIn(f"fn {name}() {{", source.splitlines())
+        witnesses = {
+            "Translation": [
+                ("selected_procedural_profiles", "selected_origin_lines_retain_source_and_replay"),
+                ("retained_points", "translation_inverse_certifies_the_query_independently_of_source_controls"),
+                ("retained_points", "translation_inverse_retains_resource_stops_and_retries"),
+                ("retained_points", "translation_inverse_preserves_certified_dispatch"),
+                ("surface_evaluation", "joint_plane_images_compose_and_replay"),
+                ("rational_surface_evaluation", "joint_tensor_images_compose_transform_and_replay"),
+                ("rational_surface_evaluation", "selected_rational_extrusions_and_knot_boundaries"),
+            ],
+            "Rotation": [
+                ("closed_edges", "rational_seams_replay_in_both_frames_and_split_at_the_antipode"),
+                ("selected_revolution", "rotation_inverse_checks_the_orbit_and_the_signed_chart"),
+                ("selected_revolution", "retained_rotation_closed_edges_split_and_replay"),
+                ("retained_parameters", "rotation_inverse_preserves_uncertainty_unless_radius_excludes_the_point"),
+                ("retained_parameters", "circular_and_rotation_inverse_dispatch_keeps_exact_phase"),
+            ],
+        }
+        for family, cases in witnesses.items():
+            prefix = f"| {family} of retained point |"
+            row, = (line for line in matrix.splitlines() if line.startswith(prefix))
+            self.assertIn("selected", row.split("|")[4].lower())
+            key = f"{family.lower()}-inverse"
+            record, = (item for item in status["increments"] if item["id"] == key)
+            for target, name in cases:
+                with self.subTest(witness=name):
+                    self.assertIn(name, record["regressions"])
+                    source = (root / "tests" / f"{target}.rs").read_text(encoding="utf-8")
+                    self.assertIn(f"#[test]\nfn {name}() {{", source)
 
     def test_spatial_equations_survive_plain_text_export(self):
         """Preserve display equations and inline selections in the October assessment."""

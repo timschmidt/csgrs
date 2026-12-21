@@ -78,7 +78,7 @@ fn replay(model: &Model) -> Model {
 }
 
 /// Split and reverse a translation from a selected origin, then reload and transform its retained definition.
-pub fn selected_origin_lines_retain_source_and_replay() {
+pub fn selected_origin_lines_retain_source_and_replay() -> String {
     let source = lift(source());
     let origin = source.point_at(source.domain().end()).unwrap();
     let line =
@@ -169,6 +169,60 @@ pub fn selected_origin_lines_retain_source_and_replay() {
         reflected.curves().next().unwrap().geometry().kind(),
         Curve3Kind::Translation
     );
+    reflected.to_json().unwrap()
+}
+
+/// Recover the archived midpoint in the sheared chart, then reuse its parameter
+/// for splitting and check both child charts and reversed traversal.
+pub fn verify_translation_inverse(json: &str) {
+    let model = RawModel::from_json(json, &ArchiveLimits::default())
+        .unwrap()
+        .validate()
+        .unwrap();
+    assert_eq!(model.to_json().unwrap(), json);
+    let curve = model.curves().next().unwrap().geometry();
+    let mut vertices = model.vertices();
+    let start = vertices.next().unwrap().point();
+    let middle = vertices.next().unwrap().point();
+    assert!(middle.try_coordinates().is_none());
+    let visit = |line: &Curve3, query: &GeometricPoint3, expected: Real| {
+        let CurveParameterLocation::Parameters(visits) = line.parameters_of(query).unwrap() else {
+            panic!("expected an isolated translation parameter");
+        };
+        assert_eq!(visits.len(), 1);
+        assert_eq!(visits[0].try_real(), Some(&expected));
+        assert!(
+            line.point_at(&visits[0])
+                .unwrap()
+                .coincides_with(query)
+                .unwrap()
+        );
+        visits[0].try_real().unwrap().clone()
+    };
+    let half = visit(curve, middle, q(1, 2));
+    visit(curve, start, Real::zero());
+    let (left, right) = curve.split_at(&half).unwrap();
+    visit(&left, middle, Real::one());
+    visit(&right, middle, Real::zero());
+    visit(&left.reversed().unwrap(), start, Real::one());
+    let quarter = left.point_at(&half.clone().into()).unwrap();
+    visit(&curve.reversed().unwrap(), &quarter, q(3, 4));
+    assert!(matches!(
+        right.parameters_of(&quarter).unwrap(),
+        CurveParameterLocation::None
+    ));
+    let gap = "1e-80".parse().unwrap();
+    let off = middle
+        .transformed(&Matrix4::affine_translation([
+            gap,
+            Real::zero(),
+            Real::zero(),
+        ]))
+        .unwrap();
+    assert!(matches!(
+        curve.parameters_of(off).unwrap(),
+        CurveParameterLocation::None
+    ));
 }
 
 /// Compare the lifted and projected endpoint domains, split at one half, and evaluate the extrusion.

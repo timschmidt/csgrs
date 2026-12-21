@@ -200,6 +200,18 @@ pub fn joint_plane_images_compose_and_replay() {
                 .unwrap()
         );
         let moved = replay(&model.transformed(&reflection).unwrap());
+        let line = moved.curves().next().unwrap().geometry();
+        assert!(line.translation_geometry().is_some());
+        let query = point
+            .transformed(&Matrix4::affine_translation([0.into(), 0.into(), q(2, 5)]))
+            .unwrap()
+            .transformed(&reflection)
+            .unwrap();
+        let CurveParameterLocation::Parameters(visits) = line.parameters_of(&query).unwrap() else {
+            panic!("expected one visit on the reflected sweep");
+        };
+        assert_eq!(visits.len(), 1);
+        assert_eq!(visits[0].try_real(), Some(&q(2, 5)));
         assert!(
             moved
                 .vertices()
