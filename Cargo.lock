@@ -2537,6 +2537,7 @@ dependencies = [
  "proptest",
  "quick-xml",
  "ring",
+ "rustix",
  "semver",
  "serde",
  "serde_json",

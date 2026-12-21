@@ -5,6 +5,25 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercircuit exchange deadline (2026-12-21)
+
+`SubprocessIntelligentPcbExchangeAdapter::with_timeout` sets one
+allowance after spawn for writing the request, reading the reply
+and diagnostics, and confirming the direct child's exit. The default
+remains 120 seconds. A zero allowance expires immediately after spawn.
+
+Close or redirect inherited standard streams in background workers.
+Previously a worker could keep the call waiting after its parent exited.
+An incomplete transfer at the deadline now returns
+`IntelligentPcbExchangeError::Timeout` even if the bytes received so
+far form valid JSON. The adapter attempts to kill and reap the direct
+child. The caller still owns descendant supervision. On non-Unix
+systems an inherited pipe can keep a detached I/O thread alive.
+
+The allowance excludes validation, JSON encoding and decoding, spawn
+and OS cleanup. Use external supervision for a deadline on the entire
+operation.
+
 ## Hyperpath stationary cubic returns (2026-12-21)
 
 Rebuild mixed fragment indices, pair records and cell graphs when a

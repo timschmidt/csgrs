@@ -1174,11 +1174,10 @@ impl CircuitEventAgenda {
         }
         match delivered.map(|event| (event, event.time.predicate_cmp(&self.now))) {
             Some((_, None)) => issues.push(Issue::IndeterminateOrder),
-            Some((_, Some(Ordering::Greater))) => issues.push(Issue::ClockMismatch),
-            Some((last, Some(Ordering::Equal))) => {
-                if self.last_delivered_phase != Some(last.phase) {
-                    issues.push(Issue::ClockMismatch);
-                }
+            Some((last, Some(Ordering::Equal)))
+                if self.last_delivered_phase == Some(last.phase) => {}
+            Some((_, Some(Ordering::Equal | Ordering::Greater))) => {
+                issues.push(Issue::ClockMismatch);
             }
             _ if self.last_delivered_phase.is_some() => issues.push(Issue::ClockMismatch),
             _ => {}

@@ -2,11 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{Display, Formatter};
-use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use quick_xml::Reader;
 use quick_xml::events::Event;
@@ -14,6 +11,8 @@ use quick_xml::name::PrefixDeclaration;
 use serde::{Deserialize, Serialize};
 
 use crate::{PackageDigest, PortableArtifactPath};
+
+mod subprocess;
 
 /// Stable external-adapter wire protocol.
 pub const INTELLIGENT_EXCHANGE_SCHEMA: &str = "hypercircuit.intelligent-pcb-exchange";
@@ -256,8 +255,10 @@ pub trait IntelligentPcbExchangeAdapter {
 
 /// Run a trusted external program with piped JSON input and output.
 ///
-/// The caller provides any required process isolation. The timeout covers polling
-/// the direct child, and the byte cap applies to stdout before deserialization.
+/// The timeout covers request and response pipes and the direct child's exit.
+/// The caller provides process isolation and manages any descendants. On Unix
+/// timeout closes the local pipe ends. Elsewhere an inherited pipe can keep a
+/// detached I/O worker alive until the peer closes it.
 pub struct SubprocessIntelligentPcbExchangeAdapter {
     /// Producer and output family required in a successful reply.
     identity: IntelligentPcbExchangeAdapterIdentity,
@@ -265,14 +266,14 @@ pub struct SubprocessIntelligentPcbExchangeAdapter {
     program: PathBuf,
     /// Fixed argument vector passed directly to the program.
     arguments: Vec<String>,
-    /// Elapsed limit for polling the direct child after launching the pipe workers.
+    /// Shared time allowance for pipe transfer and child exit after spawn.
     timeout: Duration,
     /// Inclusive stdout byte limit before JSON decoding.
     maximum_response_bytes: u64,
 }
 
 impl SubprocessIntelligentPcbExchangeAdapter {
-    /// Start with no arguments, a 120-second polling deadline and a 512 MiB reply limit.
+    /// Start with no arguments, a 120-second deadline and a 512 MiB reply limit.
     pub fn new(
         identity: IntelligentPcbExchangeAdapterIdentity,
         program: impl Into<PathBuf>,
@@ -292,7 +293,9 @@ impl SubprocessIntelligentPcbExchangeAdapter {
         self
     }
 
-    /// Overrides the process deadline.
+    /// Set the time allowed after spawn for pipe I/O and child exit. Zero
+    /// expires immediately. Validation, serialization, spawning, OS cleanup
+    /// and reply decoding are outside this limit.
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
         self
@@ -312,9 +315,9 @@ impl IntelligentPcbExchangeAdapter for SubprocessIntelligentPcbExchangeAdapter {
     }
 
     /// Validate the request, send one JSON document and verify the returned package against
-    /// the requested format, adapter identity and source release. Poll the direct child and
-    /// attempt to kill and reap it on timeout. The deadline excludes pipe joins after exit,
-    /// so descendants holding pipes open can extend the call.
+    /// the requested format, adapter identity and source release. On timeout,
+    /// attempt to kill and reap the direct child. Even a syntactically complete
+    /// reply needs EOF within the deadline to rule out additional bytes.
     fn export(
         &self,
         request: &IntelligentPcbExchangeRequest,
@@ -322,63 +325,7 @@ impl IntelligentPcbExchangeAdapter for SubprocessIntelligentPcbExchangeAdapter {
         validate_request(request, &self.identity)?;
         let request_bytes = serde_json::to_vec(request)
             .map_err(|error| IntelligentPcbExchangeError::Protocol(error.to_string()))?;
-        let mut child = Command::new(&self.program)
-            .args(&self.arguments)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|error| IntelligentPcbExchangeError::Process(error.to_string()))?;
-        let mut stdin = child
-            .stdin
-            .take()
-            .ok_or_else(|| IntelligentPcbExchangeError::Process("missing child stdin".into()))?;
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| IntelligentPcbExchangeError::Process("missing child stdout".into()))?;
-        let stderr = child
-            .stderr
-            .take()
-            .ok_or_else(|| IntelligentPcbExchangeError::Process("missing child stderr".into()))?;
-        let writer = thread::spawn(move || stdin.write_all(&request_bytes));
-        let maximum = self.maximum_response_bytes;
-        let output_reader = thread::spawn(move || read_bounded(stdout, maximum));
-        let error_reader = thread::spawn(move || read_bounded(stderr, 64 * 1024));
-        let started = Instant::now();
-        let status = loop {
-            if let Some(status) = child
-                .try_wait()
-                .map_err(|error| IntelligentPcbExchangeError::Process(error.to_string()))?
-            {
-                break status;
-            }
-            if started.elapsed() >= self.timeout {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(IntelligentPcbExchangeError::Timeout);
-            }
-            thread::sleep(Duration::from_millis(5));
-        };
-        let writer_result = writer
-            .join()
-            .map_err(|_| IntelligentPcbExchangeError::Process("stdin writer panicked".into()))?;
-        let output = output_reader
-            .join()
-            .map_err(|_| IntelligentPcbExchangeError::Process("stdout reader panicked".into()))??;
-        let stderr = error_reader
-            .join()
-            .map_err(|_| IntelligentPcbExchangeError::Process("stderr reader panicked".into()))??;
-        if output.len() as u64 > self.maximum_response_bytes {
-            return Err(IntelligentPcbExchangeError::ResponseLimit);
-        }
-        if !status.success() {
-            return Err(IntelligentPcbExchangeError::Crashed {
-                status: status.code(),
-                stderr: String::from_utf8_lossy(&stderr).into_owned(),
-            });
-        }
-        writer_result.map_err(|error| IntelligentPcbExchangeError::Process(error.to_string()))?;
+        let output = self.run(request_bytes)?;
         let package: IntelligentPcbExchangePackage = serde_json::from_slice(&output)
             .map_err(|error| IntelligentPcbExchangeError::Protocol(error.to_string()))?;
         package.verify()?;
@@ -408,21 +355,6 @@ fn validate_request(
         return Err(IntelligentPcbExchangeError::FormatMismatch);
     }
     Ok(())
-}
-
-/// Read up to one byte beyond the limit to detect overflow. At the largest u64 limit the read
-/// count saturates. The caller decides whether excess data is fatal.
-fn read_bounded(
-    mut reader: impl Read,
-    maximum: u64,
-) -> Result<Vec<u8>, IntelligentPcbExchangeError> {
-    let mut bytes = Vec::new();
-    reader
-        .by_ref()
-        .take(maximum.saturating_add(1))
-        .read_to_end(&mut bytes)
-        .map_err(|error| IntelligentPcbExchangeError::Process(error.to_string()))?;
-    Ok(bytes)
 }
 
 /// Caller-supplied official IPC-2581 schema identity and root policy.
@@ -693,7 +625,7 @@ pub enum IntelligentPcbExchangeError {
         /// Lossy UTF-8 from at most the first 65,537 standard error bytes.
         stderr: String,
     },
-    /// The child was still running when the polling deadline elapsed.
+    /// The time allowance expired before pipe transfer and child exit were confirmed.
     Timeout,
     /// Standard output exceeded the configured JSON byte allowance.
     ResponseLimit,
@@ -1000,6 +932,120 @@ mod tests {
             };
             let _ = inspect_ipc2581_xml(&bytes, &policy);
         }
+    }
+
+    /// A complete, valid response still requires EOF on both output streams.
+    /// The shell finishes immediately and a short-lived worker inherits just one.
+    #[cfg(unix)]
+    #[test]
+    fn subprocess_deadline_covers_inherited_stdout_and_stderr() {
+        let source = source_package();
+        let request =
+            IntelligentPcbExchangeRequest::new(source.manifest.format, source.clone()).unwrap();
+        let reply = serde_json::to_string(&source).unwrap();
+        for redirect in ["2>/dev/null", ">/dev/null"] {
+            let adapter = SubprocessIntelligentPcbExchangeAdapter::new(
+                source.manifest.adapter.clone(),
+                "/bin/sh",
+            )
+            .with_arguments(vec![
+                "-c".into(),
+                format!(r#"cat >/dev/null && printf %s "$1"; sleep 3 {redirect} &"#),
+                "adapter".into(),
+                reply.clone(),
+            ])
+            .with_timeout(Duration::from_millis(100));
+            let start = std::time::Instant::now();
+            let result = adapter.export(&request);
+            assert!(
+                matches!(result, Err(IntelligentPcbExchangeError::Timeout)),
+                "{redirect}: {result:?}"
+            );
+            assert!(start.elapsed() < Duration::from_secs(3), "waited for EOF");
+        }
+    }
+
+    /// Keep only the read end of stdin open across shell exit. A request larger
+    /// than the pipe capacity cannot complete while the worker sleeps.
+    #[cfg(unix)]
+    #[test]
+    fn subprocess_deadline_covers_inherited_stdin() {
+        let source = source_package();
+        let adapter = SubprocessIntelligentPcbExchangeAdapter::new(
+            source.manifest.adapter.clone(),
+            "/bin/sh",
+        )
+        .with_arguments(vec![
+            "-c".into(),
+            "exec 3<&0; sleep 3 <&3 >/dev/null 2>&1 &".into(),
+        ])
+        .with_timeout(Duration::from_millis(100));
+        let mut request =
+            IntelligentPcbExchangeRequest::new(source.manifest.format, source).unwrap();
+        request
+            .options
+            .insert("large".into(), "x".repeat(2 * 1024 * 1024));
+        let start = std::time::Instant::now();
+        let result = adapter.export(&request);
+        assert!(
+            matches!(result, Err(IntelligentPcbExchangeError::Timeout)),
+            "{result:?}"
+        );
+        assert!(start.elapsed() < Duration::from_secs(3), "waited for stdin");
+    }
+
+    /// EOF on every pipe still leaves the exit status to be checked.
+    #[cfg(unix)]
+    #[test]
+    fn subprocess_deadline_covers_exit_after_pipes_close() {
+        let source = source_package();
+        let adapter = SubprocessIntelligentPcbExchangeAdapter::new(
+            source.manifest.adapter.clone(),
+            "/bin/sh",
+        )
+        .with_arguments(vec![
+            "-c".into(),
+            "cat >/dev/null; exec sleep 3 </dev/null >/dev/null 2>&1".into(),
+        ])
+        .with_timeout(Duration::from_millis(100));
+        let request = IntelligentPcbExchangeRequest::new(source.manifest.format, source).unwrap();
+        let start = std::time::Instant::now();
+        assert!(matches!(
+            adapter.export(&request),
+            Err(IntelligentPcbExchangeError::Timeout)
+        ));
+        assert!(start.elapsed() < Duration::from_secs(3), "waited for exit");
+    }
+
+    /// The producer fills stdout before consuming the large request. Both
+    /// directions must progress, including the final byte of an exact-limit reply.
+    #[cfg(unix)]
+    #[test]
+    fn subprocess_transfers_large_request_and_reply_at_exact_limit() {
+        let source = source_package();
+        let mut request =
+            IntelligentPcbExchangeRequest::new(source.manifest.format, source.clone()).unwrap();
+        request
+            .options
+            .insert("large".into(), "x".repeat(256 * 1024));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("reply");
+        let mut reply = vec![b' '; 256 * 1024];
+        serde_json::to_writer(&mut reply, &source).unwrap();
+        std::fs::write(&path, &reply).unwrap();
+        let adapter = SubprocessIntelligentPcbExchangeAdapter::new(
+            source.manifest.adapter.clone(),
+            "/bin/sh",
+        )
+        .with_arguments(vec![
+            "-c".into(),
+            r#"cat "$1" && cat >/dev/null"#.into(),
+            "adapter".into(),
+            path.to_str().unwrap().into(),
+        ])
+        .with_maximum_response_bytes(reply.len() as u64)
+        .with_timeout(Duration::from_secs(5));
+        assert_eq!(adapter.export(&request).unwrap(), source);
     }
 
     /// Distinguish a shell exiting with status seven, a busy child exceeding its deadline,

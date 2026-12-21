@@ -260,6 +260,52 @@ fn agenda_rejects_inconsistent_state_before_execution() {
     reject(changed, "out-of-order delivery");
 }
 
+/// A same-time advance preserves the completed phase. A forward advance
+/// clears it, and restoring the old phase must invalidate the snapshot.
+#[cfg(feature = "interchange")]
+#[test]
+fn replay_binds_the_completed_phase_to_its_delivery_time() {
+    #[cfg(feature = "dispatch-trace")]
+    let _recording = {
+        hyperreal::dispatch_trace::reset();
+        hyperreal::dispatch_trace::recording_scope()
+    };
+    let mut agenda = CircuitEventAgenda::new(Real::zero());
+    agenda
+        .schedule(request(1, CircuitEventPhase::Stimulus, "first"))
+        .unwrap();
+    agenda.deliver_next().unwrap();
+    agenda.advance_time(Real::one()).unwrap();
+    let mut snapshot = serde_json::to_value(&agenda).unwrap();
+    let phase = serde_json::to_value(CircuitEventPhase::Stimulus).unwrap();
+    assert_eq!(snapshot["last_delivered_phase"], phase);
+    assert_eq!(
+        serde_json::from_value::<CircuitEventAgenda>(snapshot.clone()).unwrap(),
+        agenda
+    );
+    snapshot["last_delivered_phase"] = serde_json::to_value(CircuitEventPhase::Detection).unwrap();
+    assert!(serde_json::from_value::<CircuitEventAgenda>(snapshot).is_err());
+
+    agenda.advance_time(Real::from(2)).unwrap();
+    let mut advanced = serde_json::to_value(&agenda).unwrap();
+    assert_eq!(advanced["last_delivered_phase"], serde_json::Value::Null);
+    assert_eq!(
+        serde_json::from_value::<CircuitEventAgenda>(advanced.clone()).unwrap(),
+        agenda
+    );
+    advanced["last_delivered_phase"] = phase;
+    assert!(serde_json::from_value::<CircuitEventAgenda>(advanced).is_err());
+    #[cfg(feature = "dispatch-trace")]
+    {
+        // All clock comparisons here are rational and need no sign refinement.
+        let trace = hyperreal::dispatch_trace::snapshot_trace();
+        assert_eq!(trace.path_count("real", "constructor", "one"), 2);
+        assert_eq!(trace.path_count("real", "constructor", "rational"), 1);
+        assert_eq!(trace.path_count("real", "constructor", "zero"), 1);
+        assert_eq!(hyperreal::dispatch_trace::snapshot().len(), 3);
+    }
+}
+
 /// A later cancellation cannot justify skipping a pending event at the
 /// time of delivery. Swapping just these records preserves all counts.
 #[cfg(feature = "interchange")]

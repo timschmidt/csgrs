@@ -256,6 +256,10 @@
 
 ### Changed
 
+- The intelligent PCB exchange timeout now covers inherited pipes as
+  well as direct child exit. Redirect background workers' standard
+  streams as described in the
+  [migration notes](../../docs/MIGRATIONS.md#hypercircuit-exchange-deadline-2026-12-21).
 - Use `terminal_mst_length()` on routing quality reports and per-net
   evidence. The former field name overstated the guarantee for routes
   with shared junctions. See the

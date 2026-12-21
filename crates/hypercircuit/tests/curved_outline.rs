@@ -564,6 +564,11 @@ fn rear_footprint_rectangle_becomes_a_placed_cutout() {
 /// A valid perimeter cannot hide a collapsed or unrecognized rectangular hole.
 #[test]
 fn invalid_rectangle_fails_even_with_a_valid_perimeter() {
+    #[cfg(feature = "dispatch-trace")]
+    let _recording = {
+        hyperreal::dispatch_trace::reset();
+        hyperreal::dispatch_trace::recording_scope()
+    };
     assert!(matches!(
         rectangular_board(r#"(gr_rect (start 1 1) (end 1 2) (layer "Edge.Cuts"))"#),
         Err(KiCadImportError::DegenerateBoardRectangle(_))
@@ -572,8 +577,14 @@ fn invalid_rectangle_fails_even_with_a_valid_perimeter() {
         matches!(rectangular_board(r#"(gr_rect (start 1 1) (end 2 2) (radius 1) (layer "Edge.Cuts"))"#), Err(KiCadImportError::UnsupportedRectangleAttribute { attribute, .. }) if attribute == "radius")
     );
     for fields in [
+        "(end 2 2)",
+        "(start 1 1)",
+        "(start 1) (end 2 2)",
+        "(start 1 1) (end 2)",
+        "(start 1 1 1) (end 2 2)",
         "(start 1 1) (end 2 2 3)",
         "(start 1 1) (start 2 2) (end 3 3)",
+        "(start 1 1) (end 2 2) (end 3 3)",
     ] {
         let error =
             rectangular_board(&format!("(gr_rect {fields} (layer \"Edge.Cuts\"))")).unwrap_err();
@@ -581,6 +592,17 @@ fn invalid_rectangle_fails_even_with_a_valid_perimeter() {
             matches!(error, hypercircuit::KiCadImportError::Parse(ref message) if message.contains("rectangle")),
             "{error}"
         );
+    }
+    #[cfg(feature = "dispatch-trace")]
+    {
+        // Only the collapsed hole adds coordinates beyond the ten perimeters.
+        let trace = hyperreal::dispatch_trace::snapshot_trace();
+        assert_eq!(trace.path_count("rational", "parse", "integer"), 44);
+        assert_eq!(
+            trace.path_count("real", "certified_sign_until", "structural-facts"),
+            10
+        );
+        assert_eq!(trace.correlation_summary().approximation_events, 0);
     }
 }
 

@@ -1273,9 +1273,9 @@ impl Importer {
                 }
                 for name in ["start", "end"] {
                     let mut fields = primitive.named_children(name);
-                    if !fields
+                    if fields
                         .next()
-                        .is_some_and(|point| point.children().len() == 3)
+                        .is_none_or(|point| point.children().len() != 3)
                         || fields.next().is_some()
                     {
                         return Err(KiCadImportError::Parse(format!(

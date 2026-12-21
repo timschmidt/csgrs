@@ -150,8 +150,16 @@ def check(inventory, root):
     if "interchange" in modules:
         files.update(str(source.parent / name) for name in (
             "kicad_library.rs", "interchange.rs", "edit.rs", "edit/replay.rs",
+            "intelligent_exchange.rs", "intelligent_exchange/subprocess.rs",
         ))
         required.update({
+            "INTELLIGENT_EXCHANGE_SCHEMA", "INTELLIGENT_EXCHANGE_VERSION",
+            "IntelligentPcbExchangeAdapter", "IntelligentPcbExchangeAdapterIdentity",
+            "IntelligentPcbExchangeError", "IntelligentPcbExchangeFile",
+            "IntelligentPcbExchangeFormat", "IntelligentPcbExchangeManifest",
+            "IntelligentPcbExchangePackage", "IntelligentPcbExchangeRequest",
+            "Ipc2581XmlInspection", "Ipc2581XmlPolicy", "SubprocessIntelligentPcbExchangeAdapter",
+            "inspect_ipc2581_xml", "intelligent_exchange_adapter_available",
             "KiCadLibraryImportError", "KiCadLibraryImportOmission", "KiCadLibraryNumericImport",
             "KiCadPartLibraryImportOptions", "KiCadPartLibraryImportReport",
             "SemanticDocument", "SemanticInterchangeError", "DesignHistory",

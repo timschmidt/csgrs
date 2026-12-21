@@ -14,6 +14,30 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypercircuit exchange deadline (21 December 2026)
+
+Keep a common deadline for request, reply, diagnostics and child exit.
+Unix uses nonblocking pipes with the already locked `rustix` package.
+This removes three blocking workers from each exchange. Other platforms
+check for worker completion before joining. Review cancellation on those
+platforms when native subprocess fixtures are available.
+
+The Linux development probe launched a shell, copied an exact-limit
+reply before consuming stdin and checked the returned package against
+the source. Each row compares 20 completed calls per revision with
+`94a427585`. Padding adds the indicated bytes to each direction.
+
+| Padding | Median ms before | Median ms after | Peak requested bytes before | Peak requested bytes after |
+| --- | ---: | ---: | ---: | ---: |
+| None | 5.48 | 2.56 | 1,981 | 1,960 |
+| 256 KiB | 24.61 | 22.02 | 1,050,168 | 1,049,816 |
+
+Both cases retained 1,207 requested bytes with the reply and zero
+after drop. The development probe shrank from 7,541,848 to 7,495,664
+bytes. Timing includes process scheduling. Heap counts exclude the
+child, pipe buffers and thread stacks. Shipped size and release timing
+remain unmeasured.
+
 ### Hyperpath stationary cubic returns (21 December 2026)
 
 Keep the extra splits. At `110afe4b0` the mixed scheduler published

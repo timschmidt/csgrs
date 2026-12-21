@@ -47599,6 +47599,65 @@ Local evidence branch `rustdoc-stationary-returns-20261221` at
 `8840ee30f5c1ef4d48380640f871492bbddbb28f` retains `docs/evidence/2026-12-21-stationary-returns`
 (96 files, 432,151 bytes, digest `faf9bdb74d8af5097c9100f5a6fb2389ca93c03803b76fe36efc63f043b3bf7e`).
 
+## Hypercircuit exchange deadlines and replay checks (21 December 2026)
+
+On `94a427585`, the subprocess adapter accepted a complete JSON
+package after its 100 ms deadline when a worker retained stdout. With
+only stdin inherited, a 2 MiB request returned a late broken pipe.
+The first reproducer took 1.13 s. Reviewed the process boundary in
+`crates/hypercircuit/src/intelligent_exchange.rs` and the complete
+`crates/hypercircuit/src/intelligent_exchange/subprocess.rs` for P6,
+P26, P30 and P35–P37. One timer after spawn now covers both directions,
+diagnostics and direct child exit. Unix polls nonblocking pipes. The
+portable fallback checks worker completion before joining. Neither
+path claims descendant supervision. A detached worker can survive a
+non-Unix timeout. See `crates/hypercircuit/CHANGELOG.md` and
+`docs/MIGRATIONS.md` for the caller impact.
+
+The permanent tests cover all three inherited streams separately,
+exit after all streams close and a large simultaneous transfer at the
+inclusive reply limit. All five subprocess tests passed on Linux with
+both the Unix path and the portable worker code selected in a scratch
+copy. Checked `crates/hypercircuit/Cargo.toml` and `Cargo.lock` against
+the frozen graph and package list. Only the optional Unix edge to the
+existing rustix package was added. The matched successful development
+runs and their limitations are in `docs/research/feature-tradeoffs.md`.
+No native Windows execution, release benchmark or published package
+test is claimed.
+
+Clippy also flagged the clock check in
+`crates/hypercircuit/src/event_simulation.rs` and rectangle point
+arity in `crates/hypercircuit/src/kicad_import.rs`. Checked the match
+against delivery and forward advance. A valid equal-time phase must
+finish the match before the stale-phase arm. Missing or multiple
+rectangle endpoints and wrong arity fail before geometric decisions.
+The expanded cases in `crates/hypercircuit/tests/event_simulation.rs`
+and `crates/hypercircuit/tests/curved_outline.rs` passed before and
+after the lint edits with identical recorded dispatch paths and counts.
+
+`scripts/test-hypercircuit-rustdoc.py` requires both exchange files and
+15 root bindings with interchange. Removing the adapter re-export or
+the subprocess source attribution from scratch inventories failed
+the check as expected. Default, interchange and all-feature
+public and private HTML checks covered 314, 666 and 787 root bindings.
+The respective private inventories included 4,951, 12,308 and 14,279
+items. Only derived members appeared in the missing-doc lists. Checked
+1,126, 2,759 and 3,110 rendered derived methods. Expanded test bodies
+covered 62 library, 18 event and 10 outline cases with interchange.
+WASI passed compilation and private export checks. These counts do
+not establish a complete semantic review. Updated the affected rows
+of `docs/research/rustdoc-integration-status.json`.
+
+Package formatting, strict Clippy for interchange library and tests
+and the all-feature library, 137 interchange tests and one doctest,
+146 all-feature tests and 28 interchange dispatch tests passed in
+the selected suites. Feature configurations overlap. Full workflow
+checks were waived for this session.
+
+Local evidence branch `rustdoc-exchange-deadline-20261221` at
+`483061afb4028ceae3b2465e80156024dc10d436` retains `docs/evidence/2026-12-21-exchange-deadline`
+(80 files, 334,560 bytes, digest `f410ae79c5ccb677c987952e3b496f57a0d4a77801993734660ff8835989db71`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -47660,8 +47719,10 @@ Review duplicate and skipped archive members, extraction limits, abrupt exit wit
 inputs and temporary paths in reports. Review pre-existing files in converted
 output directories and converter source attribution across edits.
 Check direct native claim ID duplication and role subject names containing
-colons. Follow subprocess pipes held by descendants after child exit
-in the Hypercircuit intelligent exchange adapter and HyperDRC converters.
+colons. Check native non-Unix worker cleanup after a Hypercircuit
+exchange timeout. HyperDRC converter capture currently waits for
+EOF without a deadline. Review how to offer cancellation when a
+descendant inherits a pipe while preserving full capture on success.
 Follow pad predicate failures through consumers that retain only a
 generic invalid layout. Check polygon topology and drill containment.
 Trace incomplete class rules, differential pair sizing and authoring
