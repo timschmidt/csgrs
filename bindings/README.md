@@ -32,9 +32,9 @@ native-loader surface.
 | Native wrapper | Current lifetime and conversion limits |
 | --- | --- |
 | C++ | Geometry/scalars use RAII. Exported buffers and real-valued bounds require manual native frees; copying their records does not duplicate ownership. |
-| Python | Handles/buffers use best-effort finalizers, with no explicit close protocol. Real bounds are raw owning records. Integer-family scalars and matrix words are checked before packing. Direct ctypes field writes can still wrap. |
-| Go | Owners require explicit `Free`; copying owning structs is unsafe. Real bounds have no Go free wrapper, and aliased C fields remain unexported. Several declared graphics/profile types have no matching operation wrappers. |
-| Native TypeScript | Only a typed facade is provided. The consumer supplies marshalling, output slots, status/error translation and raw-buffer cleanup. `free()` neither clears handles nor prevents repeated calls; replacing the global loader does not migrate live handles. |
+| Python | Handles and buffers have best-effort finalizers. Call `close()` on real bounds. Integer scalars and matrix words are checked before packing. Direct ctypes field writes can still wrap. |
+| Go | Owners require explicit release. Never copy owning structs. Aliased C fields remain unexported. Use `TakeAabb3Real` to obtain exact coordinates. Several graphics/profile types still lack operation wrappers. |
+| Native TypeScript | Call `free()` on each owner before replacing the loader. The consumer supplies marshalling, output slots, status/error translation and raw-buffer cleanup. |
 
 Float egress is lossy and integer egress can fail. Native region profiles pass
 through sampled binary64 points even in the real family; they are not exact curve
@@ -60,10 +60,10 @@ Then validate the wrapper you ship:
 - C++: include `cpp/csgrs.hpp`, point the compiler at
   `crates/csgrs-ffi/include`, link `csgrs_ffi`, and compile a program that
   constructs and frees at least one object;
-- Python: set `CSGRS_LIBRARY` or pass the built library path to `load()`, then
-  exercise construction, operations and ownership cleanup. Its automatic search
-  still uses legacy `ffi/target/release` paths; finalizers are not an explicit
-  close API;
+- Python: pass the library path to `load()` or set `CSGRS_LIBRARY`. Without
+  either, the wrapper searches `target/release` and then the legacy
+  `ffi/target/release` under the repository root. The first library with
+  a configured diagnostic symbol stays cached. A failed load permits retry.
 - Go: make the header and library visible to cgo, add the package to a Go
   module, and run `go test`;
 - JavaScript/TypeScript: provide a native loader implementing the C ABI names
@@ -85,6 +85,29 @@ exceptions/results, and idiomatic naming only. Scalar conversion, Boolean
 behavior, metadata rules, and topology stay in the Rust layers.
 
 ## Compatibility
+
+### Native ownership
+
+Successful real bounds exports own six scalar handles independently of the
+source geometry. Empty results have no bounds to release. Never copy an
+owning record, race cleanup with use or free a component separately.
+
+- In Go, after checking the error from `BoundingBoxReal()`, use
+  `defer csgrs.FreeAabb3Real(box)`. To keep exact coordinates, call
+  `mins, maxs := csgrs.TakeAabb3Real(box)` on a present box and free each
+  returned `*Real` after use. The transfer clears the original box, so the
+  deferred release is harmless. Both helpers accept nil.
+- In Python, use `try` and `finally` to call `box.close()` on a present
+  result. Borrow its coordinates only while the box is live. When building
+  vectors and matrices, pass `Real` objects to `RealFamily` to retain them
+  through packing and calls. If you supply raw pointers, keep the original
+  owners alive yourself.
+- In native TypeScript, `loadCsgrs` rejects a different loader during
+  dispatch or while a wrapper is live. Losing an owner without calling
+  `free()` leaves the loader pinned. A release attempt consumes the handle
+  even when cleanup throws, since native storage might already be gone.
+  Repeated release is harmless. Raw outputs follow the loader's own
+  cleanup rules and do not prevent replacement.
 
 ### Counts and integer inputs
 

@@ -12,8 +12,8 @@
 // Float ingress preserves the exact finite binary value; float export is lossy
 // and integer export can fail. Aliases retain C field names such as mins and x,
 // which are unexported Go fields; they are not ergonomic external-package value
-// APIs. Real bounds own native endpoint handles, but this package currently has
-// no matching bounds-free wrapper. Mesh buffer exports have explicit free helpers.
+// APIs. Release real bounds with FreeAabb3Real or move their exact endpoint
+// owners out with TakeAabb3Real. Mesh buffers have separate free helpers.
 //
 // A status-producing call and the copy of its thread-local error stay on
 // one OS thread. Negative resolution counts fail locally with validation
@@ -107,7 +107,7 @@ type Aabb3F64 = C.csgrs_aabb3_f64_t
 type Aabb3I128 = C.csgrs_aabb3_i128_t
 
 // Aabb3Real aliases the C mins/maxs record; lowercase fields are unexported.
-// Real endpoint handles require native cleanup, for which this package lacks a wrapper.
+// FreeAabb3Real and TakeAabb3Real consume successful exports. Never copy an owning record.
 type Aabb3Real = C.csgrs_aabb3_real_t
 
 // MeshBuffersF32 aliases owned C vertex and triangle arrays.
@@ -822,7 +822,7 @@ func (m *TriangleMesh) BoundingBoxI128() (*Aabb3I128, error) {
 
 // BoundingBoxReal returns nil without error when the geometry is empty.
 // The native handle must match this family; query/conversion failures remain errors.
-// A present result owns six native handles; this package lacks a bounds-free wrapper.
+// Consume a present result with FreeAabb3Real or TakeAabb3Real.
 func (m *TriangleMesh) BoundingBoxReal() (*Aabb3Real, error) {
 	defer pinDiagnostic()()
 
@@ -835,6 +835,30 @@ func (m *TriangleMesh) BoundingBoxReal() (*Aabb3Real, error) {
 		return nil, err
 	}
 	return &out, nil
+}
+
+// FreeAabb3Real releases all six endpoint handles from BoundingBoxReal and
+// clears the record. Nil and cleared records are harmless. Never race a
+// release with a transfer or use a copy of the record after consumption.
+func FreeAabb3Real(box *Aabb3Real) {
+	if box != nil && *box != (Aabb3Real{}) {
+		C.csgrs_aabb3_real_free_values(*box)
+		*box = Aabb3Real{}
+	}
+}
+
+// TakeAabb3Real moves the exact minima and maxima from BoundingBoxReal in
+// XYZ order and clears the record. Each returned owner requires Free.
+// Nil or cleared records yield two arrays of nil pointers. Use exclusively
+// on an original record, without concurrent access or release.
+func TakeAabb3Real(box *Aabb3Real) (mins, maxs [3]*Real) {
+	if box == nil || *box == (Aabb3Real{}) {
+		return
+	}
+	mins = [3]*Real{{ptr: box.mins.x}, {ptr: box.mins.y}, {ptr: box.mins.z}}
+	maxs = [3]*Real{{ptr: box.maxs.x}, {ptr: box.maxs.y}, {ptr: box.maxs.z}}
+	*box = Aabb3Real{}
+	return
 }
 
 // VerticesAndIndicesF64 exports owned position and triangle arrays through the F64 ABI.
@@ -1231,7 +1255,7 @@ func (p *CurveRegion) BoundingBoxI128() (*Aabb3I128, error) {
 
 // BoundingBoxReal returns nil without error when the geometry is empty.
 // The native handle must match this family; query/conversion failures remain errors.
-// A present result owns six native handles; this package lacks a bounds-free wrapper.
+// Consume a present result with FreeAabb3Real or TakeAabb3Real.
 func (p *CurveRegion) BoundingBoxReal() (*Aabb3Real, error) {
 	defer pinDiagnostic()()
 

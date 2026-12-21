@@ -82,3 +82,87 @@ func TestBoundsAbsenceAndPlacement(t *testing.T) {
 		t.Fatalf("invalid constructor: %v, %v", failed, err)
 	}
 }
+
+// TestRealBoundsOwnership checks both release and transfer of the six independent
+// endpoints after the source geometry dies. A cleared box may be released again.
+func TestRealBoundsOwnership(t *testing.T) {
+	one, err := RealOne()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer one.Free()
+	two, err := RealFromF64(2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer two.Free()
+	three, err := RealFromF64(3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer three.Free()
+	mesh, err := TriangleMeshRealCuboid(one, two, three)
+	if err != nil {
+		t.Fatal(err)
+	}
+	box, err := mesh.BoundingBoxReal()
+	mesh.Free()
+	if err != nil || box == nil {
+		t.Fatalf("cuboid bounds: %v, %v", box, err)
+	}
+	defer FreeAabb3Real(box)
+	mins, maxs := TakeAabb3Real(box)
+	if *box != (Aabb3Real{}) {
+		t.Fatal("transfer left dangling pointers")
+	}
+	FreeAabb3Real(box)
+	for axis := range mins {
+		defer mins[axis].Free()
+		defer maxs[axis].Free()
+		if value, err := mins[axis].ToF64(); err != nil || value != 0 {
+			t.Fatalf("minimum %d: %v, %v", axis, value, err)
+		}
+		if value, err := maxs[axis].ToF64(); err != nil || value != float64(axis+1) {
+			t.Fatalf("maximum %d: %v, %v", axis, value, err)
+		}
+	}
+	if lo, hi := TakeAabb3Real(box); lo != [3]*Real{} || hi != [3]*Real{} {
+		t.Fatal("second transfer manufactured owners")
+	}
+	region, err := CurveRegionRealSquare(maxs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	bounds, err := region.BoundingBoxReal()
+	region.Free()
+	if err != nil || bounds == nil || bounds.maxs.z == nil {
+		t.Fatalf("square bounds: %v, %v", bounds, err)
+	}
+	FreeAabb3Real(bounds)
+	if *bounds != (Aabb3Real{}) {
+		t.Fatal("free left dangling pointers")
+	}
+	FreeAabb3Real(bounds)
+	empty, err := TriangleMeshRealCube(mins[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer empty.Free()
+	absent, err := empty.BoundingBoxReal()
+	if err != nil || absent != nil {
+		t.Fatalf("empty bounds: %v, %v", absent, err)
+	}
+	FreeAabb3Real(absent)
+	if lo, hi := TakeAabb3Real(absent); lo != [3]*Real{} || hi != [3]*Real{} {
+		t.Fatal("absent bounds manufactured owners")
+	}
+	wrong, err := CurveRegionF64Square(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer wrong.Free()
+	var status *StatusError
+	if box, err := wrong.BoundingBoxReal(); box != nil || !errors.As(err, &status) || status.Status != 2 {
+		t.Fatalf("wrong family: %v, %v", box, err)
+	}
+}

@@ -2,14 +2,14 @@
 
 Handle and buffer owners use best-effort __del__ cleanup without explicit close.
 Raw adoption/copying is unchecked; do not create multiple owners for one native
-allocation, and retain original Real owners while passing borrowed components.
-Raw real bounds are not finalizer-wrapped and require the native bounds free.
+allocation. RealFamily retains Real inputs through packing. Callers supplying
+raw pointers must retain their owners. Call close() on exported real bounds.
 
 I128.from_int checks signed range. Integer-family geometry rejects fractional
 values. Raw ctypes fields and float layouts can still narrow inputs before
 native ingress. Counts and indices must fit size_t. Functions do not declare
 argtypes, so geometry calls require correct family/layout arguments. See
-load() for its cached legacy-path lookup behavior.
+load() for its cached library lookup behavior.
 
 Native kernels remain authoritative for geometry. Mesh construction history is
 queryable, but there is no policy selector or separate local certainty receipt.
@@ -23,6 +23,7 @@ from __future__ import annotations
 import ctypes
 import operator
 import os
+import threading
 from pathlib import Path
 from typing import Iterable, Sequence
 
@@ -41,8 +42,8 @@ class CsgrsError(RuntimeError):
 
 
 class _RealHandle(ctypes.Structure):
-    """Opaque ctypes scalar pointee; never allocate or inspect native storage through it."""
-    pass
+    """Opaque scalar view. The optional Python owner occupies no native storage."""
+    __slots__ = ("_owner",)
 
 
 class _MeshHandle(ctypes.Structure):
@@ -137,7 +138,7 @@ class Vec2Real(ctypes.Structure):
     """2 coordinates named x, y in the opaque native scalar ctypes layout.
 
     Input handles are borrowed; exported handles belong to their native output
-    owner. The record itself neither retains Real owners nor frees handles.
+    owner. RealFamily packs references to inputs. Bare pointers need external owners.
     """
     _fields_ = [("x", RealPtr), ("y", RealPtr)]
 
@@ -146,7 +147,7 @@ class Vec3Real(ctypes.Structure):
     """3 coordinates named x, y, z in the opaque native scalar ctypes layout.
 
     Input handles are borrowed; exported handles belong to their native output
-    owner. The record itself neither retains Real owners nor frees handles.
+    owner. RealFamily packs references to inputs. Bare pointers need external owners.
     """
     _fields_ = [("x", RealPtr), ("y", RealPtr), ("z", RealPtr)]
 
@@ -181,9 +182,20 @@ class Aabb3Real(ctypes.Structure):
     """Axis-aligned bounds with mins/maxs XYZ records in the opaque native scalar layout.
 
     Owns six native handles on successful export, without an automatic destructor.
-    Use the matching native bounds free once; copies do not clone ownership.
+    Call close on the original record after use. Copies share the same handles.
     """
     _fields_ = [("mins", Vec3Real), ("maxs", Vec3Real)]
+
+    def close(self) -> None:
+        """Release this successful bounds export and clear all six pointers.
+
+        Repeated calls on this record are harmless. Do not race with use or
+        release, free components separately, or close copies or borrowed data.
+        """
+        if self.mins.x:
+            _free("csgrs_aabb3_real_free_values", self)
+            self.mins = Vec3Real()
+            self.maxs = Vec3Real()
 
 
 class Matrix4F32(ctypes.Structure):
@@ -203,7 +215,7 @@ class Matrix4I128(ctypes.Structure):
 
 class Matrix4Real(ctypes.Structure):
     """Row-major homogeneous matrix: values contains sixteen opaque native scalar coefficients.
-    Scalar handles borrow their original Real owners, which must remain live.
+    RealFamily.matrix4 retains Real inputs. Keep owners of raw pointers alive separately.
     """
     _fields_ = [("values", RealPtr * 16)]
 
@@ -312,42 +324,50 @@ RegionProfilesI128 = _region_profiles("RegionProfilesI128", Vec2I128)
 RegionProfilesReal = _region_profiles("RegionProfilesReal", Vec2Real)
 
 
-#: Cached first CDLL selection, shared by all owners and calls; initialized without locking.
+#: First library with a configured diagnostic symbol, shared by calls and finalizers.
 _lib: ctypes.CDLL | None = None
+#: Serialize selection and initialization while the cache is empty.
+_load_lock = threading.Lock()
 
 
 def load(path: str | os.PathLike[str] | None = None) -> ctypes.CDLL:
-    """Load and cache the first selected native library, returning it for later calls.
+    """Return the first successfully initialized library, ignoring later paths.
 
-    Selection is explicit path, then CSGRS_LIBRARY, then legacy repository-relative
-    ffi/target/release filenames for Linux/macOS/Windows. That fallback is not the
-    current workspace target path; use an explicit path or environment setting.
-    Once cached, a different path is ignored. Missing selection raises CsgrsError;
-    CDLL/symbol failures can raise other exceptions. Only the last-error restype
-    is configured here; argument signatures are not installed and initialization
-    has no lock. The cache is assigned before diagnostic-symbol configuration;
-    a failure at that step leaves the library cached.
+    Select an explicit path, CSGRS_LIBRARY or a repository release build
+    (target/release, then legacy ffi/target/release). For custom target
+    directories supply the library path. Missing selection raises CsgrsError.
+    CDLL or diagnostic-symbol errors propagate and allow retry. Other symbols
+    resolve on demand. Argument signatures remain the caller's responsibility.
     """
     global _lib
     if _lib is not None:
         return _lib
-    if path is None:
-        env = os.environ.get("CSGRS_LIBRARY")
-        if env:
-            path = env
-        else:
-            here = Path(__file__).resolve()
-            candidates = [
-                here.parents[2] / "ffi" / "target" / "release" / "libcsgrs_ffi.so",
-                here.parents[2] / "ffi" / "target" / "release" / "libcsgrs_ffi.dylib",
-                here.parents[2] / "ffi" / "target" / "release" / "csgrs_ffi.dll",
-            ]
-            path = next((candidate for candidate in candidates if candidate.exists()), None)
-    if path is None:
-        raise CsgrsError("set CSGRS_LIBRARY to the csgrs-ffi shared library")
-    _lib = ctypes.CDLL(str(path))
-    _lib.csgrs_last_error_message.restype = ctypes.c_char_p
-    return _lib
+    with _load_lock:
+        if _lib is not None:
+            return _lib
+        if path is None:
+            path = os.environ.get("CSGRS_LIBRARY") or None
+        if path is None:
+            root = Path(__file__).resolve().parents[2]
+            candidates = (
+                base / "target" / "release" / name
+                for base in (root, root / "ffi")
+                for name in ("libcsgrs_ffi.so", "libcsgrs_ffi.dylib", "csgrs_ffi.dll")
+            )
+            path = next((candidate for candidate in candidates if candidate.is_file()), None)
+        if path is None:
+            raise CsgrsError("set CSGRS_LIBRARY to the csgrs-ffi shared library")
+        library = ctypes.CDLL(str(path))
+        library.csgrs_last_error_message.restype = ctypes.c_char_p
+        _lib = library
+        return library
+
+
+def _free(name: str, value) -> None:
+    """Pass one owned handle or descriptor to its matching void C destructor."""
+    fn = getattr(load(), name)
+    fn.restype = None
+    fn(value)
 
 
 def _size(value: int, name: str) -> int:
@@ -396,8 +416,8 @@ class Real:
     """Owner of one native scalar pointer, released by a best-effort finalizer.
 
     Raw adoption is unchecked. Do not wrap one pointer in multiple owners or
-    copy ownership. Keep this Python object alive while vectors/matrices borrow
-    its pointer. No explicit close or context-manager protocol is provided.
+    copy ownership. RealFamily retains this object when packing it. If you
+    pass ptr directly, keep this owner alive yourself. No explicit close or context-manager protocol is provided.
     """
     def __init__(self, ptr: RealPtr):
         """Adopt the supplied native scalar pointer without cloning or validating it."""
@@ -455,7 +475,7 @@ class Real:
         """
         ptr = getattr(self, "ptr", None)
         if ptr:
-            load().csgrs_real_free(ptr)
+            _free("csgrs_real_free", ptr)
             self.ptr = RealPtr()
 
 
@@ -507,14 +527,20 @@ class Family:
         if cls is RealFamily:
             if not isinstance(value, Real):
                 raise TypeError("raw-real APIs expect Real values")
-            return value.ptr
+            if not value.ptr:
+                return value.ptr  # Preserve native null-pointer diagnostics.
+            # ctypes retains the pointee through nested structure and array
+            # copies. Attach the owner to a fresh view, never to its own ptr.
+            view = value.ptr.contents
+            view._owner = value
+            return RealPtr(view)
         return cls.scalar_type(value)
 
     @classmethod
     def vec2(cls, value):
         """Unpack two values and convert X then Y into the ctypes coordinate layout.
 
-        Real pointers borrow their original Real owners; retain those owners separately.
+        The packed vector retains Real inputs while it borrows their native pointers.
         """
         x, y = value
         return cls.vec2_type(cls.scalar(x), cls.scalar(y))
@@ -523,7 +549,7 @@ class Family:
     def vec3(cls, value):
         """Unpack three values and convert X, Y then Z into the ctypes coordinate layout.
 
-        Real pointers borrow their original Real owners; retain those owners separately.
+        The packed vector retains Real inputs while it borrows their native pointers.
         """
         x, y, z = value
         return cls.vec3_type(cls.scalar(x), cls.scalar(y), cls.scalar(z))
@@ -533,14 +559,16 @@ class Family:
         """Pack sixteen row-major coefficients. Length mismatch raises ValueError.
 
         I128Family accepts checked scalars, I128 records or checked (hi, lo) pairs.
-        Other families pack ctypes values directly. RealFamily accepts RealPtr or
-        None (null). Null coefficients fail native admission if used. Original Real
-        owners must stay live.
+        RealFamily retains Real inputs and also accepts manually borrowed RealPtr
+        values and None (null). Keep raw pointer owners alive. Null coefficients
+        fail native admission. Float families pack ctypes values directly.
         """
         if len(values) != 16:
             raise ValueError("matrix4 expects 16 row-major values")
         if cls is I128Family:
             values = [cls._coefficient(value) for value in values]
+        elif cls is RealFamily:
+            values = [cls.scalar(value) if isinstance(value, Real) else value for value in values]
         return cls.matrix4_type((cls.scalar_type * 16)(*values))
 
 
@@ -735,7 +763,7 @@ class TriangleMesh:
         count the indices actually collected. Native construction validates index
         bounds and simple planar faces and preserves authored winding, without
         requiring a closed solid.
-        Keep original Real point owners live throughout conversion and the native call.
+        Packed point rows retain Real owners through the native call.
         """
         point_values = [cls.family.vec3(point) for point in points]
         face_indices = []
@@ -793,7 +821,7 @@ class TriangleMesh:
     def transform(self, matrix):
         """Apply an already-typed row-major matrix through strict native transform admission.
 
-        Supply the matching family matrix and keep borrowed real coefficients alive.
+        Supply the matching family matrix and keep owners of raw RealPtr inputs alive.
         Singular, undecided or unbounded images can fail; no separate receipt is returned.
         """
         out = MeshPtr()
@@ -855,8 +883,7 @@ class TriangleMesh:
         """Return exported native bounds, None for empty geometry, or raise on failure.
 
         Float endpoints are not outward-enclosure certificates. Real-family output
-        is a raw record owning six handles without a Python cleanup wrapper; callers
-        are responsible for the matching native bounds free.
+        owns six scalar handles. Call close() on the returned record after use.
         """
         out = self.family.aabb_type()
         status = getattr(load(), f"csgrs_triangle_mesh_{self.family.prefix}_bounding_box")(self.ptr, ctypes.byref(out))
@@ -889,7 +916,7 @@ class TriangleMesh:
         """Free the non-null mesh handle and clear it after success; finalization is best effort."""
         ptr = getattr(self, "ptr", None)
         if ptr:
-            load().csgrs_triangle_mesh_free(ptr)
+            _free("csgrs_triangle_mesh_free", ptr)
             self.ptr = MeshPtr()
 
 
@@ -943,8 +970,7 @@ class CurveRegion:
         """Convert XY points and construct a valid filled polygon under strict predicates.
 
         Empty/malformed rings fail. The array length crosses as a native size_t.
-        Keep original Real owners alive through conversion and the call when
-        using the real family.
+        Packed point rows retain Real owners through the native call.
         """
         values = [cls.family.vec2(point) for point in points]
         array = (cls.family.vec2_type * len(values))(*values)
@@ -987,7 +1013,7 @@ class CurveRegion:
         """Apply a matching typed matrix whose XY restriction is affine and nonsingular.
 
         Strict planar admission rejects unsupported perspective/out-of-plane images.
-        Real coefficient owners must stay live; no separate receipt is returned.
+        Keep raw RealPtr owners live. No separate receipt is returned.
         """
         out = CurveRegionPtr()
         _call(f"csgrs_curve_region_{self.family.prefix}_transform", self.ptr, matrix, ctypes.byref(out))
@@ -1019,8 +1045,8 @@ class CurveRegion:
         """Return exported region bounds, None for completed absence, or raise on failure.
 
         Trimmed fragments may use a looser certified source envelope; float endpoints
-        are not outward enclosures. Raw real bounds own six manually freed handles
-        without a Python cleanup wrapper.
+        are not outward enclosures. Call close() on real bounds to release all
+        six scalar handles after use.
         """
         out = self.family.aabb_type()
         status = getattr(load(), f"csgrs_curve_region_{self.family.prefix}_bounding_box")(self.ptr, ctypes.byref(out))
@@ -1043,7 +1069,7 @@ class CurveRegion:
         """Extrude along a converted XYZ vector whose Z component must be nonzero.
 
         Uses strict predicates and the native profile-lowering fidelity contract.
-        Real scalar owners must remain live through the call.
+        The packed vector retains Real owners through the call.
         """
         out = MeshPtr()
         _call(f"csgrs_curve_region_{self.family.prefix}_extrude_vector", self.ptr, self.family.vec3(direction), ctypes.byref(out))
@@ -1090,7 +1116,7 @@ class CurveRegion:
         """Free the non-null region handle and clear it after success; finalization is best effort."""
         ptr = getattr(self, "ptr", None)
         if ptr:
-            load().csgrs_curve_region_free(ptr)
+            _free("csgrs_curve_region_free", ptr)
             self.ptr = CurveRegionPtr()
 
 
@@ -1157,7 +1183,7 @@ class MeshBuffers:
         """
         raw = getattr(self, "raw", None)
         if raw is not None:
-            getattr(load(), f"csgrs_triangle_mesh_buffers_{self.family.prefix}_free")(raw)
+            _free(f"csgrs_triangle_mesh_buffers_{self.family.prefix}_free", raw)
             self.raw = None
 
 
@@ -1183,7 +1209,7 @@ class GraphicsMesh:
         """
         raw = getattr(self, "raw", None)
         if raw is not None:
-            getattr(load(), f"csgrs_graphics_mesh_{self.family.prefix}_free")(raw)
+            _free(f"csgrs_graphics_mesh_{self.family.prefix}_free", raw)
             self.raw = None
 
 
@@ -1209,5 +1235,5 @@ class RegionProfiles:
         """
         raw = getattr(self, "raw", None)
         if raw is not None:
-            getattr(load(), f"csgrs_region_profiles_{self.family.prefix}_free")(raw)
+            _free(f"csgrs_region_profiles_{self.family.prefix}_free", raw)
             self.raw = None

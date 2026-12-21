@@ -14,6 +14,33 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Native ownership (21 December 2026)
+
+Keep the [ownership fixes](../../bindings/README.md#native-ownership).
+At `248ccc488`, temporary Python scalar owners could die before a native
+polygon call and TypeScript could route live handles to another loader.
+
+With pre-existing real coordinates held live in both versions, the two
+run medians for constructing and dropping a Python triangle region were
+17,711 and 17,143 ns before, then 23,417 and 23,067 ns with retained
+borrows. Packing 64 XYZ rows peaked at 31,209 and 89,625 Python-traced
+bytes respectively. A slotted view reduced the first proposal's peak
+of 157,209 bytes. Revisit large arrays at release.
+
+In the ES2020 build, creating and releasing one scalar through a counting
+loader took 13 ns before and 43 ns afterward in both runs. JavaScript
+grew from 17,176 to 18,422 bytes. The first implementation used two
+compiler-generated weak maps and took over 900 ns. Storing the token
+directly on the wrapper broke cleanup of frozen objects. Keep shared
+disposal state for aliases.
+
+A Go caller querying real cube bounds and immediately freeing all
+coordinates used one 48-byte Go allocation per query through either
+cleanup path. Transferring coordinates to longer-lived owners can have
+different costs. The shared library was unchanged between measurements.
+The `2026-12-21-native-ownership` records cover one Linux host, exclude
+native allocations and use a stand-in TypeScript loader.
+
 ### Native integer inputs and Go diagnostics (21 December 2026)
 
 Keep the [checked conversions](../../bindings/README.md#counts-and-integer-inputs)

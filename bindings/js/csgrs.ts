@@ -7,10 +7,9 @@
  * The loader must bridge those contracts, preserve errors and own native outputs.
  * TypeScript generics/tuples do not perform runtime family, size or pointer checks.
  *
- * Wrappers retain opaque handles but have no finalizers or disposed-state guard.
- * Call free once and never use the handle afterward; free does not clear it.
- * Raw buffers/bounds/profiles are unknown loader-defined values with loader-owned
- * cleanup rules. Keep the same loader installed while any handles remain live.
+ * Call free on each owner. Until then it pins the loader, even if the wrapper
+ * becomes unreachable. Released handles reject access. Raw buffers, bounds and
+ * profiles have loader-defined cleanup rules and do not pin the loader.
  * This facade adds no policy selector, local receipt, construction-history query,
  * total-work budget or cancellation mechanism. Geometry remains in csgrs-ffi.
  */
@@ -81,10 +80,19 @@ export interface NativeLibrary {
 let native: NativeLibrary | undefined;
 
 /**
- * Install or replace the global loader without validating it or migrating live handles.
- * Do not switch incompatible loaders while wrappers or raw outputs remain live.
+ * Each live owner and each outstanding synchronous dispatch pins the loader.
+ * Raw results and handles copied out of an owner are outside this accounting.
+ */
+let loaderUsers = 0;
+
+/**
+ * Install the bridge for future calls. A different loader requires all wrappers
+ * to be freed and pending calls to finish. Clean up raw outputs yourself first.
  */
 export function loadCsgrs(library: NativeLibrary): void {
+  if (library !== native && loaderUsers !== 0) {
+    throw new Error("cannot replace the loader during a call or while owners are live");
+  }
   native = library;
 }
 
@@ -99,10 +107,51 @@ function lib(): NativeLibrary {
 }
 
 /**
- * Delegate directly to the current loader; no marshalling or error translation occurs here.
+ * Pin the bridge across callbacks, including construction before an owner exists.
  */
 function call<T>(name: string, ...args: unknown[]): T {
-  return lib().call<T>(name, ...args);
+  loaderUsers++;
+  try {
+    return lib().call<T>(name, ...args);
+  } finally {
+    loaderUsers--;
+  }
+}
+
+/** Module-local storage key for an opaque token. */
+const token = Symbol("native handle");
+/** A loader may use undefined or null as a token, so reserve a distinct marker. */
+const released = Symbol("released");
+
+/** Common manual lifetime for one opaque loader result. No finalizer is installed. */
+abstract class NativeOwner {
+  /** Shared disposal state remains mutable when a caller freezes the wrapper. */
+  private readonly [token]: { handle: unknown };
+
+  /** Adopt a token from the installed loader without checking its native type. */
+  protected constructor(handle: unknown) {
+    lib();
+    this[token] = { handle };
+    loaderUsers++;
+  }
+
+  /** Borrow for immediate use. Do not retain the token across free(). */
+  get handle(): unknown {
+    if (this[token].handle === released) throw new Error("native handle already released");
+    return this[token].handle;
+  }
+
+  /** Consume before dispatch. A throwing destructor may already have freed the token. */
+  protected release(name: string): void {
+    if (this[token].handle === released) return;
+    const handle = this[token].handle;
+    this[token].handle = released;
+    try {
+      call(name, handle);
+    } finally {
+      loaderUsers--;
+    }
+  }
 }
 
 /**
@@ -121,20 +170,16 @@ function size(value: number, field: string): number {
 
 /**
  * Opaque native scalar owner mediated by the installed loader.
- * Copies of handle values do not clone ownership; use clone. Free is manual and
- * not guarded against repeated calls. Native errors/cleanup depend on the loader.
+ * Use clone for independent ownership. Release each owner explicitly.
+ * Native errors and cleanup depend on the loader.
  */
-export class Real {
-  /**
-   * Loader-defined native scalar reference; readonly does not enforce liveness.
-   */
-  readonly handle: unknown;
+export class Real extends NativeOwner {
 
   /**
    * Adopt the loader result without runtime type, provenance or ownership validation.
    */
   private constructor(handle: unknown) {
-    this.handle = handle;
+    super(handle);
   }
 
   /**
@@ -190,36 +235,29 @@ export class Real {
     return BigInt(call<string>("csgrs_real_to_i128", this.handle));
   }
 
-  /**
-   * Release this native scalar through the loader exactly once.
-   * The handle is not cleared; subsequent use/free is invalid and not detected here.
-   */
+  /** Release once. Later calls are harmless, even if the loader threw during cleanup. */
   free(): void {
-    call("csgrs_real_free", this.handle);
+    this.release("csgrs_real_free");
   }
 }
 
 /**
  * Typed mesh handle facade over consumer-provided native calls.
  * Generic family compatibility is compile-time only. Operations borrow inputs and
- * adopt new loader results; explicit free is required, without a liveness guard.
+ * adopt new loader results. Each owner needs explicit release.
  */
-export class TriangleMesh<F extends Family> {
+export class TriangleMesh<F extends Family> extends NativeOwner {
   /**
    * Boundary-family label used to form native symbol names; it does not convert geometry.
    */
   readonly family: F;
-  /**
-   * Loader-defined native mesh reference; no ownership/liveness check accompanies access.
-   */
-  readonly handle: unknown;
 
   /**
    * Adopt a family label and loader result without verifying either.
    */
   private constructor(family: F, handle: unknown) {
+    super(handle);
     this.family = family;
-    this.handle = handle;
   }
 
   /**
@@ -409,12 +447,9 @@ export class TriangleMesh<F extends Family> {
     return call(`csgrs_triangle_mesh_${this.family}_graphics_mesh`, this.handle);
   }
 
-  /**
-   * Release the native mesh exactly once through the loader.
-   * The handle is not cleared; repeated free/use is not detected here.
-   */
+  /** Release once. Later calls are harmless, even if the loader threw during cleanup. */
   free(): void {
-    call("csgrs_triangle_mesh_free", this.handle);
+    this.release("csgrs_triangle_mesh_free");
   }
 
   /**
@@ -440,26 +475,22 @@ export class TriangleMesh<F extends Family> {
 }
 
 /**
- * Typed filled-region handle facade with manual, unguarded native lifetime.
+ * Typed filled-region handle facade with manual native lifetime.
  * Operations borrow inputs and adopt loader outputs. Generic types do not enforce
  * runtime family/provenance; the C ABI and loader retain those obligations.
  */
-export class CurveRegion<F extends Family> {
+export class CurveRegion<F extends Family> extends NativeOwner {
   /**
    * Boundary label used for native symbol dispatch; it does not convert an existing region.
    */
   readonly family: F;
-  /**
-   * Loader-defined region reference, with no disposed-state guard.
-   */
-  readonly handle: unknown;
 
   /**
    * Adopt a family label and logical loader result without validation.
    */
   private constructor(family: F, handle: unknown) {
+    super(handle);
     this.family = family;
-    this.handle = handle;
   }
 
   /**
@@ -610,12 +641,9 @@ export class CurveRegion<F extends Family> {
     return call(`csgrs_curve_region_${this.family}_region_profiles`, this.handle);
   }
 
-  /**
-   * Release the region exactly once through the loader without clearing its handle.
-   * Do not use/free it again; this facade installs no finalizer or liveness guard.
-   */
+  /** Release once. Later calls are harmless, even if the loader threw during cleanup. */
   free(): void {
-    call("csgrs_curve_region_free", this.handle);
+    this.release("csgrs_curve_region_free");
   }
 
   /**

@@ -5,6 +5,23 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Native handle ownership (2026-12-21)
+
+Release real bounds with Go's `FreeAabb3Real` or Python's
+`Aabb3Real.close()`. Use only one cleanup path per export. Go callers
+can instead transfer the six coordinates with `TakeAabb3Real`. Python
+callers can supply `Real` objects directly to `RealFamily.matrix4`.
+Raw pointer inputs still require live owners. Python now searches the
+workspace release directory before the legacy path. Set `CSGRS_LIBRARY`
+or pass a path to select a particular build before first use.
+
+Install a native TypeScript loader before adopting handles. Read the
+`handle` getter directly while the owner is live. It now throws after
+`free()` and is no longer an enumerable field. Release every owner before
+changing loaders, even after an operation fails. See the
+[ownership rules](../bindings/README.md#native-ownership) for cleanup
+after errors and the separate obligations for raw outputs.
+
 ## Native integer arguments and Go diagnostics (2026-12-21)
 
 Use nonnegative integers representable by the target `size_t` for sample

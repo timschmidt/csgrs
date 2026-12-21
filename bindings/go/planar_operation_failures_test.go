@@ -19,7 +19,7 @@ func TestPlanarTranslationAdmissionAndRecovery(t *testing.T) {
 		defer source.Free()
 		for _, rejected := range []struct {
 			// z is the deliberately inapplicable or nonfinite displacement.
-			z      float64
+			z float64
 			// status is the expected stable C error category.
 			status int
 		}{{1, 7}, {math.NaN(), 3}} {

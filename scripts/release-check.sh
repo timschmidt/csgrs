@@ -281,6 +281,7 @@ tsc=(tsc)
 command -v tsc > /dev/null || tsc=(npx --yes --package=typescript@5.7.3 tsc)
 run typescript_bindings "${tsc[@]}" --noEmit --target ES2020 --strict "${root}/bindings/js/csgrs.ts"
 run typescript_counts "${tsc[@]}" --target ES2020 --module commonjs --strict \
-  --outDir "${work}/typescript" "${root}/tests/ffi/native_counts.ts"
+  --outDir "${work}/typescript" "${root}/tests/ffi/native_counts.ts" "${root}/tests/ffi/native_ownership.ts"
+run typescript_ownership node "${work}/typescript/tests/ffi/native_ownership.js"
 run typescript_count_calls node "${work}/typescript/tests/ffi/native_counts.js"
 echo "release check passed"

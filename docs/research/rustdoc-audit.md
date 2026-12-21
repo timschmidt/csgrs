@@ -47351,6 +47351,55 @@ Local evidence branch `rustdoc-native-integers-20261221` at
 `981a7d5b39586b90487f13b2f3695c5f18b4e85a` retains `docs/evidence/2026-12-21-native-integers`
 (62 files, 210,027 bytes, digest `db12310a97f3dae3fa100df47462f8dbccecb16378b867f67abe3daac5f98da1`).
 
+## Native handle ownership (21 December 2026)
+
+Reviewed scalar views, borrowed arguments, library selection and cleanup
+at `248ccc488`. The bindings own lifetime management across conversions,
+callbacks and native calls. The six real bounds coordinates returned by
+`crates/csgrs-ffi/src/lib.rs` belong to the successful export. Its C
+destructor consumes that record by value. Empty absence and failure
+transfer nothing. Geometry, family admission, certainty and the C ABI
+are unchanged (P6, P25, P28, P30, P35–P37).
+
+- `bindings/go/csgrs.go` returned a record whose fields callers could
+  neither access nor free through the package. The new transfer and
+  release paths clear that record. `bindings/go/bounds_test.go` exercises
+  XYZ order, source destruction, exact reuse, wrong family, empty
+  absence and repeated consumption. Reviewed the existing unsupported
+  Z, nonfinite displacement and recovery witness in
+  `bindings/go/planar_operation_failures_test.go` and applied gofmt.
+- `bindings/python/csgrs.py` exposed an incompletely configured library
+  and could leave it cached on failure. Packing rows from generators
+  also released scalar owners before dispatch. The regression in
+  `tests/ffi/native_ownership.py` checks weak references before handing
+  the array to C. Slotted pointee views retain the input through nested
+  copies and matrix packing. Checked raw pointers, null coefficients,
+  failure cleanup, retry, bounds release and library lookup. Raw pointers
+  still require live owners. Automatic handle and buffer cleanup remains
+  best effort. Bounds need explicit release.
+- `bindings/js/csgrs.ts` allowed a live handle to cross a loader change.
+  Each owner now pins the bridge until release. Dispatch also pins it
+  through synchronous callbacks. `tests/ffi/native_ownership.ts` covers
+  reentry, throwing cleanup, frozen wrappers, aliases and reuse.
+  `scripts/release-check.sh` runs it with the count client. These are
+  logical calls to stand-in loaders. Raw outputs still require separate
+  cleanup. The facade cannot reclaim forgotten owners.
+
+Replayed the new failures on the baseline. Passed 14 Rust FFI tests,
+strict crate Clippy and private docs, 39 native C/C++/Python programs,
+nine Go tests with vet and race checks, 100 diagnostic repetitions,
+strict TypeScript and declaration checks, both Node clients and the
+release binding steps against a local debug build. A separate Python
+probe shared one initialized library across 16 first callers and checked
+384 exact bounds exports. See the
+[measurement record](feature-tradeoffs.md#native-ownership-21-december-2026)
+for retained costs and rejected storage choices. No full release run
+or repository-wide coverage claim.
+
+Local evidence branch `rustdoc-native-ownership-20261221` at
+`0aea0669424ebfdc272db571e52fa4faef5ae71d` retains `docs/evidence/2026-12-21-native-ownership`
+(73 files, 199,062 bytes, digest `a0374302afdc98a9fcbd671591a27b646bd99c3a49b727c00962d059349c124c`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -47526,10 +47575,10 @@ when three or more source faces contribute coincident constraints.
 Trace propagation of sign uncertainty when a different consecutive support
 triple can certify an authored boundary. Check the remaining arrangement
 lookup tables.
-Check the remaining native binding lifetime issues, especially caller
-ownership of Go real bounds and replacement of a TypeScript loader
-while opaque handles remain live. Review Python library initialization
-and raw matrix and scalar ownership through failure and cleanup.
+Review caller access to the other unexported Go vector and buffer fields,
+including exact coordinate ownership during nested buffer cleanup. Trace
+raw descriptor copies in C++ and Python and check how callers retain
+construction evidence after typed conversion failures.
 Review infallible allocations outside the checked reservation helpers,
 including the hull candidate, horizon and smoothing tables.
 
