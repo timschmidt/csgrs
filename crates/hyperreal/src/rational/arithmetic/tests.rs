@@ -2145,22 +2145,23 @@ mod tests {
         );
     }
 
-    /// Preserve the local radix-output tags at 31 and 32 native-word limbs.
-    ///
-    /// The current classifier switches at 32, while locked num-bigint 0.4.6 uses
-    /// 64 limbs for its non-power-of-two large-base conversion. Despite the test
-    /// name, these assertions therefore preserve a known diagnostic discrepancy;
-    /// they do not prove backend threshold agreement or execute decimal conversion.
+    /// Pin the non-power-of-two conversion boundary in num-bigint 0.4.6.
+    /// Include both sides of the former 32-limb trace boundary and the
+    /// actual 64-limb boundary. The labels classify sizes only.
     #[test]
     fn backend_radix_classifier_matches_locked_num_bigint_threshold() {
-        assert_eq!(
-            Rational::backend_radix_output_algorithm(&magnitude_with_backend_limbs(31)),
-            BackendRadixOutputAlgorithm::RepeatedSingleLimbDivision
-        );
-        assert_eq!(
-            Rational::backend_radix_output_algorithm(&magnitude_with_backend_limbs(32)),
-            BackendRadixOutputAlgorithm::DivideAndConquer
-        );
+        for limbs in [31, 32, 63, 64, 65] {
+            let expected = if limbs < 64 {
+                BackendRadixOutputAlgorithm::RepeatedSingleLimbDivision
+            } else {
+                BackendRadixOutputAlgorithm::DivideAndConquer
+            };
+            assert_eq!(
+                Rational::backend_radix_output_algorithm(&magnitude_with_backend_limbs(limbs)),
+                expected,
+                "{limbs} limbs"
+            );
+        }
     }
 
     /// Compare one 10240-digit decimal integer with the backend's exact parser.
@@ -2311,15 +2312,10 @@ mod tests {
         );
     }
 
-    /// Check fixed formatting/parsing results and the existing local radix trace counts.
-    ///
-    /// Records integer 17, a previously formatted 32-limb positive integer and its
-    /// parse round trip, plus four-place alternate formatting of 1/7 as 0.1428.
-    /// Requires at least one repeated-single-limb output event and exactly one each
-    /// of divide-and-conquer output, backend-chunked input and repeated-digit output.
-    /// The large decimal reference comes from the same formatter. Local output labels
-    /// switch at 32 limbs although the locked backend switches at 64; this test
-    /// preserves instrumentation, not a measured or observed backend crossover.
+    /// Record both the original 32-limb integer and the 64-limb crossover.
+    /// The small integer and original fixture each take repeated division.
+    /// Only the added case needs large-base conversion. Keep the parse
+    /// round trip and truncated four-place representation of 1/7.
     #[cfg(feature = "dispatch-trace")]
     #[test]
     fn radix_conversion_paths_are_traced_at_backend_crossover() {
@@ -2328,22 +2324,26 @@ mod tests {
             magnitude_with_backend_limbs(32) + 17_u8,
         ));
         let large_decimal = large.to_string();
+        let crossover = magnitude_with_backend_limbs(64) + 17_u8;
+        let expected = crossover.to_string();
+        let crossover = Rational::from_bigint(BigInt::from(crossover));
 
         crate::dispatch_trace::reset();
         crate::dispatch_trace::with_recording(|| {
             assert_eq!(Rational::new(17).to_string(), "17");
             assert_eq!(large.to_string(), large_decimal);
+            assert_eq!(crossover.to_string(), expected);
             assert_eq!(large_decimal.parse::<Rational>().unwrap(), large);
             assert_eq!(format!("{:#.4}", Rational::fraction(1, 7).unwrap()), "0.1428");
         });
         let trace = crate::dispatch_trace::take_trace();
-        assert!(
+        assert_eq!(
             trace.path_count(
                 "rational_algorithm",
                 "binary-to-radix",
                 "backend-repeated-single-limb-division"
-            )
-                >= 1
+            ),
+            2
         );
         assert_eq!(
             trace.path_count(
@@ -2369,6 +2369,61 @@ mod tests {
             ),
             1
         );
+    }
+
+    /// Classify the actual decimal components. A 64-limb numerator divided
+    /// by a 63-limb denominator can print as three small integers. Conversely,
+    /// a wide whole part or a wide denominator must be counted exactly once.
+    #[cfg(feature = "dispatch-trace")]
+    #[test]
+    fn radix_trace_follows_the_printed_fraction_parts() {
+        use crate::dispatch_trace::{reset, take_trace, with_recording};
+        let wide = magnitude_with_backend_limbs(64);
+        let narrow = magnitude_with_backend_limbs(63);
+        let whole = BigUint::one() << usize::BITS;
+        for (n, d, expected, small, large) in [
+            (&wide + 1_u8, narrow.clone(), format!("{whole} 1/{narrow}"), 3, 0),
+            (&wide * 3_u8 + 1_u8, BigUint::from(3_u8), format!("{wide} 1/3"), 2, 1),
+            (BigUint::one(), wide.clone(), format!("1/{wide}"), 1, 1),
+        ] {
+            let value = Rational::from_bigint_fraction(BigInt::from(n), d).unwrap();
+            reset();
+            with_recording(|| assert_eq!(value.to_string(), expected));
+            let trace = take_trace();
+            let count = |path| trace.path_count("rational_algorithm", "binary-to-radix", path);
+            assert_eq!(count("mixed-fraction"), 1);
+            assert_eq!(count("backend-repeated-single-limb-division"), small);
+            assert_eq!(count("backend-divide-and-conquer"), large);
+            assert_eq!(trace.operation_count("rational_algorithm", "binary-to-radix"), small + large + 1);
+        }
+    }
+
+    /// A common 64-limb factor must not enter the output trace. Both signs
+    /// print the reduced components of 3/2. Alternate output records one
+    /// long-division event even when zero digits are requested.
+    #[cfg(feature = "dispatch-trace")]
+    #[test]
+    fn radix_trace_uses_canonical_parts_before_and_after_warming() {
+        use crate::dispatch_trace::{reset, take_trace, with_recording};
+        let factor = magnitude_with_backend_limbs(64) + 7_u8;
+        for (sign, prefix) in [(Plus, "+"), (Minus, "-")] {
+            let value = Rational::from_parts_raw_unreduced(sign, &factor * 3_u8, &factor * 2_u8);
+            for _ in 0..2 {
+                reset();
+                with_recording(|| {
+                    assert_eq!(format!("{value:+}"), format!("{prefix}1 1/2"));
+                    assert_eq!(format!("{value:+#.0}"), format!("{prefix}1."));
+                    assert_eq!(format!("{value:+#.4}"), format!("{prefix}1.5"));
+                });
+                let trace = take_trace();
+                let count = |path| trace.path_count("rational_algorithm", "binary-to-radix", path);
+                assert_eq!(count("mixed-fraction"), 1);
+                assert_eq!(count("backend-repeated-single-limb-division"), 3);
+                assert_eq!(count("backend-divide-and-conquer"), 0);
+                assert_eq!(count("rational-repeated-digit-division"), 2);
+                assert_eq!(trace.operation_count("rational_algorithm", "binary-to-radix"), 6);
+            }
+        }
     }
 
     /// Require integer parsing and one product-tree event for a long digit-only input.

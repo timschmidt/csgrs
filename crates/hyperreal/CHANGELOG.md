@@ -229,6 +229,12 @@
 
 ### Fixed
 
+- With `dispatch-trace`, decimal output now predicts the locked backend's
+  large-base conversion from 64 limbs. Proper fractions classify the
+  remainder and denominator. Improper fractions also classify the printed
+  whole part. This changes trace counts for affected sizes and fractions.
+  The formatted values and the event names are unchanged.
+
 - `Real::exp`, `exp2`, `exp10`, `expm1`, `log2`, `log10`, `ln_1p` and
   `ln_1m` now carry the input's stop flag through exact reductions. This
   includes the `log1p` and `log1m` aliases. Rational points remain readable

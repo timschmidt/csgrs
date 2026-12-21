@@ -13,6 +13,11 @@
 //! or compute outward bounds. Numerical regressions exercise the rounded elementary
 //! and lower-tail reference formulas used by the timed rows.
 //!
+//! Native-only rows cover canonical mixed-fraction parsing, transient
+//! arithmetic and certified fixed decimal output. Each checks a known
+//! answer before timing. GMP and MPFR have no matching input grammar,
+//! thread-local retention policy or enclosure failure contract.
+//!
 //! All timing uses ordinary Criterion iteration, including clones/constructions
 //! spelled inside closures and output destruction. Prepared sources and constants
 //! can retain caches. Most results are merely black-boxed; pairing names is not a
@@ -407,6 +412,18 @@ fn bench_rational_api(c: &mut Criterion) {
     pair!("one", Rational::one(), GmpRational::from(1));
     pair!("from_integer", Rational::new(17), GmpRational::from(17));
     pair!("from_fraction", rational(355, 113), gmp_rational(355, 113));
+
+    let mixed = || Rational::from_mixed_fraction(black_box("-3 16/113")).unwrap();
+    assert_eq!(mixed(), rational(-355, 113));
+    group.bench_function(BenchmarkId::new("hyperreal", "from_mixed_fraction"), |b| {
+        b.iter(mixed)
+    });
+    let transient = || Rational::with_transient_arithmetic(|| black_box(&lhs) + black_box(&rhs));
+    assert_eq!(transient(), rational(-1, 791));
+    group.bench_function(
+        BenchmarkId::new("hyperreal", "with_transient_arithmetic"),
+        |b| b.iter(transient),
+    );
     arithmetic_pair!("add", &lhs + &rhs, GmpRational::from(&gmp_lhs + &gmp_rhs));
     arithmetic_pair!("sub", &lhs - &rhs, GmpRational::from(&gmp_lhs - &gmp_rhs));
     arithmetic_pair!("mul", &lhs * &rhs, GmpRational::from(&gmp_lhs * &gmp_rhs));
@@ -1815,6 +1832,12 @@ fn bench_real_linear_algebra_api(c: &mut Criterion) {
 /// and all returned-output drops remain timed.
 fn bench_real_collection_and_conversion_api(c: &mut Criterion) {
     let mut group = c.benchmark_group("gmp_real_collection_and_conversion_api");
+    let pi = Real::pi();
+    let fixed = || black_box(&pi).try_fixed_decimal(12, -128).unwrap();
+    assert_eq!(fixed(), "3.141592653590");
+    group.bench_function(BenchmarkId::new("hyperreal", "try_fixed_decimal"), |b| {
+        b.iter(fixed)
+    });
     let hyperreal_values = [real(1.25), real(-3.5), real(0.75), real(2.0)];
     let gmp_values = [gmp(1.25), gmp(-3.5), gmp(0.75), gmp(2.0)];
 

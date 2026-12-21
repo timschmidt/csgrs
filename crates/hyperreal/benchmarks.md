@@ -463,7 +463,7 @@ Measures arithmetic candidates and selectors on fixed inputs. Equal bit widths n
 | `rational_algorithm_dispatch_speed/perfect_power_fixed_seventh` | 208.53 ns | 207.88 ns - 209.30 ns | Checks the same value when the seventh-root degree is already known. |
 | `rational_algorithm_dispatch_speed/perfect_power_unfactored_reject` | 3.273 us | 3.264 us - 3.283 us | Rejects mismatched seventh- and fifth-power rational components beyond the trial table. |
 | `rational_algorithm_dispatch_speed/radix_format_small_integer` | 948.97 ns | 941.01 ns - 958.28 ns | Formats a 16-limb integer using repeated single-limb radix division. |
-| `rational_algorithm_dispatch_speed/radix_format_large_integer` | 2.996 us | 2.989 us - 3.004 us | Formats a 32-limb integer using divide-and-conquer radix conversion. |
+| `rational_algorithm_dispatch_speed/radix_format_large_integer` | 2.996 us | 2.989 us - 3.004 us | Formats a 32-limb integer below the locked backend's large-base threshold. |
 | `rational_algorithm_dispatch_speed/radix_parse_short_decimal` | 81.78 ns | 81.55 ns - 82.05 ns | Parses a short exact decimal through the checked word-sized path. |
 | `rational_algorithm_dispatch_speed/radix_parse_short_scientific` | 75.44 ns | 75.35 ns - 75.54 ns | Parses a representative file-I/O scientific literal through the checked word-sized path. |
 | `rational_algorithm_dispatch_speed/radix_parse_wide_scientific` | 42.858 us | 42.796 us - 42.966 us | Parses a 5,120-digit significand with a negative decimal exponent exactly. |

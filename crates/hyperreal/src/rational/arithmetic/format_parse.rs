@@ -33,7 +33,9 @@ impl fmt::Display for Rational {
     /// Integer output uses `pad_integral`; fractional output writes sign and
     /// components directly. Decimal digits are exact quotient/remainder steps
     /// until termination or truncation. Dispatch events describe the chosen local
-    /// path; backend radix labels are inferred diagnostics, not observed kernels.
+    /// path. For integer and fraction output, infer a radix label from the
+    /// size of each planned decimal component. Omit a zero whole part in a
+    /// proper fraction. Alternate long division has its own aggregate event.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let canonical = self.canonicalized_ref();
         if !std::sync::Arc::ptr_eq(&self.0, &canonical.0) {
@@ -81,12 +83,16 @@ impl fmt::Display for Rational {
             Ok(())
         } else {
             crate::trace_dispatch!("rational_algorithm", "binary-to-radix", "mixed-fraction");
-            trace_rational_radix_output_algorithm!(&self.numerator);
-            trace_rational_radix_output_algorithm!(&self.denominator);
             let whole = &self.numerator / &self.denominator;
             let round = &whole * &self.denominator;
             let left = &self.numerator - &round;
-            if whole.is_zero() {
+            let proper = whole.is_zero();
+            if !proper {
+                trace_rational_radix_output_algorithm!(&whole);
+            }
+            trace_rational_radix_output_algorithm!(&left);
+            trace_rational_radix_output_algorithm!(&self.denominator);
+            if proper {
                 write!(f, "{left}/{}", self.denominator)
             } else {
                 write!(f, "{whole} {left}/{}", self.denominator)

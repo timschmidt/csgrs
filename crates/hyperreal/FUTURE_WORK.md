@@ -58,15 +58,18 @@ Internal work, retained-byte and cancellation contracts remain open. This is
 not a proposal to evict source authority, restart the rejected per-call Laurent
 memo or adopt S01.
 
-## Structural sign facts expand every fresh predicate
+## Cost of structural sign proofs on fresh predicates
 
-`Computable::structural_facts` calls `exact_sign`, which falls back to
-`exact_quadratic_surd_sign`. That expands the expression into a π-Laurent
-polynomial with radical coefficients, up to 512 node visits. The memo lives
-for one call, and the result is cached only on the queried node. Every new
-predicate expression therefore re-expands the shared coordinates beneath it.
-Hyperlimit's cascade runs this "structural" stage before cheap bounded
-refinement, which decides most nonzero signs.
+[`Computable::structural_facts`](src/computable/node/approximation_queries.rs)
+can reuse a retained sign. The [exact sign query](src/computable/node/structural_analysis.rs)
+can also use a separated cached approximation or a structural relation.
+Its arithmetic walk stores results on visited nodes. If that walk leaves
+the root sign unresolved, a quadratic-surd projection can expand a
+π-Laurent polynomial with radical coefficients. The
+[Laurent expansion](src/computable/node/algebra.rs) uses a per-call memo,
+depth 64 and up to 512 charged visits. Fresh predicates sharing coordinates
+can therefore repeat work even when those coordinates have retained facts.
+Those limits do not bound the entire sign query.
 
 **Evidence.** Callgrind on three steps of the 6-gon drill chain in
 `tests/successive_operations.rs` (release, 7.96 G instructions): 86% inclusive
@@ -136,9 +139,10 @@ Hypermesh's own predicates saves 2-3 points and is not worth its API.
 
 ## Dropping a deep expression graph recurses
 
-`Arc<Node>` drops its operands recursively. Building
-`pi + sqrt(1) + … + sqrt(n)` works for any `n`, and so does
-`Real::representation_size`. Dropping the value aborts the process with a
+`Arc<Node>` drops its operands recursively. In the measured cases,
+constructing `pi + sqrt(1) + … + sqrt(n)` and calling
+`Real::representation_size` completed before destruction. Dropping the
+value aborted the process with a
 stack overflow at n = 20,000 on the originally measured 2 MiB test thread;
 n = 5,000 succeeded there. In a release consumer at `9d46b4178` on
 2026-12-13, the same stack size handled 4,000 and 20,000 terms. At 80,000
@@ -173,17 +177,19 @@ It also changes the cache encoding modelled in
 `verification/cache_encoding_model.rs`, so it needs Verus proof updates and
 construction-bench evidence beside the drop evidence.
 
-## Simplification program: hyperreal packages (planned, 2026-11-03)
+## Retained features
 
-These come from the external review recorded in
-[`docs/research/simplification-and-api-program.md`](../../docs/research/simplification-and-api-program.md). They are planned
-only.
+The [K07 decisions](../../docs/research/simplification-and-api-program.md)
+retain both optional features. The [manifest](Cargo.toml) declares both
+with defaults off.
 
-- **K07, `simple`:** the 2.4k-line Lisp parser behind the `simple` feature is
-  enabled only by `crates/comparisons` and this crate's own examples. It could
-  move to `crates/comparisons`.
-- **K07, `cached-f32-approx`:** no manifest enables it, and it has 22 source
-  references. Remove it, or record why it is kept.
+- `simple` exposes [`Simple`](src/lib.rs) and enables the calculator binary
+  and the `library_perf` benchmark. The
+  [comparisons crate](../comparisons/Cargo.toml) enables the feature.
+  Moving the parser there would remove a published API and binary.
+- `cached-f32-approx` is a documented public configuration. The four cache
+  combinations include this feature alone and together with
+  `cached-f64-approx`. Removing it would break feature selection for
+  existing users.
 
-Removing a feature from a published crate needs a `docs/MIGRATIONS.md`
-entry. The computable/rational core is out of scope for simplification.
+Any future removal needs a [migration](../../docs/MIGRATIONS.md).

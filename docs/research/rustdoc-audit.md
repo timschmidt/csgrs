@@ -63425,6 +63425,66 @@ Local evidence branch `rustdoc-exponential-audit-20261220` at
 `3912267d74883b5f857559a9056b26d7c6b69daf` retains `docs/evidence/2026-12-20-exponential-audit`
 (82 files, 1,170,165 bytes, digest `bc6d96b5ce928197b99fe88616d01dab538a437a0364dda43c1d7c4c6f802d55`).
 
+## Decimal conversion diagnostics and benchmark coverage (20 December 2026)
+
+At `479ac0f2f149f31a496eac0c0851e84a3eeee16b` reviewed
+`crates/hyperreal/ALGORITHM_PARITY.md` and
+`crates/hyperreal/FUTURE_WORK.md` throughout. Checked the sign-query
+description against the relevant sections of
+`crates/hyperreal/src/computable/node/approximation_queries.rs`,
+`crates/hyperreal/src/computable/node/structural_analysis.rs` and
+`crates/hyperreal/src/computable/node/algebra.rs`. Depth 64 and 512
+charged visits apply to the Laurent expansion. Recursive graph teardown
+remains open. Retained simple and cached-f32 per K07 in
+`docs/research/simplification-and-api-program.md`. Historical performance
+measurements were not repeated.
+
+The old tests passed while recording a crossover at 32 limbs. Checked
+the locked num-bigint 0.4.6 decimal converter and reproduced three
+failures with the corrected expectations. In
+`crates/hyperreal/src/rational/arithmetic/algorithm_dispatch.rs`
+predict large-base output from 64 native limbs inclusive. In
+`crates/hyperreal/src/rational/arithmetic/format_parse.rs` classify each
+printed magnitude after reduction, including a nonzero whole part.
+Zero falls below the threshold. Alternate fractional output retains
+one long-division event. These dispatch-trace counts describe planned
+conversions. They cannot certify sink completion or count internal divisions.
+
+In `crates/hyperreal/src/rational/arithmetic/tests.rs` preserved the
+small integer and 32-limb fixtures, checked 31/32/63/64/65 limbs and
+required exact counts. A wide numerator can yield three small parts.
+Also checked wide whole parts and denominators, both signs of unreduced
+3/2 with a common 64-limb factor, cold and warm, and alternate precision
+zero and four. For 54 signed integer and fraction cases from one through
+128 limbs, GMP-based expectations, exact round trips, byte comparison
+against the parent and all candidate trace counts passed.
+
+The unchanged `crates/hyperreal/tests/gmp_api_coverage.rs` reproduced
+three missing entries. All eleven tests now pass. Added native rows in
+`crates/hyperreal/benches/gmp_api.rs` with known answers for
+`from_mixed_fraction` (−355/113), `with_transient_arithmetic`
+(355/113 − 22/7 = −1/791) and `try_fixed_decimal` (π to twelve places).
+No matching GMP grammar, retention policy or MPFR certification is
+assumed. In `crates/hyperreal/benches/scalar_micro.rs` added the
+64-limb case and corrected the 32-limb description, preserving timings
+in `crates/hyperreal/benchmarks.md`. Seven Criterion smoke cases passed.
+
+Focused arithmetic, formatting, parsing, oracle, CLI and doctest runs
+passed, as did seven `crates/hyperpack/tests/snapshot_replay.rs` tests
+with a child replay and three assembly CSV cases in
+`crates/hypercircuit/tests/layout.rs`. LLVM covered 66/66 physical
+executable lines across the classifier, recorder and Display formatter.
+Public and private default and all-feature Rustdoc passed, including
+HTML checks of 228 and 307 derived methods. Both benchmark inventories
+and all 1,145 expanded library test docs passed. Hyperreal all-target
+Clippy, Rust 1.95 checks, bare Wasm library checks and Clippy,
+formatting, driver tests and 115 review digests passed. Full checks
+were waived (P1–P7, P35–P37).
+
+Local evidence branch `rustdoc-radix-audit-20261220` at
+`a780c2e52587a92d41a71a1c0a7c811389568549` retains `docs/evidence/2026-12-20-radix-audit`
+(71 files, 1,554,225 bytes, digest `dbdf61578d37f8c44597851d7450e721762471f068ce59cb622e7050e57440cc`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

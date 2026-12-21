@@ -68,23 +68,22 @@ enum BackendDivisionAlgorithm {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 /// Size-only diagnostic for magnitude-to-text work, not an exact conversion-path report.
 ///
-/// The local crossover is 32 native-word limbs. The locked num-bigint 0.4.6
-/// non-power-of-two conversion uses its large-base path at 64 limbs, so values
-/// with 32..63 limbs are mislabeled by this diagnostic. No radix is supplied;
-/// zero and power-of-two conversions have separate backend paths. Current callers
-/// use it before rational integer/mixed-fraction decimal formatting.
+/// Predict the large-base branch of num-bigint 0.4.6 for each decimal
+/// magnitude in integer or fraction output. The backend switches at 64
+/// native-word limbs. This does not model power-of-two radices, the zero
+/// shortcut or whether the output sink accepts every component.
 ///
 /// Available for tracing or tests. Derived Clone/Copy duplicate the tag, Debug
 /// prints its name and Eq/PartialEq compare tags, without validating formatted output.
 enum BackendRadixOutputAlgorithm {
-    /// Fewer than 32 native-word limbs, including zero; predicts repeated small-divisor conversion without inspecting radix.
+    /// Below the 64-limb threshold, including zero.
     RepeatedSingleLimbDivision,
-    /// At least 32 native-word limbs under the local rule; the locked backend large-base threshold is 64, not 32.
+    /// At least 64 native-word limbs, eligible for large-base subdivision.
     DivideAndConquer,
 }
 
 #[cfg(feature = "dispatch-trace")]
-/// Map radix-output diagnostic tags to retained trace strings without changing their imperfect classification.
+/// Map radix-output diagnostic tags to retained trace strings without inspecting the magnitude again.
 impl BackendRadixOutputAlgorithm {
     /// Return the static radix-output label for this tag; naming a family does not validate its execution or output.
     const fn trace_path(self) -> &'static str {
@@ -187,14 +186,12 @@ impl Rational {
     }
 
     #[cfg(any(feature = "dispatch-trace", test))]
-    /// Apply the local 32-native-limb radix-output threshold without formatting the value.
-    ///
-    /// Return DivideAndConquer at >=32 limbs, otherwise RepeatedSingleLimbDivision.
-    /// The locked backend's non-power-of-two conversion threshold is 64; this known
-    /// 32..63-limb discrepancy is preserved here. Zero/radix-specific shortcuts are
-    /// not represented, and no radix, output validation or performance evidence is read.
+    /// Predict the large-base step in num-bigint 0.4.6 to_radix_digits_le
+    /// from the canonical magnitude's limb count. Decimal formatting selects
+    /// this step at 64 limbs or more. This diagnostic neither formats the
+    /// number nor counts divisions inside the conversion.
     fn backend_radix_output_algorithm(value: &BigUint) -> BackendRadixOutputAlgorithm {
-        if Self::backend_limb_count(value) >= 32 {
+        if Self::backend_limb_count(value) >= 64 {
             BackendRadixOutputAlgorithm::DivideAndConquer
         } else {
             BackendRadixOutputAlgorithm::RepeatedSingleLimbDivision
@@ -254,8 +251,8 @@ impl Rational {
     /// Submit the size-only radix classification under rational_algorithm/binary-to-radix.
     ///
     /// Classification executes before the recorder's active-scope check. This neither
-    /// formats the value nor observes the backend converter; the local 32-limb label
-    /// must not be treated as proof of its 64-limb large-base path.
+    /// formats the value nor observes the backend converter. The caller
+    /// supplies each magnitude selected for decimal output.
     fn trace_backend_radix_output(value: &BigUint) {
         crate::trace_dispatch!(
             "rational_algorithm",

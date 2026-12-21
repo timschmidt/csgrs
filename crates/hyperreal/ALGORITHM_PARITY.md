@@ -13,7 +13,32 @@ implementation or tuning thresholds.
 
 GMP is a taxonomy and benchmark reference only. Hyperreal does not link to GMP
 or use a GMP-backed representation in normal/release builds; Rug/GMP is kept
-strictly in dev-dependencies for comparison benchmarks.
+in dev-dependencies for comparison benchmarks and test oracles.
+
+## Reading the trace
+
+The higher-Toom selector records its own choice. The `backend-*` labels
+classify input sizes before calling the locked dependency. For example,
+removing low zero limbs can change the backend's multiplication choice.
+A division label does not validate the divisor or observe a remainder
+shortcut. See the [classifiers](src/rational/arithmetic/algorithm_dispatch.rs)
+and [boundary tests](src/rational/arithmetic/tests.rs).
+
+For decimal output, the 64-limb threshold is inclusive. Classify the
+integer or each displayed fraction component separately. For example,
+an improper fraction can have a 64-limb numerator while the whole part,
+remainder and denominator all fit below 64 limbs. Earlier traces used
+32 limbs and classified the input numerator. Alternate fractional decimal
+output has a separate long-division event. These counts do not measure
+the operations inside a conversion or guarantee that a sink accepted it.
+
+The [GMP harness](benches/gmp_api.rs) times canonical mixed-fraction input,
+transient arithmetic and checked fixed decimal output as native-only rows
+with known-answer checks. A GMP rational has no corresponding thread-local
+retention policy or mixed-fraction grammar. A rounded MPFR point does not
+provide the checked formatter's enclosure and failure contract. The
+[API inventory](tests/gmp_api_coverage.rs) checks names. Run the harness
+to verify that each row actually executes.
 
 ## Coverage matrix
 
@@ -22,9 +47,9 @@ strictly in dev-dependencies for comparison benchmarks.
 | Multiplication: basecase | checked `u128` products and backend long multiplication | `rational/mul/word-sized`, `rational_algorithm/*/backend-basecase` | word arithmetic tests; `mul_backend_basecase_cold` | Covered |
 | Multiplication: Karatsuba | backend balanced Karatsuba and unbalanced half-Karatsuba | `backend-karatsuba`, `backend-half-karatsuba` | threshold tests; cold 40×40 and 33×66-limb benches | Covered |
 | Multiplication: Toom-3 | backend Toom-3 above 256 limbs | `backend-toom3` | threshold test; cold 257×257-limb bench | Covered |
-| Multiplication: Toom-4 | Hyperreal-owned seven-product `BigInt` evaluation/interpolation above 1,048,576 bits in the 7:6-to-5:4 balance band | selected `rust-native-toom4`; candidate `multiplication-candidate/rust-native-toom4` | differential/crossover/path tests; 6:5 retained-selector bench measures 14.85 ms versus backend 16.42 ms | Covered |
-| Multiplication: Toom-6 | Hyperreal-owned eleven-product interpolation above 524,288 bits in the 9:8-to-7:6 balance band | selected `rust-native-toom6`; candidate `multiplication-candidate/rust-native-toom6` | differential/path tests; 8:7 retained-selector bench measures 4.90 ms versus backend 5.49 ms | Covered by benchmark-superior native Toom-6; GMP's exact asymmetric 6.5 shape remains a gap |
-| Multiplication: Toom-8 | Hyperreal-owned fifteen-product interpolation above 262,144 bits for operands within a 9:8 balance ratio | selected `rust-native-toom8`; candidate `multiplication-candidate/rust-native-toom8` | differential/path tests and paired candidate/selected/backend benches from 65,536 through 4,194,304 bits; selected 1.54/3.99/10.77/28.95 ms at 262K/524K/1M/2M | Covered by benchmark-superior native Toom-8; GMP's exact asymmetric 8.5 shape remains a gap |
+| Multiplication: Toom-4 | Hyperreal-owned seven-product `BigInt` evaluation/interpolation from 1,048,576 bits on the shorter side with longer/shorter in (7/6, 5/4] | selected `rust-native-toom4`; candidate `multiplication-candidate/rust-native-toom4` | differential/crossover/path tests; 6:5 retained-selector bench measures 14.85 ms versus backend 16.42 ms | Covered |
+| Multiplication: Toom-6 | Hyperreal-owned eleven-product interpolation from 524,288 bits on the shorter side with longer/shorter in (9/8, 7/6] | selected `rust-native-toom6`; candidate `multiplication-candidate/rust-native-toom6` | differential/path tests; 8:7 retained-selector bench measures 4.90 ms versus backend 5.49 ms | Covered by benchmark-superior native Toom-6; GMP's exact asymmetric 6.5 shape remains a gap |
+| Multiplication: Toom-8 | Hyperreal-owned fifteen-product interpolation from 262,144 bits on the shorter side with longer/shorter at most 9/8 | selected `rust-native-toom8`; candidate `multiplication-candidate/rust-native-toom8` | differential/path tests and paired candidate/selected/backend benches from 65,536 through 4,194,304 bits; selected 1.54/3.99/10.77/28.95 ms at 262K/524K/1M/2M | Covered by benchmark-superior native Toom-8; GMP's exact asymmetric 8.5 shape remains a gap |
 | Multiplication: FFT | exact Rust-native two-prime NTT with CRT reconstruction; production retains Toom-8 because the candidate is slower through 4,194,304 bits | candidate `multiplication-candidate/rust-native-ntt-crt`; production higher-Toom paths | differential tests through 262,144 bits and paired 262K/1M/4M benches: NTT 16.45/76.79/351.76 ms versus selected 1.54/10.77/77.32 ms | Partial: benchmark-rejected for dispatch |
 | Multiplication: unbalanced | rational dyadic/general cancellation plus backend half-Karatsuba | `dyadic-general-cross-cancel`, `backend-half-karatsuba` | cross-cancel tests and benches | Covered |
 | Division: single limb | backend single-limb division | `backend-single-limb` | classifier and path tests; cold exact-reduction bench | Covered |
@@ -45,7 +70,7 @@ strictly in dev-dependencies for comparison benchmarks.
 | Root: nth root | backend Newton root with exact power verification | `newton-nth-root` | exact/non-exact root tests; comparison bench | Covered |
 | Root: perfect square | mod-64/mod-63 rejection followed by exact square verification | `mod64-reject`, `mod63-reject`, `newton-square-root` | square extraction tests | Covered |
 | Root: perfect power | general prime-degree discovery narrowed by small-factor multiplicity gcd, plus exact fixed-degree extraction | `factor-multiplicity-reject`, `prime-root-candidate`, `prime-root-exact` | definition/path tests and measured reject/general/fixed-degree benches | Covered |
-| Radix: binary to radix | backend repeated single-limb division below 32 limbs and divide-and-conquer conversion above it; rational decimals use exact digit division | `binary-to-radix/*` | crossover/path tests and measured small/large/fraction format benches | Covered |
+| Radix: binary to radix | decimal magnitudes use repeated single-limb division below 64 limbs and large-base subdivision from 64 limbs. Alternate fractional decimals use exact digit division | `binary-to-radix/*` | 31/32/63/64/65-limb tests, mixed-fraction traces and 16/32/64-limb benchmark fixtures | Covered |
 | Radix: radix to binary | backend chunked multiply-add below 8,192 digits and a cached-power divide-and-conquer product tree above it | `backend-chunked-multiply-add`, `divide-conquer-product-tree` | correctness/path tests and paired 10,240/20,480-digit crossover benches | Covered |
 | Prime testing | outside Hyperreal's rational/real API | — | — | Not applicable |
 | Factorial, binomial, Fibonacci, Lucas | only derived statistical helpers need small fixed cases; no public integer sequence API | — | — | Not applicable |
@@ -75,8 +100,10 @@ measurements are evidence, not release dependencies:
 The native representation therefore beats a foreign GMP boundary for every
 measured multiply and wins raw multiplication at 16,384 bits. It does not beat
 GMP's large division, so the ledger keeps divide-and-conquer and Barrett marked
-partial rather than claiming performance parity. `cargo tree --edges normal`
-contains only the Rust `num` family; Rug, GMP, and MPFR remain dev-only.
+partial. In the locked workspace, `cargo tree -p hyperreal --edges normal`
+shows the Rust `num` family with default features. Enabling `serde` also
+includes serialization dependencies. Neither normal tree includes Rug,
+GMP or MPFR.
 
 ## Next implementation order
 

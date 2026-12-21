@@ -931,7 +931,11 @@ const SCALAR_MICRO_GROUPS: &[BenchGroupDoc] = &[
             },
             BenchDoc {
                 name: "radix_format_large_integer",
-                description: "Formats a 32-limb integer using divide-and-conquer radix conversion.",
+                description: "Formats a 32-limb integer below the locked backend's large-base threshold.",
+            },
+            BenchDoc {
+                name: "radix_format_large_base_boundary",
+                description: "Formats a 64-limb integer at the locked backend's large-base threshold.",
             },
             BenchDoc {
                 name: "radix_parse_short_decimal",
@@ -2723,6 +2727,7 @@ fn bench_rational_algorithm_dispatch_speed(c: &mut Criterion) {
 
     let small_radix = backend_limb_rational(16, 3);
     let large_radix = backend_limb_rational(32, 17);
+    let boundary_radix = backend_limb_rational(64, 17);
     let large_radix_decimal = large_radix.to_string();
     let short_radix_decimal = "-12345.678901";
     let short_radix_scientific = "-7.78437e-005";
@@ -2741,6 +2746,9 @@ fn bench_rational_algorithm_dispatch_speed(c: &mut Criterion) {
     });
     group.bench_function("radix_format_large_integer", |b| {
         b.iter(|| black_box(format!("{}", black_box(&large_radix))))
+    });
+    group.bench_function("radix_format_large_base_boundary", |b| {
+        b.iter(|| black_box(format!("{}", black_box(&boundary_radix))))
     });
     group.bench_function("radix_parse_short_decimal", |b| {
         b.iter(|| black_box(black_box(short_radix_decimal).parse::<Rational>().unwrap()))
