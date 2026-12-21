@@ -45,9 +45,9 @@
 //! backends and output formats. [`Cli`] can also be parsed by an embedding program.
 
 #![deny(missing_docs)]
-// Rustdoc follows auto traits from borrowed copper features through shared
-// region views into the recursive algebraic field representation.
-#![cfg_attr(doc, recursion_limit = "256")]
+// Both rustdoc and rustc follow Send and Sync through borrowed copper
+// profiles into recursive region data when checking scoped width workers.
+#![recursion_limit = "256"]
 
 pub mod app;
 pub mod arrow_report;

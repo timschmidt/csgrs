@@ -576,3 +576,35 @@ fn width_workers_respect_the_enclosing_scope() {
     assert_eq!(with_coefficient_bit_limit(16, probe).result.unwrap(), 1);
     assert_eq!(probe(), ordinary);
 }
+
+/// Exercise the scoped worker's Send and Sync requirements with borrowed
+/// profiles. A wide island between two narrow ones must keep its own empty
+/// slot even if the workers finish out of order or the caller runs alone.
+#[test]
+fn width_workers_preserve_borrowed_profile_order() {
+    use super::tests::square;
+    let polygons = [
+        square(12.0, 0.0, 13.0, 1.0),
+        square(4.0, 0.0, 7.0, 3.0),
+        square(0.0, 0.0, 1.0, 1.0),
+    ];
+    let profiles = polygons.each_ref().map(NativeProfile::Retained);
+    let width = Scalar::from(2);
+    let min_area = Scalar::zero();
+    for workers in [1, 4] {
+        let results = screen_parallel(&profiles, workers, |profile| {
+            WidthRule::Copper.island(profile, "top", &width, &min_area)
+        });
+        assert_eq!(results.len(), profiles.len());
+        for (review, x) in results.iter().zip([Some(12.0), None, Some(0.0)]) {
+            assert!(review.failures.is_empty());
+            assert!(!review.complex);
+            if let Some(x) = x {
+                assert_eq!(review.shapes.len(), 1);
+                assert_eq!(review.shapes[0].exterior[0], [x, 0.0]);
+            } else {
+                assert!(review.shapes.is_empty());
+            }
+        }
+    }
+}

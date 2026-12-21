@@ -151,6 +151,66 @@ class DerivedMethodTests(unittest.TestCase):
                     page.write_text(broken + other)
                     self.assertEqual(len(check_pages(pages, directory)), 1)
 
+    def test_derived_exports_need_each_inlined_copy(self):
+        """Check named copies independently, including links through a renamed export."""
+        index = self.report["index"]
+        index["1"]["inner"] = {"module": {"items": [4, 5, 6, 7]}}
+        index["4"] = dict(index["1"], name="root", visibility="default",
+                          inner={"module": {"items": [8]}})
+        index["8"] = dict(index["1"], name="Root", visibility="public", inner={"enum": {}})
+        for key, name in (("5", "Root"), ("6", "RootKey"), ("7", "Link")):
+            binding = {"id": 8, "name": name, "is_glob": False, "source": "root::Root"}
+            index[key] = dict(index["1"], name=None, visibility="public", inner={"use": binding})
+        listing = ('<dt><a class="enum" href="enum.Root.html">Root</a></dt>'
+                   '<dt><a class="enum" href="enum.RootKey.html">Root<wbr>Key</a></dt>'
+                   '<dt id="reexport.Link"><a class="enum" href="enum.RootKey.html">Root</a></dt>')
+        heading = '<h1>Enum <span class="enum">Root</span></h1>'
+        renamed = heading.replace("Root", "Root<wbr>Key") + self.method
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder)
+            inventory = directory / "fixture.json"
+            inventory.write_text(json.dumps(self.report))
+            (directory / "root").mkdir()
+            (directory / "root/index.html").write_text(listing.split("</dt>")[0] + "</dt>")
+            (directory / "root/enum.Root.html").write_text(heading + self.method)
+            (directory / "enum.Root.html").write_text(heading + self.method)
+            alias = directory / "enum.RootKey.html"
+            alias.write_text(renamed)
+            module = directory / "index.html"
+            module.write_text(listing)
+
+            def run(*flags):
+                """Use the CLI so a failed export also fails the combined report."""
+                return subprocess.run(
+                    [sys.executable, str(Path(__file__).with_name("check_rustdoc_derived.py")),
+                     str(inventory), str(directory), *flags], capture_output=True, text=True,
+                )
+
+            for mode, count in (("private", 3), ("public", 2)):
+                result = run("--exports", mode)
+                self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+                self.assertIn(f"{count} derived methods on {count} {mode} pages", result.stdout)
+            for broken in (renamed.replace("Equality <code>==</code>. ", ""),
+                           heading + self.method, renamed.replace("#12", "#13")):
+                with self.subTest(broken=broken):
+                    alias.write_text(broken)
+                    self.assertEqual(run().returncode, 0)
+                    for mode in ("private", "public"):
+                        result = run("--exports", mode)
+                        self.assertEqual(result.returncode, 1, result.stderr)
+                        self.assertIn("enum.RootKey.html", result.stdout)
+            alias.unlink()
+            self.assertEqual(run("--exports", "public").returncode, 1)
+            alias.write_text(renamed)
+            swapped = listing.replace('href="enum.Root.html">Root<', 'href="enum.RootKey.html">Root<', 1)
+            swapped = swapped.replace('href="enum.RootKey.html">Root<wbr>', 'href="enum.Root.html">Root<wbr>')
+            for broken in (listing.replace("enum.RootKey.html", "missing.html"),
+                           swapped, listing + listing, listing.replace("reexport.Link", "reexport.Other"),
+                           listing.replace('href="enum.RootKey.html">Root</a>', 'href="root/enum.Root.html">Root</a>')):
+                with self.subTest(broken=broken):
+                    module.write_text(broken)
+                    self.assertEqual(run("--exports", "public").returncode, 1)
+
     def test_path_modules_retain_the_rendered_source_directory(self):
         """Rustdoc flattens excess parents while preserving the remaining directory path."""
         span = self.report["index"]["3"]["span"]

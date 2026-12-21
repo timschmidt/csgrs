@@ -1,7 +1,8 @@
 # Downstream API admission, 4 November 2026
 
-This completes the local review and commit of D01/D02/D04, with qualification
-limits. It does not close the remaining research program. CSGRS code is
+This November checkpoint records the local review and commit of
+D01/D02/D04. Test results and release status apply to the revisions
+named here. CSGRS code is
 `d9b06483a396d68e16ef18438f38070e31854372`; SynapsCAD implementation is
 `657e6b14768fe93f9c7149457fc1d1c817552e13`, followed by the documentation-only
 migration note `4fcb1d3`. openscad-rs remains at `c0d92e6`.
@@ -30,8 +31,9 @@ retains typed failures alongside successful parts; callers must inspect both.
 The terminal preview helper exposes text errors through its existing signature.
 
 Compiler and phase benchmark reuse `part_mesh_data`. A custom `cube(-1)` input
-formerly yielded benchmark exit zero and checksum zero; it now rejects the
-incomplete run. An initial source-read hypothesis about lost lazy geometry did
+formerly yielded benchmark exit zero and checksum zero. The corrected
+benchmark panicked on the incomplete run and exited with status 101.
+An initial source-read hypothesis about lost lazy geometry did
 not reproduce: evaluation already resolves roots before benchmarking. Shared
 projection is retained for consistent failure/empty handling and metadata,
 with no claim of recovered geometry or measured speedup.
@@ -102,8 +104,8 @@ the earlier kernel qualification remains attributed to its original revision.
 
 ## Evidence and open scope
 
-Local evidence branch `downstream-api-admission-2026-11-04`, commit
-`668cde7f42cfb3ea8e86d09cff85058ff69a6c9f`, retains record
+The evidence was recorded on `downstream-api-admission-2026-11-04` at commit
+`668cde7f42cfb3ea8e86d09cff85058ff69a6c9f` in record
 `docs/evidence/2026-11-04-downstream-api-admission`: 70 files, 468,721 bytes,
 SHA-256 `22315100e54bfd9404f3b5cb2bccd1c88ec0b982afe1bf35107b80e172ec1d92`.
 The record includes source revisions, stage patch, regression/validation logs,
@@ -125,5 +127,6 @@ full-library CI failures remain open.
 
 The subsequent [native-source admission](native-source-boundaries-2026-11-04.md)
 at SynapsCAD `1f1ec3e` supersedes renderer-buffer export and resolves the
-near-coincident failure. Configured CI now has 64 passes, one B-text failure and
-two ignores; conversion costs and remaining boundary/visual limits are retained.
+near-coincident failure. The configured CI run at that checkpoint had
+64 passes, one B-text failure and two ignores. The admission records
+conversion costs and remaining display and export limits.

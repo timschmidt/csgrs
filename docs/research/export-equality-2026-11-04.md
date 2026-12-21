@@ -18,10 +18,12 @@ one dimension; the generated 3MF fails to reload because triangles reference
 repeated vertices. Both tests fail before the implementation change. This
 defect is separate from the near-coincident f32 rendering failure.
 
-The private shared export helper now keys finite positions by their binary32
-values, normalizing signed zero, and retains the first occurrence. It removes
+At `124c31d` the private export helper keyed finite positions by their
+binary32 values. It normalized signed zero in the key and retained the
+first position visited in index order, including its original zero signs.
+Unreferenced positions never entered the table. The change removed
 the `1e6` tolerance grid and its saturating integer conversion. OBJ and 3MF
-share the correction; STL does not use this helper. No modeling, predicates,
+shared the correction. STL used a separate path. No modeling, predicates,
 renderer projection, normal generation, source policy or original hard fixture
 changed. The helper's documentation no longer claims that welding establishes
 manifoldness.
@@ -45,16 +47,18 @@ Authoritative native-carrier export, the existing f32 projection, normal
 fallbacks and source-evidence transport remain open. This local correction
 prevents an additional export merge; it does not complete those contracts.
 
-Evidence branch `export-equality-2026-11-04`, commit
-`0c0f10d4e10c1366018689e4cfefe57292779d5a`, adds only
+The evidence commit on `export-equality-2026-11-04`,
+`0c0f10d4e10c1366018689e4cfefe57292779d5a`, added only
 `docs/evidence/2026-11-04-export-equality`: eight files, 13,718 bytes, SHA-256
 `eaf1fceaf66a0231d46df4ee91e5ee1f86977ae1a6c2830de9038f7b5ad64afb`.
 The source patch, baseline failures, all-test success, Clippy/WASM/format logs,
 source revisions and replay commands are retained. Earlier archive paths are
-unchanged, and the branch is unpushed. This CSGRS update is receipt-only; affected
-checks are formatting, links, whitespace, archive integrity and retention budget.
+unchanged. No push was made at that checkpoint. The CSGRS update recorded
+the results and checked formatting, links, whitespace, archive integrity
+and retention budget.
 
 The subsequent [native-source admission](native-source-boundaries-2026-11-04.md)
 at SynapsCAD `1f1ec3e` supersedes renderer-buffer export and resolves the
-near-coincident failure. Configured CI now has 64 passes, one B-text failure and
-two ignores; conversion costs and remaining boundary/visual limits are retained.
+near-coincident failure. The configured CI run at that checkpoint had
+64 passes, one B-text failure and two ignores. The admission records
+conversion costs and remaining display and export limits.

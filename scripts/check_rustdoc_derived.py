@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
-"""Check derived methods and associated types in matching private Rustdoc builds.
+"""Check derived methods and associated types against private Rustdoc JSON.
 
 Pass the JSON file and its crate's HTML directory. Check the defining type
 page, including private modules, for each automatically derived method
 and associated type. A link inside a type expression cannot document the
 associated type being defined.
+With --exports private also check named local re-exports. With --exports
+public check the public HTML instead, including public definitions and
+named local re-exports in directly public modules. Count each rendered
+copy separately. Globs, module aliases and foreign types are outside
+this export inventory.
 For From<Local> on an external type, check the local argument's page
 and require both type paths in the enclosing implementation header.
 Require the expected number of matching trait signatures and a description
@@ -15,7 +20,8 @@ On checked method pages, reject local Eq field assertions absent from
 the inventory. This catches some mixed hidden and ordinary builds.
 This does not change the direct-doc counts in check_rustdoc_items.py
 or assess whether the type explains the semantics of the derived operation.
-Exit 1 for missing pages, mismatched signature counts or missing prose.
+Exit 1 for missing pages, mismatched listings, headings, signature
+counts or missing prose.
 Exit 2 for an unusable inventory, including distinct source paths
 that map to the same rendered filename within a member kind.
 """
@@ -28,6 +34,7 @@ import os
 from pathlib import Path
 import sys
 
+from check_rustdoc_html import item_filename
 from check_rustdoc_items import automatically_derived
 
 
@@ -36,6 +43,9 @@ EQ_CHECKS = frozenset({
     ("core::cmp::Eq", "assert_fields_are_eq"),
 })
 """Compiler field checks emitted by the older and current Eq derives."""
+
+TYPE_KINDS = ("struct", "enum", "union")
+"""Nominal owners with a dedicated Rustdoc page and type heading."""
 
 
 class MemberDocs(HTMLParser):
@@ -55,6 +65,9 @@ class MemberDocs(HTMLParser):
         self.impl_depth = 0
         self.heading = False
         self.types = []
+        self.in_title = False
+        self.title_kind = None
+        self.titles = []
 
     def handle_starttag(self, tag, attrs):
         """Bind the defining link and docblock to the same trait member."""
@@ -62,6 +75,11 @@ class MemberDocs(HTMLParser):
         classes = attrs.get("class", "").split()
         if "id" in attrs:
             self.ids[attrs["id"]] += 1
+        if tag == "h1":
+            self.in_title = True
+        if self.in_title and tag == "span" and attrs.get("class") in TYPE_KINDS:
+            self.title_kind = attrs["class"]
+            self.title_text = []
         if tag == "details":
             if self.impl_depth:
                 self.impl_depth += 1
@@ -109,6 +127,8 @@ class MemberDocs(HTMLParser):
 
     def handle_data(self, data):
         """Accumulate the whole description so nested markup cannot split a navigation label."""
+        if self.title_kind:
+            self.title_text.append(data)
         if self.in_name:
             self.label.append(data)
         if self.depth == 1 and self.block:
@@ -116,6 +136,11 @@ class MemberDocs(HTMLParser):
 
     def handle_endtag(self, tag):
         """Record each matched signature separately from its description."""
+        if tag == "h1":
+            self.in_title = False
+        if tag == "span" and self.title_kind:
+            self.titles.append(item_filename(self.title_kind, "".join(self.title_text)))
+            self.title_kind = None
         if tag == "a":
             self.in_name = False
         if tag == "summary" and self.depth == 1:
@@ -248,7 +273,125 @@ def derived_methods(report):
     return pages
 
 
-def check_pages(pages, directory, *, associated_types=False):
+class TypeListing(HTMLParser):
+    """Distinguish inline type pages from links under a module's Re-exports."""
+
+    def __init__(self):
+        """Keep repeated entries so duplicates cannot mask omissions."""
+        super().__init__()
+        self.pages = defaultdict(list)
+        self.links = defaultdict(list)
+        self.in_term = False
+        self.kind = None
+
+    def handle_starttag(self, tag, attrs):
+        """Record only type links in listing terms, never links in summaries."""
+        attrs = dict(attrs)
+        if tag == "dt":
+            self.in_term = True
+            self.alias = attrs.get("id", "").removeprefix("reexport.")
+        if self.in_term and tag == "a" and attrs.get("class") in TYPE_KINDS:
+            if self.alias:
+                self.links[self.alias].append(attrs.get("href"))
+            else:
+                self.kind = attrs["class"]
+                self.href = attrs.get("href")
+                self.label = []
+
+    def handle_data(self, data):
+        """Join the visible type name across Rustdoc's word breaks."""
+        if self.kind:
+            self.label.append(data)
+
+    def handle_endtag(self, tag):
+        """Keep the destination paired with its label even for sibling aliases."""
+        if tag == "a" and self.kind:
+            self.pages[item_filename(self.kind, "".join(self.label))].append(self.href)
+            self.kind = None
+        if tag == "dt":
+            self.in_term = False
+
+
+def export_pages(report, directory, mode, methods, types):
+    """Map each rendered local type to its definition using compiler IDs.
+
+    Module indexes decide whether a use is inlined. A linked name must
+    resolve to a listed page for that same ID, possibly another alias.
+    Never infer visibility from files left by a previous documentation run.
+    """
+    index = report["index"]
+    root = index[str(report["root"])]
+    owners = {}
+    for key, info in report["paths"].items():
+        if info["crate_id"] != root["crate_id"] or info["kind"] not in TYPE_KINDS:
+            continue
+        _, *modules, name = info["path"]
+        page = Path(*modules, item_filename(info["kind"], name))
+        if page in methods or page in types:
+            owners[key] = page
+
+    pages = {}
+    links = []
+    errors = []
+    visited = set()
+    pending = [(Path(), str(report["root"]))]
+    while pending:
+        folder, module_id = pending.pop()
+        if module_id in visited:
+            raise ValueError(f"repeated module {module_id}")
+        visited.add(module_id)
+        listing = None
+        for key in index[module_id]["inner"]["module"]["items"]:
+            item = index[str(key)]
+            if mode == "public" and item["visibility"] != "public":
+                continue
+            inner = item["inner"]
+            if "module" in inner:
+                pending.append((folder / item["name"], str(key)))
+                continue
+            binding = inner.get("use") if isinstance(inner, dict) else None
+            if binding and (binding["is_glob"] or binding["name"] == "_" or item["visibility"] != "public"):
+                continue
+            owner = str(binding["id"] if binding else key)
+            if owner not in owners:
+                continue
+            if listing is None:
+                listing = TypeListing()
+                listing.feed((directory / folder / "index.html").read_text(encoding="utf-8"))
+                listing.close()
+            name = binding["name"] if binding else item["name"]
+            file = item_filename(report["paths"][owner]["kind"], name)
+            page = folder / file
+            if binding and name in listing.links:
+                links.append((page, owner, listing.links[name]))
+                if listing.pages[file]:
+                    errors.append(f"{page} both linked and inlined")
+            else:
+                if listing.pages[file] != [file] or page in pages:
+                    errors.append(f"{page} expected one matching module link")
+                pages[page] = owner
+
+    for page, owner, targets in links:
+        if len(targets) != 1 or not targets[0]:
+            errors.append(f"{page} expected one re-export link")
+            continue
+        target = Path(os.path.normpath(page.parent / targets[0]))
+        if pages.get(target) != owner:
+            errors.append(f"{page} re-export does not resolve to {owners[owner]} via {target}")
+
+    def selected(groups):
+        """Preserve the defining member's original source span for each copy."""
+        result = dict(groups) if mode == "private" else {}
+        for page, owner in pages.items():
+            original = owners[owner]
+            if original in groups:
+                result[page] = groups[original]
+        return result
+
+    return selected(methods), selected(types), errors
+
+
+def check_pages(pages, directory, *, associated_types=False, check_titles=False):
     """Require a distinct defining link and description for every selected member."""
     errors = []
     for page, expected in sorted(pages.items()):
@@ -257,6 +400,8 @@ def check_pages(pages, directory, *, associated_types=False):
             errors.append(f"{page} missing owner page")
             continue
         parser = MemberDocs.read(path, associated_types=associated_types)
+        if check_titles and parser.titles != [page.name]:
+            errors.append(f"{page} missing or mismatched type heading")
         if not associated_types:
             for method, location in parser.unexpected_eq(expected):
                 errors.append(f"{page} unexpected local Eq::{method} at {location}")
@@ -279,18 +424,25 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("inventory", type=Path)
     parser.add_argument("directory", type=Path)
+    parser.add_argument("--exports", choices=("private", "public"),
+                        help="Check named local type exports in this HTML view.")
     args = parser.parse_args()
     try:
         report = json.loads(args.inventory.read_text(encoding="utf-8"))
         pages = derived_members(report, "function")
         types = derived_members(report, "assoc_type")
-        if not pages and not types:
-            raise ValueError("no automatically derived methods or associated types in this build")
-        errors = check_pages(pages, args.directory)
-        type_errors = check_pages(types, args.directory, associated_types=True)
+        listing_errors = []
+        if args.exports:
+            pages, types, listing_errors = export_pages(report, args.directory, args.exports, pages, types)
+        if not pages and not types and not listing_errors:
+            raise ValueError("no automatically derived methods or associated types in this view")
+        errors = check_pages(pages, args.directory, check_titles=bool(args.exports))
+        type_errors = check_pages(types, args.directory, associated_types=True,
+                                  check_titles=bool(args.exports))
     except (OSError, KeyError, TypeError, ValueError) as error:
         print(f"cannot check derived methods ({error})", file=sys.stderr)
         return 2
+    view = args.exports or "defining"
     for label, groups, failures in (
         ("methods", pages, errors),
         ("associated types", types, type_errors),
@@ -300,9 +452,13 @@ def main():
         for error in failures:
             print(error)
         total = sum(entries.total() for entries in groups.values())
-        print(f"checked {total} derived {label} on {len(groups)} defining pages, "
+        print(f"checked {total} derived {label} on {len(groups)} {view} pages, "
               f"{len(failures)} errors")
-    return int(bool(errors or type_errors))
+    for error in listing_errors:
+        print(error)
+    if listing_errors:
+        print(f"{len(listing_errors)} additional errors in {view} module listings")
+    return int(bool(listing_errors or errors or type_errors))
 
 
 if __name__ == "__main__":

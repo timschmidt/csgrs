@@ -32,7 +32,7 @@ materializes its path. This adds temporary metadata proportional to visited
 lowering edges and operands. It introduces no persistent cache and supplies
 no new total-work, heap, stack or cancellation bound for the existing evaluator.
 
-## Verification
+## Verification at the November checkpoint
 
 After the final Rust edit:
 
@@ -63,9 +63,9 @@ not fresh GUI, runtime application-suite or installed-package qualification.
 
 ## Cost observations
 
-A matched focused probe runs the unchanged ignored drilled-block test on an
+A matched focused probe ran the unchanged ignored drilled-block test on an
 isolated baseline archive and this candidate, with identical release features,
-compiler and lockfile. Three alternating process pairs each execute five eager
+compiler and lockfile. Three alternating process pairs each executed five eager
 and five lazy evaluations and the fixture's unchanged exact-set comparison.
 The lazy median-of-medians is 18.7 ms baseline versus 24.4 ms candidate, an
 adverse observation. The unchanged eager control also moves from 20.8 to
@@ -79,11 +79,12 @@ ELF `.text` stays 232,627 bytes. A cdylib is not a representative monomorphized
 Rust application. Retention is for the added diagnostic capability, not a
 performance or size improvement.
 
-Evidence: local evidence branch `expression-node-errors-2026-11-04`, commit
-`34fb72de7b2eb4cb3a75074124287518d9b009c0`; record `docs/evidence/2026-11-04-expression-node-errors`
+The evidence was recorded on `expression-node-errors-2026-11-04` at commit
+`34fb72de7b2eb4cb3a75074124287518d9b009c0` in
+`docs/evidence/2026-11-04-expression-node-errors`
 (30 files, 322,219 bytes), SHA-256
 `326f3d6b42f7dfa528b0e26a8fbfda1e71dab909ca94ba7bc7cd620c8e5ea7a4`. The archive tree adds only this record and
-preserves every previous path. The branch is unpushed. General
+preserves every previous path. No push was made at this checkpoint. General
 operation closure, uniquely localizing native errors lacking operand identity,
 application admission, full pre-push checks and published distribution remain
 open.

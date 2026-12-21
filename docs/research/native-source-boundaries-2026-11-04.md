@@ -27,8 +27,12 @@ triangle collapse before file replacement. Native OBJ owns vertex/face records;
 the app adds only material/group records. 3MF uses binary64 projection and native
 triangle predicates. Exact source validation precedes format conversion: removing
 it reproduced false success for the exactly collinear points `(0,0)`,
-`(1/2,1/5)`, `(3/2,3/5)`, which appear noncollinear after rounding. Orphan native
-positions fail explicitly. Tests verify existing files survive numerical/input
+`(1/2,1/5)`, `(3/2,3/5)`, which appear noncollinear after rounding.
+The preflight skips parts with both buffers empty and rejects positions
+without triangles. For parts with triangles it checks uniqueness and
+nondegeneracy under the strict policy. This check alone cannot establish
+that every position is referenced or that the surface is closed.
+Tests verify existing files survive numerical/input
 failures; no general filesystem transaction guarantee is claimed.
 
 The full thin-box fixtures are retained. Multi-part OBJ replay checks authored
@@ -101,8 +105,8 @@ normal construction/reuse, B-text completion/cancellation, models that cannot
 produce any finite display buffer, projected topology, native replay, installed
 distribution and the remaining research queue stay open. No push was made.
 
-Evidence branch `native-source-boundaries-2026-11-04`, commit
-`ca3f86e84fa0531d0493597f89f7e8b9672f4ce2`, adds only record
+The evidence commit on `native-source-boundaries-2026-11-04`,
+`ca3f86e84fa0531d0493597f89f7e8b9672f4ce2`, added only record
 `docs/evidence/2026-11-04-native-source-boundaries`: 75 files, 273,076 bytes,
 SHA-256 `0617a293285b952868bf5037a3fa85d7ed2159df176152f5f4fb55ac189e40a2`.
 It retains source stages, patches, failed and passing witnesses, full/diagnostic

@@ -154,7 +154,49 @@ rebuild both artifacts with the dependency's documentation root set.
 Exit 1 reports a missing owner page, a signature count mismatch or a
 missing description. Exit 2 indicates unusable inputs or an inventory
 containing neither derived methods nor derived associated types.
-Check inlined aliases, other generated items and semantic coverage separately.
+
+### Checking named type exports
+
+The default check visits defining pages. Rustdoc can also render a full
+copy of a type under each exported name. Check those pages separately
+using the same private JSON inventory and the corresponding HTML view.
+Run this example from the workspace root.
+
+```sh
+(
+    set -e
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
+    export CARGO_TARGET_DIR="$work/target"
+    cargo +nightly rustdoc --frozen -p hyperlattice --lib --all-features -- \
+        -Dwarnings -Zunstable-options --document-private-items --output-format json
+    cp "$CARGO_TARGET_DIR/doc/hyperlattice.json" "$work/private.json"
+    for view in public private; do
+        set --
+        if [ "$view" = private ]; then set -- --document-private-items; fi
+        cargo +nightly doc --frozen -p hyperlattice --lib --all-features \
+            --no-deps --target-dir "$work/$view" "$@"
+        python3 -B scripts/check_rustdoc_derived.py "$work/private.json" \
+            "$work/$view/doc/hyperlattice" --exports "$view"
+    done
+)
+```
+
+The private view includes defining pages and named local type exports.
+The public view starts from public declarations and named exports in
+the crate root and directly public modules. A private module can supply
+the type behind a public export. The checker uses compiler IDs to match
+each listed copy or linked destination to its definition. It checks the
+displayed type name and requires each copy to carry its own descriptions.
+Count signatures per page. Neither view measures distinct operations.
+
+Use fresh directories and matching features. The checker cannot infer all
+compiler settings from HTML. Glob imports, re-exported module trees,
+foreign types and the semantics of inherited prose need separate review.
+For HyperDRC, build the locked Clap dependency in each HTML target
+directory first with `cargo +nightly doc --frozen -p clap_builder --lib
+--no-deps --document-private-items` so the generated CLI methods have
+local trait links.
 
 ### Building the WebAssembly reference with direct member prose
 
@@ -45303,6 +45345,75 @@ limit the comparisons. Full workflows remain waived.
 Local evidence branch `rustdoc-product-status-20261221` at
 `4d93c8ec035ee413e03b42df5f19ee376545f22d` retains `docs/evidence/2026-12-21-product-status`
 (58 files, 237,060 bytes, digest `53ef46e518b8a390515d5b81b54e7c7cb952064cb8f6cb0824a8c75cd24438da`).
+
+## Named type exports and HyperDRC worker compilation (21 December 2026)
+
+At `19cc2c150af4392b1336a7188bbc6a9e20c5abdc` the defining-page check
+accepted a missing equality description on the inlined `Status` enum.
+Against public HTML it checked a redirect under a private module.
+Reviewed `scripts/check_rustdoc_derived.py`, its consumers and the affected
+fixtures in `scripts/test-rustdoc-fields.py` (P35–P37). The new
+[named export checks](#checking-named-type-exports) reject the altered
+copy in both views. A counter of links alone accepted swapped destinations.
+Regressions cover mismatched labels, headings, source lines, missing or
+repeated listings, absent copies and links into private modules.
+
+Nightly host builds covered all 25 primary workspace libraries with all
+features. The private inventories had prose on 60,868 declarations,
+4,457 named exports and 2,152 non-derived trait members. The derived
+inventory contained 13,219 methods and 148 associated types. Including
+rendered copies gave 15,870 method appearances on 5,533 private pages
+and 10,732 on 3,312 public pages. Both views had 148 associated type
+appearances on 16 pages. These counts can overlap across views. No
+semantic or configuration completeness claim follows.
+
+Building the locked Clap dependency's private docs alongside each view
+resolved 17 unlinked HyperDRC methods. Each target anchor occurred once.
+Both ordinary views still failed for 64 methods and 32 associated types
+from wasm-bindgen. The 32 public descriptor links had only a fragment,
+with neither a local destination nor prose. The matching private links
+identified bare signatures. Separate host builds with the proposed
+generator patch and only the wasm feature passed both checks, including
+all 96 descriptions. The hidden Hyperlattice control retained its 14
+undocumented compiler Eq checks. No dependency or release build changed
+to supply those descriptions.
+
+Revisited the worker queue in `crates/hyperdrc/src/checks/layer/width.rs`,
+the profile borrows in `crates/hyperdrc/src/region/projection.rs` and
+the crate attribute in `crates/hyperdrc/src/lib.rs`. Nightly rustc
+exceeded its default recursion limit proving Send through shared region
+data during a workspace doc build. Rustdoc already used 256. Applying
+that compiler limit to the library preserved automatic Send and Sync
+checking. The following compile regression failed before and passed after.
+
+```sh
+cargo +nightly rustc --frozen -p hyperdrc --all-features --lib --profile check -- -D warnings
+cargo +nightly test --frozen -p hyperdrc --lib width_workers
+```
+
+Both worker tests passed on nightly and 1.95. The new case checks
+narrow, wide and narrow borrowed profiles in source order with one and
+four requested workers. Thread creation can fall back to the caller.
+All 2,401 expanded test names matched documented functions. Only the
+two selected tests ran. HyperDRC library and test Clippy, formatting,
+the four crate documentation checks, the documented Hyperlattice example
+and all 37 attribution tests in ordinary and optimized Python passed.
+
+Reviewed `docs/research/expression-node-errors-2026-11-04.md`,
+`docs/research/downstream-api-admission-2026-11-04.md`,
+`docs/research/export-equality-2026-11-04.md` and
+`docs/research/native-source-boundaries-2026-11-04.md`. Verified all four
+historical digests, recovered the two failed CI outcomes and recalculated
+the eager, lazy and conversion medians. Clarified the benchmark panic,
+first indexed position and limits of native triangle preflight.
+Rechecked error paths in `src/solid_expr.rs` against `tests/solid_expr.rs`.
+The current dispatch-trace run passed 15 tests and two doctests. The timing
+test remained ignored. No fresh SynapsCAD runtime or performance claim.
+Full workflows remain waived.
+
+Local evidence branch `rustdoc-derived-exports-20261221` at
+`181b68974db72fa64b7574f43d5efb1043bc643f` retains `docs/evidence/2026-12-21-derived-exports`
+(218 files, 327,061 bytes, digest `4de64eb6ead9f89de072c75581b32f0f5687f93109d635a7fa0a5f19e890d41c`).
 
 ## Next work
 
