@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -72,6 +73,125 @@ class KernelSelection(unittest.TestCase):
                             if flag == "--features":
                                 enabled.update(value.replace(",", " ").split())
                         self.assertFalse(required - enabled, f"missing {required - enabled} in {args}")
+
+
+class DispatchReports(unittest.TestCase):
+    """Run the standalone scalar, predicate and triangulation reporters in isolation."""
+
+    def test_documented_targets(self):
+        """Resolve the profiling guide's benchmark commands from the Hyperreal crate."""
+        guide = ROOT / "crates/hyperreal/PERFORMANCE.md"
+        section = guide.read_text().split("## Benchmark Commands\n", 1)[1].split("\n## ", 1)[0]
+        checked = set()
+        for line in section.splitlines():
+            if not line.startswith("cargo bench "):
+                continue
+            args = shlex.split(line.split(" -- ", 1)[0])
+            package = args[args.index("-p") + 1] if "-p" in args else "hyperreal"
+            manifest = ROOT / "crates" / package / "Cargo.toml"
+            if "--manifest-path" in args:
+                manifest = guide.parent / args[args.index("--manifest-path") + 1]
+            crate = tomllib.loads(manifest.read_text())
+            name = args[args.index("--bench") + 1]
+            targets = {bench["name"]: bench for bench in crate["bench"]}
+            self.assertIn(name, targets, line)
+            features = set(crate["features"]["default"])
+            if "--features" in args:
+                features.update(args[args.index("--features") + 1].split(","))
+            self.assertFalse(set(targets[name].get("required-features", [])) - features, line)
+            checked.add((crate["package"]["name"], name))
+        self.assertIn(("hyperreal", "library_perf"), checked)
+        self.assertIn(("hyperlattice", "mathbench"), checked)
+
+    def exercise(self, package, target, *features):
+        """Check publication, refusal and recovery against the actual optimized executable."""
+        build = subprocess.run([
+            "cargo", "build", "--locked", "--release", "-p", package, "--bench", target,
+            "--message-format=json-render-diagnostics", *features,
+        ], cwd=ROOT, stdout=subprocess.PIPE, text=True, check=True)
+        artifacts = (json.loads(line) for line in build.stdout.splitlines())
+        binary = next(row["executable"] for row in artifacts
+                      if row.get("executable") and row["target"]["name"] == target)
+        skip = package.upper() + "_SKIP_BENCHMARK_REPORTS"
+        env = os.environ.copy()
+        env.pop(skip, None)
+        args = ["--bench"]
+        if package == "hyperlimit":
+            args.append("--write-dispatch-trace-md")
+
+        with tempfile.TemporaryDirectory() as scratch:
+            report = Path(scratch, "dispatch_trace.md")
+            seed = b"previous evidence\n"
+            report.write_bytes(seed)
+
+            def unchanged(argv, *, failure=False, **kwargs):
+                """Reject both a false update message and a leaked staging file."""
+                run = subprocess.run([binary, *argv], cwd=scratch, capture_output=True,
+                                     env=kwargs.pop("env", env), **kwargs)
+                self.assertEqual(run.returncode != 0, failure, run.stderr)
+                self.assertNotIn(b"updated dispatch_trace.md", run.stderr)
+                self.assertEqual(report.read_bytes(), seed)
+                self.assertEqual(list(Path(scratch).iterdir()), [report])
+                return run.stderr
+
+            if not features:
+                for flag in ("--write-dispatch-trace-md", "--dispatch-trace-only"):
+                    self.assertIn(b"dispatch-trace", unchanged([flag], failure=True))
+                return
+            unchanged(args, env={**env, skip: ""})
+            if package != "hyperlimit":
+                unchanged([])
+            for flag in ("--test", "--list", "--help"):
+                unchanged([*args, flag])
+            if package == "hyperreal":
+                error = unchanged([*args, "no-such-scalar-workload"], failure=True)
+                self.assertIn(b"no dispatch trace samples", error)
+            if os.name == "posix":
+                import resource
+                import signal
+
+                def short_write():
+                    """Force EFBIG after 1 KiB in the child without killing it."""
+                    signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+                    resource.setrlimit(resource.RLIMIT_FSIZE, (1024, 1024))
+
+                error = unchanged(args, failure=True, preexec_fn=short_write)
+                self.assertIn(b"FileTooLarge", error)
+            subprocess.run([binary, *args], cwd=scratch, env=env, capture_output=True, check=True)
+            expected = ROOT / "crates" / package / report.name
+            self.assertEqual(report.read_bytes(), expected.read_bytes())
+            self.assertEqual(list(Path(scratch).iterdir()), [report])
+            if package == "hyperlimit":
+                report.unlink()
+                subprocess.run([binary, "--dispatch-trace-only"], cwd=scratch, env=env,
+                               capture_output=True, check=True)
+                self.assertEqual(report.read_bytes(), expected.read_bytes())
+            if package == "hyperreal":
+                row = "computable/compare/exact_rational"
+                run = subprocess.run([binary, *args, row], cwd=scratch, env=env,
+                                     capture_output=True, check=True)
+                self.assertIn(b"updated dispatch_trace.md from 1 trace rows", run.stderr)
+                rows = [line.split("`")[1] for line in report.read_text().splitlines()
+                        if line.startswith("| `")]
+                self.assertGreater(len(rows), 1)
+                self.assertEqual(set(rows), {row})
+
+    def test_scalar(self):
+        """Only a nonempty scalar selection may replace the complete report."""
+        self.exercise("hyperreal", "dispatch_trace", "--features", "dispatch-trace")
+
+    def test_predicates(self):
+        """Both explicit flags must emit the same trace with counters enabled."""
+        self.exercise("hyperlimit", "predicates", "--all-features")
+
+    def test_missing_counters(self):
+        """A timing-only binary cannot acknowledge a request for dispatch evidence."""
+        self.exercise("hyperlimit", "predicates")
+
+    def test_triangulation(self):
+        """Keep the four strict triangulation workloads together across failed writes."""
+        self.exercise("hypertri", "dispatch_trace", "--features",
+                      "all-algorithms,runtime-select,dispatch-trace")
 
 
 class MathbenchReports(unittest.TestCase):

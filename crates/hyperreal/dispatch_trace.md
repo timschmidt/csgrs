@@ -31,12 +31,12 @@ This table groups raw trace labels into Yap-aligned diagnostic buckets so scalar
 | `computable/inverse_hyperbolic_adversarial/atanh_near_minus_one` | 13 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 12 | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 8 | 0 | 0 |
 | `computable/inverse_hyperbolic_adversarial/atanh_near_one` | 11 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 10 | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 7 | 0 | 0 |
 | `computable/inverse_hyperbolic_adversarial/atanh_tiny` | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| `computable/inverse_trig` | 14 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 11 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 22 | 4 | 0 |
-| `computable/inverse_trig/mid-domain` | 58 | 0 | 0 | 5 | 0 | 0 | 0 | 9 | 0 | 48 | 6 | 6 | 0 | 0 | 0 | 3 | 0 | 32 | 10 | 6 |
-| `computable/inverse_trig_adversarial/acos_mid` | 8 | 0 | 0 | 1 | 0 | 0 | 0 | 1 | 0 | 8 | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 6 | 1 | 0 |
-| `computable/inverse_trig_adversarial/acos_near_minus_one` | 10 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 5 | 1 | 0 |
-| `computable/inverse_trig_adversarial/acos_near_one` | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 5 | 1 | 0 |
-| `computable/inverse_trig_adversarial/acos_tiny` | 9 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 6 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 21 | 4 | 0 |
+| `computable/inverse_trig` | 15 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 12 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 22 | 4 | 0 |
+| `computable/inverse_trig/mid-domain` | 59 | 0 | 0 | 5 | 0 | 0 | 0 | 10 | 0 | 49 | 6 | 6 | 0 | 0 | 0 | 3 | 0 | 32 | 10 | 6 |
+| `computable/inverse_trig_adversarial/acos_mid` | 10 | 0 | 0 | 2 | 0 | 0 | 0 | 2 | 0 | 10 | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 6 | 1 | 0 |
+| `computable/inverse_trig_adversarial/acos_near_minus_one` | 11 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 9 | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 5 | 1 | 0 |
+| `computable/inverse_trig_adversarial/acos_near_one` | 9 | 0 | 0 | 1 | 0 | 0 | 0 | 1 | 0 | 9 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 5 | 1 | 0 |
+| `computable/inverse_trig_adversarial/acos_tiny` | 10 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 7 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 21 | 4 | 0 |
 | `computable/inverse_trig_adversarial/acos_zero` | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 1 | 0 | 0 |
 | `computable/inverse_trig_adversarial/asin_mid` | 11 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 9 | 2 | 2 | 0 | 0 | 0 | 2 | 0 | 6 | 1 | 0 |
 | `computable/inverse_trig_adversarial/asin_near_minus_one` | 10 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 8 | 2 | 2 | 0 | 0 | 0 | 1 | 0 | 6 | 1 | 0 |
@@ -55,8 +55,8 @@ This table groups raw trace labels into Yap-aligned diagnostic buckets so scalar
 | `computable/ln_square_plus_one_promoted_generated_677_222` | 19 | 0 | 0 | 3 | 0 | 0 | 0 | 4 | 0 | 17 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 5 | 1 | 1 |
 | `computable/promoted_library_slow/atan_generated_10704_pos_1_371_412` | 21 | 0 | 0 | 4 | 0 | 0 | 0 | 4 | 0 | 12 | 2 | 2 | 0 | 0 | 0 | 3 | 0 | 21 | 6 | 2 |
 | `computable/promoted_library_slow/atan_generated_11034_pos_1_367_518` | 23 | 0 | 0 | 5 | 0 | 0 | 0 | 5 | 0 | 14 | 2 | 2 | 0 | 0 | 0 | 3 | 0 | 19 | 5 | 2 |
-| `computable/promoted_library_slow/cos_generated_16610_pos_7_4_19` | 25 | 0 | 0 | 7 | 0 | 0 | 0 | 7 | 0 | 22 | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 6 | 1 | 1 |
-| `computable/promoted_library_slow/cos_generated_9365_pos_7_14_139` | 25 | 0 | 0 | 7 | 0 | 0 | 0 | 7 | 0 | 22 | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 7 | 2 | 1 |
+| `computable/promoted_library_slow/cos_generated_16610_pos_7_4_19` | 25 | 0 | 0 | 7 | 0 | 0 | 0 | 7 | 0 | 22 | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 8 | 1 | 1 |
+| `computable/promoted_library_slow/cos_generated_9365_pos_7_14_139` | 25 | 0 | 0 | 7 | 0 | 0 | 0 | 7 | 0 | 22 | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 9 | 2 | 1 |
 | `computable/promoted_library_slow/ln_generated_10732_pos_6_6_137` | 22 | 0 | 0 | 3 | 0 | 0 | 0 | 4 | 0 | 20 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 6 | 1 | 1 |
 | `computable/promoted_library_slow/ln_generated_11317_neg_8_21_53` | 23 | 0 | 0 | 3 | 0 | 0 | 0 | 4 | 0 | 21 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 6 | 1 | 1 |
 | `computable/promoted_library_slow/ln_generated_11497_pos_1_137_564` | 19 | 0 | 0 | 3 | 0 | 0 | 0 | 4 | 0 | 17 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 7 | 1 | 1 |
@@ -70,8 +70,8 @@ This table groups raw trace labels into Yap-aligned diagnostic buckets so scalar
 | `computable/promoted_library_slow/ln_generated_7642_neg_1_25_36` | 21 | 0 | 0 | 2 | 0 | 0 | 0 | 3 | 0 | 19 | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 8 | 1 | 1 |
 | `computable/promoted_library_slow/ln_generated_9457_neg_3_23_90` | 23 | 0 | 0 | 3 | 0 | 0 | 0 | 4 | 0 | 21 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 6 | 1 | 1 |
 | `computable/promoted_library_slow/ln_generated_9862_neg_1_221_492` | 22 | 0 | 0 | 2 | 0 | 0 | 0 | 3 | 0 | 20 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 7 | 1 | 1 |
-| `computable/promoted_library_slow/sin_generated_10834_pos_4_34_61` | 17 | 0 | 0 | 3 | 0 | 0 | 0 | 3 | 0 | 14 | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 6 | 1 | 1 |
-| `computable/promoted_library_slow/sin_generated_11359_pos_4_66_139` | 17 | 0 | 0 | 3 | 0 | 0 | 0 | 3 | 0 | 14 | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 6 | 1 | 1 |
+| `computable/promoted_library_slow/sin_generated_10834_pos_4_34_61` | 17 | 0 | 0 | 3 | 0 | 0 | 0 | 3 | 0 | 14 | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 8 | 1 | 1 |
+| `computable/promoted_library_slow/sin_generated_11359_pos_4_66_139` | 17 | 0 | 0 | 3 | 0 | 0 | 0 | 3 | 0 | 14 | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 8 | 1 | 1 |
 | `computable/promoted_library_slow/tan_generated_11841_neg_5_2_17` | 22 | 0 | 0 | 3 | 0 | 0 | 0 | 3 | 0 | 15 | 2 | 2 | 0 | 0 | 0 | 3 | 0 | 2 | 1 | 1 |
 | `computable/promoted_library_slow/tan_generated_13446_neg_5_15_187` | 23 | 0 | 0 | 3 | 0 | 0 | 0 | 3 | 0 | 16 | 2 | 2 | 0 | 0 | 0 | 3 | 0 | 4 | 2 | 2 |
 | `computable/promoted_library_slow/tan_generated_13866_neg_5_1_2` | 19 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 13 | 4 | 4 | 0 | 0 | 0 | 3 | 0 | 5 | 2 | 0 |
@@ -88,30 +88,30 @@ This table groups raw trace labels into Yap-aligned diagnostic buckets so scalar
 | `computable/sign_until/deep_scaled_product_floor_2000` | 908 | 0 | 0 | 310 | 0 | 0 | 0 | 664 | 1 | 906 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 160 | 1 | 0 |
 | `computable/sign_until/exp_unknown_sign_arg_cached` | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
 | `computable/sign_until/exp_unknown_sign_arg_floor_2000` | 8 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | 4 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 29 | 2 | 2 |
-| `computable/sign_until/mixed_pi_e_floor_0` | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 2 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 5 | 1 | 1 |
-| `computable/sign_until/near_pi_floor_0_inconclusive` | 20 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 4 | 14 | 0 | 0 | 0 | 1 | 0 | 1 | 1 | 29 | 3 | 3 |
-| `computable/sign_until/near_pi_floor_64` | 17 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 14 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 29 | 3 | 3 |
+| `computable/sign_until/mixed_pi_e_floor_0` | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 2 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 11 | 1 | 1 |
+| `computable/sign_until/near_pi_floor_0_inconclusive` | 20 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 4 | 14 | 0 | 0 | 0 | 1 | 0 | 1 | 1 | 30 | 3 | 3 |
+| `computable/sign_until/near_pi_floor_64` | 17 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 14 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 30 | 3 | 3 |
 | `computable/sign_until/perturbed_scaled_product_floor_2000` | 921 | 0 | 0 | 310 | 0 | 0 | 0 | 664 | 1 | 919 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 175 | 4 | 2 |
 | `computable/sign_until/pi_minus_one_cached` | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
 | `computable/sign_until/pi_minus_one_floor_128` | 15 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 12 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 19 | 2 | 2 |
 | `computable/sign_until/pi_minus_one_floor_2000` | 15 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 12 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 19 | 2 | 2 |
-| `computable/sign_until/unsupported_sin_floor_64` | 14 | 0 | 0 | 1 | 0 | 0 | 2 | 0 | 8 | 4 | 0 | 0 | 0 | 1 | 0 | 0 | 1 | 10 | 2 | 2 |
+| `computable/sign_until/unsupported_sin_floor_64` | 14 | 0 | 0 | 1 | 0 | 0 | 2 | 0 | 8 | 4 | 0 | 0 | 0 | 1 | 0 | 0 | 1 | 13 | 2 | 2 |
 | `computable/sqrt_squarefree_rational` | 6 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 |
-| `computable/trig` | 11 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 7 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 9 | 0 | 0 |
-| `computable/trig/large` | 22 | 0 | 0 | 1 | 0 | 0 | 0 | 1 | 0 | 10 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 18 | 2 | 2 |
-| `computable/trig/large-exact-rational` | 75 | 0 | 0 | 6 | 0 | 0 | 0 | 6 | 0 | 31 | 2 | 2 | 0 | 0 | 0 | 23 | 0 | 33 | 1 | 0 |
-| `computable/trig_adversarial/cos_1e30` | 10 | 0 | 0 | 1 | 0 | 0 | 0 | 1 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 7 | 0 | 0 |
-| `computable/trig_adversarial/cos_1e6` | 10 | 0 | 0 | 1 | 0 | 0 | 0 | 1 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 7 | 0 | 0 |
-| `computable/trig_adversarial/cos_f64_exact` | 5 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 4 | 0 | 0 |
-| `computable/trig_adversarial/cos_huge_pi_plus_offset` | 10 | 0 | 0 | 2 | 0 | 0 | 0 | 2 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 22 | 0 | 0 |
-| `computable/trig_adversarial/cos_medium` | 6 | 0 | 0 | 1 | 0 | 0 | 0 | 1 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 4 | 0 | 0 |
-| `computable/trig_adversarial/cos_tiny` | 2 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 |
-| `computable/trig_adversarial/sin_1e30` | 10 | 0 | 0 | 1 | 0 | 0 | 0 | 1 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 7 | 0 | 0 |
-| `computable/trig_adversarial/sin_1e6` | 10 | 0 | 0 | 1 | 0 | 0 | 0 | 1 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 7 | 0 | 0 |
-| `computable/trig_adversarial/sin_f64_exact` | 5 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 4 | 0 | 0 |
-| `computable/trig_adversarial/sin_huge_pi_plus_offset` | 9 | 0 | 0 | 1 | 0 | 0 | 0 | 1 | 0 | 7 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 22 | 0 | 0 |
-| `computable/trig_adversarial/sin_medium` | 5 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 4 | 0 | 0 |
-| `computable/trig_adversarial/sin_tiny` | 2 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 |
+| `computable/trig` | 11 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 7 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 13 | 0 | 0 |
+| `computable/trig/large` | 22 | 0 | 0 | 1 | 0 | 0 | 0 | 1 | 0 | 10 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 24 | 2 | 2 |
+| `computable/trig/large-exact-rational` | 75 | 0 | 0 | 6 | 0 | 0 | 0 | 6 | 0 | 31 | 2 | 2 | 0 | 0 | 0 | 23 | 0 | 45 | 1 | 0 |
+| `computable/trig_adversarial/cos_1e30` | 10 | 0 | 0 | 1 | 0 | 0 | 0 | 1 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 10 | 0 | 0 |
+| `computable/trig_adversarial/cos_1e6` | 10 | 0 | 0 | 1 | 0 | 0 | 0 | 1 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 10 | 0 | 0 |
+| `computable/trig_adversarial/cos_f64_exact` | 5 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 6 | 0 | 0 |
+| `computable/trig_adversarial/cos_huge_pi_plus_offset` | 10 | 0 | 0 | 2 | 0 | 0 | 0 | 2 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 32 | 0 | 0 |
+| `computable/trig_adversarial/cos_medium` | 6 | 0 | 0 | 1 | 0 | 0 | 0 | 1 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 6 | 0 | 0 |
+| `computable/trig_adversarial/cos_tiny` | 2 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 |
+| `computable/trig_adversarial/sin_1e30` | 10 | 0 | 0 | 1 | 0 | 0 | 0 | 1 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 10 | 0 | 0 |
+| `computable/trig_adversarial/sin_1e6` | 10 | 0 | 0 | 1 | 0 | 0 | 0 | 1 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 10 | 0 | 0 |
+| `computable/trig_adversarial/sin_f64_exact` | 5 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 6 | 0 | 0 |
+| `computable/trig_adversarial/sin_huge_pi_plus_offset` | 9 | 0 | 0 | 1 | 0 | 0 | 0 | 1 | 0 | 7 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 32 | 0 | 0 |
+| `computable/trig_adversarial/sin_medium` | 5 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 6 | 0 | 0 |
+| `computable/trig_adversarial/sin_tiny` | 2 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 |
 | `computable/trig_adversarial/tan_1e30` | 15 | 0 | 0 | 1 | 0 | 0 | 0 | 1 | 0 | 5 | 1 | 1 | 0 | 0 | 0 | 5 | 0 | 1 | 0 | 0 |
 | `computable/trig_adversarial/tan_1e6` | 15 | 0 | 0 | 1 | 0 | 0 | 0 | 1 | 0 | 5 | 1 | 1 | 0 | 0 | 0 | 5 | 0 | 1 | 0 | 0 |
 | `computable/trig_adversarial/tan_huge_pi_plus_offset` | 12 | 0 | 0 | 2 | 0 | 0 | 0 | 2 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 2 | 0 | 0 |
@@ -136,15 +136,15 @@ This table groups raw trace labels into Yap-aligned diagnostic buckets so scalar
 | `real/forward_hyperbolic/large` | 128 | 0 | 0 | 0 | 27 | 0 | 0 | 0 | 39 | 63 | 0 | 0 | 0 | 0 | 0 | 14 | 28 | 63 | 2 | 0 |
 | `real/forward_hyperbolic/small` | 54 | 0 | 0 | 6 | 11 | 0 | 0 | 2 | 13 | 35 | 0 | 0 | 0 | 0 | 0 | 4 | 8 | 16 | 1 | 0 |
 | `real/geometry_polynomial_substrate` | 339 | 0 | 0 | 2 | 36 | 4 | 0 | 23 | 30 | 263 | 0 | 0 | 0 | 0 | 0 | 38 | 5 | 149 | 19 | 15 |
-| `real/hyperbolic_log_exp` | 20 | 0 | 0 | 1 | 5 | 1 | 0 | 4 | 5 | 15 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 |
+| `real/hyperbolic_log_exp` | 22 | 0 | 0 | 1 | 5 | 1 | 0 | 4 | 5 | 17 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 |
 | `real/inverse/inverse_generic` | 12 | 0 | 0 | 0 | 2 | 1 | 0 | 1 | 1 | 10 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 1 | 1 |
 | `real/inverse_hyperbolic/exact_rational` | 31 | 0 | 0 | 0 | 9 | 0 | 0 | 0 | 11 | 24 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 20 | 3 | 1 |
 | `real/inverse_hyperbolic/sqrt` | 21 | 0 | 0 | 0 | 5 | 2 | 0 | 2 | 3 | 13 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 5 | 1 | 0 |
-| `real/inverse_trig` | 44 | 0 | 0 | 0 | 5 | 0 | 0 | 6 | 6 | 41 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 44 | 7 | 0 |
+| `real/inverse_trig` | 46 | 0 | 0 | 0 | 5 | 0 | 0 | 8 | 6 | 43 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 45 | 8 | 0 |
 | `real/inverse_trig/exact` | 31 | 0 | 0 | 0 | 6 | 1 | 0 | 1 | 5 | 22 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 6 | 5 | 2 |
-| `real/inverse_trig/mid-domain` | 48 | 0 | 0 | 7 | 4 | 0 | 0 | 11 | 4 | 45 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 22 | 5 | 1 |
+| `real/inverse_trig/mid-domain` | 49 | 0 | 0 | 7 | 4 | 0 | 0 | 12 | 4 | 46 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 21 | 4 | 1 |
 | `real/log/scaled_e` | 13 | 0 | 0 | 1 | 2 | 1 | 0 | 0 | 3 | 6 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 11 | 2 | 2 |
-| `real/normal_scientific_substrate` | 778 | 0 | 0 | 31 | 96 | 29 | 0 | 112 | 121 | 536 | 0 | 0 | 0 | 0 | 0 | 100 | 45 | 392 | 21 | 7 |
+| `real/normal_scientific_substrate` | 768 | 0 | 0 | 34 | 96 | 29 | 0 | 117 | 100 | 532 | 0 | 0 | 0 | 0 | 0 | 85 | 45 | 407 | 21 | 7 |
 | `real/pow/small_integer_exponent` | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 1 | 1 |
 | `real/pow/symbolic_negative_one` | 14 | 0 | 0 | 1 | 3 | 0 | 0 | 0 | 3 | 4 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 2 | 0 | 0 |
 | `real/pow_rational/direct_degree5` | 13 | 0 | 0 | 0 | 4 | 2 | 0 | 2 | 2 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 1 | 1 |
@@ -152,14 +152,14 @@ This table groups raw trace labels into Yap-aligned diagnostic buckets so scalar
 | `real/root_n/direct_degree5` | 6 | 0 | 0 | 0 | 2 | 1 | 0 | 1 | 1 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 |
 | `real/root_n/direct_degree9` | 6 | 0 | 0 | 0 | 2 | 1 | 0 | 1 | 1 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 |
 | `real/root_n/fallback_degree10` | 23 | 0 | 0 | 0 | 4 | 2 | 0 | 2 | 2 | 17 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 15 | 5 | 4 |
-| `real/sign_until/eighth_root_near_dyadic_floor_64` | 18 | 0 | 0 | 0 | 4 | 1 | 0 | 1 | 8 | 7 | 0 | 0 | 0 | 2 | 0 | 0 | 1 | 7 | 1 | 0 |
-| `real/sign_until/many_digits_c10_zero_floor_2048` | 75 | 0 | 0 | 0 | 10 | 3 | 0 | 3 | 16 | 46 | 0 | 0 | 0 | 4 | 0 | 6 | 5 | 97 | 0 | 0 |
-| `real/sign_until/ramanujan_one_zero_floor_2048` | 195 | 0 | 0 | 0 | 14 | 5 | 0 | 15 | 19 | 163 | 0 | 0 | 0 | 4 | 0 | 38 | 6 | 167 | 0 | 0 |
-| `real/sign_until/ramanujan_two_zero_floor_2048` | 153 | 0 | 0 | 0 | 12 | 4 | 0 | 5 | 21 | 119 | 0 | 0 | 0 | 4 | 0 | 18 | 4 | 82 | 3 | 3 |
+| `real/sign_until/eighth_root_near_dyadic_floor_64` | 18 | 0 | 0 | 0 | 4 | 1 | 0 | 1 | 8 | 7 | 0 | 0 | 0 | 2 | 0 | 0 | 1 | 8 | 1 | 0 |
+| `real/sign_until/many_digits_c10_zero_floor_2048` | 75 | 0 | 0 | 0 | 10 | 3 | 0 | 3 | 16 | 46 | 0 | 0 | 0 | 4 | 0 | 6 | 5 | 100 | 0 | 0 |
+| `real/sign_until/ramanujan_one_zero_floor_2048` | 195 | 0 | 0 | 0 | 14 | 5 | 0 | 15 | 19 | 163 | 0 | 0 | 0 | 4 | 0 | 38 | 6 | 169 | 0 | 0 |
+| `real/sign_until/ramanujan_two_zero_floor_2048` | 153 | 0 | 0 | 0 | 12 | 4 | 0 | 5 | 21 | 119 | 0 | 0 | 0 | 4 | 0 | 18 | 4 | 84 | 3 | 3 |
 | `real/sqrt_oversized_rational_fallback` | 9 | 0 | 0 | 1 | 2 | 1 | 0 | 1 | 1 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 6 | 0 | 0 |
 | `real/sqrt_scaled_exp` | 16 | 0 | 0 | 1 | 3 | 1 | 0 | 0 | 4 | 8 | 0 | 0 | 0 | 0 | 0 | 2 | 2 | 15 | 0 | 0 |
 | `real/sqrt_scaled_rational` | 7 | 0 | 0 | 0 | 2 | 1 | 0 | 1 | 1 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 |
-| `real/stable_scalar_substrate` | 233 | 0 | 0 | 7 | 20 | 3 | 0 | 25 | 21 | 188 | 0 | 0 | 0 | 0 | 0 | 10 | 6 | 107 | 17 | 16 |
+| `real/stable_scalar_substrate` | 239 | 0 | 0 | 7 | 20 | 3 | 0 | 25 | 21 | 194 | 0 | 0 | 0 | 0 | 0 | 13 | 6 | 125 | 20 | 19 |
 | `real/structural_queries` | 19 | 0 | 0 | 1 | 2 | 0 | 0 | 0 | 3 | 13 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 22 | 2 | 2 |
 | `real/trig/general` | 22 | 0 | 0 | 0 | 3 | 0 | 0 | 3 | 3 | 22 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 17 | 1 | 0 |
 | `real/trig/large` | 13 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 2 | 13 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 21 | 0 | 0 |
@@ -376,6 +376,7 @@ This table groups raw trace labels into Yap-aligned diagnostic buckets so scalar
 | `computable/inverse_trig` | `computable` | `constructor` | `shared-constant-wrapper` | 1 |
 | `computable/inverse_trig` | `rational` | `add` | `word-sized` | 1 |
 | `computable/inverse_trig` | `rational` | `arithmetic-reuse` | `first-observation` | 1 |
+| `computable/inverse_trig` | `rational` | `comparison` | `dyadic-borrowed-digits` | 1 |
 | `computable/inverse_trig` | `rational` | `word-result` | `zero` | 1 |
 | `computable/inverse_trig/mid-domain` | `computable` | `acos` | `positive-rational-deferred` | 1 |
 | `computable/inverse_trig/mid-domain` | `computable` | `asin` | `positive-rational-deferred` | 1 |
@@ -395,7 +396,7 @@ This table groups raw trace labels into Yap-aligned diagnostic buckets so scalar
 | `computable/inverse_trig/mid-domain` | `computable_approx` | `atan` | `exact-rational-reduction` | 1 |
 | `computable/inverse_trig/mid-domain` | `computable_approx` | `atan` | `two-thirds-anchor-shared` | 1 |
 | `computable/inverse_trig/mid-domain` | `computable_approx` | `ln` | `binary-scaled-rational` | 1 |
-| `computable/inverse_trig/mid-domain` | `rational` | `comparison` | `dyadic-borrowed-digits` | 3 |
+| `computable/inverse_trig/mid-domain` | `rational` | `comparison` | `dyadic-borrowed-digits` | 4 |
 | `computable/inverse_trig/mid-domain` | `rational` | `comparison` | `word-sized` | 9 |
 | `computable/inverse_trig/mid-domain` | `rational` | `div` | `word-sized` | 3 |
 | `computable/inverse_trig/mid-domain` | `rational` | `mul-div` | `proven-reduced-word-product` | 3 |
@@ -405,9 +406,9 @@ This table groups raw trace labels into Yap-aligned diagnostic buckets so scalar
 | `computable/inverse_trig_adversarial/acos_mid` | `computable` | `acos` | `positive-rational-deferred` | 1 |
 | `computable/inverse_trig_adversarial/acos_mid` | `computable` | `constructor` | `acos-positive-rational-deferred` | 1 |
 | `computable/inverse_trig_adversarial/acos_mid` | `computable_approx` | `acos` | `small-rational-residual` | 1 |
-| `computable/inverse_trig_adversarial/acos_mid` | `rational` | `comparison` | `word-sized` | 1 |
+| `computable/inverse_trig_adversarial/acos_mid` | `rational` | `comparison` | `word-sized` | 2 |
 | `computable/inverse_trig_adversarial/acos_mid` | `rational` | `div` | `word-sized` | 1 |
-| `computable/inverse_trig_adversarial/acos_mid` | `rational` | `retained-facts` | `non-dyadic-hit` | 1 |
+| `computable/inverse_trig_adversarial/acos_mid` | `rational` | `retained-facts` | `non-dyadic-hit` | 2 |
 | `computable/inverse_trig_adversarial/acos_mid` | `rational` | `word-reduction` | `other-small-odd-denominator` | 1 |
 | `computable/inverse_trig_adversarial/acos_mid` | `rational` | `word-result` | `cached-small-general-fraction` | 1 |
 | `computable/inverse_trig_adversarial/acos_near_minus_one` | `computable` | `acos` | `negative-rational-deferred` | 1 |
@@ -415,7 +416,7 @@ This table groups raw trace labels into Yap-aligned diagnostic buckets so scalar
 | `computable/inverse_trig_adversarial/acos_near_minus_one` | `computable` | `constructor` | `cached-pi` | 1 |
 | `computable/inverse_trig_adversarial/acos_near_minus_one` | `computable` | `constructor` | `shared-constant-wrapper` | 1 |
 | `computable/inverse_trig_adversarial/acos_near_minus_one` | `computable_approx` | `acos` | `small-rational-residual` | 1 |
-| `computable/inverse_trig_adversarial/acos_near_minus_one` | `rational` | `comparison` | `word-sized` | 1 |
+| `computable/inverse_trig_adversarial/acos_near_minus_one` | `rational` | `comparison` | `word-sized` | 2 |
 | `computable/inverse_trig_adversarial/acos_near_minus_one` | `rational` | `div` | `word-sized` | 1 |
 | `computable/inverse_trig_adversarial/acos_near_minus_one` | `rational` | `neg` | `retained` | 1 |
 | `computable/inverse_trig_adversarial/acos_near_minus_one` | `rational` | `word-reduction` | `other-word-odd-denominator` | 1 |
@@ -423,8 +424,9 @@ This table groups raw trace labels into Yap-aligned diagnostic buckets so scalar
 | `computable/inverse_trig_adversarial/acos_near_one` | `computable` | `acos` | `positive-rational-deferred` | 1 |
 | `computable/inverse_trig_adversarial/acos_near_one` | `computable` | `constructor` | `acos-positive-rational-deferred` | 1 |
 | `computable/inverse_trig_adversarial/acos_near_one` | `computable_approx` | `acos` | `small-rational-residual` | 1 |
-| `computable/inverse_trig_adversarial/acos_near_one` | `rational` | `comparison` | `word-sized` | 1 |
+| `computable/inverse_trig_adversarial/acos_near_one` | `rational` | `comparison` | `word-sized` | 2 |
 | `computable/inverse_trig_adversarial/acos_near_one` | `rational` | `div` | `word-sized` | 1 |
+| `computable/inverse_trig_adversarial/acos_near_one` | `rational` | `retained-facts` | `non-dyadic-hit` | 1 |
 | `computable/inverse_trig_adversarial/acos_near_one` | `rational` | `word-reduction` | `other-word-odd-denominator` | 1 |
 | `computable/inverse_trig_adversarial/acos_near_one` | `rational` | `word-result` | `small-general-fraction` | 1 |
 | `computable/inverse_trig_adversarial/acos_tiny` | `computable` | `acos` | `tiny-via-asin` | 1 |
@@ -435,6 +437,7 @@ This table groups raw trace labels into Yap-aligned diagnostic buckets so scalar
 | `computable/inverse_trig_adversarial/acos_tiny` | `computable` | `constructor` | `shared-constant-wrapper` | 1 |
 | `computable/inverse_trig_adversarial/acos_tiny` | `rational` | `add` | `word-sized` | 1 |
 | `computable/inverse_trig_adversarial/acos_tiny` | `rational` | `arithmetic-reuse` | `first-observation` | 1 |
+| `computable/inverse_trig_adversarial/acos_tiny` | `rational` | `comparison` | `word-sized` | 1 |
 | `computable/inverse_trig_adversarial/acos_tiny` | `rational` | `word-result` | `zero` | 1 |
 | `computable/inverse_trig_adversarial/acos_zero` | `computable` | `acos` | `exact-zero-half-pi` | 1 |
 | `computable/inverse_trig_adversarial/acos_zero` | `computable` | `constructor` | `cached-pi` | 1 |
@@ -1513,6 +1516,7 @@ This table groups raw trace labels into Yap-aligned diagnostic buckets so scalar
 | `real/hyperbolic_log_exp` | `computable` | `constructor` | `rational-node` | 5 |
 | `real/hyperbolic_log_exp` | `computable` | `exp` | `structural-small-prescaled` | 1 |
 | `real/hyperbolic_log_exp` | `computable` | `ln` | `exact-rational-direct-ln1p` | 1 |
+| `real/hyperbolic_log_exp` | `computable` | `normal_form` | `rational-quotient` | 2 |
 | `real/hyperbolic_log_exp` | `rational` | `comparison` | `dyadic-borrowed-digits` | 2 |
 | `real/hyperbolic_log_exp` | `real` | `acosh` | `near-one-deferred-node` | 1 |
 | `real/hyperbolic_log_exp` | `real` | `asinh` | `rational-near-zero-deferred-node` | 1 |
@@ -1576,7 +1580,7 @@ This table groups raw trace labels into Yap-aligned diagnostic buckets so scalar
 | `real/inverse_trig` | `computable` | `constructor` | `shared-constant-wrapper` | 1 |
 | `real/inverse_trig` | `rational` | `add` | `word-sized` | 1 |
 | `real/inverse_trig` | `rational` | `arithmetic-reuse` | `first-observation` | 1 |
-| `real/inverse_trig` | `rational` | `comparison` | `dyadic-borrowed-digits` | 6 |
+| `real/inverse_trig` | `rational` | `comparison` | `dyadic-borrowed-digits` | 8 |
 | `real/inverse_trig` | `rational` | `word-result` | `zero` | 1 |
 | `real/inverse_trig` | `real` | `acos` | `rational-computable` | 2 |
 | `real/inverse_trig` | `real` | `asin` | `rational-computable` | 2 |
@@ -1608,7 +1612,7 @@ This table groups raw trace labels into Yap-aligned diagnostic buckets so scalar
 | `real/inverse_trig/mid-domain` | `computable` | `constructor` | `rational-node` | 7 |
 | `real/inverse_trig/mid-domain` | `computable` | `ln` | `exact-rational-binary-scaled-ln1p` | 1 |
 | `real/inverse_trig/mid-domain` | `computable` | `structural` | `quadratic-surd` | 2 |
-| `real/inverse_trig/mid-domain` | `rational` | `comparison` | `dyadic-borrowed-digits` | 4 |
+| `real/inverse_trig/mid-domain` | `rational` | `comparison` | `dyadic-borrowed-digits` | 5 |
 | `real/inverse_trig/mid-domain` | `rational` | `comparison` | `word-sized` | 7 |
 | `real/inverse_trig/mid-domain` | `rational` | `div` | `word-sized` | 1 |
 | `real/inverse_trig/mid-domain` | `rational` | `mul-div` | `proven-reduced-word-product` | 1 |
@@ -1638,29 +1642,29 @@ This table groups raw trace labels into Yap-aligned diagnostic buckets so scalar
 | `real/normal_scientific_substrate` | `computable` | `constructor` | `cached-e-internal` | 1 |
 | `real/normal_scientific_substrate` | `computable` | `constructor` | `cached-inv-pi` | 1 |
 | `real/normal_scientific_substrate` | `computable` | `constructor` | `cached-pi` | 7 |
-| `real/normal_scientific_substrate` | `computable` | `constructor` | `one` | 12 |
-| `real/normal_scientific_substrate` | `computable` | `constructor` | `rational-integer-canonicalized` | 29 |
-| `real/normal_scientific_substrate` | `computable` | `constructor` | `rational-node` | 19 |
+| `real/normal_scientific_substrate` | `computable` | `constructor` | `one` | 9 |
+| `real/normal_scientific_substrate` | `computable` | `constructor` | `rational-integer-canonicalized` | 24 |
+| `real/normal_scientific_substrate` | `computable` | `constructor` | `rational-node` | 15 |
 | `real/normal_scientific_substrate` | `computable` | `constructor` | `rational-one-canonicalized` | 3 |
-| `real/normal_scientific_substrate` | `computable` | `constructor` | `rational-zero-canonicalized` | 8 |
+| `real/normal_scientific_substrate` | `computable` | `constructor` | `rational-zero-canonicalized` | 5 |
 | `real/normal_scientific_substrate` | `computable` | `constructor` | `shared-constant-wrapper` | 16 |
 | `real/normal_scientific_substrate` | `computable` | `constructor` | `shared-log-constant-probe` | 1 |
 | `real/normal_scientific_substrate` | `computable` | `constructor` | `shared-sqrt-constant-probe` | 4 |
-| `real/normal_scientific_substrate` | `computable` | `constructor` | `zero` | 8 |
+| `real/normal_scientific_substrate` | `computable` | `constructor` | `zero` | 5 |
 | `real/normal_scientific_substrate` | `computable` | `exp` | `bounded-integer-e-power` | 1 |
 | `real/normal_scientific_substrate` | `computable` | `exp` | `ln2-range-reduction` | 2 |
 | `real/normal_scientific_substrate` | `computable` | `exp` | `prescaled-kernel` | 2 |
 | `real/normal_scientific_substrate` | `computable` | `exp` | `structural-small-prescaled` | 8 |
 | `real/normal_scientific_substrate` | `computable` | `ln` | `prescaled-ln1p-kernel` | 2 |
 | `real/normal_scientific_substrate` | `computable` | `ln` | `sqrt-range-reduction` | 1 |
-| `real/normal_scientific_substrate` | `computable` | `sign_until` | `exact-sign-cache` | 21 |
+| `real/normal_scientific_substrate` | `computable` | `sign_until` | `exact-sign-cache` | 6 |
 | `real/normal_scientific_substrate` | `computable` | `sqrt` | `generic-sqrt-node` | 14 |
 | `real/normal_scientific_substrate` | `computable` | `structural_facts` | `exact-sign-cache` | 8 |
 | `real/normal_scientific_substrate` | `computable` | `zero_status` | `exact-sign-cache` | 3 |
 | `real/normal_scientific_substrate` | `rational` | `add` | `word-sized` | 4 |
 | `real/normal_scientific_substrate` | `rational` | `arithmetic-reuse` | `first-observation` | 11 |
-| `real/normal_scientific_substrate` | `rational` | `comparison` | `dyadic-borrowed-digits` | 6 |
-| `real/normal_scientific_substrate` | `rational` | `comparison` | `word-sized` | 23 |
+| `real/normal_scientific_substrate` | `rational` | `comparison` | `dyadic-borrowed-digits` | 8 |
+| `real/normal_scientific_substrate` | `rational` | `comparison` | `word-sized` | 26 |
 | `real/normal_scientific_substrate` | `rational` | `div` | `word-sized` | 4 |
 | `real/normal_scientific_substrate` | `rational` | `inverse` | `retained` | 6 |
 | `real/normal_scientific_substrate` | `rational` | `linear` | `retained-difference` | 3 |
@@ -1670,7 +1674,7 @@ This table groups raw trace labels into Yap-aligned diagnostic buckets so scalar
 | `real/normal_scientific_substrate` | `rational` | `mul-div` | `proven-reduced-word-product` | 5 |
 | `real/normal_scientific_substrate` | `rational` | `powi` | `retained-product-chain` | 3 |
 | `real/normal_scientific_substrate` | `rational` | `powi` | `word-sized` | 3 |
-| `real/normal_scientific_substrate` | `rational` | `retained-facts` | `non-dyadic-hit` | 15 |
+| `real/normal_scientific_substrate` | `rational` | `retained-facts` | `non-dyadic-hit` | 18 |
 | `real/normal_scientific_substrate` | `rational` | `square_extraction` | `retained-reduction` | 3 |
 | `real/normal_scientific_substrate` | `rational` | `square_extraction` | `reuse-observed` | 1 |
 | `real/normal_scientific_substrate` | `rational` | `sub` | `word-sized` | 7 |
@@ -1694,7 +1698,7 @@ This table groups raw trace labels into Yap-aligned diagnostic buckets so scalar
 | `real/normal_scientific_substrate` | `real` | `certified_sign_until` | `structural-facts` | 29 |
 | `real/normal_scientific_substrate` | `real` | `constructor` | `cached-pi` | 6 |
 | `real/normal_scientific_substrate` | `real` | `constructor` | `one` | 19 |
-| `real/normal_scientific_substrate` | `real` | `constructor` | `rational` | 104 |
+| `real/normal_scientific_substrate` | `real` | `constructor` | `rational` | 119 |
 | `real/normal_scientific_substrate` | `real` | `constructor` | `zero` | 4 |
 | `real/normal_scientific_substrate` | `real` | `definitely_zero` | `rational-sign` | 17 |
 | `real/normal_scientific_substrate` | `real` | `div` | `const-product-sqrt` | 2 |
@@ -1948,7 +1952,7 @@ This table groups raw trace labels into Yap-aligned diagnostic buckets so scalar
 | `real/sqrt_scaled_rational` | `real` | `structural_facts` | `exact-rational` | 1 |
 | `real/stable_scalar_substrate` | `computable` | `constructor` | `one` | 4 |
 | `real/stable_scalar_substrate` | `computable` | `constructor` | `rational-integer-canonicalized` | 15 |
-| `real/stable_scalar_substrate` | `computable` | `constructor` | `rational-node` | 12 |
+| `real/stable_scalar_substrate` | `computable` | `constructor` | `rational-node` | 15 |
 | `real/stable_scalar_substrate` | `computable` | `constructor` | `rational-one-canonicalized` | 1 |
 | `real/stable_scalar_substrate` | `computable` | `constructor` | `shared-constant-wrapper` | 4 |
 | `real/stable_scalar_substrate` | `computable` | `exp` | `ln2-range-reduction` | 4 |
@@ -1969,11 +1973,11 @@ This table groups raw trace labels into Yap-aligned diagnostic buckets so scalar
 | `real/stable_scalar_substrate` | `rational` | `sub` | `word-sized` | 2 |
 | `real/stable_scalar_substrate` | `rational` | `word-reduction` | `mixed-357-smooth-denominator` | 1 |
 | `real/stable_scalar_substrate` | `rational` | `word-reduction` | `power-of-five-denominator` | 2 |
-| `real/stable_scalar_substrate` | `rational` | `word-result` | `cached-small-general-fraction` | 5 |
+| `real/stable_scalar_substrate` | `rational` | `word-result` | `cached-small-general-fraction` | 8 |
 | `real/stable_scalar_substrate` | `rational` | `word-result` | `cached-small-integer` | 1 |
-| `real/stable_scalar_substrate` | `rational` | `word-result` | `small-general-fraction` | 14 |
+| `real/stable_scalar_substrate` | `rational` | `word-result` | `small-general-fraction` | 11 |
 | `real/stable_scalar_substrate` | `rational_algorithm` | `exact-fractional-remainder` | `backend-single-limb` | 1 |
-| `real/stable_scalar_substrate` | `rational_algorithm` | `gcd` | `binary-word` | 16 |
+| `real/stable_scalar_substrate` | `rational_algorithm` | `gcd` | `binary-word` | 19 |
 | `real/stable_scalar_substrate` | `rational_algorithm` | `root-extraction` | `newton-nth-root` | 3 |
 | `real/stable_scalar_substrate` | `real` | `add` | `generic-computable` | 2 |
 | `real/stable_scalar_substrate` | `real` | `add` | `same-symbolic-basis` | 2 |

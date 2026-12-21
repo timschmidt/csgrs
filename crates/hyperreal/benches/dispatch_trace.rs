@@ -14,13 +14,13 @@
 //! Results and counts are diagnostic, not asserted mathematical expectations or
 //! coverage certificates. Many calls unwrap errors; approximation and sign floors
 //! are not total-work limits, and no cancellation/timeout policy is installed.
-//! The report is overwritten in the current directory unless the skip variable
-//! is present. The final status message does not certify a successful write.
+//! Only benchmark mode publishes a nonempty report in the current directory.
+//! Set `HYPERREAL_SKIP_BENCHMARK_REPORTS` to sample without replacing it.
 use std::collections::BTreeMap;
 use std::env;
-use std::fs;
 use std::hint::black_box;
 use std::ops::Neg;
+use std::path::Path;
 
 use hyperreal::{Computable, Rational, Real};
 use num::{BigInt, BigUint};
@@ -1824,21 +1824,25 @@ fn collect_rows(filters: &[String]) -> BTreeMap<String, hyperreal::dispatch_trac
     rows
 }
 
-/// Overwrite `dispatch_trace.md` in the current directory with diagnostic Markdown.
+/// Stage the selected diagnostic rows beside `dispatch_trace.md` and replace it
+/// only after a successful write. A filtered run replaces the whole file.
 ///
-/// Presence of `HYPERREAL_SKIP_BENCHMARK_REPORTS`, even with an empty value, returns
-/// before rendering or writing. Otherwise buffer the whole report, order rows by
-/// the supplied map, and write correlation summaries plus raw dispatch tuples in
+/// Buffer the whole report, order rows by the supplied map, and write
+/// correlation summaries plus raw dispatch tuples in
 /// the snapshot's vector order. Rational detail is projected to the summary's
 /// temporary/reduction/GCD totals; not every retained rational statistic is emitted.
 /// Labels are inserted without Markdown escaping.
 ///
-/// The write is non-atomic and unlocked, can replace an existing report with an
-/// empty/subset report, and logs I/O failure to stderr rather than returning it.
-/// It does not validate trace provenance, outcomes, completeness or count totals.
-fn write_report(rows: &BTreeMap<String, hyperreal::dispatch_trace::TraceSnapshot>) {
-    if env::var_os("HYPERREAL_SKIP_BENCHMARK_REPORTS").is_some() {
-        return;
+/// Reject an empty selection and propagate publication failures. No validation
+/// of trace provenance, outcomes, completeness or count totals is performed.
+fn write_report(
+    rows: &BTreeMap<String, hyperreal::dispatch_trace::TraceSnapshot>,
+) -> std::io::Result<()> {
+    if rows.is_empty() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "no dispatch trace samples",
+        ));
     }
     let mut out = String::new();
     out.push_str("# Hyperreal Dispatch Trace\n\n");
@@ -1888,22 +1892,20 @@ fn write_report(rows: &BTreeMap<String, hyperreal::dispatch_trace::TraceSnapshot
         }
     }
 
-    if let Err(error) = fs::write("dispatch_trace.md", out) {
-        eprintln!("failed to update dispatch_trace.md: {error}");
-    }
+    perf_atlas::benchmark_report::write_snapshot(Path::new("dispatch_trace.md"), &out)
 }
 
 /// Read substring filters, collect trace samples and request a report write.
 ///
 /// Discard empty arguments and all arguments starting with `-`; combine remaining
-/// strings with OR. There is no option parser, exact-match mode or special smoke
-/// flag: `--test` alone selects the full catalogue. Non-Unicode arguments can panic
+/// strings with OR. There is no exact-match mode. `--test` alone samples
+/// the full catalogue without writing. Non-Unicode arguments can panic
 /// in `env::args`. Progress and the final row count go to stderr.
 ///
-/// The final "updated" message is unconditional even when the skip guard prevents
-/// writing or an I/O error occurred. Sample panics propagate and prevent reaching
-/// that message; the program adds no timeout or cancellation handler.
-fn main() {
+/// Publication requires `--bench`, no `--test`, `--list` or `--help`, and an
+/// absent skip variable. Only a successful write earns the update message.
+/// Sample panics propagate. There is no timeout or cancellation handler.
+fn main() -> std::io::Result<()> {
     let filters: Vec<String> = env::args()
         .skip(1)
         .filter(|arg| !arg.is_empty() && !arg.starts_with('-'))
@@ -1915,6 +1917,13 @@ fn main() {
     }
 
     let rows = collect_rows(&filters);
-    write_report(&rows);
+    if env::var_os("HYPERREAL_SKIP_BENCHMARK_REPORTS").is_some()
+        || perf_atlas::benchmark_report::metadata_only_invocation()
+    {
+        eprintln!("sampled {} trace rows without writing a report", rows.len());
+        return Ok(());
+    }
+    write_report(&rows)?;
     eprintln!("updated dispatch_trace.md from {} trace rows", rows.len());
+    Ok(())
 }

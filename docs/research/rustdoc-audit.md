@@ -44176,6 +44176,66 @@ Local evidence branch `rustdoc-cancel-scopes-20261221` at
 `d39155ae35b463cac1653b72232cab28400a5d12` retains `docs/evidence/2026-12-21-cancel-scopes`
 (86 files, 875,375 bytes, digest `774863cb22c222957ef366d86713998ccd5254dd505229a1310a8eb3703b3b05`).
 
+## Dispatch report publication and command coverage (21 December 2026)
+
+At `560489e70f2d8a43c8f219e8507e6f990495b3c5`, a 1 KiB output limit truncated
+all three reports (P6, P10, P35–P37). Hyperreal and Hyperlimit exited
+successfully. Hyperreal printed an update even after a failed or skipped
+write. Hypertri panicked. An unmatched scalar filter published an empty
+report. An explicit predicate trace request without the feature silently
+succeeded. All three could overwrite reports on test invocations.
+
+- `crates/hyperreal/benches/dispatch_trace.rs` and
+  `crates/hypertri/benches/dispatch_trace.rs` publish only in benchmark
+  mode with reporting enabled. The scalar runner refuses an empty
+  publication and acknowledges only completed writes.
+- `crates/hyperlimit/benches/predicates.rs` retains both explicit flags
+  with or without `--bench`. It respects the skip variable and metadata
+  flags. `crates/hyperlimit/benches/dispatch_trace.rs` returns errors
+  for missing counters, empty rows and failed writes.
+- Each uses the existing staged snapshot writer. The five
+  DispatchReports cases in `scripts/test-benchmark-driver.py` exercise
+  the release binaries in temporary directories, check previous bytes,
+  staging cleanup, status and recovery, and compare complete reports.
+  In `crates/hyperreal/PERFORMANCE.md`, the library benchmark required
+  `simple` and the three mathbench commands needed the sibling package.
+  Reproduced both Cargo errors from the documented directory. Checked
+  targets and required features against the manifests and compiled
+  both mathbench modes and the library benchmark.
+
+Reconciled all emitted dispatch labels against the overlapping category
+rules. The optimized parent and final outputs are byte identical.
+
+| Report | Workloads | Raw paths | Dispatch events |
+| --- | ---: | ---: | ---: |
+| `crates/hyperreal/dispatch_trace.md` | 156 | 1,890 | 7,125 |
+| `crates/hyperlimit/dispatch_trace.md` | 32 | 91 | 39,379 |
+| `crates/hypertri/dispatch_trace.md` | 4 | 51 | 448 |
+
+Updated 38 stale scalar summaries and the corresponding paths. The
+separate rational counters cannot be inferred from the path labels.
+Checked all 73 predicate operation totals, predicate reducer rows,
+scalar console path counts and triangulation console counters.
+No timing or geometric completion claim. The shared writer increased
+development binary text by 59,925 bytes for Hyperreal and 60,177 for
+Hypertri. No production target changed.
+
+Passed 12 shared report and ten scalar trace tests, focused Clippy,
+formatting, and WASI compilation for predicates and triangulation.
+Bare benchmark Rustdoc omitted dependencies. With matching Cargo check
+artifacts, private JSON and HTML passed with warnings denied. All 28
+scalar and five triangulation items have direct prose. In predicate
+builds with default features, dispatch tracing and all features,
+respectively 132/133, 136/137 and 139/140 have direct prose. Each
+remaining item is the derived clone method. Checked its rendered
+description and documented the recipe choice on the owner. Restored
+the private writer wrapper after an alias disappeared from the HTML.
+All 115 integration hashes still matched. Full workflows were waived.
+
+Local evidence branch `rustdoc-trace-publication-20261221` at
+`f95e5de6cb13b898c47c0cb2f97c2932c643326a` retains `docs/evidence/2026-12-21-trace-publication`
+(65 files, 1,217,873 bytes, digest `9948c197f537f868aa21f0843e75421fce3e58e7df14470a20684ab7d2f3cc42`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

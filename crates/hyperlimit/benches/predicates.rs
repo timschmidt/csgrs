@@ -96,6 +96,8 @@ type RawIncircle2Case = (RawPoint2, RawPoint2, RawPoint2, RawPoint2);
 type RawInsphere3Case = (RawPoint3, RawPoint3, RawPoint3, RawPoint3, RawPoint3);
 
 /// Select the easy or nominally near-degenerate fixture recipe, without certifying its geometry.
+/// Copying or cloning preserves only this choice. It neither generates a new
+/// case nor duplicates any prepared coordinates or predicate evidence.
 #[derive(Clone, Copy)]
 enum Workload {
     /// Broadly separated or ordinary generated coordinates; no uniform condition-number guarantee.
@@ -3986,16 +3988,19 @@ fn segment3_intersection_score(outcome: PredicateOutcome<Segment3Intersection>) 
 ///
 /// Either exact trace flag enables tracing and installs a never-matching benchmark
 /// filter without parsing other Criterion CLI settings. Fixture construction and
-/// registration still run, and enabled trace callbacks execute; writing dispatch
-/// output is feature-dependent and does not consult the benchmark-report skip flag.
-/// Without dispatch-trace the trace-only path collects/writes nothing.
+/// registration still run and enabled trace callbacks execute. The explicit
+/// flags work without `--bench`. An exact `--test`, `--list`, `--help` or
+/// the presence of `HYPERLIMIT_SKIP_BENCHMARK_REPORTS` suppresses writing.
+/// Otherwise a missing trace feature, empty sample or write failure exits
+/// unsuccessfully without replacing an existing snapshot.
 ///
 /// Normal mode configures Criterion from argv, registers groups, prints its final
-/// summary, and optionally rewrites benchmarks.md from stored results. Report errors
+/// summary, and optionally rewrites benchmarks.md from stored results. Timing report errors
 /// are logged, not returned as a failure status. Setup or expectation panics propagate;
 /// no whole-run resource limit or result validation is added.
-fn main() {
-    let trace_only = std::env::args()
+fn main() -> std::io::Result<()> {
+    let trace_only = std::env::args_os()
+        .skip(1)
         .any(|arg| arg == "--write-dispatch-trace-md" || arg == "--dispatch-trace-only");
     if trace_only {
         begin_dispatch_trace_run();
@@ -4008,7 +4013,13 @@ fn main() {
     };
     bench_predicates(&mut criterion);
     if trace_only {
-        write_dispatch_trace_report();
+        if std::env::var_os("HYPERLIMIT_SKIP_BENCHMARK_REPORTS").is_none()
+            && !std::env::args_os()
+                .skip(1)
+                .any(|arg| arg == "--test" || arg == "--list" || arg == "--help")
+        {
+            write_dispatch_trace_report()?;
+        }
     } else {
         criterion.final_summary();
 
@@ -4025,4 +4036,5 @@ fn main() {
             }
         }
     }
+    Ok(())
 }

@@ -3,8 +3,8 @@
 //! With dispatch-trace, records calling-thread events outside Criterion timing
 //! loops and retains named snapshots for a Markdown report. The global row map
 //! persists between run-start and write calls; workers need their own tracing
-//! arrangement. Without the feature, callbacks are not invoked and no report is
-//! written. Samples are diagnostic observations, not correctness, certainty, or
+//! arrangement. Without the feature, callbacks are not invoked and an explicit
+//! write request fails. Samples are diagnostic observations, not correctness, certainty, or
 //! completed-workload evidence. Timing comparisons require non-tracing builds.
 
 #![allow(dead_code, unused_imports)]
@@ -16,8 +16,8 @@
 #[cfg(feature = "dispatch-trace")]
 mod enabled {
     use std::collections::BTreeMap;
-    use std::fs;
     use std::hint::black_box;
+    use std::path::Path;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Mutex, OnceLock};
 
@@ -96,24 +96,27 @@ mod enabled {
 
     /// Overwrite dispatch_trace.md in the current working directory from all retained rows.
     ///
-    /// An empty map leaves any existing file untouched. Holds the global map mutex
+    /// An empty map returns an error before publication. Holds the global map mutex
     /// through formatting and file I/O, emits rows in name order, and keeps them afterward.
     /// Correlation categories may overlap; operation summaries group labels, and rational
     /// peak operand bits are not a heap-memory measurement. No timing or completion
     /// certificate is produced. Row/label text is inserted without Markdown escaping.
     ///
-    /// The direct write is not atomic; errors are printed to stderr without being
-    /// returned, and a failed write can leave partial output. Calling this function does
-    /// not require the run flag to be enabled.
+    /// Stage the full snapshot beside its destination. A failed write returns
+    /// the I/O error and leaves any previous report intact. Calling this function
+    /// does not require the run flag to be enabled.
     ///
     /// # Panics
     ///
     /// Panics on a poisoned row mutex. Formatting while holding the lock can poison it
     /// if it unwinds; there is no recovery path here.
-    pub fn write_report() {
+    pub fn write_report() -> std::io::Result<()> {
         let rows = rows().lock().expect("dispatch trace rows lock poisoned");
         if rows.is_empty() {
-            return;
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "no dispatch trace samples",
+            ));
         }
 
         let mut out = String::new();
@@ -186,9 +189,7 @@ mod enabled {
             ));
         }
 
-        if let Err(error) = fs::write("dispatch_trace.md", out) {
-            eprintln!("failed to update dispatch_trace.md: {error}");
-        }
+        perf_atlas::benchmark_report::write_snapshot(Path::new("dispatch_trace.md"), &out)
     }
 }
 
@@ -220,8 +221,13 @@ mod enabled {
         let _ = sample;
     }
 
-    /// No-op report writer when dispatch-trace is disabled; leaves any existing file untouched.
-    pub fn write_report() {}
+    /// Reject explicit requests when the executable lacks the counters.
+    pub fn write_report() -> std::io::Result<()> {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "enable the dispatch-trace feature",
+        ))
+    }
 }
 
 /// Case-sampling alias selecting the enabled recorder or disabled no-op implementation.
@@ -239,10 +245,8 @@ pub(crate) fn begin_dispatch_trace_run() {
     enabled::begin_trace_run();
 }
 
-/// Write retained trace rows through the feature-backed reporter, or do nothing without tracing.
-///
-/// Inherits current-directory output, retained-state, logging, and panic behavior
-/// from the enabled report writer; no result or completion receipt is returned.
-pub(crate) fn write_dispatch_trace_report() {
-    enabled::write_report();
+/// Publish the retained rows or return a feature, empty-sample or I/O error.
+/// The enabled writer keeps the rows and holds their lock through publication.
+pub(crate) fn write_dispatch_trace_report() -> std::io::Result<()> {
+    enabled::write_report()
 }

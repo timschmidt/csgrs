@@ -5,18 +5,21 @@ These notes are hand-maintained profiling anchors. `benchmarks.md` and
 targets, the important dispatch paths behind them, and the goals to preserve or
 improve during later optimization work.
 
-Every Criterion benchmark binary refreshes the complete, unfiltered catalogue
-in `benchmarks.md` after it runs. `cargo run --example write_benchmarks_md`
-rebuilds that catalogue from all stored Criterion output without rerunning a
-timing suite; comparative implementations are also grouped with relative-time
-ratios.
+In benchmark mode the Criterion report callback refreshes the catalogue in
+`benchmarks.md` from stored estimates. A filtered run can include older rows.
+`cargo run --example write_benchmarks_md` rebuilds the catalogue without
+rerunning a timing suite. It also groups comparisons by relative time.
 
 Timings below are Criterion medians from the stored benchmark data through
 2026-07-18. Treat them as local guardrails, not portable absolute limits.
 
 ## Benchmark Commands
 
-Core hyperreal checks:
+Run these commands from `crates/hyperreal`. Set
+`HYPERREAL_SKIP_BENCHMARK_REPORTS=1` to leave the generated reports alone.
+The dispatch runner samples once per selected workload. A successful
+filtered write replaces the whole trace file. A filter with no recorded
+paths fails in reporting mode and preserves the previous snapshot.
 
 ```sh
 cargo test
@@ -25,20 +28,20 @@ cargo bench --bench numerical_micro
 cargo bench --bench adversarial_transcendentals
 cargo bench --bench borrowed_ops
 cargo bench --bench float_convert
-cargo bench --bench library_perf
+cargo bench --bench library_perf --features simple
 cargo bench --bench dispatch_trace --features dispatch-trace
 cargo bench --bench real_representations
 scripts/memory_profile.sh 64
 ```
 
-Cross-crate regression checks:
+Select the sibling package explicitly for cross-crate regression checks.
 
 ```sh
-cargo bench --bench mathbench -- 'scalar_trig/hyperreal.*/(0.1|1.23456789|1e6|1e30|1000pi_eps)/(sin|cos)'
-cargo bench --bench mathbench -- 'matrix[34]/hyperreal'
-cargo bench --bench mathbench --features hyperreal-dispatch-trace -- --write-dispatch-trace-md
-cargo bench --manifest-path ../hyperlimit/Cargo.toml --bench predicates
-cargo bench --manifest-path ../hyperlimit/Cargo.toml --bench predicates --features dispatch-trace -- --write-dispatch-trace-md
+cargo bench -p hyperlattice --bench mathbench -- 'scalar_trig/hyperreal.*/(0.1|1.23456789|1e6|1e30|1000pi_eps)/(sin|cos)'
+cargo bench -p hyperlattice --bench mathbench -- 'matrix[34]/hyperreal'
+cargo bench -p hyperlattice --bench mathbench --features hyperreal-dispatch-trace -- --write-dispatch-trace-md
+cargo bench -p hyperlimit --bench predicates
+cargo bench -p hyperlimit --bench predicates --features dispatch-trace -- --write-dispatch-trace-md
 ```
 
 ## Cold domain continuation and resource audit (R19, 2026-10-25)
