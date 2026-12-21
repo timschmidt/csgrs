@@ -46339,6 +46339,43 @@ Local evidence branch `rustdoc-faceted-coordinates-20261221` at
 `f5fefedb57a6014ecee6866b858eb4431bf293bd` retains `docs/evidence/2026-12-21-faceted-coordinates`
 (99 files, 274,678 bytes, digest `c9a52ec0c2181739c90bc06889f2e1f226222d566fa4b9be87a82f24a897b0a9`).
 
+## Equations and qualification in the closure plans (21 December 2026)
+
+Reviewed the two October assessments throughout, including the staged
+operations, reference lists and acceptance corpora. These plans describe
+P17–P20 and the generality target T23. Neither serves as a current
+implementation inventory.
+
+In `docs/research/hyperbrep_exact_geometry_closure_plan.txt`, a plain-text
+conversion had lost all five equation blocks and 22 inline expressions.
+Recovered the Frenet derivative, cylinder branches, signed normal offset,
+sphere envelope, dilation, chart correspondence and patch equations from
+`crates/hyperbrep/docs/CURVE_SURFACE_CLOSURE_PLAN.md`. Verified the
+diagonal pencil determinant and four projective roots, the two cylinder
+equations at all four transverse points and the two tangent points.
+Checked 22 repository links with their available ranges at the pinned
+revision. The historical nonparallel refusal remains distinct from later
+atlas work and from full pcurve support.
+
+For `docs/research/hypercurve_exact_curve_closure_plan.txt`, verified
+all 21 pinned paths and the original README and manifest version
+discrepancy. Separated October blockers from two later catalog cases.
+One exercises the three-piece parabola cap under both fill rules.
+The other reloads opposite traversals of a selected quadratic, trims
+again and checks a complete reversed overlap. These are separate inputs.
+
+Both regressions in `scripts/test-properties-ledger.py` failed at
+`037311acd`. All five ledger tests passed with ordinary and optimized
+Python. All 22 capability driver tests passed. Rust 1.95 passed the 18
+polynomial region admission and 10 selected SVG replay cases with all
+features and both named fixtures again after editing. No geometry code
+changed here. These are development checks. External literature and
+historical timings were not revalidated. Full workflows were waived.
+
+Local evidence branch `rustdoc-closure-equations-20261221` at
+`87d030d83ad32a312d11eb7b76e763fab12184c4` retains `docs/evidence/2026-12-21-closure-equations`
+(17 files, 78,815 bytes, digest `bccae668543e5574b288f6c53e89886940fb7f47028a8abcb2c6d2a455ab2c4f`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

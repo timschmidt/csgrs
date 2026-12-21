@@ -1,5 +1,11 @@
 Hypercurve exact curve closure and development plan
 Technical assessment and staged implementation program
+
+How to read this plan
+The capability assessment and the starting points for each milestone describe October 24, 2026. For later qualification, see crates/hypercurve/qualification/README.md and the named fixtures in crates/hypercurve/qualification/capabilities.json.
+
+Two October blockers now have bounded success cases. The implicit_region_admission fixture in crates/hypercurve/tests/polynomial_region_admission.rs admits the original cap (0 <= x <= 1/4, y^2 <= x) as one three-piece loop under both fill rules. The native_restriction_replay_fresh fixture in crates/hypercurve/tests/svg_selected_replay.rs reloads a trimmed quadratic and its reverse in a fresh process, restricts the curve again and checks a complete reversed overlap after another exact SVG round trip. These fixtures cover different inputs. Neither demonstrates general polynomial region replay or unrestricted composition.
+
 Findings and recommendation
 An exhaustive generative classification is possible once the operation semantics and input domain are fixed. For finite rational seed curves, regularized Booleans, constant Euclidean offsets, constant-radius circular fillets, and straight chord-setback chamfers need only rational source spans and their signed normal parallels, with exact trims and topology. Lines and circles are already rational curves. Repeated offsets reduce locally to one offset of the original support after singularities and orientation changes are resolved.
 For arbitrary algebraic seed curves, a selected real algebraic arc is a sufficient general geometric carrier. Its polynomial equation must be accompanied by a real branch selector, exact domain, endpoints, orientation, and incidence evidence. At region level the mathematically closed class is semialgebraic sets. Neither a finite catalog of familiar curve names nor NURBS alone covers every result.
@@ -64,12 +70,12 @@ F(u,v) = 0
 (x-u) F_v(u,v) - (y-v) F_u(u,v) = 0
 (x-u)^2 + (y-v)^2 = d^2
 Retain nonzero-gradient, source-domain, and signed-side conditions. Singular germs require separate treatment. Elimination may produce a useful candidate support, but only exact replay and branch filtering establish the requested curve. A selected source fiber can remain the authoritative representation when elimination would expand it excessively. [M1]
-4 Current Hypercurve support
+4 Hypercurve support at the October 24 revision
 4.1 Public and internal carriers
 CurveFamily2 has ten variants: Line, CircularArc, QuadraticBezier, CubicBezier, RationalQuadraticBezier, RationalBezier, PolynomialBSpline, Nurbs, AnalyticParallel, and ImplicitPolynomial. CurveGeometry2 contains the first eight authored families. Restricted and source-range carriers retain generated definitions; a separate polynomial carrier owns implicit branches. Consequently, geometry() == None does not imply approximate geometry. [R1]
 The region-fragment vocabulary contains Materialized, RetainedBezier, AnalyticParallel, AlgebraicChord, AlgebraicCuspSemicircle, and SelectedFiber. These are representation and evidence variants. An algebraic chord remains a line, and a generated selected circle remains a circular arc. [R2]
 4.2 Capability assessment
-Capability	Current assessment	Evidence
+Capability	October assessment	Evidence
 Authored rational families	Present, with exact native and retained ranges	R1, R2
 Exact procedural offsets	Present; general offsets need not be fitted	R3
 Repeated-offset normalization	Present after singular partition and orientation checks	R4

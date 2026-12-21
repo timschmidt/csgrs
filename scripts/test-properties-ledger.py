@@ -37,6 +37,43 @@ def requirements(source):
     return properties, targets
 
 
+class ClosurePlanTests(unittest.TestCase):
+    """Check the supporting plans for closure (P17–P20) and HyperBREP generality (T23)."""
+
+    def test_spatial_equations_survive_plain_text_export(self):
+        """Preserve display equations and inline selections in the October assessment."""
+        guide = ROOT / "crates/hyperbrep/docs/CURVE_SURFACE_CLOSURE_PLAN.md"
+        source = guide.read_text(encoding="utf-8")
+        plan = ROOT / "docs/research/hyperbrep_exact_geometry_closure_plan.txt"
+        plain = " ".join(plan.read_text(encoding="utf-8").split())
+        blocks = re.findall(r"^```text\n(.+?)\n```$", source, re.MULTILINE | re.DOTALL)
+        # Include signs, ranges, selected roots and chart maps that occur only inline.
+        inline = re.findall(r"(?<!`)`([^`\n]+)`(?!`)", source)
+        self.assertGreaterEqual(len(blocks), 5)
+        self.assertIn("z = -sqrt(2-y^2)", inline)
+        for formula in blocks + inline:
+            with self.subTest(formula=formula):
+                if " ".join(formula.split()) not in plain:
+                    self.fail(f"Missing {formula!r}")
+
+    def test_plan_distinguishes_historical_blockers_from_qualified_cases(self):
+        """Tie the two later examples to exact-success claims on their own inputs."""
+        plan = ROOT / "docs/research/hypercurve_exact_curve_closure_plan.txt"
+        introduction = plan.read_text(encoding="utf-8").split("Findings and recommendation")[0]
+        catalog = ROOT / "crates/hypercurve/qualification/capabilities.json"
+        rows = json.loads(catalog.read_text(encoding="utf-8"))["fixtures"]
+        for name, stage in [
+            ("implicit_region_admission", "region_admission"),
+            ("native_restriction_replay_fresh", "exact_replay"),
+        ]:
+            with self.subTest(fixture=name):
+                row, = (item for item in rows if item["id"] == name)
+                self.assertIn(name, introduction)
+                self.assertIn(f'crates/hypercurve/tests/{row["target"]}.rs', introduction)
+                outcomes = {(claim["stage"], claim["outcome"]) for claim in row["claims"]}
+                self.assertIn((stage, "exact_success"), outcomes)
+
+
 class LedgerTests(unittest.TestCase):
     """Reject missing, repeated or stale requirements and unsupported status labels."""
 
