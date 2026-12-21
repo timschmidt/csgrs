@@ -1,5 +1,11 @@
 # Taylor scheduling clone removal: bounded-size reconsideration
 
+This November 2026 experiment followed the [matrix scaling review](matrix-scale-reconsideration.md).
+The [derivative scheduler](../../crates/hypersolve/src/expression_program/taylor.rs)
+still clones the node before testing whether its children are ready.
+The [coefficient tests](../../crates/hypersolve/tests/program_coefficients.rs)
+exercise the retained implementation.
+
 Target revision: `924bef14429b31229c82fc20de43deadd35a13ce`.
 Owner: Hypersolve's demanded coefficient derivative scheduler, under
 P1/P4/P5/P6/P8–P10/P18–P20/P36 and the interval refactor plan.
@@ -64,12 +70,22 @@ The unchanged memory/stack gate rejects the production candidate. No inlining,
 layout, or unrelated code changes were tried to disguise the increase. Heap
 savings and the bounded binary allowance do not waive this gate.
 
-An attempted in-repository trace assertion also failed: the all-feature debug
-test's first-policy counts differ from the standalone release fixture. That
-new test and fixture are removed, with the failure and patch retained in the
-evidence. This does not establish a production behavior regression; it shows
-that the proposed fixture was not yet qualified for that build configuration.
-The passing baseline/candidate standalone comparisons remain separate evidence.
+The attempted in-repository test failed when it compared an all-feature
+debug run with a standalone release fixture. In the two records printed by
+`candidate-tests.log`, only the `STRICT` trace differed.
+
+| Rational event | Debug test | Release fixture |
+| --- | ---: | ---: |
+| Retained product | 3 | 2 |
+| Word-sized multiplication | 0 | 1 |
+| Cached small integer result | 1 | 2 |
+| Temporary rationals | 71 | 72 |
+
+The definition, graph work, values and receipts matched. The entire
+`APPROXIMATE_512` record matched as well. The comparison did not isolate
+the cause of the count mismatch. The test and fixture were removed, and
+the archive retains their patch and failure. The passing standalone
+baseline and candidate comparisons are separate evidence.
 
 ## Scope and remaining qualification
 
@@ -83,8 +99,9 @@ Hypersolve. No firmware flash-fit or whole-image claim is made.
 
 After removing the candidate and attempted test, all 1,676 owner/downstream
 tests and doctests pass across 84 reported suites (263.06 seconds),
-with no failures or ignored cases. Strict all-feature/all-target Clippy and
-whole-workspace formatting pass. All 42 restored release artifacts match their
+with no failures or ignored cases and six filtered out. Strict all-feature,
+all-target Clippy and whole-workspace formatting pass.
+All 42 restored release artifacts match their
 current-baseline SHA-256 hashes exactly. The failed candidate run remains
 recorded separately: 940 passed and the one new unqualified test failed before
 the remaining Hypersolve suites ran. The existing cumulative size account is

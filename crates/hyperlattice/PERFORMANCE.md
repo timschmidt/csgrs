@@ -26,7 +26,7 @@ do not certify interchangeable arithmetic or an end-to-end geometry speedup.
 | --- | --- | --- |
 | [`benchmarks.md`](benchmarks.md) | Stored Criterion estimates and retained-case score sections. | Regeneration does not run every workload or prove stored rows share a revision, machine, policy, or completion contract. |
 | [`dispatch_trace.md`](dispatch_trace.md) | Selected unmeasured diagnostic closures and caller-normalized matrix profiles. | Trace and timing registrations differ; category labels and counts are not value or performance proofs. |
-| [`api_dispatch_trace.md`](api_dispatch_trace.md) | Four fixed public-family workloads, including construction and explicit lossy point exports. | Non-marker dispatch or a rational temporary suffices; no exact output or per-path count oracle is enforced. |
+| [`api_dispatch_trace.md`](api_dispatch_trace.md) | Four fixed public-family workloads, including construction and explicit lossy point exports. | Checks fixed answers and selected dispatch counts. The exported integers are exactly representable. Other rounding cases need separate tests. |
 | [`slow_performers.txt`](slow_performers.txt), [`promoted_slow_offenders.txt`](promoted_slow_offenders.txt) | History and selected target/seed identities for the benchmark's own callback recipes. | Seeds are not serialized libFuzzer inputs. Best-of-five wall-clock probes and historical maxima have no stored revision/machine or exact-success receipt; the returned promotion set need not contain 100 cases. |
 
 The promoted score is an integer arithmetic mean of fresh best-of-five probes.
@@ -888,10 +888,24 @@ registration names prove that the current revision follows the same paths.
 
 `api_dispatch_trace.md` complements the Criterion-integrated matrix report with
 single-run workloads for the public algebra2, point, projective, and AABB families.
-Each workload requires non-marker dispatch or a rational temporary, which can be
-satisfied by fixture construction alone. It does not require every intended operation
-to run, succeed, or return the expected value. The correlation categories overlap;
-unlike Dependency Dispatch, Linear Algebra includes the synthetic workload marker.
+The [driver](benches/api_dispatch_trace.rs) checks exact rational results,
+integer exports, selected structural facts and path counts before writing the
+report. It checks all paths in the planar helper, point and projective layers
+of their respective workloads, plus three retained rational differences.
+AABB has no separate event, so the driver checks scalar constructors and both
+corners of each box. It cannot distinguish uninstrumented operations that
+produce identical values and counts.
+
+The snapshot includes fixture construction. The driver checks borrowed
+coordinate order and shared-scale metadata while the operands are live.
+It drains each trace before constructing and comparing expected scalars.
+The correlation categories overlap. Linear Algebra includes the workload
+marker, which Dependency Dispatch excludes. To run the checks without
+replacing the report, run this command from the crate directory.
+
+```sh
+HYPERLATTICE_SKIP_BENCHMARK_REPORTS=1 cargo test --locked --bench api_dispatch_trace --features hyperreal-dispatch-trace
+```
 
 ## Representation, coverage, and allocation gates
 

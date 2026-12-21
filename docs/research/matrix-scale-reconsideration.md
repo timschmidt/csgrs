@@ -1,11 +1,15 @@
 # Matrix scaling reconsideration
 
-The matrix-only candidate previously rejected for size was reproduced at
+In November 2026 the matrix-only candidate previously rejected for size
+was reproduced at
 `c9f1f9ac55216b762e9eb97672de1e66f3b8a3fb` under the owner-authorized bounded
-size exception. It is not retained: a new completed-operation comparison found
-an independent latency gap. The original production array builder and matrix
-surface are restored. Two independent tests of callback order and partial-value
-destruction remain, with a bounded account for their test executable.
+size exception. A completed-operation comparison showed higher latency.
+The experiment restored the original [fallible array builder](../../crates/hyperlattice-interval/src/lib.rs)
+and [matrix API](../../crates/hyperlattice-interval/src/matrix.rs).
+Two [tests of callback and destructor order](../../crates/hyperlattice-interval/src/tests.rs)
+remain, with a bounded account for their test executable.
+The [vector scaling method](../../crates/hyperlattice-interval/src/vector.rs)
+is a separate operation.
 
 ## Contract and reproduction
 
@@ -105,6 +109,8 @@ forward. They cannot reset the baseline or offset one target against another.
 
 Raw commands, source patches, initial cap failures, rejected budget proposal,
 profiles, outputs and restoration checks are in
-`docs/evidence/2026-11-16-interval-matrix-scale-reconsideration`. The full interval
-plan remains active. The next size-only refactor eligible for fresh review is
-Taylor derivative child scheduling, whose prior witness removed an allocation.
+`docs/evidence/2026-11-16-interval-matrix-scale-reconsideration` in local
+evidence commit `9e4b24cbbba5846e527d9b5b6d3db4362752639e`.
+The [archive manifest](../evidence-archive.tsv) records the digest.
+The subsequent [Taylor scheduling review](taylor-scheduling-reconsideration.md)
+measured the allocation saving and rejected that change on stack use.

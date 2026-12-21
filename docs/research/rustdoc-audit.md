@@ -45203,6 +45203,51 @@ Local evidence branch `rustdoc-representation-checks-20261221` at
 `6d3123c60613285f1f0f044eddf892ac0a1f853d` retains `docs/evidence/2026-12-21-representation-checks`
 (45 files, 297,512 bytes, digest `7b973f6c2c6e6573d20737a1bf1219cff6f15eae7ea5322f0f14c58cc43844fe`).
 
+## Hyperlattice API trace results and dispatch counts (21 December 2026)
+
+Reviewed the full driver in `crates/hyperlattice/benches/api_dispatch_trace.rs`
+and its generated `crates/hyperlattice/api_dispatch_trace.md` against the
+point, bounds, planar algebra and projective implementations. Updated the
+interpretation and focused test command in `crates/hyperlattice/PERFORMANCE.md`
+(P3, P4, P6, P27, P35–P37). The previous activity check accepted all nine
+broken copies and replaced the previous report in each case. Setup alone
+could register dispatch. Missing aggregation results were discarded.
+
+The harness now checks the rational fixtures, integer exports, borrowed
+coordinate order, support facts, three retained differences and both
+incidence entry points. Expected scalars are constructed after recording.
+Every workload checks its marker and selected counts. The existing
+all-feature, all-target test job runs these assertions without a timing
+loop. Swapped box lanes, reversed orientation, wrong displacement facts,
+a constant in place of the wedge, reversed or missing weights, transposed
+point coordinates, a changed fraction and a shifted plane each failed
+before writing. A correct constant in place of the wedge failed on
+dispatch. Uninstrumented calls with identical results and path counts
+remain indistinguishable.
+
+The four dependency totals were 7, 127, 346 and 162. The summary and
+all 98 path rows matched byte for byte across revisions and in optimized
+standalone controls. Standalone optimized diagnostic file and text grew
+by 126,792 and 67,936 bytes. No production library changed. No timing,
+policy comparison or general coverage claim follows from these fixtures.
+The release benchmark, both 36-test selections, the additional cached
+float trace, warning-denied Clippy and private library docs passed.
+Expanded names and private benchmark JSON agreed on 14 documented
+items including the crate. Formatting and report suppression passed.
+
+Reviewed `docs/research/matrix-scale-reconsideration.md` and
+`docs/research/taylor-scheduling-reconsideration.md`. Verified the two
+archive digests, recalculated all three matrix latency ranges and checked
+the retained test costs. The historical scheduler's stack reservation
+grew by 16 bytes. Decoding the failed assertion isolated the mismatch
+to the strict trace. The two retained array cleanup tests and five
+current coefficient tests passed. No historical candidate was reinstated
+or timed again. Full workflows remain waived.
+
+Local evidence branch `rustdoc-api-trace-20261221` at
+`14630268f6b0f60154b211ec04b4693dacc806c4` retains `docs/evidence/2026-12-21-api-trace`
+(26 files, 146,751 bytes, digest `25b7399daa809b2fa0ceed5386c5f38f715d23eae19345ea865a9b0a2f325896`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
