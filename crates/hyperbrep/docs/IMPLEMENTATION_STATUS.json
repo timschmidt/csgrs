@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_on": "2026-12-17",
+  "updated_on": "2026-12-21",
   "plan": "DEVELOPMENT_PLAN.md",
   "research": "ALGORITHM_RESEARCH.md",
   "property_ledger": "../../../docs/properties-status.json",
@@ -6371,6 +6371,22 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#hyperreal-repeated-quotients-17-december-2026",
       "limits": "Three unit-weight height nets with cube, fifth and seventh roots of two or pi minus two. Distinct recipes, index visits and projection work are bounded. General scalar decisions may still be unresolved."
+    },
+    {
+      "id": "selected-image-section-charts",
+      "source_base_revision": "d250e30ac",
+      "properties": ["P6", "P18", "P19", "P30", "P35", "P36", "P37"],
+      "change": "Compare represented cuts against selected source bounds and preserve both halves of a tensor split in the original chart. Rebase available operand maps on proper represented trims.",
+      "source": "../src/geometry.rs",
+      "regressions": [
+        "selected_tensor_split_preserves_source_and_shared_contact",
+        "represented_trim_inside_selected_tensor_branch_keeps_both_chart_states",
+        "projected_selected_planar_images_keep_the_source_chart",
+        "sphere_paraboloid_section_has_isolated_point_and_circle",
+        "unequal_perpendicular_cylinders_give_two_exact_loops"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#hyperbrep-section-charts-21-december-2026",
+      "limits": "Requires decided comparisons and an admitted source restriction. Internal atlas pieces still lack both operand charts. A single tensor map cannot clip a bounded angular face."
     }
   ],
   "work_packages": [

@@ -306,6 +306,16 @@ establish general spatial intersection or solid closure.
 
 ## Spatial curve carriers
 
+For planar and tensor images, `Curve3::split_at` keeps both halves in the
+source chart if either original endpoint lacks a scalar view. With two
+stored scalar endpoints it rebases each half to the unit interval.
+`subcurve` can cut a proper unit-parameterized piece from either kind of
+domain when both new bounds are represented. `restrict_source` keeps the
+existing chart and accepts selected cuts. Each operation still requires
+exact ordering and a supported source restriction. The
+[section tests](../../../docs/research/rustdoc-audit.md#hyperbrep-section-charts-21-december-2026)
+exercise a selected cylinder branch in both directions.
+
 Procedural analytic-parallel pcurves replay quadratic/cubic/homogeneous rational
 sources, signed distance, selected parameters and traversal. The spatial
 `PlanarImage` carrier retains that source in an injective affine plane frame.
@@ -897,8 +907,17 @@ available pcurves. A spherical circle clipped on a plane can lack a
 sphere chart. Check `SurfaceIntersectionPcurve::is_available` separately
 for each operand. Materializing an absent chart fails with
 `UnsupportedIntersection`. A present chart can still lack a single
-native representation. Exact
-affine composition reconciles unit-domain rational Bézier fragments with
+native representation.
+
+On the sphere and paraboloid fixture, the isolated point accompanies
+curves with just the tensor map in either operand order. A boundaryless
+face can take the entire spatial interval. Clipping against a face region
+requires usable carriers in that face's chart. On the unequal perpendicular
+cylinders, both maps from the internal atlas to the authored charts are
+absent. The spatial loops support further plane cuts, while face-pair
+trimming treats the atlas result as unsupported.
+
+Exact affine composition reconciles unit-domain rational Bézier fragments with
 native-domain NURBS fragments.
 Authored-axis transverse plane/revolution intersections instead solve the
 exact finite profile/plane relation and orbit each isolated positive-radius

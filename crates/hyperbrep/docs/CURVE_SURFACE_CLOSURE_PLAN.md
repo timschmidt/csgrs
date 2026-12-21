@@ -10,7 +10,10 @@ The recommended program completes a shared selected-relation representation, cha
 
 This is a source and checked-in-test audit at commit `3cca6a894858c8b98497a3cfe81cff5e17e1a7f2`, dated October 24, 2026. No fresh Rust regression or benchmark suite was executed. References to existing capability are bounded by that revision. Proposed milestones and fixtures are recommendations, not completed implementation or measured performance.
 
-The companion `AGENTS.md` is intended for `crates/hyperbrep/AGENTS.md`. This plan is intended as `crates/hyperbrep/docs/CURVE_SURFACE_CLOSURE_PLAN.md`, supplementing `docs/DEVELOPMENT_PLAN.md`, its existing work-package status, and the stack admission protocol. [R13, R14, R17]
+For later results, see the [support matrix](SUPPORT_MATRIX.md) and
+[implementation record](IMPLEMENTATION_STATUS.json). The [contributor
+requirements](../AGENTS.md), [development plan](DEVELOPMENT_PLAN.md) and
+[admission protocol](../../../docs/admission.md) govern new work. [R13, R14, R17]
 
 ## 1 Scope and distinctions
 
@@ -77,7 +80,11 @@ The projective quadrics have matrices `A = diag(1,1,0,-1)` and `B = diag(0,1,1,-
 
 Use unequal radii for this test. Equal-radius perpendicular cylinders satisfy `z^2=x^2`, so their intersection lies in the two planes `z=+x` and `z=-x` and splits into planar conics. That easier case cannot establish support for nonrational spatial curves.
 
-Current cylinder/cylinder dispatch calls the parallel-axis specialization, whose first check rejects nonparallel axes. This fixture directly exercises a missing domain. [R4]
+The October dispatcher rejected nonparallel axes. [R4] The later
+[cylinder atlas tests](../tests/cylinder_atlas_sections.rs) recover both
+spatial loops and check transverse and tangent plane cuts. Neither
+cylinder has an operand pcurve in that result. Phase C still requires
+both chart correspondences.
 
 ### Surface offsets and fillet envelopes
 
@@ -143,7 +150,7 @@ Spatial algebraicity does not imply algebraicity in every native chart. On `S(u,
 
 The restriction is deeper than changing coordinates automatically: lifting the UV line `(u,v)=(t,t)` through a unit cylinder produces `(cos t,sin t,t)`, a helix outside the semialgebraic core. Arbitrary pcurve lifts, angular inputs and frame laws therefore require explicit analytic extensions. Do not promise an algebraic conversion for every such lift or require globally rational parameterizations of arbitrary algebraic surfaces.
 
-## 4 Current implementation assessment
+## 4 Implementation assessment at the October 24 revision
 
 | Capability | Source-grounded assessment |
 | --- | --- |
@@ -156,14 +163,14 @@ The restriction is deeper than changing coordinates automatically: lifting the U
 | Generic stitching | Important paths still demand materialized points and Real-valued trim endpoints |
 | Solid admission | Curved shells still require family/construction certificates; general compositional embedding remains open |
 | Solid modeling edits | General offset, shelling/thickening, fillet and chamfer APIs are planned, rather than exported completed operations |
-| Native persistence | Version 15 retains polynomial branches, planar lifts, selected points and parallel pcurves; general spatial relation replay remains a target |
+| Native persistence | Version 14 retains polynomial branches, planar lifts, selected points and parallel pcurves. General spatial relation replay remains a target. [R10] |
 | Resources | Shared refinement/promotion scopes and archive input limits exist; complete work, heap and cancellation coverage does not |
 
 The carrier inventory comes from `Curve3Kind` and `SurfaceKind`, not an assumption that every listed family is accepted by every operation. The spatial curve list includes AffineImage, Rotation, Translation, PlanarImage, Line, RationalBezier, Nurbs, CircleArc and EllipseArc. A planar lift can already carry a nonrational Hypercurve polynomial branch or analytic parallel. [R1, R2]
 
 The plane/tensor fallback is a substantial existing foundation. It pulls the plane equation into UV, decomposes the entire parameter rectangle, retains isolated points and all admitted branches, certifies the projected image, then returns a spatial planar lift with both pcurves. Tests include an interior closed loop, disconnected and singular sections, a folded-image refusal, and resource recovery. Its whole-rectangle injectivity prerequisite and finite-fiber solver restrictions remain real limits. General NURBS and patch-pair support cannot be inferred from this increment. [R3, R15, R16]
 
-Do not plan to introduce exact normals, selected points, or native polynomial replay from scratch. These exist. The remaining work is their consumption across broader fields, angular and singular charts, nonplanar branches, stitching and subsequent operations. Some older support-matrix statements are superseded by current code and the [current archive contract](SELECTED_ARCHIVE.md); R10 records its version-14 predecessor. [R6, R10]
+The October revision already supplied exact normals, selected points and native polynomial replay. [R6, R10] The remaining work includes their use across broader fields, angular and singular charts, nonplanar branches, stitching and subsequent operations. See the [current archive contract](SELECTED_ARCHIVE.md) for the live format.
 
 The curve/surface dispatcher is narrower than the carrier vocabulary: rational Bézier/NURBS and planar-image curves have plane-section paths, selected circle pairs have specializations, and lines intersect planes, spheres, cylinders and cones. Line/torus and general curve/tensor cases remain unsupported. A new surface-intersection carrier must also support incidence with further curves and surfaces before it can serve as a reusable edge. [R20]
 

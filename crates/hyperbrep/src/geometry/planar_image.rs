@@ -64,23 +64,27 @@ impl Curve3 {
             if !self.domain().contains(range.start())? || !self.domain().contains(range.end())? {
                 return Err(GeometryError::ParameterOutsideDomain);
             }
-            match &self.data.geometry {
-                CurveGeometry3::PlanarImage(image) => {
-                    Self::from_planar_image(image.restricted_to(&range)?)
-                        .map(|curve| curve.retaining_parameterization_of(self))
-                }
-                CurveGeometry3::TensorImage(image) => {
-                    Self::from_tensor_image(image.restricted_to(&range)?)
-                        .map(|curve| curve.retaining_parameterization_of(self))
-                }
-                CurveGeometry3::AffineImage(image) => Self::affine_image(
-                    image.source.restrict_source(range)?,
-                    image.transform.clone(),
-                )
-                .map(|curve| curve.retaining_parameterization_of(self)),
-                _ => Err(GeometryError::UnsupportedSelectedEvaluation),
-            }
+            self.restrict_in_domain(range)
         })
+    }
+
+    /// Keep the current parameter chart after the caller has proved the
+    /// range is contained in this curve. A split proves both halves at once.
+    pub(super) fn restrict_in_domain(&self, range: ParameterRange) -> GeometryResult<Self> {
+        let curve = match &self.data.geometry {
+            CurveGeometry3::PlanarImage(image) => {
+                Self::from_planar_image(image.restricted_to(&range)?)?
+            }
+            CurveGeometry3::TensorImage(image) => {
+                Self::from_tensor_image(image.restricted_to(&range)?)?
+            }
+            CurveGeometry3::AffineImage(image) => Self::affine_image(
+                image.source.restrict_source(range)?,
+                image.transform.clone(),
+            )?,
+            _ => return Err(GeometryError::UnsupportedSelectedEvaluation),
+        };
+        Ok(curve.retaining_parameterization_of(self))
     }
 
     /// Lifts an exact planar source through an injective affine plane frame.

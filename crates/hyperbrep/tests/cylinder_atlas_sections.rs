@@ -238,18 +238,6 @@ fn unequal_perpendicular_cylinders_give_two_exact_loops() {
             .intersect_surface(&x_cylinder(root(2)))
             .unwrap(),
     );
-    for piece in &all {
-        assert_eq!(piece.curve().kind(), Curve3Kind::TensorImage);
-        // The atlas is internal; no operand pcurve is claimed.
-        assert!(matches!(
-            piece.first_pcurve().materialize(),
-            Err(GeometryError::UnsupportedIntersection)
-        ));
-        assert!(matches!(
-            piece.second_pcurve().materialize(),
-            Err(GeometryError::UnsupportedIntersection)
-        ));
-    }
     assert_eq!(loops(&all, &unit_seams()), 2);
     // Each loop crosses every atlas seam (c, s) at z = ±sqrt(2 - s^2).
     for (c, s) in seams() {
@@ -278,6 +266,21 @@ fn unequal_perpendicular_cylinders_give_two_exact_loops() {
             .intersect_surface(&z_cylinder(1.into()))
             .unwrap(),
     );
+    for piece in all.iter().chain(&swapped) {
+        assert_eq!(piece.curve().kind(), Curve3Kind::TensorImage);
+        // The rational atlas is internal to the solver in either order.
+        for chart in [piece.first_pcurve(), piece.second_pcurve()] {
+            assert!(!chart.is_available());
+            assert!(matches!(
+                chart.materialize(),
+                Err(GeometryError::UnsupportedIntersection)
+            ));
+            assert!(matches!(
+                chart.point_at(piece.curve().domain().start()),
+                Err(GeometryError::UnsupportedIntersection)
+            ));
+        }
+    }
     let swapped_seams = Seams {
         origin: Point3::origin(),
         x: Vector3::y(),

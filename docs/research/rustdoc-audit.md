@@ -44315,6 +44315,66 @@ Local evidence branch `rustdoc-trace-scopes-20261221` at
 `4f249790fffa3356cb90d355e42767d190ded4d9` retains `docs/evidence/2026-12-21-trace-scopes`
 (42 files, 161,450 bytes, digest `70dfa92aefd0ac6bbb8fe7ea18f06922d9dea593ed91e57e7b4772834d2cbc34`).
 
+## HyperBREP section charts (21 December 2026)
+
+At `d250e30ac8432569b0e0ba1f73eca82eee808eed`, both a spatial
+split at 3/10 and an intersection trim from 3/10 to 1/2 failed with
+`UnrepresentableParameter` on the lower unequal-cylinder patch branch.
+The original start, 1/2 − √24/20, has a root selection without a stored
+scalar. The requested cuts are represented. HyperBREP owns this chart
+transport under P6, P18, P19, P30 and P35–P37.
+
+Reviewed the affected split, restriction and boundary-hit paths in
+`crates/hyperbrep/src/geometry.rs`,
+`crates/hyperbrep/src/geometry/planar_image.rs`,
+`crates/hyperbrep/src/geometry/tensor_image.rs` and
+`crates/hyperbrep/src/geometry/pcurve.rs`. A split with an unrepresented
+outer bound retains the source parameter on both halves. A proper
+represented trim compares against the original bounds through
+`Parameter::compare` and rebases the image and its available charts
+together. Invalid cuts still fail. The source equations give
+x = 4u − 2, y² = 1 − x² and z² = 1 + x² on the positive y,z patch.
+`crates/hyperbrep/tests/tensor_sections.rs` checks the shared split point,
+the negative chart after reversal, the trim and its UV correspondence,
+missing angular map and native reload. The projected parabola in
+`crates/hyperbrep/src/geometry/selected_pcurves.rs` retains both maps.
+
+Traced `crates/hyperbrep/src/geometry/implicit_tensor.rs`,
+`crates/hyperbrep/src/geometry/cylinder_atlas.rs`,
+`crates/hyperbrep/src/boolean_kernel.rs` and
+`crates/hyperbrep/src/boolean_kernel/periodic.rs` through mixed results
+and clipping. Operand exchange moves the sole tensor chart with the
+paraboloid alongside the isolated origin. In
+`crates/hyperbrep/tests/cylinder_atlas_sections.rs` neither native
+cylinder has a chart in either order. The two loops and subsequent
+plane contacts do not imply bounded-face trim or solid support.
+
+Reviewed the historical assessment, staged targets, corpus and references in
+`crates/hyperbrep/docs/CURVE_SURFACE_CLOSURE_PLAN.md`. Checked 22 pinned
+repository links and line ranges against Git. The October writer and
+archive guide say 14. The table said 15. Reproduced the mismatch in
+`crates/hyperbrep/tests/archive_structure.rs` and checked the live guide
+separately against writer version 17. Updated the affected rows in
+`crates/hyperbrep/docs/SUPPORT_MATRIX.md` and
+`crates/hyperbrep/docs/IMPLEMENTATION_STATUS.json`. External mathematical
+sources were not revalidated.
+
+All-feature native runs passed 131 HyperBREP cases including the selected
+profile Boolean chain and six HyperBREP IO cases. Four focused default
+feature WASI tests passed. Formatting and all-feature HyperBREP library
+and test Clippy passed. Warning-denied private Rustdoc, the re-export
+check and all 1,634 fields passed. The direct JSON check exited 1 with
+5,221 of 6,025 named items documented directly. Every exception was a
+derived member. Matching HTML covered all 804 on 343 defining pages.
+Expanded test lists matched 443 library and 41 integration test functions
+across the three changed test roots. Their private HTML built and the
+JSON checks found 44 documented items and five fields. These are scoped
+inventories. Full workflows were waived. No cost claim is made.
+
+Local evidence branch `rustdoc-section-charts-20261221` at
+`16b1e645727ee545da3a7be6b7c22d4aadeeb0d3` retains `docs/evidence/2026-12-21-section-charts`
+(37 files, 164,220 bytes, digest `c561ddb126c1ca7599dadecc3d5a3585b69d01b2529453b3dc95b141c3396c8c`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -44329,8 +44389,8 @@ cap validation for distinct spheres sharing a rim.
 Check repeated folds and holes in planar
 revolution charts beyond the rectangular regression cases.
 Reproduce each diagnostic on the target before changing it.
-Trace chart availability through atlas results and mixed components
-before claiming both operand images are usable for trimming.
+Check bounded-face clipping with one unavailable map after a mixed
+section and follow the contact records through periodic lifts.
 Check coverage of profiles without a certified injective
 coordinate and unresolved pair reports. Examine the cost of repeated
 native span validation on larger profiles.

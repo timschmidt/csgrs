@@ -394,6 +394,40 @@ fn every_arena_record_is_charged_before_payload_decoding() {
     }
 }
 
+/// The live format follows the writer. The historical assessment follows its
+/// pinned archive reference even when a new format ships.
+#[test]
+fn archive_documentation_distinguishes_live_and_pinned_versions() {
+    let current = empty()["version"].as_u64().unwrap();
+    let contract = include_str!("../docs/SELECTED_ARCHIVE.md");
+    assert!(
+        contract
+            .lines()
+            .next()
+            .unwrap()
+            .ends_with(&format!("version {current}"))
+    );
+
+    let plan = include_str!("../docs/CURVE_SURFACE_CLOSURE_PLAN.md");
+    let pinned = plan
+        .lines()
+        .find_map(|line| line.strip_prefix("- [R10 Selected geometry archive version "))
+        .unwrap()
+        .split_once(']')
+        .unwrap()
+        .0
+        .parse::<u64>()
+        .unwrap();
+    let assessment = plan
+        .lines()
+        .find(|line| line.starts_with("| Native persistence |"))
+        .unwrap();
+    assert!(
+        assessment.contains(&format!("Version {pinned} ")),
+        "{assessment}"
+    );
+}
+
 /// Check old and current versions in both field orders, plus duplicate and missing
 /// version diagnostics.
 #[test]

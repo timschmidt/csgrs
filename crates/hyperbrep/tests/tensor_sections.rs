@@ -290,6 +290,104 @@ fn tensor_pcurves_are_retained_and_angular_pcurves_are_unavailable() {
     }
 }
 
+/// Keep the source chart on both halves when a tensor endpoint has no scalar view.
+#[test]
+fn selected_tensor_split_preserves_source_and_shared_contact() {
+    let [lower, _] = cylinder_branches();
+    let curve = lower.curve();
+    let (left, right) = curve.split_at(&q(3, 10)).unwrap();
+    assert!(left.domain().start().try_real().is_none());
+    assert_eq!(
+        left.domain()
+            .start()
+            .compare(curve.domain().start())
+            .unwrap(),
+        Ordering::Equal
+    );
+    assert!(equal(left.domain().end(), q(3, 10)));
+    assert!(equal(right.domain().start(), q(3, 10)));
+    assert!(equal(right.domain().end(), q(1, 2)));
+    for part in [left, right] {
+        assert!(coincides(
+            &part,
+            q(3, 10),
+            p(q(-4, 5), q(3, 5), (root(41) / Real::from(5)).unwrap())
+        ));
+    }
+    assert!(matches!(
+        curve.split_at(&q(1, 2)),
+        Err(GeometryError::SplitAtBoundary)
+    ));
+    assert!(matches!(
+        curve.split_at(&q(1, 4)),
+        Err(GeometryError::ParameterOutsideDomain)
+    ));
+}
+
+/// Cut inside a branch with a selected lower bound, including after chart negation.
+/// On the rebased interval x runs from -4/5 to 0 and z² = 1 + x².
+#[test]
+fn represented_trim_inside_selected_tensor_branch_keeps_both_chart_states() {
+    let [lower, _] = cylinder_branches();
+    assert!(lower.curve().domain().start().try_real().is_none());
+    let patch = cylinder_patch();
+    let forward = lower.subcurve(&q(3, 10), &q(1, 2)).unwrap();
+    let backward = lower
+        .reversed()
+        .unwrap()
+        .subcurve(&q(-1, 2), &q(-3, 10))
+        .unwrap();
+    for branch in [forward, backward.reversed().unwrap()] {
+        assert_eq!(branch.polynomial_contact_exponent(), Some(1));
+        assert!(!branch.first_pcurve().is_available());
+        assert!(branch.second_pcurve().is_available());
+        let tensor = branch.second_pcurve().materialize().unwrap();
+        for (t, u, expected) in [
+            (
+                Real::zero(),
+                q(3, 10),
+                p(q(-4, 5), q(3, 5), (root(41) / Real::from(5)).unwrap()),
+            ),
+            (
+                q(1, 2),
+                q(2, 5),
+                p(
+                    q(-2, 5),
+                    (root(21) / Real::from(5)).unwrap(),
+                    (root(29) / Real::from(5)).unwrap(),
+                ),
+            ),
+            (Real::one(), q(1, 2), pi(0, 1, 1)),
+        ] {
+            assert!(coincides(branch.curve(), t.clone(), expected.clone()));
+            let parameter = Parameter::from_real(t.clone());
+            assert!(matches!(
+                branch.first_pcurve().point_at(&parameter),
+                Err(GeometryError::UnsupportedIntersection)
+            ));
+            let uv = branch.second_pcurve().point_at(&parameter).unwrap();
+            assert!(
+                patch
+                    .point_at(&uv)
+                    .unwrap()
+                    .coincides_with(&expected.into())
+                    .unwrap()
+            );
+            assert!(equal(&tensor.spatial_parameter_at(&u.into()).unwrap(), t));
+        }
+        let cold = reload(&edge_model(branch.curve()));
+        assert!(coincides(
+            cold.curves().next().unwrap().geometry(),
+            Real::one(),
+            pi(0, 1, 1)
+        ));
+    }
+    assert!(matches!(
+        lower.subcurve(&q(1, 4), &q(1, 2)),
+        Err(GeometryError::InvalidParameterDomain)
+    ));
+}
+
 /// Split, reverse, transform and replay a generated nonrational edge.
 #[test]
 fn generated_branch_splits_reverses_transforms_and_replays() {
@@ -407,36 +505,58 @@ fn sphere_paraboloid_section_has_isolated_point_and_circle() {
         1.into(),
     )
     .unwrap();
-    let SurfaceSurfaceIntersection::Components(components) =
-        sphere.intersect_surface(&paraboloid()).unwrap()
-    else {
-        panic!("point and curve components required");
-    };
-    assert_eq!(components.points().len(), 1);
-    assert!(
-        components.points()[0]
-            .coincides_with(&Point3::origin().into())
-            .unwrap()
-    );
-    assert!(!components.surface_curves().is_empty());
-    for section in components.surface_curves() {
-        let curve = section.curve();
-        for parameter in [curve.domain().start(), curve.domain().end()] {
-            assert_eq!(
-                curve
-                    .point_at(parameter)
-                    .unwrap()
-                    .compare_linear_form(&Vector3::z(), &Real::one())
-                    .unwrap(),
-                Ordering::Equal
-            );
+    let patch = paraboloid();
+    for (first, second, swapped) in [(&sphere, &patch, false), (&patch, &sphere, true)] {
+        let SurfaceSurfaceIntersection::Components(components) =
+            first.intersect_surface(second).unwrap()
+        else {
+            panic!("point and curve components required");
+        };
+        assert_eq!(components.points().len(), 1);
+        assert!(
+            components.points()[0]
+                .coincides_with(&Point3::origin().into())
+                .unwrap()
+        );
+        assert!(!components.surface_curves().is_empty());
+        for section in components.surface_curves() {
+            let curve = section.curve();
+            let (tensor, angular) = if swapped {
+                (section.first_pcurve(), section.second_pcurve())
+            } else {
+                (section.second_pcurve(), section.first_pcurve())
+            };
+            assert!(tensor.is_available());
+            assert!(!angular.is_available());
+            assert!(matches!(
+                angular.materialize(),
+                Err(GeometryError::UnsupportedIntersection)
+            ));
+            for parameter in [curve.domain().start(), curve.domain().end()] {
+                let uv = tensor.point_at(parameter).unwrap();
+                assert!(
+                    patch
+                        .point_at(&uv)
+                        .unwrap()
+                        .coincides_with(&curve.point_at(parameter).unwrap())
+                        .unwrap()
+                );
+                assert_eq!(
+                    curve
+                        .point_at(parameter)
+                        .unwrap()
+                        .compare_linear_form(&Vector3::z(), &Real::one())
+                        .unwrap(),
+                    Ordering::Equal
+                );
+            }
         }
+        // x = 2v - 1 and y = 2u - 1 vanish at the midlines.
+        assert_midline(
+            components.surface_curves(),
+            [&[pi(0, -1, 1), pi(0, 1, 1)], &[pi(-1, 0, 1), pi(1, 0, 1)]],
+        );
     }
-    // x = 2v - 1 and y = 2u - 1 vanish at the midlines.
-    assert_midline(
-        components.surface_curves(),
-        [&[pi(0, -1, 1), pi(0, 1, 1)], &[pi(-1, 0, 1), pi(1, 0, 1)]],
-    );
 }
 
 /// The ring torus R = 3, r = 1 meets z = 0 in circles of radius 2 and 4.

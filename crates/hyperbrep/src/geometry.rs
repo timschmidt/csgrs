@@ -1794,8 +1794,11 @@ impl Curve3 {
 
     /// Splits any supported finite curve at a certified interior parameter.
     ///
-    /// Line and rational-Bézier halves use their conventional local unit
-    /// interval; NURBS and conic halves retain their native source intervals.
+    /// Lines and rational Béziers use a local unit interval on each half.
+    /// Planar and tensor images do likewise when both original endpoints
+    /// have stored scalars. Otherwise both halves retain the source chart
+    /// and the selected outer bounds. NURBS and conics keep native intervals.
+    /// An exterior or boundary cut fails, as does an undecided comparison.
     pub fn split_at(&self, parameter: &Real) -> GeometryResult<(Self, Self)> {
         crate::context::strict(|| {
             if let CurveGeometry3::AffineImage(image) = &self.data.geometry {
@@ -1812,7 +1815,10 @@ impl Curve3 {
                 return Ok((wrap(left)?, wrap(right)?));
             }
             if self.domain().try_real_endpoints().is_none()
-                && let CurveGeometry3::PlanarImage(image) = &self.data.geometry
+                && matches!(
+                    self.data.geometry,
+                    CurveGeometry3::PlanarImage(_) | CurveGeometry3::TensorImage(_)
+                )
             {
                 let parameter = Parameter::from_real(parameter.clone());
                 if !self.domain().contains(&parameter)? {
@@ -1826,10 +1832,8 @@ impl Curve3 {
                 let left = ParameterRange::new(self.domain().start().clone(), parameter.clone())?;
                 let right = ParameterRange::new(parameter, self.domain().end().clone())?;
                 return Ok((
-                    Self::from_planar_image(image.restricted_to(&left)?)?
-                        .retaining_parameterization_of(self),
-                    Self::from_planar_image(image.restricted_to(&right)?)?
-                        .retaining_parameterization_of(self),
+                    self.restrict_in_domain(left)?,
+                    self.restrict_in_domain(right)?,
                 ));
             }
             require_interior_parameter(&self.domain().represented_domain()?, parameter)?;
@@ -1907,36 +1911,26 @@ impl Curve3 {
 
     /// Returns the exact image over a strictly ordered source-parameter range.
     ///
-    /// Line, rational-Bézier and planar-image results use their local unit
-    /// domain. NURBS and named conic results retain the selected source
-    /// interval because their native knot or angle parameterization is
-    /// authoritative.
+    /// For a proper trim, lines, rational Béziers, planar images and tensor
+    /// images use a local unit interval. NURBS and conics retain the source
+    /// interval. A full represented domain keeps its original chart.
+    /// The requested bounds must be represented, but comparisons against
+    /// selected source endpoints need no scalar conversion. Use
+    /// [restrict_source](Self::restrict_source) to retain an image chart.
     pub fn subcurve(&self, start: &Real, end: &Real) -> GeometryResult<Self> {
         crate::context::strict(|| {
+            let domain = self.domain();
+            let first = Parameter::from_real(start.clone());
+            let last = Parameter::from_real(end.clone());
             if decided_order(compare_reals(start, end, crate::STRICT_PREDICATES))? != Ordering::Less
-                || decided_order(compare_reals(
-                    start,
-                    self.domain().represented_start()?,
-                    crate::STRICT_PREDICATES,
-                ))? == Ordering::Less
-                || decided_order(compare_reals(
-                    end,
-                    self.domain().represented_end()?,
-                    crate::STRICT_PREDICATES,
-                ))? == Ordering::Greater
+                || first.compare(domain.start())? == Ordering::Less
+                || last.compare(domain.end())? == Ordering::Greater
             {
                 return Err(GeometryError::InvalidParameterDomain);
             }
-            if decided_order(compare_reals(
-                start,
-                self.domain().represented_start()?,
-                crate::STRICT_PREDICATES,
-            ))? == Ordering::Equal
-                && decided_order(compare_reals(
-                    end,
-                    self.domain().represented_end()?,
-                    crate::STRICT_PREDICATES,
-                ))? == Ordering::Equal
+            if domain.try_real_endpoints().is_some()
+                && first.compare(domain.start())? == Ordering::Equal
+                && last.compare(domain.end())? == Ordering::Equal
             {
                 return Ok(self.clone());
             }
@@ -3330,10 +3324,11 @@ impl SurfaceIntersectionCurve {
         self.restrict_source(ParameterRange::new(start.clone(), end.clone())?)
     }
 
-    /// Restricts the spatial curve and both exact pcurve mappings to one
-    /// increasing represented parameter interval. Each chart follows the
-    /// resulting spatial domain. Only unchanged ends retain boundary hits.
-    /// Unavailable scalar bounds and failed domain comparisons propagate.
+    /// Restricts the spatial curve to increasing represented bounds, even
+    /// when its original endpoints are selected. Each available operand map
+    /// follows the [new spatial chart](Curve3::subcurve). Missing maps stay
+    /// unavailable. Only unchanged ends retain boundary hits. Invalid bounds,
+    /// undecided comparisons and unsupported restrictions return errors.
     pub fn subcurve(&self, start: &Real, end: &Real) -> GeometryResult<Self> {
         crate::context::strict(|| {
             let curve = self.curve.subcurve(start, end)?;
@@ -3347,16 +3342,12 @@ impl SurfaceIntersectionCurve {
                 end,
                 &curve.domain().represented_domain()?,
             )?;
-            let retain_start = decided_order(compare_reals(
-                start,
-                self.curve.domain().represented_start()?,
-                crate::STRICT_PREDICATES,
-            ))? == Ordering::Equal;
-            let retain_end = decided_order(compare_reals(
-                end,
-                self.curve.domain().represented_end()?,
-                crate::STRICT_PREDICATES,
-            ))? == Ordering::Equal;
+            let retain_start = Parameter::from_real(start.clone())
+                .compare(self.curve.domain().start())?
+                == Ordering::Equal;
+            let retain_end = Parameter::from_real(end.clone())
+                .compare(self.curve.domain().end())?
+                == Ordering::Equal;
             Ok(Self {
                 curve,
                 first_pcurve,

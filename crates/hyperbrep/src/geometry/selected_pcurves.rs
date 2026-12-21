@@ -312,6 +312,33 @@ fn projected_selected_planar_images_keep_the_source_chart() {
         v: Vector3::x(),
     };
     let mapping = SurfaceIntersectionPcurve::plane_projection(spatial.clone(), &target);
+    // Both new bounds are represented even though the upper source bound
+    // is a selected cubic root. The unit midpoint maps to (1/2, 1/4).
+    let trace = SurfaceIntersectionCurve::new(spatial, retained(), mapping.clone());
+    let inner = trace.subcurve(&q(1, 3), &q(2, 3)).unwrap();
+    let mid = Parameter::from_real(q(1, 2));
+    assert!(
+        inner
+            .curve()
+            .point_at(&mid)
+            .unwrap()
+            .coincides_with(&Point3::new(2.into(), q(5, 2), 3.into()).into())
+            .unwrap()
+    );
+    for (chart, expected) in [
+        (inner.first_pcurve(), CurvePoint2::new(q(1, 2), q(1, 4))),
+        (inner.second_pcurve(), CurvePoint2::new(q(-1, 2), 1.into())),
+    ] {
+        assert!(chart.is_available());
+        assert!(
+            chart
+                .point_at(&mid)
+                .unwrap()
+                .coincides_with(&expected.into())
+                .unwrap()
+        );
+        assert!(chart.materialize().is_ok());
+    }
     for reversed in [false, true] {
         let current = if reversed {
             mapping.reversed().unwrap()
