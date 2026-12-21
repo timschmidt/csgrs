@@ -47733,6 +47733,82 @@ Local evidence branch `rustdoc-radial-turns-20261221` at
 `245f23583f6f01bf51066e524ac09a896f5769db` retains `docs/evidence/2026-12-21-radial-turns`
 (156 files, 540,292 bytes, digest `669f5bd117e5c1031c31b89e5f1a6a46d49c49e227ad4a379a4610a9b76c830c`).
 
+## Folded charts and region pair refusals (21 December 2026)
+
+At `128cf5a9f`, reviewed the planar sheet sweep and its callers in
+`crates/hyperbrep/src/boolean_kernel/revolution.rs`,
+`crates/hyperbrep/src/boolean_kernel.rs` and
+`crates/hyperbrep/src/ownership/boolean.rs`. Traced meridian and
+latitude validation, native reload, region extraction, boundary
+incidence and subsequent trimming. For P17–P20, each active angular
+interval contributes its own image between consecutive profile
+levels. A hole removes visits on its sheet. Other sheets can still
+cover the same planar points. The projection already handled the
+three new cases.
+
+Read the shared sector construction in
+`crates/hyperbrep/tests/face_charts.rs` and reviewed all of
+`crates/hyperbrep/tests/face_charts/folds.rs`. The stepped chart
+has radii 1 to 5 and a second-quadrant opening from 2 to 4.
+A returning branch stops beside that quadrant or reaches it down to
+radius 3 or 2. Both operand orders must yield empty symmetric
+difference against independently assembled sectors after byte-stable
+model replay. On the line to (−6, 8), the radius is ten times the
+parameter. Checked the exact retained intervals, material and hole
+roles, and incidence on both carriers. Cutting with the opening
+itself gives either four reversed overlaps or the refilled area.
+A square strictly inside the unfilled gap has no contact.
+Updated `crates/hyperbrep/docs/SUPPORT_MATRIX.md` and
+`crates/hyperbrep/docs/IMPLEMENTATION_STATUS.json`.
+
+### Work and storage failures
+
+Following the contact consumer into Hypercurve exposed a P6/P30 gap.
+In `crates/hypercurve/src/curve_region_boolean/certified_successor_tests.rs`
+injected an ordering uncertainty followed by a resource refusal at
+the private pair boundary. The pre-fix query returned a partial
+intersection report on budget exhaustion. This reproduces the
+consumer defect without claiming a naturally exhausting public input.
+
+Reviewed the reporting and splitting paths in
+`crates/hypercurve/src/curve_region_boolean.rs` and pair discovery
+in `crates/hypercurve/src/curve_region_boolean/pair_kernels.rs`.
+Both consumers now check the returned blockers for resource failures
+before clipping or taking the first geometric reason. The regression
+requires the attributed error for both failure kinds, complete
+four-overlap retry on the same context and an inspectable incomplete
+report on geometric uncertainty alone under both policies.
+See `crates/hypercurve/CHANGELOG.md`, `docs/MIGRATIONS.md` and the
+[measurements](feature-tradeoffs.md#hypercurve-region-pair-refusals-21-december-2026).
+Native bytes, dispatch and heap measurements matched within each
+of six before/after comparisons on completing cases. Internal
+fallback decisions before a kernel returns remain a separate review.
+
+### Verification
+
+Rust 1.95 passed 25 HyperBREP and 54 Hypercurve native cases and
+19 WASI cases on Node 24.22.2. Package formatting, all-feature
+HyperBREP library and face-chart Clippy, selected-feature Hypercurve
+library and test Clippy and both crates’ all-feature public and
+private Rustdoc builds passed. Full workflows were waived.
+
+For P37, expanded test checks matched 2,941 Hypercurve library tests
+and 14 face-chart tests. All 14 separate face-chart declarations
+had prose. Including hidden items, library inventories found prose
+on 12,866 Hypercurve and 4,871 HyperBREP declarations, 175 and 170
+authored trait members and 315 and 191 named exports respectively.
+Ordinary derived checks passed on 2,327 and 1,208 private renderings
+including exports, and 674 and 404 public renderings. Hidden
+`Eq::assert_fields_are_eq` still lacks direct prose at 110 and 60
+definitions. Verified supplementary links against both original
+and annotated pages. The Hypercurve test build also has 110 such
+failures, identical before and after annotation. These checks leave
+semantic review and other configurations open.
+
+Local evidence branch `rustdoc-folded-charts-20261221` at
+`7baba11dcf34f709b979d25f69bad8d6176066e3` retains `docs/evidence/2026-12-21-folded-charts`
+(109 files, 408,713 bytes, digest `6330167fa7f8f8e3aa2fbed8d39fa5de03993e5d6bc3362dc9e85d43158dfa38`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -47744,8 +47820,8 @@ check the cost of Sturm fallback as frame degree increases.
 Review fallback orientation diagnostics outside the certified ring
 torus grid. Check longer spherical band chains and measure repeated
 cap validation for distinct spheres sharing a rim.
-Check inner wires on the revolution chart itself, including holes
-covered again by another fold, and nonrectangular outer wires.
+Check multiple inner wires and angular intervals crossing a full-turn
+seam in the revolution chart.
 Measure the cost of repeated factor searches on larger spans.
 Reproduce each diagnostic on the target before changing it.
 Check bounded-face clipping with one unavailable map after a mixed
@@ -47993,6 +48069,10 @@ and the ordering of duplicate cuts that become comparable during sorting.
 Check failures inside specialized carrier restriction after event ordering.
 In `crates/hypercurve/src/bezier_arrangement.rs`, audit storage growth
 in endpoint, adjacency and traversal index collections.
+Check resource refusals in the circle–parallel branch of
+`crates/hypercurve/src/curve_region_boolean/pair_kernels.rs` before
+the rational component gives way to the analytic fallback. Distinguish
+the bounded speculative pass from denial by the enclosing work scope.
 Follow resource refusals through the remaining parallel endpoint and
 conic range fallbacks. Check resource
 outcomes where optional symbolic relations or common-root counts decline before

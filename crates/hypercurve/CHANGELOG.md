@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Region boundary intersection and splitting now return an error when a
+  carrier pair reports a work or storage refusal, even if the same pair
+  first reported an undecided geometric predicate.
+
 - SVG import now requires one complete `<svg>` root and matching tags.
   Self-closing groups and SVG elements validate the same attributes as
   paired tags. Use `<svg/>` for an empty drawing.

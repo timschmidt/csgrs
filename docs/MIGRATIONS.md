@@ -5,6 +5,16 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercurve region pair refusals (2026-12-21)
+
+`CurveRegion2::intersect_region` now returns an error if any blocker
+on a carrier pair reports exhausted work or unavailable storage.
+Splitting also preserves that refusal when an earlier blocker on the
+pair describes geometric uncertainty. Handle the error before using
+the result. For a successful report, check `is_complete()` before
+inferring that two boundaries have no other contacts. Geometric
+blockers can still accompany certified contacts.
+
 ## HyperBREP planar revolution turns (2026-12-21)
 
 `boolean::intersect_faces` can now return a `FacePairTrim::SurfaceRegion`

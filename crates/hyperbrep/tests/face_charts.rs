@@ -209,18 +209,15 @@ fn chart_square(lo: i32, hi: i32) -> hypercurve::CurvePath2 {
     .unwrap()
 }
 
-/// Build the expected first-quadrant annulus directly from two rays and
-/// two concentric quarter circles. The square lies at 72 ≤ r² ≤ 98.
-fn clipped_quarter_annulus(inner: Real) -> hypercurve::CurveRegion2 {
-    use hypercurve::{
-        CircularArc2, CurvePath2, CurveRegion2, CurveRegionLoopRole, FillRule, LineSeg2, Point2,
-    };
-    let a = Point2::new(inner.clone(), Real::zero());
-    let b = Point2::from_values(10, 0);
-    let c = Point2::from_values(0, 10);
-    let d = Point2::new(Real::zero(), inner);
+#[path = "face_charts/folds.rs"]
+mod folds;
+
+/// Trace a sector counterclockwise along the outer circle, returning
+/// clockwise along the inner circle. The two straight sides are rays.
+fn sector_boundary([a, b, c, d]: [hypercurve::Point2; 4]) -> hypercurve::CurvePath2 {
+    use hypercurve::{CircularArc2, CurvePath2, LineSeg2, Point2};
     let origin = Point2::from_values(0, 0);
-    let perimeter = CurvePath2::try_new(vec![
+    CurvePath2::try_new(vec![
         LineSeg2::try_new(a.clone(), b.clone()).unwrap().into(),
         CircularArc2::try_from_center(b, c.clone(), origin.clone(), false)
             .unwrap()
@@ -230,7 +227,18 @@ fn clipped_quarter_annulus(inner: Real) -> hypercurve::CurveRegion2 {
             .unwrap()
             .into(),
     ])
-    .unwrap();
+    .unwrap()
+}
+
+/// Build the expected first-quadrant annulus directly from two rays and
+/// two concentric quarter circles. The square lies at 72 ≤ r² ≤ 98.
+fn clipped_quarter_annulus(inner: Real) -> hypercurve::CurveRegion2 {
+    use hypercurve::{CurveRegion2, CurveRegionLoopRole, FillRule, Point2};
+    let a = Point2::new(inner.clone(), Real::zero());
+    let b = Point2::from_values(10, 0);
+    let c = Point2::from_values(0, 10);
+    let d = Point2::new(Real::zero(), inner);
+    let perimeter = sector_boundary([a, b, c, d]);
     CurveRegion2::try_from_boundary_paths_with_loop_semantics(
         &[perimeter, chart_square(6, 7)],
         &[CurveRegionLoopRole::Material, CurveRegionLoopRole::Hole],

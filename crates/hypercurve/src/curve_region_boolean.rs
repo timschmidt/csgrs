@@ -474,6 +474,20 @@ enum RegionPairBlocker {
     PointImageParameterComponent,
 }
 
+impl RegionPairBlocker {
+    /// Project the pair evidence into a reason for stopping arrangement
+    /// construction. A point image with many parameter pairs needs boundary
+    /// ownership, while incomplete replay needs a further predicate decision.
+    fn topology_reason(&self) -> UncertaintyReason {
+        match self {
+            Self::Common(blocker) => blocker.kind().uncertainty_reason(),
+            Self::Uncertain(reason) => *reason,
+            Self::IncompleteReplay => UncertaintyReason::Predicate,
+            Self::PointImageParameterComponent => UncertaintyReason::Boundary,
+        }
+    }
+}
+
 /// Pair-local intersection evidence before clipping and publication on region carriers.
 #[derive(Clone, Debug)]
 struct RegionPairResult {
@@ -2096,6 +2110,10 @@ impl CurveRegion2 {
 
     /// Collects exact contacts and overlaps between regularized region boundaries.
     /// Authored winding and canceled seams are resolved before intersection.
+    /// Check [`CurveRegionIntersectionResult2::is_complete`] before relying on
+    /// the absence of a contact. A pair can retain geometric blockers alongside
+    /// certified contacts. A work or storage refusal stops the query with an
+    /// error before it publishes a partial report.
     pub fn intersect_region(
         &self,
         other: &Self,
@@ -2643,7 +2661,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
     }
 
     /// Clip contacts and overlaps to both carrier domains and publish each reported
-    /// chart once. Pair-local blockers remain in the report. A failed pair query,
+    /// chart once. Geometric blockers remain in the report. A failed pair query,
     /// range decision or chart reconstruction returns its error before publication.
     pub(crate) fn build_intersection_evidence(
         &self,
@@ -2858,13 +2876,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                         "nonadjacent"
                     },
                 );
-                let reason = match blocker {
-                    RegionPairBlocker::Common(blocker) => blocker.kind().uncertainty_reason(),
-                    RegionPairBlocker::Uncertain(reason) => *reason,
-                    RegionPairBlocker::IncompleteReplay => UncertaintyReason::Predicate,
-                    RegionPairBlocker::PointImageParameterComponent => UncertaintyReason::Boundary,
-                };
-                return Err(self.blocked_pair(pair, reason));
+                return Err(self.blocked_pair(pair, blocker.topology_reason()));
             }
 
             for contact in &result.contacts {

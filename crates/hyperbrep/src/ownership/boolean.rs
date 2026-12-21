@@ -208,9 +208,15 @@ impl<'a> FacePairIntersectionRef<'a> {
 ///
 /// A coplanar revolution with meridian and latitude edges can fold
 /// over itself. Its planar region combines the sheets separated at
-/// radial turns, counting multiply covered material once. For a rational
-/// span, a linear or quadratic factor of the stationary equation can
-/// supply a cut if its root provably equals the selected parameter.
+/// radial turns, counting multiply covered material once. A hole removes
+/// only the visits inside that chart loop. A different sheet can fill
+/// part or all of its planar image. If only the boundaries meet, the
+/// paired ranges in [`FacePairTrim::PlanarBoundaryContact`] refer to
+/// the two projected region boundaries in operand order.
+///
+/// For a rational span, a linear or quadratic factor of the stationary
+/// equation can supply a cut if its root provably equals the selected
+/// parameter.
 /// A required cut without a scalar representation can still return
 /// [`GeometryError::UnrepresentableParameter`].
 /// In the plane chart a straight meridian may use its proved segment

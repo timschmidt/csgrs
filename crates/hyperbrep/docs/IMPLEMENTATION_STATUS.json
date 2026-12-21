@@ -6474,6 +6474,20 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#hyperbrep-radial-turns-21-december-2026",
       "limits": "A cut inside the trim still needs an exact scalar and a proof of the original selection. The factor search is incomplete. A planar segment parameter need not express the original meridian speed."
+    },
+    {
+      "id": "planar-revolution-folded-charts",
+      "source_base_revision": "128cf5a9f",
+      "properties": ["P6", "P17", "P18", "P19", "P20", "P30", "P37"],
+      "change": "Verify planar union across a chart hole with no, partial and complete coverage from a second sheet. Check projected carrier parameters after native replay in both operand orders.",
+      "source": "../tests/face_charts/folds.rs",
+      "regressions": [
+        "fold_beside_chart_hole",
+        "fold_across_half_chart_hole",
+        "fold_across_whole_chart_hole"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#folded-charts-and-region-pair-refusals-21-december-2026",
+      "limits": "One stepped meridian and latitude chart with one hole and a piecewise linear profile. No change to planar projection."
     }
   ],
   "work_packages": [

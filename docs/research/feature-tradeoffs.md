@@ -14,6 +14,34 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypercurve region pair refusals (21 December 2026)
+
+Keep the [shared refusal check](rustdoc-audit.md#folded-charts-and-region-pair-refusals-21-december-2026)
+before either consumer interprets the pair. It visits the reported
+blockers once and allocates no collection. Reconsider the scan if the
+pair kernels come to guarantee resource failures only in the error channel.
+
+The Linux development probe built and replayed one folded face, cut
+it in both orders and checked the resulting regions and carriers.
+The table gives median milliseconds across three fresh processes and
+peak live heap bytes above entry. The baseline used the pair kernels
+from `128cf5a9f`. Approximate callers required a certified result.
+
+| Gap covered | Caller | Before (ms) | After (ms) | Peak bytes both |
+| --- | --- | ---: | ---: | ---: |
+| None | Strict | 1,432.00 | 1,432.87 | 615,672 |
+| None | Approximate 512 | 1,450.49 | 1,451.62 | 619,536 |
+| Half | Strict | 1,098.60 | 1,064.64 | 663,896 |
+| Half | Approximate 512 | 1,098.21 | 1,092.20 | 666,752 |
+| All | Strict | 859.85 | 868.24 | 563,921 |
+| All | Approximate 512 | 868.86 | 858.06 | 564,937 |
+
+Within each row, dispatch counts and heap observations matched across
+all six processes. The probe grew by 2,496 bytes on disk, including
+1,492 more text bytes. These samples include the test assertions and
+archive write. They give no timing bound for blocked pairs or shipped
+size estimate.
+
 ### HyperBREP radial turns (21 December 2026)
 
 Keep [selected turn recovery](rustdoc-audit.md#hyperbrep-radial-turns-21-december-2026)

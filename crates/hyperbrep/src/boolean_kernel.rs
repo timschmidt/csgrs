@@ -171,6 +171,9 @@ pub enum FacePairTrim {
         parameterized_on: SurfaceIntersectionOperand,
         /// Complete boundary incidence in original operand order, including
         /// exact paired parameters, selected points and oriented overlap ranges.
+        /// Evaluate parameters on the reported planar carriers. Loop and
+        /// fragment indices refer to the prepared regions, which can combine
+        /// several visits to a point on a folded surface.
         boundary: hypercurve::CurveRegionIntersectionResult2,
     },
     /// Exact curve fragments lie in the interiors or boundaries of both faces.

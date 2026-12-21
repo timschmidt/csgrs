@@ -979,6 +979,14 @@ native parameterization. The [radial turn tests](../../../docs/research/rustdoc-
 cover an axis crossing and repeated sheets clipped by a perforated
 plane, including weighted cubic profiles and reversed traversal.
 
+A hole in the revolution chart excludes only the parameter pairs
+inside its wire. A returning sheet can cover the same planar points.
+The [folded chart tests](../../../docs/research/rustdoc-audit.md#folded-charts-and-region-pair-refusals-21-december-2026)
+use a stepped outer wire and a single inner wire. They trace a line
+through the remaining gap and check boundary contact when the cutter
+exactly fills the opening. Read paired parameters on the reported
+planar carriers in operand order.
+
 Coaxial revolution/revolution intersections project each supported meridian
 into a common exact `(radius, axial-height)` frame after proving every affine
 control lies in one strictly positive radial half-plane. Hypercurve then owns

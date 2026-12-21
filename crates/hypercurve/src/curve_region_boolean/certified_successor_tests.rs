@@ -9157,10 +9157,52 @@ fn empty_result_construction_does_not_invent_a_line() {
 }
 
 thread_local! {
+    /// Supply one raw pair result before the region consumers interpret it.
+    /// The next discovery runs the normal kernels on the same context.
+    pub(super) static INJECTED_PAIR_BLOCKERS: std::cell::Cell<Vec<RegionPairBlocker>> =
+        const { std::cell::Cell::new(Vec::new()) };
+
     /// Refuse the next probe intersection only. A later direction can then
     /// decide, exposing any retry that silently discards the first refusal.
     pub(super) static INJECTED_PROBE_FAILURE: std::cell::Cell<Option<UncertaintyReason>> =
         const { std::cell::Cell::new(None) };
+}
+
+/// A pair result with an earlier geometric uncertainty must still stop
+/// both boundary reporting and splitting on a later resource failure.
+/// Ordinary geometry blockers remain available for inspection.
+#[test]
+fn pair_resource_refusal_precedes_partial_region_evidence() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let region = square_region(0, 0, 4, 4);
+        let context = CurveRegionBooleanContext::try_new(&region, &region, &policy).unwrap();
+        let pair = &context.data.pairs[0];
+        let order = RegionPairBlocker::Uncertain(UncertaintyReason::Ordering);
+        for reason in [
+            UncertaintyReason::BudgetExhausted,
+            UncertaintyReason::StorageUnavailable,
+        ] {
+            let failed = context.blocked_pair(pair, reason);
+            let inject = || {
+                INJECTED_PAIR_BLOCKERS
+                    .set(vec![order.clone(), RegionPairBlocker::Uncertain(reason)])
+            };
+            inject();
+            assert_eq!(context.build_intersection_evidence().unwrap_err(), failed);
+            inject();
+            assert_eq!(context.build_split_topology().unwrap_err(), failed);
+            let retry = context.build_intersection_evidence().unwrap();
+            assert!(retry.is_complete());
+            assert_eq!(retry.overlaps().len(), 4);
+        }
+        INJECTED_PAIR_BLOCKERS.set(vec![order]);
+        let incomplete = context.build_intersection_evidence().unwrap();
+        assert!(!incomplete.is_complete());
+        assert_eq!(
+            incomplete.blockers()[0].uncertainty_reason(),
+            Some(UncertaintyReason::Ordering)
+        );
+    }
 }
 
 /// Use coincident square edges to retain an overlap alongside independent

@@ -3319,14 +3319,38 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
         ))
     }
 
-    /// Dispatch a candidate carrier pair to its prepared intersection context. Return
-    /// parameterized contacts, overlap correspondences and outstanding blockers for the
-    /// arrangement to clip to its finite carriers. A pair can own an endpoint through
-    /// its authored loop, so an empty contact list can mean no additional cut is needed.
+    /// Keep geometric blockers in discovery order for reporting and splitting.
+    /// A work or storage refusal anywhere in the pair must reach both consumers
+    /// before either clips a contact or selects an earlier geometric blocker.
     pub(super) fn pair_result(
         &self,
         pair: &RegionCarrierPair,
     ) -> ExactCurveResult<RegionPairResult> {
+        let result = self.discover_pair(pair)?;
+        for blocker in &result.blockers {
+            self.pair_classification::<()>(
+                pair,
+                Classification::Uncertain(blocker.topology_reason()),
+            )?;
+        }
+        Ok(result)
+    }
+
+    /// Dispatch a candidate carrier pair to its prepared intersection context.
+    /// Return parameterized contacts, overlap correspondences and raw blockers.
+    /// An authored loop can already own an endpoint, so an empty contact list
+    /// can mean no additional cut is needed.
+    fn discover_pair(&self, pair: &RegionCarrierPair) -> ExactCurveResult<RegionPairResult> {
+        #[cfg(test)]
+        {
+            let blockers = certified_successor_tests::INJECTED_PAIR_BLOCKERS.take();
+            if !blockers.is_empty() {
+                return Ok(RegionPairResult {
+                    blockers,
+                    ..RegionPairResult::empty()
+                });
+            }
+        }
         let first = &self.data.carriers[pair.first_carrier_index];
         let second = &self.data.carriers[pair.second_carrier_index];
         match &pair.context {
