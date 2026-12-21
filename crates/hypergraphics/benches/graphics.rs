@@ -2,13 +2,25 @@
 
 use criterion::{BatchSize, Criterion, black_box};
 use hypergraphics::{
-    Color3, ExactCamera, ExactMesh, ExactVertex, Point3, PredicatePolicy, Primitive, Real,
-    ScreenPoint, Viewport, grid_mesh,
+    Certainty, Color3, ExactCamera, ExactMesh, ExactVertex, Point3, PredicatePolicy, Primitive,
+    Real, ScreenPoint, TriangleOrientation, Viewport, grid_mesh,
 };
 
 /// Lift a bounded integer fixture into the exact scene coordinate type.
 fn point(x: i32, y: i32, z: i32) -> Point3 {
     Point3::new(Real::from(x), Real::from(y), Real::from(z))
+}
+
+/// Both fixtures wind counterclockwise in XY and the query lies above
+/// their planes. Require a certified determinant sign on every cache path.
+fn check_orientation(mesh: &ExactMesh, index: usize, query: &Point3) {
+    let result = mesh
+        .triangle_orientation_against(index, black_box(query), PredicatePolicy::STRICT)
+        .expect("valid triangle");
+    assert!(matches!(
+        black_box(result),
+        TriangleOrientation::Negative(Certainty::Exact | Certainty::Filtered)
+    ));
 }
 
 /// Exercise both CPU export layouts, grid construction, repeated orientation of one
@@ -21,13 +33,26 @@ fn bench_geometry(c: &mut Criterion) {
     let mesh = ExactMesh::new(Primitive::Triangles, vertices);
 
     c.bench_function("hypergraphics export 600 render vertices64", |b| {
-        b.iter(|| mesh.to_render_vertices64())
+        b.iter(|| {
+            let vertices = mesh.to_render_vertices64().expect("finite vertices");
+            assert_eq!(vertices.len(), 600);
+            vertices
+        })
     });
     c.bench_function("hypergraphics export 600 flat xyz rgb f64", |b| {
-        b.iter(|| mesh.to_xyz_rgb_f64())
+        b.iter(|| {
+            let values = mesh.to_xyz_rgb_f64().expect("finite positions and colors");
+            assert_eq!(values.len(), 3600);
+            values
+        })
     });
     c.bench_function("hypergraphics exact grid 201 by 201 lines", |b| {
-        b.iter(|| grid_mesh(black_box(100), black_box(Real::from(5)), black_box(color)))
+        b.iter(|| {
+            let grid = grid_mesh(black_box(100), black_box(Real::from(5)), black_box(color))
+                .expect("finite grid");
+            assert_eq!(grid.vertices().len(), 804);
+            grid
+        })
     });
 
     let orientation_mesh = ExactMesh::new(
@@ -40,18 +65,16 @@ fn bench_geometry(c: &mut Criterion) {
     );
     let query = point(1, 1, 1);
     c.bench_function("hypergraphics triangle orientation immediate", |b| {
-        b.iter(|| {
-            orientation_mesh.triangle_orientation_against(
-                0,
-                black_box(&query),
-                PredicatePolicy::STRICT,
-            )
-        })
+        b.iter(|| check_orientation(&orientation_mesh, 0, &query))
     });
+    // The clone benchmark can run alone under a Criterion filter.
+    for _ in 0..2 {
+        check_orientation(&orientation_mesh, 0, &query);
+    }
     c.bench_function("hypergraphics clone after orientation reuse", |b| {
         b.iter_batched(
             || orientation_mesh.clone(),
-            |mesh| mesh.triangle_orientation_against(0, black_box(&query), PredicatePolicy::STRICT),
+            |mesh| check_orientation(&mesh, 0, &query),
             BatchSize::SmallInput,
         )
     });
@@ -68,11 +91,7 @@ fn bench_geometry(c: &mut Criterion) {
     c.bench_function("hypergraphics colliding orientation cache entries", |b| {
         b.iter(|| {
             for triangle_index in [0, 0, 4, 4] {
-                let _ = black_box(collision_mesh.triangle_orientation_against(
-                    triangle_index,
-                    black_box(&query),
-                    PredicatePolicy::STRICT,
-                ));
+                check_orientation(&collision_mesh, triangle_index, &query);
             }
         })
     });
@@ -89,11 +108,17 @@ fn bench_camera(c: &mut Criterion) {
 
     c.bench_function("hypergraphics repeated unproject z0", |b| {
         b.iter(|| {
-            hypergraphics::camera::unproject_to_z0(
+            let hit = hypergraphics::camera::unproject_to_z0(
                 black_box(&projection),
                 black_box(viewport),
                 black_box(screen),
             )
+            .expect("finite ray")
+            .expect("ground-plane hit");
+            let [x, y, z] = hit.to_array();
+            assert!(x.abs() < 1.0e-10 && y.abs() < 1.0e-10);
+            assert_eq!(z, 0.0);
+            hit
         })
     });
 }

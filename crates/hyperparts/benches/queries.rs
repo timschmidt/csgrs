@@ -112,7 +112,7 @@ fn eda_bundle() -> EdaAuthoringBundle {
     }
 }
 
-/// Time fixed iteration counts and print per-loop durations and result counts or XOR checksums.
+/// Time fixed iteration counts and print per-loop durations and checked result totals.
 fn main() {
     let part = id("bench-board");
     let rev = variant("A");
@@ -135,6 +135,7 @@ fn main() {
     graph.insert_family(family);
 
     let iterations = 100_000_u32;
+    let runs = iterations as usize;
     let started = Instant::now();
     let mut safe = 0_usize;
     for _ in 0..iterations {
@@ -146,26 +147,34 @@ fn main() {
         }
     }
     let elapsed = started.elapsed();
+    assert_eq!(safe, runs);
     println!(
         "safe_connection_query: {iterations} iterations in {elapsed:?} ({:?}/iter), safe={safe}",
         elapsed / iterations
     );
 
+    let expected = AssertionValue::ExactInterval {
+        min: Box::new(Real::from(1)),
+        max: Box::new(Real::from(10)),
+    };
+    let expected_bytes = format!("{expected:?}").len();
     let started = Instant::now();
-    let mut interval_checksum = 0_usize;
+    let mut debug_bytes = 0_usize;
     for _ in 0..iterations {
         let value = AssertionValue::interval(Real::from(1), Real::from(10)).unwrap();
-        interval_checksum ^= format!("{:?}", value).len();
+        assert_eq!(value, expected);
+        debug_bytes += black_box(format!("{value:?}")).len();
     }
     let elapsed = started.elapsed();
+    assert_eq!(debug_bytes, expected_bytes * runs);
     println!(
-        "assertion_interval_validation: {iterations} iterations in {elapsed:?} ({:?}/iter), checksum={interval_checksum}",
+        "assertion_interval_validation: {iterations} iterations in {elapsed:?} ({:?}/iter), debug_bytes={debug_bytes}",
         elapsed / iterations
     );
 
     let source = hyperparts::SourceRef::new("bench", "physics").unwrap();
     let started = Instant::now();
-    let mut physics_checksum = 0_usize;
+    let mut certified = 0_usize;
     for _ in 0..iterations {
         let handle = PhysicalPropertyHandle::new(
             "hyperphysics",
@@ -193,16 +202,17 @@ fn main() {
             evidence: PartQueryEvidence::from_fact(source.clone(), "bench physical handoff"),
             unknowns: Vec::new(),
         };
-        physics_checksum ^= usize::from(report.is_certified_ready());
+        certified += usize::from(black_box(&report).is_certified_ready());
     }
     let elapsed = started.elapsed();
+    assert_eq!(certified, runs);
     println!(
-        "physics_handoff_construction: {iterations} iterations in {elapsed:?} ({:?}/iter), checksum={physics_checksum}",
+        "physics_handoff_construction: {iterations} iterations in {elapsed:?} ({:?}/iter), certified={certified}",
         elapsed / iterations
     );
 
     let started = Instant::now();
-    let mut electrical_checksum = 0_usize;
+    let mut without_internal_detail = 0_usize;
     for _ in 0..iterations {
         let report = ElectricalCompatibilityReport {
             part: part.clone(),
@@ -230,11 +240,12 @@ fn main() {
             evidence: PartQueryEvidence::from_fact(source.clone(), "bench electrical handoff"),
             unknowns: vec!["internal die detail unavailable".into()],
         };
-        electrical_checksum ^= usize::from(report.has_internal_detail());
+        without_internal_detail += usize::from(!black_box(&report).has_internal_detail());
     }
     let elapsed = started.elapsed();
+    assert_eq!(without_internal_detail, runs);
     println!(
-        "electrical_handoff_construction: {iterations} iterations in {elapsed:?} ({:?}/iter), checksum={electrical_checksum}",
+        "electrical_handoff_construction: {iterations} iterations in {elapsed:?} ({:?}/iter), without_internal_detail={without_internal_detail}",
         elapsed / iterations
     );
 
@@ -274,15 +285,17 @@ fn main() {
         status: CapabilityStatus::NeedsReview,
     });
     let started = Instant::now();
-    let mut capability_checksum = 0_usize;
+    let mut declarations = 0_usize;
     for _ in 0..iterations {
-        capability_checksum ^= black_box(&capability_graph)
-            .capabilities_for_target("part:panel")
-            .len();
+        let matches = black_box(&capability_graph).capabilities_for_target("part:panel");
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].status, CapabilityStatus::NeedsReview);
+        declarations += matches.len();
     }
     let elapsed = started.elapsed();
+    assert_eq!(declarations, runs);
     println!(
-        "capability_target_query: {iterations} iterations in {elapsed:?} ({:?}/iter), checksum={capability_checksum}",
+        "capability_target_query: {iterations} iterations in {elapsed:?} ({:?}/iter), declarations={declarations}",
         elapsed / iterations
     );
 
@@ -296,17 +309,30 @@ fn main() {
         constraints: vec![PartConstraint::HasCapabilityTarget("part:panel".into())],
     };
     let query_iterations = 1_000_u32;
+    for (index, candidate) in capability_graph
+        .query_parts(&capability_part_query)
+        .candidates
+        .iter()
+        .enumerate()
+    {
+        assert_eq!(candidate.value, id(&format!("bench-family-{index:03}")));
+        assert_eq!(candidate.rank, 3);
+        assert_eq!(
+            candidate.evidence.status,
+            hyperparts::QueryMatchStatus::ExactMatch
+        );
+    }
     let started = Instant::now();
-    let mut capability_part_checksum = 0_usize;
+    let mut matched_families = 0_usize;
     for _ in 0..query_iterations {
-        capability_part_checksum ^= black_box(&capability_graph)
-            .query_parts(black_box(&capability_part_query))
-            .candidates
-            .len();
+        let result = black_box(&capability_graph).query_parts(black_box(&capability_part_query));
+        assert_eq!(result.candidates.len(), 256);
+        matched_families += result.candidates.len();
     }
     let elapsed = started.elapsed();
+    assert_eq!(matched_families, 256 * query_iterations as usize);
     println!(
-        "capability_constrained_part_query: {query_iterations} iterations in {elapsed:?} ({:?}/iter), checksum={capability_part_checksum}",
+        "capability_constrained_part_query: {query_iterations} iterations in {elapsed:?} ({:?}/iter), matched_families={matched_families}",
         elapsed / query_iterations
     );
 
@@ -314,32 +340,38 @@ fn main() {
         constraints: vec![PartConstraint::FamilyNameContains("Bench".into())],
     };
     let started = Instant::now();
-    let mut query_checksum = 0_usize;
+    let mut named_families = 0_usize;
     for _ in 0..iterations {
-        query_checksum ^= black_box(&graph)
-            .query_parts(black_box(&part_query))
-            .candidates
-            .len();
+        let result = black_box(&graph).query_parts(black_box(&part_query));
+        assert_eq!(result.candidates.len(), 1);
+        assert_eq!(result.candidates[0].value, part);
+        named_families += result.candidates.len();
     }
     let elapsed = started.elapsed();
+    assert_eq!(named_families, runs);
     println!(
-        "part_query: {iterations} iterations in {elapsed:?} ({:?}/iter), checksum={query_checksum}",
+        "part_query: {iterations} iterations in {elapsed:?} ({:?}/iter), named_families={named_families}",
         elapsed / iterations
     );
 
     let eda = eda_bundle();
+    assert!(import_eda_authoring_bundle(eda.clone()).is_exact_ready());
     let started = Instant::now();
-    let mut eda_checksum = 0_usize;
+    let mut parsed_assertions = 0_usize;
     for _ in 0..iterations {
         let result = import_eda_authoring_bundle(black_box(eda.clone()));
-        eda_checksum ^= result.import_report.parsed_assertions.len();
-        eda_checksum ^= result.circuit_handoffs.len();
-        eda_checksum ^= result.route_handoffs.len();
-        eda_checksum ^= result.drc_handoffs.len();
+        assert_eq!(result.status, hyperparts::EdaIntakeStatus::Accepted);
+        assert_eq!(result.import_report.parsed_assertions.len(), 19);
+        assert_eq!(result.geometry_handoffs.len(), 1);
+        assert_eq!(result.circuit_handoffs.len(), 2);
+        assert_eq!(result.route_handoffs.len(), 1);
+        assert_eq!(result.drc_handoffs.len(), 1);
+        parsed_assertions += result.import_report.parsed_assertions.len();
     }
     let elapsed = started.elapsed();
+    assert_eq!(parsed_assertions, 19 * runs);
     println!(
-        "eda_authoring_intake_import: {iterations} iterations in {elapsed:?} ({:?}/iter), checksum={eda_checksum}",
+        "eda_authoring_intake_import: {iterations} iterations in {elapsed:?} ({:?}/iter), parsed_assertions={parsed_assertions}",
         elapsed / iterations
     );
 }

@@ -202,9 +202,15 @@ rounded projection domain again. Projecting a point then converts its
 coordinates to `f64`. Both steps can lose precision.
 
 Screen coordinates use a top-left origin with Y increasing downward.
-Unprojection inverts the already-lossy `f64` matrix, rejects ill-conditioned
-matrices and nearly parallel rays, and returns `ApproxPoint3` so the result
-cannot be mistaken for exact geometric evidence.
+Projection returns `Ok(None)` for nonpositive homogeneous W. Neither direction
+clips to the viewport. At extreme scales, distinct positions can round to
+the same `f64`, even at the center and an edge.
+
+`unproject_to_z0` inverts the rounded matrix and follows a ray from the near
+point through the far point. A singular or ill-conditioned inverse, unstable
+homogeneous point, nearly parallel ray or intersection behind the near point
+gives `Ok(None)`. A nonfinite normalized screen position gives
+`Error::NonFiniteProjection`. A hit is an `ApproxPoint3` for display or picking.
 
 ### Upload and draw
 

@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypergraphics viewport coordinates and benchmark output (2026-12-21)
+
+Refresh any stored display coordinates and picks for extreme viewports.
+`Viewport::center` rounds after translation. Projection preserves the two
+rounded edges at normalized ±1, and a finite off-screen projection or pick
+can now succeed even if an intermediate displacement used to overflow.
+Projection and picking still use `f64`. Keep handling `NonFiniteProjection`
+separately from `Ok(None)`.
+
+Consumers of the Hyperparts `queries` and Hyperevolution `fitness` benchmark
+logs should read the named totals in place of `checksum`. Those drivers and
+Hypergraphics `graphics` now check fixture outcomes. Rebaseline timings with
+the same checks enabled on both revisions.
+
 ## Hypersdf preview reports (2026-12-21)
 
 Regenerate stored gradient proposals and their connectivity when comparing

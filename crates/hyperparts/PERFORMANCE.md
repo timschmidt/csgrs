@@ -1,37 +1,57 @@
 # HyperParts performance and reference audit
 
-This audit covers every source in the README reference section. Timings came
-from the crate's optimized `queries` benchmark on 2026-07-15. They are
-comparative local measurements, not portable latency guarantees.
+## Current workloads (2026-12-21)
 
-## Retained results
+Run `cargo bench -p hyperparts --bench queries` for the
+[fixed-count driver](benches/queries.rs). Each line reports one elapsed
+time, its per-iteration average and a checked total. The earlier XOR
+checksums canceled identical results in pairs. The new measurements include
+assertions, so rerun both revisions with the same driver for comparisons.
+
+- The board fixture connects two 5 V power terminals. All 100,000 decisions
+  must be safe. The family-name query must find just that board.
+- The interval loop checks the closed bounds [1, 10] and includes debug
+  formatting. `debug_bytes` depends on the formatter. The handoff loops
+  count certified density reports and electrical reports with no die detail.
+- One router declaration matches `part:panel` and still needs review. The
+  [graph query](src/graph.rs) tests existence across the graph. All 256
+  families therefore match, even with no tool assigned to them. A preflight
+  checks candidate order, rank 3 and `ExactMatch` for the constraint. The
+  timed loop checks 256 matches per run for 1,000 runs.
+- Each of 100,000 [imports](src/eda_intake.rs) includes cloning a normalized
+  bundle with two package pins. Expect acceptance, 19 parsed assertions and
+  one geometry, two circuit, one route and one fabrication handoff per run.
+  The driver checks `is_exact_ready` once outside timing. These checks cover
+  the supplied records. They cannot verify an external model, solve the
+  circuit or establish that the pin list describes a real SOIC-8.
+
+## Historical measurements
+
+The following medians came from optimized local runs on 2026-07-15.
 
 | Path | Baseline median | Retained median | Result |
 |---|---:|---:|---:|
-| capability-constrained query over 256 families | 22.948 us | 20.849 us | 9.1% faster |
-| representative EDA authoring intake | 11.461 us | 10.979 us | 4.2% faster |
+| capability-constrained query over 256 families | 22.948 us | 20.849 us | 9.1% less time |
+| representative EDA authoring intake | 11.461 us | 10.979 us | 4.2% less time |
 
-`HasCapabilityTarget` is a graph-global fact. `query_parts` now compiles each
+`HasCapabilityTarget` is a graph-global fact. `query_parts` compiles each
 such constraint once before visiting families instead of allocating and
 rescanning the capability collection for every family. The public
 `has_capability_target` API also provides an allocation-free, short-circuiting
 existence query when callers do not need the matching records.
 
-The EDA intake pass now sizes its output and issue vectors from the input bundle
+The EDA intake pass sizes its output and issue vectors from the input bundle
 and no longer constructs a package `Pinout` vector merely to read its length
-before dropping it. Exact values, evidence, handoff status, and output order are
-unchanged.
+before dropping it.
 
 An optional `dispatch-trace` regression imports rational and decimal circuit
 parameters. It verifies accepted exact intake with zero approximation and
 unknown-fact events without coupling the test to a particular internal
 rational-representation path.
 
-## Standard empty query evidence
+### Standard empty query evidence
 
-`PartQueryEvidence` now uses its standard `Default` construction directly
-instead of duplicating it as an `empty` API. Query contents, allocation
-behavior, and result ordering are unchanged.
+`PartQueryEvidence::default()` replaced the duplicate `empty` constructor.
 
 Serialized baseline/candidate runs measured safe-connection queries at
 110 ns before and 104--115 ns after, general part queries at 77 ns before and
@@ -89,7 +109,7 @@ their `SourceRef`/revision evidence.
 
 Both instruments are amended over time, so compliance cannot safely be a
 timeless Boolean. `ComplianceClaim` already retains an `AssertionValue` and
-source, and now also carries an optional `SourceRevision` or consolidation date.
+source, and also carries an optional `SourceRevision` or consolidation date.
 Explicit unknown remains valid when a source was checked but did not establish
 the claim. Substance thresholds, exemptions, candidate lists, and legal scope
 were deliberately not hard-coded into this catalog crate; those require a
@@ -100,7 +120,7 @@ dated authoritative source and application-specific review.
 - Reserving every internal `PartVariant` vector from a coarse upper bound
   regressed the representative intake median from 11.127 us to 14.014 us
   (25.9%), so that change was fully removed.
-- Secondary capability indexes would accelerate much larger graphs, but every
+- Secondary capability indexes could reduce repeated scans, but every
   mutation would then need synchronized index maintenance. The measured query
   needed only one graph-global prepass, so no duplicate index was added.
 - Raw KiCad, LibrePCB, Circuit JSON, SPICE, RoHS, or REACH interpreters would

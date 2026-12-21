@@ -98,11 +98,12 @@ impl Viewport {
         self.width / self.height
     }
 
-    /// Return the viewport center.
+    /// Round each translated midpoint once. At pixel scales below the
+    /// local spacing of `f64`, the center can coincide with an edge.
     pub fn center(self) -> ScreenPoint {
         ScreenPoint {
-            x: self.min_x + self.width * 0.5,
-            y: self.min_y + self.height * 0.5,
+            x: self.width.mul_add(0.5, self.min_x),
+            y: self.height.mul_add(0.5, self.min_y),
         }
     }
 }
@@ -367,10 +368,48 @@ impl ExactCamera {
     }
 }
 
+/// Map one normalized axis without clipping. Preserve both edges and
+/// avoid rounding a subnormal half-span before translating it. Fuse a
+/// large displacement with the center when the full product overflows.
+#[cfg(feature = "exact")]
+fn screen_coordinate(minimum: f64, span: f64, normalized: f64) -> f64 {
+    if normalized == -1.0 {
+        return minimum;
+    }
+    if normalized == 1.0 {
+        return minimum + span;
+    }
+    let half = 0.5 * span;
+    if !half.is_normal() {
+        return (0.5 * (normalized + 1.0)).mul_add(span, minimum);
+    }
+    let center = minimum + half;
+    let displacement = normalized * span;
+    if displacement.is_finite() {
+        center + displacement * 0.5
+    } else {
+        normalized.mul_add(half, center)
+    }
+}
+
+/// Recover an unclipped normalized coordinate. Divide before doubling.
+/// If the endpoints have opposite signs and their difference overflows,
+/// take half the difference first and restore the factor after division.
+#[cfg(feature = "exact")]
+fn normalized_coordinate(position: f64, minimum: f64, span: f64) -> f64 {
+    let displacement = position - minimum;
+    if displacement.is_finite() {
+        2.0 * (displacement / span) - 1.0
+    } else {
+        4.0 * (position.midpoint(-minimum) / span) - 1.0
+    }
+}
+
 /// Lower a world point and map it to Y-down screen coordinates.
 /// A nonpositive homogeneous W returns `None`. Points outside the viewport or
 /// clip-depth interval can yield screen coordinates. Unrepresentable coordinates
-/// and nonfinite arithmetic return a projection error.
+/// and nonfinite matrix products return a projection error. Rounding can
+/// map distinct points to the same pixel coordinate.
 #[cfg(feature = "exact")]
 pub fn project_point(
     projection: &Projection64,
@@ -394,9 +433,8 @@ pub fn project_point(
     }
     let ndc_x = clip.x / clip.w;
     let ndc_y = clip.y / clip.w;
-    let center = viewport.center();
-    let screen_x = center.x + ndc_x * viewport.width * 0.5;
-    let screen_y = center.y - ndc_y * viewport.height * 0.5;
+    let screen_x = screen_coordinate(viewport.min_x, viewport.width, ndc_x);
+    let screen_y = screen_coordinate(viewport.min_y, viewport.height, -ndc_y);
     ScreenPoint::new(screen_x, screen_y)
         .map(Some)
         .map_err(|_| Error::NonFiniteProjection {
@@ -411,7 +449,8 @@ pub fn project_point(
 /// `None` when the matrix is singular or ill-conditioned, its homogeneous
 /// points are unstable, or the ray is parallel to the plane at numerical
 /// precision. A hit behind the near point also returns `None`. The ray extends
-/// beyond the far point. Nonfinite intermediate coordinates return an error.
+/// beyond the far point. Screen positions outside the viewport are allowed.
+/// Nonfinite normalized or world coordinates return a projection error.
 #[cfg(feature = "exact")]
 pub fn unproject_to_z0(
     projection: &Projection64,
@@ -427,8 +466,8 @@ pub fn unproject_to_z0(
     {
         return Ok(None);
     }
-    let nx = 2.0 * (screen.x - viewport.min_x) / viewport.width - 1.0;
-    let ny = 1.0 - 2.0 * (screen.y - viewport.min_y) / viewport.height;
+    let nx = normalized_coordinate(screen.x, viewport.min_x, viewport.width);
+    let ny = -normalized_coordinate(screen.y, viewport.min_y, viewport.height);
     if !nx.is_finite() || !ny.is_finite() {
         return Err(Error::NonFiniteProjection {
             value: "normalized screen point",
@@ -859,6 +898,110 @@ mod tests {
         assert!(world[0].abs() < 1.0e-10, "x={}", world[0]);
         assert!(world[1].abs() < 1.0e-10, "y={}", world[1]);
         assert_eq!(world[2], 0.0);
+    }
+
+    /// The two edges of a one-subnormal viewport are representable even
+    /// though its half span rounds to zero. Y increases down the screen.
+    #[cfg(feature = "exact")]
+    #[test]
+    fn viewport_range_preserves_both_subnormal_edges() {
+        let step = f64::from_bits(1);
+        let viewport = Viewport::new(0.0, step, step, step).unwrap();
+        let projection = Projection64::new(Matrix4::identity()).unwrap();
+        for (sign, x, y) in [(1, step, step), (-1, 0.0, 2.0 * step)] {
+            let point = Point3::new(sign.into(), sign.into(), Real::zero());
+            let screen = project_point(&projection, viewport, &point)
+                .unwrap()
+                .unwrap();
+            assert_eq!(screen, ScreenPoint::new(x, y).unwrap());
+            let pick = unproject_to_z0(&projection, viewport, screen)
+                .unwrap()
+                .unwrap();
+            assert_eq!(pick.to_array(), [f64::from(sign), f64::from(sign), 0.0]);
+        }
+    }
+
+    /// A half-step tie rounds toward the even subnormal after translation.
+    #[cfg(feature = "exact")]
+    #[test]
+    fn viewport_range_rounds_the_translated_midpoint_once() {
+        let step = f64::from_bits(1);
+        let viewport = Viewport::new(step, -step, step, step).unwrap();
+        let center = ScreenPoint::new(2.0 * step, 0.0).unwrap();
+        assert_eq!(viewport.center(), center);
+        let projection = Projection64::new(Matrix4::identity()).unwrap();
+        let origin = Point3::new(0.into(), 0.into(), 0.into());
+        assert_eq!(
+            project_point(&projection, viewport, &origin).unwrap(),
+            Some(center)
+        );
+    }
+
+    /// A valid far corner can lie more than half the binary64 maximum
+    /// away from the origin. Its normalized coordinates are still ±1.
+    #[cfg(feature = "exact")]
+    #[test]
+    fn viewport_range_picks_the_far_corner() {
+        let viewport = Viewport::new(0.0, 0.0, f64::MAX, f64::MAX).unwrap();
+        let projection = Projection64::new(Matrix4::identity()).unwrap();
+        let screen = ScreenPoint::new(f64::MAX, f64::MAX).unwrap();
+        let world = unproject_to_z0(&projection, viewport, screen)
+            .unwrap()
+            .unwrap();
+        assert_eq!(world.to_array(), [1.0, -1.0, 0.0]);
+    }
+
+    /// Outside the viewport the screen position can fit even when the
+    /// full displacement from its minimum cannot. Check both directions.
+    #[cfg(feature = "exact")]
+    #[test]
+    fn viewport_range_handles_opposite_extremes_without_clipping() {
+        let span = 2.0_f64.powi(1023);
+        let viewport = Viewport::new(-span, -span, span, span).unwrap();
+        let projection = Projection64::new(Matrix4::identity()).unwrap();
+        let world = Point3::new(3.into(), (-3).into(), Real::zero());
+        let screen = ScreenPoint::new(span, span).unwrap();
+        assert_eq!(
+            project_point(&projection, viewport, &world).unwrap(),
+            Some(screen)
+        );
+        assert_eq!(
+            unproject_to_z0(&projection, viewport, screen)
+                .unwrap()
+                .unwrap()
+                .to_array(),
+            [3.0, -3.0, 0.0]
+        );
+    }
+
+    /// A genuinely unrepresentable screen coordinate or normalized position
+    /// stays an explicit error. A failed pick does not invalidate the matrix.
+    #[cfg(feature = "exact")]
+    #[test]
+    fn viewport_range_keeps_overflow_distinct_from_a_missed_ray() {
+        let projection = Projection64::new(Matrix4::identity()).unwrap();
+        let wide = Viewport::new(0.0, 0.0, f64::MAX, f64::MAX).unwrap();
+        let world = Point3::new(3.into(), 0.into(), 0.into());
+        assert!(matches!(
+            project_point(&projection, wide, &world),
+            Err(Error::NonFiniteProjection {
+                value: "screen point"
+            })
+        ));
+        let tiny = Viewport::new(0.0, 0.0, f64::MIN_POSITIVE, f64::MIN_POSITIVE).unwrap();
+        assert!(matches!(
+            unproject_to_z0(&projection, tiny, ScreenPoint::new(f64::MAX, 0.0).unwrap()),
+            Err(Error::NonFiniteProjection {
+                value: "normalized screen point"
+            })
+        ));
+        assert_eq!(
+            unproject_to_z0(&projection, tiny, tiny.center())
+                .unwrap()
+                .unwrap()
+                .to_array(),
+            [0.0; 3]
+        );
     }
 
     /// A picking ray starts on the near plane and continues through and beyond the far point.

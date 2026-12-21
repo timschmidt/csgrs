@@ -51,6 +51,7 @@ fn main() {
         evidence: Vec::new(),
     };
     let iterations = 100_000_u32;
+    let runs = iterations as usize;
     let started = Instant::now();
     let mut better = 0_usize;
     let interval_left = FitnessInterval::new(Real::from(1), Real::from(2));
@@ -168,36 +169,44 @@ fn main() {
     }
 
     let elapsed = started.elapsed();
+    assert_eq!(better, runs);
+    assert_eq!(interval_better, runs);
+    assert_eq!(hill_steps, 4 * runs);
+    assert_eq!(selected, runs);
+    assert_eq!(variation_genes, runs);
+    assert_eq!(distinct_pairs, u128::from(iterations));
+    assert_eq!(gp_nodes, 5 * runs);
+    assert_eq!(oracle_promoted, runs);
     println!(
         "exact_lexicographic_interval_hill_evolution_gp_and_oracle_fitness: {iterations} iterations in {elapsed:?} ({:?}/iter), better={better}, interval_better={interval_better}, hill_steps={hill_steps}, selected={selected}, variation_genes={variation_genes}, distinct_pairs={distinct_pairs}, gp_nodes={gp_nodes}, oracle_promoted={oracle_promoted}",
         elapsed / iterations
     );
 
     let started = Instant::now();
-    let mut interval_checksum = 0_usize;
+    let mut overlaps = 0_usize;
     let interval_overlap = FitnessInterval::new(Real::from(2), Real::from(6));
     for _ in 0..iterations {
-        interval_checksum ^= black_box(&interval_left)
-            .compare(black_box(&interval_overlap), FitnessDirection::Minimize)
-            as usize;
+        let comparison = black_box(&interval_left)
+            .compare(black_box(&interval_overlap), FitnessDirection::Minimize);
+        overlaps += usize::from(comparison == FitnessIntervalComparison::Overlapping);
     }
     let elapsed = started.elapsed();
+    assert_eq!(overlaps, runs);
     println!(
-        "interval_comparison: {iterations} iterations in {elapsed:?} ({:?}/iter), checksum={interval_checksum}",
+        "interval_comparison: {iterations} iterations in {elapsed:?} ({:?}/iter), overlaps={overlaps}",
         elapsed / iterations
     );
 
     let started = Instant::now();
-    let mut gp_checksum = 0_usize;
+    let mut valid_trees = 0_usize;
     for _ in 0..iterations {
         let report = black_box(&gp_expr).validate(gp_limits);
-        gp_checksum ^= report.nodes;
-        gp_checksum ^= report.depth;
-        gp_checksum ^= report.issues.len();
+        valid_trees += usize::from(report.is_valid() && report.nodes == 5 && report.depth == 3);
     }
     let elapsed = started.elapsed();
+    assert_eq!(valid_trees, runs);
     println!(
-        "gp_validation: {iterations} iterations in {elapsed:?} ({:?}/iter), checksum={gp_checksum}",
+        "gp_validation: {iterations} iterations in {elapsed:?} ({:?}/iter), valid_trees={valid_trees}",
         elapsed / iterations
     );
 
@@ -211,7 +220,7 @@ fn main() {
     let first_policy = HillClimbPolicy::first_improvement(Real::from(1), 1);
     let hill_iterations = 10_000_u32;
     let started = Instant::now();
-    let mut wide_hill_checksum = 0_usize;
+    let mut evaluations = 0_usize;
     for _ in 0..hill_iterations {
         let report = hill_climb_exact(
             black_box(wide_start.clone()),
@@ -223,11 +232,22 @@ fn main() {
             },
         )
         .unwrap();
-        wide_hill_checksum ^= report.evaluations;
+        assert_eq!(
+            report.reason,
+            hyperevolution::HillClimbStopReason::BudgetExhausted
+        );
+        assert_eq!(report.accepted_steps, 1);
+        assert_eq!(
+            report.final_candidate.proposal_seed,
+            wide_start.proposal_seed
+        );
+        assert_eq!(report.evaluations, 2);
+        evaluations += report.evaluations;
     }
     let elapsed = started.elapsed();
+    assert_eq!(evaluations, 2 * hill_iterations as usize);
     println!(
-        "wide_first_improvement: {hill_iterations} iterations in {elapsed:?} ({:?}/iter), checksum={wide_hill_checksum}",
+        "wide_first_improvement: {hill_iterations} iterations in {elapsed:?} ({:?}/iter), evaluations={evaluations}",
         elapsed / hill_iterations
     );
 }

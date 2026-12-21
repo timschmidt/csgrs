@@ -24,6 +24,8 @@ create windows or graphics contexts, and provides no materials or lighting.
 - `ExactCamera` keeps orbit-camera state exact until `projection64` builds an
   `f64` `Projection64`. Projection and the approximate `unproject_to_z0`
   are explicitly lossy, and unprojection returns `ApproxPoint3`.
+  Viewport mapping preserves representable edges at subnormal spans and
+  handles wide picks even when doubling the pixel displacement would overflow.
   Zoom and projection require certified domain comparisons. A terminal
   approximation returns `Error::IndeterminatePredicate` before mutation
   or projection.

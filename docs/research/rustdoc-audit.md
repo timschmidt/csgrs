@@ -45093,6 +45093,57 @@ Local evidence branch `rustdoc-sdf-previews-20261221` at
 `ad897af68c498941bdf9dcc34b0033833e24f550` retains `docs/evidence/2026-12-21-sdf-previews`
 (52 files, 493,796 bytes, digest `fbfcdb2c2006a968920fcdc6786112d51e20c6874319455cf928d5fe186039b7`).
 
+## Viewport range and benchmark outcomes (21 December 2026)
+
+Reviewed the three performance reports and their drivers line by line at
+`dbeba5bb1`, then rechecked the revised workloads. The review covers
+`crates/hypergraphics/PERFORMANCE.md`, `crates/hyperparts/PERFORMANCE.md`,
+`crates/hyperevolution/PERFORMANCE.md`, `crates/hypergraphics/benches/graphics.rs`,
+`crates/hyperparts/benches/queries.rs` and `crates/hyperevolution/benches/fitness.rs`.
+Checked their claims against scene export and caching, declaration matching,
+authoring intake, interval comparison, tree validation, search and oracle
+admission. The earlier measurements remain historical. The grid and inverse
+cache percentages now use the displayed estimates.
+
+Reviewed `crates/hypergraphics/src/camera.rs` through its projection, inverse
+conditioning, ray and test paths (P6, P29, P35). On the identity matrix four
+regressions failed before correction. Half a subnormal span could disappear
+before translation, and the full product, difference or doubled difference
+could overflow despite finite output. The fifth test preserved genuine
+overflow as an error and exercised a valid retry. All five now pass.
+Normalized edges use the rounded bounds, tiny spans use a fused translation
+and inverse scaling divides before doubling. A half difference handles
+opposite extremes. The API still returns display coordinates and approximate
+hits. Matrix conditioning, misses and precision loss remain separate limits.
+Checked the README, changelog, migration entry and downstream Hypermesh UI
+call to projection construction.
+
+For P9, P27 and P35, changed copies of the drivers in scratch asked for an
+absent target, separated touching intervals and indexed past five triangles.
+All three old runs exited successfully. All three revised runs rejected the
+changed results. Permanent checks in the drivers cover the normal fixtures
+during all-target tests and optimized runs. The release controls returned
+256,000 matched families, 1,900,000 parsed assertions, 100,000 overlaps,
+100,000 valid trees and 20,000 evaluations. All seven Criterion cases passed,
+including a separate filtered clone run. These checks include timed work.
+The 20-sample results establish execution only (P36, P37).
+
+Rust 1.95 formatting passed. Three-package all-target tests passed 150 with
+all features, 110 without defaults and 145 with defaults, plus three doctests
+per configuration. Clippy with denied warnings passed for the same targets
+and configurations. Both graphics WebAssembly library checks passed.
+Public and private HTML built with warnings denied. Private library JSON
+showed only derived members without direct prose. Rendered pages covered
+46 graphics, 456 parts and 140 evolution members with all features, plus
+25 graphics members without defaults. Field checks passed, expanded graphics
+tests covered 42/42 and private benchmark JSON including hidden items covered
+7/7 graphics, 6/6 parts and 4/4 evolution. No live GPU exercise, full CI
+or repository-wide completion claim.
+
+Local evidence branch `rustdoc-viewport-benchmarks-20261221` at
+`d6bb54c444ad971c76485253014e320d4979e920` retains `docs/evidence/2026-12-21-viewport-benchmarks`
+(31 files, 334,443 bytes, digest `193a955d55e4a61494d08109a59466a0e3c9724c375100992eb83322ffdb3dae`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

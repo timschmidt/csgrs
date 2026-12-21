@@ -1,24 +1,43 @@
 # HyperEvolution performance and reference audit
 
-This audit covers every source in the README reference section. Timings came
-from optimized local runs of the `fitness` benchmark on 2026-07-15 and are
-comparative measurements, not portable latency guarantees.
+## Current workloads (2026-12-21)
 
-## Retained results
+Run `cargo bench -p hyperevolution --bench fitness` for the
+[fixed-count driver](benches/fitness.rs). Each duration covers one loop and
+its per-iteration figure is an average. The earlier XOR checksums canceled
+identical results in pairs. The new checks contribute to measured time, so
+compare revisions with the same driver.
+
+- The aggregate checks totals across 100,000 iterations. Each contributes
+  one lexicographic win, one disjoint interval win, four accepted moves
+  toward the minimum of x² from 4, selection of the second candidate, one
+  child gene, one structurally distinct pair, five validated nodes and
+  one promotable oracle report.
+- Separate loops require 100,000 overlaps for [1, 2] and [2, 6] and
+  100,000 valid five-node trees of depth three for `x₀ × (x₁ + 1)`.
+- The 32-gene fixture allows one neighborhood scan. Minimizing the square
+  of the first gene accepts the first proposal, from 4 to 3. The driver
+  checks the preserved proposal seed, one accepted step, scan exhaustion
+  and two evaluations including the initial one. That gives 20,000 calls
+  across 10,000 searches. The tail of the neighborhood is never evaluated.
+
+## Historical measurements
+
+The first table reports medians from optimized local runs on 2026-07-15.
 
 | Path | Baseline median | Retained median | Result |
 |---|---:|---:|---:|
-| overlapping interval comparison | 90 ns | 67 ns | 25.6% faster |
-| five-node GP validation | 41 ns | 15 ns | 63.4% faster |
-| 32-gene first-improvement hill step | 54.216 us | 3.562 us | 93.4% faster |
+| overlapping interval comparison | 90 ns | 67 ns | 25.6% less time |
+| five-node GP validation | 41 ns | 15 ns | 63.4% less time |
+| 32-gene first-improvement hill step | 54.216 us | 3.562 us | 93.4% less time |
 
 The 2026-07-27 candidate API normalization was gated with five serialized
 optimized runs before and after the change:
 
 | Path | Baseline median | Retained median | Result |
 |---|---:|---:|---:|
-| aggregate evolution benchmark | 3.980 us | 3.821 us | 4.0% faster |
-| 32-gene seed-preserving hill step | 2.666 us | 2.529 us | 5.1% faster |
+| aggregate evolution benchmark | 3.980 us | 3.821 us | 4.0% less time |
+| 32-gene seed-preserving hill step | 2.666 us | 2.529 us | 5.1% less time |
 | overlapping interval control | 60 ns | 60 ns | unchanged |
 
 The untouched GP-validation control measured 14 ns before and 15 ns after; the
@@ -27,8 +46,8 @@ change to the candidate representation.
 
 Interval comparison now retains the two cross-endpoint orderings used by both
 strict separation and overlap/unknown classification. GP validation computes
-depth, node count, arity issues, and structural division issues in one traversal
-without allocating a child vector at each node. First-improvement search lazily
+depth, node count and arity issues together without allocating a child
+vector at each node. Checking a constant divisor can revisit its subtree. First-improvement search lazily
 constructs neighbors and stops after the first accepted improvement; best
 improvement keeps eager full-neighborhood generation because an all-strategy
 iterator regressed that aggregate path.
@@ -49,11 +68,10 @@ inspected fitness report names the candidate at the same aligned index. These
 checks keep exact values attached to the right combinatorial candidate and
 prevent a proposal adapter from inventing evidence.
 
-Candidates carry only their proposal seed; replay acceptance remains on
-`FitnessReport`. The former replay-policy boolean was never consulted because
-archive admission unconditionally requires accepted replay evidence. Removing
-it eliminates an impossible opt-out state while variation and hill-climbing
-continue to preserve reproducibility.
+A candidate holds an ID, genome and proposal seed. Archive insertion checks
+`ReplayStatus::Accepted` on the fitness report. The evaluator owns the
+evidence for that status. The archive does not rerun the model. The former
+replay-policy flag had no effect on admission.
 
 Surrogate reports are structurally separate from archive fitness reports, so
 the former `surrogate_allows_archive_promotion` helper could only return
@@ -92,38 +110,37 @@ classification without promoting their draw to domain certification.
 
 ### Hoos and Stutzle, Stochastic Local Search
 
-The hill climber exposes first/best improvement, evaluation budgets, plateau
-policy, and tabu memory with deterministic neighborhood order and report-bearing
-stop reasons. First improvement now generates only the neighbors it actually
-inspects, producing the largest retained speedup. Best improvement still scans
-the whole neighborhood as required. An all-strategy lazy iterator slowed the
-best-improvement aggregate by about 5% and was replaced by the split design.
+The [hill climber](src/search.rs) bounds neighborhood scans with `max_steps`.
+The initial evaluation still runs at zero scans. Each scan can evaluate up
+to two neighbors per gene. First improvement constructs neighbors on demand
+and can pass an undecided proposal to reach a certified move. Best improvement
+builds the neighborhood eagerly and needs enough comparisons to rule out
+a better eligible neighbor. An unresolved order can stop the search with
+the incumbent intact.
 
 ### Koza, Genetic Programming
 
-Typed tree genomes validate input arity, depth, node budget, and structural
-zero division before exact evaluation. The single-pass validation traversal
-removes redundant tree walks and child-vector allocations. Sparse batch inputs
-remain sparse so an unbound terminal cannot be reinterpreted as a zero-valued
-terminal. Richer function sets, random tree generation, and evolutionary
-population policy remain proposal-layer extensions.
+[Validation](src/gp.rs) visits the tree to collect input and structural
+division issues, node count and depth. It applies size and depth limits
+after traversal. These limits cannot bound the traversal itself. Evaluation
+is a separate call and can still fail on a missing input or division.
+Sparse batch evaluation looks up each requested key directly.
 
 ### COCO/BBOB
 
-`FitnessOracle`, `EvaluationCost`, deterministic cache keys, dependencies,
-replay hooks, and the benchmark harness provide the accounting boundary needed
-for black-box experiments. Hyper domain acceptance still requires replay even
-when a surrogate screen says to promote a proposal. The official COCO platform
-already owns its versioned noiseless, noisy, bi-objective, large-scale,
-mixed-integer, constrained, and boxed suites, so those functions and result
-archives were not copied into this crate.
+[Oracle evaluation](src/oracle.rs) checks that the returned report names
+the requested candidate. `is_promotable` requires accepted replay and no
+surrogate stage. The fixture supplies both conditions, charges one call and
+keys its report by ID. It neither runs a replay hook nor measures a cache
+lookup. Reusing an ID for another genome would require a stronger cache
+key. These synthetic workloads do not run the COCO suites.
 
 ## Considered but not retained
 
 - Replacing `evaluate_candidate_with_oracle` with a direct trait call moved the
   aggregate benchmark from 3.868 us to 4.054--4.095 us (4.8--5.9% slower).
-  Restoring the forwarding boundary returned the next run to 3.823 us, so that
-  otherwise redundant-looking helper remains under the performance gate.
+  The next run after restoration measured 3.823 us. The current wrapper also
+  enforces candidate identity.
 - One lazy neighbor iterator for both first and best improvement made the
   best-improvement-heavy aggregate about 5% slower. Lazy generation is retained
   only for first improvement; best improvement uses its measured eager path.
