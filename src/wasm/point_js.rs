@@ -6,7 +6,7 @@ use wasm_bindgen::prelude::*;
 
 /// Owned native 3D point; coordinate getters expose lossy views without changing storage.
 /// Rust conversions can retain symbolic coordinates beyond finite JS-number ingress.
-#[cfg_attr(doc, doc = include_str!("struct_abi.md"))]
+#[cfg_attr(doc, csgrs_wasm_docs::export)]
 #[wasm_bindgen]
 pub struct Point3Js {
     /// Authoritative native point, independent of numeric getter projections.

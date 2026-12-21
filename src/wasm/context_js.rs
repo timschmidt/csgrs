@@ -10,7 +10,7 @@ use wasm_bindgen::prelude::*;
 /// This describes consumed predicate decisions, not a standalone topology proof
 /// or the fidelity of a float projection. Separate construction evidence may
 /// retain qualifications that an operation-local receipt cannot establish.
-#[cfg_attr(doc, doc = include_str!("enum_abi.md"))]
+#[cfg_attr(doc, csgrs_wasm_docs::export)]
 #[wasm_bindgen]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum GeometryCertaintyJs {
@@ -43,7 +43,7 @@ impl From<hypercurve::CurveCertainty> for GeometryCertaintyJs {
 /// Native construction qualifications, independent of operation-local certainty.
 /// A missing predicate certainty means source history is unavailable. Projection
 /// and sampling flags are separate and supply no geometric error bound.
-#[cfg_attr(doc, doc = include_str!("struct_abi.md"))]
+#[cfg_attr(doc, csgrs_wasm_docs::export)]
 #[wasm_bindgen]
 pub struct ConstructionEvidenceJs {
     /// Native dependency summary, not a replayable proof or boundary-to-source mapping.
@@ -99,7 +99,7 @@ impl ConstructionEvidenceJs {
 }
 
 /// Outcome of a point query, separate from its predicate certainty.
-#[cfg_attr(doc, doc = include_str!("enum_abi.md"))]
+#[cfg_attr(doc, csgrs_wasm_docs::export)]
 #[wasm_bindgen]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum GeometryQueryStatusJs {
@@ -119,7 +119,7 @@ pub enum GeometryQueryStatusJs {
 /// boundary, curve uncertainty, or an unknown mesh query. An unresolved query
 /// has no certainty receipt. Mesh membership is strict containment, so mesh
 /// boundary points have a decided `false` value.
-#[cfg_attr(doc, doc = include_str!("struct_abi.md"))]
+#[cfg_attr(doc, csgrs_wasm_docs::export)]
 #[wasm_bindgen]
 pub struct GeometryBoolResultJs {
     /// Membership when decided; absent for boundary or unresolved statuses.
@@ -204,7 +204,7 @@ impl GeometryBoolResultJs {
 }
 
 /// Bounds and aggregate predicate certainty.
-#[cfg_attr(doc, doc = include_str!("struct_abi.md"))]
+#[cfg_attr(doc, csgrs_wasm_docs::export)]
 #[wasm_bindgen]
 pub struct GeometryBoundsResultJs {
     /// Exact native bounds, absent for a successfully empty result.
@@ -258,7 +258,7 @@ impl GeometryBoundsResultJs {
 }
 
 /// Plane construction and aggregate predicate certainty.
-#[cfg_attr(doc, doc = include_str!("struct_abi.md"))]
+#[cfg_attr(doc, csgrs_wasm_docs::export)]
 #[wasm_bindgen]
 pub struct GeometryPlaneResultJs {
     /// Native plane coefficients, independent of the separate decision receipt.
@@ -300,7 +300,7 @@ impl GeometryPlaneResultJs {
 }
 
 /// Reflection matrix and aggregate predicate certainty.
-#[cfg_attr(doc, doc = include_str!("struct_abi.md"))]
+#[cfg_attr(doc, csgrs_wasm_docs::export)]
 #[wasm_bindgen]
 pub struct GeometryMatrixResultJs {
     /// Native reflection coefficients, without finite projection.

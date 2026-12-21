@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""Build csgrs Rustdoc with the proposed wasm-bindgen documentation patch.
+"""Build a local csgrs reference with offline wasm-bindgen trait links.
 
-Use an isolated copy of the locked generator for this command only. Keep
-the resulting HTML and private JSON apart from ordinary coverage reports.
+The default uses the normal locked generator. Use --generator-patch
+only to compare the earlier comment-only proposal in an isolated build.
 """
 
 import argparse
-from collections import Counter, defaultdict
 import hashlib
 import json
 import os
@@ -17,7 +16,7 @@ import tarfile
 import tempfile
 
 from check_rustdoc_derived import MemberDocs, derived_definitions
-from document_rustdoc_generated import DESCRIBE, MEMBERS, binding_version, check_binding
+from document_rustdoc_generated import DESCRIBE, MEMBERS, binding_version, documented_bindings
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -91,46 +90,37 @@ def link_descriptors(report, html):
 
 def verify_bindings(report, html):
     """Require direct prose, a unique signature and a working local trait link."""
-    owners = defaultdict(Counter)
     targets = {}
-    for kind in ("function", "assoc_type"):
-        pages = {}
-        for page, key, owner, item in derived_definitions(report, kind):
-            trait, name = key[1:3]
-            if (trait, name) not in MEMBERS:
-                continue
-            check_binding(report["paths"], trait, name, item["inner"], owner=owner)
-            docs = (item["docs"] or "").strip()
-            if not docs or (name == "vector_from_abi" and "# Safety\n" not in docs):
-                raise ValueError(f"{page} missing direct documentation for {trait}::{name}")
-            owners[owner][trait, name] += 1
-            if page not in pages:
-                pages[page] = MemberDocs.read(html / page, associated_types=kind == "assoc_type")
-            parser = pages[page]
-            matches = list(parser.matches(*key))
-            if len(matches) != 1 or not matches[0][1] or parser.ids[matches[0][0]] != 1:
-                raise ValueError(f"{page} expected one documented {trait}::{name}")
-            anchor, _ = matches[0]
-            link, = (entry[1] for entry in parser.members if entry[4] == anchor)
-            path, fragment = link.split("#")
-            target = (html / page).parent / path
-            if target not in targets:
-                targets[target] = MemberDocs.read(target, associated_types=False).ids
-            if targets[target][fragment] != 1:
-                raise ValueError(f"{page} missing or ambiguous trait destination {link}")
-    if len(owners) != 16 or any(members != Counter(MEMBERS) for members in owners.values()):
-        raise ValueError("review the changed set of binding exports")
+    pages = {}
+    for kind, page, key in documented_bindings(report):
+        trait, name = key[1:3]
+        if (kind, page) not in pages:
+            pages[kind, page] = MemberDocs.read(html / page, associated_types=kind == "assoc_type")
+        parser = pages[kind, page]
+        matches = list(parser.matches(*key))
+        if len(matches) != 1 or not matches[0][1] or parser.ids[matches[0][0]] != 1:
+            raise ValueError(f"{page} expected one documented {trait}::{name}")
+        anchor, _ = matches[0]
+        link, = (entry[1] for entry in parser.members if entry[4] == anchor)
+        path, fragment = link.split("#")
+        target = (html / page).parent / path
+        if target not in targets:
+            targets[target] = MemberDocs.read(target, associated_types=False).ids
+        if targets[target][fragment] != 1:
+            raise ValueError(f"{page} missing or ambiguous trait destination {link}")
 
 
-def build(destination, public, wasm):
+def build(destination, public, wasm, generator_patch=False):
     """Publish the verified tree by renaming a completed sibling on the same filesystem."""
     if destination.exists() or destination.is_symlink():
         raise FileExistsError(destination)
     with tempfile.TemporaryDirectory(dir=destination.parent) as folder:
         work = Path(folder).resolve()
-        generator = prepare_generator(work)
-        paths = json.dumps([str(generator)], ensure_ascii=False)
-        cargo = ["cargo", "+nightly", "--config", "paths=" + paths]
+        binding_version()
+        cargo = ["cargo", "+nightly"]
+        if generator_patch:
+            paths = json.dumps([str(prepare_generator(work))], ensure_ascii=False)
+            cargo.extend(["--config", "paths=" + paths])
         args = ["--frozen", "-p", "csgrs", "--lib", "--no-default-features", "--features", "csgrs/wasm",
                 "--target-dir", work / "target"]
         output = work / "target"
@@ -163,9 +153,10 @@ def build(destination, public, wasm):
         verify_bindings(report, html / "csgrs")
         if not public:
             inventory.rename(html / "csgrs.json")
+        source = "isolated generator patch" if generator_patch else "ordinary locked generator"
         (html / "BINDING-DOCS.txt").write_text(
-            f"Local documentation build with the proposed {PACKAGE} Rustdoc patch.\n"
-            "Ordinary Cargo builds use the unmodified generator.\n", encoding="utf-8")
+            f"Offline reference with {PACKAGE}, {source}.\n"
+            "Includes internal dependency pages for local navigation.\n", encoding="utf-8")
         html.rename(destination)
 
 
@@ -176,9 +167,11 @@ if __name__ == "__main__":
                         help="Public csgrs HTML. Omit the private JSON. "
                              "Both modes include internal wasm-bindgen documentation.")
     parser.add_argument("--wasm", action="store_true", help="Target wasm32-unknown-unknown.")
+    parser.add_argument("--generator-patch", action="store_true",
+                        help="Compare the earlier isolated generator patch.")
     args = parser.parse_args()
     try:
-        build(args.destination, args.public, args.wasm)
+        build(args.destination, args.public, args.wasm, args.generator_patch)
     except (OSError, ValueError, tarfile.TarError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"cannot build binding documentation ({error})\n")
-    print(f"Verified 96 generated members in the patched build at {args.destination}/csgrs/index.html")
+    print(f"Verified 96 generated members at {args.destination}/csgrs/index.html")

@@ -200,36 +200,43 @@ local trait links.
 
 ### Building the WebAssembly reference with direct member prose
 
-The locked wasm-bindgen 0.2.126 generator omits descriptions on six
-members per exported type. To read the proposed descriptions directly
-on their signatures, build a local reference from the repository root.
-This uses Python 3.12 or newer, Git, Rustup nightly and a populated
-Cargo cache for the locked dependencies. Choose a new output directory
-under an existing parent.
+The repository lockfile selects wasm-bindgen 0.2.126. Ordinary Rustdoc
+builds document six generated members on each of the 14 exported classes
+and two numeric enums. From the repository root, run
+
+```sh
+cargo doc --frozen -p csgrs --lib --no-deps --no-default-features --features wasm --document-private-items
+```
+
+Open `csgrs/index.html` in Cargo's documentation directory. Omit
+`--document-private-items` for the public view. Where Rustdoc emits only
+a fragment for a hidden descriptor trait, the link leads to the type's
+ABI guide, which links back to the implementation. The
+[documentation attribute](../../crates/csgrs-wasm-docs/README.md) leaves
+other generator versions to wasm-bindgen. Check the resolved versions
+before relying on these descriptions outside the locked workspace.
+
+For a local copy with internal wasm-bindgen pages and direct links to
+those traits, choose a new directory under an existing parent. The
+[builder](../../scripts/build-binding-docs.py) needs Python 3.12 or newer,
+Rustup nightly and a populated Cargo cache for the locked dependencies.
 
 ```sh
 python3 -B scripts/build-binding-docs.py /tmp/csgrs-binding-docs
 python3 -B scripts/check_rustdoc_derived.py /tmp/csgrs-binding-docs/csgrs.json /tmp/csgrs-binding-docs/csgrs
 ```
 
-Open `csgrs/index.html` under that directory. The default build covers
-private and public csgrs items on the host with only the `wasm` feature
-selected. Use `--wasm` for the nightly `wasm32-unknown-unknown` target.
-Use `--public` for public csgrs HTML without the private JSON. This view
-resolves fragment-only links for the two hidden descriptor traits to
-their bundled pages. It preserves the ordinary public curve re-exports.
-Both views include internal wasm-bindgen pages for offline navigation.
-They are local audit artifacts. Delete the output after review.
+The default builds private and public items on the host with only the
+`wasm` feature selected. Use `--wasm` for the nightly
+`wasm32-unknown-unknown` target or `--public` for public csgrs HTML
+without the private JSON. The builder checks 96 direct descriptions,
+including the inbound safety sections, against the reviewed signatures
+and verifies their rendered trait links. Delete the copy after review.
 
-The [builder](../../scripts/build-binding-docs.py) verifies the cached
-crate against the lockfile and applies the [proposed generator
-patch](wasm-bindgen-rustdoc.patch) to an isolated copy. Only Rustdoc
-comment insertions are allowed. The Cargo override and build files
-are temporary. The builder checks all 96 direct descriptions, including
-the inbound safety sections, against the reviewed signatures and verifies
-their rendered trait links before retaining the tree. It leaves the
-registry, dependencies and release builds unchanged. Keep results from
-this build separate from ordinary Rustdoc coverage.
+Only `--generator-patch` requires Git and applies the earlier
+[comment-only proposal](wasm-bindgen-rustdoc.patch) to an isolated copy
+of the checksum-verified generator. Keep this comparison build separate
+from ordinary Rustdoc coverage.
 
 ### Reading compiler and WebAssembly members
 
@@ -45597,6 +45604,84 @@ downstream application and full workflows were not rerun.
 Local evidence branch `rustdoc-path-replay-20261221` at
 `46ce3a2c4132a58a58c664ff40b138adab39c4bb` retains `docs/evidence/2026-12-21-path-replay`
 (40 files, 627,842 bytes, digest `e6f583b5e626151911fb10e09d2c4a7ae3aff5a066f5e862b8803afbc03793ec`).
+
+## Direct Rustdoc for generated WebAssembly members (21 December 2026)
+
+P30 and P35–P37, binding documentation and packaged consumers. At
+`523427eec82f3ac9e9bef5c4bbaabc05cd253a42` the locked generator gave
+64 methods and 32 associated types no direct prose on 16 types. The final
+rendered checker still rejects all 96 on both original views. The old
+csgrs inventory test accepted them. Giving the methods descriptions
+alone left 32 fragment links without a destination in public HTML.
+
+Reviewed the complete new package, including
+`crates/csgrs-wasm-docs/Cargo.toml`, `crates/csgrs-wasm-docs/src/lib.rs`,
+`crates/csgrs-wasm-docs/src/struct_abi.md`,
+`crates/csgrs-wasm-docs/src/enum_abi.md`,
+`crates/csgrs-wasm-docs/tests/generated_bindings.rs`,
+`crates/csgrs-wasm-docs/README.md`, `crates/csgrs-wasm-docs/LICENSE`
+and `crates/csgrs-wasm-docs/CHANGELOG.md`. Read `CHANGELOG.md` and
+checked the binding release note and the retained fallible solid and
+curve spellings. Historical measurements were not repeated.
+
+The optional dependency in `Cargo.toml` and `Cargo.lock` supplies a
+Rustdoc attribute above the existing bindings in `src/wasm/context_js.rs`,
+`src/wasm/curve_js.rs`, `src/wasm/matrix_js.rs`, `src/wasm/mesh_js.rs`,
+`src/wasm/plane_js.rs`, `src/wasm/point_js.rs` and `src/wasm/vector_js.rs`.
+It uses the locked generator's own expansion. The guides distinguish
+wrapper transfer and conflicting borrows from numeric tag casts and
+rejection. Rustdoc's fragment links now reach a fully qualified guide
+entry with a return link. No internal trait was re-exported.
+
+`scripts/check_rustdoc_derived.py` and `scripts/test-rustdoc-fields.py`
+check source, identity, prose and unique reciprocal anchors.
+`scripts/test-csgrs-rustdoc.py` and `scripts/build-binding-docs.py` now
+share signature, direct comment, inbound safety and complete set checks
+in `scripts/document_rustdoc_generated.py`. The inventory rejects the
+original output. Both offline views tested above passed, including the
+separate generator patch control. The ordinary checks used neither the
+patch nor annotated HTML.
+
+Nightly with warnings denied, private JSON and both HTML views passed.
+The host and wasm32 wasm-only builds each checked 625 private and 460
+public derived methods, 148 associated types in each view and 388 fields.
+The all-feature host counts were 684, 486, 148 and 521. All three had 96
+direct descriptions. The host's 5,277 index records differed only in
+spans, 112 descriptions and 14 derive helper attributes. All 835 local
+paths matched. Raw JSON still lacks direct prose for 537 derived members
+in each wasm-only build and 592 with all features. Rendered inheritance
+and direct comments remain separate observations.
+
+The helper had five of five documented library items and three of three
+expanded tests. Its tests check the generator tokens after removing the
+six comments, duplicate and partial expansions, and both binding families.
+The 2024 macro edition failed only on the wasm target with 14 foreign
+block and 16 unsafe attribute errors. The helper matches the generator's
+2021 edition. `scripts/test-wasm-bindings.sh` checks that target explicitly.
+
+Rust 1.95 workspace formatting, focused host and wasm32 Clippy, three
+helper and ten native binding tests, real Node and TypeScript suites,
+38 audit fixtures, six expansion fixtures and release documentation and
+consumer selection fixtures passed. Non-doc nightly wasm32 expansion
+matched byte for byte (2,759,682 bytes). JS and both declarations matched.
+The raw and Node Wasm binaries differed, shrinking by 17 and 16 bytes
+respectively. No binary identity or performance claim follows.
+
+`scripts/release-check.sh` and `docs/RELEASE.md` include the helper before
+csgrs. Rechecked all 22 release versions and all 577 previous lock
+records against the changes and updated the three reviewed digests in
+`docs/research/rustdoc-integration-status.json`. The helper example from
+the verified archive ran on the host and built docs on
+both targets with 0.2.126, plus pass-through checks with 0.2.100 and
+0.2.130. Only 0.2.126 receives these comments. A separate offline consumer
+used unpacked packages and verified all 16 pages. Cargo reported unused
+patches, excluded targets and the existing yanked pin-project-lite 0.2.17.
+Registry availability, publication and full workflow checks remain outside
+this run. The full repository audit continues.
+
+Local evidence branch `rustdoc-binding-members-20261221` at
+`63db625c4d66b838fa8dee82f07ffd7bac515e60` retains `docs/evidence/2026-12-21-binding-members`
+(68 files, 656,056 bytes, digest `27db63b852f0a582a00db3b65e0adb13ada8ac465af40d7391609deac28986c4`).
 
 ## Next work
 

@@ -24,6 +24,10 @@ if [[ "$("${bindgen_bin}" --version)" != "wasm-bindgen ${locked_version}" ]]; th
     exit 1
 fi
 
+# Check the generated documentation code on the target where the binding
+# generator emits foreign blocks. The host alone cannot detect edition drift.
+cargo check --locked -p csgrs-wasm-docs --target wasm32-unknown-unknown --test generated_bindings
+
 # Build the actual wasm profile and generate Node glue, rather than substituting a native loader.
 wasm_target_dir="$(cargo metadata --locked --no-deps --format-version 1 |
     python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')"

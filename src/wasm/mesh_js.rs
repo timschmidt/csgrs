@@ -86,7 +86,7 @@ fn face_normal(points: &[Point3; 3]) -> Option<hyperlattice::Vector3> {
 /// now use this same category-bearing error contract. Errors are owned by
 /// JavaScript and remain usable after mesh handles are freed. Interchange methods
 /// expose their format failures as `GeometryIoError`.
-#[cfg_attr(doc, doc = include_str!("struct_abi.md"))]
+#[cfg_attr(doc, csgrs_wasm_docs::export)]
 #[wasm_bindgen]
 pub struct MeshJs {
     /// Native geometry and dependency qualifications; public Rust conversion can wrap unvalidated meshes.
@@ -874,7 +874,7 @@ impl MeshJs {
 
 /// In-process binary32 STL artifact; the bytes and source receipt are immutable.
 #[cfg(feature = "stl-io")]
-#[cfg_attr(doc, doc = include_str!("struct_abi.md"))]
+#[cfg_attr(doc, csgrs_wasm_docs::export)]
 #[wasm_bindgen]
 pub struct BinaryStlArtifactJs {
     /// Immutable native bytes bound to their retained projection/construction receipt.

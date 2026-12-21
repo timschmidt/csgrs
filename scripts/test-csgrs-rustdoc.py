@@ -8,6 +8,7 @@ import re
 
 from check_rustdoc_html import export_errors
 from check_rustdoc_items import diagnostics, item_coverage
+from document_rustdoc_generated import binding_version, documented_bindings
 
 
 def curve_exports(report, pages, curve, native):
@@ -65,6 +66,13 @@ def check(report, html):
         tuple(path["path"][1:]): index[key] for key, path in report["paths"].items()
         if path["crate_id"] == root["crate_id"] and path["kind"] == "module"
     }
+    if ("wasm",) in modules:
+        try:
+            binding_version()
+            # Exhaust the inventory to check the complete set of owners and members.
+            list(documented_bindings(report))
+        except ValueError as error:
+            yield str(error)
     if ("curve",) in modules:
         yield from curve_exports(
             report, html / "curve", modules[("curve",)], modules[("curve", "native")]

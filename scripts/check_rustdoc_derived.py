@@ -12,6 +12,8 @@ copy separately. Globs, module aliases and foreign types are outside
 this export inventory.
 For From<Local> on an external type, check the local argument's page
 and require both type paths in the enclosing implementation header.
+For wasm-bindgen's two hidden descriptor traits, a fragment must refer
+to a unique fully qualified guide entry linking back to that exact method.
 Require the expected number of matching trait signatures and a description
 on each. The source location, member name and trait link identify it even
 when its body has no prose. This keeps hidden compiler methods visible
@@ -44,6 +46,10 @@ EQ_CHECKS = frozenset({
 })
 """Compiler field checks emitted by the older and current Eq derives."""
 
+DESCRIBE = "wasm_bindgen::describe::WasmDescribe"
+DESCRIPTORS = {(DESCRIBE, "describe"), (DESCRIBE + "Vector", "describe_vector")}
+"""Hidden binding traits for which Rustdoc can emit a fragment without a trait URL."""
+
 TYPE_KINDS = ("struct", "enum", "union")
 """Nominal owners with a dedicated Rustdoc page and type heading."""
 
@@ -59,6 +65,8 @@ class MemberDocs(HTMLParser):
         self.toggle = "toggle" if associated_types else "method-toggle"
         self.members = []
         self.ids = Counter()
+        self.guide_links = {}
+        self.guide = None
         self.in_name = False
         self.signature = False
         self.depth = 0
@@ -75,6 +83,10 @@ class MemberDocs(HTMLParser):
         classes = attrs.get("class", "").split()
         if "id" in attrs:
             self.ids[attrs["id"]] += 1
+        if tag == "a" and attrs.get("id", "").startswith("tymethod."):
+            self.guide = attrs["id"]
+            self.guide_href = attrs.get("href")
+            self.guide_text = []
         if tag == "h1":
             self.in_title = True
         if self.in_title and tag == "span" and attrs.get("class") in TYPE_KINDS:
@@ -127,6 +139,8 @@ class MemberDocs(HTMLParser):
 
     def handle_data(self, data):
         """Accumulate the whole description so nested markup cannot split a navigation label."""
+        if self.guide:
+            self.guide_text.append(data)
         if self.title_kind:
             self.title_text.append(data)
         if self.in_name:
@@ -141,6 +155,9 @@ class MemberDocs(HTMLParser):
         if tag == "span" and self.title_kind:
             self.titles.append(item_filename(self.title_kind, "".join(self.title_text)))
             self.title_kind = None
+        if tag == "a" and self.guide:
+            self.guide_links[self.guide] = (self.guide_href, "".join(self.guide_text))
+            self.guide = None
         if tag == "a":
             self.in_name = False
         if tag == "summary" and self.depth == 1:
@@ -176,8 +193,18 @@ class MemberDocs(HTMLParser):
         target = "/".join([*modules, f"trait.{name}.html"])
         suffixes = tuple(f"/{target}#{kind}.{method}" for kind in anchors)
         for location, link, header, label, anchor, prose in self.members:
-            if not location.endswith(source) or not link.endswith(suffixes):
+            if not location.endswith(source):
                 continue
+            if not link.endswith(suffixes):
+                # Public Rustdoc omits the hidden trait path. Resolve the
+                # actual target and require the same fully qualified identity
+                # as a trait URL plus a unique return link to this signature.
+                target = f"tymethod.{method}"
+                if not ((trait, method) in DESCRIPTORS and link == "#" + target
+                        and anchor == f"method.{method}"
+                        and self.ids[target] == self.ids[anchor] == 1
+                        and self.guide_links.get(target) == ("#" + anchor, trait + "::" + method)):
+                    continue
             if label == method and (not types or types == header):
                 yield anchor, prose
 

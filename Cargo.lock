@@ -1523,6 +1523,7 @@ dependencies = [
  "bevy_mesh",
  "boolmesh",
  "chrono",
+ "csgrs-wasm-docs",
  "doc-image-embed",
  "dxf",
  "gerber-types",
@@ -1566,6 +1567,18 @@ dependencies = [
  "csgrs",
  "hyperlattice",
  "hyperreal",
+]
+
+[[package]]
+name = "csgrs-wasm-docs"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.117",
+ "wasm-bindgen",
+ "wasm-bindgen-macro-support",
+ "wasm-bindgen-shared",
 ]
 
 [[package]]

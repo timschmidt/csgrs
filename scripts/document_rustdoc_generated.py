@@ -21,14 +21,12 @@ import tempfile
 import tomllib
 from urllib.parse import quote
 
-from check_rustdoc_derived import EQ_CHECKS, MemberDocs, derived_definitions
+from check_rustdoc_derived import DESCRIBE, DESCRIPTORS, EQ_CHECKS, MemberDocs, derived_definitions
 
 
-DESCRIBE = "wasm_bindgen::describe::WasmDescribe"
 VECTOR = "wasm_bindgen::convert::traits::Vector"
 MEMBERS = {
-    (DESCRIBE, "describe"),
-    (DESCRIBE + "Vector", "describe_vector"),
+    *DESCRIPTORS,
     (VECTOR + "IntoWasmAbi", "vector_into_abi"),
     (VECTOR + "FromWasmAbi", "vector_from_abi"),
     (VECTOR + "IntoWasmAbi", "Abi"),
@@ -284,11 +282,29 @@ def binding_note(kind, trait, name):
                      "A throw can occur after earlier elements have already moved.")
 
 
+def documented_bindings(report):
+    """Yield each reviewed signature with direct Rustdoc and require the full export set."""
+    owners = defaultdict(Counter)
+    for kind in ("function", "assoc_type"):
+        for page, key, owner, item in derived_definitions(report, kind):
+            trait, name = key[1:3]
+            if (trait, name) not in MEMBERS:
+                continue
+            check_binding(report["paths"], trait, name, item["inner"], owner=owner)
+            docs = (item["docs"] or "").strip()
+            if not docs or (name == "vector_from_abi" and "# Safety\n" not in docs):
+                raise ValueError(f"{page} missing direct documentation for {trait}::{name}")
+            owners[owner][trait, name] += 1
+            yield kind, page, key
+    if len(owners) != 16 or any(members != Counter(MEMBERS) for members in owners.values()):
+        raise ValueError("review the changed set of binding exports")
+
+
 def binding_version():
     """Require the reviewed binding versions and return the locked generator checksum."""
     lock = Path(__file__).resolve().parents[1] / "Cargo.lock"
     packages = tomllib.loads(lock.read_text(encoding="utf-8"))["package"]
-    for name in ("wasm-bindgen", "wasm-bindgen-macro-support"):
+    for name in ("wasm-bindgen", "wasm-bindgen-macro-support", "wasm-bindgen-shared"):
         if [p["version"] for p in packages if p["name"] == name] != ["0.2.126"]:
             raise ValueError(f"review generated member documentation for {name}")
     return next(p["checksum"] for p in packages if p["name"] == "wasm-bindgen-macro-support")

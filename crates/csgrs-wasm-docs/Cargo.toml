@@ -1,0 +1,23 @@
+[package]
+name = "csgrs-wasm-docs"
+version = "0.1.0"
+# Match the edition of wasm-bindgen-macro. Its foreign blocks and exported
+# symbols use 2021 macro spans even in a Rust 2024 consumer.
+edition = "2021"
+rust-version = "1.95.0"
+description = "Rustdoc descriptions for the WebAssembly conversions generated for csgrs"
+repository = "https://github.com/timschmidt/csgrs"
+license = "MIT"
+
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro2 = "1"
+quote = "1"
+syn = { version = "2", features = ["full"] }
+wasm-bindgen-macro-support = "0.2.100"
+wasm-bindgen-shared = "0.2.100"
+
+[dev-dependencies]
+wasm-bindgen = "0.2.100"

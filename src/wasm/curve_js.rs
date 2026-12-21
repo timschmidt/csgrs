@@ -80,7 +80,7 @@ fn js_error(error: impl std::fmt::Display) -> JsValue {
 
 /// Owned native filled region, including holes, disconnected components and canonical emptiness.
 /// Finite exports are views; native conversions and operations do not replace this carrier with them.
-#[cfg_attr(doc, doc = include_str!("struct_abi.md"))]
+#[cfg_attr(doc, csgrs_wasm_docs::export)]
 #[wasm_bindgen]
 pub struct CurveRegionJs {
     /// Authoritative region and its retained native evidence/caches.
@@ -88,7 +88,7 @@ pub struct CurveRegionJs {
 }
 
 /// JavaScript-facing curve Boolean value and aggregate predicate certainty.
-#[cfg_attr(doc, doc = include_str!("struct_abi.md"))]
+#[cfg_attr(doc, csgrs_wasm_docs::export)]
 #[wasm_bindgen]
 pub struct CurveBooleanResultJs {
     /// Completed native region, including successful empty geometry.
@@ -98,7 +98,7 @@ pub struct CurveBooleanResultJs {
 }
 
 /// JavaScript-facing mesh value and aggregate predicate certainty.
-#[cfg_attr(doc, doc = include_str!("struct_abi.md"))]
+#[cfg_attr(doc, csgrs_wasm_docs::export)]
 #[wasm_bindgen]
 pub struct GeometryMeshResultJs {
     /// Completed mesh, retaining its own native construction qualifications.

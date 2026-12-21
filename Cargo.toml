@@ -202,6 +202,7 @@ doc-image-embed = "0.2.1"
 
 # wasm
 wasm-bindgen = { version = "0.2", optional = true }
+csgrs-wasm-docs = { version = "0.1.0", path = "crates/csgrs-wasm-docs", optional = true }
 js-sys = { version = "0.3.81", optional = true }
 serde-wasm-bindgen = { version = "0.6.5", optional = true }
 serde_json = { version = "1.0.145", optional = true }
@@ -315,6 +316,7 @@ wasm = [
   "gltf-io",
   "sdf",
   "dep:wasm-bindgen",
+  "dep:csgrs-wasm-docs",
   "dep:js-sys",
   "dep:serde-wasm-bindgen",
   "dep:serde_json",

@@ -39,7 +39,7 @@ cargo_command=(cargo)
 crates=(
   hyperreal hyperinterval hyperlattice-interval hyperlattice hyperlimit hypertri
   hypersolve hyperdynamics hypercurve hypermesh
-  hyperphysics hypersdf csgrs csgrs-ffi hypergraphics hyperevolution hyperpack
+  hyperphysics hypersdf csgrs-wasm-docs csgrs csgrs-ffi hypergraphics hyperevolution hyperpack
   hyperparts hyperpath hyperdrc hypercircuit
 )
 # Consumer quick starts and packaged examples that need non-default features.
@@ -115,6 +115,8 @@ mkdir -p "${consumer}/src/bin"
   echo 'publish = false'
   echo
   echo '[dependencies]'
+  # The documentation macro's README exports a numeric enum.
+  echo 'wasm-bindgen = "0.2.126"'
   for crate in "${crates[@]}"; do
     features="${quickstart_features[${crate}]:-}"
     if [[ -n "${features}" ]]; then

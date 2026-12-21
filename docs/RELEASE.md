@@ -20,6 +20,7 @@ shipped-user-path rules in [`admission.md`](admission.md#the-shipped-user-path).
 | `hypermesh` | 0.1.0 | — | first release |
 | `hyperphysics` | 0.3.0 | 0.2.1 | breaking |
 | `hypersdf` | 0.2.0 | — | first release; blocked, see below |
+| `csgrs-wasm-docs` | 0.1.0 | not verified | publish before `csgrs` for its optional WebAssembly bindings |
 | `csgrs` | 0.23.0 | 0.20.1 | breaking; blocked through `hypersdf` |
 | `csgrs-ffi` | 0.1.0 | — | first release; blocked through `csgrs` |
 | `hypergraphics` | 0.1.0 | — | first release |
@@ -49,7 +50,7 @@ These crates do not share the optional-voxel publication blocker; their other
 release checks still apply:
 `hyperreal`, `hyperinterval`, `hyperlattice-interval`, `hyperlattice`,
 `hyperlimit`, `hypertri`, `hypersolve`, `hyperdynamics`, `hypercurve`, `hypermesh`,
-`hyperphysics`, `hypergraphics`, `hyperevolution`,
+`hyperphysics`, `csgrs-wasm-docs`, `hypergraphics`, `hyperevolution`,
 `hyperpack`, `hyperparts` and `hyperpath`.
 
 ### Known limitations
@@ -188,7 +189,7 @@ Publish in dependency order, waiting for each crate to appear in the index:
 
 1. `hyperreal`, `hyperinterval`, `hyperlattice-interval`, `hyperlattice`,
    `hyperlimit`, `hypertri`, `hypersolve`, `hyperdynamics`,
-   `hypercurve`, `hypermesh`, `hyperphysics`
+   `hypercurve`, `hypermesh`, `hyperphysics`, `csgrs-wasm-docs`
 2. `hypergraphics`, `hyperevolution`, `hyperpack`, `hyperparts`, `hyperpath`
 3. after `hypervoxel` 0.3.0 is on crates.io: `hypersdf`, `csgrs`,
    `csgrs-ffi`, `hyperdrc`, `hypercircuit`

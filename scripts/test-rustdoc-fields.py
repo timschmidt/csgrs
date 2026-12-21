@@ -655,6 +655,38 @@ class DerivedMethodTests(unittest.TestCase):
                 with self.subTest(name=name, part=part), self.assertRaisesRegex(ValueError, "signature"):
                     check_binding({}, trait, name, {"function": changed})
 
+    def test_descriptor_guide_must_identify_and_link_back_to_the_same_signature(self):
+        """Hidden descriptor traits need a unique two-way link, full path and direct member prose."""
+        for trait, name in [(DESCRIBE, "describe"), (DESCRIBE + "Vector", "describe_vector")]:
+            self.report["paths"]["7"]["path"] = trait.split("::")
+            self.report["index"]["3"]["name"] = name
+            pages = derived_methods(self.report)
+            guide = (f'<a id="tymethod.{name}" href="#method.{name}">'
+                     f'<code>{trait}::{name}</code></a>')
+            member = (self.method.replace('class="method trait-impl"',
+                                          f'class="method trait-impl" id="method.{name}"')
+                      .replace('../core/cmp/trait.PartialEq.html#tymethod.eq', f'#tymethod.{name}')
+                      .replace('>eq</a>', f'>{name}</a>'))
+            with tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                page = root / "root/enum.Root.html"
+                page.parent.mkdir()
+                page.write_text(guide + member)
+                self.assertEqual(check_pages(pages, root), [])
+                for broken in [
+                    member, guide * 2 + member, guide + member * 2,
+                    guide.replace(trait, "other::Trait") + member,
+                    guide.replace("#method.", "#method.other_") + member,
+                    guide + member.replace("tymethod.", "tymethod.other_"),
+                    guide + member.replace("#12", "#13"),
+                    guide + member.replace("Equality <code>==</code>.", ""),
+                    guide + member.replace(f'>{name}</a>', '>other</a>'),
+                    guide + member + f'<a id="method.{name}"></a>',
+                ]:
+                    with self.subTest(html=broken):
+                        page.write_text(broken)
+                        self.assertTrue(check_pages(pages, root))
+
     def test_binding_pages_require_local_trait_destinations(self):
         """A fragment-only link or missing trait anchor cannot certify a descriptor."""
         builder = runpy.run_path(str(Path(__file__).with_name("build-binding-docs.py")))

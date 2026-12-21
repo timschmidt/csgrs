@@ -183,6 +183,10 @@ migrations, including changed serialized output, are listed in
   `GeometryError` with a machine-readable `code`. The C ABI is provided by
   the new `csgrs-ffi` crate, with C++, Go, Python and TypeScript wrappers in
   `bindings/`.
+- With the repository lockfile, Rustdoc now describes the descriptor hooks,
+  array conversions and inbound safety requirements for each WebAssembly
+  class and numeric enum. The optional `csgrs-wasm-docs` crate supplies these
+  descriptions for wasm-bindgen 0.2.126 during documentation builds.
 
 ### Changed
 
