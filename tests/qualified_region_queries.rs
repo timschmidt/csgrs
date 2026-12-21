@@ -218,3 +218,38 @@ fn csgrs_region_query_controls_preserve_exact_and_inherited_certainty() {
         assert_eq!(csgrs::curve::contains_xy(&square, 5, 5).unwrap(), Some(true));
     }
 }
+
+/// A collapsed cap has no rows to sweep, but the decision to remove them
+/// still belongs to the profile. Check both revolution contracts across retry.
+#[test]
+fn empty_revolution_preserves_inherited_topology_receipt() {
+    use csgrs::{GeometryCertainty, GeometryContext, curve, errors::ValidationErrorKind};
+    let (_, region) = positive_height_qualified_empty_region();
+    for revolve in [curve::revolve, curve::revolve_solid] {
+        for angle in [270, 360] {
+            for policy in [
+                GeometryContext::STRICT,
+                GeometryContext::APPROXIMATE_512,
+                GeometryContext::STRICT,
+            ] {
+                let result = revolve(&region, Real::from(angle), 4, policy);
+                if policy == GeometryContext::STRICT {
+                    assert_eq!(result.unwrap_err().kind(), ValidationErrorKind::Undecided);
+                } else {
+                    let outcome = result.unwrap();
+                    assert_eq!(outcome.certainty, GeometryCertainty::Approximate512Consumed);
+                    assert!(
+                        outcome.value.positions.is_empty()
+                            && outcome.value.triangles.is_empty()
+                    );
+                    assert!(
+                        outcome
+                            .value
+                            .construction_evidence()
+                            .approximate_512_consumed()
+                    );
+                }
+            }
+        }
+    }
+}

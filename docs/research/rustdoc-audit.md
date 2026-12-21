@@ -45683,6 +45683,75 @@ Local evidence branch `rustdoc-binding-members-20261221` at
 `63db625c4d66b838fa8dee82f07ffd7bac515e60` retains `docs/evidence/2026-12-21-binding-members`
 (68 files, 656,056 bytes, digest `27db63b852f0a582a00db3b65e0adb13ada8ac465af40d7391609deac28986c4`).
 
+## Segmented revolution and buffer refusal (21 December 2026)
+
+P6, P17–P20, P25, P30 and P35–P37. Reviewed the supplied and on-disk
+`AGENTS.md` contract, its division of authority, qualification, evidence
+and review requirements, and all of
+`docs/research/regularized-revolution-2026-11-04.md`. Checked the local
+references, the angular domain and the separation of segmented material
+from analytic geometry. Verified all 683 historical files against the
+archive manifest at `f9373479078afb36b85094ee23402696d83bf191`.
+The six historical control row hashes match. The seven-byte timeout
+artifact matches the 359° axis-touching hole corpus seed. Matrix row
+325 again produced 108 triangles, 108 membership checks and 108 winding
+checks. This release replay leaves the original sanitizer timeout open.
+
+At `5d42073859e837f81c70387da75490e016437eda`, refusing a 1,536-byte
+angular table aborted both the empty and nonempty witnesses. In
+`src/curve/native.rs` both revolution modes now check the table size and
+reserve through the existing modeling helper for nonempty regions.
+An empty profile skips angular sampling after validation. The first
+shortcut skipped a necessary topology query. A positive quadratic cap
+removed by approximate selection then incorrectly succeeded under
+strict policy. The corrected path consumes the native boundary profile
+decision, preserving incompatibility and approximate qualification
+alongside angle decisions and missing prior mesh history.
+
+`tests/storage_failures.rs`, `tests/curve_constructor_failures.rs` and
+`tests/qualified_region_queries.rs` exercise actual refusal, retry,
+dispatch, invalid parameters, qualified angle and topology reuse.
+`src/errors.rs` separates refused modeling, marching-squares and Hershey
+reservations from capacity overflow. The prior classification failed
+the modeling control. `src/context.rs`, `CHANGELOG.md` and
+`docs/MIGRATIONS.md` explain retained topology and the category change.
+The [cost record](feature-tradeoffs.md#segmented-revolution-angular-storage-21-december-2026)
+compares 12 outputs and eight nonempty dispatch traces under both
+policies. Other allocations can still abort. No total work, memory
+or cancellation limit follows.
+
+The changelog previously described a full-turn fold for all lattices.
+In `tests/exact_profile_sweeps.rs` a trapezoid with a diamond hole
+distinguishes the odd and even cases. Independent cross sections give
+six times volume 414√3 for three samples and 824 for four. Both modes
+passed the volume, closure, qualification and signed membership checks.
+The 30 release tests outside the matrix passed. The 576 matrix rows
+ran separately with 61,010 membership and 60,934 winding checks.
+
+Updated `crates/csgrs-ffi/src/lib.rs`, `crates/csgrs-ffi/include/csgrs.h`
+and `crates/csgrs-ffi/README.md`. Fourteen FFI tests and the C, C++ and
+Python curve operation, planar constructor and primitive failure suites
+passed, including `tests/ffi/curve_operation_failures.c`. A separate C
+process limited to 256 MiB of address space kept its output owner on
+status 11 and recovered with four segments. In
+`scripts/test-wasm-bindings.sh`, `tests/wasm/geometry_certainty.cjs`
+checks capacity and empty continuation.
+`tests/wasm/reservation_failure.cjs` exercises the real module with a
+64 MiB linear memory limit, both policies, refusal and retry. Generated
+JavaScript and TypeScript checks passed.
+
+Rust 1.95 workspace formatting, focused Clippy, constructor, storage,
+adapter and profile tests passed. Nightly private JSON and both HTML
+views checked 316 fields, 222 public and 375 private derived methods
+and 67 expanded test descriptions. Frozen metadata resolved the size
+harness, fuzz and both Alumina measurement projects with temporary
+siblings. The unrelated OpenSCAD worker lacked sibling sources.
+Full workflows remain waived. These are scoped checks.
+
+Local evidence branch `rustdoc-revolution-storage-20261221` at
+`af20916d84a00e805b49d73b3274053b347e6419` retains `docs/evidence/2026-12-21-revolution-storage`
+(73 files, 749,195 bytes, digest `7b98c5bc2a5b968b6cf0ef786b037b49fbd0de6833ca00451db4a21fe642fa7c`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

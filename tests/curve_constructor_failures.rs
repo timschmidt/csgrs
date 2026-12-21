@@ -28,6 +28,36 @@ fn undecided_dimensions_do_not_become_empty_regions() {
     assert!(RawCurveRegion::square(unresolved_zero()).is_err());
 }
 
+/// The empty profile still depends on deciding whether the angle is a full
+/// turn. An approximate decision qualifies the empty mesh and its receipt,
+/// and cannot make the same decision available to a subsequent strict call.
+#[test]
+fn empty_revolution_keeps_an_uncertain_full_turn_decision() {
+    use csgrs::{GeometryCertainty, errors::ValidationError};
+    let empty = curve::empty();
+    let angle = Real::from(360) + unresolved_zero();
+    for revolve in [curve::revolve, curve::revolve_solid] {
+        let run = |context| revolve(&empty, angle.clone(), 4, context);
+        let strict = || {
+            assert!(matches!(
+                run(GeometryContext::STRICT),
+                Err(ValidationError::PredicateUndecided {
+                    predicate: "revolution angle magnitude",
+                    ..
+                })
+            ));
+        };
+        strict();
+        let outcome = run(GeometryContext::APPROXIMATE_512).unwrap();
+        assert_eq!(outcome.certainty, GeometryCertainty::Approximate512Consumed);
+        assert!(outcome.value.positions.is_empty() && outcome.value.triangles.is_empty());
+        let evidence = outcome.value.construction_evidence();
+        assert!(evidence.source_history_missing());
+        assert!(evidence.approximate_512_consumed());
+        strict();
+    }
+}
+
 #[test]
 /// Checks a zero width does not mask a negative or undecided rectangle height.
 fn degenerate_dimensions_do_not_conceal_invalid_companions() {

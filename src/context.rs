@@ -74,8 +74,11 @@ impl GeometryCertainty {
 /// For meshes, inherited construction qualifications are separately queryable
 /// through [`hypermesh::TriangleMesh::construction_evidence`]. A certified local
 /// receipt does not clear an earlier approximate construction or missing history.
-/// Curve regions and query values carry no inherited qualification, so a
-/// caller that needs the certainty of a whole chain keeps it with
+///
+/// A normalized curve region can retain the policy used to select its
+/// boundaries. Even an empty region can require approximate permission
+/// for a subsequent topology query. That dependency does not record every
+/// preceding operation. Keep the certainty of the whole chain with
 /// [`Self::and_then`] or [`GeometryCertainty::combine`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GeometryOutcome<T> {

@@ -3230,14 +3230,16 @@ fn emit_section_walls(
 /// [`revolve_solid`] for regularized partial material including axis crossings.
 ///
 /// Requires at least two segments for a partial turn and three for full
-/// coverage. Angle and angular-table capacity checks precede empty-profile
-/// handling; an empty region with valid parameters returns canonical empty
-/// geometry. For oversized angles, integrality is recognized through
-/// [`Real::exact_rational`]; failure to expose a rational turn count is
-/// undecided, not proof of a noninteger value. Partial sample-count overflow
-/// returns `InvalidArguments`; an unaddressable angular table returns
-/// [`ValidationError::CapacityOverflow`]. This preflight does not bound total
-/// work or allocations during construction.
+/// coverage. An empty region skips the angular table after validating the
+/// angle, table size and inherited topology policy. An approximate decision
+/// that removed the last boundary still qualifies the result and can block
+/// strict reuse.
+/// For oversized angles, failure to expose a rational turn count through
+/// [`Real::exact_rational`] leaves integrality undecided. Partial sample-count
+/// overflow returns `InvalidArguments`. An unaddressable angular table returns
+/// [`ValidationError::CapacityOverflow`]. A refused table reservation returns
+/// [`ValidationError::AllocationFailed`] with the number of angle samples.
+/// This check does not bound total work or other allocations during construction.
 pub fn revolve(
     region: &CurveRegion2,
     angle_degrees: Real,
@@ -3314,8 +3316,9 @@ enum RevolutionOutput {
 /// meshes through the native arrangement. Legacy partial turns go directly to
 /// the one-sided emitter, which rejects crossing loops. The shared decisions
 /// collect profile conversion, predicate and nested operation qualifications
-/// before publishing the mesh. Capacity preflight covers only addressability
-/// of the angular table, not a construction-wide resource budget.
+/// before publishing the mesh. Empty input keeps the emitter's untracked
+/// history and the angle and topology decisions without reserving samples.
+/// The checked reservation covers only the angular table.
 fn revolve_with_output(
     region: &CurveRegion2,
     angle_degrees: Real,
@@ -3376,6 +3379,12 @@ fn revolve_with_output(
     // The required angular table must fit the platform's addressable Vec size.
     // This is a capacity preflight, not a total-work or retained-heap budget.
     solid::capacity::<(Real, Real)>(Some(sample_count))?;
+    if region.is_empty() {
+        // No loops remain, but the decision to remove them may be qualified.
+        decisions.exact_curve(|| region.boundary_profiles())?;
+        // Match revolve_profiles, including its missing prior source history.
+        return Ok(decisions.finish_mesh(TriangleMesh::new(Vec::new(), Vec::new())));
+    }
     let angle_degrees = if magnitude_order == Ordering::Greater {
         Real::from(if sign == hyperlimit::Sign::Positive {
             360
@@ -3385,15 +3394,12 @@ fn revolve_with_output(
     } else {
         angle_degrees
     };
-    let samples = (0..sample_count)
-        .map(|index| {
-            let fraction = (Real::from(index as u64) / Real::from(segments as u64)).ok()?;
-            let radians =
-                (angle_degrees.clone() * Real::pi() * fraction / Real::from(180_u16)).ok()?;
-            Some((radians.clone().sin(), radians.cos()))
-        })
-        .collect::<Option<Vec<_>>>()
-        .ok_or(ValidationError::InvalidArguments)?;
+    let mut samples = solid::reserved(sample_count)?;
+    for index in 0..sample_count {
+        let fraction = (Real::from(index as u64) / Real::from(segments as u64))?;
+        let radians = (angle_degrees.clone() * Real::pi() * fraction / Real::from(180_u16))?;
+        samples.push((radians.clone().sin(), radians.cos()));
+    }
     let mut profiles = try_modeling_profiles_with(region, &decisions)?;
     let mut radii = profile_radial_signs(&profiles, &decisions)?;
     let has_radial_sign = |radii: &[Vec<Vec<hyperreal::RealSign>>], sign| {

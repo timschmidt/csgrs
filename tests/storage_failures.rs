@@ -852,3 +852,143 @@ fn geometric_face_index_refusal_reaches_both_public_queries() {
         }
     }
 }
+
+/// Allocation refusal is retryable even when reported by a nested font or
+/// sampled-grid builder. An impossible inline buffer size remains a capacity error.
+#[test]
+fn modeling_buffer_failures_distinguish_reservation_from_capacity() {
+    use hypercurve::MarchingSquaresError;
+    let cases = [
+        (
+            ValidationError::AllocationFailed { elements: 17 },
+            ValidationError::CapacityOverflow,
+        ),
+        (
+            MarchingSquaresError::AllocationFailed { elements: 17 }.into(),
+            MarchingSquaresError::CapacityOverflow.into(),
+        ),
+        #[cfg(feature = "hershey-text")]
+        {
+            use hypercurve::hershey::{HersheyError, TextError};
+            (
+                TextError::Font(HersheyError::AllocationFailed { elements: 17 }).into(),
+                TextError::Font(HersheyError::CapacityOverflow).into(),
+            )
+        },
+    ];
+    for (refused, overflow) in cases {
+        assert_eq!(
+            refused.kind(),
+            ValidationErrorKind::ResourceUnavailable,
+            "{refused}"
+        );
+        assert_eq!(refused.kind().as_str(), "resource_unavailable");
+        assert_eq!(overflow.kind(), ValidationErrorKind::ResourceExhausted);
+        assert_eq!(overflow.kind().as_str(), "resource_exhausted");
+    }
+}
+
+/// Both angular lattices need sixteen pairs. Refuse just that table and
+/// retry the original profile, retaining its start vertex and closed surface.
+#[cfg(feature = "curve")]
+#[test]
+fn revolution_angular_table_refusal_preserves_count_and_retry() {
+    use csgrs::{GeometryCertainty, GeometryContext, Real, curve};
+    use std::alloc::Layout;
+
+    let square = curve::square(2).unwrap();
+    let layout = Layout::array::<(Real, Real)>(16).unwrap();
+    for policy in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
+        for revolve in [curve::revolve, curve::revolve_solid] {
+            for (angle, segments) in [(360, 16), (-225, 15)] {
+                let run = || revolve(&square, Real::from(angle), segments, policy);
+                let error = refuse(Some(layout), 0, run).unwrap_err();
+                assert!(matches!(
+                    error,
+                    ValidationError::AllocationFailed { elements: 16 }
+                ));
+                assert_eq!(error.kind(), ValidationErrorKind::ResourceUnavailable);
+                let result = run().unwrap();
+                assert_eq!(result.certainty, GeometryCertainty::Certified);
+                assert!(result.value.has_paired_indexed_edges().unwrap());
+                assert!(result.value.positions.contains(&hyperlattice::Point3::new(
+                    2.into(),
+                    2.into(),
+                    0.into()
+                )));
+            }
+        }
+    }
+}
+
+/// A canonical empty input has no angular rows. Keep angle, segment and
+/// platform checks ahead of the shortcut and the original construction history.
+#[cfg(feature = "curve")]
+#[test]
+fn empty_revolution_validates_without_allocating_angular_samples() {
+    use csgrs::{GeometryCertainty, GeometryContext, Real, curve};
+    use std::alloc::Layout;
+
+    let empty = curve::empty();
+    let layout = Layout::array::<(Real, Real)>(16).unwrap();
+    for policy in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
+        for revolve in [curve::revolve, curve::revolve_solid] {
+            let run = |angle, segments| revolve(&empty, Real::from(angle), segments, policy);
+            for (angle, segments) in [(720, 16), (-225, 15)] {
+                let (result, refused) =
+                    test_allocation::try_refuse(Some(layout), 0, || run(angle, segments));
+                assert_eq!(refused, None);
+                let result = result.unwrap();
+                assert_eq!(result.certainty, GeometryCertainty::Certified);
+                assert!(
+                    result.value.positions.is_empty() && result.value.triangles.is_empty()
+                );
+                assert_eq!(
+                    result.value.construction_evidence(),
+                    hypermesh::ConstructionEvidence::UNTRACKED
+                );
+            }
+            assert!(matches!(run(0, 16), Err(ValidationError::InvalidArguments)));
+            assert!(matches!(run(450, 16), Err(ValidationError::InvalidArguments)));
+            assert!(matches!(
+                run(360, 2),
+                Err(ValidationError::FieldLessThan {
+                    name: "segments",
+                    min: 3
+                })
+            ));
+            assert!(matches!(
+                run(90, usize::MAX),
+                Err(ValidationError::InvalidArguments)
+            ));
+            assert!(matches!(
+                run(360, usize::MAX),
+                Err(ValidationError::CapacityOverflow)
+            ));
+        }
+    }
+}
+
+/// Only the two angle predicates should run for a rational partial turn.
+/// Even when sampling would use many distinct expressions, none are needed.
+#[cfg(all(feature = "curve", feature = "dispatch-trace"))]
+#[test]
+fn empty_revolution_dispatch_stops_after_angle_validation() {
+    use csgrs::{GeometryContext, Real, curve};
+    use hyperreal::dispatch_trace as trace;
+
+    let empty = curve::empty();
+    for policy in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
+        for revolve in [curve::revolve, curve::revolve_solid] {
+            trace::reset();
+            trace::with_recording(|| revolve(&empty, Real::from(270), 128, policy)).unwrap();
+            let rows = trace::take_trace();
+            assert_eq!(rows.operation_count("hyperlimit", "compare_reals"), 1);
+            assert_eq!(
+                rows.operation_count("hyperlimit", "resolve_real_sign_direct"),
+                1
+            );
+            assert_eq!(rows.operation_count("computable", "constructor"), 0);
+        }
+    }
+}

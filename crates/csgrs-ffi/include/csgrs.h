@@ -61,7 +61,7 @@ typedef enum csgrs_status_t {
   CSGRS_STATUS_VALIDATION_FAILED = 4,
   /** A required native decision could not be certified. */
   CSGRS_STATUS_PREDICATE_UNDECIDED = 5,
-  /** A native count or resource limit, cancellation, or a storage failure mapped to exhaustion. */
+  /** A native count or resource limit, capacity overflow or cancellation. */
   CSGRS_STATUS_RESOURCE_EXHAUSTED = 6,
   /** The native path does not support the requested representation/operation. */
   CSGRS_STATUS_UNSUPPORTED = 7,
@@ -890,6 +890,8 @@ csgrs_status_t csgrs_curve_region_family(const csgrs_curve_region_t *value, csgr
    * Angles are in degrees; at least two segments (three for a full turn) are \
    * required. Zero and oversized noninteger-turn angles are invalid. Partial \
    * sweeps reject axis-crossing loops and may retain overlapping winding. \
+   * For both revolution modes an empty region skips angular sampling after \
+   * validation. A refused angular table returns RESOURCE_UNAVAILABLE. \
    * Strict decisions do not certify analytic-surface fidelity; the separate \
    * outcome receipt is discarded. \
    * \

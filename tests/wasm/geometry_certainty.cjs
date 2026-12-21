@@ -246,6 +246,13 @@ try {
   const crossingProfile = keep(crossingRectangle.translate(-2, 0));
   const solidWitness = keep(new Point3Js(1, 1, 0.5));
   for (const approximate of [false, true, false]) {
+    for (const operation of ["revolve", "revolveSolid"]) {
+      assert.throws(() => empty[operation](360, 0xffffffff, approximate),
+        error => error instanceof Error && error.code === "resource_exhausted");
+      const swept = empty[operation](-270, 3, approximate);
+      assert.equal(swept.certainty, Certainty.Certified);
+      assert.equal(keep(swept.intoMesh()).boundingBox(), undefined);
+    }
     assert.throws(() => crossingProfile.revolve(270, 3, approximate));
     const result = crossingProfile.revolveSolid(270, 3, approximate);
     assert.equal(result.certainty, Certainty.Certified);

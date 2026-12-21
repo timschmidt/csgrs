@@ -14,6 +14,35 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Segmented revolution angular storage (21 December 2026)
+
+Keep the [checked reservation and empty result](rustdoc-audit.md#segmented-revolution-and-buffer-refusal-21-december-2026).
+At `5d4207385`, refusing the angular table aborted both revolution
+operations, even on an empty region. Empty inputs now skip the table
+after validation. Nonempty inputs reserve once and report a failed
+request with its element count.
+
+Rust 1.95, x86-64 Linux, unoptimized development probe with dispatch
+tracing compiled in. Each row gives the median of three repeated calls
+per policy and operation after warmup, with tracing off. The probe
+retained the output through measurement and checked release after drop.
+Requested bytes include growth, peak bytes count live growth above
+the starting level, and neither measures RSS.
+
+| Profile and sweep | Allocation calls before → after | Requested bytes before → after | Peak bytes before → after |
+| --- | ---: | ---: | ---: |
+| Empty, 270°, 128 segments | 7,651 → 9 | 444,144 → 432 | 117,920 → 288 |
+| Square, −270°, 9 segments | 2,862 → 2,860 | 184,150 → 183,574 | 20,731 → 20,155 |
+| Square, 360°, 12 segments | 2,863 → 2,861 | 179,880 → 179,496 | 22,977 → 22,593 |
+
+Median retained bytes stayed at 144, 4,272 and 5,040 respectively.
+The four Rust implementation files grew by 1,058 bytes including tests
+and comments. The linked development probe shrank by 4,576 bytes,
+with 2,264 fewer text bytes and 403 fewer static disassembly rows
+including padding. No shipped-size, executed-instruction or latency
+claim. Recheck at release and when extending fallible allocation to
+profile rows, wall triangles or cap assembly.
+
 ### Hyperpack exact search placements (20 December 2026)
 
 Keep the [complete layout](rustdoc-audit.md#hyperpack-exact-search-placements-and-replay-20-december-2026)

@@ -37,6 +37,7 @@ cargo build --locked --profile wasm --target wasm32-unknown-unknown \
 "${bindgen_bin}" --target nodejs --out-name csgrs --out-dir "${wasm_bindings_dir}" \
     "${wasm_target_dir}/wasm32-unknown-unknown/wasm/csgrs.wasm"
 node tests/wasm/geometry_certainty.cjs "${wasm_bindings_dir}/csgrs.js"
+node --wasm-max-mem-pages=1024 tests/wasm/reservation_failure.cjs "${wasm_bindings_dir}/csgrs.js"
 node tests/wasm/export_projection.cjs "${wasm_bindings_dir}/csgrs.js"
 node tests/wasm/io_contracts.cjs "${wasm_bindings_dir}/csgrs.js"
 node tests/wasm/mesh_errors.cjs "${wasm_bindings_dir}/csgrs.js"

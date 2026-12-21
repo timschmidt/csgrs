@@ -89,7 +89,7 @@ pub enum CsgrsStatus {
     ValidationFailed = 4,
     /// A required native decision could not be certified by the selected policy.
     PredicateUndecided = 5,
-    /// A native operation reported a count or resource limit, cancellation, or a storage failure mapped to exhaustion.
+    /// A native operation reported a count or resource limit, capacity overflow or cancellation.
     ResourceExhausted = 6,
     /// The native path does not support the requested representation or operation.
     Unsupported = 7,
@@ -3286,6 +3286,21 @@ mod tests {
     /// Keep unavailable storage distinct from configured exhaustion, including numeric ABI values.
     #[test]
     fn unavailable_storage_has_a_distinct_stable_status() {
+        use csgrs::errors::ValidationError;
+
+        for (cause, status) in [
+            (
+                ValidationError::AllocationFailed { elements: 16 },
+                CsgrsStatus::ResourceUnavailable,
+            ),
+            (
+                ValidationError::CapacityOverflow,
+                CsgrsStatus::ResourceExhausted,
+            ),
+        ] {
+            let error = FfiError::Adapter(AdapterError::Construction(cause));
+            assert_eq!(status_for_error(&error), status);
+        }
         assert_eq!(
             super::status_for_validation_kind(
                 csgrs::errors::ValidationErrorKind::ResourceUnavailable

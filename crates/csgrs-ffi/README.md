@@ -98,11 +98,12 @@ finite region projections, and curve-to-solid operations.
   Nonnegative zero-size planar primitives also succeed as canonical empty
   regions; an empty or malformed polygon ring fails. Resolution and companion
   dimensions are validated before a zero-size shortcut.
-- Native diagnostics for unavailable curve storage and addressable mesh buffers
-  that could not be reserved, including projected face and Minkowski buffers, report `RESOURCE_UNAVAILABLE` (11).
-  `RESOURCE_EXHAUSTED` (6) includes count overflows, configured limits,
-  cancellation and some other allocation failures. A failed construction
-  leaves the output slot untouched.
+- Native diagnostics for unavailable storage report `RESOURCE_UNAVAILABLE`
+  (11). This includes failed reservations for angular samples, projected
+  faces and Minkowski buffers. `RESOURCE_EXHAUSTED` (6) includes count
+  and byte-size overflows, configured limits and cancellation. A returned
+  construction error leaves the output slot untouched. The ABI cannot
+  recover from an allocator abort.
 - Mesh transforms retain native failure categories. A projective image that
   reaches or crosses infinity reports `UNBOUNDED` (9). Invalid transforms and
   undecided predicates remain distinct failures, and publish no model handle.

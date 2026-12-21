@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Checked geometry buffer reservations (2026-12-21)
+
+Handle `ValidationErrorKind::ResourceUnavailable` for a refused modeling
+buffer, marching-squares buffer or Hershey font reservation. These
+`AllocationFailed` errors previously mapped to `ResourceExhausted`. The
+native errors retain their requested element counts. Bindings that expose
+these categories report `resource_unavailable` in JavaScript and status 11
+in C. Capacity overflow still maps to `resource_exhausted` and status 6.
+Callers may retry a refused reservation after freeing memory.
+
+Segmented revolution now checks the angular table reservation before
+sampling a nonempty profile. An empty profile still requires a valid
+angle, resolution and addressable table size, but needs no samples.
+The operation still checks the policy used to select an empty boundary.
+Other allocations during geometry construction can still abort.
+
 ## Hypergraphics viewport coordinates and benchmark output (2026-12-21)
 
 Refresh any stored display coordinates and picks for extreme viewports.

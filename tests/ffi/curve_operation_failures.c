@@ -70,6 +70,14 @@ int main(void) {
   assert(csgrs_curve_region_f64_difference(square, square, &empty) == CSGRS_STATUS_OK);
   csgrs_aabb3_f64_t bounds;
   assert(csgrs_curve_region_f64_bounding_box(empty, &bounds) == CSGRS_STATUS_NO_BOUNDS);
+  assert(csgrs_curve_region_f64_revolve(empty, 360, SIZE_MAX, &mesh) == CSGRS_STATUS_RESOURCE_EXHAUSTED);
+  assert(mesh == NULL);
+  assert(csgrs_curve_region_f64_revolve_solid(empty, 360, SIZE_MAX, &mesh) == CSGRS_STATUS_RESOURCE_EXHAUSTED);
+  assert(mesh == NULL);
+  assert(csgrs_curve_region_f64_revolve_solid(empty, -270, 3, &mesh) == CSGRS_STATUS_OK);
+  assert(mesh != NULL);
+  assert(csgrs_triangle_mesh_f64_bounding_box(mesh, &bounds) == CSGRS_STATUS_NO_BOUNDS);
+  csgrs_triangle_mesh_free(mesh);
   assert(csgrs_curve_region_f64_union(empty, square, &recovered) == CSGRS_STATUS_OK);
   assert(csgrs_curve_region_f64_bounding_box(recovered, &bounds) == CSGRS_STATUS_OK);
   assert(bounds.mins.x == 0 && bounds.mins.y == 0 && bounds.maxs.x == 2 && bounds.maxs.y == 2);

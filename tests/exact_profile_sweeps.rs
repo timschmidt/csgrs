@@ -1709,3 +1709,54 @@ fn regularized_revolution_continues_through_export_and_subtraction() {
         assert!(empty.value.construction_evidence().coordinates_projected());
     }
 }
+
+/// A trapezoid with a diamond hole crosses the axis on both sloping boundaries.
+/// At height y the outer radius is r = 2 + y and the hole radius is
+/// h = max(0, 1 - |y - 2|). Their squared integrals on [0,4] are 208/3 and 2/3.
+///
+/// Four samples give coincident squares of area 2r² with a square hole 2h².
+/// Three give opposite equilateral triangles of area 3√3 r²/4 each. Their
+/// intersection is a hexagon of area √3 r²/2. Each outer triangle covers
+/// both inner triangles (h < r/2), so only their hexagonal intersection is
+/// missing. Folding before an odd sweep would lose one phase and enlarge the void.
+#[test]
+fn sloped_revolution_keeps_the_opposite_phase_inside_a_diamond_hole() {
+    let outer = [(-2, 0), (2, 0), (6, 4), (-6, 4)].map(|(x, y)| [int(x), int(y)]);
+    let hole = [(0, 1), (1, 2), (0, 3), (-1, 2)].map(|(x, y)| [int(x), int(y)]);
+    for (reversed, context) in [false, true].into_iter().zip(CONTEXTS) {
+        let profile = region(&[outer.to_vec()], &[hole.to_vec()], reversed);
+        let degrees = if reversed { -360 } else { 360 };
+        for segments in [3, 4] {
+            let odd = segments == 3;
+            let expected = if odd {
+                int(414) * int(3).sqrt().unwrap()
+            } else {
+                int(824)
+            };
+            for revolve in [curve::revolve, curve::revolve_solid] {
+                let (mesh, volume) = exact_solid(
+                    revolve(&profile, int(degrees), segments, context),
+                    "sloping signed walls",
+                );
+                assert!(strictly_equal(&volume, &expected));
+                // On either X ray the missing radius is h/2 for the hexagon
+                // and h for the square. Stay off both boundaries.
+                for side in [-1, 1] {
+                    for (x, y, inside) in [
+                        (q(1, 4), int(2), false),
+                        (q(3, 4), int(2), odd),
+                        (q(3, 8), q(3, 2), odd),
+                        (q(1, 4), q(1, 2), true),
+                        (q(7, 2), int(2), true),
+                        (q(17, 4), int(2), false),
+                    ] {
+                        let point = Point3::new(int(side) * x, y, int(0));
+                        let member = mesh.contains_point(&STRICT_MESH, &point).unwrap();
+                        assert_eq!(member.certainty, MeshCertainty::Certified);
+                        assert_eq!(member.value, inside, "N={segments}, point={point:?}");
+                    }
+                }
+            }
+        }
+    }
+}

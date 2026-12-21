@@ -6,6 +6,11 @@ Changes since 0.20.1; versions 0.21 and 0.22 were not published. Caller-facing
 migrations, including changed serialized output, are listed in
 [docs/MIGRATIONS.md](docs/MIGRATIONS.md).
 
+- Segmented revolution skips angular samples for validated empty regions
+  and reports a refused angular table reservation. Checked modeling, Hershey
+  and marching-squares buffer refusals now report `ResourceUnavailable`.
+  Count and byte-size overflows retain their previous categories.
+
 - Use `TriangleMesh::has_paired_indexed_edges` in place of
   `solid::is_closed_manifold`. The indexed query reports invalid references
   and edge table storage failures. The policy-dependent geometric query is
@@ -153,9 +158,9 @@ migrations, including changed serialized output, are listed in
   `GeometryOutcome<T>` with a `GeometryCertainty` receipt (`Certified` or
   `Approximate512Consumed`). The convenience entry points use `STRICT`.
   `GeometryOutcome::and_then` runs a dependent operation and combines both
-  receipts, so a chain of curve operations, whose regions carry no inherited
-  evidence, keeps its weakest certainty; `GeometryCertainty::combine`
-  combines two receipts.
+  receipts. A normalized region can retain topology qualifications even
+  when it has no loops. Use `and_then` or `GeometryCertainty::combine` to
+  keep the weakest certainty across the whole chain.
 - glTF/GLB import and export (`gltf-io`), VRML 2.0 import (`vrml-io`) and
   Gerber RS-274X import and export (`gerber-io`), all enabled by default.
   OBJ import can attach face metadata (`io::obj::from_obj_attributed`).
@@ -275,19 +280,16 @@ migrations, including changed serialized output, are listed in
   profile at negative radius, which failed, now completes. Profiles with arc
   or curve boundaries are still sampled, at the chord error now published as
   `curve::SAMPLED_PROFILE_CHORD_ERROR`, and their results still say so.
-- A full turn of `curve::revolve` whose profile has material on both sides
-  of the axis revolves the profile's fold: the material at nonnegative
-  radius united, exactly, with the mirror image of the material at
-  nonpositive radius, which a full turn sweeps through the same circles.
-  Opposite loops were revolved separately, so where their mirror images
-  overlapped the result was a closed mesh that counted the overlap twice:
-  `[1, 3] x [0, 2]` with its mirror image `[-3, -1] x [0, 2]` in three
-  segments had twice the volume of one loop, and in four segments, where the
-  copies coincide, failed with a `Geometry` error. A loop crossing the axis,
-  or a hole straddling it, returned `InvalidArguments` and now revolves. A
-  partial turn still requires each loop to lie on one side of the axis;
-  beyond a half turn, opposite loops whose mirror images overlap still give
-  a closed mesh with winding number two in the overlap, as now documented.
+- A full turn of `curve::revolve` now unites the material swept on the
+  two sides of the axis, including profiles with crossing loops or holes.
+  With an even segment count, a half turn permutes the sample directions,
+  so the operation can fold the profile across the axis before sweeping.
+  With an odd count, the two sets of directions differ. The operation
+  preserves both and unites the resulting polyhedra. Previously opposite
+  loops could count the overlap twice or fail when their faces coincided.
+  For partial turns, `revolve` still requires one side per loop and can
+  produce winding two in overlapping material. Use `curve::revolve_solid`
+  for regularized partial turns, including axis crossings.
 - Importing a planar polygon face no longer requires deciding which normal
   component is largest. Any component the policy proves nonzero gives the
   projection used to triangulate it. A VRML face turned about an axis in its

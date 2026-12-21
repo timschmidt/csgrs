@@ -325,15 +325,13 @@ pub enum ValidationErrorKind {
     Undecided,
     /// Resource, capacity, or cancellation failure grouped by the current mapping.
     ///
-    /// Includes some allocation failures and representational overflow, not only
-    /// exhaustion of configured work budgets. Inspect the native payload to
-    /// distinguish these cases; this category alone is not a budget receipt.
+    /// Includes representational overflow and cancellation. Inspect the native
+    /// payload before concluding that a configured work budget was exhausted.
     ResourceExhausted,
-    /// The curve kernel reported unavailable storage or a mesh or triangulation
-    /// collection could not reserve the requested backing storage.
+    /// The kernel reported unavailable storage or a checked reservation failed.
     ///
-    /// Other allocation failures currently map to [`Self::ResourceExhausted`];
-    /// this category is not an exhaustive classification of allocation failure.
+    /// This includes refusal of an addressable modeling, font or grid buffer.
+    /// A later retry may succeed. Only fallible allocations can report this.
     ResourceUnavailable,
     /// The requested result or homogeneous image cannot be represented as finite.
     Unbounded,
@@ -467,13 +465,12 @@ impl ValidationError {
     ///
     /// Expression wrappers recurse into their source. Other wrappers use explicit
     /// variant mappings and fallbacks; no geometric validation or retry occurs.
-    /// Classification is coarser than the payload: scalar and topology failures
-    /// can share a category, and resource exhaustion includes capacity overflow,
-    /// cancellation and some allocation failures. Preserve the error itself when
-    /// deciding whether to retry, change inputs, or report missing support.
+    /// Scalar and topology failures can share a category. Resource exhaustion
+    /// includes both capacity overflow and cancellation. Preserve the error
+    /// itself when deciding whether to retry, change inputs or report missing support.
     ///
-    /// This method does not certify that every resource failure reached a declared
-    /// budget, nor that every allocation failure uses `ResourceUnavailable`.
+    /// A checked buffer reservation failure maps to `ResourceUnavailable`.
+    /// This method cannot recover from an abort in an infallible allocation.
     pub const fn kind(&self) -> ValidationErrorKind {
         match self {
             Self::Expression { source, .. } => source.kind(),
@@ -563,9 +560,11 @@ impl ValidationError {
                     hypercurve::hershey::HersheyError::InvalidGlyph(_) => {
                         ValidationErrorKind::InvalidInput
                     },
-                    hypercurve::hershey::HersheyError::CapacityOverflow
-                    | hypercurve::hershey::HersheyError::AllocationFailed { .. } => {
+                    hypercurve::hershey::HersheyError::CapacityOverflow => {
                         ValidationErrorKind::ResourceExhausted
+                    },
+                    hypercurve::hershey::HersheyError::AllocationFailed { .. } => {
+                        ValidationErrorKind::ResourceUnavailable
                     },
                 },
             },
@@ -577,9 +576,11 @@ impl ValidationError {
                 | hypercurve::MarchingSquaresError::BoundaryNotExterior { .. } => {
                     ValidationErrorKind::InvalidInput
                 },
-                hypercurve::MarchingSquaresError::CapacityOverflow
-                | hypercurve::MarchingSquaresError::AllocationFailed { .. } => {
+                hypercurve::MarchingSquaresError::CapacityOverflow => {
                     ValidationErrorKind::ResourceExhausted
+                },
+                hypercurve::MarchingSquaresError::AllocationFailed { .. } => {
+                    ValidationErrorKind::ResourceUnavailable
                 },
                 hypercurve::MarchingSquaresError::PredicateUndecided { .. } => {
                     ValidationErrorKind::Undecided
@@ -664,9 +665,8 @@ impl ValidationError {
             Self::UnboundedTransform { .. } => ValidationErrorKind::Unbounded,
             Self::InvalidNumber(_) => ValidationErrorKind::InvalidInput,
             Self::PredicateUndecided { .. } => ValidationErrorKind::Undecided,
-            Self::CapacityOverflow | Self::AllocationFailed { .. } => {
-                ValidationErrorKind::ResourceExhausted
-            },
+            Self::CapacityOverflow => ValidationErrorKind::ResourceExhausted,
+            Self::AllocationFailed { .. } => ValidationErrorKind::ResourceUnavailable,
             Self::Geometry(_)
             | Self::DegenerateOutputTriangle { .. }
             | Self::ScalarInvariant { .. } => ValidationErrorKind::Geometry,
