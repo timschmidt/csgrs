@@ -10,7 +10,7 @@ mod generated_corpus;
 
 use std::{fs::File, io::BufReader};
 
-/// Imports both generated fixtures, checks native closed-manifold geometry and byte stability.
+/// Imports both generated fixtures, checks native indexed edge pairing and byte stability.
 ///
 /// Each generator runs twice; the second file read must match the first exactly.
 /// This is same-process regeneration, not a fresh-process replay or concurrent
@@ -27,7 +27,7 @@ fn generated_competitive_corpus_is_closed_and_deterministic() {
             File::open(&path).expect("generated corpus OBJ"),
         ))
         .expect("generated corpus imports");
-        assert!(mesh.is_closed_manifold());
+        assert!(mesh.has_paired_indexed_edges().unwrap());
         let second = std::fs::read(generate()).expect("stable generated corpus bytes");
         assert_eq!(first, second);
     }

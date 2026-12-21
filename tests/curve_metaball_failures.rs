@@ -197,7 +197,7 @@ fn failed_construction_does_not_contaminate_later_policies_or_composition() {
         assert_eq!(mesh.certainty, GeometryCertainty::Certified);
         assert!(
             mesh.value
-                .is_closed_manifold_geometry(&GeometryContext::STRICT.mesh_context())
+                .has_paired_geometric_edges(&GeometryContext::STRICT.mesh_context())
                 .unwrap()
                 .value
         );

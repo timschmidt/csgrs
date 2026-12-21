@@ -3051,14 +3051,14 @@ fn validate_closed_mesh(
         return Ok(decisions.qualify_mesh(mesh));
     }
     let closed = decisions.consume_mesh(
-        mesh.is_closed_manifold_geometry(decisions.mesh_context())
+        mesh.has_paired_geometric_edges(decisions.mesh_context())
             .map_err(ValidationError::from)?,
     );
     if closed {
         Ok(decisions.qualify_mesh(mesh))
     } else {
         Err(ValidationError::Geometry(
-            "operation did not produce a unique nondegenerate closed manifold".into(),
+            "operation requires unique nondegenerate faces and paired geometric edges".into(),
         ))
     }
 }
@@ -4778,8 +4778,7 @@ mod tests {
     }
 
     /// Requires strict unique nondegenerate faces and geometric edge pairing.
-    /// Does not inspect vertex links, embedding or unit winding; the historical
-    /// helper name and assertion message do not strengthen those predicates.
+    /// Leaves vertex links, embedding and unit winding unchecked.
     fn assert_exact_solid_boundary(mesh: &TriangleMesh, label: &str) {
         assert!(
             mesh.has_unique_nondegenerate_triangles(&crate::MESH_CONTEXT)
@@ -4788,10 +4787,10 @@ mod tests {
             "{label} contains duplicate or degenerate exact triangles"
         );
         assert!(
-            mesh.is_closed_manifold_geometry(&crate::MESH_CONTEXT)
+            mesh.has_paired_geometric_edges(&crate::MESH_CONTEXT)
                 .expect("boundary predicate")
                 .into_value(),
-            "{label} is not an exact geometric two-manifold"
+            "{label} lacks paired geometric edges"
         );
     }
 
@@ -4862,7 +4861,7 @@ mod tests {
                 .expect("native extrusion")
                 .into_value();
         assert!(!mesh.triangles.is_empty());
-        assert!(mesh.is_closed_manifold());
+        assert!(mesh.has_paired_indexed_edges().unwrap());
         hypermesh::polygon_soup(&crate::MESH_CONTEXT, &[mesh.as_ref()])
             .expect("native extrusion must be reusable Hypermesh input");
     }
@@ -4876,14 +4875,14 @@ mod tests {
         let linear = try_extrude(&square, Real::from(2_u8), GeometryContext::STRICT)
             .expect("linear extrusion")
             .into_value();
-        assert!(linear.is_closed_manifold(), "linear extrusion");
+        assert!(linear.has_paired_indexed_edges().unwrap(), "linear extrusion");
         assert_exact_solid_boundary(&linear, "linear extrusion");
         assert!(signed_volume(&linear) > 0.0);
         let linear_negative = try_extrude(&square, Real::from(-2_i8), GeometryContext::STRICT)
             .expect("negative linear extrusion")
             .into_value();
         assert!(
-            linear_negative.is_closed_manifold(),
+            linear_negative.has_paired_indexed_edges().unwrap(),
             "negative linear extrusion"
         );
         assert_exact_solid_boundary(&linear_negative, "negative linear extrusion");
@@ -4898,7 +4897,10 @@ mod tests {
         )
         .expect("valid twisted extrusion")
         .into_value();
-        assert!(twisted.is_closed_manifold(), "twisted extrusion");
+        assert!(
+            twisted.has_paired_indexed_edges().unwrap(),
+            "twisted extrusion"
+        );
         assert_exact_solid_boundary(&twisted, "twisted extrusion");
         assert!(signed_volume(&twisted) > 0.0);
         let path = [
@@ -4910,7 +4912,7 @@ mod tests {
         let swept = try_sweep(&square, &path, GeometryContext::STRICT)
             .expect("valid sweep")
             .into_value();
-        assert!(swept.is_closed_manifold(), "sweep");
+        assert!(swept.has_paired_indexed_edges().unwrap(), "sweep");
         assert_exact_solid_boundary(&swept, "sweep");
         assert!(signed_volume(&swept) > 0.0);
 
@@ -4924,14 +4926,17 @@ mod tests {
         let revolved = revolve(&radial, Real::from(360_u16), 16, GeometryContext::STRICT)
             .expect("valid revolution")
             .into_value();
-        assert!(revolved.is_closed_manifold(), "revolution");
+        assert!(revolved.has_paired_indexed_edges().unwrap(), "revolution");
         assert_exact_solid_boundary(&revolved, "revolution");
         assert!(signed_volume(&revolved) > 0.0);
         for angle in [Real::from(180_u16), Real::from(-180_i16)] {
             let partial = revolve(&radial, angle, 8, GeometryContext::STRICT)
                 .expect("valid partial revolution")
                 .into_value();
-            assert!(partial.is_closed_manifold(), "partial revolution");
+            assert!(
+                partial.has_paired_indexed_edges().unwrap(),
+                "partial revolution"
+            );
             assert_exact_solid_boundary(&partial, "partial revolution");
             assert!(signed_volume(&partial) > 0.0);
         }
@@ -5014,7 +5019,7 @@ mod tests {
             outcome.certainty,
             crate::GeometryCertainty::Approximate512Consumed
         );
-        assert!(outcome.value.is_closed_manifold());
+        assert!(outcome.value.has_paired_indexed_edges().unwrap());
     }
 
     /// Scalar unknowns acquire sweep labels while exhaustion and division keep their causes.
@@ -5780,7 +5785,7 @@ mod native_boundary_source_probe {
         let native = [
             mesh.has_unique_nondegenerate_triangles(&context.mesh_context())
                 .unwrap_err(),
-            mesh.is_closed_manifold_geometry(&context.mesh_context())
+            mesh.has_paired_geometric_edges(&context.mesh_context())
                 .unwrap_err(),
         ];
         let decisions = GeometryDecisions::new(context);
@@ -5818,7 +5823,7 @@ mod native_boundary_source_probe {
         );
         assert!(
             !mesh
-                .is_closed_manifold_geometry(&context.mesh_context())
+                .has_paired_geometric_edges(&context.mesh_context())
                 .unwrap()
                 .value
         );

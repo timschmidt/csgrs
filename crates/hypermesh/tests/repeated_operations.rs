@@ -149,7 +149,7 @@ fn retained_arrangement_structure_does_not_change_later_outputs() {
     let recomputed = operation(&rebuilt, &cutter, BooleanOp::Difference);
     assert_eq!(retained.positions, recomputed.positions);
     assert_eq!(retained.triangles, recomputed.triangles);
-    let closed = retained.is_closed_manifold_geometry(&STRICT).unwrap();
+    let closed = retained.has_paired_geometric_edges(&STRICT).unwrap();
     assert_eq!(closed.certainty, MeshCertainty::Certified);
     assert!(closed.value);
 }
@@ -217,9 +217,9 @@ fn retained_nonmanifold_outputs_match_rebuilt_ones_in_later_operations() {
         assert_eq!(six_volume(&body), Real::from(6 * volume), "{name}");
         // The edge contacts have edges of four triangles. The vertex contact
         // keeps every edge manifold and shares one vertex row.
-        let manifold = body.is_closed_manifold_geometry(&STRICT).unwrap();
-        assert_eq!(manifold.certainty, MeshCertainty::Certified);
-        assert_eq!(manifold.value, name == "vertex", "{name}");
+        let paired = body.has_paired_geometric_edges(&STRICT).unwrap();
+        assert_eq!(paired.certainty, MeshCertainty::Certified);
+        assert_eq!(paired.value, name == "vertex", "{name}");
         if name == "vertex" {
             let corner = Point3::new(Real::from(2), Real::from(2), Real::from(2));
             let rows = body

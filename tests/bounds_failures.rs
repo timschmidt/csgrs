@@ -105,7 +105,7 @@ fn placement_preserves_exact_box_geometry_and_empty_composition() {
         });
         assert_eq!(six_volume, Real::from(288)); // 6 * 2 * 4 * 6.
         assert!(
-            mesh.is_closed_manifold_geometry(&csgrs::GeometryContext::STRICT.mesh_context())
+            mesh.has_paired_geometric_edges(&csgrs::GeometryContext::STRICT.mesh_context())
                 .unwrap()
                 .value
         );

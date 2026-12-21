@@ -51,11 +51,11 @@ fn check_box(mesh: &TriangleMesh, low: [Real; 3], high: [Real; 3]) {
         .validate_closed_pwn(&GeometryContext::STRICT.mesh_context())
         .unwrap();
     assert_eq!(pwn.certainty, MeshCertainty::Certified);
-    let manifold = mesh
-        .is_closed_manifold_geometry(&GeometryContext::STRICT.mesh_context())
+    let paired = mesh
+        .has_paired_geometric_edges(&GeometryContext::STRICT.mesh_context())
         .unwrap();
-    assert!(manifold.value);
-    assert_eq!(manifold.certainty, MeshCertainty::Certified);
+    assert!(paired.value);
+    assert_eq!(paired.certainty, MeshCertainty::Certified);
 }
 /// Runs a named provenance witness through hull, translation, union and STL replay.
 ///
@@ -144,7 +144,7 @@ fn run(source: &str, translation: &str, cache: &str) {
             [0.into(), 0.into(), 0.into()],
             [1.into(), 1.into(), 1.into()],
         );
-        println!("warm\tstrict-pwn-and-manifold\tCertified");
+        println!("warm\tstrict-pwn-and-edge-pairing\tCertified");
     }
     let shift = if lossy { q(10, 3) } else { Real::from(3) };
     let matrix = Matrix4::affine_translation([shift.clone(), 5.into(), 7.into()]);

@@ -87,7 +87,7 @@ fn metaballs_generate_mesh_from_hyperreal_centers() {
     assert!(diagnostics.crossing_cell_count > 0);
     assert!(diagnostics.surface_nets_vertex_count > 0);
     assert!(
-        mesh.is_closed_manifold(),
+        mesh.has_paired_indexed_edges().unwrap(),
         "edge defects: {:?}; diagnostics: {diagnostics:?}",
         edge_defects(&mesh),
     );

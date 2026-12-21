@@ -130,11 +130,11 @@ fn exact_solid(
     let mesh = outcome.into_value();
     for check in [
         mesh.has_unique_nondegenerate_triangles(&STRICT_MESH),
-        mesh.is_closed_manifold_geometry(&STRICT_MESH),
+        mesh.has_paired_geometric_edges(&STRICT_MESH),
     ] {
         let check = check.expect("strict mesh predicate");
         assert_eq!(check.certainty, MeshCertainty::Certified, "{label}");
-        assert!(check.into_value(), "{label}: not a certified closed manifold");
+        assert!(check.into_value(), "{label}: geometric edge pairing failed");
     }
     let evidence = mesh.construction_evidence();
     assert!(

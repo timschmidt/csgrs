@@ -160,7 +160,7 @@ fn import_attributed_obj(path: &Path) -> AttributedMesh<()> {
 
 /// Imports one generated fixture and runs six import/transform/analysis cases.
 /// Setup import and indexed-edge pairing assertion occur even if all cases are
-/// filtered out. The native `is_closed_manifold` check used here does not prove
+/// filtered out. The native `has_paired_indexed_edges` check used here does not prove
 /// vertex-link manifoldness or geometric embeddedness. Timed cases share the source;
 /// transforms include coordinate fingerprinting, while import rows only count output.
 fn run_generated_corpus(config: &Config, case: &str, path: &Path) {
@@ -168,8 +168,8 @@ fn run_generated_corpus(config: &Config, case: &str, path: &Path) {
     let source = attributed.geometry();
     let input = facet_count(source);
     assert!(
-        source.is_closed_manifold(),
-        "generated corpus must stay closed and manifold"
+        source.has_paired_indexed_edges().unwrap(),
+        "generated corpus must keep oppositely paired indexed edges"
     );
 
     config.run("corpus", "obj_import", case, 1, || {
@@ -216,7 +216,7 @@ fn run_generated_corpus(config: &Config, case: &str, path: &Path) {
         Measurement::new(
             input as u64,
             1,
-            u64::from(black_box(source).is_closed_manifold()),
+            u64::from(black_box(source).has_paired_indexed_edges().unwrap()),
         )
     });
 }
@@ -793,8 +793,10 @@ fn run() {
         )
     });
     config.run("kernel", "is_manifold", "sphere_medium", 32, || {
-        let manifold = black_box(&analysis_source).is_closed_manifold();
-        Measurement::new(facet_count(&analysis_source) as u64, 1, u64::from(manifold))
+        let paired = black_box(&analysis_source)
+            .has_paired_indexed_edges()
+            .unwrap();
+        Measurement::new(facet_count(&analysis_source) as u64, 1, u64::from(paired))
     });
     config.run("kernel", "contains_point", "sphere_two_queries", 8, || {
         let inside = solid::contains_point(black_box(&analysis_source), &Point3::origin())
@@ -960,8 +962,10 @@ fn run() {
             "yeahright_control_genus131",
             1,
             || {
-                let manifold = black_box(&yeahright_source).is_closed_manifold();
-                Measurement::new(yeahright_input as u64, 1, u64::from(manifold))
+                let paired = black_box(&yeahright_source)
+                    .has_paired_indexed_edges()
+                    .unwrap();
+                Measurement::new(yeahright_input as u64, 1, u64::from(paired))
             },
         );
 

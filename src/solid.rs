@@ -1667,6 +1667,16 @@ pub fn materialize_finite(mesh: &TriangleMesh) -> Option<TriangleMesh> {
 /// are not welded, geometric degeneracy and intersections are not tested, and
 /// vertex links are not checked. A true result is an edge-pairing check, not a
 /// complete geometric or topological manifold certificate.
+/// This legacy function allocates its edge table infallibly. For typed index
+/// and reservation failures use [`TriangleMesh::has_paired_indexed_edges`].
+#[deprecated(
+    since = "0.23.0",
+    note = "use TriangleMesh::has_paired_indexed_edges and handle index and storage errors"
+)]
+#[expect(
+    deprecated,
+    reason = "preserve the Boolean API for one migration release"
+)]
 pub fn is_closed_manifold(mesh: &TriangleMesh) -> bool {
     mesh.is_closed_manifold()
 }
@@ -3542,7 +3552,7 @@ mod tests {
         for (index, shape) in shapes.into_iter().enumerate() {
             assert!(!shape.triangles.is_empty(), "solid catalog entry {index}");
             assert!(
-                shape.is_closed_manifold(),
+                shape.has_paired_indexed_edges().unwrap(),
                 "closed indexed solid catalog entry {index}"
             );
             assert!(
@@ -3554,10 +3564,10 @@ mod tests {
             );
             assert!(
                 shape
-                    .is_closed_manifold_geometry(&crate::MESH_CONTEXT)
+                    .has_paired_geometric_edges(&crate::MESH_CONTEXT)
                     .expect("solid boundary predicate")
                     .into_value(),
-                "solid catalog entry {index} is not an exact geometric two-manifold"
+                "solid catalog entry {index} has invalid faces or unpaired geometric edges"
             );
             assert!(
                 signed_volume(&shape) > 0.0,
@@ -3596,7 +3606,7 @@ mod tests {
         let ordinary = arrow(start.clone(), direction.clone(), 24, false)
             .expect("valid primitive fixture");
         assert!(
-            ordinary.is_closed_manifold(),
+            ordinary.has_paired_indexed_edges().unwrap(),
             "ordinary defects: {:?}",
             defects(&ordinary)
         );
@@ -3604,7 +3614,7 @@ mod tests {
         let reflected_arrow =
             arrow(start, direction, 24, true).expect("valid primitive fixture");
         assert!(
-            reflected_arrow.is_closed_manifold(),
+            reflected_arrow.has_paired_indexed_edges().unwrap(),
             "mirrored defects: {:?}",
             defects(&reflected_arrow)
         );
@@ -3617,7 +3627,7 @@ mod tests {
             Err(ValidationError::InvalidArguments)
         ));
         let reflected = scale(&cube, -Real::one(), Real::one(), Real::one()).unwrap();
-        assert!(reflected.is_closed_manifold());
+        assert!(reflected.has_paired_indexed_edges().unwrap());
         assert!(signed_volume(&reflected) > 0.0);
         assert_eq!(
             reflected.triangles[0],
@@ -3629,7 +3639,7 @@ mod tests {
         );
         let plane = Plane::axis_aligned(0, Real::zero());
         let mirrored = mirror(&cube, &plane).unwrap();
-        assert!(mirrored.is_closed_manifold());
+        assert!(mirrored.has_paired_indexed_edges().unwrap());
         assert!(signed_volume(&mirrored) > 0.0);
     }
 
@@ -3654,7 +3664,7 @@ mod tests {
         );
         assert!(
             result
-                .is_closed_manifold_geometry(&crate::MESH_CONTEXT)
+                .has_paired_geometric_edges(&crate::MESH_CONTEXT)
                 .unwrap()
                 .into_value()
         );
@@ -3700,7 +3710,7 @@ mod tests {
             point(0, 1, 1),
         ];
         let tilted_loft = loft(&[bottom.clone(), tilted]).expect("independently planar caps");
-        assert!(tilted_loft.is_closed_manifold());
+        assert!(tilted_loft.has_paired_indexed_edges().unwrap());
         assert!(
             tilted_loft
                 .has_unique_nondegenerate_triangles(&crate::MESH_CONTEXT)
@@ -3709,7 +3719,7 @@ mod tests {
         );
         assert!(
             tilted_loft
-                .is_closed_manifold_geometry(&crate::MESH_CONTEXT)
+                .has_paired_geometric_edges(&crate::MESH_CONTEXT)
                 .unwrap()
                 .into_value()
         );

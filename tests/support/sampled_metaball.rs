@@ -21,7 +21,7 @@ pub(crate) fn assert_unit_ball(
         (1, 0, 124)
     );
     assert_eq!((mesh.positions.len(), mesh.triangles.len()), (8, 12));
-    assert!(mesh.is_closed_manifold());
+    assert!(mesh.has_paired_indexed_edges().unwrap());
     let offset = (Real::from(20201) / Real::from(60600)).unwrap();
     for x in [-1, 1] {
         for y in [-1, 1] {

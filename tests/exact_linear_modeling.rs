@@ -51,7 +51,7 @@ fn validate(shift: Real) {
         assert!(
             solid
                 .value
-                .is_closed_manifold_geometry(&GeometryContext::STRICT.mesh_context())
+                .has_paired_geometric_edges(&GeometryContext::STRICT.mesh_context())
                 .unwrap()
                 .value
         );

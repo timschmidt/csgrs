@@ -124,7 +124,7 @@ mod stl_contract {
             mesh.validate_closed_pwn(&context).unwrap().certainty,
             MeshCertainty::Certified
         );
-        assert!(mesh.is_closed_manifold_geometry(&context).unwrap().value);
+        assert!(mesh.has_paired_geometric_edges(&context).unwrap().value);
         let zero = Real::zero();
         let mut integral = Real::zero();
         for triangle in mesh.triangles.iter() {

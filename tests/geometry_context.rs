@@ -109,7 +109,7 @@ fn transformation_policy_does_not_allow_collapsed_geometry() {
             assert!(
                 outcome
                     .value
-                    .is_closed_manifold_geometry(&context.mesh_context())
+                    .has_paired_geometric_edges(&context.mesh_context())
                     .unwrap()
                     .value
             );
@@ -129,11 +129,11 @@ fn hulls_and_queries_accept_terminal_equality() {
     assert!(solid::convex_hull(&mesh).is_err());
     let hull = solid::convex_hull_with_context(&mesh, APPROXIMATE).unwrap();
     assert_eq!(hull.certainty, GeometryCertainty::Approximate512Consumed);
-    assert!(hull.value.is_closed_manifold());
+    assert!(hull.value.has_paired_indexed_edges().unwrap());
     assert!(solid::minkowski_hull_with_context(&mesh, &cube, STRICT).is_err());
     let sum = solid::minkowski_hull_with_context(&mesh, &cube, APPROXIMATE).unwrap();
     assert_eq!(sum.certainty, GeometryCertainty::Approximate512Consumed);
-    assert!(sum.value.is_closed_manifold());
+    assert!(sum.value.has_paired_indexed_edges().unwrap());
 
     // The represented-set sum ignores this same unreferenced symbolic position.
     // Retain the old point-set fixture above under its explicit operation name.
@@ -142,7 +142,7 @@ fn hulls_and_queries_accept_terminal_equality() {
         assert_eq!(sum.certainty, GeometryCertainty::Certified);
         assert!(
             sum.value
-                .is_closed_manifold_geometry(&context.mesh_context())
+                .has_paired_geometric_edges(&context.mesh_context())
                 .unwrap()
                 .value
         );
@@ -198,7 +198,7 @@ fn distributions_do_not_reuse_approximate_results_for_strict_calls() {
         .unwrap(),
     ] {
         assert_eq!(outcome.certainty, GeometryCertainty::Approximate512Consumed);
-        assert!(outcome.value.is_closed_manifold());
+        assert!(outcome.value.has_paired_indexed_edges().unwrap());
     }
     let replay = solid::distribute_grid_with_context(
         &cube,
@@ -234,14 +234,20 @@ fn scalar_mesh_booleans_expose_context_without_losing_certainty() {
         .unwrap()
         .translate(6.0, 6.0, -1.0)
         .unwrap();
-    assert!(body.difference(&drill).unwrap().native().is_closed_manifold());
+    assert!(
+        body.difference(&drill)
+            .unwrap()
+            .native()
+            .has_paired_indexed_edges()
+            .unwrap()
+    );
     for context in [STRICT, APPROXIMATE] {
         let result = body.difference_with_context(&drill, context).unwrap();
         assert_eq!(result.certainty, GeometryCertainty::Certified);
         let topology = result
             .value
             .native()
-            .is_closed_manifold_geometry(&STRICT.mesh_context())
+            .has_paired_geometric_edges(&STRICT.mesh_context())
             .unwrap();
         assert_eq!(topology.certainty, hypermesh::MeshCertainty::Certified);
         assert!(topology.value);
@@ -468,7 +474,7 @@ fn polyhedron_and_loft_use_context_for_planarity_and_caps() {
     assert_eq!(loft.value.triangles.len(), 12);
     assert!(
         loft.value
-            .is_closed_manifold_geometry(&APPROXIMATE.mesh_context())
+            .has_paired_geometric_edges(&APPROXIMATE.mesh_context())
             .unwrap()
             .value
     );

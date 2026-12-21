@@ -197,7 +197,7 @@ fn sampled_body_has_exact_volume_topology_and_downstream_composition() {
         panic!("requested diagnostics must be returned");
     };
     assert!(
-        mesh.is_closed_manifold_geometry(&GeometryContext::STRICT.mesh_context())
+        mesh.has_paired_geometric_edges(&GeometryContext::STRICT.mesh_context())
             .unwrap()
             .value
     );

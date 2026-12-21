@@ -239,9 +239,9 @@ fn assert_cube(mesh: &TriangleMesh, side: &Real) {
         mesh.validate_closed_pwn(&context).unwrap().certainty,
         MeshCertainty::Certified
     );
-    let manifold = mesh.is_closed_manifold_geometry(&context).unwrap();
-    assert!(manifold.value);
-    assert_eq!(manifold.certainty, MeshCertainty::Certified);
+    let paired = mesh.has_paired_geometric_edges(&context).unwrap();
+    assert!(paired.value);
+    assert_eq!(paired.certainty, MeshCertainty::Certified);
 }
 
 #[test]

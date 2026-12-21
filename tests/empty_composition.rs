@@ -58,7 +58,7 @@ fn assert_box(mesh: &TriangleMesh, min: [i32; 3], max: [i32; 3]) {
     let expected = 6 * (max[0] - min[0]) * (max[1] - min[1]) * (max[2] - min[2]);
     assert_eq!(six_volume, Real::from(expected));
     let closure = mesh
-        .is_closed_manifold_geometry(&GeometryContext::STRICT.mesh_context())
+        .has_paired_geometric_edges(&GeometryContext::STRICT.mesh_context())
         .unwrap();
     assert!(closure.value);
     assert_eq!(closure.certainty, hypermesh::MeshCertainty::Certified);
@@ -366,7 +366,7 @@ fn holes_and_disconnected_components_survive_empty_composition() {
         assert_eq!(six_volume, Real::from(6 * volume));
         assert!(
             result
-                .is_closed_manifold_geometry(&GeometryContext::STRICT.mesh_context())
+                .has_paired_geometric_edges(&GeometryContext::STRICT.mesh_context())
                 .unwrap()
                 .value
         );

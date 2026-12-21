@@ -122,7 +122,7 @@ fn assert_winding_integral(mesh: &TriangleMesh, six_volume: Real) {
 fn assert_cube(mesh: &TriangleMesh, side: &Real) {
     assert_certified(mesh);
     assert!(
-        mesh.is_closed_manifold_geometry(&GeometryContext::STRICT.mesh_context())
+        mesh.has_paired_geometric_edges(&GeometryContext::STRICT.mesh_context())
             .unwrap()
             .value
     );

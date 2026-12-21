@@ -146,12 +146,12 @@ fn as_result(mesh: &TriangleMesh) -> BooleanMeshResult {
     }
 }
 
-/// Closed, consistently oriented and manifold, with the expected sizes, the
+/// Require paired geometric edges on unique nondegenerate faces, the expected sizes, the
 /// expected exact volume and every vertex used.
 fn assert_closed_solid(mesh: &TriangleMesh, triangles: usize, vertices: usize, volume: Rational) {
     let evidence = boolean_mesh_closure_evidence(&as_result(mesh));
     assert!(evidence.is_closed(), "{evidence:?}");
-    let closed = mesh.is_closed_manifold_geometry(&STRICT).unwrap();
+    let closed = mesh.has_paired_geometric_edges(&STRICT).unwrap();
     assert_eq!(closed.certainty, MeshCertainty::Certified);
     assert!(closed.value);
     assert_eq!(

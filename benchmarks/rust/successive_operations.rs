@@ -225,12 +225,13 @@ fn raw_header(arguments: &[String]) -> String {
 }
 
 /// Stable raw TSV column order, matching raw_row with byte/nanosecond units.
+/// The historical `manifold` column records certified geometric edge pairing only.
 const RAW_COLUMNS: &str = "chain\tstep\toutcome\tmanifold\ttriangles\tvertices\trational\tsymbolic\tmax_denominator_bits\tmax_graph_nodes\tmax_graph_depth\tstep_ns\tvalidation_ns\tdrop_ns\tallocated_bytes\tpeak_growth_bytes\tlive_bytes_at_start\tallocator_calls\n";
 
 /// Formats a completed step and allocation snapshot as a tab-separated exact-unit row.
 /// Emits bytes and nanoseconds; failed outcomes retain only their category here,
 /// with detail written separately by main. Untouched sizes are zero defaults,
-/// not measurements; validation/manifold fields use dashes when absent. Static
+/// not measurements; validation and edge-pairing fields use dashes when absent. Static
 /// chain names are inserted without TSV escaping.
 fn raw_row(name: &str, record: &StepRecord, allocation: &StepAllocation) -> String {
     let outcome = match &record.outcome {
@@ -243,7 +244,7 @@ fn raw_row(name: &str, record: &StepRecord, allocation: &StepAllocation) -> Stri
         "{name}\t{}\t{outcome}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
         record.step,
         record
-            .closed_manifold
+            .paired_edges
             .map_or("-", |closed| if closed { "yes" } else { "no" }),
         record.triangles,
         record.vertices,

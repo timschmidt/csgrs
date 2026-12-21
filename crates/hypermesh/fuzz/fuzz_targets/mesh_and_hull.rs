@@ -120,7 +120,10 @@ fn check_soup(data: &[u8; 24]) {
 /// Count crossings on one edge-avoiding ray from the centroid to require
 /// exactly one shell. The two inclusions then identify the solid with the hull.
 fn hull_matches_cloud(hull: &TriangleMesh, cloud: &[[i32; 3]]) -> bool {
-    if hull.positions.len() < 4 || hull.triangles.is_empty() || !hull.is_closed_manifold() {
+    if hull.positions.len() < 4
+        || hull.triangles.is_empty()
+        || !hull.has_paired_indexed_edges().unwrap()
+    {
         return false;
     }
     let points: Vec<_> = cloud.iter().copied().map(point).collect();
@@ -305,7 +308,7 @@ mod tests {
     fn hull_boundary_has_unit_multiplicity() {
         let shell = support::tetrahedron([0; 3], [4; 3]);
         let doubled = support::combine_meshes(&[shell.clone(), shell]);
-        assert!(doubled.is_closed_manifold());
+        assert!(doubled.has_paired_indexed_edges().unwrap());
         assert!(!hull_matches_cloud(
             &doubled,
             &[[0; 3], [4, 0, 0], [0, 4, 0], [0, 0, 4]]

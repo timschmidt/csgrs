@@ -80,15 +80,18 @@ pub fn six_volume(mesh: &TriangleMesh) -> Real {
 
 /// Requires certified true results for face uniqueness/nondegeneracy and geometric edge pairing.
 /// Both queries execute before either outcome is inspected. Vertex links, embedding and
-/// source fidelity are not checked, despite the helper's historical manifold name.
-pub fn assert_certified_closed_manifold(mesh: &TriangleMesh, label: &str) {
+/// source fidelity are unchecked.
+pub fn assert_certified_paired_edges(mesh: &TriangleMesh, label: &str) {
     for check in [
         mesh.has_unique_nondegenerate_triangles(&STRICT_MESH),
-        mesh.is_closed_manifold_geometry(&STRICT_MESH),
+        mesh.has_paired_geometric_edges(&STRICT_MESH),
     ] {
         let check = check.unwrap_or_else(|error| panic!("{label}: {error:?}"));
         assert_eq!(check.certainty, MeshCertainty::Certified, "{label}");
-        assert!(check.into_value(), "{label}: not a closed manifold");
+        assert!(
+            check.into_value(),
+            "{label}: invalid faces or unpaired geometric edges"
+        );
     }
 }
 

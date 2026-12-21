@@ -162,7 +162,7 @@ fn sdf_native_real_surface_nets_produces_closed_mesh() {
     .expect("valid SDF fixture");
 
     assert!(!mesh.triangles.is_empty());
-    assert!(mesh.is_closed_manifold());
+    assert!(mesh.has_paired_indexed_edges().unwrap());
 }
 
 /// Sub-binary64 field magnitudes retain the independent plane X = 1/3, exact
@@ -270,7 +270,7 @@ fn native_real_sdf_mesh_is_hypermesh_boolean_ready() {
     .expect("valid SDF fixture");
 
     assert!(!mesh.triangles.is_empty());
-    assert!(mesh.is_closed_manifold());
+    assert!(mesh.has_paired_indexed_edges().unwrap());
     assert!(signed_volume(&mesh) > 0.0);
     let validation =
         hypermesh::polygon_soup(&MeshContext::new(PredicatePolicy::STRICT), &[mesh.as_ref()])
@@ -285,7 +285,7 @@ fn native_real_sdf_mesh_is_hypermesh_boolean_ready() {
         .try_intersection(&enclosing)
         .expect("native-real SDF mesh should be accepted by Hypermesh Boolean operations");
     assert!(!intersection.triangles.is_empty());
-    assert!(intersection.is_closed_manifold());
+    assert!(intersection.has_paired_indexed_edges().unwrap());
     assert!(signed_volume(&intersection) > 0.0);
 }
 
@@ -322,7 +322,7 @@ fn sdf_expr_preview_tracks_nonzero_iso_surface() {
 
     assert_eq!(diagnostic_mesh, direct_mesh);
     assert!(!diagnostic_mesh.triangles.is_empty());
-    assert!(diagnostic_mesh.is_closed_manifold());
+    assert!(diagnostic_mesh.has_paired_indexed_edges().unwrap());
     assert!(signed_volume(&diagnostic_mesh) > 0.0);
 
     let preview = diagnostics
@@ -371,7 +371,7 @@ fn tpms_solid_accepts_positive_hyperreal_period_and_thickness() {
     for (name, mesh) in solids {
         assert!(!mesh.triangles.is_empty(), "{name}");
         assert!(
-            mesh.is_closed_manifold(),
+            mesh.has_paired_indexed_edges().unwrap(),
             "{name} edge defects: {:?}; boundary bounds: {:?}; duplicates: {}",
             edge_defects(&mesh),
             boundary_bounds(&mesh),
@@ -423,7 +423,7 @@ fn descending_sdf_bounds_preserve_the_oriented_sampled_cube() {
             assert_eq!(result.certainty, csgrs::GeometryCertainty::Certified);
             let mesh = result.value.mesh;
             assert!(mesh.construction_evidence().source_sampled());
-            assert!(mesh.is_closed_manifold());
+            assert!(mesh.has_paired_indexed_edges().unwrap());
             assert_eq!((mesh.positions.len(), mesh.triangles.len()), (8, 12));
             for x in [-1, 1] {
                 for y in [-1, 1] {

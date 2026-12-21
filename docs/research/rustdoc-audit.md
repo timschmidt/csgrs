@@ -44623,6 +44623,76 @@ Local evidence branch `rustdoc-predicate-review-20261221` at
 `91e581d60a0d352f48687c807310456b0afe88e7` retains `docs/evidence/2026-12-21-predicate-review`
 (34 files, 274,476 bytes, digest `23b0568a6d85cd726109c1f19dbca9f89279305c002316d6fc25caa207e35411`).
 
+## Indexed and geometric edge pairing (21 December 2026)
+
+At `b116708cf520d480c629192b942bc0771c7e9bf8`, two cubes sharing just
+one indexed corner passed the indexed “manifold” query and the geometric
+query under both policies. Their shared vertex has two disjoint link
+cycles. The release consumer's independent rational link check rejects
+the same pinch on concatenated cubes with separate indices.
+The owning contracts are P4, P6, P8–P10, P19, P21, P22, P30 and
+P35–P37 for indexed triangle buffers and policy-dependent geometric faces.
+
+In `crates/hypermesh/src/mesh.rs`, `has_paired_indexed_edges` checks
+indices first and uses the existing fallible directed edge table.
+`has_paired_geometric_edges` keeps the canonicalization, face checks,
+predicate order and receipt. Neither proves vertex links or embedding.
+The Boolean indexed alias still uses infallible allocation and returns
+false for invalid indices. Both old method names and the csgrs free
+function in `src/solid.rs` are deprecated for one release. See
+`docs/MIGRATIONS.md`. Updated the consumer diagnostic in
+`src/curve/native.rs` and followed calls through tests, benchmarks,
+examples, fuzz targets and `scripts/release-consumer/user_path.rs`.
+Historical timing rows and machine-readable column identifiers retain
+their original scope. No historical timings were requalified.
+
+Read `crates/hypermesh/CHANGELOG.md`, `docs/construction-evidence.md`
+and `docs/research/indexed-pwn-closure-2026-11-09.md` throughout.
+Separated indexed pairing, unique nondegenerate geometric pairing,
+closed-PWN multiplicities, empty modeling results and source history.
+Rechecked the affected README and root changelog sections. Updated the
+integration review for the Hypermesh manifest, atlas example and
+migration guide. All 115 recorded review hashes matched.
+
+Three regressions in `crates/hypermesh/src/mesh/fact_identity_tests.rs`
+cover the shared vertex, opposite faces, invalid references, negative
+answers, first and later allocation refusals and retry. Independent
+edge scans agreed with both indexed queries on 4,352 inputs. For 1, 64
+and 4,096 disjoint indexed tetrahedra, one warmed call per query took
+2, 8 and 14 allocations respectively, with equal peak requested bytes
+and zero retained bytes. These observations concern only the measured
+index buffers. No speed or general memory claim.
+
+All 315 all-feature Hypermesh library tests passed, including dispatch
+counts. Ran selected downstream construction, import, storage, sweep,
+empty, strict drilling and composition checks, doctests, the atlas
+example and a local path consumer with six tests, executable and STL
+guide. This leaves packaged release qualification open. Both minimal
+libraries checked on Rust 1.95.0. WASI first failed in wait-timeout
+and then Criterion. Selecting in-process proptest and single-threaded
+Criterion for WASI development only let 23 focused tests run and pass.
+The four intersection cases passed natively and on WASI. Formatting,
+all-target all-feature Clippy for both packages and affected fuzz
+Clippy passed. Cargo repeated the parent's doc-image-embed manifest
+warning. All four csgrs landing pages embedded the intended PNG.
+
+Public and private HTML with warnings denied, field checks and private
+JSON covered both libraries with all features and without defaults.
+Each Hypermesh run checked 534 fields and 1,825/2,141 direct items,
+with 316 inherited methods documented. Minimal csgrs checked 298 fields
+and 1,114/1,343 direct items with 229 inherited methods documented.
+All-feature csgrs checked 521 fields and 2,252/2,941 direct items.
+Raw HTML still lacks prose for 64 of 541 generated methods and 32 of
+148 associated types. All 96 matched separate notes across 16
+wasm-bindgen exports. These remain direct coverage gaps. Expanded test
+inventories found 315/315 and 66/66 documented tests in the selected
+configurations. The atlas example had 71/71 direct items. Other
+configurations and full workflows remain outside this focused run.
+
+Local evidence branch `rustdoc-mesh-evidence-20261221` at
+`461319166de23404c5227d5ed51bc9f94adda17a` retains `docs/evidence/2026-12-21-mesh-evidence`
+(62 files, 646,716 bytes, digest `819fa6fa90d794616af3bbee16269350a7321c330cc430eb8c7f936b4fa4506e`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

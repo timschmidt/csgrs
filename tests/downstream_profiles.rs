@@ -142,7 +142,7 @@ fn quadratic_bezier_region_keeps_algebraic_fragments_until_meshing() {
         curve::try_extrude(&scaled, r(1), GeometryContext::STRICT).expect("extrusion");
     assert_eq!(outcome.certainty, GeometryCertainty::Certified);
     let solid = outcome.into_value();
-    assert_certified_closed_manifold(&solid, "extruded parabola");
+    assert_certified_paired_edges(&solid, "extruded parabola");
     assert_sampled_profile(&solid, "extruded parabola");
     // Smoke check only: chords of the convex boundary lose at most the
     // 10^-3 chord budget times the arc length, which is below 14.
@@ -232,7 +232,7 @@ fn round_offset_square_taper_keeps_its_exact_profile_measures() {
         outcome.into_value()
     };
     let one = taper(1);
-    assert_certified_closed_manifold(&one, "taper");
+    assert_certified_paired_edges(&one, "taper");
     assert_sampled_profile(&one, "taper");
     assert_eq!(euler_characteristic_and_components(&one), (2, 1));
     // The straight edges keep exact coordinates, so the bounds are exact.
@@ -338,7 +338,7 @@ fn circle_wall_from_opposite_offsets_keeps_one_hole() {
         curve::try_extrude(&wall, r(20), GeometryContext::STRICT).expect("extrusion");
     assert_eq!(outcome.certainty, GeometryCertainty::Certified);
     let tube = outcome.into_value();
-    assert_certified_closed_manifold(&tube, "wall");
+    assert_certified_paired_edges(&tube, "wall");
     assert_sampled_profile(&tube, "wall");
     assert_eq!(euler_characteristic_and_components(&tube), (0, 1));
     assert_eq!(
@@ -606,7 +606,7 @@ fn twisted_extrusion() -> TriangleMesh {
 #[test]
 fn twisted_scaled_holed_extrusion_keeps_exact_sections_and_its_hole() {
     let mesh = twisted_extrusion();
-    assert_certified_closed_manifold(&mesh, "twisted");
+    assert_certified_paired_edges(&mesh, "twisted");
     assert_exact_profile(&mesh, "twisted");
     // One closed tube of genus one: the hole survives.
     assert_eq!(euler_characteristic_and_components(&mesh), (0, 1));
@@ -678,7 +678,7 @@ fn twisted_extrusion_continues_through_strict_booleans() {
     .expect("strict difference");
     assert_eq!(cut.certainty, GeometryCertainty::Certified);
     let cut = cut.into_value();
-    assert_certified_closed_manifold(&cut, "lower half");
+    assert_certified_paired_edges(&cut, "lower half");
     assert_eq!(euler_characteristic_and_components(&cut), (0, 1));
     assert_twist_slices(&cut, 6);
     let half = Rational::fraction(5, 2).expect("nonzero denominator");

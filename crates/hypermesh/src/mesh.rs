@@ -433,9 +433,33 @@ impl TriangleMesh {
         Ok([a?, b?, c?])
     }
 
+    /// Check that every indexed edge occurs once in each direction.
+    ///
+    /// The first out-of-range index returns [`HypermeshError::VertexIndexOutOfBounds`].
+    /// An empty face list, a repeated index in a face or incorrect edge counts
+    /// give `false`. The temporary edge table grows with distinct index pairs.
+    /// A failed reservation returns a storage error without changing the mesh.
+    ///
+    /// This uses indices alone. Coincident positions with different indices stay
+    /// distinct. Oppositely wound duplicate faces can pass, as can zero-area
+    /// faces and shells sharing a single vertex. For coordinate-based pairing
+    /// with unique nondegenerate faces use [`Self::has_paired_geometric_edges`].
+    pub fn has_paired_indexed_edges(&self) -> HypermeshResult<bool> {
+        self.validate_triangle_indices()?;
+        let edges = directed_edge_uses(self.triangles.iter().map(|face| face.indices()))?;
+        // A self-edge contributes to just one direction, so it cannot pair.
+        Ok(!edges.is_empty() && edges.values().all(|uses| *uses == [1, 1]))
+    }
+
     /// Test whether a nonempty index buffer uses each undirected edge once in each direction.
     /// Out-of-range indices and repeated vertices within a face fail. Coordinates, duplicate
     /// faces with opposite winding, vertex links and geometric intersections are unchecked.
+    /// This legacy Boolean path uses infallible allocation. The replacement
+    /// reports invalid indices and failed edge table growth separately.
+    #[deprecated(
+        since = "0.1.0",
+        note = "use has_paired_indexed_edges and handle index and storage errors"
+    )]
     pub fn is_closed_manifold(&self) -> bool {
         let mut edges = HashMap::<[usize; 2], [usize; 2]>::new();
         for triangle in self.triangles.iter() {
@@ -516,19 +540,32 @@ impl TriangleMesh {
     /// the returned decision, including a rejection. An unresolved required
     /// comparison or failed reservation for canonical positions, faces or edges
     /// propagates as an error. An empty face list returns false immediately.
-    pub fn is_closed_manifold_geometry(
+    pub fn has_paired_geometric_edges(
         &self,
         context: &MeshContext,
     ) -> HypermeshResult<MeshOutcome<bool>> {
         let decisions = DecisionContext::new(context);
-        let closed = self.is_closed_manifold_geometry_decision(&decisions)?;
+        let closed = self.has_paired_geometric_edges_decision(&decisions)?;
         Ok(decisions.finish(closed))
+    }
+
+    /// Compatibility spelling of [`Self::has_paired_geometric_edges`].
+    /// A positive result leaves vertex links and self-intersections unchecked.
+    #[deprecated(
+        since = "0.1.0",
+        note = "use has_paired_geometric_edges; vertex links and embedding are unchecked"
+    )]
+    pub fn is_closed_manifold_geometry(
+        &self,
+        context: &MeshContext,
+    ) -> HypermeshResult<MeshOutcome<bool>> {
+        self.has_paired_geometric_edges(context)
     }
 
     /// Require a nonempty list of unique nondegenerate faces, then count both
     /// directions of every geometric edge. Each must occur once. Canonicalization
     /// and edge counting can fail before a closure decision is available.
-    pub(crate) fn is_closed_manifold_geometry_decision(
+    pub(crate) fn has_paired_geometric_edges_decision(
         &self,
         decisions: &DecisionContext,
     ) -> HypermeshResult<bool> {
@@ -2573,7 +2610,7 @@ mod tests {
                 (&tetra, true, true),
             ] {
                 let quality = input.has_unique_nondegenerate_triangles(&ctx).unwrap();
-                let closure = input.is_closed_manifold_geometry(&ctx).unwrap();
+                let closure = input.has_paired_geometric_edges(&ctx).unwrap();
                 assert_eq!(
                     (quality.value, quality.certainty),
                     (unique, MeshCertainty::Certified)
@@ -2606,7 +2643,7 @@ mod tests {
                 let results = with_recording(|| {
                     [
                         input.has_unique_nondegenerate_triangles(&ctx).unwrap(),
-                        input.is_closed_manifold_geometry(&ctx).unwrap(),
+                        input.has_paired_geometric_edges(&ctx).unwrap(),
                     ]
                 });
                 for result in results {
@@ -2636,20 +2673,20 @@ mod tests {
             .enumerate()
         {
             let error = crate::test_allocation::refuse(Some(layout), skip, || {
-                mesh.is_closed_manifold_geometry(&ctx)
+                mesh.has_paired_geometric_edges(&ctx)
             })
             .unwrap_err();
             assert!(
                 matches!(error, HypermeshError::ReservationFailed {operation, ..} if operation == stage)
             );
-            let closed = mesh.is_closed_manifold_geometry(&ctx).unwrap();
+            let closed = mesh.has_paired_geometric_edges(&ctx).unwrap();
             assert!(closed.value);
             assert_eq!(closed.certainty, MeshCertainty::Certified);
         }
     }
 
     /// Check geometric closure across private face indices, then add a duplicate
-    /// face and require both uniqueness and geometric manifold checks to fail.
+    /// face and require both uniqueness and geometric edge checks to fail.
     #[test]
     fn exact_triangle_quality_canonicalizes_positions_and_rejects_duplicate_faces() {
         let mesh = tetrahedron_with_independent_face_indices();
@@ -2660,12 +2697,10 @@ mod tests {
             .unwrap()
         );
         assert!(
-            mesh.is_closed_manifold_geometry_decision(
-                &crate::test_support::approximate_decisions()
-            )
-            .unwrap()
+            mesh.has_paired_geometric_edges_decision(&crate::test_support::approximate_decisions())
+                .unwrap()
         );
-        assert!(!mesh.is_closed_manifold());
+        assert!(!mesh.has_paired_indexed_edges().unwrap());
 
         let mut triangles = mesh.triangles.to_vec();
         triangles.push(triangles[0]);
@@ -2679,7 +2714,7 @@ mod tests {
         );
         assert!(
             !duplicate
-                .is_closed_manifold_geometry_decision(&crate::test_support::approximate_decisions())
+                .has_paired_geometric_edges_decision(&crate::test_support::approximate_decisions())
                 .unwrap()
         );
     }
@@ -2714,10 +2749,8 @@ mod tests {
             .unwrap()
         );
         assert!(
-            mesh.is_closed_manifold_geometry_decision(
-                &crate::test_support::approximate_decisions()
-            )
-            .unwrap()
+            mesh.has_paired_geometric_edges_decision(&crate::test_support::approximate_decisions())
+                .unwrap()
         );
     }
 

@@ -51,17 +51,17 @@ fn six_volume(mesh: &TriangleMesh) -> Real {
 
 /// Checks four polygon resolutions with edge pairing, membership and a volume bound.
 ///
-/// Native certified closed-manifold geometry checks are separate from the finite
+/// Native certified geometric edge pairing checks are separate from the finite
 /// interior, exterior and hole-boundary probes. The signed six-volume must be
 /// within `10^-24` of `3456 - 48*n*sin(2*pi/n)`, certified by strict positive
 /// signs at precision limit -512. This is an enclosure, not exact equality or
 /// a proof of fidelity to an analytic cylindrical hole.
 #[test]
-fn strict_drills_preserve_polygonal_semantics_and_manifoldness() {
+fn strict_drills_preserve_polygonal_semantics_and_edge_pairing() {
     for segments in [8, 16, 24, 32] {
         let (_, drilled) = fixture(segments);
         let topology = drilled
-            .is_closed_manifold_geometry(&GeometryContext::STRICT.mesh_context())
+            .has_paired_geometric_edges(&GeometryContext::STRICT.mesh_context())
             .unwrap();
         assert_eq!(topology.certainty, MeshCertainty::Certified);
         assert!(topology.value);

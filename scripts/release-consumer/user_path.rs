@@ -51,7 +51,7 @@ fn require_paired_edges(outcome: MeshOutcome<bool>) -> Result<()> {
 /// each corner's link. Walk one cycle per used vertex and reject any leftover
 /// edges. This checks local topology. Geometric self-intersections remain unchecked.
 fn check_surface(mesh: &TriangleMesh, context: GeometryContext) -> Result<()> {
-    require_paired_edges(mesh.is_closed_manifold_geometry(&context.mesh_context())?)?;
+    require_paired_edges(mesh.has_paired_geometric_edges(&context.mesh_context())?)?;
 
     let mut points = HashMap::new();
     let mut ids = Vec::with_capacity(mesh.positions.len());
@@ -377,7 +377,7 @@ mod tests {
         let disjoint = model.translate(&cube_mesh, 2, 2, 2)?;
         let pinch = TriangleMesh::try_concatenate(&[cube_mesh.clone(), touching])?;
         require_paired_edges(
-            pinch.is_closed_manifold_geometry(&model.context().mesh_context())?,
+            pinch.has_paired_geometric_edges(&model.context().mesh_context())?,
         )?;
         assert_eq!(
             check_surface(&pinch, model.context())

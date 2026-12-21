@@ -57,9 +57,9 @@ fn disjoint_distributions_preserve_every_native_copy() {
     assert_eq!(linear.triangles.len(), 8 * cube.triangles.len());
     assert_eq!(grid.triangles.len(), 16 * cube.triangles.len());
     assert_eq!(arc.triangles.len(), 12 * cube.triangles.len());
-    assert!(linear.is_closed_manifold());
-    assert!(grid.is_closed_manifold());
-    assert!(arc.is_closed_manifold());
+    assert!(linear.has_paired_indexed_edges().unwrap());
+    assert!(grid.has_paired_indexed_edges().unwrap());
+    assert!(arc.has_paired_indexed_edges().unwrap());
 }
 
 /// The retained 15-degree sphere fixture admits a strict convex hull with the

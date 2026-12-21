@@ -20,13 +20,13 @@ type Cell = [usize; 3];
 
 /// Builds, checks and installs the slotted 31-by-31-by-6 labyrinth fixture.
 ///
-/// Requires 4,012 shared positions, 8,020 triangles and native closed-manifold
-/// geometry. Returns the retained OBJ path; failed checks/export/I/O panic.
+/// Requires 4,012 shared positions, 8,020 triangles and paired indexed edges.
+/// Returns the retained OBJ path. Failed checks, exports and I/O panic.
 pub fn concave_path() -> PathBuf {
     let mesh = voxel_boundary(concave_cells());
     assert_eq!(mesh.positions.len(), 4_012);
     assert_eq!(mesh.triangles.len(), 8_020);
-    assert!(mesh.is_closed_manifold());
+    assert!(mesh.has_paired_indexed_edges().unwrap());
     install(
         "deterministic_concave_labyrinth_31x31x6.obj",
         &mesh,
@@ -36,14 +36,14 @@ pub fn concave_path() -> PathBuf {
 
 /// Builds and installs the level-three ternary foam after filling diagonal edge contacts.
 ///
-/// Requires 15,232 positions, 36,096 triangles and native closed-manifold geometry.
+/// Requires 15,232 positions, 36,096 triangles and paired indexed edges.
 /// The installed fixture represents the modified cell set, not the raw fractal
 /// selection. Returns its retained OBJ path; checks/export/I/O may panic.
 pub fn sierpinski_foam_path() -> PathBuf {
     let mesh = voxel_boundary(manifoldize_voxels(sierpinski_foam_cells(3)));
     assert_eq!(mesh.positions.len(), 15_232);
     assert_eq!(mesh.triangles.len(), 36_096);
-    assert!(mesh.is_closed_manifold());
+    assert!(mesh.has_paired_indexed_edges().unwrap());
     install("sierpinski_foam_level3.obj", &mesh, "sierpinski_foam_level3")
 }
 

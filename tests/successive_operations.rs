@@ -55,7 +55,7 @@ fn completed_records_are_observable_before_the_next_step_or_failure() {
         |record| {
             if record.step == 1 {
                 assert_eq!(record.outcome, Outcome::Certified);
-                assert_eq!(record.closed_manifold, Some(true));
+                assert_eq!(record.paired_edges, Some(true));
                 assert!(record.validation.is_some());
             } else {
                 assert!(matches!(record.outcome, Outcome::Failed(_, _)));
@@ -88,7 +88,7 @@ fn report(name: &str, records: &[StepRecord]) {
 /// Optional oracle rows compare exact signed volume with independently integrated
 /// box volume after each success; the supplied slice must cover every step.
 /// Prints diagnostic rows and returns records. Unknown/error/panic does not count
-/// as a completed success, and empty results cannot satisfy the manifold assertion.
+/// as a completed success, and empty results cannot satisfy the edge-pairing assertion.
 fn certified_chain(chain: &Chain, oracle: Option<&[BoxSet]>) -> Vec<StepRecord> {
     let records = chains::run(chain, |step, mesh| {
         if let Some(oracle) = oracle {
@@ -104,7 +104,7 @@ fn certified_chain(chain: &Chain, oracle: Option<&[BoxSet]>) -> Vec<StepRecord> 
     assert_eq!(records.len(), chain.steps, "{}", chain.name);
     for record in &records {
         assert_eq!(
-            (&record.outcome, record.closed_manifold),
+            (&record.outcome, record.paired_edges),
             (&Outcome::Certified, Some(true)),
             "{} step {}",
             chain.name,
@@ -175,7 +175,7 @@ fn rational_polygon_drills_keep_their_minimal_size() {
     assert!(
         records
             .iter()
-            .all(|record| (&record.outcome, record.closed_manifold)
+            .all(|record| (&record.outcome, record.paired_edges)
                 == (&Outcome::Certified, Some(true)))
     );
     // Before outputs dropped the corefinement vertices their sets do not
@@ -465,7 +465,7 @@ fn interchange_round_trips_between_steps_stay_certified() {
         assert_eq!(records.len(), 6);
         for record in &records {
             assert_eq!(
-                (&record.outcome, record.closed_manifold),
+                (&record.outcome, record.paired_edges),
                 (&Outcome::Certified, Some(true)),
                 "{format} step {}",
                 record.step,
@@ -505,14 +505,14 @@ fn revolved_ring_accepts_a_cut_in_the_previous_cut_plane() {
 }
 
 /// Checks sixteen planar holes, extrusion and a 3D slot against independent box volume.
-/// Requires a certified returned receipt and the convenience manifold predicate;
+/// Requires a certified returned receipt and the edge-pairing predicate;
 /// the volume scalar alone does not establish full set equality.
 #[test]
 fn planar_region_operations_then_extrusion_and_cut() {
     let holes = 16;
     let outcome = chains::planar_region_then_extrude(holes).unwrap();
     assert_eq!(outcome.certainty, GeometryCertainty::Certified);
-    assert!(outcome.value.is_closed_manifold());
+    assert!(outcome.value.has_paired_indexed_edges().unwrap());
     let mut oracle = BoxSet::default();
     oracle.push(
         true,
@@ -541,7 +541,7 @@ fn chain_results(chain: &Chain, validate: bool) -> Vec<csgrs::TriangleMesh> {
         let next = (chain.step)(step, results.last().unwrap()).unwrap().value;
         if validate {
             let closed = next
-                .is_closed_manifold_geometry(&chains::STRICT.mesh_context())
+                .has_paired_geometric_edges(&chains::STRICT.mesh_context())
                 .unwrap();
             assert!(closed.value);
         }

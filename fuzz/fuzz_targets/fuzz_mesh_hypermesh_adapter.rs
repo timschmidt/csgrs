@@ -121,13 +121,13 @@ fuzz_target!(|bytes: &[u8]| {
             mesh.triangles.iter().map(|t| t.indices()),
         )
     };
-    let closed = mesh.is_closed_manifold();
+    let closed = mesh.has_paired_indexed_edges().unwrap();
     assert_eq!(closed, paired(&mesh));
     if closed {
         let first = &mut std::sync::Arc::make_mut(&mut mesh.triangles)[0];
         let [a, b, c] = first.indices();
         *first = hypermesh::Triangle::new(a, c, b);
         assert!(!paired(&mesh));
-        assert!(!mesh.is_closed_manifold());
+        assert!(!mesh.has_paired_indexed_edges().unwrap());
     }
 });

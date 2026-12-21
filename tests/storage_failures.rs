@@ -187,7 +187,7 @@ fn addressable_mesh_reservations_keep_the_operation_and_retry() {
             .all(|point| retry.value.positions.contains(point))
     );
     assert_eq!(retry.value.triangles.len(), 4);
-    assert!(retry.value.is_closed_manifold());
+    assert!(retry.value.has_paired_indexed_edges().unwrap());
     certify_convex_mesh(&context, retry.value.as_ref()).unwrap();
     let hull = csgrs::solid::minkowski_hull(&tetrahedron, &zero).unwrap();
     hull.validate_closed_pwn(&context).unwrap();
@@ -418,7 +418,7 @@ fn boolean_output_reservations_reach_the_modeling_error_chain() {
                 .iter()
                 .all(|point| output.positions.contains(point))
         );
-        assert!(output.is_closed_manifold_geometry(&ctx).unwrap().value);
+        assert!(output.has_paired_geometric_edges(&ctx).unwrap().value);
     }
 }
 
@@ -819,7 +819,7 @@ fn geometric_face_index_refusal_reaches_both_public_queries() {
         let context = MeshContext::new(policy);
         let queries = [
             TriangleMesh::has_unique_nondegenerate_triangles,
-            TriangleMesh::is_closed_manifold_geometry,
+            TriangleMesh::has_paired_geometric_edges,
         ];
         for (query, expected) in queries.into_iter().zip([true, false]) {
             let error = ValidationError::from(

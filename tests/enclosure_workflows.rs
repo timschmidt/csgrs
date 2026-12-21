@@ -120,7 +120,7 @@ fn int_box(min: [i64; 3], max: [i64; 3]) -> TriangleMesh {
 /// embeddedness or source fidelity. Failure panics with the supplied label.
 fn certified(result: hypermesh::HypermeshResult<TriangleMesh>, label: &str) -> TriangleMesh {
     let mesh = result.unwrap_or_else(|error| panic!("{label}: {error:?}"));
-    assert_certified_closed_manifold(&mesh, label);
+    assert_certified_paired_edges(&mesh, label);
     mesh
 }
 
@@ -221,7 +221,7 @@ fn walls_and_repeated_window_cuts_have_exact_volumes() {
     // original fuses the two left walls into one wall of thickness two.
     let mirrored =
         solid::mirror(&cut, &hypermesh::Plane::axis_aligned(0, Real::zero())).expect("mirror");
-    assert_certified_closed_manifold(&mirrored, "mirror");
+    assert_certified_paired_edges(&mirrored, "mirror");
     assert_six_volume(&mirrored, &r(1380), "mirror");
     let pair = certified(cut.try_union(&mirrored), "mirrored pair");
     assert_six_volume(&pair, &r(2760), "mirrored pair");
@@ -242,7 +242,7 @@ fn an_imported_enclosure_continues_the_workflow() {
     let text = csgrs::io::obj::to_obj(&body, "enclosure").expect("OBJ export");
     let imported = csgrs::io::obj::from_obj(std::io::BufReader::new(text.as_bytes()))
         .expect("OBJ import");
-    assert_certified_closed_manifold(&imported, "imported");
+    assert_certified_paired_edges(&imported, "imported");
     assert_six_volume(&imported, &r(1440), "imported");
     assert_same_set(&imported, &body, "imported");
     let window = int_box([2, -1, 2], [4, 2, 4]);

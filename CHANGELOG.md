@@ -6,6 +6,12 @@ Changes since 0.20.1; versions 0.21 and 0.22 were not published. Caller-facing
 migrations, including changed serialized output, are listed in
 [docs/MIGRATIONS.md](docs/MIGRATIONS.md).
 
+- Use `TriangleMesh::has_paired_indexed_edges` in place of
+  `solid::is_closed_manifold`. The indexed query reports invalid references
+  and edge table storage failures. The policy-dependent geometric query is
+  now `TriangleMesh::has_paired_geometric_edges`. Both legacy method names
+  and the free function remain deprecated for one release.
+
 - A sweep that places three distinct wall corners on a line now returns a
   geometry error in debug builds. Curve mesh constructors pass every requested
   triangle to the selected policy's validator, including repeated indices
@@ -126,8 +132,9 @@ migrations, including changed serialized output, are listed in
 - Solid queries moved as well. `Mesh::slice(plane)` becomes
   `solid::slice_z(mesh, z)`, which returns filled sections, open strings and
   paths separately, and `flatten` returns a `CurveRegion2`. `contains_vertex`
-  becomes `solid::contains_point`, `is_manifold` becomes
-  `solid::is_closed_manifold`, and `Mesh::mass_properties` becomes
+  becomes `solid::contains_point`. For the indexed edge test previously
+  called `is_manifold`, use `mesh.has_paired_indexed_edges()?`.
+  `Mesh::mass_properties` becomes
   `solid::exact_mass_properties`, computed exactly by Hyperphysics.
 - The `f64`, `f32`, `parallel`, `chull-io`, `delaunay` and `earcut` features
   are removed. Convex hulls and Minkowski sums are always available, and

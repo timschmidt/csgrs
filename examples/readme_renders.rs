@@ -1462,7 +1462,7 @@ mod tests {
             }
             assert_eq!(mesh.positions.len(), expected.len());
             assert!(expected.iter().all(|p| mesh.positions.contains(p)));
-            assert!(mesh.is_closed_manifold());
+            assert!(mesh.has_paired_indexed_edges().unwrap());
             assert_eq!(
                 mesh.validate_closed_pwn(&context).unwrap().certainty,
                 hypermesh::MeshCertainty::Certified

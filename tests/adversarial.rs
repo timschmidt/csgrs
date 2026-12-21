@@ -88,7 +88,7 @@ fn boolean_pipeline_accepts_hyperreal_transforms() {
                 .into_value()
         );
         assert!(
-            mesh.is_closed_manifold_geometry(&CONTEXT)
+            mesh.has_paired_geometric_edges(&CONTEXT)
                 .unwrap()
                 .into_value()
         );

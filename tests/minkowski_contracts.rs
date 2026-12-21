@@ -41,7 +41,7 @@ fn volume(mesh: &TriangleMesh, expected: Real) {
         Some(true)
     );
 }
-/// Requires a certified sum, native closed-PWN and geometric manifold admission, and volume.
+/// Requires a certified sum, native closed-PWN and geometric edge pairing, and volume.
 ///
 /// Certification is required even when the supplied policy permits approximation.
 /// Empty triangle output must also have no positions; the completed mesh is
@@ -58,7 +58,7 @@ fn complete(
     if !mesh.triangles.is_empty() {
         mesh.validate_closed_pwn(&context.mesh_context()).unwrap();
         assert!(
-            mesh.is_closed_manifold_geometry(&context.mesh_context())
+            mesh.has_paired_geometric_edges(&context.mesh_context())
                 .unwrap()
                 .value
         );

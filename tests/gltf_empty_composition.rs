@@ -27,7 +27,7 @@ fn assert_empty(mesh: &TriangleMesh) {
 }
 
 /// Checks exact boundary planes and signed volume independently of serialization agreement.
-/// Closed-manifold and PWN validation establish separate claims. Integer fixture
+/// Edge pairing and PWN validation establish separate claims. Integer fixture
 /// bounds must keep the expected-volume expression within i32 arithmetic range.
 fn assert_box(mesh: &TriangleMesh, min: [i32; 3], max: [i32; 3]) {
     let lower = min.map(Real::from);
@@ -53,9 +53,9 @@ fn assert_box(mesh: &TriangleMesh, min: [i32; 3], max: [i32; 3]) {
         Real::from(6 * (max[0] - min[0]) * (max[1] - min[1]) * (max[2] - min[2]))
     );
     let context = GeometryContext::STRICT.mesh_context();
-    let manifold = mesh.is_closed_manifold_geometry(&context).unwrap();
-    assert!(manifold.value);
-    assert_eq!(manifold.certainty, MeshCertainty::Certified);
+    let paired = mesh.has_paired_geometric_edges(&context).unwrap();
+    assert!(paired.value);
+    assert_eq!(paired.certainty, MeshCertainty::Certified);
     assert_eq!(
         mesh.validate_closed_pwn(&context).unwrap().certainty,
         MeshCertainty::Certified

@@ -69,7 +69,7 @@ fn contains(mesh: &TriangleMesh, x: Real, y: Real, z: Real, expected: bool) {
 /// This assertion alone is not a general embedded-manifold certificate.
 fn topology(mesh: &TriangleMesh) {
     assert!(
-        mesh.is_closed_manifold_geometry(&GeometryContext::STRICT.mesh_context())
+        mesh.has_paired_geometric_edges(&GeometryContext::STRICT.mesh_context())
             .unwrap()
             .value
     );

@@ -4,10 +4,11 @@
 consumed by that operation. `TriangleMesh::construction_evidence()` separately
 retains qualifications of the construction dependencies. Extracting `.value`,
 cloning, transforming, or composing a mesh keeps those qualifications. A strict
-PWN or manifold validation proves a fact about the current geometry; it does
-not clear an earlier approximate construction.
+closed-PWN validation proves closure of the current triangle chain. An
+earlier approximate construction remains qualified.
 
-The summary exposes five independent facts:
+The summary exposes five qualifications. A detected buffer change also
+marks source history as missing.
 
 | Query | Meaning |
 | --- | --- |
@@ -61,13 +62,44 @@ meshes sharing geometry buffers cannot exchange differently qualified outputs.
 private weak identity witnesses. Replace raw struct literals with
 `BooleanMeshBatch::new(vertices, results)`; use `.iter()` for iteration,
 `.to_vec()` for an owned vector, and `Arc::make_mut` for intentional edits.
-Editing either shared buffer invalidates its construction identity. Malformed
-carrier validation and typed failures retain their existing contract.
+Editing either shared buffer invalidates its construction identity.
+`validate()` checks the source count and vertex indices of each row.
+It leaves geometric validity, source identity and topology unchecked.
 
 `into_triangle_meshes` preserves the summary for every row, including canonical
 empty results, and shares positions across nonempty results. Per-triangle
 `TriangleSource` mappings still belong to the batch and are discarded by this
 explicit conversion; the summary does not replace them.
+
+## Choosing a topology check
+
+These queries describe different properties of a nonempty `TriangleMesh`.
+Inspect the returned certainty for both policy-dependent queries.
+
+| Method | What a certified positive answer establishes |
+| --- | --- |
+| `has_paired_indexed_edges()` | Every edge between vertex indices occurs once in each direction. This integer check needs no predicate policy. |
+| `has_paired_geometric_edges(context)` | After identifying coincident positions, faces are unique and nondegenerate and each edge occurs once in each direction. |
+| `validate_closed_pwn(context)` | Faces are nondegenerate and the oriented boundary cancels. Balanced higher multiplicities are allowed. |
+
+Indexed pairing can accept a face and its reverse. Geometric pairing rejects
+that duplicate. Separately indexed triangles can close geometrically even
+when their indexed edges fail to pair. A doubled oriented shell can satisfy
+PWN validation while failing both pairing checks.
+
+Two cubes touching at a single shared vertex can pass all three queries.
+The faces around that vertex form two separate cycles. A closed triangulated
+two-manifold needs one cycle at every used vertex. The
+[release fixture](../scripts/release-consumer/user_path.rs) checks those
+cycles for its rational inputs. Geometric self-intersections require separate
+analysis.
+
+Both pairing methods return false for no faces. Indexed pairing reports a
+missing position as an index error. Geometric pairing returns a negative
+decision for a missing position if canonicalization succeeds. Both can
+report storage failure. PWN validation rejects empty operands, while
+`solid::boolean_with_context` handles canonical empty geometry and still
+validates any nonempty operand.
 
 ## Complete in-process STL path
 
@@ -90,8 +122,13 @@ let model = solid::boolean_with_context(
 )?.value;
 let artifact = to_stl_binary_artifact(&model, "model")?;
 let imported = artifact.import()?;
-let local = imported.validate_closed_pwn(&GeometryContext::STRICT.mesh_context())?;
+let context = GeometryContext::STRICT.mesh_context();
+let local = imported.validate_closed_pwn(&context)?;
 assert_eq!(local.certainty, hypermesh::MeshCertainty::Certified);
+assert!(imported.has_paired_indexed_edges()?);
+let pairing = imported.has_paired_geometric_edges(&context)?;
+assert_eq!(pairing.certainty, hypermesh::MeshCertainty::Certified);
+assert!(pairing.value);
 let inherited = imported.construction_evidence();
 assert_eq!(inherited, model.construction_evidence().with_coordinate_projection());
 # Ok::<(), Box<dyn std::error::Error>>(())
@@ -100,7 +137,9 @@ assert_eq!(inherited, model.construction_evidence().with_coordinate_projection()
 `BinaryStlArtifact` binds immutable bytes to the source summary within the
 process. It encodes the same bytes as `to_stl_binary`; coordinates cross the
 existing binary32 projection, and the exporter checks encoded triangles for
-nondegeneracy. Import validates the parsed closed-PWN geometry. Neither operation
+nondegeneracy. Import accepts canonical empty geometry directly. Otherwise
+it requires strict closed-PWN validation of the parsed geometry. An open
+surface can therefore export successfully and fail import. Neither operation
 promises manifoldness or a geometric error bound, and the authoritative exact
 source remains unchanged.
 

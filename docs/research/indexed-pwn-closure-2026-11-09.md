@@ -1,5 +1,19 @@
 # Indexed PWN closure admission
 
+## Follow-up on 2026-12-21
+
+The indexed PWN proof still accepts balanced higher multiplicities.
+`TriangleMesh::has_paired_indexed_edges` uses the same directed edge
+counter but requires exactly one use in each direction and does not
+inspect coordinates. `TriangleMesh::has_paired_geometric_edges` also
+requires unique nondegenerate faces after coordinate identification.
+Both accept two cubes meeting at a single shared vertex. The
+[construction guide](../construction-evidence.md#choosing-a-topology-check)
+describes the distinct contracts. The counts and comparison revision
+below belong to the November admission.
+
+## November admission
+
 Hypermesh can certify closed piecewise-constant winding-number input from a
 balanced directed indexed boundary without first proving which distinct
 position rows are geometrically coincident. This extends a previously undecided

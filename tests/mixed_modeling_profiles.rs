@@ -132,7 +132,7 @@ fn six_volume(mesh: &TriangleMesh) -> Real {
 /// Requires the native geometric edge-pairing query to decide true with certified certainty.
 fn assert_closed(mesh: &TriangleMesh) {
     let outcome = mesh
-        .is_closed_manifold_geometry(&GeometryContext::STRICT.mesh_context())
+        .has_paired_geometric_edges(&GeometryContext::STRICT.mesh_context())
         .unwrap();
     assert_eq!(outcome.certainty, hypermesh::MeshCertainty::Certified);
     assert!(outcome.value);

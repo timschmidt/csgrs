@@ -510,8 +510,14 @@ the Boolean batch API migration, bindings, and remaining proof-replay limits.
   `try_intersection_with_context`, and `try_xor_with_context` accept
   a `GeometryContext` and return `HypermeshResult<GeometryOutcome<TriangleMesh>>`;
 - `transformed`, `translated`, `rotated`, `scaled`, `mirrored` and `centered`;
-- `exact_bounds`;
+- `SolidExt::exact_bounds(&mesh)` for strict bounds;
 - `visit_native_triangles`.
+
+On `TriangleMesh` itself, use `mesh.has_paired_indexed_edges()?` to check
+opposite uses of each indexed edge. The policy-dependent
+`mesh.has_paired_geometric_edges(&context)?` identifies coincident
+positions and checks face uniqueness and nondegeneracy before pairing
+edges. Neither method checks vertex links or self-intersections.
 
 The corresponding free functions and additional operations are:
 
@@ -520,7 +526,7 @@ The corresponding free functions and additional operations are:
 - positioning and repetition: `bounding_box`, `center`, `float`, `merge`,
   `distribute_linear`, `distribute_grid`, and `distribute_arc`;
 - topology/refinement: `subdivide`, `renormalized`, `materialize_finite`,
-  `is_closed_manifold`, `convex_hull`, and `minkowski_sum`;
+  `convex_hull`, and `minkowski_sum`;
 - geometric queries: `contains_point`, `ray_intersections`,
   `polyline_intersections`, and `dihedral_angle`;
 - projections: `flatten` and `slice_z`;

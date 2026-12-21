@@ -79,7 +79,7 @@ mod tests {
         let serialized = std::fs::read(&hull).unwrap();
         let mesh = csgrs::io::obj::from_obj(serialized.as_slice()).unwrap();
         assert_eq!((mesh.positions.len(), mesh.triangles.len()), (107, 210));
-        assert!(mesh.is_closed_manifold());
+        assert!(mesh.has_paired_indexed_edges().unwrap());
         assert_eq!(cached_hull(&local_control), hull);
         assert_eq!(std::fs::read(hull).unwrap(), serialized);
     }

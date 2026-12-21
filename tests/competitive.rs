@@ -9,7 +9,6 @@
 #[allow(dead_code)]
 mod support;
 
-use csgrs::solid;
 use support::{
     LARGE_TRIANGLES_PER_MESH, Operation, assert_close, assert_output, corpus,
     large_boolean_case, prepare, run_boolmesh, run_csgrs, run_manifold, summarize,
@@ -102,7 +101,7 @@ fn public_csgrs_outputs_round_trip_through_tri_mesh_topology() {
 /// Checks native and Boolmesh input validity plus Manifold-rust's tolerant input volume.
 /// Does not directly compare every prepared engine's coordinates or volume.
 #[test]
-fn competitor_inputs_preserve_public_csgrs_volume_and_manifoldness() {
+fn competitor_inputs_preserve_volume_and_indexed_edge_pairing() {
     for case in corpus() {
         let prepared = prepare(&case);
         for (side, raw, mesh, manifold, boolmesh) in [
@@ -122,7 +121,11 @@ fn competitor_inputs_preserve_public_csgrs_volume_and_manifoldness() {
             ),
         ] {
             let expected = summarize(raw);
-            assert!(solid::is_closed_manifold(mesh), "{} {side}", case.name);
+            assert!(
+                mesh.has_paired_indexed_edges().unwrap(),
+                "{} {side}",
+                case.name
+            );
             assert!(boolmesh.is_manifold(), "{} {side}", case.name);
             assert_close(
                 manifold.volume(),
@@ -148,7 +151,12 @@ fn large_boolean_benchmark_inputs_are_closed_and_keep_the_intended_scale() {
         assert_eq!(summary.triangles, LARGE_TRIANGLES_PER_MESH);
     }
     let prepared = prepare(&case);
-    assert!(prepared.csgrs.iter().all(solid::is_closed_manifold));
+    assert!(
+        prepared
+            .csgrs
+            .iter()
+            .all(|mesh| mesh.has_paired_indexed_edges().unwrap())
+    );
     assert!(prepared.boolmesh.iter().all(|mesh| mesh.is_manifold()));
     assert!(
         prepared

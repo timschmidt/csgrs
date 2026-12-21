@@ -37,7 +37,7 @@ fn validate(balls: &[MetaBall], resolution: usize, iso: Real, padding: Real) {
     let mesh = outcome.value.mesh;
     assert!(!mesh.triangles.is_empty());
     assert!(
-        mesh.is_closed_manifold_geometry(&GeometryContext::STRICT.mesh_context())
+        mesh.has_paired_geometric_edges(&GeometryContext::STRICT.mesh_context())
             .unwrap()
             .value
     );

@@ -403,7 +403,7 @@ f 4//4 1//1 5//5 8//8
         let imported = from_obj(QUAD_CUBE).expect("quad cube OBJ");
         assert_eq!(imported.positions.len(), 8);
         assert_eq!(imported.triangles.len(), 12);
-        assert!(imported.is_closed_manifold());
+        assert!(imported.has_paired_indexed_edges().unwrap());
     }
 
     #[test]

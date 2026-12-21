@@ -62,7 +62,7 @@ fn geometric_duplicate_faces_keep_their_equality_receipt() {
     );
     for query in [
         TriangleMesh::has_unique_nondegenerate_triangles,
-        TriangleMesh::is_closed_manifold_geometry,
+        TriangleMesh::has_paired_geometric_edges,
     ] {
         assert!(matches!(
             query(&mesh, &STRICT),

@@ -204,7 +204,7 @@ fn canonical_degeneracies_compose_and_invalid_companions_still_fail() {
 /// Checks independent rational areas through triangulation and height-three extrusion.
 ///
 /// Triangle determinant sums must retain area and signed volume, and extrusion
-/// must pass indexed manifold closure. These scalar totals alone are not set equality.
+/// must pass indexed edge pairing. These scalar totals alone are not set equality.
 fn exact_constructor_sets_survive_triangulation_and_extrusion() {
     let q = |n, d| (Real::from(n) / Real::from(d)).unwrap();
     for (region, area) in [
@@ -229,7 +229,7 @@ fn exact_constructor_sets_survive_triangulation_and_extrusion() {
         assert_eq!(twice_area, Real::from(2) * &area);
         let solid =
             curve::try_extrude(&region, Real::from(3), GeometryContext::STRICT).unwrap();
-        assert!(solid.value.is_closed_manifold());
+        assert!(solid.value.has_paired_indexed_edges().unwrap());
         let six_volume = solid
             .value
             .triangles

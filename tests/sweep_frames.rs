@@ -108,17 +108,17 @@ fn irregular_profile() -> hypercurve::CurveRegion2 {
 /// Despite the helper's historical name, these predicates do not inspect vertex
 /// links, self-intersection or unit winding, and do not prove an embedded solid.
 fn assert_certified_closed_solid(mesh: &TriangleMesh, label: &str) {
-    assert!(mesh.is_closed_manifold(), "{label}: open index topology");
+    assert!(
+        mesh.has_paired_indexed_edges().unwrap(),
+        "{label}: open index topology"
+    );
     for outcome in [
         mesh.has_unique_nondegenerate_triangles(&STRICT_MESH),
-        mesh.is_closed_manifold_geometry(&STRICT_MESH),
+        mesh.has_paired_geometric_edges(&STRICT_MESH),
     ] {
         let outcome = outcome.expect("strict mesh predicate");
         assert_eq!(outcome.certainty, hypermesh::MeshCertainty::Certified);
-        assert!(
-            outcome.into_value(),
-            "{label}: not a certified closed manifold"
-        );
+        assert!(outcome.into_value(), "{label}: geometric edge pairing failed");
     }
 }
 
@@ -454,7 +454,7 @@ fn initial_tangent_orientation_is_decided_under_the_policy() {
         curve::try_sweep(&irregular_profile(), &path, GeometryContext::APPROXIMATE_512)
             .expect("the approximate terminal decides the axis");
     assert_eq!(outcome.certainty, GeometryCertainty::Approximate512Consumed);
-    assert!(outcome.value.is_closed_manifold());
+    assert!(outcome.value.has_paired_indexed_edges().unwrap());
 }
 
 /// Empty/short, revisited and reversing paths retain typed invalid-input outcomes.

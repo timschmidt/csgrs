@@ -131,7 +131,7 @@ fn assert_unit_cube(mesh: &TriangleMesh) {
         mesh.validate_closed_pwn(&context).unwrap().certainty,
         MeshCertainty::Certified
     );
-    assert!(mesh.is_closed_manifold_geometry(&context).unwrap().value);
+    assert!(mesh.has_paired_geometric_edges(&context).unwrap().value);
     let zero = Real::zero();
     let one = Real::one();
     let mut six_volume = Real::zero();

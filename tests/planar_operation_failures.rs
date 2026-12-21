@@ -304,7 +304,7 @@ fn strict_transforms_keep_holes_area_and_extrusion_volume() {
         assert_eq!(mesh.certainty, GeometryCertainty::Certified);
         assert!(
             mesh.value
-                .is_closed_manifold_geometry(&GeometryContext::STRICT.mesh_context())
+                .has_paired_geometric_edges(&GeometryContext::STRICT.mesh_context())
                 .unwrap()
                 .value
         );

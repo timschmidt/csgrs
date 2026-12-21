@@ -32,12 +32,12 @@ pub fn validate_triangle_mesh(mesh: &TriangleMesh, require_closed_solid: bool) {
     );
     if require_closed_solid && !mesh.triangles.is_empty() {
         let closed = mesh
-            .is_closed_manifold_geometry(&MESH_CONTEXT)
-            .expect("strict exact manifold validation must decide");
+            .has_paired_geometric_edges(&MESH_CONTEXT)
+            .expect("strict geometric edge pairing must decide");
         assert_eq!(closed.certainty, MeshCertainty::Certified);
         assert!(
             closed.value,
-            "solid constructor materialized an open, inconsistent, or geometrically non-manifold boundary"
+            "solid constructor produced invalid faces or unpaired geometric edges"
         );
     }
 }

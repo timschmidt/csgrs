@@ -160,7 +160,7 @@ fn algebraic_corners_and_symbolic_dimensions_keep_independently_known_areas() {
 
 /// Builds a certified dyadic rounded polygon, translates it, cuts a square hole and extrudes.
 /// Checks cut/restored areas, one directed restoration difference, construction receipts,
-/// and the resulting solid's manifold geometry and independently derived volume.
+/// and the resulting solid's edge pairing and independently derived volume.
 fn pipeline() -> csgrs::TriangleMesh {
     use hypercurve::BooleanOp;
     let source = curve::rounded_rectangle_with_context(
@@ -203,11 +203,11 @@ fn pipeline() -> csgrs::TriangleMesh {
     solid.value
 }
 
-/// Requires closed manifold geometry and oriented six-volume 117 for the pipeline fixture.
-/// Consumes the manifold result's value; the caller separately checks construction certainty.
+/// Requires paired geometric edges and oriented six-volume 117 for the pipeline fixture.
+/// Consumes the edge check's value; the caller separately checks construction certainty.
 fn assert_solid(mesh: &csgrs::TriangleMesh) {
     assert!(
-        mesh.is_closed_manifold_geometry(&GeometryContext::STRICT.mesh_context())
+        mesh.has_paired_geometric_edges(&GeometryContext::STRICT.mesh_context())
             .unwrap()
             .value
     );

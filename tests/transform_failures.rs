@@ -205,7 +205,7 @@ fn exact_transforms_preserve_topology_volume_and_subsequent_composition() {
         });
         assert_eq!(six_volume, Real::from(144));
         assert!(
-            mesh.is_closed_manifold_geometry(&csgrs::GeometryContext::STRICT.mesh_context())
+            mesh.has_paired_geometric_edges(&csgrs::GeometryContext::STRICT.mesh_context())
                 .unwrap()
                 .value
         );

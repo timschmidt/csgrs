@@ -498,7 +498,7 @@ fn main() {
         Measurement::new(
             mesh.triangles.len() as u64,
             vertices as u64,
-            vertices as u64 ^ u64::from(mesh.is_closed_manifold()),
+            vertices as u64 ^ u64::from(mesh.has_paired_indexed_edges().unwrap()),
         )
     });
     config.run("feature", "mesh_queries", "graphics_buffers", 8, || {

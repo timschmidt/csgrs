@@ -17,7 +17,7 @@ fn is_exact_solid(mesh: &hypermesh::TriangleMesh) -> bool {
         .expect("strict mesh predicate")
         .into_value()
         && mesh
-            .is_closed_manifold_geometry(&CONTEXT)
+            .has_paired_geometric_edges(&CONTEXT)
             .expect("strict mesh predicate")
             .into_value()
 }

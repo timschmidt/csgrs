@@ -5,6 +5,28 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Mesh edge pairing (2026-12-21)
+
+The following names are deprecated for one release, starting with Hypermesh
+0.1.0 and csgrs 0.23.0. Use the native `TriangleMesh` methods directly.
+
+| Previous call | Replacement |
+| --- | --- |
+| `mesh.is_closed_manifold()` or `solid::is_closed_manifold(&mesh)` | `mesh.has_paired_indexed_edges()?` |
+| `mesh.is_closed_manifold_geometry(&context)?` | `mesh.has_paired_geometric_edges(&context)?` |
+
+The indexed query now returns `HypermeshResult<bool>`. Handle
+`VertexIndexOutOfBounds` separately from a negative answer and propagate
+edge table storage errors. The old Boolean calls retain their original
+invalid-index and infallible allocation behavior during migration.
+
+The geometric query retains its `MeshOutcome<bool>` and checks unique
+nondegenerate faces. Inspect both the value and its certainty. Neither
+pairing query checks vertex links or self-intersections. Use
+`validate_closed_pwn` for the distinct Boolean input contract, which accepts
+balanced higher edge multiplicities. See the
+[topology examples](construction-evidence.md#choosing-a-topology-check).
+
 ## Hyperreal dispatch recording scopes (2026-12-21)
 
 With `dispatch-trace` enabled, `RecordingGuard` now stays on the thread

@@ -165,7 +165,7 @@ mod truetype {
             assert_eq!(mesh.certainty, GeometryCertainty::Certified);
             assert!(
                 mesh.value
-                    .is_closed_manifold_geometry(&context.mesh_context())
+                    .has_paired_geometric_edges(&context.mesh_context())
                     .unwrap()
                     .value
             );
@@ -261,7 +261,7 @@ mod truetype {
                 assert_eq!(mesh.certainty, GeometryCertainty::Certified);
                 assert!(
                     mesh.value
-                        .is_closed_manifold_geometry(&context.mesh_context())
+                        .has_paired_geometric_edges(&context.mesh_context())
                         .unwrap()
                         .value
                 );
@@ -272,7 +272,7 @@ mod truetype {
                     let imported = csgrs::io::stl::from_stl(&bytes).unwrap();
                     assert!(
                         imported
-                            .is_closed_manifold_geometry(&context.mesh_context())
+                            .has_paired_geometric_edges(&context.mesh_context())
                             .unwrap()
                             .value
                     );

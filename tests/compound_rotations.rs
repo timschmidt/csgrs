@@ -11,14 +11,14 @@ mod support;
 use csgrs::{GeometryCertainty, GeometryContext, Real, TriangleMesh, solid};
 use hyperlimit::Sign;
 use std::cmp::Ordering;
-use support::{assert_certified_closed_manifold, r, six_volume, strict_order, strict_sign};
+use support::{assert_certified_paired_edges, r, six_volume, strict_order, strict_sign};
 
 /// Checks a nonempty cube boundary using strict face/edge predicates and six outward support planes.
 /// Every coordinate is in `[0,1]`, each triangle has the appropriate axial normal, and signed
 /// six-volume is six. The oracle is independent of the output's triangulation and row order.
 fn assert_unit_cube(mesh: &TriangleMesh) {
     assert!(!mesh.triangles.is_empty());
-    assert_certified_closed_manifold(mesh, "compound rotation union");
+    assert_certified_paired_edges(mesh, "compound rotation union");
     for point in mesh.positions.iter() {
         for coordinate in [&point.x, &point.y, &point.z] {
             assert_ne!(strict_order(coordinate, &r(0)), Ordering::Less);

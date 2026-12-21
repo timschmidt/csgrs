@@ -1506,10 +1506,11 @@ fn queries(atlas: &mut Atlas) {
     type Check = fn(&TriangleMesh) -> HypermeshResult<bool>;
     let checks: [(&str, &str, Check); 4] = [
         (
+            // Stable workload ID. Only geometric edge pairing is measured.
             "closed manifold geometry",
-            "Exact closed-manifold geometry check of a fresh sphere.",
+            "Strict geometric edge pairing on a fresh sphere with unique nondegenerate faces.",
             |m| {
-                m.is_closed_manifold_geometry(&STRICT)
+                m.has_paired_geometric_edges(&STRICT)
                     .map(MeshOutcome::into_value)
             },
         ),

@@ -227,13 +227,13 @@ fn undecided_parameters_do_not_become_empty_profiles_or_solids() {
 fn exact(a: &Real, b: &Real) {
     assert_eq!(a.certified_eq_until(b, -1024).as_bool(), Some(true));
 }
-/// Checks native geometric manifold admission and six times the expected signed volume.
+/// Checks native geometric edge pairing and six times the expected signed volume.
 ///
 /// Exact face determinants provide the volume sum; this is not by itself a
 /// complete geometric set-equality witness.
 fn volume_and_topology(mesh: &TriangleMesh, expected_volume: &Real) {
     assert!(
-        mesh.is_closed_manifold_geometry(&GeometryContext::STRICT.mesh_context())
+        mesh.has_paired_geometric_edges(&GeometryContext::STRICT.mesh_context())
             .unwrap()
             .value
     );

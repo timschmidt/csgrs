@@ -49,7 +49,7 @@ fn exact_and_decimal_literals_reach_native_bounds() {
         [[&r(0), &r(0), &r(0)], [&q(1, 2), &q(2, 5), &q(3, 7)]],
         "fraction literals",
     );
-    assert_certified_closed_manifold(&fractions, "fraction literals");
+    assert_certified_paired_edges(&fractions, "fraction literals");
     // Volume 1/2 * 2/5 * 3/7 = 3/35.
     assert_eq!(
         six_volume(&fractions).exact_rational(),
@@ -129,7 +129,7 @@ fn literal_cuboids_compose_through_a_strict_difference() {
         .expect("strict difference");
     assert_eq!(outcome.certainty, GeometryCertainty::Certified);
     let difference = outcome.into_value();
-    assert_certified_closed_manifold(&difference, "difference");
+    assert_certified_paired_edges(&difference, "difference");
     assert_eq!(
         six_volume(&difference).exact_rational(),
         Some(rational(6 * 219, 2800))

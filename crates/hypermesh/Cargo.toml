@@ -26,14 +26,22 @@ hypertri = { version = "0.5.0", path = "../hypertri", default-features = false, 
 [dev-dependencies]
 sha2 = "0.10.9"
 boolmesh = "=0.1.9"
-criterion = "0.5"
 manifold-rust = "=0.9.2"
 perf-atlas = { path = "../perf-atlas", features = ["hyperreal"] }
-proptest = "1.7.0"
 tempfile = { version = "3", default-features = false }
 three-d-asset = "=0.4.0"
 toml = "=0.8.23"
 tri-mesh = "=0.6.1"
+
+# WASI cannot fork a property-test worker or run Criterion's Rayon backend.
+# Run the same generators in process and keep single-threaded benchmark support.
+[target.'cfg(all(target_arch = "wasm32", target_os = "wasi"))'.dev-dependencies]
+criterion = { version = "0.5", default-features = false, features = ["plotters", "cargo_bench_support"] }
+proptest = { version = "1.7.0", default-features = false, features = ["std", "bit-set"] }
+
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "wasi")))'.dev-dependencies]
+criterion = "0.5"
+proptest = "1.7.0"
 
 [features]
 default = []

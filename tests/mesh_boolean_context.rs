@@ -80,7 +80,7 @@ fn rational_booleans_stay_certified_with_either_context() {
             assert!(
                 outcome
                     .value
-                    .is_closed_manifold_geometry(&context.mesh_context())
+                    .has_paired_geometric_edges(&context.mesh_context())
                     .unwrap()
                     .into_value()
             );
@@ -188,7 +188,7 @@ fn drill_cylinder_completes_certifiably_with_either_context() {
     assert!(
         outcome
             .value
-            .is_closed_manifold_geometry(&GeometryContext::APPROXIMATE_512.mesh_context())
+            .has_paired_geometric_edges(&GeometryContext::APPROXIMATE_512.mesh_context())
             .unwrap()
             .into_value()
     );

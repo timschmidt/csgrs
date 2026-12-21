@@ -55,7 +55,7 @@ fn volume(mesh: &TriangleMesh, expected: Real) {
 fn valid(mesh: &TriangleMesh, context: GeometryContext) {
     mesh.validate_closed_pwn(&context.mesh_context()).unwrap();
     assert!(
-        mesh.is_closed_manifold_geometry(&context.mesh_context())
+        mesh.has_paired_geometric_edges(&context.mesh_context())
             .unwrap()
             .value
     );

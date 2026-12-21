@@ -234,6 +234,14 @@ balanced nonmanifold surfaces and retains the combined certainty of face and
 edge validation. Facts remain bound to matching source buffers and admissible
 policies; this validates topology, not inherited construction intent.
 
+For a nonempty surface, `has_paired_indexed_edges()` checks that each edge
+between indices occurs once in each direction. It reports out-of-range
+indices and edge table storage errors. `has_paired_geometric_edges(context)`
+identifies coincident positions, requires unique nondegenerate faces and
+checks pairing under the selected policy. Inspect the returned certainty.
+Two shells meeting at a single vertex can pass both checks. Neither query
+checks vertex links or geometric self-intersections.
+
 `try_concatenate` preserves position/triangle order, open surfaces, unused
 vertices and winding multiplicity. It validates source indices and checks
 count/byte capacities before rebasing, with typed reservation failures. It
@@ -325,3 +333,15 @@ cargo clippy --locked --all-targets --all-features -- -D warnings
 RUSTDOCFLAGS="-Dwarnings" cargo doc --locked --all-features --no-deps
 cargo check --manifest-path fuzz/Cargo.toml --bins
 ```
+
+To check edge pairing, retained facts and geometric predicates on WASI
+Preview 1, install the `wasm32-wasip1` Rust target and use Node with WASI
+support. From the workspace root run
+
+```sh
+CARGO_TARGET_WASM32_WASIP1_RUNNER="node $PWD/crates/hyperlattice-interval/conformance/run-wasi-test.mjs" \
+  cargo test --locked -p hypermesh --lib --target wasm32-wasip1 -- mesh::fact_identity_tests geometry::tests
+```
+
+WASI runs property tests in process and builds Criterion without Rayon.
+This command exercises only the two named test modules.

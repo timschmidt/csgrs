@@ -209,7 +209,7 @@ fn representable_counts_with_unrepresentable_byte_sizes_fail_before_allocation()
 fn directed_negative_height_keeps_its_exact_solid() {
     for height in [-3, 3] {
         let mesh = solid::cylinder(Real::one(), Real::from(height), 4).unwrap();
-        assert!(mesh.is_closed_manifold());
+        assert!(mesh.has_paired_indexed_edges().unwrap());
         let six_volume = mesh.triangles.iter().fold(Real::zero(), |volume, t| {
             let [a, b, c] = t.indices().map(|i| mesh.positions[i].to_vector());
             volume + a.dot(&b.cross(&c))

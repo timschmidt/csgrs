@@ -415,7 +415,7 @@ fn approximate_shoulder_equality_stays_qualified_across_cache_hits() {
 #[test]
 /// Checks a perforated arrow and sampled teardrop extrude to certified solids of volume nine.
 ///
-/// Geometric manifold admission and exact determinant sums check both outputs.
+/// Geometric edge pairing and exact determinant sums check both outputs.
 /// With `obj-io`, the dyadic arrow fixture also retains positions and volume through
 /// OBJ interchange; this does not establish exact replay for general OBJ geometry.
 fn profile_hole_extrusion_and_dyadic_interchange_keep_exact_volume() {
@@ -430,7 +430,7 @@ fn profile_hole_extrusion_and_dyadic_interchange_keep_exact_volume() {
     assert_eq!(extruded.certainty, csgrs::GeometryCertainty::Certified);
     let check = |mesh: &csgrs::TriangleMesh| {
         assert!(
-            mesh.is_closed_manifold_geometry(&GeometryContext::STRICT.mesh_context())
+            mesh.has_paired_geometric_edges(&GeometryContext::STRICT.mesh_context())
                 .unwrap()
                 .value
         );

@@ -98,7 +98,7 @@ pub struct StepRecord {
     /// Native certified geometric edge-pairing answer for a nonempty validated output.
     /// None for empty, untouched or failed steps; false is recorded, not rejected here.
     /// Vertex-link and embedding validity are not established by this field.
-    pub closed_manifold: Option<bool>,
+    pub paired_edges: Option<bool>,
     /// Successful output face count; zero on a returned failure.
     pub triangles: usize,
     /// Successful output position count, including unused rows; zero on failure.
@@ -170,7 +170,7 @@ pub fn run_with(
 /// row in the returned vector. Observer I/O is outside those timers.
 ///
 /// A returned error emits one zero-size failure row and stops. Empty successful
-/// outputs skip edge validation and retain no manifold answer. Approximate success
+/// outputs skip edge validation and retain no pairing answer. Approximate success
 /// is recorded and continues. Initial construction, coordinate/check/observer work,
 /// final-result destruction and failure-path destruction are not operation timing.
 /// Panics are not caught and produce no completed record for the interrupted step.
@@ -195,7 +195,7 @@ pub fn run_with_observer(
                         GeometryCertainty::Certified => Outcome::Certified,
                         GeometryCertainty::Approximate512Consumed => Outcome::Approximate,
                     },
-                    closed_manifold: None,
+                    paired_edges: None,
                     triangles: outcome.value.triangles.len(),
                     vertices: outcome.value.positions.len(),
                     size: CoordinateSize::default(),
@@ -205,15 +205,14 @@ pub fn run_with_observer(
                 };
                 if between == Between::Validate {
                     let validation = Instant::now();
-                    record.closed_manifold =
-                        (!outcome.value.triangles.is_empty()).then(|| {
-                            let closed = outcome
-                                .value
-                                .is_closed_manifold_geometry(&STRICT.mesh_context())
-                                .expect("closed-manifold validation decides");
-                            assert_eq!(closed.certainty, hypermesh::MeshCertainty::Certified);
-                            closed.value
-                        });
+                    record.paired_edges = (!outcome.value.triangles.is_empty()).then(|| {
+                        let closed = outcome
+                            .value
+                            .has_paired_geometric_edges(&STRICT.mesh_context())
+                            .expect("geometric edge pairing decides");
+                        assert_eq!(closed.certainty, hypermesh::MeshCertainty::Certified);
+                        closed.value
+                    });
                     record.validation = Some(validation.elapsed());
                     record.size = coordinate_size(&outcome.value);
                     check(step, &outcome.value);
@@ -228,7 +227,7 @@ pub fn run_with_observer(
                 let record = StepRecord {
                     step,
                     outcome: Outcome::Failed(error.kind(), error.to_string()),
-                    closed_manifold: None,
+                    paired_edges: None,
                     triangles: 0,
                     vertices: 0,
                     size: CoordinateSize::default(),
@@ -276,7 +275,7 @@ pub fn table_rows(name: &str, records: &[StepRecord]) -> Vec<String> {
                 "| {name} | {} | {outcome} | {} | {} | {} | {sizes} | {} | {} | {} |",
                 record.step,
                 record
-                    .closed_manifold
+                    .paired_edges
                     .map_or("-", |closed| if closed { "yes" } else { "no" }),
                 record.triangles,
                 record.vertices,
@@ -289,7 +288,7 @@ pub fn table_rows(name: &str, records: &[StepRecord]) -> Vec<String> {
 }
 
 /// Markdown header matching table_rows, including separate operation/validation/drop timers.
-pub const TABLE_HEADER: &str = "| chain | step | outcome | manifold | triangles | vertices | rational/symbolic coordinates | max denominator bits | max graph nodes | max graph depth | step ms | validation ms | drop ms |\n| --- | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |";
+pub const TABLE_HEADER: &str = "| chain | step | outcome | paired edges | triangles | vertices | rational/symbolic coordinates | max denominator bits | max graph nodes | max graph depth | step ms | validation ms | drop ms |\n| --- | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |";
 
 /// Forms an exact signed ratio; zero denominator panics.
 pub fn q(numerator: i64, denominator: i64) -> Real {

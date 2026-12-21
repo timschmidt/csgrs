@@ -357,7 +357,10 @@ fn indexed_closed_components_do_not_require_deciding_geometric_coincidence() {
     }));
     for context in [STRICT, crate::test_support::APPROXIMATE_CONTEXT] {
         let mesh = TriangleMesh::new(positions.clone(), triangles.clone());
-        assert!(mesh.is_closed_manifold(), "indexed closure witness");
+        assert!(
+            mesh.has_paired_indexed_edges().unwrap(),
+            "indexed closure witness"
+        );
         let result = mesh
             .validate_closed_pwn(&context)
             .expect("closed indexed boundary needs no coincidence decision");
@@ -375,7 +378,7 @@ fn indexed_closure_keeps_triangle_validation_and_pwn_multiplicity() {
             mesh.positions.to_vec(),
             mesh.triangles.iter().copied().cycle().take(24).collect(),
         );
-        assert!(!twice.is_closed_manifold());
+        assert!(!twice.has_paired_indexed_edges().unwrap());
         assert_eq!(
             twice.validate_closed_pwn(&context).unwrap().certainty,
             MeshCertainty::Certified
@@ -394,7 +397,7 @@ fn indexed_closure_keeps_triangle_validation_and_pwn_multiplicity() {
         let mut degenerate = fresh(&mesh);
         degenerate.positions =
             vec![Point3::new(Real::zero(), Real::zero(), Real::zero()); 8].into();
-        assert!(degenerate.is_closed_manifold());
+        assert!(degenerate.has_paired_indexed_edges().unwrap());
         assert!(matches!(
             degenerate.validate_closed_pwn(&context),
             Err(HypermeshError::DegenerateTriangle { .. })
@@ -454,5 +457,97 @@ fn indexed_closure_and_geometric_fallback_have_explicit_dispatch_counts() {
                 u64::from(separately_indexed)
             );
         }
+    }
+}
+
+/// Two closed cubes share just one indexed corner. All edge uses pair,
+/// but the link at that corner consists of two disjoint cycles.
+#[test]
+#[expect(
+    deprecated,
+    reason = "compare both spellings during the migration release"
+)]
+fn paired_edges_admit_a_pinched_vertex() {
+    let first = cube();
+    let mut positions = first.positions.to_vec();
+    positions.extend(
+        first.positions[1..]
+            .iter()
+            .map(|p| Point3::new(&p.x + Real::one(), &p.y + Real::one(), &p.z + Real::one())),
+    );
+    let mut triangles = first.triangles.to_vec();
+    triangles.extend(first.triangles.iter().map(|face| {
+        let [a, b, c] = face.indices().map(|i| if i == 0 { 6 } else { i + 7 });
+        Triangle::new(a, b, c)
+    }));
+    let pinch = TriangleMesh::new(positions, triangles);
+    assert!(pinch.is_closed_manifold());
+    assert!(pinch.has_paired_indexed_edges().unwrap());
+    for context in [STRICT, crate::test_support::APPROXIMATE_CONTEXT] {
+        let paired = pinch.is_closed_manifold_geometry(&context).unwrap();
+        assert_eq!(pinch.has_paired_geometric_edges(&context).unwrap(), paired);
+        assert_eq!(
+            (paired.value, paired.certainty),
+            (true, MeshCertainty::Certified)
+        );
+        assert_eq!(
+            pinch.validate_closed_pwn(&context).unwrap().certainty,
+            MeshCertainty::Certified
+        );
+    }
+}
+
+/// Indexed pairing diagnoses missing references and storage refusal separately
+/// from a negative answer. A retry reads the original, unchanged buffers.
+#[test]
+fn indexed_pairing_reports_invalid_indices_and_failed_growth() {
+    let mesh = cube();
+    for skip in [0, 1] {
+        crate::test_support::assert_refusal(
+            crate::test_allocation::refuse(None, skip, || mesh.has_paired_indexed_edges()),
+            "directed mesh edge uses",
+        );
+        assert!(mesh.has_paired_indexed_edges().unwrap());
+    }
+    let mut invalid = fresh(&mesh);
+    invalid.triangles = vec![Triangle::new(0, 8, 1)].into();
+    assert_eq!(
+        invalid.has_paired_indexed_edges(),
+        Err(HypermeshError::VertexIndexOutOfBounds {
+            index: 8,
+            vertex_count: 8
+        })
+    );
+    for triangles in [
+        vec![],
+        vec![Triangle::new(0, 1, 2)],
+        vec![Triangle::new(0, 0, 1)],
+    ] {
+        let input = TriangleMesh::new(mesh.positions.to_vec(), triangles);
+        assert!(!input.has_paired_indexed_edges().unwrap());
+    }
+}
+
+/// The two orientations of one face balance by index, but geometric pairing
+/// rejects the duplicate face. Legacy queries retain the same distinction.
+#[test]
+#[expect(
+    deprecated,
+    reason = "compare both spellings during the migration release"
+)]
+fn opposite_faces_only_pair_by_index() {
+    let mesh = TriangleMesh::new(
+        cube().positions[..3].to_vec(),
+        vec![Triangle::new(0, 1, 2), Triangle::new(2, 1, 0)],
+    );
+    assert!(mesh.has_paired_indexed_edges().unwrap());
+    assert!(mesh.is_closed_manifold());
+    for context in [STRICT, crate::test_support::APPROXIMATE_CONTEXT] {
+        let paired = mesh.has_paired_geometric_edges(&context).unwrap();
+        assert_eq!(
+            (paired.value, paired.certainty),
+            (false, MeshCertainty::Certified)
+        );
+        assert_eq!(mesh.is_closed_manifold_geometry(&context).unwrap(), paired);
     }
 }

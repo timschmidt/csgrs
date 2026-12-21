@@ -219,7 +219,7 @@ mod curve_receipts {
             assert_eq!(prism.certainty, GeometryCertainty::Approximate512Consumed);
             assert_eq!(prism.value.positions.len(), 8);
             assert_eq!(prism.value.triangles.len(), 12);
-            assert!(prism.value.is_closed_manifold());
+            assert!(prism.value.has_paired_indexed_edges().unwrap());
             for x in 0..=1 {
                 for y in 0..=1 {
                     for z in [0, height] {

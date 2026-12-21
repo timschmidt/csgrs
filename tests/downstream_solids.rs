@@ -278,7 +278,7 @@ fn assert_exact_cylinder_boolean(
     assert_eq!(outcome.certainty, GeometryCertainty::Certified, "{label}");
     let mesh = outcome.into_value();
     assert!(!mesh.triangles.is_empty(), "{label}: empty");
-    assert_certified_closed_manifold(&mesh, label);
+    assert_certified_paired_edges(&mesh, label);
     assert_boundary_matches_convex_operands(&mesh, left, right, operation, label);
     mesh
 }
@@ -596,7 +596,7 @@ fn planter_chamfer() -> TriangleMesh {
 #[test]
 fn planter_body_and_tray_admit_with_exact_measures() {
     let (body, p) = planter_dodecahedron();
-    assert_certified_closed_manifold(&body, "dodecahedron");
+    assert_certified_paired_edges(&body, "dodecahedron");
     // Inside out as authored: the signed volume is the negated dodecahedron
     // volume (15 + 7 sqrt 5)/4 a^3 with edge a = 2 s / phi.
     let phi = ((r(1) + sqrt(5)) / r(2)).expect("division");
@@ -620,7 +620,7 @@ fn planter_body_and_tray_admit_with_exact_measures() {
         &planter_box([-100, -100, -14], [100, 100, 20]),
         hypermesh::BooleanOp::Intersection,
     );
-    assert_certified_closed_manifold(&slab, "slab");
+    assert_certified_paired_edges(&slab, "slab");
     assert_eq!(strict_sign(&six_volume(&slab)), Sign::Positive);
     assert_bounds(
         &slab,
@@ -637,7 +637,7 @@ fn planter_body_and_tray_admit_with_exact_measures() {
     // The tray: hexagon areas (3 sqrt 3 / 2) R^2, so six times its volume is
     // 9 sqrt 3 ((155/4)^2 * 6 - (147/4)^2 * 4) = 259713 sqrt 3 / 8.
     let tray = planter_tray();
-    assert_certified_closed_manifold(&tray, "tray");
+    assert_certified_paired_edges(&tray, "tray");
     assert_eq!(euler_characteristic_and_components(&tray), (2, 1));
     assert_strictly_equal(&six_volume(&tray), &(q(259_713, 8) * sqrt(3)), "tray volume");
     // Vertices at 0, 60, ... 300 degrees: x reaches the circumradius and y
@@ -715,7 +715,7 @@ fn viral_planter_keeps_every_child() {
     let chamfer = planter_chamfer();
     let chamfered = strict_boolean(&planter, &chamfer, hypermesh::BooleanOp::Difference);
     assert!(same_triangle_rows(&planter, &chamfered));
-    assert_certified_closed_manifold(&chamfered, "planter");
+    assert_certified_paired_edges(&chamfered, "planter");
     assert_eq!(euler_characteristic_and_components(&chamfered).1, 1);
     let minus_p = -p.clone();
     assert_bounds(
@@ -764,7 +764,7 @@ fn viral_planter_keeps_every_child() {
     // volume of both.
     let tray = planter_tray();
     let scene = strict_boolean(&chamfered, &tray, hypermesh::BooleanOp::Union);
-    assert_certified_closed_manifold(&scene, "scene");
+    assert_certified_paired_edges(&scene, "scene");
     assert_eq!(euler_characteristic_and_components(&scene).1, 2);
     assert_certified_within(
         &six_volume(&scene),

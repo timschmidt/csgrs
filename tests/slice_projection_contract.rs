@@ -72,7 +72,7 @@ fn volume_six(mesh: &TriangleMesh) -> Real {
 /// Extrudes a 4-by-4 square with a centered 2-by-2 hole through height two.
 ///
 /// Checks area 12, certified construction, signed volume 24 and geometric
-/// manifold admission before returning the fixture.
+/// edge pairing before returning the fixture.
 fn hollow_prism() -> TriangleMesh {
     let outer = curve::square(4).unwrap();
     let hole = curve::translated(&curve::square(2).unwrap(), 1, 1).unwrap();
@@ -83,7 +83,7 @@ fn hollow_prism() -> TriangleMesh {
     assert_eq!(volume_six(&mesh.value), Real::from(144));
     assert!(
         mesh.value
-            .is_closed_manifold_geometry(&GeometryContext::STRICT.mesh_context())
+            .has_paired_geometric_edges(&GeometryContext::STRICT.mesh_context())
             .unwrap()
             .value
     );
@@ -92,7 +92,7 @@ fn hollow_prism() -> TriangleMesh {
 /// Checks the hollow section through area, two membership probes and re-extrusion.
 ///
 /// Height-three extrusion must be certified, have signed volume 36 and pass
-/// geometric manifold admission. Area and probes alone are not set equality.
+/// geometric edge pairing. Area and probes alone are not set equality.
 fn assert_hollow(region: &CurveRegion2) {
     assert_eq!(
         region.filled_area().unwrap(),
@@ -109,7 +109,7 @@ fn assert_hollow(region: &CurveRegion2) {
     assert_eq!(volume_six(&mesh.value), Real::from(216));
     assert!(
         mesh.value
-            .is_closed_manifold_geometry(&GeometryContext::STRICT.mesh_context())
+            .has_paired_geometric_edges(&GeometryContext::STRICT.mesh_context())
             .unwrap()
             .value
     );

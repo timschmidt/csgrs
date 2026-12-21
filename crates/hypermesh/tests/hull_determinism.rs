@@ -57,7 +57,7 @@ fn check_set(
     if !corners.iter().all(|p| hull.positions.contains(p)) {
         return Err("every independently known extreme point remains");
     }
-    if !hull.is_closed_manifold() {
+    if !hull.has_paired_indexed_edges().unwrap() {
         return Err("each hull edge occurs once in each direction");
     }
     let referenced = hull
