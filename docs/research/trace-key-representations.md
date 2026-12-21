@@ -1,5 +1,10 @@
 # Trace key representations
 
+The 17 November 2026 experiments below used the scope implementation
+at the time. The [current scope contract](../MIGRATIONS.md#hyperreal-dispatch-recording-scopes-2026-12-21)
+keeps identity keys during recording and merges by text when producing
+reports. The rejected key changes remain separate experiments.
+
 Content-keyed event recording is rejected on runtime even after its local memory
 screen passes. Borrowed report keys preserve outputs and reduce temporary bytes,
 but remain unadmitted: three original allocation-count accounts fail, and full

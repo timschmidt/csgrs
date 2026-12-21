@@ -16,9 +16,9 @@
 //! Storage and snapshot aggregation allocate without a total-work, memory or
 //! cancellation budget. Counters use ordinary u64 addition: overflow follows the
 //! build's overflow-check settings, not saturation or a typed exhausted outcome.
-//! RefCell borrow conflicts or inaccessible thread-local state can panic. Recording
-//! guards rely on same-thread, reverse-order destruction; their type does not
-//! enforce either rule. See RecordingGuard before managing scopes manually.
+//! RefCell borrow conflicts or inaccessible thread-local state can panic.
+//! Each [`RecordingGuard`] keeps its thread recording until dropped. Overlapping
+//! scopes share one collector and may end in any order.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
@@ -716,14 +716,14 @@ impl Hasher for DispatchHasher {
 /// and retains capacity when cleared; snapshot conversion owns text-based merging.
 type ActiveCounts = HashMap<ActiveDispatchKey, u64, BuildHasherDefault<DispatchHasher>>;
 
-/// Mutable recording flag and counters belonging to one thread.
+/// Active scope count and counters belonging to one thread.
 ///
 /// Default disables recording, creates an empty live map and zeroes statistics.
-/// A RefCell mediates access; reset methods preserve the flag and map capacity.
+/// A RefCell mediates access. Reset preserves the scope count and map capacity.
 #[derive(Default)]
 struct TraceState {
-    /// Whether recorder calls on this thread currently retain events/statistics.
-    recording: bool,
+    /// Number of guards created on this thread that have not been dropped.
+    active_scopes: usize,
     /// Live pointer-identity counts, merged by text only when reported.
     counts: ActiveCounts,
     /// Rational recorder statistics accumulated independently of the live label map.
@@ -734,36 +734,36 @@ thread_local! {
     /// Lazily initialized per-thread collector, initially disabled with empty counters.
     ///
     /// The thread_local expansion supplies access/initialization machinery. RefCell
-    /// borrowing checks remain active; this is not a cross-thread shared collector or
-    /// a synchronization primitive for moving RecordingGuard between threads.
+    /// borrowing checks remain active. Workers have independent collectors.
     static TRACE_STATE: RefCell<TraceState> = RefCell::new(TraceState::default());
 }
 
-/// Saved recording flag restored on destruction, intended for nested same-thread use.
+/// Keeps dispatch and rational counters enabled on the creating thread.
 ///
-/// recording_scope enables collection and stores the previous flag here. Drop
-/// writes that flag to the thread-local collector of the thread executing Drop;
-/// it does not clear counts. Use guards in reverse creation order on their origin
-/// thread, including during unwinding, or prefer with_recording.
+/// Each guard contributes one live scope, regardless of the order in which
+/// guards are dropped. Dropping the last guard stops collection and retains
+/// the counts. Forgetting a guard keeps recording enabled for the thread.
 ///
-/// The type contains only a bool, so its auto traits do not prevent moving it to
-/// another thread. Such a drop changes that other thread and leaves the origin
-/// enabled. Out-of-order drops can disable a live inner scope or leave recording
-/// enabled after all guards are gone. Forgetting a guard likewise skips restoration.
-/// These usages are not checked or converted into typed errors.
+/// Create a separate guard inside each worker. An owned guard cannot travel
+/// with a task to a different thread.
+///
+/// ```compile_fail,E0277
+/// use hyperreal::dispatch_trace::recording_scope;
+/// let guard = recording_scope();
+/// std::thread::spawn(move || drop(guard));
+/// ```
+#[must_use = "keep the guard alive while collecting events"]
 pub struct RecordingGuard {
-    /// Recording flag captured at scope entry; no thread identity or nesting token is stored.
-    previous: bool,
+    /// Borrow the standard guard's thread affinity without storing or locking a mutex.
+    _thread_bound: std::marker::PhantomData<std::sync::MutexGuard<'static, ()>>,
 }
 
-/// Restore the saved flag on the thread that executes destruction.
+/// End exactly this scope, also when unwinding.
 impl Drop for RecordingGuard {
-    /// Write previous to the current thread-local flag, leaving all counts intact.
-    ///
-    /// No originating-thread or nesting-order check is made. RefCell borrowing and
-    /// thread-local access retain their panic behavior, including during unwinding.
+    /// A guard stored in another thread-local can outlive the collector during
+    /// thread teardown. In that case there is no remaining state to update.
     fn drop(&mut self) {
-        TRACE_STATE.with(|state| state.borrow_mut().recording = self.previous);
+        let _ = TRACE_STATE.try_with(|state| state.borrow_mut().active_scopes -= 1);
     }
 }
 
@@ -780,28 +780,46 @@ pub fn reset() {
     });
 }
 
-/// Enable recording on the current thread and return a guard saving its prior flag.
+/// Enable recording on the current thread until the last guard is dropped.
 ///
-/// Existing counters remain intact, so nested or successive scopes accumulate.
-/// The guard must be dropped on this thread in reverse creation order; its type
-/// does not enforce this. An immediately discarded guard restores the flag at once.
-/// The call is not a reset, snapshot or resource-budget reservation.
+/// Existing counters remain intact. Scopes share events, so a single call to
+/// [`record`] increments its count once even with several live guards.
+///
+/// ```
+/// use hyperreal::dispatch_trace::{record, recording_scope, reset, take_trace};
+/// reset();
+/// let first = recording_scope();
+/// let second = recording_scope();
+/// record("demo", "query", "shared");
+/// drop(first);
+/// record("demo", "query", "shared");
+/// drop(second);
+/// record("demo", "query", "shared");
+/// assert_eq!(take_trace().path_count("demo", "query", "shared"), 2);
+/// ```
+///
+/// # Panics
+///
+/// Panics if the collector is inaccessible or already borrowed, or if the
+/// number of outstanding guards would exceed [`usize::MAX`].
 pub fn recording_scope() -> RecordingGuard {
-    let previous = TRACE_STATE.with(|state| {
+    TRACE_STATE.with(|state| {
         let mut state = state.borrow_mut();
-        let previous = state.recording;
-        state.recording = true;
-        previous
+        state.active_scopes = state
+            .active_scopes
+            .checked_add(1)
+            .expect("too many recording scopes");
     });
-    RecordingGuard { previous }
+    RecordingGuard {
+        _thread_bound: std::marker::PhantomData,
+    }
 }
 
 /// Run a closure with recording enabled on this thread, returning its value unchanged.
 ///
-/// A local guard restores the prior flag on normal return or unwinding; panics are
-/// not caught. Counts are neither cleared before the closure nor rolled back after
-/// a panic. Spawned threads have independent collectors and are not enabled by
-/// this scope. Manual guard misuse inside the closure is not prevented.
+/// Releases its own [`recording_scope`] on return or unwinding. A guard
+/// returned from the closure continues recording. Panics propagate and
+/// recorded events remain available. Workers have independent collectors.
 pub fn with_recording<T>(f: impl FnOnce() -> T) -> T {
     let _guard = recording_scope();
     f()
@@ -818,7 +836,7 @@ pub fn with_recording<T>(f: impl FnOnce() -> T) -> T {
 pub fn record(layer: &'static str, operation: &'static str, path: &'static str) {
     TRACE_STATE.with(|state| {
         let mut state = state.borrow_mut();
-        if state.recording {
+        if state.active_scopes != 0 {
             record_active(&mut state.counts, layer, operation, path);
         }
     });
@@ -826,7 +844,7 @@ pub fn record(layer: &'static str, operation: &'static str, path: &'static str) 
 
 /// Increment one live identity-keyed label count in the supplied mutable map.
 ///
-/// Does not check a recording flag; record owns that gate. A missing entry starts
+/// Does not check the scope count. The caller owns that gate. A missing entry starts
 /// at zero before ordinary u64 increment. Equal-text labels at different addresses
 /// can allocate distinct entries; overflow is neither checked into a Result nor
 /// saturated. This helper is cold/non-inlined but makes no measured cost guarantee.
@@ -904,7 +922,7 @@ fn record_common_factor(stats: &mut RationalTraceStats, divisor: &BigUint) {
 pub fn record_rational_temporary() {
     TRACE_STATE.with(|state| {
         let mut state = state.borrow_mut();
-        if state.recording {
+        if state.active_scopes != 0 {
             state.rational.temporary_rationals += 1;
         }
     });
@@ -918,7 +936,7 @@ pub fn record_rational_temporary() {
 pub fn record_rational_reduction(numerator: &BigUint, denominator: &BigUint) {
     TRACE_STATE.with(|state| {
         let mut state = state.borrow_mut();
-        if state.recording {
+        if state.active_scopes != 0 {
             state.rational.reductions += 1;
             update_peak(&mut state.rational, numerator);
             update_peak(&mut state.rational, denominator);
@@ -936,7 +954,7 @@ pub fn record_rational_reduction(numerator: &BigUint, denominator: &BigUint) {
 pub fn record_rational_gcd(left: &BigUint, right: &BigUint, divisor: &BigUint) {
     TRACE_STATE.with(|state| {
         let mut state = state.borrow_mut();
-        if !state.recording {
+        if state.active_scopes == 0 {
             return;
         }
         let stats = &mut state.rational;
@@ -970,7 +988,7 @@ pub fn record_rational_gcd(left: &BigUint, right: &BigUint, divisor: &BigUint) {
 pub fn record_rational_power_of_two_common_factor(shift: u64) {
     TRACE_STATE.with(|state| {
         let mut state = state.borrow_mut();
-        if !state.recording {
+        if state.active_scopes == 0 {
             return;
         }
         let stats = &mut state.rational;
@@ -1104,6 +1122,110 @@ pub fn take_trace() -> TraceSnapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Model a thread at the live-guard limit without leaking guards. Even
+    /// optimized builds must refuse one more scope before the count wraps.
+    #[cfg(panic = "unwind")]
+    #[test]
+    fn recording_scope_overflow_preserves_active_count() {
+        TRACE_STATE.with(|state| state.borrow_mut().active_scopes = usize::MAX);
+        let result = std::panic::catch_unwind(recording_scope);
+        let retained =
+            TRACE_STATE.with(|state| std::mem::take(&mut state.borrow_mut().active_scopes));
+        assert!(result.is_err());
+        assert_eq!(retained, usize::MAX);
+        let guard = recording_scope();
+        drop(guard);
+        TRACE_STATE.with(|state| assert_eq!(state.borrow().active_scopes, 0));
+    }
+
+    /// Keep a guard returned through a shorter scope. Check all five recorders
+    /// while it owns the only scope and again after dropping it.
+    #[test]
+    fn returned_recording_guard_owns_its_full_lifetime() {
+        let guard = with_recording(recording_scope);
+        reset();
+        let event = || {
+            let six = BigUint::from(6_u8);
+            let three = BigUint::from(3_u8);
+            record("scope", "test", "event");
+            record_rational_temporary();
+            record_rational_reduction(&six, &three);
+            record_rational_gcd(&six, &three, &three);
+            record_rational_power_of_two_common_factor(1);
+        };
+        event();
+        let active = take_trace();
+        drop(guard);
+        event();
+        let idle = take_trace();
+        assert_eq!(active.dispatch.len(), 1);
+        assert_eq!(active.path_count("scope", "test", "event"), 1);
+        assert_eq!(
+            active.rational,
+            RationalTraceStats {
+                temporary_rationals: 1,
+                reductions: 1,
+                gcds: 1,
+                common_factors: CommonFactorBuckets {
+                    power_of_two: 1,
+                    small: 1,
+                    ..Default::default()
+                },
+                gcd_operand_widths: GcdOperandWidthBuckets {
+                    both_u64: 1,
+                    ..Default::default()
+                },
+                peak_operand_bits: 3,
+            }
+        );
+        assert!(idle.dispatch.is_empty());
+        assert_eq!(idle.rational, RationalTraceStats::default());
+    }
+
+    /// Dropping the oldest of three guards before an unwind must leave the
+    /// middle scope recording. Its last drop disables later events.
+    #[cfg(panic = "unwind")]
+    #[test]
+    fn overlapping_recording_guards_survive_unwind() {
+        reset();
+        let oldest = recording_scope();
+        let middle = recording_scope();
+        let result = std::panic::catch_unwind(move || {
+            with_recording(|| {
+                drop(oldest);
+                record("scope", "test", "unwinding");
+                panic!("leave the innermost recording scope");
+            });
+        });
+        assert!(result.is_err());
+        record("scope", "test", "surviving");
+        drop(middle);
+        record("scope", "test", "idle");
+        let report = take_trace();
+        assert_eq!(report.dispatch.len(), 2);
+        assert_eq!(report.path_count("scope", "test", "unwinding"), 1);
+        assert_eq!(report.path_count("scope", "test", "surviving"), 1);
+    }
+
+    /// Initialize storage for a guard before its collector. On hosts that
+    /// destroy locals in reverse order the guard then outlives the collector.
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn recording_guard_can_drop_during_thread_teardown() {
+        thread_local! {
+            /// Keep one guard until the worker's thread-local destructors run.
+            static HELD: RefCell<Option<RecordingGuard>> = const { RefCell::new(None) };
+        }
+        let report = std::thread::spawn(|| {
+            HELD.with(|slot| *slot.borrow_mut() = Some(recording_scope()));
+            record("worker", "event", "before-exit");
+            take_trace()
+        })
+        .join()
+        .unwrap();
+        assert_eq!(report.path_count("worker", "event", "before-exit"), 1);
+    }
 
     /// Check disabled recording, repeated-path aggregation and draining after one scope.
     ///

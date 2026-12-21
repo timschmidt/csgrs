@@ -1,5 +1,10 @@
 # Trace materialization pilot
 
+This 17 November 2026 study measured two alternatives to the report
+collector. The later [recording scope change](../MIGRATIONS.md#hyperreal-dispatch-recording-scopes-2026-12-21)
+keeps the original collector. The measurements below apply to the
+listed revisions.
+
 Two isolated collector alternatives preserve complete outputs but fail the local
 cost screen. Neither implementation is retained. The independent regression
 for ordered, content-keyed snapshots and clearing `take()` behavior is retained;

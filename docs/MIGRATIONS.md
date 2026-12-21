@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperreal dispatch recording scopes (2026-12-21)
+
+With `dispatch-trace` enabled, `RecordingGuard` now stays on the thread
+that called `recording_scope()`. It no longer implements `Send`. Create a
+guard inside each worker and return an owned `TraceSnapshot` to the caller.
+End the scope before an `.await` if the future needs to be `Send`.
+
+Keep the guard alive for the work being measured. Overlapping scopes
+share one set of counters. Dropping a guard in any order leaves recording
+enabled until the last guard drops, including when `with_recording`
+returns a guard. Previously an early drop could suppress active events
+and count later unrelated work. Recollect any traces affected by that
+ordering. Use `reset()` to discard earlier counts or `take_trace()` to
+retrieve and clear them. Neither operation ends a live scope.
+
 ## Hypersolve residual report queries (2026-12-20)
 
 `CandidateCertificationReport` retains the counters computed at replay.

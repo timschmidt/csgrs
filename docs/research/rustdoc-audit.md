@@ -44261,6 +44261,60 @@ Local evidence branch `rustdoc-ledger-entries-20261221` at
 `c4f168a16d9c753153135c2c9268d4b5c158a314` retains `docs/evidence/2026-12-21-ledger-entries`
 (6 files, 86,410 bytes, digest `ab98f1808767c664e8f708315e2a752a889f9ed429521d8b97da070b4ff446b1`).
 
+## Hyperreal trace scope ownership (21 December 2026)
+
+At `0f36dd16b71df80c075ac183ed88631034d65a63`, reproduced three failures
+of `crates/hyperreal/src/dispatch_trace.rs` (P4, P10, P35–P37).
+Returning a guard from `with_recording` discarded the active event
+and admitted an idle one. Moving a guard to a worker disabled its
+own active scope and left the caller recording. A guard stored in a
+thread-local initialized before the collector aborted during worker
+teardown on this host.
+
+Count live scopes instead of restoring a saved flag. Admission checks
+for count overflow before modifying the state. All five recording
+gates consult the same count. Destruction ignores an already destroyed
+collector. The guard is now thread-bound and retains Sync.
+`docs/MIGRATIONS.md` describes the Send change and the need to
+recollect affected reports. Verified the updated digest in
+`docs/research/rustdoc-integration-status.json` after the scope
+test detected the previous guide hash.
+
+Reviewed `docs/research/trace-materialization-pilot.md`,
+`docs/research/trace-key-representations.md` and
+`docs/research/trace-borrowed-runtime.md`. Linked the scope change
+and verified all three pinned records. The batch and incremental
+alternatives still fail 68 and 88 accounts. The content-keyed table
+fails 32, then zero after preallocation, but loses all 96 active
+timing pairs. The borrowed collector still fails three allocation
+accounts. Its 4,096-unique-label snapshot medians increased 6.34%
+and 7.31%. Rechecked historical summaries without rerunning timings.
+No change to key identity, report grouping or arithmetic.
+
+The returned guard and unwind fixtures failed on the parent, as did
+the isolated teardown process. The new overflow witness preserves
+the full count and checks fresh entry. The worker transfer probe
+now fails compilation with E0277. Passed 14 debug owner tests under
+both feature modes, 13 optimized and 14 with Rust 1.95.0, plus the
+positive and compile-fail doctests. Passed the Lehmer trace in each
+mode, four orientation count tests, the Hyperevolution consumer
+and five benchmark driver checks. Complete optimized Hyperreal,
+Hyperlimit and Hypertri reports matched the parent and the tracked
+snapshots byte for byte. The WASI Preview 1 overlap probe passed
+under Node 24.22.2 with its experimental WASI warning. Worker
+destruction was exercised natively.
+
+Focused Clippy and formatting passed. The two warning-denied private
+builds show direct prose on 123 of 159 collector items, with the
+remaining 36 derived. Verified rendered derived descriptions across
+the library (273 and 307) and matched 1,079 and 1,149 expanded test
+registrations to the binaries. WASI library checks and private docs
+passed. No performance or full-workflow claim.
+
+Local evidence branch `rustdoc-trace-scopes-20261221` at
+`4f249790fffa3356cb90d355e42767d190ded4d9` retains `docs/evidence/2026-12-21-trace-scopes`
+(42 files, 161,450 bytes, digest `70dfa92aefd0ac6bbb8fe7ea18f06922d9dea593ed91e57e7b4772834d2cbc34`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

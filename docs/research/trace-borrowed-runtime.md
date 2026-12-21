@@ -1,5 +1,10 @@
 # Borrowed trace keys: runtime qualification remains open
 
+This 17 November 2026 record concerns collector cost and cleanup when
+aggregation unwinds. See the [recording scope migration](../MIGRATIONS.md#hyperreal-dispatch-recording-scopes-2026-12-21)
+for later changes to overlapping guards and thread ownership. Those
+changes do not qualify the borrowed collector.
+
 Borrowed report keys remain unadmitted. They reduce temporary bytes, but the
 completed-workload timing screen shows higher median times for large unique-label
 reports. A shared-input diagnostic retains that signal. These observations do
