@@ -2,16 +2,31 @@
 
 ## Status and purpose
 
-CSGRS now has a native-`Real` regular-grid Surface Nets path. Exact shifted
-samples are passed to Hypermesh, which performs sign decisions, edge
-interpolation, cell centroids, diagonal selection, and triangle-degeneracy
-checks without lowering construction data to `f32` or `f64`. The result is exact
-triangle geometry for a sampled topology proposal.
+**Open as of 21 December 2026.** The public `sdf` feature provides
+[`solid::sdf_expr` and `solid::sdf_expr_with_context`](../src/solid.rs).
+The [sampler](../src/implicit/sdf.rs) evaluates the expression strictly,
+subtracts the iso value at every grid point and passes native `Real` samples
+to [Hypermesh Surface Nets](../crates/hypermesh/src/surface_nets.rs).
+The context controls meshing decisions and any requested diagnostic
+comparisons. A certified receipt covers those decisions on the sampled
+model. The mesh can be open at the grid boundary. The optional binary32
+diagnostic preview has no role in extraction.
 
-That removes the primitive-float precision ceiling. It does **not** prove that a
-finite regular grid captured the zero set of the continuous field. This plan
-defines the additional work required for a certified path that either returns a
-proof-bearing mesh or an explicit blocker.
+The [sampled sphere regression](../tests/sdf_tpms_diagnostics.rs) shows
+why a separate field certificate is needed. For the sphere of radius 1/2
+centered at (1, 1, 1) in the cube [0, 2]³, all eight corner values are
+11/4. The 2 × 2 × 2 grid yields a successful empty mesh. The 3 × 3 × 3
+grid samples the negative center and yields twelve triangles. Each vertex
+is displaced by 1/12 along each axis from the center, so its squared
+distance is 1/48, well inside the sphere's squared radius of 1/4.
+Both runs have certified sampled decisions.
+
+The [dual contour regression](../crates/hypersdf/tests/contour_evidence.rs)
+also shows that an empty crossing table can conceal a surface. A nonlinear
+cell needs evidence excluding zero throughout its interior before handoff.
+Dual contour readiness allows further validation. Gradient projections
+remain lossy proposals even when every primitive calculation succeeds.
+Neither report supplies the continuous correspondence required below.
 
 ## Certification target
 
@@ -57,16 +72,16 @@ into a dedicated adapter crate rather than reversing that dependency.
 
 ## Proposed API contract
 
-Add a fallible API alongside the existing sampled API. A representative shape
-is:
+The following sketch describes a proposed fallible constructor. It has
+no implementation in the current public API.
 
 ```rust,ignore
-pub fn try_sdf_expr_certified(
+pub fn sdf_expr_certified(
     expression: SdfExpr,
     domain: Aabb,
     iso: Real,
     options: CertifiedSdfMeshingOptions,
-) -> Result<CertifiedSdfMeshOutcome, CertifiedSdfMeshingError>;
+) -> Result<CertifiedSdfMeshOutcome, ValidationError>;
 ```
 
 `CertifiedSdfMeshingOptions` should include:
@@ -94,6 +109,7 @@ every domain-boundary cell must exclude zero. Later policies may add
 - retained certificate or a stable certificate digest suitable for replay;
 - an optional sampled proposal report kept explicitly separate.
 
+Preserve typed meshing blockers and their sources in the modeling error.
 Blockers should identify at least unsupported intervals, unknown sample or cell
 signs, non-regular cells, nonsmooth CSG ties, zero regions, multiple or
 unisolated edge roots, ambiguous face/interior topology, boundary intersection,
@@ -208,7 +224,13 @@ triangles. Hypermesh must then verify:
 - directed edge use is balanced;
 - the result is closed when `RequireEnclosed` is selected;
 - orientation agrees with the field’s negative-inside convention;
-- the result passes strict PWN intake via `polygon_soup`.
+- a nonempty closed result passes strict piecewise-winding-number (PWN)
+  intake via [`polygon_soup`](../crates/hypermesh/src/mesh.rs).
+
+PWN intake checks an oriented triangle chain. Embeddedness, manifoldness
+and agreement with the field need their own evidence. For an empty result,
+retain a proof of field exclusion across the entire requested domain.
+An empty sampled mesh alone cannot supply that proof.
 
 Hypermesh validation certifies the emitted mesh, but it does not replace the
 field-correspondence certificate. Both statuses must survive in the public

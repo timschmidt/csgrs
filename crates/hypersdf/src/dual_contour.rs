@@ -16,7 +16,7 @@ use hyperreal::Real;
 use crate::expr::SdfExpr;
 use crate::gradient::{SdfGradientReport, gradient_expr_point, normal_from_gradient_report};
 use crate::primitive::SdfPrimitive;
-use crate::sampling::{SdfGridSampleSign, SdfGridSamplingReport, SdfPreviewSample};
+use crate::sampling::{SdfGridSampleSign, SdfGridSamplingReport, finite_sample_value};
 use crate::status::{SdfEvidenceStatus, SdfGradientStatus, SdfMetricStatus, SdfNormalStatus};
 
 /// Source route used to build a dual-contouring proposal report.
@@ -324,7 +324,7 @@ impl SdfDualContouringReport {
     pub fn non_finite_sample_count(&self) -> usize {
         self.samples
             .iter()
-            .filter(|sample| sample.primitive_value.is_none())
+            .filter(|sample| finite_sample_value(sample.primitive_value).is_none())
             .count()
     }
 
@@ -333,7 +333,9 @@ impl SdfDualContouringReport {
         self.crossings.len()
     }
 
-    /// Number of cells with active crossings.
+    /// Count every cell except those classified as inactive. This includes
+    /// ambiguous and degenerate cases and cells with unresolved signs or
+    /// interiors, even when there are no sampled edge crossings.
     pub fn active_cell_count(&self) -> usize {
         self.cells
             .iter()
@@ -409,7 +411,7 @@ impl SdfDualContouringReport {
                 || !sample.sign.is_known()
                 || sample.sign.is_zero()
                 || sample.primitive_value.is_none()
-                || sample.primitive_value != finite_sample_value(raw)
+                || sample.primitive_value != finite_sample_value(raw.value)
             {
                 return false;
             }
@@ -704,16 +706,11 @@ fn build_sample_records(
                 grid_index,
                 point: sample.point.clone(),
                 exact_value,
-                primitive_value: finite_sample_value(sample),
+                primitive_value: finite_sample_value(sample.value),
                 sign,
             }
         })
         .collect()
-}
-
-/// Read a finite stored value for the preview. Missing or nonfinite values yield None.
-fn finite_sample_value(sample: &SdfPreviewSample) -> Option<f64> {
-    sample.value.filter(|value| value.is_finite())
 }
 
 /// Visit each forward grid edge once and attach any constructed root and certified normal to its

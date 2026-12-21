@@ -1,9 +1,8 @@
 # HyperSDF performance and reference audit
 
-This audit maps every reference in the crate README to the implementation surface that
-can use it without weakening Hyper's exact-evidence boundary. Timings are Criterion
-estimates from an optimized local build on 2026-07-15; they are comparative evidence,
-not portable latency promises.
+The reference mapping and first timing table describe the 15 July 2026
+implementation. Later measurements refer to their own workloads. The
+historical estimates do not measure today's validation or projection costs.
 
 ## Retained changes
 
@@ -136,14 +135,30 @@ slower sample, preventing ambient machine drift from being mistaken for an API c
 
 ## Derived contour report summaries
 
-Dual- and gradient-contouring reports now retain their source rows and blockers
-without separately stored copies of vector lengths, filtered counts, or
-`validation_handoff_ready`. Count methods derive diagnostics from the evidence,
-and `is_validation_ready` is exactly `blockers.is_empty()`. The reports therefore
-remove those corresponding contradictory public states.
+The measured change replaced stored vector lengths, filtered counts and
+`validation_handoff_ready` with queries over the retained report. At that
+revision an empty blocker list was sufficient for the readiness query.
 
 Serialized 100-sample Criterion gates found no regression. The exact affine
 dual-contouring report moved from a 6.9938 us median to 7.0002 us; Criterion
 reported no change (`p = 0.87`). The gradient-contouring projection report
 moved from 5.5655 us to 5.5759 us (+0.19% by medians); Criterion kept the
 change within its noise threshold.
+
+### Current contract, 21 December 2026
+
+[`SdfDualContouringReport::is_validation_ready`](src/dual_contour.rs)
+requires exact field replay, nonzero grid pitches, consistent samples,
+matching shared crossings and resolved cell records. It walks the grid and
+can require strict scalar refinement for an opaque pitch. This structural
+check cannot authenticate edited source evidence or certify a mesh.
+[`SdfGradientContourReport::is_validation_ready`](src/gradient_contour.rs)
+always returns false because its gradients come from primitive samples.
+
+Both reports count missing and nonfinite values in their own sample rows.
+The [mesh preview](src/mesh.rs) counts crossings from finite endpoints at
+the stored precision before conversion to binary32. Its consistency check
+visits the retained output vertices as well as the samples and indices.
+The [contour tests](tests/contour_evidence.rs) cover stale summaries,
+partial cell bounds and scaled projections. The July measurements cannot
+establish the cost of those checks.

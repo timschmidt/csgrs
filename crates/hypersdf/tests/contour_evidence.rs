@@ -67,6 +67,7 @@ fn inactive_edges_require_a_whole_cell_exclusion() {
             .dual_contouring_report_from_grid(grid(), SdfSamplingPrecision::F64)
             .unwrap();
         assert!(report.crossings.is_empty());
+        assert_eq!(report.active_cell_count(), usize::from(!ready));
         assert_eq!(report.is_validation_ready(), ready);
         assert_eq!(
             report
@@ -135,6 +136,9 @@ fn unknown_corners_do_not_form_inactive_cells() {
         hypersdf::SdfDualCellTopologyStatus::Unknown
     );
     let gradient = hypersdf::SdfGradientContourReport::from_signed_grid_samples(samples);
+    assert_eq!(dual.active_cell_count(), 1);
+    assert_eq!(gradient.active_cell_count(), 1);
+    assert_eq!(gradient.rejected_projection_count(), 1);
     assert_eq!(
         gradient.projections[0].filter_status,
         hypersdf::SdfContourProjectionFilterStatus::UnknownSigns
@@ -382,4 +386,187 @@ fn nonzero_exact_steps_do_not_depend_on_preview_precision() {
         report.cells[0].proposal_vertex.as_ref().unwrap().x,
         hyperreal::Real::one()
     );
+}
+
+/// A single unusable corner removes just its X edge from the four crossings
+/// of x = 1. A finite binary64 endpoint can still exceed the backend range.
+#[test]
+fn preview_crossings_require_two_finite_endpoints() {
+    let grid = Sdf::new(SdfExpr::x().offset(1.into()))
+        .sample_grid_preview(grid(), SdfSamplingPrecision::F64)
+        .unwrap();
+    for (index, value, crossings) in [
+        (0, Some(f64::NEG_INFINITY), 3),
+        (1, Some(f64::INFINITY), 3),
+        (0, Some(f64::NAN), 3),
+        (0, None, 3),
+        (0, Some(-f64::MAX), 4),
+    ] {
+        let mut input = grid.clone();
+        input.samples.samples[index].value = value;
+        let mesh = SdfMeshPreviewReport::surface_nets_diagnostic(input);
+        assert_eq!(mesh.crossing_edge_count, crossings, "{value:?}");
+        assert_eq!(mesh.non_finite_output_count, 1);
+        assert!(mesh.vertices.is_empty() && mesh.triangles.is_empty());
+    }
+}
+
+/// Report rows are editable after construction. Each nonfinite or missing
+/// scalar must count once, independent of the original sample summary.
+#[test]
+fn preview_counts_follow_edited_contour_values() {
+    let field = Sdf::new(SdfExpr::x().offset(1.into()));
+    let mut dual = field
+        .dual_contouring_report_from_grid(grid(), SdfSamplingPrecision::F64)
+        .unwrap();
+    let mut gradient = field
+        .gradient_contouring_report_from_grid(grid(), SdfSamplingPrecision::F64)
+        .unwrap();
+    for (i, value) in [
+        Some(f64::NAN),
+        Some(f64::INFINITY),
+        Some(f64::NEG_INFINITY),
+        None,
+        Some(f64::MAX),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        dual.samples[i].primitive_value = value;
+        gradient.samples[i].value = value;
+    }
+    assert_eq!(
+        (
+            dual.non_finite_sample_count(),
+            gradient.non_finite_sample_count()
+        ),
+        (4, 4)
+    );
+}
+
+/// Multiplying x − 1/2 by a finite power of two preserves its affine root.
+/// The two endpoint values and the slope fit even when their difference,
+/// the eight-corner sums or the squared gradient leave binary64 range.
+#[test]
+fn preview_projection_preserves_scaled_planes() {
+    for exponent in [0, 600, -600, 1023] {
+        let scale = 2.0_f64.powi(exponent);
+        let half = hyperreal::Real::try_from(0.5).unwrap();
+        let field = Sdf::new(
+            SdfExpr::x()
+                .offset(half)
+                .mul_expr(SdfExpr::constant(hyperreal::Real::try_from(scale).unwrap())),
+        );
+        let report = field
+            .gradient_contouring_report_from_grid(grid(), SdfSamplingPrecision::F64)
+            .unwrap();
+        let row = &report.projections[0];
+        assert_eq!(row.projected_point, Some([0.5, 1., 1.]), "2^{exponent}");
+        assert_eq!(row.averaged_gradient, Some([scale, 0., 0.]));
+        assert_eq!(row.averaged_value, Some(scale / 2.));
+        assert_eq!(report.finite_gradient_count(), 8);
+        assert!(row.is_kept());
+        assert!(!report.is_validation_ready());
+    }
+}
+
+/// For f(x) = x/2 the central slope remains one half even when the
+/// distance between the two representable endpoints exceeds binary64.
+#[test]
+fn preview_central_stencil_handles_wide_spacing() {
+    let mut volume = grid();
+    let large = hyperreal::Real::try_from(2.0_f64.powi(1023)).unwrap();
+    volume.origin.x = -&large;
+    volume.step.x = large;
+    volume.dimensions[0] = 3;
+    let field =
+        Sdf::new(SdfExpr::x().mul_expr(SdfExpr::constant(hyperreal::Real::try_from(0.5).unwrap())));
+    let report = field
+        .gradient_contouring_report_from_grid(volume, SdfSamplingPrecision::F64)
+        .unwrap();
+    assert_eq!(report.gradients.len(), 12);
+    for row in &report.gradients {
+        assert_eq!(row.gradient, Some([0.5, 0., 0.]), "{:?}", row.grid_index);
+    }
+}
+
+/// A y-plane with only one representable x face cannot be projected
+/// using that face as if it were the entire cell.
+#[test]
+fn preview_projection_requires_all_corner_positions() {
+    let mut volume = grid();
+    volume.origin.x = hyperreal::Real::try_from(2.0_f64.powi(1022)).unwrap();
+    volume.step.x = hyperreal::Real::try_from(f64::MAX).unwrap();
+    let report = Sdf::new(SdfExpr::y().offset(1.into()))
+        .gradient_contouring_report_from_grid(volume, SdfSamplingPrecision::F64)
+        .unwrap();
+    let row = &report.projections[0];
+    assert_eq!(
+        row.filter_status,
+        hypersdf::SdfContourProjectionFilterStatus::NonFiniteProjection
+    );
+    assert!(row.projected_point.is_none());
+    assert!(
+        report
+            .blockers
+            .contains(&hypersdf::SdfGradientContourBlocker::NonFiniteProjection)
+    );
+    assert_eq!(report.kept_projection_count(), 0);
+}
+
+/// Both faces and their midpoint fit. Adding the faces first would overflow.
+#[test]
+fn preview_projection_preserves_large_finite_centers() {
+    let mut volume = grid();
+    let large = 2.0_f64.powi(1023);
+    volume.origin.x = hyperreal::Real::try_from(large).unwrap();
+    volume.step.x = hyperreal::Real::try_from(large / 2.).unwrap();
+    let report = Sdf::new(SdfExpr::y().offset(1.into()))
+        .gradient_contouring_report_from_grid(volume, SdfSamplingPrecision::F64)
+        .unwrap();
+    let row = &report.projections[0];
+    assert_eq!(row.center, [1.25 * large, 1., 1.]);
+    assert_eq!(row.projected_point, Some(row.center));
+    assert!(row.is_kept());
+}
+
+/// Neither a kept flag nor an old point survives a nonfinite or out-of-cell edit.
+#[test]
+fn preview_kept_count_requires_a_finite_point_in_the_cell() {
+    let mut report = Sdf::new(SdfExpr::x().offset(1.into()))
+        .gradient_contouring_report_from_grid(grid(), SdfSamplingPrecision::F64)
+        .unwrap();
+    assert_eq!(report.kept_projection_count(), 1);
+    for x in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 3.] {
+        report.projections[0].projected_point = Some([x, 1., 1.]);
+        assert_eq!(report.kept_projection_count(), 0);
+        assert_eq!(report.rejected_projection_count(), 1);
+        assert!(!report.is_self_consistent());
+    }
+}
+
+/// A retained vertex needs finite coordinates and its finite grid-space normal.
+/// The metric label must remain the one attached to the source samples.
+#[test]
+fn preview_mesh_consistency_checks_output_rows_and_labels() {
+    let mesh = Sdf::new(SdfExpr::x().offset(1.into()))
+        .mesh_preview_from_grid(grid(), SdfSamplingPrecision::F64)
+        .unwrap();
+    assert_eq!(mesh.vertices.len(), 1);
+    assert!(mesh.is_self_consistent());
+    let mut bad = mesh.clone();
+    bad.vertices[0].position[1] = f32::NAN;
+    assert!(!bad.is_self_consistent());
+    for normal in [None, Some([0., f32::INFINITY, 1.])] {
+        let mut bad = mesh.clone();
+        bad.vertices[0].normal = normal;
+        assert!(!bad.is_self_consistent());
+    }
+    let mut bad = mesh.clone();
+    bad.normal_status = hypersdf::SdfPreviewNormalStatus::NotGenerated;
+    assert!(!bad.is_self_consistent());
+    let mut bad = mesh;
+    bad.metric_status = hypersdf::SdfMetricStatus::SampledApproximation;
+    assert_ne!(bad.metric_status, bad.grid_samples.samples.metric_status);
+    assert!(!bad.is_self_consistent());
 }

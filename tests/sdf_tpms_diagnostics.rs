@@ -496,3 +496,51 @@ fn sdf_reports_exterior_and_unresolved_edge_parameters_separately() {
         assert!(matches!(error, ValidationError::SurfaceNets(source) if source == expected));
     }
 }
+
+/// The radius-1/2 sphere lies strictly inside [0,2]³. Sampling just the
+/// corners misses it. Adding the center exposes six sign-changing edges,
+/// whose linear roots are 1/4 from the center. Each cell averages three
+/// such points, giving coordinate offsets of 1/12 on the sampled mesh.
+#[test]
+fn certified_sample_signs_do_not_certify_field_coverage() {
+    let sample = |n| {
+        let outcome = solid::sdf_expr_with_context(
+            SdfExpr::sphere(hp3(1., 1., 1.), q(1, 4)),
+            (n, n, n),
+            p3(0., 0., 0.),
+            p3(2., 2., 2.),
+            Real::zero(),
+            csgrs::GeometryContext::STRICT,
+            solid::SampleOptions::with_diagnostics(),
+        )
+        .unwrap();
+        assert_eq!(outcome.certainty, csgrs::GeometryCertainty::Certified);
+        let sample = outcome.value;
+        (sample.mesh, sample.diagnostics.unwrap())
+    };
+
+    let (coarse, corners) = sample(2);
+    assert_eq!(corners.positive_sample_count, 8);
+    assert_eq!(corners.min_finite_value, Some(q(11, 4)));
+    assert_eq!(corners.crossing_cell_count, 0);
+    assert!(coarse.positions.is_empty() && coarse.triangles.is_empty());
+
+    let (fine, refined) = sample(3);
+    assert_eq!(refined.negative_sample_count, 1);
+    assert_eq!(refined.positive_sample_count, 26);
+    assert_eq!(refined.min_finite_value, Some(q(-1, 4)));
+    assert_eq!(refined.crossing_cell_count, 8);
+    assert_eq!(fine.positions.len(), 8);
+    assert_eq!(fine.triangles.len(), 12);
+    assert!(fine.has_paired_indexed_edges().unwrap());
+    for x in [11, 13] {
+        for y in [11, 13] {
+            for z in [11, 13] {
+                assert!(
+                    fine.positions
+                        .contains(&HPoint3::new(q(x, 12), q(y, 12), q(z, 12)))
+                );
+            }
+        }
+    }
+}

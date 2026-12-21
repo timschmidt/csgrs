@@ -45041,6 +45041,58 @@ Local evidence branch `rustdoc-field-storage-20261221` at
 `5e6ca94f9fb56f40463e2e9abdab4290bec1bd12` retains `docs/evidence/2026-12-21-field-storage`
 (52 files, 1,168,254 bytes, digest `158bb4e6957fe42389583ac54d2109d49a06876afdfabb047bd6f382f4f30187`).
 
+## HyperSDF preview range and sampled field coverage (21 December 2026)
+
+Read `crates/hypersdf/PERFORMANCE.md` and
+`docs/fully-certified-sdf-meshing-plan.md` in full. The former described
+a historical readiness query as current. The latter needed a distinction
+between exact coordinates, policy-qualified sample decisions, closed
+triangle chains and correspondence with a continuous field. The certified
+constructor remains a proposal. Updated both documents and reviewed
+`src/implicit/sdf.rs` through the expression, callback and preview paths
+(P6, P9, P19, P26, P29, P35 and P37).
+
+On `1f8cdf341` the 70 focused baseline cases passed. Eight added cases
+failed. Multiplying x − 1/2 by 2^600 moved a proposed root to 1 because
+the squared norm overflowed. At 2^−600 the nonzero gradient looked zero.
+A central stencil returned zero for a slope of 1/2, representable faces
+produced an infinite center and a missing face still allowed projection.
+An infinite endpoint counted as a mesh crossing. Edited contour counts,
+kept positions and mesh output checks missed invalid floats.
+
+Reviewed the sampling and contour implementations in
+`crates/hypersdf/src/sampling.rs`, `crates/hypersdf/src/mesh.rs`,
+`crates/hypersdf/src/dual_contour.rs` and
+`crates/hypersdf/src/gradient_contour.rs`. The preview adapters now share
+a finite-value check. The gradient route rescales exceptional differences,
+averages and projection steps, requires complete corner positions for
+projection and checks kept points against their bounds. These binary64
+calculations still admit rounding and cancellation. They provide no
+certified approximation bound. Updated `crates/hypersdf/README.md`,
+`crates/hypersdf/CHANGELOG.md` and `docs/MIGRATIONS.md`.
+
+Read and extended `crates/hypersdf/tests/contour_evidence.rs`. A hidden
+interior or unknown sign can count as active without any sampled crossing.
+In `tests/sdf_tpms_diagnostics.rs` a radius-1/2 sphere centered in [0, 2]³
+gives a certified empty sampled mesh from the corners. With the center
+sampled, checked all eight vertices independently at coordinates 11/12
+or 13/12, twelve triangles and indexed edge pairing. This witnesses the
+limit of the sampled contract even under strict decisions.
+
+Rust 1.95 passed 195 minimal and 262 all-feature Hypersdf tests, 78 WASI
+cases and 22 downstream release cases. Formatting, affected Clippy and
+512 instrumented runs per contour fuzz target passed. Private inventories
+checked 263/307 fields. Only derived members lacked direct descriptions,
+with 232/257 rendered checks passing. Verified 74/87 public exports,
+including seven linked enclosure pages in the all-feature build. Matched
+22 and 10 documented expanded tests to the two harnesses and checked the
+ordinary private test items. Five Criterion workloads ran for 30 samples
+each. No comparative timing claim or full workflow qualification.
+
+Local evidence branch `rustdoc-sdf-previews-20261221` at
+`ad897af68c498941bdf9dcc34b0033833e24f550` retains `docs/evidence/2026-12-21-sdf-previews`
+(52 files, 493,796 bytes, digest `fbfcdb2c2006a968920fcdc6786112d51e20c6874319455cf928d5fe186039b7`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

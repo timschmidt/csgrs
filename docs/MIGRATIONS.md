@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypersdf preview reports (2026-12-21)
+
+Regenerate stored gradient proposals and their connectivity when comparing
+extreme scales. Wide finite differences, corner averages and the linearized
+projection can now recover finite results. A missing corner position blocks
+projection with `NonFiniteProjection`. A kept row must still have a finite
+point inside its reported cell when queried.
+
+Both contour reports count missing and nonfinite sample rows. Mesh preview
+crossing counts require two finite endpoints at the stored precision.
+The mesh consistency check also inspects output positions, normals and
+metric labels. These changes affect preview diagnostics only. Replaying
+the field remains necessary for claims about the continuous zero set.
+
 ## Hypersolve selected polynomial storage (2026-12-21)
 
 Add `SelectedPolynomialArithmeticError::StorageUnavailable` to exhaustive

@@ -4,6 +4,11 @@
 
 Initial release.
 
+- Gradient previews handle wide differences, overflowing corner sums and
+  gradients whose squared norm overflows or underflows. Projection requires
+  all eight corner positions. Contour counts and mesh consistency checks
+  now detect nonfinite values in edited rows.
+
 - Dual contour reports identify a collapsed grid axis separately from an
   undecided layer spacing. Both block volume handoff. Negative steps and
   exact steps smaller than the preview precision remain usable.

@@ -61,7 +61,7 @@ impl SdfGridSampleSign {
 
     /// Read the sign of a finite preview value at its stored precision.
     pub(crate) fn from_primitive(value: Option<f64>) -> Self {
-        let Some(value) = value.filter(|value| value.is_finite()) else {
+        let Some(value) = finite_sample_value(value) else {
             return Self::Unknown;
         };
         if value < 0.0 {
@@ -104,6 +104,12 @@ pub struct SdfPreviewSample {
     /// `F32` samples are widened after `Real::to_f32_lossy` so reports can
     /// store one scalar field while preserving the requested precision.
     pub value: Option<f64>,
+}
+
+/// Read a stored preview scalar, treating missing values, NaNs and both infinities
+/// as unavailable even when a public sample row has been edited.
+pub(crate) fn finite_sample_value(value: Option<f64>) -> Option<f64> {
+    value.filter(|value| value.is_finite())
 }
 
 /// Report returned by preview sampling.

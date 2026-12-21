@@ -218,6 +218,9 @@ topology. Classification and preview APIs retain their separate report contracts
   declared precision. Sign counts come from the field before conversion,
   so rounding a positive value to zero leaves it in the positive count.
 - `mesh_preview_from_grid` runs Surface Nets diagnostics over a preview grid.
+  Crossing counts use finite values at the stored precision. A finite
+  binary64 value can contribute to a crossing even if it exceeds the
+  binary32 range and prevents preview extraction.
 - `dual_contouring_report_from_grid` and
   `gradient_contouring_report_from_grid` retain sampled crossings, proposed
   vertices, connectivity, validation readiness, and blockers.
@@ -226,6 +229,10 @@ topology. Classification and preview APIs retain their separate report contracts
   step on every axis. A negative step reverses travel along that axis.
   Replay the original field after editing or importing a report to verify
   the geometry. Finite-difference gradient proposals always remain previews.
+  Projection needs eight representable corner positions. A partially
+  representable cell can retain diagnostic bounds but cannot supply a
+  projected point. Rescaling can avoid intermediate overflow or underflow
+  in the linearized step. It gives no geometric error bound.
 - `export_glsl_preview` emits a named GLSL field and an explicit completeness
   report.
 - `replay_projection_proposal` accepts a proposed surface point from another

@@ -12,7 +12,7 @@ use std::collections::VecDeque;
 
 use hyperlimit::Point3;
 
-use crate::sampling::{SdfGridSamplingReport, SdfPreviewSample};
+use crate::sampling::{SdfGridSamplingReport, finite_sample_value};
 use crate::status::SdfMetricStatus;
 
 /// Source route used to build an approximated-gradient contouring report.
@@ -51,7 +51,7 @@ impl SdfGradientContourSampleSign {
     /// Classify a finite primitive value at its stored precision. Missing and nonfinite values
     /// have unknown sign.
     fn from_value(value: Option<f64>) -> Self {
-        let Some(value) = value.filter(|value| value.is_finite()) else {
+        let Some(value) = finite_sample_value(value) else {
             return Self::Unknown;
         };
         if value < 0.0 {
@@ -88,9 +88,9 @@ pub enum SdfContourProjectionFilterStatus {
     DegenerateZeroTouch,
     /// A finite-difference gradient was unavailable.
     MissingGradient,
-    /// The averaged gradient has zero squared norm.
+    /// All three averaged gradient components are zero.
     ZeroGradient,
-    /// Projection produced a non-finite primitive coordinate.
+    /// A corner position or projected coordinate was unavailable in binary64.
     NonFiniteProjection,
     /// Projection escaped the source cell.
     OutsideCell,
@@ -133,7 +133,7 @@ pub enum SdfGradientContourBlocker {
     MissingGradient,
     /// At least one active cell has a zero averaged gradient.
     ZeroGradient,
-    /// At least one projected point was non-finite.
+    /// A projection lacked a finite corner position or a finite result.
     NonFiniteProjection,
     /// At least one projected point escaped the source cell.
     ProjectionOutsideCell,
@@ -188,9 +188,12 @@ pub struct SdfProjectedSurfacePointRecord {
     pub corner_sample_indices: [usize; 8],
     /// Corner primitive signs in the same order as `corner_sample_indices`.
     pub corner_signs: [SdfGradientContourSampleSign; 8],
-    /// Primitive cell bounds as `[min, max]` in world coordinates.
+    /// World-coordinate extrema of the representable corners as `[min, max]`.
+    /// Missing corners prevent projection. With no finite corners these are
+    /// positive and negative infinities respectively.
     pub cell_bounds: [[f64; 3]; 2],
-    /// Primitive cell center.
+    /// Midpoint of the reported bounds. Only a complete set of corner
+    /// positions supplies a center usable for projection.
     pub center: [f64; 3],
     /// Averaged primitive scalar value at the cell center.
     pub averaged_value: Option<f64>,
@@ -205,9 +208,13 @@ pub struct SdfProjectedSurfacePointRecord {
 }
 
 impl SdfProjectedSurfacePointRecord {
-    /// Returns whether this record carries a kept primitive proposal point.
+    /// Recheck that a retained proposal is finite and inside its stored
+    /// closed cell. This does not recompute the gradient or authenticate the grid.
     pub fn is_kept(&self) -> bool {
-        self.filter_status.is_kept() && self.projected_point.is_some()
+        self.filter_status.is_kept()
+            && self.projected_point.is_some_and(|point| {
+                point.into_iter().all(f64::is_finite) && point_in_bounds(point, self.cell_bounds)
+            })
     }
 }
 
@@ -274,7 +281,7 @@ impl SdfGradientContourReport {
     pub fn non_finite_sample_count(&self) -> usize {
         self.samples
             .iter()
-            .filter(|sample| sample.value.is_none())
+            .filter(|sample| finite_sample_value(sample.value).is_none())
             .count()
     }
 
@@ -286,7 +293,8 @@ impl SdfGradientContourReport {
             .count()
     }
 
-    /// Number of active cells before filtering.
+    /// Count all projection rows except inactive cells. Unknown signs and
+    /// other rejected candidates contribute to this count.
     pub fn active_cell_count(&self) -> usize {
         self.projections
             .iter()
@@ -319,10 +327,16 @@ impl SdfGradientContourReport {
         false
     }
 
-    /// Validate summary fields against retained rows.
+    /// Check the nested grid, sample count, kept proposal positions and
+    /// connectivity endpoints. This does not replay the projection filters,
+    /// reconstruct adjacency or recount connected components.
     pub fn is_self_consistent(&self) -> bool {
         self.grid_samples.is_self_consistent()
             && self.sample_count() == self.samples.len()
+            && self
+                .projections
+                .iter()
+                .all(|row| !row.filter_status.is_kept() || row.is_kept())
             && self.connectivity.iter().all(|edge| {
                 edge.lower_projection_index < self.projections.len()
                     && edge.upper_projection_index < self.projections.len()
@@ -458,7 +472,7 @@ fn build_sample_records(
         .iter()
         .enumerate()
         .map(|(linear_index, sample)| {
-            let value = finite_sample_value(sample);
+            let value = finite_sample_value(sample.value);
             SdfGradientContourSampleRecord {
                 linear_index,
                 grid_index: delinearize(linear_index, nx as usize, ny as usize),
@@ -536,7 +550,13 @@ fn finite_difference_component(
         ) else {
             return (None, SdfFiniteDifferenceStencil::Central);
         };
-        let value = (plus_value - minus_value) / (2.0 * step);
+        let span = 2.0 * step;
+        let delta = plus_value - minus_value;
+        let value = if span.is_finite() && delta.is_finite() {
+            delta / span
+        } else {
+            plus_value.midpoint(-minus_value) / step
+        };
         return (Some(value), SdfFiniteDifferenceStencil::Central);
     }
     if coord + 1 < dims[axis] {
@@ -547,7 +567,7 @@ fn finite_difference_component(
         ) else {
             return (None, SdfFiniteDifferenceStencil::Forward);
         };
-        let value = (plus_value - center_value) / step;
+        let value = one_sided_slope(plus_value, center_value, step);
         return (Some(value), SdfFiniteDifferenceStencil::Forward);
     }
     if coord > 0 {
@@ -558,10 +578,22 @@ fn finite_difference_component(
         ) else {
             return (None, SdfFiniteDifferenceStencil::Backward);
         };
-        let value = (center_value - minus_value) / step;
+        let value = one_sided_slope(center_value, minus_value, step);
         return (Some(value), SdfFiniteDifferenceStencil::Backward);
     }
     (None, SdfFiniteDifferenceStencil::Missing)
+}
+
+/// Form a signed one-step difference quotient from finite samples. If the
+/// subtraction overflows, divide the half difference before doubling. A
+/// nonfinite quotient still disqualifies the gradient.
+fn one_sided_slope(upper: f64, lower: f64, step: f64) -> f64 {
+    let delta = upper - lower;
+    if delta.is_finite() {
+        delta / step
+    } else {
+        (upper.midpoint(-lower) / step) * 2.0
+    }
 }
 
 /// Construct one filtered cell record from its corner signs and finite-difference gradients.
@@ -579,7 +611,7 @@ fn build_projections(
             for x in 0..(nx - 1) {
                 let cell_linear_index = grid_index(x, y, z, nx - 1, ny - 1);
                 let corner_sample_indices = cell_corner_indices(x, y, z, nx, ny);
-                let cell_bounds = cell_bounds(grid_samples, corner_sample_indices);
+                let (cell_bounds, complete) = cell_bounds(grid_samples, corner_sample_indices);
                 let center = midpoint(cell_bounds);
                 let mut blockers = Vec::new();
                 let signs = corner_sample_indices.map(|index| samples[index].sign);
@@ -613,6 +645,17 @@ fn build_projections(
                             average_gradients(gradients, corner_sample_indices),
                             None,
                             SdfContourProjectionFilterStatus::DegenerateZeroTouch,
+                        )
+                    } else if !complete {
+                        push_blocker(
+                            &mut blockers,
+                            SdfGradientContourBlocker::NonFiniteProjection,
+                        );
+                        (
+                            average_values(samples, corner_sample_indices),
+                            average_gradients(gradients, corner_sample_indices),
+                            None,
+                            SdfContourProjectionFilterStatus::NonFiniteProjection,
                         )
                     } else {
                         let averaged_value = average_values(samples, corner_sample_indices);
@@ -651,8 +694,7 @@ fn build_projections(
                                 )
                             }
                             Some(gradient) => {
-                                let norm_squared = dot(gradient, gradient);
-                                if norm_squared == 0.0 {
+                                if gradient == [0.0; 3] {
                                     push_blocker(
                                         &mut blockers,
                                         SdfGradientContourBlocker::ZeroGradient,
@@ -664,12 +706,7 @@ fn build_projections(
                                         SdfContourProjectionFilterStatus::ZeroGradient,
                                     )
                                 } else {
-                                    let scale = value / norm_squared;
-                                    let point = [
-                                        center[0] - scale * gradient[0],
-                                        center[1] - scale * gradient[1],
-                                        center[2] - scale * gradient[2],
-                                    ];
+                                    let point = project(center, value, gradient);
                                     if !point.iter().all(|value| value.is_finite()) {
                                         push_blocker(
                                             &mut blockers,
@@ -964,6 +1001,14 @@ fn average_values(
     for index in corner_indices {
         sum += samples[index].value?;
     }
+    if !sum.is_finite() {
+        // Each value is known finite. Their mean fits even if the sum did not.
+        sum = 0.0;
+        for index in corner_indices {
+            sum += samples[index].value? / 8.0;
+        }
+        return Some(sum);
+    }
     Some(sum / 8.0)
 }
 
@@ -979,7 +1024,17 @@ fn average_gradients(
         sum[1] += gradient[1];
         sum[2] += gradient[2];
     }
-    Some([sum[0] / 8.0, sum[1] / 8.0, sum[2] / 8.0])
+    for (axis, component) in sum.iter_mut().enumerate() {
+        if component.is_finite() {
+            *component /= 8.0;
+        } else {
+            *component = 0.0;
+            for index in corner_indices {
+                *component += gradients[index].gradient?[axis] / 8.0;
+            }
+        }
+    }
+    Some(sum)
 }
 
 /// Project all three grid pitches to finite nonzero f64 values before differencing.
@@ -996,10 +1051,15 @@ fn primitive_step(grid_samples: &SdfGridSamplingReport) -> Option<[f64; 3]> {
     }
 }
 
-/// Take per-axis extrema of the corner positions that can be lowered to f64 for the projection filter.
-fn cell_bounds(grid_samples: &SdfGridSamplingReport, corner_indices: [usize; 8]) -> [[f64; 3]; 2] {
+/// Return the available corner extrema and whether they cover all eight
+/// positions. Partial bounds are useful only as diagnostics.
+fn cell_bounds(
+    grid_samples: &SdfGridSamplingReport,
+    corner_indices: [usize; 8],
+) -> ([[f64; 3]; 2], bool) {
     let mut min = [f64::INFINITY; 3];
     let mut max = [f64::NEG_INFINITY; 3];
+    let mut complete = true;
     for index in corner_indices {
         if let Some(point) = grid_samples.samples.samples[index]
             .point
@@ -1009,18 +1069,34 @@ fn cell_bounds(grid_samples: &SdfGridSamplingReport, corner_indices: [usize; 8])
                 min[axis] = min[axis].min(point[axis]);
                 max[axis] = max[axis].max(point[axis]);
             }
+        } else {
+            complete = false;
         }
     }
-    [min, max]
+    ([min, max], complete)
 }
 
 /// Average the lower and upper coordinates to seed a numerical cell-center projection.
 fn midpoint(bounds: [[f64; 3]; 2]) -> [f64; 3] {
-    [
-        (bounds[0][0] + bounds[1][0]) * 0.5,
-        (bounds[0][1] + bounds[1][1]) * 0.5,
-        (bounds[0][2] + bounds[1][2]) * 0.5,
-    ]
+    std::array::from_fn(|i| bounds[0][i].midpoint(bounds[1][i]))
+}
+
+/// Take one linearized step along a finite nonzero gradient. If squaring
+/// the gradient or forming the multiplier loses range, divide the gradient
+/// and residual by the same magnitude. The rescaled squared norm lies in
+/// [1, 3]. The caller checks the resulting primitive point before use.
+fn project(center: [f64; 3], value: f64, gradient: [f64; 3]) -> [f64; 3] {
+    let norm_squared = dot(gradient, gradient);
+    if norm_squared.is_normal() {
+        let scale = value / norm_squared;
+        if scale.is_normal() || value == 0.0 {
+            return std::array::from_fn(|i| center[i] - scale * gradient[i]);
+        }
+    }
+    let largest = gradient.into_iter().map(f64::abs).fold(0.0, f64::max);
+    let direction = gradient.map(|v| v / largest);
+    let scale = (value / largest) / dot(direction, direction);
+    std::array::from_fn(|i| center[i] - scale * direction[i])
 }
 
 /// Check inclusive primitive coordinate bounds in all three axes.
@@ -1037,14 +1113,10 @@ fn dot(left: [f64; 3], right: [f64; 3]) -> f64 {
 fn sample_value(grid_samples: &SdfGridSamplingReport, index: [usize; 3]) -> Option<f64> {
     let [nx, ny, _] = grid_samples.grid.dimensions;
     finite_sample_value(
-        &grid_samples.samples.samples
-            [grid_index(index[0], index[1], index[2], nx as usize, ny as usize)],
+        grid_samples.samples.samples
+            [grid_index(index[0], index[1], index[2], nx as usize, ny as usize)]
+        .value,
     )
-}
-
-/// Read a finite stored value for the preview. Missing or nonfinite values yield None.
-fn finite_sample_value(sample: &SdfPreviewSample) -> Option<f64> {
-    sample.value.filter(|value| value.is_finite())
 }
 
 /// Keep the first occurrence of each diagnostic in discovery order.
