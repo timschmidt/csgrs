@@ -101,8 +101,8 @@
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "8dedf065523a171e2ad8a013908ccff4d3ae6681e7c247a02756ca63dc446c54",
       "review_base_revision": "f5db19d80",
-      "reviewed_sha256": "1a5dbac86ef541d6b9127336ca2ccda2518f288321f6f5bb62a70d7f17b360b2",
-      "generated_scope": "Reviewed every row, resolved current declarations in all three owning crates and cross-checked named seeds and all 20 retired categories. Ran the retained corpus, replacements for stale witness names, and explicit elevated-edge and coincident-disk regressions. The source index and execution have separate scope. Checked both collapsed notch tests and both zone openings. Verified the projection, overlap and near-tangent witness names."
+      "reviewed_sha256": "277eb99103c8e23d85c1b4ce903b6670dca0d567aa5b387ca09b9c226af0f3f8",
+      "generated_scope": "Reviewed every row, resolved current declarations in all three owning crates and cross-checked named seeds and all 20 retired categories. Ran the retained corpus, replacements for stale witness names, and explicit elevated-edge and coincident-disk regressions. The source index and execution have separate scope. Checked both collapsed notch tests and both zone openings. Verified the projection, overlap and near-tangent witness names. Checked all eight saved seed mappings, the native persistence loader and the per-cell Boolean probes. Verified that swapping union into intersection fails the three native workload tests."
     },
     {
       "path": "crates/hypercurve/CHANGELOG.md",

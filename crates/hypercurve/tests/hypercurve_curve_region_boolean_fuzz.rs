@@ -7,6 +7,9 @@
 #[path = "support/boolean_membership.rs"]
 mod boolean_membership;
 use boolean_membership::expected_locations;
+#[path = "support/boolean_results.rs"]
+mod boolean_results;
+use boolean_results::{BOOLEAN_OPERATIONS, check_locations};
 
 #[path = "../benches/common/pathological.rs"]
 mod pathological_fixture;
@@ -21,18 +24,10 @@ use hypercurve::{
     BooleanOp, CircularArc2, CubicBezier2, Curve2, CurveOverlapOrientation2, CurvePath2,
     CurveRegion2, CurveRegionBooleanResults2, CurveRegionLoopRole, FillRule, LineSeg2, Point2,
     PredicatePolicy, QuadraticBezier2, RationalBezier2, RationalQuadraticBezier2, Real,
-    RegionPointLocation, Similarity2,
+    Similarity2,
 };
 use proptest::prelude::*;
 use proptest::test_runner::{FileFailurePersistence, TestCaseError};
-
-/// Four regularized operations compared against the shared batch arrangement.
-const BOOLEAN_OPERATIONS: [BooleanOp; 4] = [
-    BooleanOp::Union,
-    BooleanOp::Intersection,
-    BooleanOp::Difference,
-    BooleanOp::Xor,
-];
 
 /// Identifies a formerly blocked exact computation exercised by the retained corpus.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -450,30 +445,6 @@ fn exact_boolean_results(
         }
     }
     Ok(batch)
-}
-
-/// Require the four regularized results to classify the same exact probe in
-/// union, intersection, left difference and XOR order. A blocker or approximate
-/// receipt fails the case even when other operations classify the probe.
-fn check_locations(
-    batch: &CurveRegionBooleanResults2,
-    probe: &Point2,
-    expected: [RegionPointLocation; 4],
-) -> Result<(), String> {
-    let query = probe.clone().into();
-    for (op, expected) in BOOLEAN_OPERATIONS.into_iter().zip(expected) {
-        let actual = support::under(&PredicatePolicy::STRICT, || {
-            batch.region(op).classify_point(&query)
-        })
-        .map_err(|error| format!("{op:?} at {probe:?}: {error}"))?
-        .into_certified();
-        if actual != expected {
-            return Err(format!(
-                "{op:?} at {probe:?}: expected {expected:?}, got {actual:?}"
-            ));
-        }
-    }
-    Ok(())
 }
 
 /// Vertical distance from the chord to the symmetric edge at its midpoint.
@@ -1916,6 +1887,29 @@ fn deterministic_coincident_curve_family_images_complete() {
     }
 }
 
+/// Check the actual persistence path and parser used by the property.
+/// Proptest can otherwise skip a missing file or an unreadable seed and
+/// still report success on the fresh cases. Run with the source checkout
+/// available, as in the native Cargo test suites.
+#[test]
+fn boolean_property_loads_all_saved_seeds() {
+    let expected: Vec<_> =
+        include_str!("hypercurve_curve_region_boolean_fuzz.proptest-regressions")
+            .lines()
+            .map(|line| line.split('#').next().unwrap().trim())
+            .filter(|seed| !seed.is_empty())
+            .collect();
+    assert!(!expected.is_empty());
+    let loaded: Vec<_> = exact_boolean_fuzz_config()
+        .failure_persistence
+        .expect("saved Boolean failures must be replayed")
+        .load_persisted_failures2(Some(file!()))
+        .into_iter()
+        .map(|seed| seed.to_string())
+        .collect();
+    assert_eq!(loaded, expected);
+}
+
 proptest! {
     #![proptest_config(exact_boolean_fuzz_config())]
 
@@ -1992,6 +1986,67 @@ fn saved_control_on_rectangle_leaves_a_strict_gap() {
             (integer(1), [Inside, Outside, Inside, Inside]),
         ] {
             check_locations(&batch, &vertical(y), expected).unwrap();
+        }
+    }
+}
+
+/// The saved unit weights make the cubic top a parabola with
+/// y = 6 + 3t(1−t) at x = 8(1−t). Three sides coincide with the
+/// rectangle. Only the cap between the top chord and the parabola
+/// survives XOR. Build it independently with a quadratic control.
+#[test]
+fn saved_uniform_cubic_preserves_the_cap_and_cancels_shared_sides() {
+    let case = retired_uniform_weight_area_case();
+    let cap = CurvePath2::try_new(vec![
+        LineSeg2::try_new(point(0, 6), point(8, 6)).unwrap().into(),
+        QuadraticBezier2::new(
+            point(8, 6),
+            Point2::new(integer(4), fraction(15, 2)),
+            point(0, 6),
+        )
+        .into(),
+    ])
+    .unwrap();
+    let expected_cap = CurveRegion2::try_from_boundary_paths(&[cap], FillRule::EvenOdd).unwrap();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let hits = support::under(&policy, || case.first.intersect_region(&case.second))
+            .unwrap()
+            .into_certified();
+        assert!(hits.is_complete());
+        assert_eq!(hits.overlaps().len(), 3);
+        let batch = support::under(&policy, || case.first.boolean_regions(&case.second))
+            .unwrap()
+            .into_certified();
+        assert!(batch.difference().is_empty());
+        assert!(batch.difference().boundary_loops().is_empty());
+        for (result, expected) in [
+            (batch.union(), &case.second),
+            (batch.intersection(), &case.first),
+            (batch.xor(), &expected_cap),
+        ] {
+            assert_eq!(result.boundary_loops().len(), 1);
+            assert!(
+                support::under(&policy, || result.boolean_region(expected, BooleanOp::Xor))
+                    .unwrap()
+                    .into_certified()
+                    .is_empty()
+            );
+        }
+        for (probe, expected) in [
+            (point(0, 3), [Boundary, Boundary, Outside, Outside]),
+            (point(0, 6), [Boundary, Boundary, Outside, Boundary]),
+            (point(4, 6), [Inside, Boundary, Outside, Boundary]),
+            (
+                Point2::new(integer(4), fraction(13, 2)),
+                [Inside, Outside, Outside, Inside],
+            ),
+            (
+                Point2::new(integer(4), fraction(27, 4)),
+                [Boundary, Outside, Outside, Boundary],
+            ),
+            (point(4, 7), [Outside; 4]),
+        ] {
+            check_locations(&batch, &probe, expected).unwrap();
         }
     }
 }

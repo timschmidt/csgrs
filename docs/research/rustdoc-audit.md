@@ -63585,6 +63585,55 @@ Local evidence branch `rustdoc-svg-admission-20261220` at
 `a1b878f867007f6003aaba47b838645f6eeac418` retains `docs/evidence/2026-12-20-svg-admission`
 (148 files, 3,938,571 bytes, digest `d278bc7469749349ca0e10c9955288115c236c443074f522f6ba53ca52b29873`).
 
+## Saved Boolean regressions and the 67-cell workload (20 December 2026)
+
+At `9210c24636ad0c769eb3799d6a29ce68a47c89d9`, removing either of two unindexed
+seeds from a disposable checkout still passed the source check.
+Reviewed all 44 rows of `crates/hypercurve/BLOCKER_REGRESSIONS.md`
+against their declarations and the eight records in
+`crates/hypercurve/tests/hypercurve_curve_region_boolean_fuzz.proptest-regressions`.
+Added the uniform cubic and separated arch mappings. The property
+regenerates cases from random seeds. Its comments preserve the shrunken
+recipes, which still need deterministic witnesses (P12–P20, P35–P37).
+
+`scripts/test-blocker-regressions.py` now requires both directions of
+the index, including valid unique records. Added it to
+`.github/workflows/workspace.yml`. The native loader check in
+`crates/hypercurve/tests/hypercurve_curve_region_boolean_fuzz.rs`
+compares the actual persistence reader with the compiled seed list.
+Removing any one record or its index reference failed the appropriate
+check. Duplicate and malformed records failed and the clean retry passed.
+The saved cubic has unit weights and height 6 + 3t(1−t). Confirmed
+three shared sides, regularized empty difference and the surviving cap
+against a quadratic with middle control (4,15/2) under both policies.
+Replayed the saved cases with zero fresh random inputs.
+
+In `crates/hypercurve/tests/pathological_benchmark_fixture.rs` the
+original five tests all passed after substituting union for intersection
+in `crates/hypercurve/src/curve_region_boolean.rs` in scratch. The three
+native workload tests now reject that substitution at local (4,8).
+Checked the orientation, control hulls, radius-four arcs and inverse
+similarity from `crates/hypercurve/benches/common/pathological.rs`.
+Use `crates/hypercurve/tests/support/boolean_membership.rs` for the
+four local truth tables and `crates/hypercurve/tests/support/boolean_results.rs`
+for the existing strict point checks. Require certified results, including
+the separate projected case, and five independently located probes per
+native cell. The 268 selections cover four operations on each of 67
+pairs. Point probes cannot prove a complete boundary.
+
+All 83 distinct named regressions across Hypercurve, Hypersolve and
+Hyperreal were registered, active and passed in release with all
+features. The uncapped workload also passed without default features.
+Checked the two modified suites with Clippy and Rust 1.95.0 selections,
+22 expanded test registrations, 187 and 97 private items including
+20 and 11 derived methods checked in HTML, workflow paths, strict
+pedantic offline zizmor, workspace formatting, scope, ledger drivers
+and 115 integration digests. Full workflow checks were waived.
+
+Local evidence branch `rustdoc-blocker-seeds-20261220` at
+`52474ab66e157d179f8d983904809ef977892c1d` retains `docs/evidence/2026-12-20-blocker-seeds`
+(66 files, 641,498 bytes, digest `11935a9d9a2ff290050eac2f7d709d956da40bd697136fe8bf8528f179feb3fa`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

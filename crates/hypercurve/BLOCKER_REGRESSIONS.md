@@ -23,7 +23,8 @@ overlap correspondences and regularized sets exercised by their current consumer
 | Algebraic polyline region crossings and all four Boolean operations (`77c36fad9`) | `retired_exact_curve_region_boolean_failures_remain_in_the_corpus` (`AlgebraicPolylineContacts`); `shared_demo_conic_cubic_contacts_are_complete`; `shared_demo_cubic_pair_contacts_are_complete` |
 | Mixed-family rational-quadratic `RealSign` selection and complex curved Booleans (regression audit `ec05df412`) | `pathological_cell_reaches_curved_intersections_and_decidable_polygon_booleans`; `implicit_conic_route_replays_degree_elevated_line_contact_in_both_orders`; `algebraic_tangent_order_handles_distinct_generators_with_disjoint_enclosures`; corpus case `MixedFamilyRealSign` |
 | Real-coefficient conic/cubic parameter images for transcendental weights | `pathological_pi_weight_conic_decides_native_booleans_without_projection`; `rational_point_image_transforms_exact_real_linear_root`; corpus case `RealCoefficientConicParameterImage` |
-| Uniform-weight general rational-Bezier region orientation and explicit nonuniform rational interior-side evidence | `uniform_weight_rational_beziers_use_exact_polynomial_moments`; `retired_exact_curve_region_boolean_failures_remain_in_the_corpus` (`UniformWeightGeneralRationalArea`); `authored_loop_semantics_support_reversed_nonuniform_rational_regions` |
+| Uniform-weight general rational-Bezier region orientation and explicit nonuniform rational interior-side evidence | persisted proptest seed `2055c38f4a356202e7de1c96398eb4e9f7f47a8cf7cb2221081b5b4f8dacf283`; `saved_uniform_cubic_preserves_the_cap_and_cancels_shared_sides`; `uniform_weight_rational_beziers_use_exact_polynomial_moments`; `retired_exact_curve_region_boolean_failures_remain_in_the_corpus` (`UniformWeightGeneralRationalArea`); `authored_loop_semantics_support_reversed_nonuniform_rational_regions` |
+| A rational quadratic control touches the rectangle while the entire arch stays below it. The vertical gap is 2/3. | persisted proptest seed `c9284dbf7fbc9f12482123e148f9368604cb39c42dbb5a596ca7c479bd3fc729`; `saved_control_on_rectangle_leaves_a_strict_gap` |
 | Rational/cubic contact discarded by an unsound algebraic candidate-image interval accelerator | persisted proptest seed `df5adb6252abf2023ed022a724fde67811356d8f24b1b7897472929fa32b8c82`; `retired_candidate_interval_pruning_completes`; `retired_exact_curve_region_boolean_failures_remain_in_the_corpus` (`CandidateImageIntervalPruning`) |
 | Degree-twelve rational intersection parameter mapped through a cubic rational coordinate | Hypersolve `rational_image_supports_degree_twelve_source_with_cubic_map`; `retired_exact_curve_region_boolean_failures_remain_in_the_corpus` (`RationalImageDegreeBound`) |
 | Finite exact line-image contacts hidden by degree-elevated projective base factors, including algebraic contact parameters | persisted proptest seed `523b6319840126b06ce95d28a203f63f83762651332045afdb62d6f3858f577d`; `implicit_conic_route_replays_quadratic_line_contact`; `exact_line_image_route_replays_algebraic_conic_contact`; `retired_exact_curve_region_boolean_failures_remain_in_the_corpus` (`FiniteLineImageContactReplay`) |
@@ -59,20 +60,32 @@ overlap correspondences and regularized sets exercised by their current consumer
 | A terminal-resolved overlap endpoint missed the forward-refinement path and selected the antipodal inverse image, reversing its angular ordering | `mapped_overlap_angle_queries_observe_requested_policy` (mapped analytic source, both terminal-resolved endpoints, repeated STRICT and forced-strict replay) |
 | Reuse of a retained Sturm certificate for simple and repeated isolated roots | `retained_sturm_certificate_classifies_mixed_root_multiplicity` |
 
-The exact curved-region Boolean property test writes minimized failing seeds to
-`tests/hypercurve_curve_region_boolean_fuzz.proptest-regressions` and replays
-them before generating new cases. Seeds remain after their fix. Every retired
-failure category must also have a named geometry in
-`retired_failure_corpus`; the corpus test compares its IDs against
+The exact curved-region Boolean property saves random seeds in
+[`hypercurve_curve_region_boolean_fuzz.proptest-regressions`](tests/hypercurve_curve_region_boolean_fuzz.proptest-regressions).
+Proptest runs the current strategy with those seeds before generating
+fresh cases. The comment on each seed records the minimized pair.
+Keep the seed and add a deterministic test of that pair in
+[the Boolean suite](tests/hypercurve_curve_region_boolean_fuzz.rs).
+List both in the table so the geometry remains covered if the strategy
+changes. Every retired failure category must also have a named geometry
+in `retired_failure_corpus`. The corpus test compares its IDs against
 `RetiredFailure::ALL`, so deleting the last reproducer for a retired category
 fails the regression gate.
 
 From the workspace root, check the index and run the packages that own its
-witnesses. The index check resolves authored test names, retired categories
-and named seeds. The Cargo commands exercise the regressions.
+witnesses. The index check resolves authored test names and retired
+categories. It checks that every saved seed is indexed and every indexed seed
+is present. The workspace workflow runs this check.
+`boolean_property_loads_all_saved_seeds` compares the native loader's
+output with the checked-in records. To replay the saved seeds without
+generating new cases, run the filtered test below. The last two commands
+exercise the owning packages more broadly.
 
 ```bash
 python3 scripts/test-blocker-regressions.py
+HYPERCURVE_EXACT_BOOLEAN_FUZZ_CASES=0 cargo test --release --locked -p hypercurve \
+  --test hypercurve_curve_region_boolean_fuzz -- boolean_property_loads_all_saved_seeds \
+  generated_exact_curve_region_booleans_complete_and_match_immediate_results
 cargo test --locked -p hypercurve -p hypersolve -p hyperreal --all-features --all-targets
 cargo test --locked -p hypercurve -p hypersolve -p hyperreal --no-default-features --lib --tests
 ```

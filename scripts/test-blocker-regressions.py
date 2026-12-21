@@ -27,10 +27,16 @@ class BlockerIndex(unittest.TestCase):
         categories = set(re.findall(r"(?m)^\s*(\w+),", variants))
         inventory = re.search(r"const ALL: \[Self; \d+\] = \[([^\]]+)\];", corpus).group(1)
         self.assertCountEqual(re.findall(r"Self::(\w+)", inventory), categories)
-        seeds = set(re.findall(
-            r"(?m)^cc ([a-f0-9]{64})\b",
-            CORPUS.with_suffix(".proptest-regressions").read_text(),
-        ))
+        seeds = set()
+        for line in CORPUS.with_suffix(".proptest-regressions").read_text().splitlines():
+            record = line.partition("#")[0].strip()
+            if record:
+                self.assertRegex(record, r"^cc [a-f0-9]{64}$")
+                seed = record.removeprefix("cc ")
+                self.assertNotIn(seed, seeds, "duplicate saved seed")
+                seeds.add(seed)
+        self.assertTrue(seeds, "missing Boolean regressions")
+        indexed_seeds = set()
         documented = set()
         for row in (CURVE / "BLOCKER_REGRESSIONS.md").read_text().splitlines():
             if not row.startswith("| ") or row.startswith(("| ---", "| Resolved blocker")):
@@ -40,7 +46,9 @@ class BlockerIndex(unittest.TestCase):
                 self.assertTrue(declared.intersection(witnesses), "missing named test")
                 self.assertEqual(set(witnesses) - declared - categories - seeds, set())
             documented.update(categories.intersection(witnesses))
+            indexed_seeds.update(seeds.intersection(witnesses))
         self.assertEqual(documented, categories)
+        self.assertEqual(indexed_seeds, seeds, "saved seed missing from the blocker index")
 
 
 if __name__ == "__main__":
