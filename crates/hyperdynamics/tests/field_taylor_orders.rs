@@ -11,6 +11,10 @@ use hypersolve::{
     Expr, SymbolId,
     expression_program::{ExpressionBudget, ExpressionError, ExpressionProgram},
 };
+/// Independent checks of normalized rows, derivative requests and shared storage.
+#[path = "support/taylor_stages.rs"]
+mod taylor_stages;
+
 /// Time binding shared by all field definitions in this suite.
 const T: SymbolId = SymbolId(10);
 /// First state-coordinate binding.
@@ -61,36 +65,8 @@ fn compare<const N: usize>(f: &ExpressionField<N>, proposal: PicardProposal<N>) 
         let prefix = high.restrict_order(order, &mut budget()).unwrap();
         let fresh = f.flow_taylor(order, &mut budget()).unwrap();
         assert_eq!(prefix.order(), order);
-        assert_eq!(prefix.stages().len(), order + 1);
-        assert_eq!(prefix.identity(), fresh.identity());
-        for ((a, b), shared) in prefix
-            .stages()
-            .iter()
-            .zip(fresh.stages())
-            .zip(high.stages())
-        {
-            assert_eq!(a.degree(), b.degree());
-            assert_eq!(a.outputs(), b.outputs());
-            assert_eq!(a.program().definition(), b.program().definition());
-            assert!(std::ptr::eq(
-                a.program().definition(),
-                shared.program().definition()
-            ));
-            match (a.derivatives(), b.derivatives(), shared.derivatives()) {
-                (Some(a), Some(b), Some(c)) => {
-                    assert_eq!(a.requests(), b.requests());
-                    assert_eq!(a.source().definition(), b.source().definition());
-                    assert_eq!(a.program().definition(), b.program().definition());
-                    assert!(std::ptr::eq(a.requests().as_ptr(), c.requests().as_ptr()));
-                    assert!(std::ptr::eq(
-                        a.program().definition(),
-                        c.program().definition()
-                    ));
-                }
-                (None, None, None) => {}
-                _ => panic!("derivative association changed"),
-            }
-        }
+        taylor_stages::check_preparation(&prefix, &fresh);
+        taylor_stages::check_shared_prefix(&prefix, &high);
         let mut a = budget();
         let mut b = budget();
         let actual = prefix.certify_step(proposal.clone(), &mut a);

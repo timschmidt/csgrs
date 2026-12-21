@@ -43,13 +43,14 @@ impl<const N: usize> FlowTaylorProgram<N> {
     ///
     /// The result retains stages `1..=order+1`; the last is the complete original
     /// normalized Lie coefficient used for the remainder. Original source guards,
-    /// time/state bindings and coefficient associations remain shared. This is
-    /// preparation only: use `certify_step` or `integrate` to prove trajectories.
+    /// time/state bindings and coefficient associations are preserved. Use
+    /// [`Self::certify_step`] to certify a step on a particular domain.
     /// No coefficient is differentiated or evaluated during restriction.
     ///
-    /// Lower orders copy `order+1` stage handles and their fixed-size output indices,
-    /// while sharing the exact expression DAGs and derivative requests through Arc.
-    /// Equal order shares the entire stage vector. A lower order checks the
+    /// Equal order shares the entire stage slice. Lower orders copy `order + 1`
+    /// stage records, including their output indices and any derivative program
+    /// wrappers. The underlying expression graphs and derivative request slices
+    /// remain shared. A lower order checks the
     /// combined number of stages and output indices against the entry limit.
     /// For dimension N, equal-order reuse charges one graph work unit. A lower
     /// order charges `1 + (N + 9) * (order + 1)`. No scalar work units are spent.

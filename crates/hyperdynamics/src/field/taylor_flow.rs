@@ -99,7 +99,13 @@ impl<const N: usize> FlowTaylorStage<N> {
         self.degree
     }
     /// First partials of the preceding symbolic stage used to build this formula.
-    /// Degree one uses the field directly.
+    ///
+    /// Degree one uses the field directly and returns `None`. For every later
+    /// degree, the requests visit the previous stage's coefficient outputs in
+    /// state order. Each row starts with the time partial, then one partial per
+    /// state coordinate in field order, regardless of the graph's binding order.
+    /// Use [`CoefficientProgram::coefficient_output`] to locate the partial in
+    /// the derivative executable after its original output rows.
     pub fn derivatives(&self) -> Option<&CoefficientProgram> {
         self.derivatives.as_ref()
     }
@@ -107,7 +113,9 @@ impl<const N: usize> FlowTaylorStage<N> {
     pub fn program(&self) -> &ExpressionProgram {
         &self.program
     }
-    /// Coefficient row positions in the complete executable's output vector.
+    /// Coefficient rows in state order. Index the output vector of [`Self::program`]
+    /// with these positions. From degree two onward they follow the retained
+    /// source and derivative rows.
     pub fn outputs(&self) -> &[usize; N] {
         &self.outputs
     }
@@ -128,7 +136,7 @@ pub struct FlowTaylorProgram<const N: usize> {
     field: ExpressionField<N>,
     /// Highest degree evaluated at the initial time and state.
     order: usize,
-    /// Shared formulas for degrees one through the remainder degree.
+    /// Stage records through the remainder degree. Clones share this slice.
     stages: Arc<[FlowTaylorStage<N>]>,
     /// Requested evaluation method for subsequent steps.
     coefficients: FlowTaylorCoefficients,
@@ -162,11 +170,14 @@ impl<const N: usize> ExpressionField<N> {
     }
     /// Prepare `order` after a retained prefix of this field's own stages.
     ///
-    /// An empty prefix is fresh preparation. Otherwise every prefix stage is shared
-    /// by handle, spending the total structural copy work of `restrict_order`, and
-    /// only the missing normalized Lie coefficients are differentiated. Each stage
-    /// is derived only from its predecessor, so the result equals a fresh
-    /// preparation of `order`. Failure publishes nothing.
+    /// An empty prefix starts at the field itself. The adaptive controller supplies
+    /// consecutive degrees starting at one and shorter than `order + 1`. This
+    /// method relies on the caller for that invariant and the field identity.
+    /// It copies each retained record for `N + 8` graph work units, sharing graph
+    /// definitions and request slices. Publication charges one more unit per
+    /// stage, including new stages. Only missing degrees require differentiation.
+    /// Each uses its predecessor and the original field, so the formulas agree
+    /// with fresh preparation. Failure publishes no program.
     pub(crate) fn continue_flow_taylor(
         &self,
         prefix: &[FlowTaylorStage<N>],

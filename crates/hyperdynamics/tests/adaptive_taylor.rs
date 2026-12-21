@@ -18,6 +18,10 @@ use hypersolve::{
     expression_program::{ExpressionBudget, ExpressionProgram},
 };
 
+/// Independent checks of normalized rows, derivative requests and shared storage.
+#[path = "support/taylor_stages.rs"]
+mod taylor_stages;
+
 /// Independent rational series bounds for the exponential trajectory.
 #[path = "support/exponential_oracle.rs"]
 mod exponential_oracle;
@@ -255,30 +259,9 @@ fn ascending_orders_continue_shared_stages_and_equal_fresh_preparation() {
     );
     for (i, program) in programs.iter().enumerate() {
         let fresh = f.flow_taylor(program.order(), &mut budget()).unwrap();
-        assert_eq!(program.identity(), fresh.identity());
-        assert_eq!(program.stages().len(), fresh.stages().len());
-        for (a, b) in program.stages().iter().zip(fresh.stages()) {
-            assert_eq!(a.degree(), b.degree());
-            assert_eq!(a.outputs(), b.outputs());
-            assert_eq!(a.program().definition(), b.program().definition());
-            match (a.derivatives(), b.derivatives()) {
-                (Some(a), Some(b)) => {
-                    assert_eq!(a.requests(), b.requests());
-                    assert_eq!(a.source().definition(), b.source().definition());
-                    assert_eq!(a.program().definition(), b.program().definition());
-                }
-                (None, None) => {}
-                _ => panic!("derivative association differs"),
-            }
-        }
-        // Every retained lower stage is the previous order's handle, not a copy.
+        taylor_stages::check_preparation(program, &fresh);
         if let Some(previous) = i.checked_sub(1).map(|j| &programs[j]) {
-            for (a, b) in program.stages().iter().zip(previous.stages()) {
-                assert!(std::ptr::eq(
-                    a.program().definition(),
-                    b.program().definition()
-                ));
-            }
+            taylor_stages::check_shared_prefix(program, previous);
         }
     }
 }

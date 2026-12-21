@@ -277,7 +277,11 @@ impl<const N: usize> AdaptiveTaylorEvolution<N> {
     pub fn policy(&self) -> EnclosurePolicy {
         self.policy
     }
-    /// Each lazily prepared order, retained once and shared by all refinements.
+    /// Each lazily prepared order, retained once and reused across refinements.
+    /// Successive orders have separate stage slices. Earlier degrees share their
+    /// expression graphs and derivative requests across those slices. If orders
+    /// zero through `k` are retained, the report holds `(k + 1) * (k + 2) / 2`
+    /// stage records for `k + 1` distinct degrees.
     pub fn programs(&self) -> &[FlowTaylorProgram<N>] {
         &self.programs
     }

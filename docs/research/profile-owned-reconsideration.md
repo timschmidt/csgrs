@@ -7,10 +7,10 @@ rejected only for final native/WASM growth was reproduced on CSGRS
 `2d68e82b7341db7b747b20e4ad1455a4c1113a00`. The bounded-size exception does not
 relax runtime or other admission gates. No production change is retained.
 
-Hyperreal owns the positive scalar witness derived from `NonZeroU64`;
-Hyperinterval owns nonempty/positive rational intervals and their arithmetic;
-Interface retains nominal values, physical units, configuration identities and
-reports. Properties P1/P4/P6/P10/P25/P27/P31–P33/P36–P39. The missing owner API
+The candidate placed the positive scalar witness derived from `NonZeroU64`
+in Hyperreal and nonempty/positive rational intervals and their arithmetic in
+Hyperinterval. Interface retained nominal values, physical units, configuration
+identities and reports. Properties P1/P4/P6/P10/P25/P27/P31–P33/P36–P39. The missing owner API
 was reproduced before applying the archived candidate. Its domain includes
 ordered arbitrary finite rational bounds, negative/crossing/singleton sets,
 full-width unsigned uncertainty and positive integer divisors. It retains the
@@ -126,3 +126,19 @@ receipts.
 Review commit `270eefdc6`. Evidence `docs/evidence/2026-11-16-interval-profile-owned-reconsideration`, local archive commit
 `c54cce2b4556790c2705c950bdcc8f8cdbe6fc18`: 337 files / 6,789,565 bytes,
 SHA-256 `5cf531276f57325dd73ecf4e92f1008b750fb8858b6b64d17d734dcbbf38c67d`.
+
+## Source and evidence check on 21 December 2026
+
+At Interface `ef506118`, `machine_profile.rs` still constructs
+`ExactInterval` from nominal and uncertainty values, checks the positive
+lower bound before computing command density and divides the resulting
+steps per metre by 1,000 for steps per millimetre. Its private division
+helper takes a `u64`. The positive divisor is supplied by that call site.
+
+Recomputing the two blocks from the retained samples reproduced all
+fourteen percentages above. The seven result and identity pairs match
+the archived WASM replay digests. These are historical timings.
+At CSGRS `996384acd` the GMP name catalog and borrowed-parts test pass.
+Removing only the `ratio_parts` classification in a scratch copy still
+fails on that exact name. The catalog checks names in source text and
+cannot establish per-type benchmark execution.

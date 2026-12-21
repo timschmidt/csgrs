@@ -1,9 +1,11 @@
 # Coefficient ownership reconsidered under the bounded size exception
 
 The combined coefficient-association ownership and lazy adaptive preparation
-candidate remains **rejected**. Current-revision measurements expose increased
-retained memory in an existing preparation workload. The size exception does
-not waive that gate. No production source or cumulative size account changes.
+candidate was **rejected**. The 16 November 2026 review found increased
+retained memory in an existing preparation workload. The size exception did
+not waive that gate. The [memory reassessment](#reassessment-under-the-bounded-memory-exception)
+and [current implementation](#retained-stage-storage-on-21-december-2026)
+have different scopes.
 
 Hyperdynamics owns stage lifetime and adaptive scheduling; Hypersolve retains
 coefficient generation and validation authority. This Phase 13 investigation
@@ -39,7 +41,7 @@ destruction.
 | Preparation and restriction | 1 | -88 | +1 |
 | Preparation and restriction | 3 | -152 | +3 |
 
-Each delta is identical across all three fields and observations. Initial
+Each tabulated delta is identical across all three fields and observations. Initial
 counts and live bytes after destruction agree. Peak requested memory never
 increases; order-three preparation reduces its peak by 64 bytes. Nevertheless,
 all 48 ordinary order-three observations retain 16 additional bytes while the
@@ -92,17 +94,41 @@ records. The final comparison uses 108 fresh processes and 864 observations
 across the fixed program revision, primary and candidate. The original probe
 excludes the input field and any existing higher-order program.
 
-The linked `adaptive_taylor` benchmark still exceeds two existing size caps
-on the target release configuration with `adaptive-taylor,taylor-evolution`.
+The linked `adaptive_taylor` benchmark exceeded two size caps in force on
+17 November, with release features `adaptive-taylor,taylor-evolution`.
 
 | x86_64 release metric | Fixed program | Primary | Candidate | Increment | Cap |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Final file bytes | 3,466,240 | 3,466,232 | 3,470,528 | +4,296 | 4,096 |
 | Defined function bytes, overlapping ranges counted once | 1,746,620 | 1,746,620 | 1,748,275 | +1,655 | 1,024 |
 
-The size gate keeps `a0018ebe4` on `interval-coefficient-sharing-memory-review`.
+The historical size gate kept `a0018ebe4` out of the accepted implementation.
+The development checkout retains it under
+`refs/interval-unaccepted/branches/interval-coefficient-sharing-memory-review`.
 This review admitted no memory or size charge for coefficient sharing. Full
 stack, allocator-usable bytes and runtime qualification remain open. Raw
 measurements, the proposed caps, build inputs, linked images and exact-output
 comparisons are archived at `2026-11-17-interval-coefficient-memory-recheck`
 in evidence commit `ed27541a2`. [Evidence index](../evidence-archive.tsv)
+
+## Retained stage storage on 21 December 2026
+
+The [24 November admission revision](../admission.md#bounded-code-and-binary-size-exceptions)
+requires recording development executable growth but no longer blocks a
+change on benchmark size. The earlier measurements cannot establish runtime,
+stack, allocator or shipped-consumer behavior on a different revision.
+
+At `996384acd` the adaptive controller continues an ascending sequence
+of prepared orders. Each new program owns its stage slice. It clones
+the retained records, sharing expression definitions and derivative
+request slices, and differentiates only the missing stages. Restricting
+to the same order shares the entire slice. Lower orders copy the prefix
+through the new remainder. The original whole-wrapper pointer assertion
+still fails for restriction from order four to two.
+
+The [shared test checks](../../crates/hyperdynamics/tests/support/taylor_stages.rs)
+separate graph and request storage from formula equality. They also check
+the previous stage's output rows, time and state partials, and the appended
+coefficient positions. Rotating the requests and compensating at lookup in
+a scratch build left the previous fresh-program comparisons passing. Both
+revised suites rejected that change.

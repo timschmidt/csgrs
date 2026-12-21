@@ -346,9 +346,11 @@ initial-state uncertainty or equality with the exact reachable set. Selection do
 claim optimal order, minimum runtime or adaptive frame/QR control.
 
 Pass one budget through construction and integration. Program preparation is lazy and
-cached once per distinct order within a run. Each higher order reuses the highest
-prepared prefix and differentiates only the missing stages. Structural record checks and original
-graph/native counters are shared; exact scalar payload/refinement, nested retained graph
+cached once per distinct order within a run. Each higher order copies the earlier
+stage records, shares their graphs and derivative requests, and differentiates
+only the missing stages. Preparing orders zero through four therefore retains
+15 records for five distinct degrees. Structural record checks and original
+graph/native counters are shared. Exact scalar payload/refinement, nested retained graph
 size, vector capacity, whole heap and within-scalar cancellation remain outside a total
 resource claim. Replay the field definition, request and all selection options to rebuild
 proofs; serialized statuses and cached enclosures are not certificates.
@@ -369,8 +371,9 @@ exact coefficient graphs and derivative requests, and retains the requested
 order's mandatory remainder stage. It is an ordinary program accepted by
 `certify_step` and whole-horizon Taylor evolution. This only shares preparation;
 trajectory existence, analyticity and the complete remainder are still certified
-for each supplied domain. Lower orders copy a bounded array of stage handles;
-same-order requests share the whole array. No source term or guard is discarded.
+for each supplied domain. Restricting to a lower order `k` copies `k + 1`
+stage records, including their output indices and derivative program wrappers.
+Same-order requests share the whole array. No source term or guard is discarded.
 Run `cargo run -p hyperdynamics --features taylor-flow --example taylor_orders`.
 Callers evaluating their own finite set of orders can prepare the highest order
 once and restrict it for each lower-order attempt.

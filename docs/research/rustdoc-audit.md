@@ -45878,6 +45878,67 @@ Local evidence branch `rustdoc-clock-inversion-20261221` at
 `4925d6884203f7a0c6d75c297ee680c770335f9f` retains `docs/evidence/2026-12-21-clock-inversion`
 (59 files, 171,849 bytes, digest `03d03f00cb9e43bf4c22e52f09cba7c85227a0a65a7a1cbefc863634da263429`).
 
+## Taylor stage associations and machine profile records (21 December 2026)
+
+At `996384acd`, checked P1, P4–P6, P10, P19, P27, P31–P33 and P36–P37
+for a finite expression field, its normalized Lie coefficients and the
+reported structural costs. Read `docs/research/adaptive-stage-ownership-reconsideration.md`
+and `docs/research/profile-owned-reconsideration.md` in full. Verified
+the three indexed archive digests at `ed27541a2` and all 238 nested member
+hashes. Recomputed both 373,388-byte comparisons, the allocation deltas on
+288 pairs per comparison, linked benchmark file sizes and named function
+unions, all fourteen warmed profile timing changes and the seven native
+result and identity pairs against the WASM replay digests. These are
+historical observations. The 24 November development size policy changed
+after the coefficient experiment. No new performance or admission claim.
+
+Checked `crates/hyperdynamics/src/field/taylor_flow.rs`,
+`crates/hyperdynamics/src/field/taylor_flow/orders.rs` and
+`crates/hyperdynamics/src/field/taylor_flow/adaptive.rs` for stage construction,
+restriction, prefix continuation and retention. Traced requests into
+`crates/hypersolve/src/expression_program/taylor.rs`. Reproduced the rejected
+whole-wrapper address assertion from `a0018ebe4`. A lower order copies stage
+records, sharing graphs and request slices. Equal order shares the stage slice.
+Corrected the Rustdoc and `crates/hyperdynamics/README.md`. Preparing orders
+zero through four retains fifteen records for five degrees. Structural work
+charges do not bound retained heap bytes. No production logic changed.
+
+Reviewed `crates/hyperdynamics/tests/support/taylor_stages.rs` in full and
+the affected comparisons in `crates/hyperdynamics/tests/adaptive_taylor.rs`
+and `crates/hyperdynamics/tests/field_taylor_orders.rs`. Preserved comparison
+with fresh preparation and storage checks. Added checks of partials in time
+and field-state order, original guard output prefixes, new coefficient
+positions and shared data through the mandatory remainder. Rotating each
+request row and compensating during lookup passed both original tests.
+Both new comparisons detected the first wrong variable, then passed again
+after restoration. Development test file and text byte deltas respectively
+were +12,944 and +6,608 for adaptive, +16,504 and +10,832 for restriction
+on native unoptimized tests with evolution, adaptive, serde and tracing.
+
+Reviewed the positive-lower-bound and steps-per-millimetre consumer at
+Interface `ef506118` and the borrowed unreduced view in
+`crates/hyperreal/src/rational/arithmetic/queries_conversion.rs`. Removing
+the one `ratio_parts` exception in scratch reproduced the catalog failure.
+Passed the restored eleven GMP catalog tests and the borrowed-view witness
+with and without dispatch tracing. No external checkout edits.
+
+Passed 227 all-feature Hyperdynamics completions, 16 focused Taylor-flow
+and nine adaptive tests with minimal features, the order example, focused
+Clippy, formatting and 19 WASI cases. Checked 416 fields, expanded lists
+of 10 and 11 tests, both support functions and 115 integration review hashes.
+Updated 37 of 66 affected lexical locators in `interval-inventory.tsv`
+without changing the 439 reviews. Warning-denied private docs passed at
+minimal Taylor-flow and all features. Inspected owner prose in all-feature
+HTML. Hidden JSON reports 1,276/1,564 direct items. All gaps were derived.
+Ordinary rendered checks passed on 302 private and 266 public appearances.
+Six hidden compiler Eq field checks lack direct prose. Verified each
+companion link and annotated entry separately. Full workflows were waived.
+Repository-wide item and semantic review remain open.
+
+Local evidence branch `rustdoc-taylor-associations-20261221` at
+`fb23c81020f1eae7b2633c136b9caa9cc92335a0` retains `docs/evidence/2026-12-21-taylor-associations`
+(48 files, 221,101 bytes, digest `a93195e64c0c470ea7024429438e4f4dcebfd91389ad69e7f5f82275d496d6ed`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
