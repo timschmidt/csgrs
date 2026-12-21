@@ -1443,8 +1443,8 @@ impl Frame {
             Kind::Integer => Term::Ready(int_real(&off)),
             Kind::Rational => {
                 let mut value = ratio(&(&self.p * &off), &self.q);
-                for i in 0..3 {
-                    value = &value - &ratio(&(&normal[i] * &self.tau[i]), &self.tau_den[i]);
+                for (i, component) in normal.iter().enumerate() {
+                    value = &value - &ratio(&(component * &self.tau[i]), &self.tau_den[i]);
                 }
                 Term::Ready(Real::new(&value * &dyadic(&Int::one(), self.shift())))
             }

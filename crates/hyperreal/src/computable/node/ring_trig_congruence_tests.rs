@@ -162,4 +162,123 @@ mod ring_trig_congruence_tests {
             Some(Rational::zero())
         );
     }
+
+    /// Test all quadrants against the signed rotations of (cos x, sin x).
+    /// Raw trig nodes here exercise symbolic projection only, without invoking
+    /// the numerical kernel outside its admitted interval.
+    #[test]
+    fn quarter_turn_reduction_uses_exact_signed_rotations() {
+        let angle = raw(Approximation::Sqrt(number(2)));
+        let x = function(true, angle.clone());
+        let y = function(false, angle.clone());
+        for reflected in [false, true] {
+            let source = if reflected {
+                negate(angle.clone())
+            } else {
+                angle.clone()
+            };
+            let b = if reflected {
+                negate(y.clone())
+            } else {
+                y.clone()
+            };
+            for k in -9_i64..=9 {
+                let turn = multiply(
+                    Computable::pi(),
+                    raw(Approximation::Ratio(Rational::fraction(k, 2).unwrap())),
+                );
+                let shifted = add(source.clone(), turn);
+                let (cosine, sine) = match k.rem_euclid(4) {
+                    0 => (x.clone(), b.clone()),
+                    1 => (negate(b.clone()), x.clone()),
+                    2 => (negate(x.clone()), negate(b.clone())),
+                    _ => (b.clone(), negate(x.clone())),
+                };
+                for (kind, expected) in [(true, cosine), (false, sine)] {
+                    let actual = function(kind, shifted.clone());
+                    for (left, right) in [
+                        (actual.clone(), expected.clone()),
+                        (expected.clone(), actual.clone()),
+                    ] {
+                        let difference = add(left, negate(right));
+                        let value = add(number(-7), multiply(number(3), difference));
+                        assert_eq!(
+                            value.bounded_trig_congruence_rational(),
+                            Some(Rational::from(-7))
+                        );
+                        assert!(value.cached().is_none());
+                    }
+                    assert_eq!(
+                        add(actual, expected).bounded_trig_congruence_rational(),
+                        None
+                    );
+                }
+            }
+        }
+    }
+
+    /// Divide the two arguments by two and retain a nonzero result over
+    /// a separate divisor. A zero-only or numerator-only projection is insufficient.
+    #[test]
+    fn quarter_turn_reduction_preserves_quotient_values() {
+        let x = raw(Approximation::Sqrt(number(2)));
+        let half = |value| multiply(value, raw(Approximation::Inverse(number(2))));
+        let shifted = function(false, half(add(x.clone(), Computable::pi())));
+        let original = function(true, half(x));
+        let numerator = add(number(7), add(shifted, negate(original)));
+        let value = multiply(numerator, raw(Approximation::Inverse(number(3))));
+        assert_eq!(
+            value.bounded_trig_congruence_rational(),
+            Some(Rational::fraction(7, 3).unwrap())
+        );
+        assert!(value.cached().is_none());
+    }
+
+    /// A nearby angle or an unproved divisor cannot justify a signed substitution.
+    /// Refusal with no remaining work and cancellation both allow a later retry.
+    #[test]
+    fn quarter_turn_reduction_respects_guards_and_remaining_work() {
+        let half_pi = Computable::pi().shift_right(1);
+        let compare = |x: Computable, shift: Computable| {
+            add(
+                function(false, add(x.clone(), shift)),
+                negate(function(true, x)),
+            )
+        };
+        let x = raw(Approximation::Sqrt(number(2)));
+        let tiny = raw(Approximation::Offset(number(1), -1000));
+        for value in [
+            compare(x.clone(), add(half_pi.clone(), tiny)),
+            compare(x.clone(), Computable::pi().shift_right(2)),
+            compare(x.clone(), Computable::pi()),
+            compare(raw(Approximation::Inverse(number(0))), half_pi.clone()),
+        ] {
+            assert_eq!(value.bounded_trig_congruence_rational(), None);
+            assert!(matches!(
+                value.internal.facts.exact_sign(),
+                ExactSignCache::Invalid
+            ));
+        }
+        let mut value = compare(x, half_pi);
+        let mut recognition = RingRecognition::new(&value);
+        recognition.trig_arguments = Some(Vec::new());
+        let quotient = recognition
+            .expand_quotient(&value, RingRecognition::MAX_DEPTH)
+            .unwrap();
+        assert_eq!(recognition.project_quotient(&quotient), None);
+        recognition.operations_left = 0;
+        assert_eq!(recognition.project_quarter_turns(quotient), None);
+        let signal = Arc::new(AtomicBool::new(true));
+        value.abort(signal.clone());
+        assert_eq!(value.bounded_trig_congruence_rational(), None);
+        assert!(matches!(
+            value.internal.facts.exact_sign(),
+            ExactSignCache::Invalid
+        ));
+        signal.store(false, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(
+            value.bounded_trig_congruence_rational(),
+            Some(Rational::zero())
+        );
+    }
 }

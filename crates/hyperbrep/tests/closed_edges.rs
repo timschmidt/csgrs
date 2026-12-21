@@ -365,3 +365,74 @@ fn full_turn_edge_with_symbolic_seam_survives_split_and_replay() {
     #[cfg(target_arch = "wasm32")]
     verify_symbolic_seam(&symbolic_seam_archive());
 }
+
+/// Reuse the original start vertex after reversal and splitting remove the full-turn chart.
+/// Recompute each half's endpoint parameters from the shared vertices after native replay.
+#[test]
+fn quarter_turn_reduction_replays_separate_elliptic_edges() {
+    let build = || {
+        let start = Real::from(2).sqrt().unwrap();
+        let parent = Curve3::ellipse_arc(
+            Point3::origin(),
+            Vector3::x(),
+            Vector3::y(),
+            5.into(),
+            3.into(),
+            start.clone(),
+            &start + Real::tau(),
+        )
+        .unwrap();
+        let mut builder = ModelBuilder::new();
+        let seam = builder.vertex(parent.start().unwrap().into()).unwrap();
+        let (left, right) = parent
+            .reversed()
+            .unwrap()
+            .split_at(&(start + Real::pi()))
+            .unwrap();
+        let join = builder.vertex(left.end().unwrap().into()).unwrap();
+        for (from, to, half) in [(&seam, &join, left), (&join, &seam, right)] {
+            let domain = half.domain().clone();
+            let carrier = builder.curve(half).unwrap();
+            builder.edge(from, to, &carrier, domain).unwrap();
+        }
+        builder.finish().unwrap().to_json().unwrap()
+    };
+    let verify = |document: &str| {
+        let loaded = RawModel::from_json(document, &ArchiveLimits::default())
+            .unwrap()
+            .validate()
+            .unwrap();
+        assert_eq!(loaded.to_json().unwrap(), document);
+        assert_eq!((loaded.counts().vertices, loaded.counts().edges), (2, 2));
+        let edges: Vec<_> = loaded.edges().collect();
+        assert_ne!(edges[0].start(), edges[0].end());
+        assert_eq!(edges[0].end(), edges[1].start());
+        assert_eq!(edges[1].end(), edges[0].start());
+        for edge in edges {
+            for (vertex, expected) in [
+                (edge.start(), edge.domain().start()),
+                (edge.end(), edge.domain().end()),
+            ] {
+                let CurveParameterLocation::Parameters(parameters) =
+                    edge.curve().parameters_of(vertex.point()).unwrap()
+                else {
+                    panic!("missing endpoint on the replayed half ellipse");
+                };
+                assert_eq!(parameters.len(), 1);
+                assert_eq!(
+                    parameters[0].compare(expected).unwrap(),
+                    std::cmp::Ordering::Equal
+                );
+            }
+        }
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    model_replay::in_both(
+        "quarter_turn_reduction_replays_separate_elliptic_edges",
+        "HYPERBREP_SPLIT_ELLIPSE_REPLAY",
+        build,
+        verify,
+    );
+    #[cfg(target_arch = "wasm32")]
+    verify(&build());
+}

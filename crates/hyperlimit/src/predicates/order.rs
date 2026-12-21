@@ -662,6 +662,49 @@ mod tests {
         );
     }
 
+    /// Compare both coordinates after positive and negative whole turns.
+    /// For nonzero algebraic a and δ here, a + δ/2 cannot be a multiple
+    /// of π/2, so neither coordinate can coincide after the perturbation.
+    #[test]
+    fn signed_periodic_coordinates_preserve_small_angular_gaps() {
+        let gap: Real = "1e-50".parse().unwrap();
+        for radicand in [2, 3, 5, 6, 7, 8, 10, 11, 13, 17, 31, 97] {
+            for sign in [-1, 1] {
+                let phase = real(radicand).sqrt().unwrap() * real(sign);
+                for turns in [-4, -1, 1, 4] {
+                    let shifted = &phase + real(turns) * Real::tau();
+                    for coordinate in [Real::sin, Real::cos] {
+                        let value = coordinate(phase.clone());
+                        let same = coordinate(shifted.clone());
+                        let near = coordinate(&shifted + &gap);
+                        assert!(
+                            matches!(
+                                compare_reals_with_policy(&value, &same, PredicatePolicy::STRICT),
+                                PredicateOutcome::Decided {
+                                    value: Ordering::Equal,
+                                    certainty: Certainty::Exact,
+                                    ..
+                                }
+                            ),
+                            "sign {sign}, radicand {radicand}, turns {turns}"
+                        );
+                        assert!(
+                            matches!(
+                                compare_reals_with_policy(&value, &near, PredicatePolicy::STRICT),
+                                PredicateOutcome::Decided {
+                                    value: Ordering::Less | Ordering::Greater,
+                                    certainty: Certainty::Exact,
+                                    ..
+                                }
+                            ),
+                            "sign {sign}, radicand {radicand}, turns {turns}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     /// Checks strict equality and zero difference of two nested symbolic parameter formulas.
     #[test]
     fn exact_normal_form_resolves_nested_parameter_replay() {

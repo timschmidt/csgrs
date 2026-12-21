@@ -9,7 +9,7 @@
 /// not a serialized or independently validated certificate. Clone retains the
 /// same query-relative IDs and rational coefficient data without reproving them.
 struct NativeRingRelation {
-    /// Positive replacement power; currently two for squares and one for reciprocal exponentials.
+    /// Positive replacement power; two for squares and one for reciprocal exponentials or signed trig identities.
     power: usize,
     /// Exact quotient equal to the selected atom power, with an already admitted denominator.
     value: RingQuotient,

@@ -152,8 +152,12 @@ impl Real {
     /// work; inverse-domain obligations and cancellation remain enforced.
     /// A subsequent attempt with the same limits may identify sine or
     /// cosine values whose arguments have equal admitted quotient forms. Nested
-    /// argument proofs share the remaining budgets and enforce inverse domains;
-    /// different functions and unresolved argument equalities remain distinct.
+    /// argument proofs share the remaining budgets and enforce inverse domains.
+    /// When direct projection declines, an integer multiple of π/2
+    /// proved for the sum or difference of two admitted arguments can identify
+    /// their sine or cosine coordinates up to sign. This uses the same work
+    /// allowance and requires the exact coordinate swap and quadrant signs.
+    /// Unresolved pairs remain distinct.
     /// The ordinary relation attempt also admits nonnegative rational square-root radicands
     /// and the built-in `pi * inv_pi = 1` relation. Radicand admission, relation
     /// scans and coefficient arithmetic share that attempt's remaining limits.

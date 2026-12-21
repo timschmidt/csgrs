@@ -217,14 +217,21 @@ fn full_turn_on_conic_inverse_retains_both_limits() {
     }
 }
 
-/// At zero both endpoints compare directly. At √2 a single sweep
-/// comparison completes the old twelve comparisons without searching lifts.
+/// At √2 each coordinate uses a signed quarter-turn proof. Adding 10⁻¹⁵⁰⁰
+/// exceeds the optional coefficient limit, leaving the sweep as witness.
+/// Both routes retain the comparison counts and the strict receipt.
 #[cfg(feature = "dispatch-trace")]
 #[test]
 fn full_turn_inverse_certifies_both_visits_under_each_policy() {
     use hyperreal::dispatch_trace;
 
-    for (phase, rational) in [(Real::zero(), 7), (Real::from(2).sqrt().unwrap(), 2)] {
+    let root = Real::from(2).sqrt().unwrap();
+    let tiny: Real = "1e-1500".parse().unwrap();
+    for (phase, rational, congruences) in [
+        (Real::zero(), 7, 0),
+        (root.clone(), 2, 2),
+        (root + tiny, 2, 0),
+    ] {
         for policy in [
             hypercurve::PredicatePolicy::STRICT,
             hypercurve::PredicatePolicy::APPROXIMATE_512,
@@ -249,6 +256,10 @@ fn full_turn_inverse_certifies_both_visits_under_each_policy() {
                 assert_eq!(
                     trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
                     rational
+                );
+                assert_eq!(
+                    trace.path_count("computable", "normal_form", "trig-congruence-quotient"),
+                    congruences
                 );
             });
             assert_eq!(receipt.certainty(), hypercurve::CurveCertainty::Certified);

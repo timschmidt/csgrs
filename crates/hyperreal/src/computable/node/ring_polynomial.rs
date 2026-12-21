@@ -52,7 +52,7 @@ struct RingRecognition<'a> {
     // projections share this attempt's atoms, budgets and lifetime.
     /// Optional trig-congruence table pairing atom IDs with already admitted exact argument quotients; None disables that strategy.
     trig_arguments: Option<Vec<(u8, RingQuotient)>>,
-    /// Record a successful equality match between same-function trig arguments for the congruence adapter's gate.
+    /// Record a proved match of equal arguments or a signed quarter-turn relation for the congruence adapter.
     trig_congruence_used: bool,
     // Present only in the later rational-root/reciprocal attempt. Each
     // square is certified from an admitted nonnegative rational radicand.

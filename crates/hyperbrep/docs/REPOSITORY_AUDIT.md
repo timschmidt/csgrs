@@ -556,11 +556,12 @@ fixtures. Both pass the selected syntax cases but demote numeric lexemes and
 panic on tested oversized integers. HyperBRep IO therefore implements its bounded,
 lexeme-preserving syntax locally; no upstream schemas or fixture files are copied.
 
-## Validation ownership and current CI coverage
+## Validation ownership and baseline CI coverage
 
-All twelve workflow files matter to the repository's pre-push contract.
-Commands below are an execution inventory, not a substitute for reading the
-current workflow, environment, working directory and called scripts.
+The twelve workflows below describe CI on 14 October 2026. The
+[workflow directory](../../../.github/workflows/) has since changed.
+For the current pre-push scope, follow the [repository rules](../../../AGENTS.md)
+and inspect each workflow, its environment, working directory and called scripts.
 
 | Workflow | Locally reproducible obligations |
 | --- | --- |
@@ -577,10 +578,11 @@ current workflow, environment, working directory and called scripts.
 | [hypergraphics](../../../.github/workflows/hypergraphics.yml) | Default/all-feature and no-default test/lint/doc matrices, WASM checks, fuzz format/check/lint, package listing, MSRV checks |
 | [pages](../../../.github/workflows/pages.yml) | Release Trunk builds for all three demos and site staging; hosted deployment itself is an external action |
 
-There is no dedicated HyperBRep workflow at this baseline. Its current
-workspace coverage does not provide a complete BREP feature, WASM, fuzz,
-documentation and performance matrix. The development plan adds that matrix
-without weakening any existing workflow.
+At this baseline HyperBRep had no dedicated workflow. The
+[workspace workflow](../../../.github/workflows/workspace.yml) now includes
+HyperBRep and HyperBRep IO tests and selected WASI cases. The
+[support matrix](SUPPORT_MATRIX.md) and [implementation record](IMPLEMENTATION_STATUS.json)
+separate demonstrated capability from the broader development plan.
 
 Before a future push, [AGENTS.md](../../../AGENTS.md) additionally requires
 Clippy with `-D warnings` for every feature/target/manifest combination

@@ -2377,10 +2377,11 @@ cargo check --locked --manifest-path crates/hyperbrep/fuzz/Cargo.toml --bins
 cargo check --locked -p hyperbrep --target wasm32-unknown-unknown --no-default-features
 ```
 
-This list is a BREP addition, not the repository pre-push checklist. Before
-every push execute the complete current workflow inventory and scripts in
-the [audit](REPOSITORY_AUDIT.md#validation-ownership-and-current-ci-coverage),
-including all required feature/target/manifest Clippy combinations. CI edits
+These BREP checks supplement the repository pre-push checklist. The
+[audit](REPOSITORY_AUDIT.md#validation-ownership-and-baseline-ci-coverage)
+records the October baseline. Before every push, read the
+[current workflows](../../../.github/workflows/) and run all locally executable
+validation steps, including all required feature/target/manifest Clippy combinations. CI edits
 also require `zizmor --pedantic --strict-collection .`. Fix failures, rerun
 the complete set, commit intended work and confirm a clean worktree before
 pushing, as required by [AGENTS.md](../../../AGENTS.md).

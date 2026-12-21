@@ -102,9 +102,16 @@ direct coordinate comparison at the other endpoint is undecided. The
 [inverse and crossing tests](../tests/retained_parameters.rs) cover both
 traversals at √2 radians and distinguish a circular arc short of a turn by
 10⁻⁸⁰ radians. [Closed-edge replay](../tests/closed_edges.rs) preserves the
-full carrier when splitting its edge. Splitting the curve itself creates
-shorter charts. Comparing an independently expressed seam point against a
-shorter chart can still return an unresolved predicate or numeric exhaustion.
+full carrier when splitting its edge.
+
+Splitting the curve itself creates shorter charts. At √2 radians, both
+charts recover the original seam even when range reduction stores sine in
+one expression and cosine in another. Hyperreal can certify their signed
+relation when the argument sum or difference is an exact multiple of π/2.
+This proof has finite work and coefficient limits. At √2 + 10⁻¹⁵⁰⁰ radians
+the [full-turn inverse](../src/geometry/periodic_tests.rs) can still use
+the period. A shorter chart without a coordinate proof can still return
+an unresolved predicate or numeric exhaustion.
 
 An axial plane/cylinder intersection can retain an unwrapped longitude on
 either side of a meridian when the radial x coordinate proves the half-plane.

@@ -14,6 +14,27 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Signed quarter turns on split conics (21 December 2026)
+
+Keep the [bounded scalar proof](rustdoc-audit.md#signed-quarter-turns-on-split-conics-21-december-2026).
+At `8a2bcb4d6`, none of the four split circle and ellipse fixtures
+could publish both edges with their original seam. All four now
+validate in a fresh process. The additional pair search spends the
+existing work allowance only after direct projection declines.
+
+For a common completed query, invert the start point of a radius-five
+circle spanning a full turn from √2 radians. Both revisions returned two
+visits. Each of three warm calls made 3,418 → 2,664 allocations and
+92 → 78 reallocations. Requested bytes fell from 193,033 to 145,393
+and peak live growth from 8,170 to 8,051 bytes. Both held 112 bytes
+until drop and left zero residue. At zero radians both requested 1,600
+bytes with 360 bytes of peak growth.
+
+Rust 1.95 on x86-64 Linux, unoptimized development probe. Linked text
+grew by 12,000 bytes. These measurements cover allocator requests and
+the probe image only. Recheck pair search costs on expressions with
+many unrelated angles at release or when changing the proof budget.
+
 ### Segmented revolution angular storage (21 December 2026)
 
 Keep the [checked reservation and empty result](rustdoc-audit.md#segmented-revolution-and-buffer-refusal-21-december-2026).

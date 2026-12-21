@@ -855,3 +855,50 @@ fn less_than_a_full_turn_keeps_distinct_endpoint_images() {
         }
     }
 }
+
+/// Splitting a full turn removes the full-period witness on each half.
+/// Locate both representations of the original seam on the retained endpoints.
+#[test]
+fn quarter_turn_reduction_preserves_the_seam_across_curve_splits() {
+    use hyperbrep::Vector3;
+
+    let start = Real::from(2).sqrt().unwrap();
+    let end = &start + Real::tau();
+    let cut = &start + Real::pi();
+    for curve in [
+        Curve3::circle_arc(
+            Point3::origin(),
+            Vector3::x(),
+            Vector3::y(),
+            5.into(),
+            start.clone(),
+            end.clone(),
+        )
+        .unwrap(),
+        Curve3::ellipse_arc(
+            Point3::origin(),
+            Vector3::x(),
+            Vector3::y(),
+            5.into(),
+            3.into(),
+            start,
+            end,
+        )
+        .unwrap(),
+    ] {
+        let seam = [curve.start().unwrap(), curve.end().unwrap()];
+        for parent in [curve.clone(), curve.reversed().unwrap()] {
+            let (left, right) = parent.split_at(&cut).unwrap();
+            for (part, endpoint) in [
+                (&left, parent.domain().start()),
+                (&right, parent.domain().end()),
+            ] {
+                for point in &seam {
+                    let visits = parameters(part, point);
+                    assert_eq!(visits.len(), 1);
+                    assert_eq!(visits[0].compare(endpoint).unwrap(), Ordering::Equal);
+                }
+            }
+        }
+    }
+}

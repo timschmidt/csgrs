@@ -4,6 +4,30 @@ use super::*;
 use hyperlimit::{RefinementNeed, Sign};
 use perf_atlas::Outcome;
 
+/// Pair each normal component with its own signed translation and denominator.
+#[test]
+fn rational_plane_offset_preserves_axis_pairing_after_widening() {
+    let frame = Frame {
+        kind: Kind::Rational,
+        bits: 4,
+        exponent: 2,
+        widen: Some((5.into(), [1, 2, -1].map(Int::from))),
+        p: 3.into(),
+        q: 5.into(),
+        tau: [1, -2, -3].map(Int::from),
+        tau_den: [3, 5, 7].map(Int::from),
+    };
+    let Term::Ready(value) = frame.offset(&[2, -3, 4].map(Int::from), &7.into()) else {
+        panic!("expected a rational offset");
+    };
+    // The widened offset is 5·7 − (2 − 6 − 4) = 43.
+    // The final offset is (43·3/5 − 2/3 − 6/5 + 12/7)/4.
+    assert_eq!(
+        value.exact_rational(),
+        Some(Rational::fraction(2693, 420).unwrap())
+    );
+}
+
 /// Two decisions at the same stage can have different certainty.
 #[test]
 fn refined_decisions_keep_their_certainty() {

@@ -6403,6 +6403,25 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#hyperbrep-conic-seam-visits-21-december-2026",
       "limits": "Native circles and ellipses with a proved endpoint match and a decidable sweep. Independent subarcs can still require unresolved trigonometric comparisons."
+    },
+    {
+      "id": "split-conic-quarter-turns",
+      "source_base_revision": "8a2bcb4d6",
+      "properties": ["P1", "P2", "P3", "P4", "P5", "P6", "P9", "P10", "P18", "P19", "P20", "P35", "P36", "P37"],
+      "change": "Use exact signed trigonometric relations in Hyperreal to recover independently represented endpoints on shorter circular and elliptic charts after splitting a full turn.",
+      "source": "../../hyperreal/src/computable/node/ring_trig_congruence.rs",
+      "regressions": [
+        "quarter_turn_reduction_preserves_the_seam_across_curve_splits",
+        "quarter_turn_reduction_replays_separate_elliptic_edges",
+        "signed_periodic_coordinates_preserve_small_angular_gaps",
+        "full_turn_inverse_certifies_both_visits_under_each_policy",
+        "quarter_turn_reduction_replays_algebraic_phases",
+        "quarter_turn_reduction_uses_exact_signed_rotations",
+        "quarter_turn_reduction_preserves_quotient_values",
+        "quarter_turn_reduction_respects_guards_and_remaining_work"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#signed-quarter-turns-on-split-conics-21-december-2026",
+      "limits": "The argument quotient proof needs admitted operands, exact coefficient recovery and sufficient remaining work. The period fallback still requires a full chart."
     }
   ],
   "work_packages": [

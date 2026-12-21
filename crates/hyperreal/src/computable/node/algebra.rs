@@ -716,6 +716,26 @@ impl PiAcosLinearForm {
     }
 }
 
+/// For qπ + x (or qπ − x when reflected), return the coordinate swap
+/// and the signs multiplying the resulting sine and cosine coordinates.
+/// Require 2q integral. Integer q only needs its parity. For odd 2q the
+/// sine sign is sin(qπ), and reflection negates the sine of x before the
+/// swap. This exact coefficient test does no argument evaluation.
+fn quarter_turn_signs(pi: &Rational, reflected: bool) -> Option<(bool, Sign, Sign)> {
+    if let Some(multiple) = pi.integer_magnitude() {
+        let cosine = if multiple.bit(0) { Sign::Minus } else { Sign::Plus };
+        return Some((false, if reflected { -cosine } else { cosine }, cosine));
+    }
+    let doubled = pi * Rational::new(2);
+    let turns = doubled.integer_magnitude()?;
+    let sine = if turns.bit(1) ^ (pi.sign() == Sign::Minus) {
+        Sign::Minus
+    } else {
+        Sign::Plus
+    };
+    Some((true, sine, if reflected { sine } else { -sine }))
+}
+
 /// Combine a single principal-atan basis and extract exact quarter-turn coordinate permutations.
 /// Defined operands are a precondition; these helpers do not refine or poll cancellation.
 impl PiAtanLinearForm {
@@ -730,41 +750,8 @@ impl PiAtanLinearForm {
         {
             return None;
         }
-        // Keep the integer-pi path free of a new rational scaling step. Odd multiples
-        // of pi/2 exchange the sine and cosine numerators; their signs follow
-        // the exact quarter-turn rotation, without refining either angle.
-        let Some(multiple) = self.pi.integer_magnitude() else {
-            let doubled = &self.pi * Rational::new(2);
-            let quarter_turns = doubled.integer_magnitude()?;
-            let sine_sign = if quarter_turns.bit(1) ^ (self.pi.sign() == Sign::Minus) {
-                Sign::Minus
-            } else {
-                Sign::Plus
-            };
-            let cosine_sign = if self.atan.is_minus_one() {
-                sine_sign
-            } else if sine_sign == Sign::Plus {
-                Sign::Minus
-            } else {
-                Sign::Plus
-            };
-            return Some((true, sine_sign, cosine_sign, self.argument?));
-        };
-        let cosine_sign = if multiple.bit(0) {
-            Sign::Minus
-        } else {
-            Sign::Plus
-        };
-        let sine_sign = if self.atan.is_minus_one() {
-            match cosine_sign {
-                Sign::Plus => Sign::Minus,
-                Sign::Minus => Sign::Plus,
-                Sign::NoSign => unreachable!("integer-pi parity has a nonzero orientation"),
-            }
-        } else {
-            cosine_sign
-        };
-        Some((false, sine_sign, cosine_sign, self.argument?))
+        let (swap, sine, cosine) = quarter_turn_signs(&self.pi, self.atan.is_minus_one())?;
+        Some((swap, sine, cosine, self.argument?))
     }
 
     /// Scale the rational offset, pi and atan coefficients without dropping the retained argument.

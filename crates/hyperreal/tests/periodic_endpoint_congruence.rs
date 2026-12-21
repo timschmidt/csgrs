@@ -39,3 +39,29 @@ fn endpoint_proofs_preserve_small_signed_coordinate_offsets() {
         }
     }
 }
+
+/// Opposite ends of a full turn at √2 can use different Taylor kernels.
+/// Each independent coordinate must retain its exact signed residual after replay.
+#[test]
+fn quarter_turn_reduction_replays_algebraic_phases() {
+    for radicand in [2, 3] {
+        let phase = Real::from(radicand).sqrt().unwrap();
+        for shifted in [&phase + Real::tau(), &phase - Real::tau()] {
+            for (first, second) in [
+                (phase.clone().sin(), shifted.clone().sin()),
+                (phase.clone().cos(), shifted.cos()),
+            ] {
+                let json = serde_json::to_string(&second).unwrap();
+                let decoded: Real = serde_json::from_str(&json).unwrap();
+                for (a, b) in [(&first, &decoded), (&decoded, &first)] {
+                    assert_eq!((a - b).exact_rational_normal_form(), Some(Rational::zero()));
+                    let gap = Rational::fraction(1, 1_000_000_000_000_u64).unwrap();
+                    assert_eq!(
+                        (a - b + Real::new(gap.clone())).exact_rational_normal_form(),
+                        Some(gap)
+                    );
+                }
+            }
+        }
+    }
+}

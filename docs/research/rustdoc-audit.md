@@ -46001,6 +46001,71 @@ Local evidence branch `rustdoc-conic-seam-visits-20261221` at
 `73a43d8c57fe9571085940e5de6ed31a1f29ac07` retains `docs/evidence/2026-12-21-conic-seam-visits`
 (48 files, 138,227 bytes, digest `f6fb586578c44a503fc45a9d009506efbe2fdf8d3f90225026a242b6800f5e71`).
 
+## Signed quarter turns on split conics (21 December 2026)
+
+Read `crates/hyperbrep/docs/REPOSITORY_AUDIT.md` through the validation
+inventory. Checked 63 local link targets and corrected the corresponding
+[plan paragraph](../../crates/hyperbrep/docs/DEVELOPMENT_PLAN.md).
+The twelve workflows describe October. The current directory contains
+seventeen. The three baseline commits checked in the archive log were
+unavailable here. Historical build and third-party claims remain unverified.
+
+**Reproduction and owner.** At `8a2bcb4d6` a complete circular chart
+could use its period at √2 radians. After splitting at √2 + π the two
+shorter charts lost that witness. Three of four inverse queries failed.
+Separate semicircular and semielliptic edges using the original seam
+failed publication in both traversals. Forward construction returned
+an unresolved predicate and reversal returned numeric exhaustion.
+Independently serialized scalar coordinates also failed exact projection.
+
+Reviewed the trig argument table and its tests in Hyperreal, the sign
+selection in the atan projection, the quotient and native relation
+contracts, the scalar fact documentation and the affected predicate,
+inverse, dispatch and replay cases. P1–P6, P9, P10, P18–P20 and P35–P37
+apply. When direct projection declines, try a proved difference or sum
+of admitted arguments equal to kπ/2. The same quadrant signs apply to
+atan and quotient projection. Reflection matters even for k = 0.
+Replace a later coordinate by a signed earlier one only with a proved
+permutation. Reduce numerator and denominator under the original guards
+and remaining work. A declined match gives no inequality evidence.
+
+**Witnesses.** Both argument orders, shifts from −9 to 9 quarter turns,
+reflection, a 7/3 result, a zero divisor, a 2⁻¹⁰⁰⁰ perturbation, spent
+work, cancellation and retry exercise the scalar boundary. Hyperlimit
+certified 78 of 192 periodic equalities before the change, 121 with
+nonzero shifts alone and 192 with reflection at zero. All three runs
+distinguished all 192 angular perturbations of 10⁻⁵⁰. All 92 full-chart
+queries retained two visits. Both policies used thirteen comparisons at
+√2 and two signed proofs. At √2 + 10⁻¹⁵⁰⁰ the full chart still recovers
+both visits by period. Three of four shorter-chart queries remain
+unresolved beyond the coefficient bound.
+
+All four separate edge models now validate in a fresh process with
+stable bytes and exact parameter incidence. The reversed ellipse is
+a permanent child-process regression with in-guest verification on WASI.
+The [tradeoff record](feature-tradeoffs.md#signed-quarter-turns-on-split-conics-21-december-2026)
+compares warm completed queries and linked development text.
+
+**Checks.** Rust 1.95 passed 1,137 scalar tests with three allocation
+stress tests ignored, 71 selected all-feature scalar and predicate tests,
+129 HyperBRep and STEP tests, then all ten closed-edge tests including
+the new replay case. Seven selected WASI tests passed. Fixed the atlas
+indexing warning without changing subtraction order. All fourteen atlas
+tests passed, including a widened rational plane with offset 2693/420.
+Verified all 115 integration hashes, formatting and focused Clippy.
+
+Private all-feature docs built with warnings denied for the three
+affected libraries and the Hyperlimit example. Nightly expanded test
+inventories matched all seven selected harnesses. Hyperreal passed 450
+ordinary private and 171 public derived method checks. Hidden HTML
+still lacks direct prose for 30 generated `Eq::assert_fields_are_eq`
+methods. All 30 supplementary links resolved. The owner waived full
+workflow checks. These results cover only the recorded configurations.
+
+Local evidence branch `rustdoc-signed-quarter-turns-20261221` at
+`7b7096830bf6c7c7d2182e7d0453dfe85de53b44` retains `docs/evidence/2026-12-21-signed-quarter-turns`
+(74 files, 365,269 bytes, digest `aa080eb005a0714d4d8c0a2f71baa8716d1c1ec0ff7dd2ccc4eeb9cbb2c9b4a5`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

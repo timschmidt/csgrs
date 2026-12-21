@@ -105,11 +105,112 @@ impl<'a> RingRecognition<'a> {
             terms: vec![(vec![index], Rational::one())],
         })
     }
+
+    /// Try to prove that one admitted sine or cosine equals ± another.
+    /// A difference or sum equal to kπ/2 for integer k specifies a rotation
+    /// or a reflected rotation. Exact division is required for explicit
+    /// denominators. A mismatch, an unsupported angle or spent work
+    /// all decline without providing evidence of inequality.
+    fn quarter_turn_scale(
+        &mut self,
+        &(id, ref angle): &(u8, RingQuotient),
+        &(previous, ref base): &(u8, RingQuotient),
+    ) -> Option<Rational> {
+        let is_sine = |id: u8| {
+            matches!(
+                self.atoms[usize::from(id)].internal.approximation,
+                Approximation::PrescaledSin(_)
+            )
+        };
+        let sine = is_sine(id);
+        let exchanged = sine != is_sine(previous);
+        for reflected in [false, true] {
+            self.charge()?;
+            let offset = if reflected {
+                base.clone()
+            } else {
+                self.quotient_scale(base.clone(), Rational::from(-1))?
+            };
+            let delta = self.quotient_add(angle.clone(), offset)?;
+            let polynomial = match delta.denominator {
+                None => delta.numerator,
+                Some(d) => {
+                    let Some(p) = self.divide_exact_polynomial(&delta.numerator, &d) else {
+                        continue;
+                    };
+                    p
+                }
+            };
+            self.charge()?;
+            // Zero has no π monomial. In particular, opposite residuals
+            // use cos(−x) = cos(x) and sin(−x) = −sin(x).
+            let q = if polynomial.terms.is_empty() {
+                Rational::zero()
+            } else if let Some(q) = self.pi_multiple(&polynomial) {
+                q
+            } else {
+                continue;
+            };
+            self.charge()?;
+            let Some((swap, sin_sign, cos_sign)) = quarter_turn_signs(&q, reflected) else {
+                continue;
+            };
+            if swap == exchanged {
+                let sign = if sine { sin_sign } else { cos_sign };
+                return Some(if sign == Sign::Plus {
+                    Rational::one()
+                } else {
+                    Rational::from(-1)
+                });
+            }
+        }
+        None
+    }
+
+    /// After direct projection declines, consume the ordinary congruence
+    /// attempt's admitted argument table. Each signed replacement refers
+    /// to an earlier atom and has denominator one. The triangular reducer
+    /// applies it to both sides of the quotient under the original divisor
+    /// guards. Scans, arithmetic and substitution share the remaining work.
+    /// Discard local state on refusal, including any partial matches.
+    fn project_quarter_turns(&mut self, value: RingQuotient) -> Option<Rational> {
+        let arguments = self.trig_arguments.take()?;
+        if arguments.len() < 2 {
+            return None;
+        }
+        // Expansion is complete. The argument table and output own all
+        // quotients needed by the proof, including their original guards.
+        self.quotients = Default::default();
+        for (i, current) in arguments.iter().enumerate().skip(1) {
+            for previous in &arguments[..i] {
+                self.charge()?;
+                let Some(scale) = self.quarter_turn_scale(current, previous) else {
+                    continue;
+                };
+                self.relations.resize(self.atoms.len(), None);
+                self.relations[usize::from(current.0)] = Some(NativeRingRelation {
+                    power: 1,
+                    value: RingQuotient::polynomial(RingPolynomial {
+                        terms: vec![(vec![previous.0], scale)],
+                    }),
+                    root_sign: None,
+                });
+                self.trig_congruence_used = true;
+                break;
+            }
+        }
+        if self.relations.is_empty() {
+            return None;
+        }
+        drop(arguments);
+        let reduced = self.reduce_native_relations(value)?;
+        self.project_quotient(&reduced)
+    }
 }
 
 /// Run the specialized congruence attempt and publish only a completed exact proof.
 impl Computable {
-    /// Try a rational quotient proof that actually reuses equal sine/cosine arguments.
+    /// Try a rational quotient proof using equal arguments or signed quarter turns.
     /// Start a fresh ordinary-limit attempt with shared sqrt(2)/sqrt(3) squares and
     /// trig argument admission enabled, but without additional rational-root/trig-value
     /// or unit-circle relations. Require a completed rational projection and a set
@@ -126,7 +227,9 @@ impl Computable {
         recognition.root_squares = true;
         recognition.trig_arguments = Some(Vec::new());
         let quotient = recognition.expand_quotient(self, RingRecognition::MAX_DEPTH)?;
-        let rational = recognition.project_quotient(&quotient)?;
+        let rational = recognition
+            .project_quotient(&quotient)
+            .or_else(|| recognition.project_quarter_turns(quotient))?;
         if should_stop(&self.signal) || !recognition.trig_congruence_used {
             return None;
         }
