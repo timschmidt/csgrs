@@ -1,5 +1,27 @@
 # Residual certification ownership and certainty review
 
+## Current behavior (20 December 2026)
+
+[Residual replay](../../crates/hypersolve/src/certification.rs) counts
+approximate ball decisions as unresolved. An invalid active-row selector
+returns `ResidualBallIndexError`. With repeated valid selectors, the last
+ball decision for a row with a center still wins. The
+[residual tests](../../crates/hypersolve/tests/residual_certainty.rs)
+exercise both policies, interval-box results, failed-constraint diagnostics
+and edits that leave stale counters. The
+[jerk schedule tests](../../crates/hyperpath/tests/jerk_schedule_certainty.rs)
+check that a span with a newly unresolved row loses its schedule approval.
+Report queries inspect stored status evidence. Replaying an edited model
+requires its constraints and candidate bindings.
+
+The [owner images and trace study](residual-certainty-owner-and-trace-review.md),
+[package verification](residual-certainty-packaged-consumers.md) and
+[allocator study](residual-certainty-usable-allocation-review.md) measured
+an earlier candidate. Their resource findings apply to those builds.
+The current queries can scan every row.
+
+## Original investigation
+
 At `4192d8c726`, all 446 lines and twenty declarations in
 `crates/hypersolve/src/certification.rs` were reviewed with the ball filter,
 interval-box, batch and failed-constraint consumers. Two lexical inventory rows
@@ -20,7 +42,7 @@ predicate policy/certainty in Hyperlimit. No arithmetic migration is proposed.
 | Proposal-only reports | Preserve requested/used engine and precision, separately from approximate ball evidence. |
 | Subsequent consumers | Interval-box and failed-constraint reports must retain the contributing uncertainty. |
 
-The current ball adapter preserves `Certainty::Approximate` in its row payload,
+At that revision the ball adapter preserves `Certainty::Approximate` in its row payload,
 but `is_certified_satisfied` and `is_certified_violation` ignore that field.
 `is_unknown` omits approximate ball receipts. Recomputed summary counts can
 therefore promote a qualified decision to a claimed certificate.

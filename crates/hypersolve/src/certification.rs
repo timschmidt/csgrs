@@ -155,8 +155,11 @@ pub struct CertifiedCandidateRow {
 }
 
 /// Replay of active rows in source order, with counts derived from their statuses.
-/// Summary methods read the stored counters. Editing public fields can invalidate
-/// their agreement with the rows.
+///
+/// Counters summarize the original replay. Queries inspect the current row
+/// statuses in linear time at worst. They cannot detect a changed expression,
+/// revalidate a supplied proof or recover a missing constraint. Replay the
+/// candidate again after editing the problem or its bindings.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CandidateCertificationReport {
     /// Per-active-row certification results.
@@ -207,21 +210,41 @@ impl std::fmt::Display for ResidualBallIndexError {
 impl std::error::Error for ResidualBallIndexError {}
 
 impl CandidateCertificationReport {
-    /// Check that the report has at least one active row and counts every row as proved satisfied.
+    /// Require a nonempty replay with a proof in every current row and
+    /// consistent satisfaction, violation, uncertainty and failure counts.
     pub fn all_satisfied(&self) -> bool {
-        !self.rows.is_empty() && self.certified_satisfied_rows == self.rows.len()
-    }
-
-    /// Returns true when at least one row has a proof of violation.
-    pub fn has_certified_violation(&self) -> bool {
-        self.certified_violation_rows > 0
-    }
-
-    /// Returns true when the report contains uncertainty but no proved failure.
-    pub fn has_only_uncertainty(&self) -> bool {
-        self.certified_violation_rows == 0
+        !self.rows.is_empty()
+            && self.certified_satisfied_rows == self.rows.len()
+            && self.certified_violation_rows == 0
+            && self.bounded_unknown_rows == 0
+            && self.lossy_adapter_only_rows == 0
             && self.domain_failure_rows == 0
-            && self.bounded_unknown_rows > 0
+            && self
+                .rows
+                .iter()
+                .all(|row| row.status.is_certified_satisfied())
+    }
+
+    /// A violation needs a current row with exact or filtered evidence.
+    pub fn has_certified_violation(&self) -> bool {
+        self.rows
+            .iter()
+            .any(|row| row.status.is_certified_violation())
+    }
+
+    /// Require at least one unresolved row. Every other current row must
+    /// be satisfied or unresolved. Evaluation failures and invalid radii
+    /// exclude this outcome, as does a proved violation.
+    pub fn has_only_uncertainty(&self) -> bool {
+        let mut unresolved = false;
+        for row in &self.rows {
+            if row.status.is_unknown() {
+                unresolved = true;
+            } else if !row.status.is_certified_satisfied() {
+                return false;
+            }
+        }
+        unresolved
     }
 }
 

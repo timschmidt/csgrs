@@ -1,5 +1,11 @@
 # Residual-certainty owner artifacts and trace allocation
 
+The image sizes and trace allocations below belong to the original builds.
+See [current residual replay](residual-certification-ownership-review.md#current-behavior-20-december-2026)
+for the report queries in use today.
+
+## Historical scope
+
 Hypersolve owns the certification-summary and diagnostic repair under
 P6/P8/P9/P19. This review extends the [certainty qualification](residual-certification-ownership-review.md)
 and [packaged-consumer evidence](residual-certainty-packaged-consumers.md).

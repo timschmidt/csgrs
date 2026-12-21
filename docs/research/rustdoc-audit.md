@@ -63836,6 +63836,54 @@ Local evidence branch `rustdoc-free-columns-20261220` at
 `7a1f5b8f530eff8754022149b6d1e6f437c167e3` retains `docs/evidence/2026-12-20-free-columns`
 (48 files, 1,373,899 bytes, digest `1a21c6ea10692739a7bd4f67caa95c28ea629995fd41c011c3967e69d8beacda`).
 
+## Residual report queries and jerk schedules (20 December 2026)
+
+Five regressions failed at `cc626e833fbc9eee91e9fba0bc34a73776be0337`. Replacing a certified
+row with an unknown or approximate decision could leave a successful
+verdict, including for a Hyperpath schedule with a single unit span.
+Under P6, P8, P9, P19 and P30, `crates/hypersolve/src/certification.rs`
+now requires a nonempty set of satisfied rows and consistent counts
+for `all_satisfied`. Violation and uncertainty queries use current
+statuses. Unresolved evidence may coexist with satisfied rows. A
+domain failure, invalid radius or proved violation excludes an
+uncertainty-only result. Each scan costs linear time at worst. It
+cannot authenticate supplied statuses or certify changed bindings.
+
+`crates/hypersolve/tests/residual_certainty.rs` covers stale counters,
+both policies, row replacement, conflicting outcomes and empty rows.
+`crates/hyperpath/tests/jerk_schedule_certainty.rs` checks that a lost
+span proof changes the verdict and identifies the first affected span.
+Updated `crates/hypersolve/README.md`, `crates/hypersolve/CHANGELOG.md`,
+`docs/MIGRATIONS.md` and their review hashes in
+`docs/research/rustdoc-integration-status.json`.
+
+Reviewed four linked studies and verified their fifteen links and
+five archive digests. For
+`docs/research/residual-certification-ownership-review.md`, compared
+eight controls, sixteen predicate traces and eight corrected affine
+verdicts and verified 109,301 historical payloads against the split
+archive manifest. For
+`docs/research/residual-certainty-owner-and-trace-review.md`,
+`docs/research/residual-certainty-packaged-consumers.md` and
+`docs/research/residual-certainty-usable-allocation-review.md`,
+checked the stored and original digests of 944 records. Retained the
+15,456-byte unit image charge, 892 package notices and allocation
+findings at their original revisions. No cap or account changes.
+
+Passed 567 selected invocations across minimal and all features and
+939 additional owner invocations including 711 library tests and
+17 doctests. Hyperpath and Hyperdynamics passed 863 all-feature
+library and integration tests. These sets overlap. Both affected
+suites passed on Rust 1.95 and WASI (15 tests each). Formatting,
+strict Clippy, private Rustdoc and the release dispatch snapshot passed.
+Checked 726 expanded test registrations, 9,353 library items and
+1,503 derived methods against rendered pages. Four quick benchmarks
+ran on both revisions under load. No speed claim or full workflow run.
+
+Local evidence branch `rustdoc-residual-reports-20261220` at
+`88c028d64d5252f3ea8a4b9e58400e3ed95d5944` retains `docs/evidence/2026-12-20-residual-reports`
+(54 files, 1,532,379 bytes, digest `24d56dbccb3d8e7297567335cb6408d098bbb3eca8aeb51e0e07d593068a2524`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

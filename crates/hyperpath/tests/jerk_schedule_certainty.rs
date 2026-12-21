@@ -260,3 +260,35 @@ fn jerk_schedule_input_signs_require_certificates_under_both_policies() {
         );
     }
 }
+
+/// A one-unit move at constant unit feed is valid. A span whose replay
+/// has become unresolved must stop certifying the schedule.
+#[test]
+fn current_residual_rows_reach_the_jerk_schedule_verdict() {
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let ramp = JerkRampSpanProposal {
+            start_feed: Real::one(),
+            end_feed: Real::one(),
+            start_acceleration: Real::zero(),
+            end_acceleration: Real::zero(),
+            traversal_time: Real::one(),
+        };
+        let mut report = certify_jerk_ramp_feed_schedule(
+            &[line(1)],
+            &[ramp],
+            2.into(),
+            1.into(),
+            1.into(),
+            policy,
+        )
+        .unwrap();
+        assert!(report.all_satisfied());
+        assert_eq!(report.first_unsatisfied_span(), None);
+        report.spans[0].certification.rows[0].status =
+            hypersolve::CertifiedCandidateStatus::BoundedUnknown {
+                min_precision: -512,
+            };
+        assert!(!report.all_satisfied());
+        assert_eq!(report.first_unsatisfied_span(), Some(0));
+    }
+}

@@ -1,5 +1,11 @@
 # Residual-certainty packaged consumers
 
+These package checks cover the archived distribution of the original candidate.
+See [current residual replay](residual-certification-ownership-review.md#current-behavior-20-december-2026)
+for the report queries in use today.
+
+## Historical scope
+
 The isolated repair `aad7409a5928e309812d9a5cc361d46313685266` now has finite
 qualification through verified package archives. The owner is Hypersolve's
 certification and diagnostic layer, under P6/P8/P9/P19 and interval-plan phases

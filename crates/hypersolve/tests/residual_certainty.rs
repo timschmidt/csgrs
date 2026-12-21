@@ -298,3 +298,106 @@ fn filtered_zero_preserves_redundancy_and_source_rank_evidence() {
         }
     }
 }
+
+/// Replacing a proof by an unresolved ball decision must invalidate the
+/// verdict even when the stored counters and the row count are unchanged.
+#[test]
+fn current_residual_rows_override_stale_satisfaction() {
+    let ctx = EvaluationContext::default();
+    let exact = problem(ConstraintKind::LessOrEqual, false, true);
+    let unresolved = problem(ConstraintKind::Equality, true, false);
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let mut report = hypersolve::certify_candidate(&exact.analyze(), &ctx);
+        assert!(report.all_satisfied());
+        let other = certify_candidate_with_residual_balls(
+            &unresolved.analyze(),
+            &ctx,
+            &[CandidateResidualBall {
+                active_row: 0,
+                radius: Real::zero(),
+            }],
+            policy,
+        )
+        .unwrap();
+        assert!(other.rows[0].status.is_unknown());
+        report.rows = other.rows;
+        assert_eq!(report.certified_satisfied_rows, 1);
+        assert!(!report.all_satisfied());
+        assert!(!report.has_certified_violation());
+        assert!(report.has_only_uncertainty());
+    }
+}
+
+/// Satisfaction requires consistent replay totals, including the subset
+/// of unresolved rows carrying proposal-only evidence.
+#[test]
+fn current_residual_rows_reject_conflicting_totals() {
+    let exact = problem(ConstraintKind::LessOrEqual, false, true);
+    let report = hypersolve::certify_candidate(&exact.analyze(), &EvaluationContext::default());
+    for field in 0..5 {
+        let mut edited = report.clone();
+        match field {
+            0 => edited.certified_satisfied_rows = 0,
+            1 => edited.certified_violation_rows = 1,
+            2 => edited.bounded_unknown_rows = 1,
+            3 => edited.lossy_adapter_only_rows = 1,
+            _ => edited.domain_failure_rows = 1,
+        }
+        assert!(!edited.all_satisfied(), "counter {field}");
+        assert!(!edited.has_certified_violation());
+        assert!(!edited.has_only_uncertainty());
+    }
+}
+
+/// A violation follows the retained row in either direction of a swap.
+/// Clearing the rows cannot leave an existential proof behind.
+#[test]
+fn current_residual_rows_determine_violations() {
+    let ctx = EvaluationContext::default();
+    let mut valid = hypersolve::certify_candidate(
+        &problem(ConstraintKind::LessOrEqual, false, true).analyze(),
+        &ctx,
+    );
+    let mut failed = hypersolve::certify_candidate(
+        &problem(ConstraintKind::Equality, false, true).analyze(),
+        &ctx,
+    );
+    assert!(valid.all_satisfied());
+    assert!(failed.has_certified_violation());
+    std::mem::swap(&mut valid.rows, &mut failed.rows);
+    assert!(valid.has_certified_violation());
+    assert!(!valid.all_satisfied());
+    assert!(!failed.has_certified_violation());
+    assert!(!failed.all_satisfied());
+    failed.rows.clear();
+    assert!(!failed.has_certified_violation());
+    assert!(!failed.all_satisfied());
+    assert!(!failed.has_only_uncertainty());
+}
+
+/// Uncertainty may coexist with satisfied rows. A domain failure, invalid
+/// radius or proved violation precludes an uncertainty-only report.
+#[test]
+fn current_residual_rows_distinguish_uncertainty_from_failure() {
+    let ctx = EvaluationContext::default();
+    let mut mixed = problem(ConstraintKind::Equality, false, false);
+    mixed.add_constraint(Constraint::equality("zero", Expr::zero()));
+    let mut report = hypersolve::certify_candidate(&mixed.analyze(), &ctx);
+    assert!(report.has_only_uncertainty());
+    let failed = hypersolve::certify_candidate(
+        &problem(ConstraintKind::Equality, false, true).analyze(),
+        &ctx,
+    );
+    for status in [
+        CertifiedCandidateStatus::InvalidBallRadius,
+        CertifiedCandidateStatus::DomainFailure {
+            message: "unbound".into(),
+        },
+        failed.rows[0].status.clone(),
+    ] {
+        report.rows[1].status = status;
+        assert!(!report.has_only_uncertainty());
+    }
+    report.rows.clear();
+    assert!(!report.has_only_uncertainty());
+}

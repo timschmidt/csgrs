@@ -5,6 +5,19 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypersolve residual report queries (2026-12-20)
+
+`CandidateCertificationReport` retains the counters computed at replay.
+`all_satisfied()` also requires current proofs for all rows and rejects
+conflicting totals. `has_certified_violation()` and `has_only_uncertainty()`
+inspect current rows even if the counters have become stale. An empty
+report answers false to all three. Each query may scan the entire report.
+
+This affects consumers such as Hyperpath jerk schedules. Replacing a
+span proof with an unknown status makes that span fail the schedule
+check. Replay from the source after changing constraints or bindings.
+These queries cannot authenticate edited proofs.
+
 ## Hypersolve fixed variables in dense proposals (2026-12-20)
 
 For `x + k = 4` with `k` fixed at 3, the undamped solver now solves

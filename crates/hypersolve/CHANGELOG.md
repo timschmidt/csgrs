@@ -2,6 +2,9 @@
 
 ## [0.4.0] - Unreleased
 
+- Candidate residual queries check current row statuses in linear time
+  at worst. Stale counters could previously certify an unresolved row or
+  hide a violation after a report was edited.
 - Dense proposal engines solve for free variables only. Fixed variables
   previously consumed pivots or part of the step limit, and an unavailable
   fixed derivative could trigger finite differences for the entire model.

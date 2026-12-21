@@ -1,5 +1,11 @@
 # Residual-certainty usable allocation review
 
+The measurements below describe the archived glibc experiment.
+See [current residual replay](residual-certification-ownership-review.md#current-behavior-20-december-2026)
+for the report queries in use today.
+
+## Historical scope
+
 The isolated Hypersolve certainty repair remains unaccepted. A finite diagnostic
 now explains allocator-usable-byte variation in one previously failing memory
 configuration while preserving every original failure and positive charge.
