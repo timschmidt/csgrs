@@ -63799,6 +63799,43 @@ Local evidence branch `rustdoc-solver-proposals-20261220` at
 `48306850e44ece557f8694b591096c4d388fa014` retains `docs/evidence/2026-12-20-solver-proposals`
 (70 files, 1,578,661 bytes, digest `2b1d72310f4fad0193f505a0de9c045254c67fc712b0e3f08baab3f1b264acc6`).
 
+## Fixed directions in the dense solver (20 December 2026)
+
+At `888be58d318e29bd2cf98ce1cf4a873470de8d03`, all six new regressions in
+`crates/hypersolve/tests/dense_proposal_steps.rs` failed. Four solves
+failed at the linear step and two ran to the iteration limit. For
+`x + k = 4`, fixing k at 3 should leave a single unit pivot. Keeping
+both columns until the update can also spend a step limit on k. Under
+P6, P8–P10, P19, P30 and P35–P37, preserve fixed values in residuals
+and the complete public symbolic matrix in
+`crates/hypersolve/src/jacobian.rs`. Skip fixed derivatives for solver
+steps. In `crates/hypersolve/src/solver.rs`, compact constraint and
+drag rows together and apply steps and BFGS secants in free order.
+Regressions include a fixed derivative of 2¹⁰²⁴, a required one-sided
+difference at zero, a locked middle coordinate and a fully fixed model.
+Dense estimates remain lossy and require independent replay.
+
+Reviewed `docs/research/solver-jacobian-context-review.md` and its
+six links. Verified the 1,792-file archive digest and recomputed 768
+historical output comparisons, 256 allocation and cleanup pairs, 64
+trace pairs and the stack differences in all 64 groups. The historical
+candidate measurements still describe their original revisions.
+Updated `crates/hypersolve/README.md`, `crates/hypersolve/CHANGELOG.md`
+and `docs/MIGRATIONS.md` and refreshed their review hashes in
+`docs/research/rustdoc-integration-status.json`.
+
+Passed 265 selected tests in each of the minimal and all-feature builds,
+22 focused tests each on Rust 1.95 and WASI, strict Clippy, formatting,
+private Rustdoc and the release dispatch snapshot. Checked 730 expanded
+test registrations, 9,353 library items and 1,503 derived methods on
+543 defining pages. Corrected a list index in the rendered-source check
+and verified all six new registrations. Ran six quick benchmarks on
+both revisions under load. No speed claim or full workflow run.
+
+Local evidence branch `rustdoc-free-columns-20261220` at
+`7a1f5b8f530eff8754022149b6d1e6f437c167e3` retains `docs/evidence/2026-12-20-free-columns`
+(48 files, 1,373,899 bytes, digest `1a21c6ea10692739a7bd4f67caa95c28ea629995fd41c011c3967e69d8beacda`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

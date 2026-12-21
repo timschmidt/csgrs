@@ -84,13 +84,14 @@ pub fn finite_difference_jacobian(
 /// boundary, contributes a zero row. If the sign is unknown, the proposal uses
 /// the violated branch. Exact candidate replay checks the original constraint.
 ///
-/// Derivatives are weighted before binary64 projection. Expression and projection
+/// The matrix includes derivatives with respect to fixed variables. Solvers
+/// exclude those directions when proposing a step. Derivatives are weighted before binary64 projection. Expression and projection
 /// failures propagate. Entries can underflow to signed zero.
 pub fn symbolic_jacobian(
     problem: &Problem,
     context: &EvaluationContext,
 ) -> Result<Vec<Vec<f64>>, EvalError> {
-    symbolic_jacobian_with_sparsity(problem, context, None)
+    symbolic_jacobian_with_sparsity(problem, context, None, false)
 }
 
 /// Evaluate the weighted proposal from [`symbolic_jacobian`] using the prepared
@@ -105,15 +106,40 @@ pub fn symbolic_jacobian_with_analysis(
         analysis.problem(),
         context,
         Some(analysis.jacobian_sparsity()),
+        false,
     )
 }
 
-/// Assemble dense rows, skipping differentiation only for proven independent columns
-/// or inactive hinge branches. Model-inactive constraints occupy no rows.
+/// Build the solver's weighted rows in model order. Fixed coordinates still
+/// enter residuals, but their derivatives need no binary64 estimate. Leave
+/// their slots zero until the solver can remove them from drag rows too.
+/// If a required derivative fails, retry the entire matrix by forward differences.
+pub(crate) fn proposal_jacobian(
+    analysis: &ProblemAnalysis<'_>,
+    context: &EvaluationContext,
+) -> Result<Vec<Vec<f64>>, EvalError> {
+    symbolic_jacobian_with_sparsity(
+        analysis.problem(),
+        context,
+        Some(analysis.jacobian_sparsity()),
+        true,
+    )
+    .or_else(|_| {
+        finite_difference_jacobian(
+            analysis.problem(),
+            context,
+            FiniteDifferenceConfig::default(),
+        )
+    })
+}
+
+/// Skip independent columns, inactive hinge branches and, for solver steps,
+/// fixed directions. Model-inactive constraints occupy no rows.
 fn symbolic_jacobian_with_sparsity(
     problem: &Problem,
     context: &EvaluationContext,
     structural_sparsity: Option<&[Vec<bool>]>,
+    skip_fixed: bool,
 ) -> Result<Vec<Vec<f64>>, EvalError> {
     let mut rows = Vec::new();
     for (constraint_index, constraint) in problem.constraints.iter().enumerate() {
@@ -140,9 +166,10 @@ fn symbolic_jacobian_with_sparsity(
         }
         let sparsity_row = structural_sparsity.and_then(|rows| rows.get(constraint_index));
         for (column, variable) in problem.variables.iter().enumerate() {
-            if sparsity_row
-                .and_then(|row| row.get(column))
-                .is_some_and(|depends| !depends)
+            if (skip_fixed && variable.fixed)
+                || sparsity_row
+                    .and_then(|row| row.get(column))
+                    .is_some_and(|depends| !depends)
             {
                 row.push(0.0);
                 continue;

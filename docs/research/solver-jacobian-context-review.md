@@ -5,6 +5,21 @@ column. The rebound-square regression expects 7, and the weighted regression
 expects 14. The resource and timing measurements below belong to the earlier
 candidate revisions. [Current Jacobian regressions](../../crates/hypersolve/src/jacobian_tests.rs)
 
+## Solver use of the matrix (20 December 2026)
+
+The public symbolic Jacobians report derivatives in model order, including
+fixed coordinates. The dense solver now skips those derivatives and removes
+the corresponding columns from both constraint and drag rows before solving.
+The [step regressions](../../crates/hypersolve/tests/dense_proposal_steps.rs)
+include a fixed derivative outside binary64 range and a free derivative
+that requires a forward difference. The [step and projection tests](../../crates/hypersolve/src/jacobian_tests.rs)
+and [signed inequality tests](../../crates/hypersolve/tests/symbolic_inequality_jacobian.rs)
+cover the separate questions left open by the initial investigation.
+The [binding tests](../../crates/hypersolve/tests/finite_difference_proposals.rs)
+exercise independent changes to the context, including a fixed coordinate.
+These checks concern numerical proposals. Candidate certification still
+requires replay.
+
 ## Initial investigation
 
 The required phase-7 review of `hypersolve/src/jacobian.rs` found a public

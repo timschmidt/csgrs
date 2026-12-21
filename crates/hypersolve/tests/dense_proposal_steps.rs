@@ -1,4 +1,4 @@
-//! Public solver regressions for coupled quasi-Newton directions and numerical stopping tests.
+//! Dense solver regressions for free directions, bounded updates and numerical stopping tests.
 
 use hyperreal::Real;
 use hypersolve::{
@@ -411,4 +411,208 @@ fn small_dogleg_steps_reach_the_next_residual_evaluation() {
         assert!(report.linear_reports.iter().all(|row| row.is_lossy()));
         assert_eq!(report.residuals[0].value, Real::zero());
     }
+}
+
+/// The public symbolic matrix includes derivatives with respect to locked
+/// coordinates. Only the free-coordinate direction belongs in a solve.
+/// With a fixed offset of 3 the remaining equation is x - 1 = 0.
+#[test]
+fn fixed_columns_do_not_consume_pivots_or_the_trust_radius() {
+    use hypersolve::jacobian::{symbolic_jacobian, symbolic_jacobian_with_analysis};
+    let mut problem = Problem::default();
+    problem.add_variable("offset", Real::from(3));
+    problem.variables[0].fixed = true;
+    problem.add_variable("x", Real::zero());
+    let offset = Expr::symbol(SymbolId(0), "offset");
+    let x = Expr::symbol(SymbolId(1), "x");
+    problem.add_constraint(Constraint::equality("sum", offset + x - Expr::int(4)));
+    let context = hypersolve::context_from_problem(&problem);
+    assert_eq!(
+        symbolic_jacobian(&problem, &context).unwrap(),
+        [vec![1.0, 1.0]]
+    );
+    assert_eq!(
+        symbolic_jacobian_with_analysis(&problem.analyze(), &context).unwrap(),
+        [vec![1.0, 1.0]]
+    );
+    for (engine, limit) in [
+        (ProposalEngineKind::DampedLeastSquares, 0),
+        (ProposalEngineKind::LevenbergMarquardt, 0),
+        (ProposalEngineKind::Sqp, 0),
+        (ProposalEngineKind::PowellHybrid, 1),
+        (ProposalEngineKind::Dogleg, 1),
+        (ProposalEngineKind::Bfgs, 1),
+    ] {
+        let report = solve_damped_least_squares(SolverState {
+            problem: problem.clone(),
+            config: SolverConfig {
+                proposal_engine: engine,
+                damping: Real::from(limit),
+                max_iterations: 2,
+                residual_tolerance: Real::zero(),
+                step_tolerance: Real::zero(),
+                ..Default::default()
+            },
+        });
+        assert_eq!(report.reason, ConvergenceReason::Converged, "{engine:?}");
+        assert_eq!(report.iterations, 1);
+        assert_eq!(report.residuals[0].value, Real::zero());
+        assert_eq!(report.linear_reports.len(), 1);
+        assert_eq!(report.linear_reports[0].rank_hint, Some(1));
+        assert!(report.linear_reports[0].is_lossy());
+    }
+}
+
+/// A locked middle coordinate must not enter the BFGS secant pair.
+/// The free gradient is (-1, 0) then (0, 1), yielding (1, 0) then (1, -1).
+#[test]
+fn fixed_columns_keep_secant_displacements_in_free_variable_order() {
+    let mut problem = Problem::default();
+    problem.add_variable("x", Real::zero());
+    problem.add_variable("k", Real::one());
+    problem.variables[1].fixed = true;
+    problem.add_variable("y", Real::zero());
+    let x = Expr::symbol(SymbolId(0), "x");
+    let k = Expr::symbol(SymbolId(1), "k");
+    let y = Expr::symbol(SymbolId(2), "y");
+    problem.add_constraint(Constraint::equality("x+y-k", x + y.clone() - k.clone()));
+    problem.add_constraint(Constraint::equality("y+k", y + k));
+    let report = solve_damped_least_squares(SolverState {
+        problem,
+        config: SolverConfig {
+            proposal_engine: ProposalEngineKind::Bfgs,
+            damping: Real::from(4),
+            max_iterations: 3,
+            residual_tolerance: Real::zero(),
+            step_tolerance: Real::zero(),
+            ..Default::default()
+        },
+    });
+    assert_eq!(report.reason, ConvergenceReason::Converged);
+    assert_eq!(report.iterations, 2);
+    assert!(
+        report
+            .linear_reports
+            .iter()
+            .all(|step| step.rank_hint == Some(2))
+    );
+    assert!(report.residuals.iter().all(|r| r.value == Real::zero()));
+}
+
+/// A fixed derivative of 2^1024 cannot enter binary64. Falling back to
+/// finite differences for x would lose the default increment beside 2^40.
+#[test]
+fn fixed_columns_do_not_force_a_lossy_difference_fallback() {
+    let mut problem = Problem::default();
+    problem.add_variable("x", Real::zero());
+    problem.add_variable("k", Real::zero());
+    problem.variables[1].fixed = true;
+    let x = Expr::symbol(SymbolId(0), "x");
+    let k = Expr::symbol(SymbolId(1), "k");
+    let huge = Real::from(2).powi_i64(1024).unwrap();
+    let target = Real::from(2).powi_i64(40).unwrap();
+    problem.add_constraint(Constraint::equality(
+        "x + huge*k",
+        x + Expr::real(huge) * k - Expr::real(target),
+    ));
+    let context = hypersolve::context_from_problem(&problem);
+    assert!(matches!(
+        hypersolve::jacobian::symbolic_jacobian_with_analysis(&problem.analyze(), &context),
+        Err(hypersolve::EvalError::DenseSolverEstimateUnavailable(_))
+    ));
+    let report = solve_damped_least_squares(SolverState {
+        problem,
+        config: SolverConfig {
+            damping: Real::zero(),
+            max_iterations: 2,
+            ..Default::default()
+        },
+    });
+    assert_eq!(report.reason, ConvergenceReason::Converged);
+    assert_eq!(report.iterations, 1);
+    assert_eq!(report.residuals[0].value, Real::zero());
+}
+
+/// A free drag row after a locked coordinate still moves its own variable.
+#[test]
+fn fixed_columns_preserve_the_drag_target_index() {
+    let mut problem = Problem::default();
+    problem.add_variable("fixed", Real::from(4));
+    problem.variables[0].fixed = true;
+    let x = problem.add_variable("x", Real::zero());
+    let report = solve_damped_least_squares(SolverState {
+        problem,
+        config: SolverConfig {
+            proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
+            max_iterations: 2,
+            damping: Real::zero(),
+            dragged_parameters: vec![hypersolve::DraggedParameterWeight {
+                variable: x,
+                target: Real::from(7),
+                weight: Real::one(),
+            }],
+            ..Default::default()
+        },
+    });
+    assert_eq!(report.reason, ConvergenceReason::Converged);
+    assert_eq!(report.iterations, 1);
+    assert_eq!(report.preprocessing.dragged_parameter_weights, 1);
+    assert_eq!(report.linear_reports[0].rank_hint, Some(1));
+}
+
+/// A violated fixed-only row has a nonzero residual and no available step.
+#[test]
+fn fixed_columns_cannot_move_a_fully_locked_problem() {
+    let mut problem = Problem::default();
+    problem.add_variable("k", Real::from(3));
+    problem.variables[0].fixed = true;
+    problem.add_constraint(Constraint::equality(
+        "locked",
+        Expr::symbol(SymbolId(0), "k"),
+    ));
+    let report = solve_damped_least_squares(SolverState {
+        problem,
+        config: SolverConfig {
+            damping: Real::zero(),
+            max_iterations: 2,
+            ..Default::default()
+        },
+    });
+    assert_eq!(report.reason, ConvergenceReason::StepTooSmall);
+    assert_eq!(report.iterations, 0);
+    assert_eq!(report.residuals[0].value, Real::from(3));
+    assert_eq!(report.linear_reports[0].rank_hint, Some(0));
+}
+
+/// At x = 0 the free derivative of sqrt(x) is singular. The one-sided
+/// difference has slope about 1000, so the next residual is sqrt(0.001) - 1.
+#[test]
+fn fixed_columns_preserve_the_free_difference_fallback() {
+    let mut problem = Problem::default();
+    problem.add_variable("k", Real::one());
+    problem.variables[0].fixed = true;
+    problem.add_variable("x", Real::zero());
+    let k = Expr::symbol(SymbolId(0), "k");
+    let x = Expr::symbol(SymbolId(1), "x");
+    problem.add_constraint(Constraint::equality("root", k + x.sqrt() - Expr::int(2)));
+    let context = hypersolve::context_from_problem(&problem);
+    assert!(hypersolve::jacobian::symbolic_jacobian(&problem, &context).is_err());
+    let report = solve_damped_least_squares(SolverState {
+        problem,
+        config: SolverConfig {
+            damping: Real::zero(),
+            max_iterations: 2,
+            ..Default::default()
+        },
+    });
+    assert_eq!(report.reason, ConvergenceReason::MaxIterations);
+    assert_eq!(report.linear_reports.len(), 2);
+    assert!(
+        report
+            .linear_reports
+            .iter()
+            .all(|step| step.rank_hint == Some(1))
+    );
+    let residual = report.residuals[0].weighted_dense_solver_estimate.unwrap();
+    assert!((-0.969..-0.967).contains(&residual));
 }

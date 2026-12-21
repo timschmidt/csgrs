@@ -5,6 +5,19 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypersolve fixed variables in dense proposals (2026-12-20)
+
+For `x + k = 4` with `k` fixed at 3, the undamped solver now solves
+one equation in `x`. Previously the two columns could produce a singular
+system. Step limits, BFGS updates and linear report width hints now
+cover only free variables. A violated fully fixed model can stop with
+`StepTooSmall` on the first iteration. Check the residuals before accepting
+a candidate. A rank hint alone cannot establish feasibility or uniqueness.
+
+The public symbolic Jacobians retain both columns in model order. Use
+`Variable::fixed` when selecting the columns available to a solver step.
+The forward-difference API still returns zero in fixed columns.
+
 ## Hypersolve dogleg steps and domain reports (2026-12-20)
 
 Dogleg and Powell hybrid can now take small nonzero steps where a

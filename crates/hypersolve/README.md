@@ -127,7 +127,9 @@ blocks before an algorithm is selected.
 - `context_from_problem`, `EvaluationContext::bind`, and
   `evaluate_residuals` create and evaluate exact candidates.
 - `jacobian::symbolic_jacobian` and `symbolic_jacobian_with_analysis`
-  differentiate symbolic rows and return dense binary64 proposals.
+  differentiate symbolic rows and return dense binary64 proposals. These
+  matrices include derivatives with respect to fixed variables. Forward
+  differences leave the corresponding columns zero.
   For either `g >= 0` or `g > 0`, the weighted proposal residual is
   `w * max(-g, 0)`. At `g(x) = x = -3` with weight 2, both symbolic APIs
   and a unit forward difference give −2. At a known zero, the symbolic
@@ -559,8 +561,10 @@ comparison.
   engine and optional dragged parameters. Each numerical control must have
   a binary64 projection. Exact modified-Newton seeds require certified
   bounds, including exclusion of the other roots when choosing a quadratic
-  branch. The solver tries the symbolic
-  Jacobian first and falls back to forward differences on evaluation failure.
+  branch. Fixed values contribute to residuals. The solver differentiates
+  only along free coordinates, falling back to forward differences if a
+  required derivative fails. It solves and measures the step in that same
+  order, including when applying drag weights or updating BFGS history.
   `SolverState` supplies the initial problem and configuration.
 - Dense linear, Levenberg–Marquardt, Powell hybrid/dogleg, BFGS, and SQP routes
   are proposal generators. BFGS starts with the identity inverse Hessian and

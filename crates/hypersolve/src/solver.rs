@@ -14,9 +14,7 @@ use crate::direct::{
     solve_direct_univariate_quadratic_equalities,
 };
 use crate::eval::{EvalError, ResidualEvaluation, context_from_problem, weighted_dense_residuals};
-use crate::jacobian::{
-    FiniteDifferenceConfig, finite_difference_jacobian, symbolic_jacobian_with_analysis,
-};
+use crate::jacobian::proposal_jacobian;
 use crate::linalg::{
     DenseLinearBackend, LinearBackend, LinearSolveError, LinearSolveReport, dot, finite_arithmetic,
     mat_vec,
@@ -95,6 +93,10 @@ pub struct SolverState {
 /// reason describes the proposal loop. Exact feasibility requires candidate replay.
 /// If an active weighted residual cannot be projected, the report retains the
 /// evaluated exact rows and stops before testing convergence or solving a step.
+///
+/// Fixed values participate in residuals. Only free coordinates enter the
+/// linear solve, rank hints, step norm and BFGS history. If all coordinates
+/// are fixed, a residual above tolerance gives a zero-length step.
 /// Coordinate updates compare the trial value with the original inclusive bounds.
 /// A clipped coordinate retains the exact endpoint, which must have a finite
 /// binary64 estimate for further iteration. Unresolved bound comparisons stop
@@ -144,6 +146,7 @@ pub fn solve_damped_least_squares(mut state: SolverState) -> SolveReport {
             preprocessing,
         };
     };
+    let free_count = state.problem.variables.iter().filter(|v| !v.fixed).count();
     let mut bfgs = BfgsHistory::default();
 
     for iteration in 0..state.config.max_iterations {
@@ -183,38 +186,36 @@ pub fn solve_damped_least_squares(mut state: SolverState) -> SolveReport {
             };
         }
 
-        let mut jacobian = match symbolic_jacobian_with_analysis(&analysis, &context) {
-            Ok(jacobian) => jacobian,
-            Err(_) => {
-                let Ok(jacobian) = finite_difference_jacobian(
-                    &state.problem,
-                    &context,
-                    FiniteDifferenceConfig::default(),
-                ) else {
-                    return SolveReport {
-                        reason: ConvergenceReason::EvaluationFailed,
-                        iterations: iteration,
-                        proposal_engine,
-                        residuals: last_residuals,
-                        linear_reports,
-                        preprocessing,
-                    };
-                };
-                jacobian
-            }
+        let Ok(mut jacobian) = proposal_jacobian(&analysis, &context) else {
+            return SolveReport {
+                reason: ConvergenceReason::EvaluationFailed,
+                iterations: iteration,
+                proposal_engine,
+                residuals: last_residuals,
+                linear_reports,
+                preprocessing,
+            };
         };
         jacobian.extend(dragged_rows.jacobian);
+        // Compact constraint and drag rows together in the same free-variable
+        // order used to apply the step and record the realized BFGS displacement.
+        if free_count != state.problem.variables.len() {
+            for row in &mut jacobian {
+                let mut dest = 0;
+                for (src, variable) in state.problem.variables.iter().enumerate() {
+                    if !variable.fixed {
+                        row[dest] = row[src];
+                        dest += 1;
+                    }
+                }
+                row.truncate(free_count);
+            }
+        }
         let step_result = match state.config.proposal_engine {
             ProposalEngineKind::PowellHybrid | ProposalEngineKind::Dogleg => {
                 backend.solve_dogleg(&jacobian, &numeric, damping)
             }
-            ProposalEngineKind::Bfgs => bfgs.propose(
-                &backend,
-                state.problem.variables.len(),
-                &jacobian,
-                &numeric,
-                damping,
-            ),
+            ProposalEngineKind::Bfgs => bfgs.propose(&backend, &jacobian, &numeric, damping),
             ProposalEngineKind::DampedLeastSquares
             | ProposalEngineKind::LevenbergMarquardt
             | ProposalEngineKind::ModifiedNewtonLeastSquares
@@ -253,7 +254,14 @@ pub fn solve_damped_least_squares(mut state: SolverState) -> SolveReport {
                 preprocessing,
             };
         }
-        for (i, (variable, delta)) in state.problem.variables.iter_mut().zip(step).enumerate() {
+        for (i, (variable, delta)) in state
+            .problem
+            .variables
+            .iter_mut()
+            .filter(|v| !v.fixed)
+            .zip(step)
+            .enumerate()
+        {
             if let Err(reason) =
                 apply_dense_displacement(variable, delta, bfgs.displacement.get_mut(i))
             {
@@ -806,20 +814,19 @@ fn dragged_parameter_dense_rows(
 /// selected endpoint exactly and project the realized displacement for the secant update.
 /// Inconsistent or undecided bounds fail before the new coordinate is stored.
 /// A zero step at a provably admissible coordinate preserves the exact value.
-/// Fixed variables contribute zero displacement to the next secant pair.
+/// The caller supplies only free variables in the reduced step order.
 fn apply_dense_displacement(
     variable: &mut Variable,
     delta: f64,
     secant_displacement: Option<&mut f64>,
 ) -> Result<(), ConvergenceReason> {
     use ConvergenceReason::{EvaluationFailed, NonFiniteLinearArithmetic};
-    if variable.fixed
-        || (delta == 0.0
-            && value_within_bounds(
-                &variable.value,
-                variable.lower.as_ref(),
-                variable.upper.as_ref(),
-            ) == Some(true))
+    if delta == 0.0
+        && value_within_bounds(
+            &variable.value,
+            variable.lower.as_ref(),
+            variable.upper.as_ref(),
+        ) == Some(true)
     {
         if let Some(slot) = secant_displacement {
             *slot = 0.0;
@@ -875,7 +882,7 @@ struct BfgsHistory {
     inverse_hessian: Vec<Vec<f64>>,
     /// Last weighted residual gradient, consumed by the next secant update.
     previous_gradient: Option<Vec<f64>>,
-    /// Displacement from the previous point after bounds and fixed coordinates were applied.
+    /// Realized displacement of the free coordinates after clipping to bounds.
     displacement: Vec<f64>,
 }
 
@@ -884,7 +891,6 @@ impl BfgsHistory {
     fn propose(
         &mut self,
         backend: &DenseLinearBackend,
-        width: usize,
         jacobian: &[Vec<f64>],
         residuals: &[f64],
         limit: f64,
@@ -898,6 +904,7 @@ impl BfgsHistory {
                 .collect();
             update_inverse_hessian_bfgs(&mut self.inverse_hessian, &self.displacement, &change)?;
         } else {
+            let width = gradient.len();
             self.inverse_hessian = identity_matrix(width);
             self.displacement.resize(width, 0.0);
         }
@@ -907,7 +914,7 @@ impl BfgsHistory {
     }
 }
 
-/// Accumulate Jᵀr in variable order for the current weighted constraint and drag rows.
+/// Accumulate Jᵀr in free-variable order for the current weighted constraint and drag rows.
 fn dense_gradient(jacobian: &[Vec<f64>], residuals: &[f64]) -> Vec<f64> {
     let width = jacobian.first().map(Vec::len).unwrap_or(0);
     let mut gradient = vec![0.0; width];

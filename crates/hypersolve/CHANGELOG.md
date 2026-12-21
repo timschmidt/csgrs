@@ -2,6 +2,9 @@
 
 ## [0.4.0] - Unreleased
 
+- Dense proposal engines solve for free variables only. Fixed variables
+  previously consumed pivots or part of the step limit, and an unavailable
+  fixed derivative could trigger finite differences for the entire model.
 - Dogleg and Powell hybrid preserve small gradient directions and
   interpolate short segments inside the trust-region model. Small positive
   squared lengths could previously trigger a zero step or a singularity.
