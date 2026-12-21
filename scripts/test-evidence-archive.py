@@ -17,6 +17,36 @@ import evidence_archive as archive
 class EvidenceArchiveTests(unittest.TestCase):
     """Check the independent digest framing, package exclusion and Git stream contracts."""
 
+    def test_rustdoc_evidence_references(self):
+        """Keep evidence out of filenames and reconcile each receipt with the manifest."""
+        docs = Path(__file__).resolve().parents[1] / "docs"
+        records = {}
+        for line in (docs / "evidence-archive.tsv").read_text().splitlines()[1:]:
+            path, count, size, digest = line.split("\t")
+            records.setdefault((count, size, digest), set()).add(path)
+
+        main = docs / "research/rustdoc-audit.md"
+        for ledger in [main, *main.parent.glob("rustdoc-audit.part-*.md")]:
+            text = ledger.read_text()
+            with self.subTest(ledger=ledger.name):
+                self.assertIsNone(re.search(r"(?m)^ARCHIVE[ \t]*$", text))
+            for paragraph in text.split("\n\n"):
+                branch = re.search(r"`(rustdoc-[a-z0-9-]+-\d{8})`", paragraph)
+                if not branch:
+                    continue
+                with self.subTest(ledger=ledger.name, branch=branch[1]):
+                    self.assertNotRegex(paragraph, r"\S[Ll]ocal evidence branch")
+                    self.assertRegex(paragraph, r"`[0-9a-f]{40}`")
+                    # Older entries give only the digest and totals. Later entries
+                    # also identify the directory containing the archived record.
+                    files, = re.findall(r"([\d,]+)\s+files\b", paragraph)
+                    size, = re.findall(r"([\d,]+)\s+bytes\b", paragraph)
+                    digest, = re.findall(r"`([0-9a-f]{64})`", paragraph)
+                    key = files.replace(",", ""), size.replace(",", ""), digest
+                    self.assertIn(key, records)
+                    for path in re.findall(r"`(docs/evidence/[^`]+)`", paragraph):
+                        self.assertIn(path, records[key])
+
     def test_follow_on_record_links(self):
         """Resolve guide links to plain second-level headings in the evidence archive."""
         root = Path(__file__).resolve().parents[1]

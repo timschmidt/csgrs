@@ -42679,9 +42679,7 @@ Export adds two shared endpoint definitions. A deeper query needs
 depth three even with a malformed coordinate. Unused definitions still
 reject incorrect indices, an off-line point and points beyond either end.
 
-Reviewed `crates/hyperbrep/docs/SELECTED_Local evidence branch `rustdoc-archive-version-envelope-20261220` at
-`8a7145ea0473a8a06c6b76fffe3d0439b4d94eaf` retains `docs/evidence/2026-12-20-archive-version-envelope`
-(73 files, 2,686,626 bytes, digest `33fb87acb48f6ebf2a65418c6b542ce46372757772196e5fbc890e506bb38191`)..md` and corrected
+Reviewed `crates/hyperbrep/docs/SELECTED_ARCHIVE.md` and corrected
 the version-17 graph list, validation order, root selection and resource notes,
 source sharing and scope of closed circular edges. Checked six local
 links and 20 evidence paths in the pinned local Git archive. Historical
@@ -42706,7 +42704,9 @@ methods on 343 pages. Hidden HTML still lacks prose on 37 generated
 root rendered with its private helpers. Expanded harnesses matched 443
 library and 17 integration tests with documentation. Full workflows waived.
 
-ARCHIVE
+Local evidence branch `rustdoc-archive-version-envelope-20261220` at
+`8a7145ea0473a8a06c6b76fffe3d0439b4d94eaf` retains `docs/evidence/2026-12-20-archive-version-envelope`
+(73 files, 2,686,626 bytes, digest `33fb87acb48f6ebf2a65418c6b542ce46372757772196e5fbc890e506bb38191`).
 
 ## HyperBREP periodic wall frames and repeated torus sheets (20 December 2026)
 
@@ -44235,6 +44235,31 @@ All 115 integration hashes still matched. Full workflows were waived.
 Local evidence branch `rustdoc-trace-publication-20261221` at
 `f95e5de6cb13b898c47c0cb2f97c2932c643326a` retains `docs/evidence/2026-12-21-trace-publication`
 (65 files, 1,217,873 bytes, digest `9948c197f537f868aa21f0843e75421fce3e58e7df14470a20684ab7d2f3cc42`).
+
+## Selected archive reference and audit receipts (21 December 2026)
+
+At `8c006c0360981f111d901a951720ee1715c9c274` an insertion had
+replaced part of the guide's filename with its evidence paragraph,
+leaving an unused placeholder. The affected review is “HyperBREP
+archive envelopes and chord locations” above. Reassembled the original
+path and moved the paragraph without changing its identifiers. The
+scope comparison recovered one mention with no other path or reference
+kind lost. Checked the guide against version 17, the admission limits,
+chord depth calculation and replay. This repairs the review locator
+without claiming a new geometry qualification.
+
+The regression in `scripts/test-evidence-archive.py` detected both
+the interrupted name and leftover placeholder. It also reconciles
+each dated Rustdoc receipt with the manifest by digest, file count,
+bytes and record directory when present. All six archive tests passed.
+Separately verified the local branch tips and recomputed the file
+digests of all 406 named receipts before and after repair. The listings
+matched for 19,378 files totalling 423,964,645 bytes. These counts are
+per record and do not deduplicate identical blobs. Full workflows waived.
+
+Local evidence branch `rustdoc-ledger-entries-20261221` at
+`c4f168a16d9c753153135c2c9268d4b5c158a314` retains `docs/evidence/2026-12-21-ledger-entries`
+(6 files, 86,410 bytes, digest `ab98f1808767c664e8f708315e2a752a889f9ed429521d8b97da070b4ff446b1`).
 
 ## Next work
 
