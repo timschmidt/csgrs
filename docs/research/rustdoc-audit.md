@@ -47450,6 +47450,53 @@ Local evidence branch `rustdoc-conic-contacts-20261221` at
 `b0fd3fced29be1c701999a0178d84596399fa2e1` retains `docs/evidence/2026-12-21-conic-contacts`
 (122 files, 446,416 bytes, digest `aba30e761485d1695fad2d09582457c182c255cf0b8e1cad72519597a6a6aa4c`).
 
+## Hyperpath quadratic boundary separation (21 December 2026)
+
+At `7564ebe3e`, the mixed scheduler refused the first pair of a
+two-cap lens and a stationary diamond. Reviewed the pair admission,
+source and fragment indices, outgoing directions and public evidence
+in `crates/hyperpath/src/mixed_curve_arrangement.rs` against the
+graph construction in `crates/hyperpath/src/curve_cell.rs` and the
+existing cubic refusal in `crates/hyperpath/tests/path_primitives.rs`.
+Both policies require certified incidence (P1, P6, P8, P10, P19,
+P35–P37).
+
+For a quadratic coordinate N/W with positive W, an extremal bound h
+makes N − hW weakly signed. When the coordinate varies and an endpoint
+attains h, an interior root would require at least three roots counted
+with multiplicity. This excludes interior contacts on that boundary.
+The new class records the axis and every matching endpoint turn.
+When a determinant is unresolved, the signs of its factors can still
+certify the difference of products with opposite signs. Equal nonzero
+product signs alone leave the decision open.
+
+`crates/hyperpath/tests/bezier_cells.rs` covers both original failures,
+reversal, restricted weights, retraced visits, interior tangency,
+overlap, unresolved turns and dispatch counts. Unsplit retracings
+retain each visit in the pair evidence. Splitting at their two turns
+also exposes four departures at the origin. The near-unit lens retains
+two integral blockers and the smaller diamond retains two undecided
+area signs. A release probe checked 416 translated and scaled cap
+pairs with both axes, directions and policies. See
+`crates/hyperpath/CHANGELOG.md` and `docs/MIGRATIONS.md` for the new
+exhaustive match arm and
+[measured tradeoffs](feature-tradeoffs.md#hyperpath-quadratic-boundary-separation-21-december-2026)
+for costs and cache effects.
+
+Passed 660 default and 667 all-feature tests including doctests,
+strict all-target Clippy, formatting, private docs and export checks.
+Each library inventory counted 5,197 items. All 1,237 without direct
+prose were derived members, including 142 hidden equality markers.
+Checked 1,095 rendered derived methods per configuration, 61 default
+and 62 all-feature cell test bodies, 445 primitive tests in each and
+one separate dispatch test. HyperDRC and Hypercircuit layout checks,
+detached fuzz Clippy and build, 20 fixed seed runs and 115 integration
+review digests passed. Full CI waived.
+
+Local evidence branch `rustdoc-quadratic-boundary-20261221` at
+`aef0b29af822ba216e14a4916e856a78d5ad5ec9` retains `docs/evidence/2026-12-21-quadratic-boundary`
+(99 files, 367,658 bytes, digest `cc6893de7a3ff33098cb9da7381151f610da700947d18df30a233dbcf8a1ead8`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -47472,13 +47519,12 @@ native span validation on larger profiles.
 
 In Hyperpath check repeated order comparisons in the larger schedulers
 and transport of represented visits into later operations. Examine
-partially split coincident supports. Follow mixed separation where
-two lens caps share both endpoints or adjacent diamond edges have
-an entire box side in common. Check disjoint opposite edges whose
-boxes meet at an unvisited corner. Keep the explicit edge-contact
-refusal fixture and distinguish envelope evidence from curve incidence.
-Check positive-ratio extrema on restricted nonunit endpoint weights
-and propagation into represented inverse spans.
+partially split coincident supports. Check repeated endpoint visits
+at isolated box corners and shared tangents on retraced spans.
+Keep the explicit cubic edge-contact refusal fixture. Check
+positive-ratio extrema on restricted nonunit endpoint weights with
+undecidable leading coefficients and propagation into represented
+inverse spans.
 
 Continue Hypercircuit with cumulative candidate storage, cancellation
 inside clearance checks and diagnostic detail for polygon containment

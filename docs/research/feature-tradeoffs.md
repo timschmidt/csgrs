@@ -14,6 +14,34 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hyperpath quadratic boundary separation (21 December 2026)
+
+Keep the endpoint test for quadratic fragments on opposite sides
+of a shared box boundary. At `7564ebe3e` the mixed scheduler stopped
+at the first cap pair or diamond corner. A unit-weight lens now
+returns both faces. The near-unit lens retains two walks with blocked
+integrals. The smaller diamond retains both undecided area signs.
+
+| Strict fixture | Prior refusal, ms | New schedule, ms | Prior peak bytes | New peak bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Unit lens | 0.233 | 0.400 | 14,408 | 20,888 |
+| Near-unit lens | 1.109 | 1.349 | 19,384 | 29,564 |
+| Diamond at 2⁻²⁰⁰ plus a hidden perturbation | 1.723 | 3.413 | 37,960 | 61,800 |
+| Diamond at 2⁻³⁶⁰ plus a hidden perturbation | 1.498 | 3.690 | 28,376 | 48,514 |
+
+The `2026-12-21-quadratic-boundary` records retain cold samples and
+14 repeat measurements per side in the final two isolated runs.
+Medians include construction of the returned report. Peaks measure
+additional live requested heap bytes. The class grew from one byte
+to five on this host. The full record stayed at 72 bytes and the
+linked development probe grew by 504 bytes.
+
+Running siblings after a newly completed lens changed cached rational
+dispatch. In separate processes, gap, corner, sibling and cubic refusal
+traces matched on both policies. The interior tangency still fails
+separation after eight extra rational comparisons. Recheck cache
+effects in longer mixed schedules.
+
 ### Hyperpath quadratic contacts (21 December 2026)
 
 Keep exact symbolic chord roots, the weighted gap test and the

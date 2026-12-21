@@ -5,6 +5,19 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperpath quadratic boundary separation (2026-12-21)
+
+Add an arm for `MixedCurveFragmentSeparationClass::QuadraticBoundary
+{ axis, turns }` to exhaustive matches. The axis identifies the shared
+extremal coordinate. Read `turns[i][j]` with the left fragment first,
+using 0 for start and 1 for end. Each populated entry records one
+outgoing turn. Four empty entries mean the images are disjoint.
+
+The three optional fields on the separation record still describe
+only `EndpointContact`. They are empty even for a two-contact lens
+under the new variant. Recompute cached mixed refusals and inspect
+`cell_graph.unresolved_walks` before using face areas.
+
 ## Hyperpath quadratic contacts (2026-12-21)
 
 Recompute cached line contacts and mixed envelopes for quadratic and

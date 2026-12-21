@@ -1974,3 +1974,359 @@ fn conic_gap_certification_survives_mixed_scheduling() {
         }
     }
 }
+
+/// Two quadratic caps meet at both ends of a common chord. The polynomial
+/// lens has height 2(1−x²) on [−1,1]. A weight too close to one to decide
+/// the integral must still leave the same linked walks and both blockers.
+#[test]
+fn mixed_caps_retain_both_endpoint_contacts() {
+    use hyperpath::{
+        Axis, CurveArrangementUnresolvedWalk,
+        MixedCurveEndpointTangentClass::{Clockwise, CounterClockwise},
+        MixedCurveFragmentSeparationClass::QuadraticBoundary,
+        arrange_line_segments_with_mixed_beziers as mixed,
+    };
+    for policy in POLICIES {
+        for (scale, weight, complete) in [
+            (1, r(1), true),
+            (1, r(1) + hidden_positive(), false),
+            (8, r(1) + hidden_positive(), false),
+        ] {
+            let caps = [
+                lens_cap(scale, weight, policy),
+                lens_cap(-scale, r(1), policy),
+            ];
+            let report = mixed(&[], &[], &[], &caps, policy).unwrap();
+            assert_eq!(report.fragment_separations.len(), 1);
+            let pair = &report.fragment_separations[0];
+            assert_eq!(
+                pair.class,
+                QuadraticBoundary {
+                    axis: Axis::Y,
+                    turns: [[None, Some(Clockwise)], [Some(CounterClockwise), None]]
+                }
+            );
+            assert_eq!(
+                (
+                    pair.left_endpoint,
+                    pair.right_endpoint,
+                    pair.endpoint_tangent_class
+                ),
+                (None, None, None)
+            );
+            let graph = &report.cell_graph;
+            assert_eq!(graph.vertices.len(), 2);
+            assert_eq!(graph.edges.len(), 2);
+            assert_eq!(graph.half_edges.len(), 4);
+            for (i, half) in graph.half_edges.iter().enumerate() {
+                let next = &graph.half_edges[half.next.unwrap()];
+                assert_ne!(next.edge, half.edge);
+                assert_eq!(next.from, half.to);
+                assert_eq!(next.next, Some(i));
+            }
+            if complete {
+                check_faces(graph, rq(16, 3));
+                assert!(graph.unresolved_walks.is_empty());
+            } else {
+                assert!(graph.faces.is_empty());
+                assert_eq!(
+                    graph.unresolved_walks,
+                    [
+                        CurveArrangementUnresolvedWalk::Integral { half_edge: 0 },
+                        CurveArrangementUnresolvedWalk::Integral { half_edge: 1 },
+                    ]
+                );
+            }
+        }
+    }
+}
+
+/// Stationary starts on a translated diamond. Adjacent boxes share a
+/// side, opposite boxes touch at the unvisited center. Replaying all six
+/// pairs must preserve both directed cycles even at unresolved area.
+#[test]
+fn mixed_stationary_diamond_distinguishes_box_and_curve_contacts() {
+    use hyperpath::{
+        Axis, CurveArrangementUnresolvedWalk,
+        MixedCurveEndpointTangentClass::{Clockwise, CounterClockwise},
+        MixedCurveFragmentSeparationClass::QuadraticBoundary,
+        arrange_line_segments_with_mixed_beziers as mixed,
+    };
+    use hyperreal::RealSign;
+    for policy in POLICIES {
+        for k in [200, 360] {
+            let a = r(2).powi_i64(-k).unwrap() + hidden_positive();
+            let point = |x, y| Point2::new(r(x) * a.clone(), r(1) + r(y) * a.clone());
+            let points = [point(1, 0), point(0, 1), point(-1, 0), point(0, -1)];
+            let curves = [0, 1, 2, 3].map(|i| {
+                RationalQuadraticBezier::new(
+                    points[i].clone(),
+                    points[i].clone(),
+                    points[(i + 1) % 4].clone(),
+                    r(1),
+                    policy,
+                )
+                .unwrap()
+            });
+            let report = mixed(&[], &[], &[], &curves, policy).unwrap();
+            assert_eq!(report.fragment_separations.len(), 6);
+            let next = [[None, None], [Some(Clockwise), None]];
+            let prev = [[None, Some(CounterClockwise)], [None, None]];
+            let disjoint = [[None; 2]; 2];
+            use hyperpath::MixedCurveFragmentRef::RationalQuadratic as Edge;
+            for (pair, (i, j, axis, turns)) in report.fragment_separations.iter().zip([
+                (0, 1, Axis::X, next),
+                (0, 2, Axis::X, disjoint),
+                (0, 3, Axis::Y, prev),
+                (1, 2, Axis::Y, next),
+                (1, 3, Axis::X, disjoint),
+                (2, 3, Axis::X, next),
+            ]) {
+                assert_eq!((pair.left, pair.right), (Edge(i), Edge(j)));
+                assert_eq!(pair.class, QuadraticBoundary { axis, turns });
+            }
+            let graph = &report.cell_graph;
+            assert_eq!(graph.vertices.len(), 4);
+            assert_eq!(graph.edges.len(), 4);
+            assert_eq!(graph.half_edges.len(), 8);
+            for (i, half) in graph.half_edges.iter().enumerate() {
+                let next = &graph.half_edges[half.next.unwrap()];
+                assert_eq!(next.from, half.to);
+                assert_eq!(next.edge, (half.edge + if i % 2 == 0 { 1 } else { 3 }) % 4);
+            }
+            let lower = r(2).powi_i64(2 - 2 * k).unwrap();
+            let check = |area: Real| {
+                assert_eq!(
+                    (area.clone() - lower.clone()).refine_sign_until(-4096),
+                    Some(RealSign::Positive)
+                );
+                assert_eq!(
+                    (r(2) * lower.clone() - area).refine_sign_until(-1024),
+                    Some(RealSign::Positive)
+                );
+            };
+            if k == 200 {
+                assert!(graph.unresolved_walks.is_empty());
+                assert_eq!(graph.faces.len(), 2);
+                for face in &graph.faces {
+                    check(if face.class == Face::Bounded {
+                        face.signed_area_twice.clone()
+                    } else {
+                        -face.signed_area_twice.clone()
+                    });
+                }
+            } else {
+                assert!(graph.faces.is_empty());
+                assert_eq!(graph.unresolved_walks.len(), 2);
+                for (i, walk) in graph.unresolved_walks.iter().enumerate() {
+                    let CurveArrangementUnresolvedWalk::Sign {
+                        half_edge,
+                        signed_area_twice,
+                        ..
+                    } = walk
+                    else {
+                        panic!("expected an unresolved sign")
+                    };
+                    assert_eq!(*half_edge, i);
+                    check(if i == 0 {
+                        signed_area_twice.clone()
+                    } else {
+                        -signed_area_twice.clone()
+                    });
+                }
+            }
+        }
+    }
+}
+
+/// Reversing one cap puts both contacts on the diagonal of the
+/// endpoint matrix. The polynomial and homogeneous spans still enclose
+/// the same lens with opposite directed walks.
+#[test]
+fn mixed_reversed_cap_preserves_both_turns() {
+    use hyperpath::{
+        Axis,
+        MixedCurveEndpointTangentClass::{Clockwise, CounterClockwise},
+        MixedCurveFragmentSeparationClass::QuadraticBoundary,
+        arrange_line_segments_with_mixed_beziers as mixed,
+    };
+    for policy in POLICIES {
+        let top = QuadraticBezier::new(p(1, 0), p(0, 2), p(-1, 0));
+        let bottom = lens_cap(-1, r(1), policy);
+        let report = mixed(&[], &[top], &[], &[bottom], policy).unwrap();
+        assert_eq!(
+            report.fragment_separations[0].class,
+            QuadraticBoundary {
+                axis: Axis::Y,
+                turns: [[Some(CounterClockwise), None], [None, Some(Clockwise)]]
+            }
+        );
+        check_faces(&report.cell_graph, rq(16, 3));
+    }
+}
+
+/// A double root at the interior midpoint and a whole coincident
+/// interval both defeat endpoint enumeration, even with exact boxes.
+#[test]
+fn mixed_quadratic_boundary_excludes_interior_contacts() {
+    use hyperpath::{
+        LineMixedBezierArrangementError::UnsupportedCurveCurveInteraction,
+        MixedCurveFragmentRef::Quadratic as Q, arrange_line_segments_with_mixed_beziers as mixed,
+    };
+    for policy in POLICIES {
+        for pair in [
+            [
+                QuadraticBezier::new(p(-2, 1), p(0, -1), p(2, 1)),
+                QuadraticBezier::new(p(2, -1), p(0, 1), p(-2, -1)),
+            ],
+            [
+                QuadraticBezier::new(p(0, 0), p(0, 1), p(0, 2)),
+                QuadraticBezier::new(p(0, 3), p(0, 2), p(0, 1)),
+            ],
+        ] {
+            assert_eq!(
+                mixed(&[], &pair, &[], &[], policy).unwrap_err(),
+                UnsupportedCurveCurveInteraction {
+                    left: Q(0),
+                    right: Q(1)
+                }
+            );
+        }
+    }
+}
+
+/// Both determinant products are negative. Their difference depends
+/// on the hidden perturbation and cannot be inferred from their signs.
+#[test]
+fn mixed_quadratic_boundary_preserves_undecided_turn() {
+    use hyperpath::{
+        LineMixedBezierArrangementError::UndecidablePointEquality,
+        arrange_line_segments_with_mixed_beziers as mixed,
+    };
+    for policy in POLICIES {
+        let pair = [
+            QuadraticBezier::new(p(0, 0), p(-1, -1), p(-2, -2)),
+            QuadraticBezier::new(
+                p(0, 0),
+                Point2::new(r(1), r(1) + hidden_positive()),
+                p(2, -1),
+            ),
+        ];
+        assert_eq!(
+            mixed(&[], &pair, &[], &[], policy).unwrap_err(),
+            UndecidablePointEquality
+        );
+    }
+}
+
+/// At t = 1/2 each homogeneous denominator is 2. The vertical
+/// bisector cuts the two caps at y = ±3/2. After subdivision each
+/// half meets just one half of the opposite cap, at a chord end.
+#[test]
+fn mixed_quadratic_boundary_uses_restricted_weights() {
+    use hyperpath::{
+        MixedCurveFragmentSeparationClass::{QuadraticBoundary, SameSourceSibling},
+        arrange_line_segments_with_mixed_beziers as mixed,
+    };
+    for policy in POLICIES {
+        let caps = [lens_cap(1, r(3), policy), lens_cap(-1, r(3), policy)];
+        let cut = LinePathSegment::new(p(0, -2), p(0, 2), policy).unwrap();
+        let report = mixed(&[cut], &[], &[], &caps, policy).unwrap();
+        assert_eq!(report.line_fragments.len(), 3);
+        assert_eq!(report.rational_quadratic_fragments.len(), 4);
+        assert_eq!(report.fragment_separations.len(), 6);
+        let counts: Vec<_> = report
+            .fragment_separations
+            .iter()
+            .map(|pair| match pair.class {
+                SameSourceSibling => None,
+                QuadraticBoundary { turns, .. } => {
+                    Some(turns.into_iter().flatten().flatten().count())
+                }
+                other => panic!("unexpected {other:?}"),
+            })
+            .collect();
+        assert_eq!(counts, [None, Some(0), Some(1), Some(1), Some(0), None]);
+        let graph = &report.cell_graph;
+        assert_eq!(graph.vertices.len(), 6);
+        for y in [-3, 3] {
+            let point = Point2::new(r(0), rq(y, 2));
+            let vertex = graph.vertices.iter().find(|v| v.point == point).unwrap();
+            assert_eq!(vertex.outgoing_half_edges.len(), 4);
+        }
+        assert_eq!(graph.edges.len(), 7);
+        assert!(graph.half_edges.iter().all(|edge| edge.next.is_some()));
+    }
+}
+
+/// Each arc leaves and returns to the origin. The two visits on
+/// either arc have the same outgoing ray but distinct parameter indices.
+/// Splitting at both turning points exposes all four graph departures.
+#[test]
+fn mixed_quadratic_boundary_retains_repeated_visits() {
+    use hyperpath::{
+        Axis, MixedCurveEndpointTangentClass::Clockwise,
+        MixedCurveFragmentSeparationClass::QuadraticBoundary,
+        arrange_line_segments_with_mixed_beziers as mixed,
+    };
+    for policy in POLICIES {
+        let pair = [2, -2].map(|y| QuadraticBezier::new(p(0, 0), p(2, y), p(0, 0)));
+        let report = mixed(&[], &pair, &[], &[], policy).unwrap();
+        assert_eq!(
+            report.fragment_separations[0].class,
+            QuadraticBoundary {
+                axis: Axis::Y,
+                turns: [[Some(Clockwise); 2]; 2]
+            }
+        );
+        assert_eq!(report.cell_graph.vertices.len(), 1);
+        assert_eq!(report.quadratic_fragments.len(), 2);
+        assert!(report.cell_graph.edges.is_empty());
+        assert_eq!(report.fragment_envelopes.len(), 2);
+        for (envelope, y) in report.fragment_envelopes.iter().zip([1, -1]) {
+            assert_eq!(envelope.x_max, r(1));
+            assert_eq!(envelope.y_min, r(y.min(0)));
+            assert_eq!(envelope.y_max, r(y.max(0)));
+        }
+        let cut = LinePathSegment::new(p(1, -2), p(1, 2), policy).unwrap();
+        let split = mixed(&[cut], &pair, &[], &[], policy).unwrap();
+        assert_eq!(split.quadratic_fragments.len(), 4);
+        let origin = split
+            .cell_graph
+            .vertices
+            .iter()
+            .find(|v| v.point == p(0, 0))
+            .unwrap();
+        assert_eq!(origin.outgoing_half_edges.len(), 4);
+    }
+}
+
+/// Keep the gap and corner exits ahead of the new shared-side test.
+/// These integer inputs require only exact rational scalar comparisons.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn mixed_quadratic_boundary_preserves_early_exits() {
+    use hyperpath::arrange_line_segments_with_mixed_beziers as mixed;
+    use hyperreal::dispatch_trace;
+    for policy in POLICIES {
+        for (x, y, count) in [(5, 2, 33), (4, -2, 54), (4, 2, 64)] {
+            let pair = [
+                QuadraticBezier::new(p(0, 0), p(2, 2), p(4, 0)),
+                QuadraticBezier::new(p(x, 0), p(x + 2, y), p(x + 4, 0)),
+            ];
+            dispatch_trace::reset();
+            let report =
+                dispatch_trace::with_recording(|| mixed(&[], &pair, &[], &[], policy)).unwrap();
+            assert_eq!(report.fragment_separations.len(), 1);
+            let trace = dispatch_trace::take_trace();
+            let comparisons: Vec<_> = trace
+                .dispatch
+                .iter()
+                .filter(|row| row.layer == "hyperlimit" && row.operation == "compare_reals")
+                .map(|row| (row.path, row.count))
+                .collect();
+            assert_eq!(comparisons, [("exact-rational", count)]);
+            assert_eq!(trace.correlation_summary().approximation_events, 0);
+        }
+    }
+}

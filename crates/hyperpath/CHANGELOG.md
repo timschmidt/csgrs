@@ -2,6 +2,11 @@
 
 ## [0.3.0] - Unreleased
 
+Mixed schedules now accept quadratic pairs whose shared box boundary
+can only be reached at endpoints. The new `QuadraticBoundary` variant
+records every matching pair and its outgoing turn. Update exhaustive
+matches on `MixedCurveFragmentSeparationClass`.
+
 Quadratic and rational quadratic line predicates retain exact chord
 endpoints and can certify gaps beyond the turn of a retracing curve.
 Mixed conic envelopes can recover interior extrema when the leading
