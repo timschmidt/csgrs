@@ -62824,6 +62824,72 @@ Local evidence branch `rustdoc-diode-residuals-20261220` at
 `75cc87d91ee07cb9f3c4b11a1e3947ed87fbca12` retains `docs/evidence/2026-12-20-diode-residuals`
 (57 files, 3,664,362 bytes, digest `a852317dc0d440709741238e3eceee51d13084ca7b35ca4d480e75c1ca0b7a3d`).
 
+## Hypercircuit guide and nonzero KiCad dimensions (20 December 2026)
+
+At `ecf4ed13439bf98f2cb2d20ec9c304127e0a6aaa` the root CLI command
+selected csgrs, the feature table omitted interval-residuals and the
+semantic edit help command failed. The example also ignored a trailing
+argument and printed no import omissions. Editing the retained segment
+of `crates/hyperdrc/tests/fixtures/rule-export.kicad_pcb` to a width
+of 1/4,000,000,000 mm produced a zero-width segment with zero export
+omissions. Hypercircuit rejected the file on reimport. A layer thickness
+and project trace preference also rounded to inadmissible zero.
+
+Read `crates/hypercircuit/README.md`,
+`crates/hypercircuit/Cargo.toml`,
+`crates/hypercircuit/tests/readme.rs` and
+`crates/hypercircuit/examples/semantic_edit.rs` throughout. Compared
+the guide with module gates, CLI help and the public API inventory.
+All 30 listed examples matched Cargo targets and feature requirements,
+and all 175 capitalized crate-level names checked were present. This
+does not establish semantic coverage of every API. The README Rust
+block ran as a doctest. Five local links resolved in the checkout.
+Checked the Cargo package listing, without publishing or verifying a
+registry install. Retained release history in the changelog and
+[migration guide](../MIGRATIONS.md#hypercircuit-kicad-dimensions-and-semantic-edits-2026-12-20).
+
+Reviewed the board, project and rule dimension writers in
+`crates/hypercircuit/src/kicad.rs` against layout admission,
+the route reader and the affected tests in
+`crates/hypercircuit/tests/layout.rs`. The writer checks the actual
+rounded token. A required nonzero size or model scale cannot become
+zero. A skipped cubic retains its omission and unused numeric records.
+Zero zone clearances and gaps remain valid. This check leaves changes
+in incidence and relationships among independently projected fields
+open. At nine places both the original width and the half-unit tie
+failed explicitly, and at eleven both reimported exactly. The example
+reported seven import omissions and the 1/3 to 0.333333333 mm
+projection. A subsequent refused edit left that board unchanged.
+
+Passed 61 layout tests, six README tests and two semantic edit tests
+with interchange. With DRC, interchange and LCEDA, 63 layout, 13
+curved-outline, two curved-routing, five CLI and the same six and two
+tests passed. Also passed 49 edit, 33 interchange, nine KiCad library
+and 11 interval residual tests. Ran the guide commands for basic,
+advanced routing, semantic editing, CLI help and Easyduino Nano. The
+Nano demonstration excluded three zones and reported 51 findings
+and 31 handoff omissions. Targeted Clippy, workspace formatting, 115
+integration hashes and 22 inventory tests passed.
+
+Checked warning-denied public and private library HTML under default,
+interval-residuals, layout, interchange and all features. Cargo reused
+a JSON output across configurations. Discarded that mismatched run.
+Explicit rustdoc flags, regenerated inputs and separate copies yielded
+five stable, distinct inventories. Root checks counted 314, 314, 598,
+666 and 787 documented re-exports. All raw gaps were derived members.
+Ordinary HTML checks passed on 1,126, 1,142, 2,053, 2,759 and 3,110
+methods. Expanded documentation matched 61 layout, six README and
+two example cases. Hidden items and repository-wide review remain
+open. Full workflows waived.
+
+A separate control reproduced acceptance of duplicate net and branch
+identities after editing public MNA columns in both DC and AC. The
+guide limits its rejection claim to assembly pending a solver fix.
+
+Local evidence branch `rustdoc-circuit-guide-20261220` at
+`969ac88fef82282bbc5107075251c2eafb44d452` retains `docs/evidence/2026-12-20-circuit-guide`
+(58 files, 5,916,151 bytes, digest `40280799009091f9ee2007a1e42ea56f12c7145b160f87df7ff32d3d04abc978`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

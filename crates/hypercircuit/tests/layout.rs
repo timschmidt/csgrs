@@ -2407,3 +2407,189 @@ fn admission_pattern_artwork_and_keepout_layers() {
     ];
     assert_eq!(layout.validate(&circuit).issues, expected);
 }
+
+/// Check an error at finite precision only after independent source admission.
+/// A retry with eleven places must emit the original nonzero decimal.
+fn check_kicad_dimension(circuit: &Circuit, layout: &PcbLayout, field: &str) {
+    assert!(layout.validate(circuit).is_valid(), "{field}");
+    let error = layout
+        .export_kicad(circuit, KiCadExportOptions::default())
+        .err()
+        .unwrap_or_else(|| panic!("published zero for {field}"));
+    assert_eq!(
+        error,
+        KiCadExportError::DegenerateDimension(field.to_owned())
+    );
+    let report = layout
+        .export_kicad(circuit, KiCadExportOptions { decimal_places: 11 })
+        .unwrap();
+    assert!(
+        report
+            .numeric_projections
+            .iter()
+            .any(|p| p.field == field && p.emitted != "0")
+    );
+}
+
+/// A width of a quarter or half of one output unit would make the exported
+/// segment inadmissible. The next tenth of a unit above the tie rounds up.
+#[test]
+fn kicad_dimension_route_width_survives_reimport_or_fails_before_publication() {
+    let mut board = import_nets(&format!(r#"(net 1 "probe") {}"#, net_segment("(net 1)"))).unwrap();
+    for token in ["0.00000000025", "0.0000000005"] {
+        let width: Real = token.parse().unwrap();
+        board.layout.routes[0].width = width.clone();
+        check_kicad_dimension(&board.circuit, &board.layout, "route.kicad-segment-0.width");
+        let retry = board
+            .layout
+            .export_kicad(&board.circuit, KiCadExportOptions { decimal_places: 11 })
+            .unwrap();
+        assert_eq!(
+            read_net_board(&retry.board).unwrap().layout.routes[0].width,
+            width
+        );
+    }
+    board.layout.routes[0].width = "0.0000000006".parse().unwrap();
+    let report = board
+        .layout
+        .export_kicad(&board.circuit, KiCadExportOptions::default())
+        .unwrap();
+    assert_eq!(
+        read_net_board(&report.board).unwrap().layout.routes[0].width,
+        "0.000000001".parse::<Real>().unwrap()
+    );
+}
+
+/// Each independently valid board has one required size that vanishes.
+/// Model scales may be negative. Zero coordinates, clearance, hatch gap
+/// and thermal air gap remain valid at the same precision.
+#[test]
+fn kicad_dimension_distinguishes_required_sizes_from_allowed_zero() {
+    use hypercircuit::{
+        CopperZoneConnection, CopperZoneFill, Pcb3dModelFormat, Pcb3dModelReference,
+        Pcb3dModelTransform,
+    };
+    let (circuit, mut board) = fixture();
+    let small: Real = "0.0000000005".parse().unwrap();
+    board.zones[0].fill = CopperZoneFill::Hatched {
+        line_width: Real::one(),
+        gap: Real::zero(),
+        angle_degrees: Real::zero(),
+    };
+    board.zones[0].connection = CopperZoneConnection::ThermalRelief {
+        air_gap: Real::zero(),
+        spoke_width: Real::one(),
+        spoke_count: 4,
+    };
+    board
+        .export_kicad(&circuit, KiCadExportOptions::default())
+        .unwrap();
+    let mut layout = board.clone();
+    layout.stackup.layers[1].thickness = small.clone();
+    check_kicad_dimension(&circuit, &layout, "stackup.layer[1].thickness");
+    let mut layout = board.clone();
+    layout.land_patterns[0].pads[0].shape = PadShape::Circle {
+        diameter: small.clone(),
+    };
+    check_kicad_dimension(&circuit, &layout, "land_pattern.R_0603.pad.1.width");
+    let mut layout = board.clone();
+    layout.land_patterns[0].pads[0].drill = Some(DrillShape::Round {
+        diameter: small.clone(),
+    });
+    check_kicad_dimension(&circuit, &layout, "land_pattern.R_0603.pad.1.drill");
+    let mut layout = board.clone();
+    layout.land_patterns[0].graphics[0].stroke_width = Some(small.clone());
+    check_kicad_dimension(
+        &circuit,
+        &layout,
+        "land_pattern.R_0603.graphic.silk-reference-line.stroke_width",
+    );
+    let mut layout = board.clone();
+    layout.land_patterns[0].models.push(Pcb3dModelReference {
+        uri: "body.obj".into(),
+        format: Pcb3dModelFormat::WavefrontObj,
+        transform: Pcb3dModelTransform {
+            scale_z: -small.clone(),
+            ..Default::default()
+        },
+    });
+    check_kicad_dimension(&circuit, &layout, "land_pattern.R_0603.models[0].scale_z");
+    let mut layout = board.clone();
+    layout.vias[0].drill_diameter = small.clone();
+    check_kicad_dimension(&circuit, &layout, "via.signal-via.drill_diameter");
+    layout.vias[0].land_diameter = small.clone();
+    check_kicad_dimension(&circuit, &layout, "via.signal-via.land_diameter");
+    let mut layout = board.clone();
+    if let CopperZoneFill::Hatched { line_width, .. } = &mut layout.zones[0].fill {
+        *line_width = small.clone();
+    }
+    check_kicad_dimension(&circuit, &layout, "zone.signal-zone.hatch.line_width");
+    if let CopperZoneConnection::ThermalRelief { spoke_width, .. } = &mut board.zones[0].connection
+    {
+        *spoke_width = small;
+    }
+    check_kicad_dimension(&circuit, &board, "zone.signal-zone.thermal.spoke_width");
+}
+
+/// Apply the same nonzero requirement to a custom rule and a project-only
+/// preference. Neither companion may silently change a positive constraint.
+#[test]
+fn kicad_dimension_checks_both_companions() {
+    let mut design = import_project(
+        r#"{"net_settings":{"meta":{"version":4},"classes":[{"name":"Default"}]}}"#,
+        None,
+    )
+    .unwrap();
+    let small: Real = "0.0000000005".parse().unwrap();
+    design.layout.rules.net_classes[0].preferred_trace_width = Some(small.clone());
+    check_kicad_dimension(
+        &design.circuit,
+        &design.layout,
+        "project.net_class.Default.track_width",
+    );
+    design.layout.rules.net_classes[0].min_clearance = Some(small);
+    check_kicad_dimension(
+        &design.circuit,
+        &design.layout,
+        "net_class.Default.min_clearance",
+    );
+}
+
+/// The same tie must fail for a written circular track. A cubic is
+/// already omitted by this exporter, so its unused projected width
+/// remains an audit record and does not suppress the omission.
+#[test]
+fn kicad_dimension_applies_to_written_segments_only() {
+    let mut board = import_nets(
+        r#"(net 1 "probe") (arc (start 5 10) (mid 10 5) (end 15 10) (width 0.1) (layer "F.Cu") (net 1))"#,
+    ).unwrap();
+    board.layout.routes[0].width = "0.0000000005".parse().unwrap();
+    check_kicad_dimension(&board.circuit, &board.layout, "route.kicad-arc-0.width");
+    board.layout.routes[0].segments =
+        vec![hyperpath::CubicBezier::new(p(5, 10), p(7, 5), p(13, 5), p(15, 10)).into()];
+    let report = board
+        .layout
+        .export_kicad(&board.circuit, KiCadExportOptions::default())
+        .unwrap();
+    assert!(
+        report
+            .omissions
+            .contains(&KiCadExportOmission::CubicRouteBezier {
+                route: "kicad-arc-0".into(),
+                segment: 0,
+            })
+    );
+    assert!(
+        report
+            .numeric_projections
+            .iter()
+            .any(|p| p.field == "route.kicad-arc-0.width" && p.emitted == "0")
+    );
+    assert!(
+        read_net_board(&report.board)
+            .unwrap()
+            .layout
+            .routes
+            .is_empty()
+    );
+}

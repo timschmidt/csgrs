@@ -393,6 +393,12 @@ pub enum KiCadExportError {
         /// Midpoint field of the affected board edge.
         String,
     ),
+    /// A required nonzero dimension or model scale rounded to zero.
+    /// Retry the original layout with more fractional digits.
+    DegenerateDimension(
+        /// Field in the numeric projection audit, including its owner.
+        String,
+    ),
     /// Checked decimal rounding failed before the report could be published.
     DecimalProjection {
         /// Semantic field used for the numeric audit.
@@ -440,6 +446,9 @@ impl Display for KiCadExportError {
             Self::NonFiniteScalar(field) => {
                 write!(formatter, "KiCad scalar projection is non-finite: {field}")
             }
+            Self::DegenerateDimension(field) => {
+                write!(formatter, "KiCad dimension {field} rounded to zero")
+            }
             Self::DecimalProjection { field, source } => write!(
                 formatter,
                 "KiCad decimal projection failed for {field}: {source}"
@@ -476,9 +485,14 @@ impl PcbLayout {
     ///
     /// Dimensions use [`Real::try_fixed_decimal`] with a refinement floor of
     /// `-4096` bits for the underlying computable. The floor bounds each rounding
-    /// search separately. It does not limit total work. A successful projection
-    /// certifies rounding only. Stitching denial, scalar refusal and formatting
-    /// failure return no partial report.
+    /// search separately. It does not limit total work. A required nonzero
+    /// thickness, width, drill or pad size, model scale, text height or
+    /// net-class dimension that rounds to zero returns
+    /// [`KiCadExportError::DegenerateDimension`] before publication.
+    /// This check does not cover relationships between projected fields.
+    /// Distinct coordinates can coincide and a bend can lose its inner
+    /// radius. Review the projected geometry before use. Stitching denial,
+    /// scalar refusal and formatting failure return no partial report.
     pub fn export_kicad(
         &self,
         circuit: &Circuit,
@@ -521,7 +535,7 @@ impl PcbLayout {
             .map_err(|_| KiCadExportError::Formatting)?;
         writeln!(emitter.board, "  (generator \"hypercircuit\")")
             .map_err(|_| KiCadExportError::Formatting)?;
-        let thickness = emitter.number("stackup.finished_thickness", &thickness)?;
+        let thickness = emitter.dimension("stackup.finished_thickness", &thickness)?;
         writeln!(emitter.board, "  (general (thickness {thickness}))")
             .map_err(|_| KiCadExportError::Formatting)?;
         writeln!(emitter.board, "  (paper \"A4\")").map_err(|_| KiCadExportError::Formatting)?;
@@ -650,9 +664,12 @@ impl PcbLayout {
                     &format!("{prefix}.rotate_z_degrees"),
                     &model.transform.rotate_z_degrees,
                 )?;
-                let sx = emitter.number(&format!("{prefix}.scale_x"), &model.transform.scale_x)?;
-                let sy = emitter.number(&format!("{prefix}.scale_y"), &model.transform.scale_y)?;
-                let sz = emitter.number(&format!("{prefix}.scale_z"), &model.transform.scale_z)?;
+                let sx =
+                    emitter.dimension(&format!("{prefix}.scale_x"), &model.transform.scale_x)?;
+                let sy =
+                    emitter.dimension(&format!("{prefix}.scale_y"), &model.transform.scale_y)?;
+                let sz =
+                    emitter.dimension(&format!("{prefix}.scale_z"), &model.transform.scale_z)?;
                 writeln!(
                     emitter.board,
                     "    (model {} (offset (xyz {x} {y} {z})) (scale (xyz {sx} {sy} {sz})) (rotate (xyz {rx} {ry} {rz})))",
@@ -670,8 +687,8 @@ impl PcbLayout {
                 let y0 = emitter.number(&format!("{prefix}.start.y"), &segment.start().y)?;
                 let x1 = emitter.number(&format!("{prefix}.end.x"), &segment.end().x)?;
                 let y1 = emitter.number(&format!("{prefix}.end.y"), &segment.end().y)?;
-                let width =
-                    emitter.number(&format!("route.{}.width", route.id.as_str()), &route.width)?;
+                let width_field = format!("route.{}.width", route.id.as_str());
+                let width = emitter.number(&width_field, &route.width)?;
                 match segment {
                     crate::PcbRouteSegment::Line(_) => writeln!(
                         emitter.board,
@@ -705,8 +722,11 @@ impl PcbLayout {
                                 route: route.id.as_str().to_owned(),
                                 segment: index,
                             });
+                        continue;
                     }
                 }
+                // Omitted segments retain numeric audit records but emit no width.
+                check_dimension(&width_field, &width)?;
             }
         }
         let stitching = self
@@ -730,11 +750,11 @@ impl PcbLayout {
         for via in self.vias.iter().chain(&stitching.vias) {
             let x = emitter.number(&format!("via.{}.x", via.id.as_str()), &via.center.x)?;
             let y = emitter.number(&format!("via.{}.y", via.id.as_str()), &via.center.y)?;
-            let size = emitter.number(
+            let size = emitter.dimension(
                 &format!("via.{}.land_diameter", via.id.as_str()),
                 &via.land_diameter,
             )?;
-            let drill = emitter.number(
+            let drill = emitter.dimension(
                 &format!("via.{}.drill_diameter", via.id.as_str()),
                 &via.drill_diameter,
             )?;
@@ -790,7 +810,7 @@ impl PcbLayout {
                 angle_degrees,
             } = &zone.fill
             {
-                let width = emitter.number(
+                let width = emitter.dimension(
                     &format!("zone.{}.hatch.line_width", zone.id.as_str()),
                     line_width,
                 )?;
@@ -815,7 +835,7 @@ impl PcbLayout {
                     &format!("zone.{}.thermal.air_gap", zone.id.as_str()),
                     air_gap,
                 )?;
-                let width = emitter.number(
+                let width = emitter.dimension(
                     &format!("zone.{}.thermal.spoke_width", zone.id.as_str()),
                     spoke_width,
                 )?;
@@ -946,6 +966,15 @@ struct Emitter {
     omissions: Vec<KiCadExportOmission>,
 }
 
+/// Check the canonical token after rounding and signed-zero normalization.
+/// Use only for fields whose source admission excludes zero.
+fn check_dimension(field: &str, token: &str) -> Result<(), KiCadExportError> {
+    if token == "0" {
+        return Err(KiCadExportError::DegenerateDimension(field.to_owned()));
+    }
+    Ok(())
+}
+
 impl Emitter {
     /// Start an empty board without companions or projection evidence.
     fn new(options: KiCadExportOptions) -> Self {
@@ -965,6 +994,14 @@ impl Emitter {
     /// rounded negative zero. Only successful conversions append an audit row.
     fn number(&mut self, field: &str, value: &Real) -> Result<String, KiCadExportError> {
         self.projected_number(field, value, value)
+    }
+
+    /// Project a required nonzero size or scale. Preserve the scalar
+    /// diagnostic when rounding itself cannot be certified.
+    fn dimension(&mut self, field: &str, value: &Real) -> Result<String, KiCadExportError> {
+        let token = self.number(field, value)?;
+        check_dimension(field, &token)?;
+        Ok(token)
     }
 
     /// Round the converted scalar once while keeping the native source in the audit.
@@ -1085,7 +1122,7 @@ fn emit_stackup(
                 (canonical, "core".into())
             }
         };
-        let thickness = emitter.number(
+        let thickness = emitter.dimension(
             &format!("stackup.layer[{index}].thickness"),
             &layer.thickness,
         )?;
@@ -1167,21 +1204,21 @@ fn emit_design_rules(
         }
         let mut constraints = Vec::new();
         if let Some(value) = &effective.min_trace_width {
-            let value = emitter.number(
+            let value = emitter.dimension(
                 &format!("net_class.{}.min_trace_width", authored.id.as_str()),
                 value,
             )?;
             constraints.push(format!("track_width (min {value}mm)"));
         }
         if let Some(value) = &effective.min_clearance {
-            let value = emitter.number(
+            let value = emitter.dimension(
                 &format!("net_class.{}.min_clearance", authored.id.as_str()),
                 value,
             )?;
             constraints.push(format!("clearance (min {value}mm)"));
         }
         if let Some(value) = &effective.max_length {
-            let value = emitter.number(
+            let value = emitter.dimension(
                 &format!("net_class.{}.max_length", authored.id.as_str()),
                 value,
             )?;
@@ -1402,7 +1439,7 @@ fn project_number(
     field: &str,
     value: &Real,
 ) -> Result<Box<RawValue>, KiCadExportError> {
-    let token = emitter.number(field, value)?;
+    let token = emitter.dimension(field, value)?;
     RawValue::from_string(token).map_err(|_| KiCadExportError::Formatting)
 }
 
@@ -1634,7 +1671,7 @@ fn emit_pad(
         PadShape::Obround { width, height } => ("oval", width, height),
         PadShape::Polygon { .. } => ("custom", &Real::one(), &Real::one()),
     };
-    let width = emitter.number(
+    let width = emitter.dimension(
         &format!(
             "land_pattern.{}.pad.{}.width",
             pattern.id.as_str(),
@@ -1642,7 +1679,7 @@ fn emit_pad(
         ),
         width,
     )?;
-    let height = emitter.number(
+    let height = emitter.dimension(
         &format!(
             "land_pattern.{}.pad.{}.height",
             pattern.id.as_str(),
@@ -1691,7 +1728,7 @@ fn emit_pad(
     if let Some(drill) = &pad.drill {
         match drill {
             DrillShape::Round { diameter } => {
-                let diameter = emitter.number(
+                let diameter = emitter.dimension(
                     &format!(
                         "land_pattern.{}.pad.{}.drill",
                         pattern.id.as_str(),
@@ -1706,7 +1743,7 @@ fn emit_pad(
                 if let Some((drill_width, drill_height)) =
                     kicad_oval_slot_dimensions(start, end, width)
                 {
-                    let drill_width = emitter.number(
+                    let drill_width = emitter.dimension(
                         &format!(
                             "land_pattern.{}.pad.{}.drill.width",
                             pattern.id.as_str(),
@@ -1714,7 +1751,7 @@ fn emit_pad(
                         ),
                         &drill_width,
                     )?;
-                    let drill_height = emitter.number(
+                    let drill_height = emitter.dimension(
                         &format!(
                             "land_pattern.{}.pad.{}.drill.height",
                             pattern.id.as_str(),
@@ -1725,7 +1762,7 @@ fn emit_pad(
                     write!(emitter.board, " (drill oval {drill_width} {drill_height})")
                         .map_err(|_| KiCadExportError::Formatting)?;
                 } else {
-                    let diameter = emitter.number(
+                    let diameter = emitter.dimension(
                         &format!(
                             "land_pattern.{}.pad.{}.drill.projected_diameter",
                             pattern.id.as_str(),
@@ -1882,7 +1919,7 @@ fn emit_land_pattern_graphic(
                 BoardSide::Front => "",
                 BoardSide::Back => " (justify mirror)",
             };
-            let height = emitter.number(&format!("{prefix}.height"), height)?;
+            let height = emitter.dimension(&format!("{prefix}.height"), height)?;
             writeln!(
                 emitter.board,
                 "    (fp_text user {} (at {x} {y} {rotation}) (layer {layer}) (effects (font (size {height} {height}) (thickness {stroke})){justify}))",
@@ -1912,7 +1949,7 @@ fn graphic_stroke(
             });
         (Real::from(15) / Real::from(100)).expect("100 is a nonzero exact denominator")
     };
-    emitter.number(&format!("{prefix}.stroke_width"), &stroke)
+    emitter.dimension(&format!("{prefix}.stroke_width"), &stroke)
 }
 
 /// Swap mask, paste and silkscreen roles on rear placements. Select fabrication and

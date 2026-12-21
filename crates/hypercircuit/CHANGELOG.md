@@ -4,6 +4,10 @@
 
 ### Breaking
 
+- Handle `KiCadExportError::DegenerateDimension` when a required nonzero
+  size or scale rounds to zero. The `semantic_edit` example reports
+  projection and omission evidence and rejects extra arguments.
+  See the [migration notes](../../docs/MIGRATIONS.md#hypercircuit-kicad-dimensions-and-semantic-edits-2026-12-20).
 - Handle `Search` on length tuning, phase tuning and synthesis failures.
   Cycle counts retain their full range. Large rational requests can skip
   directly to the first possible count. See the

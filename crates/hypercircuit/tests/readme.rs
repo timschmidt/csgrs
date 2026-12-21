@@ -61,3 +61,97 @@ fn release_path_normalization_is_an_interchange_dependency() {
             .any(|feature| feature.as_str() == Some("dep:unicode-normalization"))
     );
 }
+
+/// Workspace commands must select this package even when run from the
+/// csgrs root. The CLI and example differ in their required features.
+#[test]
+fn readme_help_commands_select_the_right_package() {
+    for command in [
+        "cargo run -p hypercircuit --features drc,interchange --bin hypercircuit -- --help",
+        "cargo run -p hypercircuit --features interchange --example semantic_edit -- --help",
+    ] {
+        assert!(
+            README.lines().any(|line| line == command),
+            "missing {command}"
+        );
+    }
+}
+
+/// Match all named features in both directions, including features
+/// without a dedicated example or a module of the same name.
+#[cfg(feature = "interchange")]
+#[test]
+fn readme_feature_table_matches_the_manifest() {
+    let manifest: toml::Table = include_str!("../Cargo.toml").parse().unwrap();
+    let mut features: Vec<_> = manifest["features"]
+        .as_table()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    let mut rows: Vec<_> = README
+        .split_once("## Features\n")
+        .unwrap()
+        .1
+        .split_once("\n## ")
+        .unwrap()
+        .0
+        .lines()
+        .skip_while(|line| !line.starts_with("|---"))
+        .skip(1)
+        .take_while(|line| line.starts_with('|'))
+        .map(|line| line.split('|').nth(1).unwrap().trim().trim_matches('`'))
+        .collect();
+    features.sort_unstable();
+    rows.sort_unstable();
+    assert_eq!(rows, features);
+}
+
+/// Check the feature sets of the examples listed in the guide. Cargo
+/// discovers additional examples without a manifest entry by default.
+#[cfg(feature = "interchange")]
+#[test]
+fn readme_examples_name_their_required_features() {
+    use std::collections::BTreeSet;
+
+    let manifest: toml::Table = include_str!("../Cargo.toml").parse().unwrap();
+    let examples = manifest["example"].as_array().unwrap();
+    let table = README
+        .split_once("## Examples\n")
+        .unwrap()
+        .1
+        .split_once("|---|---|\n")
+        .unwrap()
+        .1;
+    let mut seen = BTreeSet::new();
+    for row in table.lines().take_while(|line| line.starts_with('|')) {
+        let (features, names) = row.trim_matches('|').split_once('|').unwrap();
+        let listed: BTreeSet<_> = features
+            .trim()
+            .trim_matches('`')
+            .split(',')
+            .filter(|f| *f != "default")
+            .collect();
+        for name in names.trim().split(", ").map(|v| v.trim_matches('`')) {
+            assert!(seen.insert(name), "duplicate example {name}");
+            let required: BTreeSet<_> = examples
+                .iter()
+                .find(|item| item["name"].as_str() == Some(name))
+                .and_then(|item| item.get("required-features"))
+                .and_then(toml::Value::as_array)
+                .into_iter()
+                .flatten()
+                .map(|v| v.as_str().unwrap())
+                .collect();
+            assert_eq!(listed, required, "{name}");
+        }
+    }
+    for name in [
+        "basic",
+        "semantic_edit",
+        "advanced_routing",
+        "easyduino_nano",
+    ] {
+        assert!(seen.contains(name), "unlisted command example {name}");
+    }
+}

@@ -13,18 +13,12 @@ The crate ranges from a small exact-aware Modified Nodal Analysis (MNA) model
 to optional PCB authoring, routing, KiCad exchange, manufacturing release, and
 HyperDRC handoff. Features let applications select only the layers they need.
 
-Planar modeling constructor failures now remain typed during materialization
-(`GeometryMaterializationError::Construction`) and keepout/component handoff
-(`DrcHandoffOmission::ProfileConstruction`). Failed rings do not become empty
-placement envelopes. Rectangle construction uses the selected materialization
-policy and contributes its consumed certainty. These diagnostic enums retain
-`PartialEq`; they no longer implement `Eq` because their native causes do not.
-
-Profile translation, scaling and rotation also use the selected materialization
-policy and retain consumed certainty through the placement chain. Fabrication
-scaling preserves native causes as `FabricationPackageError::Construction`;
-failed transforms cannot become empty manufacturing images. This error enum
-now implements `PartialEq` without `Eq` for the same reason.
+During materialization, profile construction and placement transforms
+use the selected predicate policy. Inspect the consumed certainty and
+handle `GeometryMaterializationError::Construction`,
+`DrcHandoffOmission::ProfileConstruction` and
+`FabricationPackageError::Construction` before interpreting an empty
+result. Each retains its native cause.
 
 ## Circuit residual enclosures
 
@@ -36,7 +30,7 @@ repeated parameter occurrences share a symbol. Express correlated tolerances thr
 shared latent inputs instead of declaring independent lanes.
 
 `LinearMnaSystem::residual_program` snapshots its exact matrix/RHS and unknown order
-into that same carrier. Existing point replay and solve methods are unchanged.
+into that same carrier. It cannot recover the stamps that produced the matrix.
 `enclose` retains the circuit association and Hypersolve's full-domain regularity,
 residual and derivative evidence. Its Jacobian includes every input, so parameter
 columns expose sensitivities. The evidence's `matrix` projection feeds existing
@@ -117,18 +111,13 @@ Ownership is deliberately separated:
 
 ## Installation
 
-Add hypercircuit 0.3.0 to a project with `cargo add hypercircuit`; it requires Rust
-1.95 or newer. The examples below are checked in; from the root of a
-[CSGRS source checkout](../../readme.md), run:
+This guide targets hypercircuit 0.3.0 and Rust 1.95 or newer.
+Run the commands below from the root of a
+[CSGRS source checkout](../../readme.md). The core has no default features.
+Use `-p hypercircuit` to select this workspace package.
 
 ```sh
-cargo run -p hypercircuit --example basic
-```
-
-The circuit and simulation core has no default features. Enable PCB authoring
-and semantic interchange with `layout` and `interchange`; from the monorepo root:
-
-```sh
+cargo check -p hypercircuit
 cargo check -p hypercircuit --features layout,interchange
 ```
 
@@ -181,9 +170,9 @@ Run the repository copy with:
 cargo run -p hypercircuit --example basic
 ```
 
-The example uses an explicit stamp to make the MNA boundary visible. Most
-applications author `DeviceModel` and `CircuitInstance` values, then call
-`linear_mna_from_devices`.
+The example uses a manual stamp. For a circuit built from `DeviceModel`
+and `CircuitInstance` values, call `Circuit::linear_mna_from_devices`.
+It samples independent sources at time zero.
 
 ## Useful API
 
@@ -220,9 +209,11 @@ identity.
 - `MnaProblem`, `LinearStamp`, `MnaUnknown`, `LinearSolveReport`, and
   `ResidualReplayReport` expose the equation and evidence model.
 
-Supported linear stamp families include conductance, current and voltage
-sources, voltage-controlled current sources, and transient capacitor/inductor
-companions. Duplicate unknowns and uncertified pivots are errors.
+Supported stamps include conductance, current and voltage sources,
+voltage-controlled current sources, and transient capacitor and inductor
+companions. Assembly rejects duplicate unknowns. The solver requires a
+certified nonzero pivot at each step. Inspect `solution.replay.accepted`
+before consuming the candidate.
 
 ### Transient, events, and behavior
 
@@ -260,11 +251,14 @@ replayed full and half steps under caller-authored bounds.
 - AC: `AcMnaSystem`, `AcStamp`, `Phasor`, `AcExcitation`,
   `AcOperatingPoint`, `AcSolveReport`, and sweep reports.
 
-Primitive-float exponential/Newton coefficients are retained as proposal
-evidence. Acceptance replays the true device law against explicit voltage,
-current, and residual policies. The current MOSFET model is the body-tied-source
-level-one Shichman–Hodges law; dynamic capacitance, body effect, subthreshold,
-and reverse-channel behavior are not implied.
+Diode Newton steps use binary64 tangents for proposals. The solver
+imports those coefficients as exact dyadics and replays the Shockley
+law at the damped candidate. Check `DiodeNewtonSolveReport::status`.
+A converged point may still have `replay.exact_zero == false`.
+`AcOperatingPoint::from_diode_newton` checks the solver evidence and
+retains this qualification. The body-tied-source Shichman–Hodges MOSFET
+uses exact regional derivatives and excludes dynamic capacitance, body
+effect, subthreshold and reverse-channel behavior.
 
 ### Hierarchy, interfaces, and packages
 
@@ -294,7 +288,7 @@ maps.
 - high-level authoring with `layout`: `Design`, `CheckedDesign`, `Part`,
   `PartDefinition`, `PartInstance`, typed handles, authoring traces, and source
   maps;
-- reusable symbols and footprints: `PartSymbolUnit`, `SymbolUnitPlacement`,
+- reusable symbols and footprints with `layout`: `PartSymbolUnit`, `SymbolUnitPlacement`,
   `Footprint`, `LandPattern`, and pin-to-pad maps.
 
 ERC covers driven-net conflicts, undriven inputs, power-source evidence,
@@ -337,7 +331,7 @@ Available with `layout`:
 
 `BoardBoundaryGeometry` provides `classify_point_outcome`, `inset_outcome`,
 `contains_disc_outcome`, `contains_segment_outcome`, and
-`contains_axis_aligned_box_outcome`. Each accepts a `PredicatePolicy` and returns
+`contains_axis_aligned_box_outcome`. Each accepts a `hyperlimit::PredicatePolicy` and returns
 a Hypercurve `Provisional<Result<Classification<_>, _>>`. Inspect its certainty
 before using an approximate result; `certified()` succeeds only when the query
 consumed no terminal decision. A certified receipt may still contain an
@@ -356,25 +350,33 @@ expansions, conflicts, failures, differential-pair evidence, via styles,
 regional rules, and exact quality metrics. `iteration_svg` and `replay_html`
 render that retained evidence without becoming another routing IR.
 
-The tsCircuit adapter exports and imports `SimpleRouteJson` with typed
-`TscircuitRoutingOmission` values for information the finite protocol cannot
-carry.
+The tsCircuit adapter projects a routing problem to SimpleRouteJson.
+Check `TscircuitSimpleRouteJsonReport` for numeric projections and
+`TscircuitRoutingOmission` entries. Inspect `TscircuitRoutingImportReport`
+when bringing the router's output back into the board.
+
+KiCad PCB import and export require `layout`. Inspect
+`KiCadImportReport` for assumptions and omissions and
+`KiCadExportReport` for decimal projections and omissions. A required
+nonzero size or scale that rounds to zero produces
+`KiCadExportError::DegenerateDimension`. Retry the retained layout
+with more decimal places. Check the projected board separately for
+changes in connectivity and clearance.
 
 ### Geometry, fabrication, DRC, and release
 
-- `coordinates`: exact manufacturing coordinate frames, orientations, and
-  transforms;
-- `materialize`: copper/process features, layer images, drill hits, projection
-  evidence, and 3D assembly/glTF reports;
-- `fabrication`: Gerber/X3, Gerber Job, Excellon, IPC-D-356, manifests,
-  contour policy, and CAM round-trip evidence;
-- `assembly`: deterministic BOM, pick-and-place, DNP, variants, and CSV
-  round-trip audit;
-- `drc`: `HyperDrcHandoff`, material-property evidence,
-  `HyperDrcReadinessReport`, and readiness policy;
-- `workflow`: `ReleaseOptions`, `ReleaseReport`, `ReleaseBlocker`;
-- `manufacturing_release`: deterministic directory/ZIP bundles, schema,
-  signatures, verification, and difference reports.
+- `layout` enables `coordinates` and `assembly`. The former supplies
+  manufacturing coordinate frames, orientations and transforms. The latter
+  handles BOM, pick-and-place, DNP, variants and CSV round-trip audit.
+- `geometry` enables `materialize` for copper and process features, layer
+  images, drill hits, projection evidence and 3D assembly and glTF reports.
+- `geometry` also enables `fabrication` for Gerber/X3, Gerber Job,
+  Excellon, IPC-D-356, manifests and contour policy.
+- `drc` adds CAM round-trip checks, `HyperDrcHandoff`, material-property
+  evidence, `HyperDrcReadinessReport` and the `workflow` types `ReleaseOptions`,
+  `ReleaseReport` and `ReleaseBlocker`.
+- `drc` and `interchange` together enable `manufacturing_release` for
+  directory and ZIP bundles, signatures, verification and comparison.
 
 See [manufacturing release](docs/manufacturing-release.md) for the CLI and
 bundle contract. Fabrication projection is explicit; exact curve and route
@@ -388,30 +390,20 @@ Available with `interchange` unless noted:
 - `ProjectManifest`, named design providers, project/material metadata;
 - `DesignEdit`, `DesignEditBatch`, `DesignHistory`, revisions, undo/redo,
   optimistic rebasing, merge conflicts, and replay reports;
-- KiCad PCB import/export, numeric evidence, companion project/rule files, and
-  typed omissions;
 - KiCad symbol/footprint library import;
 - `IntelligentPcbExchangeAdapter`, subprocess adapter, IPC-2581 inspection,
   manifests, packages, and limits;
 - release-artifact catalogs and portable paths;
 - `LcedaProExportReport` and baseline-relative import with `lceda`.
 
-The `hypercircuit` binary, enabled by `drc,interchange`, loads a versioned
-`hypercircuit.toml` or a direct `SemanticDocument` and exposes:
+The `hypercircuit` binary requires `drc` and `interchange`. It reads
+a direct `SemanticDocument` or selects a provider via `hypercircuit.toml`.
+The commands include `check`, `ir`, `snapshot`, `bom`, `export-kicad`,
+`export-svg` and `release`. Run the built-in help for their arguments.
 
-```text
-hypercircuit check
-hypercircuit ir
-hypercircuit snapshot
-hypercircuit bom
-hypercircuit export-kicad
-hypercircuit export-svg
-hypercircuit release build
-hypercircuit release verify
+```sh
+cargo run -p hypercircuit --features drc,interchange --bin hypercircuit -- --help
 ```
-
-Run `cargo run --features drc,interchange --bin hypercircuit -- --help` for
-the generated command contract.
 
 `LegacyCsgrsElectronicsImport`, behind `geometry`, is migration-only support
 for old versioned CSGRS electrical claims. It never infers connectivity from a
@@ -432,11 +424,12 @@ These are boundary records. HyperCircuit does not embed a general field solver.
 |---|---|
 | default | circuit model, exact dense MNA/replay, transient, nonlinear DC, AC, events, hierarchy, ERC, schematic, package resolution |
 | `behavior-async` | cooperative asynchronous behavior callbacks |
+| `interval-residuals` | residual and Jacobian enclosures over dyadic input boxes |
 | `dispatch-trace` | Hyperreal computation-path evidence |
-| `layout` | PCB authoring, placement, routing, tuning, panel, assembly, Hyperpath/Hypercurve integration |
+| `layout` | PCB authoring, placement, routing, tuning, panel, assembly, KiCad PCB and tsCircuit exchange |
 | `geometry` | CSGRS materialization, fabrication geometry, 3D scene reports, legacy CSGRS migration |
 | `drc` | HyperDRC and Hyperphysics property handoff; implies `geometry` |
-| `interchange` | semantic JSON, project manifests, edit history, KiCad/package/release exchange |
+| `interchange` | semantic JSON, project manifests, edit history, KiCad library import, packages and release artifacts |
 | `lceda` | EasyEDA/LCEDA Pro adapter; implies `interchange` |
 
 Features are cumulative where shown in `Cargo.toml`: `geometry` and
@@ -473,27 +466,37 @@ behavior.
 
 ## Examples
 
-Representative runnable examples include:
+Choose the feature set in the left column when running these examples.
 
-- `basic`, `analytic_sources`, `transient_run`, `diode_transient`,
-  `mosfet_dc`, `ac_sweep`, `nonlinear_ac`, and `mixed_signal_session`;
-- `parameterized_module`, `signal_bundles`, `hierarchical_schematic`,
-  `auto_schematic`, and `kicad_schematic`;
-- `declarative_board`, `layout_module`, `advanced_routing`,
-  `phase_tuning`, `curved_fabrication`, and `review_bundle`;
-- `kicad_roundtrip`, `kicad_library_import`, `semantic_edit`,
-  `lceda_pro_export`, and `tscircuit_router_handoff`;
-- the license-clean EasyDuino fixture generators and release pipelines.
-
-Run these commands from the repository checkout. The Easyduino examples
-embed the tracked native boards, omit zones and aggregate layer images during
-materialization, and print readiness findings and handoff omissions. The
-full-pipeline benchmark retains zones and aggregate images.
+| Features | Examples |
+|---|---|
+| default | `basic`, `analytic_sources`, `transient_run`, `diode_transient`, `mosfet_dc`, `mixed_signal_session`, `parameterized_module`, `signal_bundles`, `hierarchical_schematic`, `kicad_schematic` |
+| `layout` | `ac_sweep`, `nonlinear_ac`, `auto_schematic`, `declarative_board`, `layout_module`, `advanced_routing`, `phase_tuning`, `kicad_roundtrip`, `tscircuit_router_handoff` |
+| `interchange` | `kicad_library_import`, `semantic_edit` |
+| `geometry` | `review_bundle` |
+| `drc` | `curved_fabrication` |
+| `drc,interchange` | `easyduino_nano`, `easyduino_uno`, `easyduino_esp32`, `easyduino_esp32s3`, `easyduino_rp2040`, `easyduino_stm32f103` |
+| `lceda` | `lceda_pro_export` |
 
 ```sh
 cargo run -p hypercircuit --features layout --example advanced_routing
 cargo run -p hypercircuit --features interchange --example semantic_edit -- --help
 cargo run -p hypercircuit --features drc,interchange --example easyduino_nano
+```
+
+`advanced_routing` writes replay files under `target/advanced-routing-replay`.
+The Easyduino examples exclude zones and aggregate layer images and
+report readiness findings and handoff omissions. The full-pipeline
+benchmark retains zones and aggregate images.
+
+To exercise exact editing, use a fresh output path for the board and
+its optional project and rule files. Existing files can be overwritten.
+This example changes the first imported segment to 1/3 mm, undoes the
+edit, reloads the history from JSON in memory and redoes it. The output
+board stores 0.333333333 mm. Review the reported projection and omissions.
+
+```sh
+cargo run -p hypercircuit --features interchange --example semantic_edit -- crates/hyperdrc/tests/fixtures/rule-export.kicad_pcb edited.kicad_pcb kicad-segment-0 1 3
 ```
 
 ## References
@@ -560,10 +563,10 @@ references above for making the implementation boundaries reviewable.
 
 ```sh
 cargo fmt --all -- --check
-cargo test --all-features --all-targets
-cargo clippy --all-features --all-targets -- -D warnings
-RUSTDOCFLAGS="-D warnings" cargo doc --all-features --no-deps
-cargo check --all-features --benches
+cargo test -p hypercircuit --all-features --all-targets
+cargo clippy -p hypercircuit --all-features --all-targets -- -D warnings
+RUSTDOCFLAGS="-D warnings" cargo doc -p hypercircuit --all-features --no-deps --document-private-items
+cargo check -p hypercircuit --all-features --benches
 ```
 
 ## License

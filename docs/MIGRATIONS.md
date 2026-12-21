@@ -5,6 +5,30 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercircuit KiCad dimensions and semantic edits (2026-12-20)
+
+Add `KiCadExportError::DegenerateDimension(field)` to exhaustive
+matches. The board writer now refuses to publish a required nonzero
+dimension or model scale that rounds to zero. This also applies to
+width, clearance, length and diameter settings emitted in rule and
+project companions. A scalar rounding failure still returns
+`DecimalProjection`. No board or companion report is returned on
+either failure.
+
+Retry with more `KiCadExportOptions::decimal_places` on the original
+layout. At the default nine places even 0.0000000005 mm rounds to
+zero by the ties-to-even rule. Eleven places also retain the smaller
+0.00000000025 mm regression exactly. A successful projection does
+not certify connectivity, bend clearance or acceptance by external
+tools. Review omissions, including any skipped segments.
+
+The `semantic_edit` example now accepts `-h` and `--help` on their own.
+Supply exactly five positional arguments for edits. Trailing arguments
+are rejected before file access. Output now reports import omissions
+and the projected route width alongside edit revisions and export
+omissions. Use a fresh output path. Board and companion writes are
+sequential and can overwrite existing files.
+
 ## Hypercircuit Shockley current replay (2026-12-20)
 
 Recheck stored diode reports that depend on expression structure.
