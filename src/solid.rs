@@ -2891,17 +2891,20 @@ pub fn to_bevy_mesh(mesh: &TriangleMesh) -> bevy_mesh::Mesh {
 /// Exact convex hull of all native mesh positions.
 ///
 /// Uses strict policy and ignores triangle indices, so unused positions contribute
-/// and malformed triangle rows are not checked. Fewer than four unique noncoplanar
-/// points, including empty input, is a degenerate-point-set error rather than an
-/// empty hull. See [`convex_hull_with_context`] for local certainty.
+/// and malformed triangle rows are not checked. An empty position list returns
+/// `HypermeshError::EmptyInput`. A nonempty point set proved to lack four
+/// affinely independent points returns `HypermeshError::DegeneratePointSet`.
+/// Unresolved predicates remain errors. See [`convex_hull_with_context`]
+/// for local certainty.
 pub fn convex_hull(mesh: &TriangleMesh) -> HypermeshResult<TriangleMesh> {
     convex_hull_with_context(mesh, GeometryContext::STRICT).map(GeometryOutcome::into_value)
 }
 
 /// Computes the convex hull with the selected policy and aggregate certainty.
 ///
-/// Native hull construction selects extreme positions and outward-wound faces,
-/// with policy-selected equality/incidence decisions. It consumes positions only;
+/// The hull retains source positions on its outward triangulation, which
+/// may include coplanar points beyond the extreme vertices. It uses the
+/// selected policy for equality and incidence. It consumes positions only;
 /// no source topology is validated. Retains source construction qualifications
 /// separately from the local receipt, without certifying analytic-source fidelity.
 pub fn convex_hull_with_context(

@@ -1,8 +1,14 @@
 //! Exact three-dimensional convex hull construction.
 //!
-//! Hull topology is decided with certified point-plane predicates. A static
-//! point BVH accelerates outside-set discovery by accepting or rejecting whole
-//! exact AABBs against each newly created hull face.
+//! The caller selects the predicate policy. A static point BVH can classify
+//! a whole bounding box against a new face. If this fails to decide, the
+//! hull scans individual points. The selected outside point determines
+//! which visible faces to replace. Its scheduling score never proves incidence.
+//!
+//! The output uses retained input coordinates, including any non-extreme
+//! positions that remain in the boundary triangulation. A different input
+//! order can select different diagonals. No caller-supplied face indices are
+//! required. The growing face table retains retired slots until compaction.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -24,10 +30,15 @@ struct HullFace {
     active: bool,
 }
 
-/// Computes the exact three-dimensional convex hull of `input`.
+/// Triangulates the three-dimensional convex hull of `input`.
 ///
-/// Point interning merges equal coordinates under the caller’s policy. The
-/// returned mesh contains only hull vertices and outward-wound triangles.
+/// When point interning finds a match under the caller's policy, it keeps
+/// the earlier input position. Triangles wind outwards. Facets may retain coplanar
+/// input points. Output order follows construction and can change under
+/// permutation. The local receipt and mesh construction evidence record
+/// any approximate predicate consumed. A strict undecided orientation
+/// returns an error identifying the hull stage.
+///
 /// Empty input returns [`HypermeshError::EmptyInput`]. A nonempty set with
 /// fewer than four affinely independent points, when decidable, returns
 /// [`HypermeshError::DegeneratePointSet`].
@@ -40,7 +51,7 @@ pub fn convex_hull(
     Ok(decisions.finish(hull))
 }
 
-/// Computes an exact convex hull while retaining certified source coplanarity.
+/// Builds a [convex hull](convex_hull()) using caller-proved coplanarity.
 ///
 /// Each group must index input points already known to share a plane.
 /// Indices are checked, and duplicate points inherit all group memberships.
@@ -57,7 +68,8 @@ pub fn convex_hull_with_coplanar_groups(
     Ok(decisions.finish(hull))
 }
 
-/// Computes an exact convex hull with retained construction identities.
+/// Builds a [convex hull](convex_hull()) using coplanarity groups and
+/// caller-proved construction identities.
 ///
 /// Each identity is `[x, y, z, ruled_surface, generator]`. Equal coordinate
 /// identities certify coordinate equality. Equal surface and generator pairs
@@ -67,6 +79,9 @@ pub fn convex_hull_with_coplanar_groups(
 /// generators on the same cylinder or cone, establish coplanarity.
 /// Supply one identity row per input point, including duplicates. A length
 /// mismatch returns [`HypermeshError::PointCountMismatch`] before hull construction.
+/// Interning keeps the first identity row for a repeated point and merges
+/// group memberships. Use distinct IDs for unproved relationships. The
+/// predicate receipt cannot establish the truth of supplied identities.
 pub fn convex_hull_with_retained_facts(
     context: &MeshContext,
     input: &[Point3],
@@ -163,7 +178,7 @@ pub(crate) fn convex_hull_impl(
         if !face.active {
             return None;
         }
-        pop_farthest_outside(face, eye_points, &processed).map(|point| (index, point))
+        take_eye_point(face, eye_points, &processed).map(|point| (index, point))
     }) {
         processed[eye] = true;
         let mut visible = Vec::new();
@@ -221,16 +236,17 @@ pub(crate) fn convex_hull_impl(
     compact_hull(points, faces, decisions.certainty())
 }
 
-/// Remove processed candidates and return the highest scheduling score,
-/// breaking ties by least retained input index. With no score table select
-/// the least remaining input index. Swapping out the winner consumes it.
-fn pop_farthest_outside(
+/// Consume an unprocessed outside point by swapping it out of the face list.
+/// Stored rational inputs use the greatest approximate volume score, breaking
+/// ties by least retained index. Without a score table the least index wins
+/// regardless of distance. Return `None` once the outside set is exhausted.
+fn take_eye_point(
     face: &mut HullFace,
     points: Option<&[[f64; 3]]>,
     processed: &[bool],
 ) -> Option<usize> {
     face.outside.retain(|&point| !processed[point]);
-    let farthest = face
+    let selected = face
         .outside
         .iter()
         .enumerate()
@@ -239,8 +255,8 @@ fn pop_farthest_outside(
             let right = *right.1;
             points
                 .map_or(std::cmp::Ordering::Equal, |points| {
-                    approximate_face_distance(points, face.vertices, left)
-                        .total_cmp(&approximate_face_distance(points, face.vertices, right))
+                    approximate_volume_score(points, face.vertices, left)
+                        .total_cmp(&approximate_volume_score(points, face.vertices, right))
                 })
                 // Outside discovery may follow different certified BVH paths
                 // after caches warm. Equal scheduling scores must not inherit
@@ -248,12 +264,14 @@ fn pop_farthest_outside(
                 .then_with(|| right.cmp(&left))
         })?
         .0;
-    Some(face.outside.swap_remove(farthest))
+    Some(face.outside.swap_remove(selected))
 }
 
-/// Return the absolute binary64 determinant for scheduling candidates on one
-/// face. Nonfinite scores become zero. No sign decision consumes this score.
-fn approximate_face_distance(points: &[[f64; 3]], face: [usize; 3], point: usize) -> f64 {
+/// Score candidates on one face by the absolute binary64 determinant,
+/// which estimates six times the tetrahedron volume. The common face area
+/// need not be divided out for ranking. Nonfinite scores become zero.
+/// Only the exact or policy-qualified outside set supplies candidates.
+fn approximate_volume_score(points: &[[f64; 3]], face: [usize; 3], point: usize) -> f64 {
     let [a, b, c] = face.map(|index| points[index]);
     let p = points[point];
     let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
@@ -700,15 +718,47 @@ mod tests {
             let mut processed = [false; 6];
             for expected in 3..6 {
                 assert_eq!(
-                    pop_farthest_outside(&mut face, Some(&points), &processed),
+                    take_eye_point(&mut face, Some(&points), &processed),
                     Some(expected)
                 );
                 processed[expected] = true;
             }
-            assert_eq!(
-                pop_farthest_outside(&mut face, Some(&points), &processed),
-                None
-            );
+            assert_eq!(take_eye_point(&mut face, Some(&points), &processed), None);
+        }
+    }
+
+    /// The symbolic schedule ignores distance and discovery order. The
+    /// rational schedule ranks positive finite scores above overflow and skips
+    /// processed points even when they would have the largest finite score.
+    #[test]
+    fn eye_selection_distinguishes_input_order_from_volume_ranking() {
+        let points = [
+            [0.0, 0.0, 0.0],
+            [2.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, f64::MAX],
+            [0.0, 0.0, 1.0],
+            [0.0, 0.0, 3.0],
+            [0.0, 0.0, 4.0],
+        ];
+        let face = HullFace {
+            vertices: [0, 1, 2],
+            outside: vec![6, 5, 3, 4],
+            active: true,
+        };
+        let mut processed = [false; 7];
+        processed[6] = true;
+        assert_eq!(approximate_volume_score(&points, face.vertices, 3), 0.0);
+        assert_eq!(approximate_volume_score(&points, face.vertices, 5), 6.0);
+        for (scores, order) in [(None, [3, 4, 5]), (Some(points.as_slice()), [5, 4, 3])] {
+            let mut active = face.clone();
+            for expected in order {
+                assert_eq!(
+                    take_eye_point(&mut active, scores, &processed),
+                    Some(expected)
+                );
+            }
+            assert_eq!(take_eye_point(&mut active, scores, &processed), None);
         }
     }
 

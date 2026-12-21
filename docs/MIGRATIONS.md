@@ -6728,12 +6728,12 @@ for demonstrated compositions and remaining consumer gaps.
 
 ## Cache-independent convex-hull scheduling (2026-11-04)
 
-Hypermesh's three convex-hull entry points now break equal scheduling scores
-by the first retained input index. If any coordinate is symbolic, eyes are
-chosen by input index instead of lossy distance. Stored rational coordinates
-retain distance scheduling through fresh exact-rational views. Certified
-visibility predicates, source coordinates, set semantics and failure types
-are unchanged.
+Hypermesh's three free convex-hull functions and the mesh method break equal
+scheduling scores by the first retained input index. If any retained coordinate
+is symbolic, eyes are chosen by input index. Stored rational coordinates use
+fresh binary64 projections to rank candidates by approximate volume on
+each face. Certified visibility predicates, source coordinates, set semantics
+and failure types are unchanged.
 
 Triangle diagonals, row order and checksums may change, including for existing
 degenerate/coplanar hulls. Update artifact baselines intentionally; matching

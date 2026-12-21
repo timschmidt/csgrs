@@ -46795,6 +46795,70 @@ Local evidence branch `rustdoc-translation-inverses-20261221` at
 `9c43eec232971b8a879b613e2c9d950bf3fb4bf9` retains `docs/evidence/2026-12-21-translation-inverses`
 (55 files, 215,358 bytes, digest `1bf37b2ebf8bef766746f2101c0df849692ad82b55e93fed6470a9499f7e95e5`).
 
+## Hypermesh hull verification (21 December 2026)
+
+At `633866238`, read `crates/hypermesh/src/convex_hull.rs`,
+`crates/hypermesh/tests/hull_determinism.rs`, `tests/hull_determinism.rs`,
+`scripts/test-hypermesh-checkpoints.py` and `crates/hypermesh/PERFORMANCE.md`
+throughout. Followed the affected paths in `crates/hypermesh/src/mesh.rs`,
+`src/solid.rs`, the Boolean entry point, the trace and Criterion benches,
+the README, future work and migrations. Those focused reads grant no
+additional whole-file credit. P3–P4, P6, P8–P9, P17–P19, P27 and P35–P37
+apply to finite point clouds, supplied incidences, qualification, replay
+and measurement. No public signature or predicate order changed.
+
+The root guide grouped empty and deficient inputs under one error. Tests
+now distinguish EmptyInput from DegeneratePointSet, include an unused
+apex and ignore a malformed face. Private names now describe taking an
+eye and ranking by approximate volume. The selector test separates least
+index, finite ranking, overflow and already processed candidates.
+A fresh cube validation originally recorded zero of 12 required projected
+orientations because the oracle checked the constructor's retained fact.
+Keep that check and separately rebuild buffers. A second witness exercises
+duplicate-only group membership, coordinate pairs and cylinder generators
+individually under both policies. Each proof saves the one spatial
+orientation on the planar input. The full cubes retain their rows,
+outward halfspaces and receipts with and without a sqrt(2) translation.
+
+The original child executable exited successfully with zero tests for
+an absent exact filter. Require its complete source-index, triangle and
+construction signature after validation. Check the missed selector,
+sampling history, paired edges and fresh closure on the 32 × 16, 24 × 12
+and 17 × 9 sources. Only the largest uses a native child. Replay assumes
+the same input recipe.
+
+Verified the archived November R30 record (244 files), 54 processes,
+876 calls, first artifacts, repeat comparisons and all 18 median ratios.
+Both baseline sphere sizes diverged on repeated calls. The tie-only trace
+changed 48 binary64 values at 40 points. Recomputed four incorrect July
+midpoint changes from the printed endpoints. Replaced the outdated
+public trace list and distinguished historical local BSP work from
+current arrangements. Six checkpoint tests pass. No rerun of historical
+timings or requalification of the July and October experiments is implied.
+
+Hypermesh passed 319 library tests, 53 selected integrations and two
+doctests in release. The root passed 50 release executions with dispatch,
+curve, STL and OBJ support including a separate full-size strict run
+(three successive-operation ignores). The minimal dispatch replay also
+passed. WASI passed 13 owner unit and eight integration tests. Twenty
+ordinary dispatch windows and 38 end-to-end smoke cases completed. Selected
+warning-denied Clippy, workspace format and whitespace checks passed.
+
+Nightly all-feature Hypermesh and minimal dispatch root private inventories
+covered 1,704 and 939 declarations, 41 and 87 authored implementation
+members, 83 and 88 named exports and 534 and 298 fields. Checked derived
+methods separately in HTML (148 public and 326 private Hypermesh, 365
+private root including aliases), rendered hull text and expanded owner
+library, README and both hull test lists. Removed literal brackets visible
+in the dependency-free root build. Matched release cube probes under both
+policies agree on exact indexed rows, receipts, evidence, dispatch totals,
+heap observations and aggregate object sizes. These are focused controls.
+Full CI was waived. The repository-wide audit remains open.
+
+Local evidence branch `rustdoc-hull-verification-20261221` at
+`1d6dbf5f509a9ca40bbe5c2695b8e8413b0af73e` retains `docs/evidence/2026-12-21-hull-verification`
+(48 files, 252,481 bytes, digest `6ae640575d55a5ecaf8e35fb0afe91b6234bbc1e4ba99e2f9a616d9a2a5363ff`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

@@ -51,6 +51,12 @@ fn check_set(
     if hull.validate_closed_pwn(context).unwrap().certainty != MeshCertainty::Certified {
         return Err("hull closure must be certified");
     }
+    // The first call can consume the constructor's PWN fact. Rebuild
+    // from the same rows to recheck nondegeneracy and edge balance.
+    let rebuilt = TriangleMesh::new(hull.positions.to_vec(), hull.triangles.to_vec());
+    if rebuilt.validate_closed_pwn(context).unwrap().certainty != MeshCertainty::Certified {
+        return Err("rebuilt hull closure must be certified");
+    }
     if !hull.positions.iter().all(|p| input.contains(p)) {
         return Err("no rounded or invented hull coordinates");
     }
@@ -85,6 +91,28 @@ fn check_set(
         }
     }
     Ok(())
+}
+
+/// A constructed hull carries a valid-PWN fact. The independent set check
+/// must exercise the face predicates even when that fact is already cached.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn hull_oracle_rechecks_cached_faces() {
+    use hyperreal::dispatch_trace::{reset, take_trace, with_recording};
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let context = MeshContext::new(policy);
+        let (input, corners) = cloud(false, &r(0), 0);
+        let hull = hypermesh::convex_hull(&context, &input).unwrap().value;
+        reset();
+        with_recording(|| hull.validate_closed_pwn(&context)).unwrap();
+        assert_eq!(take_trace().operation_count("hyperlimit", "orient2d"), 0);
+        reset();
+        with_recording(|| check_set(&input, &hull, &corners, &r(0), &context)).unwrap();
+        assert_eq!(
+            take_trace().operation_count("hyperlimit", "orient2d"),
+            u64::try_from(hull.triangles.len()).unwrap()
+        );
+    }
 }
 
 /// A second copy of the same closed shell passes all oriented halfspace checks.
@@ -241,6 +269,80 @@ fn cospherical_and_coplanar_hulls_replay_in_each_fixed_input_order() {
                         );
                     }
                 }
+            }
+        }
+    }
+}
+
+/// Before translation the first four cube corners lie on x = −1 and form two vertical
+/// generators of x² + y² = 2. Supply each certificate separately so no
+/// stronger fact masks the one under test. Use only the duplicate corner in the plane group
+/// to check membership transfer through deduplication.
+#[test]
+fn retained_coplanarity_preserves_the_complete_cube() {
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let context = MeshContext::new(policy);
+        for shift in [r(0), r(2).sqrt().unwrap()] {
+            let (_, corners) = cloud(false, &shift, 0);
+            let mut input = corners.clone();
+            input.push(corners[0].clone());
+            let reference = hypermesh::convex_hull(&context, &input).unwrap();
+            assert_eq!(reference.certainty, MeshCertainty::Certified);
+            // IDs in each coordinate column are distinct except the declared
+            // vertical pairs. Surface IDs are unique in the axis-only case.
+            let mut axes = Vec::new();
+            let mut generators = Vec::new();
+            for i in 0..u64::try_from(input.len()).unwrap() {
+                let pair = i / 2;
+                axes.push([pair, pair, i, i, i]);
+                generators.push([i, i, i, 0, pair]);
+            }
+            let group = [vec![8, 1, 2, 3]];
+            #[cfg(feature = "dispatch-trace")]
+            {
+                use hyperreal::dispatch_trace::{reset, take_trace, with_recording};
+
+                // Only the fourth point requires a spatial orientation.
+                // The fifth duplicates the first and owns its group membership.
+                let mut plane = input[..4].to_vec();
+                plane.push(input[8].clone());
+                let trace = |groups: &[Vec<usize>], ids: Option<&[[u64; 5]]>| {
+                    reset();
+                    let result = with_recording(|| match ids {
+                        Some(ids) => hypermesh::convex_hull_with_retained_facts(
+                            &context, &plane, groups, ids,
+                        ),
+                        None => {
+                            hypermesh::convex_hull_with_coplanar_groups(&context, &plane, groups)
+                        }
+                    });
+                    assert_eq!(
+                        result.unwrap_err(),
+                        hypermesh::HypermeshError::DegeneratePointSet
+                    );
+                    take_trace().operation_count("hyperlimit", "orient3d")
+                };
+                assert_eq!(trace(&[], None), 1);
+                assert_eq!(trace(&[vec![4, 1, 2, 3]], None), 0);
+                assert_eq!(trace(&[], Some(&axes[..5])), 0);
+                assert_eq!(trace(&[], Some(&generators[..5])), 0);
+            }
+            for outcome in [
+                hypermesh::convex_hull_with_coplanar_groups(&context, &input, &group),
+                hypermesh::convex_hull_with_retained_facts(&context, &input, &[], &axes),
+                hypermesh::convex_hull_with_retained_facts(&context, &input, &[], &generators),
+            ] {
+                let hull = outcome.unwrap();
+                assert_eq!(hull.certainty, reference.certainty);
+                assert_eq!(
+                    hull.value.construction_evidence(),
+                    reference.value.construction_evidence()
+                );
+                assert!(
+                    hull.value == reference.value,
+                    "a true incidence changed hull rows"
+                );
+                check_set(&input, &hull.value, &corners, &shift, &context).unwrap();
             }
         }
     }

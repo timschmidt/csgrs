@@ -688,7 +688,10 @@ impl TriangleMesh {
         ))
     }
 
-    /// Returns the retained exact convex hull of this mesh's native positions.
+    /// Compute the [convex hull](crate::convex_hull()) of every stored position,
+    /// including unused rows. Source face indices are ignored. The receipt
+    /// reports this operation's decisions. The mesh also keeps inherited
+    /// sampling, projection, mutation and predicate qualifications.
     pub fn convex_hull(&self, context: &MeshContext) -> HypermeshResult<MeshOutcome<Self>> {
         crate::convex_hull(context, &self.positions).map(|outcome| {
             outcome.map(|mesh| mesh.with_inherited_construction(self.construction_evidence()))

@@ -1,9 +1,12 @@
 # Paper-driven performance audit
 
-This file records optimization hypotheses derived from the papers in the
-README, including rejected ideas and the evidence required to retain a change.
-All three papers in the README reference list are mapped to the relevant
-production paths below.
+This record covers retained and rejected experiments, including work inspired
+by EMBER, Mesh Arrangements and Generalized Winding Numbers. Each dated
+entry describes its own implementation and measurements. The July local BSP
+and segment-tracing experiments predate the current
+[Boolean pipeline](README.md#boolean-pipeline). The [entry point](src/boolean.rs)
+builds one shared surface arrangement for a program and materializes all
+its requested roots.
 
 The guiding safety boundary comes from EMBER's exact plane representation and
 adaptive spatial subdivision, together with Mesh Arrangements' separation of
@@ -24,18 +27,19 @@ On `d64c01aa69f31b37ddb14ea24f15c9f489f88aeb`, the original 32-by-16
 trigonometric sphere yields different vertex/triangle rows on consecutive
 strict hull calls. A direct equal-score test also chooses the last discovered
 point. An index tie-break alone fixes that test but still fails the sphere.
-A temporary trace retains identical seeds `[0,1,2,16]` and 482 points, but 40
-coordinate views change by one binary64 bit. The first different eye is number
-53: face `[377,406,422]` selects point 392 cold and 407 warm. The old account
-that unchanged coordinate projections left only discovery-order ties was
-incomplete. The original inputs and both failed variants remain in evidence.
+The tie-only trace retains identical seeds `[0,1,2,16]` and 482 points.
+In the scheduling projections, 48 coordinate values across 40 points change
+by one binary64 bit each. Only x changes at 16 points, only z at 16, and
+both at eight. At eye index 53, face `[377,406,422]` selects point 392 cold
+and 407 warm. The earlier diagnosis overlooked these projection changes.
+The original inputs and both failed variants remain in evidence.
 
-Stored rational coordinates retain distance scheduling through fresh rational
-views, independent of primitive approximation caches. Equal scores select the
-least retained input index. If any coordinate is symbolic, the selector uses
-input order; lossy coordinates still organize the BVH. No tolerance or sampled
-geometry replaces an exact coordinate. No new field, cache or geometry kernel
-is introduced.
+For stored rational coordinates the selector ranks candidates on a given
+face by an approximate absolute determinant. It computes binary64 views
+from fresh rational values independently of primitive approximation caches.
+Equal scores select the least retained input index. If any retained
+coordinate is symbolic, the selector uses input order. Binary64 views
+still organize the BVH. The exact coordinates remain authoritative.
 
 QuickHull requires an eye in the certified outside set, not a mathematically
 farthest point. Every selected eye still comes from that set; exact visibility
@@ -53,10 +57,10 @@ output halfspace. Eight known cube corners or 30 rational unit-sphere points
 prove the required extreme points; closed-PWN validation and original-point
 identity are separate checks. Both policies, three fixed input permutations,
 zero or `sqrt(2)` translations, interior/duplicate/coplanar points and all three
-public hull entry points are exercised. Tiny, rounded and overflowing
-scheduling views at powers -1100, -600, 60 and 1100 preserve distinct exact
-vertices. A convex intersection consumes the hull and feeds a further hull,
-with the same independent set oracle.
+free hull functions are exercised. The strict tests preserve distinct
+exact vertices at scales 2⁻¹¹⁰⁰, 2⁻⁶⁰⁰, 2⁶⁰ and 2¹¹⁰⁰, including when
+scheduling values underflow or overflow. A convex intersection consumes
+the hull and feeds a further hull, with the same independent set oracle.
 
 The original 32-by-16 source is retained with exact trigonometric coordinates.
 Fresh, repeated, manually warmed, cloned and rebuilt hulls compare exact
@@ -72,12 +76,17 @@ Nine controls use the same pinned inputs, features, allocator, validation and
 native row materialization in both revisions. Three alternating process pairs
 on one allowed CPU give 876 measured calls: 60 per revision for seven ordinary
 controls and nine per revision for each sphere. Sample zero is cold; later
-samples reuse the input. Hull construction and closed-PWN validation are timed;
-native JSON rows are generated afterward and compared separately. All calls
-complete with Certified local receipts. Geometry equality is not inferred from
-hashes. Five artifact rows agree with the baseline; curved-shell, symbolic-cube
-and both sphere artifacts intentionally change. Candidate rows agree across
-all repeated calls and fresh processes; baseline sphere32 rows do not.
+samples reuse the input. The timed region covers hull construction and a
+call to `validate_closed_pwn` on the result. That call can reuse the
+constructor's closure fact. The timings do not measure independent
+validation of fresh buffers. Native JSON rows are generated afterward
+and compared separately. All calls complete with Certified local receipts.
+Five workloads produce the same first artifact as the baseline. The curved
+shell, symbolic cube and both spheres intentionally change rows. Candidate
+rows agree across all repeated calls and fresh processes. For both sphere
+sizes the baseline first rows agree across processes, but every later call
+within a process differs from that process's first result. The geometric
+checks above establish properties that hashes alone cannot show.
 
 | Control | Candidate/base cold median | Candidate/base warm median |
 | --- | ---: | ---: |
@@ -140,6 +149,25 @@ Evidence: `docs/evidence/2026-11-04-research-r30-hulls`, SHA-256
 `26f019be868b12227a498daa65cf2cbb18b13b2e`; its durable bare copy verifies 244 new
 files (9,934,089 bytes), with prior records unchanged. Administrative receipts
 follow the retained source snapshot.
+
+### Hull verification update (2026-12-21)
+
+The [Hypermesh tests](tests/hull_determinism.rs) also rebuild the triangle
+mesh from its rows before validating again. A dispatch trace on a cube
+distinguishes the cached check from the 12 projected orientation decisions
+on fresh buffers. The set oracle separately checks indexed edge pairing,
+unique referenced positions, exact outward support and retention of known
+extremes. The translated cube exercises actual group, coordinate and
+generator identities. The earlier API comparison used empty groups and
+distinct IDs.
+
+The [CSGRS tests](../../tests/hull_determinism.rs) check the sampling
+qualification and revalidate the 32 × 16, 24 × 12 and 17 × 9 hulls. The
+native 32 × 16 child must return matching source-index rows, oriented
+triangles and construction evidence. An unmatched test filter used to exit
+successfully without checking anything. The new negative control requires
+that case to fail. The source indices assume the same sampled input recipe
+in both processes. This test does not serialize an arbitrary symbolic mesh.
 
 ## 2026-10-23: store crossing coordinates as their exact normal form
 
@@ -480,22 +508,24 @@ keeps the geometry identical while making the fixed arity explicit and
 recovering a code-generation regression exposed by the performance gate.
 
 The affected release paths were measured serially with 100 Criterion samples
-before and after (20 samples for the end-to-end Boolean):
+before and after (20 samples for the end-to-end Boolean). Changes below
+use the arithmetic midpoints of the printed intervals. They describe the
+reported ranges independently of Criterion's statistical estimates.
 
 | Benchmark | Before | After | Midpoint change |
 | --- | ---: | ---: | ---: |
-| `convex_polygon/triangle_construction` | 1.1794--1.1870 us | 1.1743--1.1784 us | -0.60% |
-| `convex_polygon/quad_construction` | 1.4708--1.4779 us | 1.4518--1.4596 us | -1.27% |
-| `build_polygon_soup/cube_pair` | 44.088--44.594 us | 44.199--44.849 us | +0.42% |
+| `convex_polygon/triangle_construction` | 1.1794--1.1870 us | 1.1743--1.1784 us | -0.58% |
+| `convex_polygon/quad_construction` | 1.4708--1.4779 us | 1.4518--1.4596 us | -1.26% |
+| `build_polygon_soup/cube_pair` | 44.088--44.594 us | 44.199--44.849 us | +0.41% |
 | `boolean_immediate_output/cubes/boolean_mesh/Union` | 2.2691--2.2840 ms | 2.3030--2.3188 ms | +1.51% |
+| Same-session cube union repeat | 2.3007--2.3398 ms | 2.3030--2.3188 ms | -0.40% |
 
 The soup comparison reported no statistically significant change (`p = 0.09`).
 All unrelated sentinels drifted upward together during the final run, so the
 Boolean gate was also repeated against an archived clean `HEAD` in the same
-session. Clean `HEAD` measured 2.3007--2.3398 ms versus the final
-2.3030--2.3188 ms, a -0.33% midpoint change with overlapping intervals. The
-direct Boolean API therefore shows no same-session regression; the nominal
-cross-session increase reflects machine drift rather than the API change.
+session. The last row compares that repeat with the same final run. The
+intervals overlap. The nominal cross-session increase alone cannot
+distinguish machine drift from an API effect.
 
 The removed boxed-indicator constructor itself previously cost
 1.8543--1.8928 ns per allocation. It has no after measurement because the
@@ -569,34 +599,29 @@ row-for-row equality with the separate APIs and preserve invalid-index errors.
 
 ## Public-path trace coverage
 
-Coverage is audited by executable public family. Constructors, enums, report
-accessors, and borrowed views are validated through the public operation that
-produces or consumes them; they do not receive misleading standalone timing
-rows. Every exact-computation family below has semantic assertions, a release
-timing, and a recording window that fails on an empty dispatch trace.
+Run `cargo bench -p hypermesh --features dispatch-trace --bench dispatch_trace`
+to see dispatch counts. The [trace harness](benches/dispatch_trace.rs)
+requests `APPROXIMATE_512` and requires certified mesh receipts. Each
+ordinary recording must contain a dispatch event or rational temporary.
+The optional YeahRight union reports counts without that assertion.
+The following five recordings use the shared `trace_workload` helper.
 
-| Public executable family | Semantic tests | Release benchmark | Exact path trace |
-| --- | --- | --- | --- |
-| Input meshes and polygon soups | `core`, `regression` | `end_to_end/build_polygon_soup` | `mesh_build_polygon_soup` plus the dispatch-trace integration test |
-| Primitives, clipping, intersections, BVHs, and local BSP | `core`, `regression` | exercised inside `end_to_end` Boolean and hull workloads | `polygon_clip_intersection_bvh_bsp` |
-| Immediate Boolean polygon and triangle output, including certified-convex dispatch and all operations | `core`, `regression` | `end_to_end/boolean_operation` and `end_to_end/boolean_immediate_output` | every operation over overlapping, nested, variadic, and subdivided inputs plus immediate certified-convex output views |
-| Subdivision, leaf processing, segment tracing, and winding propagation | `core`, `regression` | exercised inside `end_to_end` Boolean workloads | Boolean recordings plus `segment_and_winding` |
-| Certified output extraction, triangulation, and closure reports | `core`, `regression` | `end_to_end/output` | Boolean recordings include output-closure certification |
-| Convex hull, coplanar groups, and retained construction facts | `core`, `regression` | all `end_to_end/convex_hull` cases, including both retained variants | `convex_hull/grid_4913` and `convex_hull_public_variants` |
+| Recording | Work inside the window |
+| --- | --- |
+| `mesh_build_polygon_soup` | Build the polygon soup from two borrowed cube meshes. |
+| `surface_arrangement_single_result` | Compute the union of the two native cubes. |
+| `surface_arrangement_shared_four_results` | Materialize union, intersection, difference and symmetric difference in one program. |
+| `polygon_clip_intersection_bvh` | Clip a triangle, intersect two triangles and enumerate the pair with exact BVHs. |
+| `convex_hull_public_variants` | Call the group and retained-fact functions on a tetrahedron with empty groups and distinct generator IDs. |
 
-`cargo bench --features dispatch-trace --bench dispatch_trace` records the
-exact-computation paths for every Boolean operation across overlapping,
-contained, variadic, and subdivided inputs, plus convex hull construction. It
-also contains direct public-module workloads for mesh preparation; polygon
-construction, clipping, and intersection; exact BVH queries; local BSP
-splitting; axis/general segment tracing; and winding propagation and output
-classification. Every recording window fails if it emits neither dispatch nor
-rational-reducer evidence.
-
-These trace workloads complement the Criterion timings in `end_to_end` and the
-unit/integration tests: the Criterion suite measures retained end-to-end costs,
-the dispatch benchmark identifies the selected exact paths, and the tests lock
-their semantic results and failure behavior.
+Separate windows cover all four operations on cubes, nested cubes and
+octahedra, a five-tool difference, a subdivided-cube union and
+`convex_hull/grid_4913`. The [hull tests](tests/hull_determinism.rs)
+exercise actual coplanarity shortcuts. The [Criterion suite](benches/end_to_end.rs)
+also times materialization from borrowed and native inputs, triangle mesh
+conversion and GPU export. A nonempty trace alone establishes neither
+semantic correctness nor coverage of every public API. The local BSP,
+segment tracing and leaf-processing results below refer to the July pipeline.
 
 ## 2026-07-15: cache approximate BVH partition keys
 
@@ -828,7 +853,7 @@ segmentation because a simple threshold is not reliable for imperfect input.
 - Boundary contacts produce an explicit unknown result and trigger alternate
   probes or subdivision rather than being assigned by a numerical threshold.
 - Exact per-polygon bounds already cull segment-trace crossings, and the
-resulting front/back winding vectors are retained with output polygons.
+  resulting front/back winding vectors are retained with output polygons.
 
 Replacing that path with generalized solid-angle evaluation or graph-cut
 labels would weaken exact Boolean topology guarantees, so it was not attempted.
@@ -1601,22 +1626,24 @@ gates because the corresponding CSGRS workload previously reached about
 
 ## Completed reference disposition
 
-All reference-derived ideas are mapped as follows:
+The following conclusions describe the historical experiments. For the
+current contract, see [Boolean programs](README.md#multi-expression-programs)
+and the [implementation](src/boolean.rs).
 
 - **EMBER:** exact plane predicates, local BSP construction, segment tracing,
   early-outs, caches, split ranking, and reference propagation were audited.
-  Measured workloads—including a 384-polygon exact leaf—complete in the local
-  classifier. Recursive split and work-stealing ideas are architecture-
-  inapplicable until that execution policy changes.
+  The local classifier completed the measured workloads, including a
+  384-polygon exact leaf. Its recursive split and work-stealing proposals
+  depended on that execution model.
 - **Mesh Arrangements:** intersection reuse, arrangement cell construction,
   exact winding-vector propagation, output extraction, and repair avoidance.
   Pair symmetry, BVH culling, operation-local exact-result caching, and
-  triangle predicate reuse are implemented and benchmarked. Public retained
-  arrangement reuse was evaluated and subsequently removed in favor of cold
-  immediate-operation performance.
+  triangle predicate reuse were implemented and benchmarked. Removing a
+  public retained arrangement handle in that experiment is distinct from
+  sharing one arrangement across expression roots within a call.
 - **Generalized Winding Numbers:** the hierarchy, retained winding evidence,
-  boundary behavior, and repeated-query model have been audited. A 384-polygon
-  certified leaf now covers the paper's size scale, but a shared exact segment
+  boundary behavior, and repeated-query model were audited. A 384-polygon
+  certified leaf covered the paper's size scale, but a shared exact segment
   hierarchy was 42.7% slower. Its approximate solid-angle threshold and graph
   cut are incompatible with the exact closed-PWN contract; a different result
   would require a zero-copy hierarchy design or an intentional contract change.

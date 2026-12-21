@@ -158,6 +158,23 @@ concavities and includes every supplied point. It is the migration path for
 CSGRS's former vertex-hull interpretation of `minkowski_sum`; point clouds and
 open surfaces belong to this explicit hull operation, not the solid-sum API.
 
+### Convex hulls
+
+Use `convex_hull(context, points)` for a point cloud. The mesh method
+`mesh.convex_hull(context)` includes unused positions, ignores triangle
+indices and carries forward construction qualifications. An empty cloud
+returns `EmptyInput`. A nonempty cloud proved to lie in a plane, line or
+single point returns `DegeneratePointSet`. An undecided predicate can
+prevent that classification.
+
+The result uses input coordinates and outward triangles. Coplanar points
+can remain on a facet. Input order can affect the retained rows and
+diagonals. To reuse established incidences, pass groups of coplanar input
+indices to `convex_hull_with_coplanar_groups`. The retained-facts variant
+also accepts one row of coordinate and generator identities per input.
+The caller must establish the supplied relations, including for repeated
+positions. Use the ordinary point-cloud form when those proofs are absent.
+
 ### Multi-expression programs
 
 `BooleanProgram::Operation` evaluates one variadic built-in operation:
@@ -224,7 +241,7 @@ total-work, retained-byte or cancellation bound is claimed.
 | Structural concatenation | `TriangleMesh::try_concatenate` |
 | Exact pairwise geometry | `intersect_polygons`, `PairwiseIntersection` |
 | Acceleration | `ExactBvh`, `ExactPointBvh` |
-| Convex hull | `convex_hull`, `convex_hull_with_coplanar_groups` |
+| Convex hull | `convex_hull`, `convex_hull_with_coplanar_groups`, `convex_hull_with_retained_facts`, `TriangleMesh::convex_hull` |
 | Mesh queries and editing | methods on `TriangleMesh` |
 | Errors | `HypermeshError`, `HypermeshResult<T>` |
 
@@ -289,8 +306,7 @@ optimization evidence. Competitive runs use a pinned CGAL EPECK adapter as a
 performance and differential signal; competitor output is never the sole
 correctness oracle.
 
-Set `YEAHRIGHT_BENCH=1` for the optional public-domain YeahRight benchmark
-fixture. The browser demo is deployed at
+The browser demo is deployed at
 <https://timschmidt.github.io/csgrs/hypermesh/> and its source is in
 [`examples/hypermesh_ui`](examples/hypermesh_ui).
 
