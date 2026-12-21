@@ -70,7 +70,12 @@ without `--sources` checks empirical acceptance independently of the proofs.
 The inventory uses paths relative to Hyperreal. In the csgrs workspace
 it includes the workspace manifest, production lockfile, Cargo configuration,
 toolchain files and Hyperreal workflow under `../../`, plus the benchmark
-helper under `../perf-atlas/`. A member-local lockfile cannot override the
+helper under `../perf-atlas/`. The coverage wrapper sources
+`../../scripts/coverage-lines/report.sh` and runs that package's host
+tool. Changes to the shared script, manifest, lockfile, build script or
+source tree invalidate both the assessment and the proof input record,
+even when Hyperreal's own coverage command stays unchanged.
+A member-local lockfile cannot override the
 workspace pins. Standalone builds use the crate's own production lockfile.
 The separate proof dependency lockfile must agree with the production pins.
 

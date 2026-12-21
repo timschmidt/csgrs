@@ -13,12 +13,45 @@ mod certified_planning_tests {
     #[test]
     #[should_panic(expected = "falls outside")]
     fn partial_overlap_cannot_certify_a_sample() {
+        crate::mpfr_test::cleanup_on_thread_exit();
         assert_enclosed(
             BigInt::zero(),
             Float::with_val(8, 0.5),
             Float::with_val(8, 1.5),
             "overlap",
         );
+    }
+
+    /// The upper endpoint is admissible, but the lower endpoint is half a unit too low.
+    #[test]
+    #[should_panic(expected = "falls outside")]
+    fn lower_endpoint_outside_the_sample_interval_is_rejected() {
+        crate::mpfr_test::cleanup_on_thread_exit();
+        assert_enclosed(
+            BigInt::zero(),
+            Float::with_val(8, -1.5),
+            Float::with_val(8, -0.5),
+            "negative overlap",
+        );
+    }
+
+    /// Both one-unit boundaries are inclusive even when the reference precision
+    /// can represent the power of two exactly but cannot distinguish adjacent integers.
+    #[test]
+    fn adjacent_wide_samples_include_the_exact_reference() {
+        crate::mpfr_test::cleanup_on_thread_exit();
+        for sign in [-1, 1] {
+            let exact = BigInt::from(sign) << 300_usize;
+            let reference = Float::with_val(8, sign) << 300_u32;
+            for sample in [&exact - 1, &exact + 1] {
+                assert_enclosed(
+                    sample,
+                    reference.clone(),
+                    reference.clone(),
+                    "wide endpoint",
+                );
+            }
+        }
     }
 
     /// Build the sequential sum 16 + terms*pi for nonnegative terms without replacing the chain by a product.
@@ -104,8 +137,8 @@ mod certified_planning_tests {
 
     #[test]
     /// Check (16+n*pi)*pi for four chain lengths through 1024 at precision zero.
-    /// Directed 256-bit MPFR operations enclose the independent compact formula;
-    /// require the result in its one-unit expansion and clean up MPFR thread caches.
+    /// Require the entire directed 256-bit MPFR enclosure of the compact formula to
+    /// fit in `[actual - 1, actual + 1]`. Register thread-exit cleanup for MPFR caches.
     fn chained_sum_product_uses_certified_precision() {
         crate::mpfr_test::cleanup_on_thread_exit();
         for terms in [32, 128, 512, 1024] {

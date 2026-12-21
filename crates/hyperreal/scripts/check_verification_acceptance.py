@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def qualification_inputs(root, *, include_assessment=False):
     """Hash the current source, proof, workload and build inputs relative to Hyperreal.
 
+    Include the workspace tools that produce benchmark and coverage results.
     Only the proof report can include the assessment record without making
     its candidate hash list self-referential. Check evidence artifacts separately.
     """
@@ -38,6 +39,9 @@ def qualification_inputs(root, *, include_assessment=False):
         locations.append((workspace, build + [".github/workflows/hyperreal.yml",
                                               ".github/workflows/hyperreal.yaml"]))
         locations.append((root.parent / "perf-atlas", ["Cargo.toml", "build.rs", "src/**/*"]))
+        # coverage.sh sources report.sh, which runs the separately locked host tool.
+        locations.append((workspace / "scripts/coverage-lines",
+                          ["report.sh", "Cargo.toml", "Cargo.lock", "build.rs", "src/**/*"]))
     sources = {
         path for directory, globs in locations for pattern in globs for path in directory.glob(pattern)
         if path.is_file() and (include_assessment or path != root / "verification/acceptance.json")

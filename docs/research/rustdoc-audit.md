@@ -46376,6 +46376,62 @@ Local evidence branch `rustdoc-closure-equations-20261221` at
 `87d030d83ad32a312d11eb7b76e763fab12184c4` retains `docs/evidence/2026-12-21-closure-equations`
 (17 files, 78,815 bytes, digest `bccae668543e5574b288f6c53e89886940fb7f47028a8abcb2c6d2a455ab2c4f`).
 
+## Hyperreal baseline recovery and coverage inputs (21 December 2026)
+
+**Reproduction and ownership.** At `fdfce58f1` a disposable workspace
+still passed a synthetic assessment when the shared line reporter
+counted missed lines as hits. Hyperreal's coverage wrapper invokes
+that program. The 413 candidate hashes included the wrapper alone
+for this path. In `crates/hyperreal/scripts/check_verification_acceptance.py`
+the workspace inventory now includes the reporter shell, manifest, lock,
+build script if present and sources. Repeating the edit invalidated the
+assessment. Exactly the expected counter digest changed (P6, P35–P37).
+The standalone inventory remains independent of the workspace.
+
+**Reference and claims.** Read `crates/hyperreal/verification/BASELINE.md`
+in full. The standalone reference ID does not resolve in this checkout.
+Ran the new recovery commands. All 182 imported paths plus the archived
+equality checkpoint matched the 183 original paths, modes and Git object
+IDs. Checked all 59 linked evidence objects, the final screen's summary
+and the companion archive digest. Distinguished the original nine Criterion
+suites from five additional executables and the diagnostic target.
+The 20 memory recipes omit two of the 22 certificate classes. The new
+catalog test first failed on all five additional targets. Updated
+`crates/hyperreal/verification/README.md` and the stale checkpoint
+pointer in `crates/hyperreal/verification/acceptance.json`.
+The baseline, priority order and pending assessment are unchanged.
+
+**Precision tests.** Rechecked the integer-grid contract and directed
+oracles in
+`crates/hyperreal/src/computable/node/certified_planning_tests.rs`
+and `crates/hyperreal/tests/support/mpfr_enclosure.rs`. Corrected the
+product test's interval direction. Replacing containment with overlap
+failed both partial-overlap controls. Excluding equality failed the
+new signed power-of-two endpoint test. All nine passed after restoring
+the helper, with default and all features. All 16 numerical cross-reference
+tests passed. No production arithmetic changed.
+
+**Validation.** All 22 acceptance tests and five dependency tests passed
+in both Python modes, as did eight reporter tests and the native LLVM
+fixture. Rust 1.95 strict Clippy for the Hyperreal library and tests,
+warning-denied private docs and workspace formatting passed. Nightly
+private test HTML and JSON built, all 1,154 listed library tests matched
+documented expansions, and 450 derived methods passed on 179 private
+pages. The harness inventory found direct descriptions for 3,410
+declarations, 62 named exports and 192 non-derived trait members.
+No whole-crate semantic review is inferred from these counts.
+
+Both final pinned Verus runs verified 614 units with zero errors. All
+95 production contracts and 119 model theorems matched the local details.
+Both reports matched on 419 input hashes, including the assessment itself.
+The completion gate still refused all 13 open groups and pending qualification.
+Historical campaigns and the full mutation suite were not rerun. The
+owner waived full workflows.
+
+Local evidence branch `rustdoc-qualification-inputs-20261221` at
+`ae6fcbc1534411d8240976e4486899e3cdab870a` retains `docs/evidence/2026-12-21-qualification-inputs`
+(35 files, 257,637 bytes, digest `9f5c94c37177d39055b0a2fad37dbfdd6e7ceff6b5f59c08cb37a69bae9294dc`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

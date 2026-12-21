@@ -8,7 +8,39 @@ tree. Compare the final implementation with this fixed reference, including
 all intervening verification changes, rather than moving the reference to
 the preceding proof milestone.
 
-The acceptance priorities, in order, are:
+## Recover the standalone reference from the consolidated history
+
+The IDs above belong to the original Hyperreal repository. In csgrs,
+`3c9d70959f60cc43eb4e77f6959f03c4b61aa8a1` is the corresponding parent
+of `ab11bf19e`. Its Hyperreal subtree contains 182 of the 183 original
+files. The [evidence archive](../../../docs/evidence-archive.md) holds
+the remaining equality checkpoint. Keep the **original** commit ID in
+the assessment and record the checkout and archive IDs used for replay.
+
+From the csgrs root, set `EVIDENCE_REPO` to the local clone of
+`csgrs-evidence`. The following creates a standalone tree with its own
+Cargo lockfile. Use it as the source for the matched-path comparison
+below and remove the temporary directory after retaining the evidence.
+
+```bash
+set -euo pipefail
+reference=3c9d70959f60cc43eb4e77f6959f03c4b61aa8a1
+archive=b20000e377626a41b6ff8e6f87aee2b20ebd7865
+checkpoint=benchmarks/checkpoints/2026-09-06-rational-equality.json
+baseline=$(mktemp -d)
+git archive "$reference:crates/hyperreal" | tar -xf - -C "$baseline"
+mkdir -p "$baseline/benchmarks/checkpoints"
+git -C "${EVIDENCE_REPO:?}" show "$archive:crates/hyperreal/$checkpoint" > "$baseline/$checkpoint"
+printf '%s\n' "$baseline"
+```
+
+The [three-way screen archive](https://github.com/timschmidt/csgrs-evidence/blob/b20000e377626a41b6ff8e6f87aee2b20ebd7865/crates/hyperreal/benchmarks/checkpoints/2026-09-17-verus-anchor-screen.tar.gz)
+contains `inputs/baseline-sources.json`. Check the recovered paths, modes
+and blob IDs against its `tree` before building. The manifest identifies
+the source files. Reproducing a measurement also requires the recorded
+compiler, dependencies, workloads and environment.
+
+## Acceptance priorities
 
 1. Exactness.
 2. Completeness.
@@ -46,11 +78,12 @@ uncertainty. Short runs screen for regressions; they do not establish parity.
 | Priority / surface | Existing infrastructure and required comparison |
 | --- | --- |
 | Exactness and completeness | All locally executable CI commands; default and all-feature tests, benchmark fixture assertions, examples, documentation tests, strict Clippy and build checks. Preserve the baseline's test inventory and add independent arithmetic oracles for changed behavior. |
-| Feature and representation coverage | `scripts/representation_coverage.sh` and the full seven-configuration `scripts/coverage.sh`; inspect uncovered production branches as proof obligations, not as permission to exclude them. |
+| Feature and representation coverage | Run `scripts/representation_coverage.sh` and the full `scripts/coverage.sh`. The workspace wrapper runs library and integration tests for seven feature configurations, then all targets with all features. Inspect uncovered production branches as proof obligations. |
 | Fuzzing | Build and replay all six `fuzz/` targets, including the saved corpora, with AddressSanitizer where supported. Preserve any newly discovered regression input. |
-| Performance | All nine Criterion binaries: `scalar_micro`, `numerical_micro`, `borrowed_ops`, `float_convert`, `library_perf` (requires `simple`), `real_representations`, `gmp_api`, `adversarial_transcendentals`, `adversarial_library`. Compare identical benchmark inventories and fixtures, with repeated paired runs and focused confirmation of changes. |
+| Performance | Compare the nine original Criterion binaries with identical inventories and fixtures, repeated paired runs and focused confirmation of changes. They are `scalar_micro`, `numerical_micro`, `borrowed_ops`, `float_convert`, `library_perf` (requires `simple`), `real_representations`, `gmp_api`, `adversarial_transcendentals` and `adversarial_library`. |
+| Additional workloads | The workspace also has custom executables `elliptic_integrals`, `legendre_integrals`, `inverse_legendre`, `jacobi` and `bounded_parameter_encodings` (requires `serde`). Record process status and check the accepted counts in their JSON output. Report results separately where the original revision lacks an equivalent completed operation. |
 | Dispatch and end-to-end performance | Run the separate `dispatch_trace` diagnostic and the available downstream guards documented in `PERFORMANCE.md`: Hyperlattice mathbench, Hyperlimit predicates, and Hypercurve/Hypermesh exact geometry fixtures. Include relevant downstream test, lint, fuzz, UI and WASM infrastructure; pin every consumer revision and dependency substitution. |
-| Memory use | `scripts/memory_profile.sh 64` (all 20 representations), allocation counts/bytes/peak/retained state; existing downstream allocation, heaptrack and Callgrind workloads. Keep profiling separate from native timing. |
+| Memory use | Run `scripts/memory_profile.sh 64` for all 20 recipes. Each row measures 64 lifecycles after a partial warm-up. Record allocation counts and bytes, peak live growth above the starting snapshot and the signed change in live bytes after drop. The [recipe list](../examples/allocation_profile.rs) omits `Pow2` and `Pow10` from the [22-class inventory](../COVERAGE.md#representation-inventory). Include downstream allocation, heaptrack and Callgrind workloads. Keep profiling separate from native timing. |
 | Binary size | Matched-feature release executables and examples, loadable/text sections and stripped size; available downstream native fixtures and WASM builds. An `.rlib` archive alone is not a final binary comparison. |
 | Code size | Report production source, proof annotations/models, tests and qualification infrastructure separately as well as together. Do not describe ghost erasure as a reduction in source size. |
 
@@ -65,6 +98,19 @@ results and require new comparisons with the fixed reference.
 ## Current status
 
 Qualification is **pending**, and the full Verus proof is **incomplete**.
+See the [current proof boundary](README.md#current-executable-proof-boundary),
+[open obligations](scope.json) and [assessment record](acceptance.json).
+The workspace coverage wrapper uses the [shared line reporter](../../../scripts/coverage-lines/README.md).
+Its shell script, Cargo inputs and source participate in the qualification
+hashes. The original reference used its own reporter. Compare line counts
+only after checking which mapped files and test lines each reporter counts.
+
+## September 2026 checkpoint history
+
+Revision names, commands, pending work and measurements below refer to
+the indicated historical candidates. Each checkpoint retains its own
+outcomes, including failures later investigated in separate runs.
+
 The [initial comparison checkpoint](https://github.com/timschmidt/csgrs-evidence/blob/b20000e377626a41b6ff8e6f87aee2b20ebd7865/crates/hyperreal/benchmarks/checkpoints/2026-09-17-verus-baseline.json)
 records the native-dyadic candidate `598f059`, three alternating pilot pairs,
 the complete local candidate validation matrix, allocation/heap/stack profiles,

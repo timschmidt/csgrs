@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import patch
 
@@ -104,6 +105,24 @@ class ProofScopeTests(unittest.TestCase):
         self.assertEqual(verus.read_scope(verus.ROOT), self.scope)
 
 
+class BaselineGuideTests(unittest.TestCase):
+    """Keep the current qualification instructions distinct from historical results."""
+
+    def test_benchmark_inventory(self):
+        """Cover new Cargo targets even if the original comparison predates them."""
+        guide = (acceptance.ROOT / "verification/BASELINE.md").read_text()
+        instructions = guide.split("## Required qualification evidence", 1)[1].split("\n## ", 1)[0]
+        manifest = tomllib.loads((acceptance.ROOT / "Cargo.toml").read_text())
+        targets = {target["name"] for target in manifest["bench"]}
+        if manifest["package"].get("autobenches", True):
+            benches = acceptance.ROOT / "benches"
+            targets.update(path.stem for path in benches.glob("*.rs"))
+            targets.update(path.parent.name for path in benches.glob("*/main.rs"))
+        for target in sorted(targets):
+            with self.subTest(target=target):
+                self.assertIn(f"`{target}`", instructions)
+
+
 class AcceptanceTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -180,7 +199,8 @@ class AcceptanceTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "Duplicate"):
                     acceptance.check_acceptance(self.root)
 
-    def test_workspace_and_benchmark_inputs(self):
+    def workspace_member(self):
+        """Move the same standalone fixture into the production workspace layout."""
         workspace = self.root / "project"
         crate = workspace / "crates/hyperreal"
         crate.mkdir(parents=True)
@@ -188,11 +208,21 @@ class AcceptanceTests(unittest.TestCase):
         for name in ["src", "verification", "measurements.json"]:
             (self.root / name).rename(crate / name)
         self.root = crate
+        return crate
+
+    def test_workspace_and_benchmark_inputs(self):
+        """Shared Cargo, benchmark and coverage inputs belong to the member's assessment."""
+        crate = self.workspace_member()
         self.report["candidate_sources"] = acceptance.qualification_inputs(crate)
         self.check()
         for name in ["../../Cargo.toml", "../../Cargo.lock", "../../.cargo/config.toml",
                      "../../rust-toolchain.toml", "../../.github/workflows/hyperreal.yml",
-                     "../perf-atlas/Cargo.toml", "../perf-atlas/src/scalars.rs"]:
+                     "../perf-atlas/Cargo.toml", "../perf-atlas/src/scalars.rs",
+                     "../../scripts/coverage-lines/report.sh",
+                     "../../scripts/coverage-lines/Cargo.toml",
+                     "../../scripts/coverage-lines/Cargo.lock",
+                     "../../scripts/coverage-lines/build.rs",
+                     "../../scripts/coverage-lines/src/main.rs"]:
             with self.subTest(name=name):
                 path = crate / name
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -205,6 +235,22 @@ class AcceptanceTests(unittest.TestCase):
                 else:
                     path.write_bytes(previous)
         self.check()
+
+    def test_coverage_count_change_invalidates_the_assessment_and_proof(self):
+        """An unchanged coverage wrapper can report the opposite result after a helper edit."""
+        crate = self.workspace_member()
+        counter = crate.parents[1] / "scripts/coverage-lines/src/main.rs"
+        counter.parent.mkdir(parents=True)
+        counter.write_text("let hit = mapped.values().filter(|&&hit| hit).count();\n")
+        self.report["candidate_sources"] = acceptance.qualification_inputs(crate)
+        self.check()
+        original = acceptance.qualification_inputs(crate, include_assessment=True)
+        counter.write_text("let hit = mapped.values().filter(|&&hit| !hit).count();\n")
+        with self.assertRaisesRegex(RuntimeError, "stale"):
+            self.check()
+        updated = acceptance.qualification_inputs(crate, include_assessment=True)
+        changed = {path for path in original if original[path] != updated[path]}
+        self.assertEqual(changed, {"../../scripts/coverage-lines/src/main.rs"})
 
     def test_source_edit_during_artifact_check_is_rejected(self):
         original = acceptance.sha256
