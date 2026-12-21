@@ -1,5 +1,20 @@
 # Rational Horner working-interval requalification
 
+## Current status, 21 December 2026
+
+The November decisions below used the size rules in force at the time.
+Under the [revised rules](../admission.md#bounded-code-and-binary-size-exceptions),
+test and benchmark sizes remain measurements but no longer block admission.
+That removes the size objection recorded on 18 November. The earlier stack
+measurement and the separate bounded-memory review still matter. A policy
+change alone does not qualify or install the candidate.
+
+Hypersolve keeps the [root exclusion](../../crates/hypersolve/src/interval_migration/root_isolation.rs)
+and [algebraic evaluation](../../crates/hypersolve/src/interval_migration/algebraic.rs)
+comparisons under `cfg(test)`. They check exact results on the 702-case
+corpus and compare dispatch when tracing is enabled. They provide no new
+timing or memory measurements.
+
 ## Reassessment under the bounded memory exception, 18 November 2026
 
 The targeted inline candidate fits the proposed native memory allowance on

@@ -1,5 +1,22 @@
 # Exact scalar maps on finite dyadic intervals
 
+## Current behavior, 21 December 2026
+
+In [dyadic_affine.rs](../../crates/hyperinterval/src/dyadic_affine.rs),
+empty input and multiplication by zero need no product reservation.
+A nonzero translation of a zero product still charges for both endpoint
+sums. A zero translation returns the product directly. On the
+[integer fixture](../../crates/hyperinterval/tests/dyadic_affine.rs),
+scaling `[-3, 5]` by −3 costs 50 work units and adding one brings the
+total to 60. If translation fails, the product charges remain spent.
+
+Below the minimum exponent the factor must supply enough trailing zeros
+to make the shift exact. Otherwise the operation reports overflow.
+Above the maximum exponent the implementation reserves work for a wider
+mantissa before shifting. Neither path rounds endpoints.
+
+## Original qualification
+
 Hyperinterval revision `f10679ece` implements the finite dyadic `scale` and
 `affine` operations required by §3.5 of the interval plan. Both accept scalar
 mantissas by reference with signed base-two exponents. Results are exact on

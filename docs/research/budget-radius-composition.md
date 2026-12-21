@@ -1,5 +1,16 @@
 # Exact radius composition for named machine budgets
 
+## Current status, 21 December 2026
+
+The proposed `real-radius` feature and its `RationalRadius` and `RealRadius`
+types remain absent from Hyperinterval. [RealBall](../../crates/hyperinterval/src/real_ball.rs)
+stores a rational radius. It cannot store an irrational Euclidean norm
+exactly as its radius. The [revised size rules](../admission.md#bounded-code-and-binary-size-exceptions)
+remove development artifacts as a blocking size check. They leave the
+increased cost of immediate rejection in the November measurements unresolved.
+
+## Historical review
+
 **Not retained.** Phase 8 section 8.3 was exercised on CSGRS
 `0a26f2206ef13211b928429785792cd3c37668f7`, Interface
 `32a59de0d69436427e5b97297c4929fd908bf326`, and firmware

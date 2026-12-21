@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypersolve selected polynomial storage (2026-12-21)
+
+Add `SelectedPolynomialArithmeticError::StorageUnavailable` to exhaustive
+matches. Extension arithmetic, including `SelectedPolynomialValue::add` and
+`multiply`, returns it when a coefficient convolution length overflows or
+its output reservation fails. Keep it separate from `ConstructionUnavailable`,
+which can let an optional exact construction decline.
+
+Conversion to `SelectedPolynomialError` preserves the refusal as
+`Uncertain(UncertaintyReason::StorageUnavailable)`. Division and definition
+replay propagate that uncertainty even if an optional inverse failed.
+A reached shared work limit takes precedence. Retry with the original
+operands when storage is available and any exhausted scope has ended.
+Increasing precision cannot fix an unrepresentable buffer length.
+
 ## Mesh edge pairing (2026-12-21)
 
 The following names are deprecated for one release, starting with Hypermesh

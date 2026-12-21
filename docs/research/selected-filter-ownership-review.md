@@ -1,5 +1,28 @@
 # Selected polynomial sign-filter ownership review
 
+## Current behavior, 21 December 2026
+
+The [filter](../../crates/hypersolve/src/selected_polynomial_field/filter.rs)
+needs only the sign of the outer numerator because the selected denominator
+is proved positive. Enclosing a coefficient still requires a quotient.
+The coarse recursive path calls `interval(0)` and needs a positive lower
+denominator bound. Division for a polynomial extension needs its denominator
+interval to exclude zero. A failed enclosure supplies no sign.
+
+The [strict pass](../../crates/hypersolve/src/selected_polynomial_field.rs)
+checks shared exhaustion, stored zero and the coarse sign before descending
+into a constant numerator. For other extension numerators it skips refinement
+when the sign coefficients are represented as rationals. Otherwise it tries
+4, 8, 16 and 32 steps, checking exhaustion after each pass. Parent requests
+double up to 256 steps. The maps live for one filter call. If necessary the
+solver decides the sign at the selected root.
+
+Only predicate uncertainty under the 512-step approximate policy with no
+bounded exact predicate budget triggers a second pass under its strict
+counterpart. Storage refusal and work exhaustion do not trigger that retry.
+
+## Historical review
+
 At `478795e48`, all 220 lines and eleven declarations in
 `crates/hypersolve/src/selected_polynomial_field/filter.rs` were reviewed with
 their immediate callers and interval, witness and resource dependencies. Three

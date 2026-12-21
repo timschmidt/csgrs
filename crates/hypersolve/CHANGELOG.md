@@ -2,6 +2,9 @@
 
 ## [0.4.0] - Unreleased
 
+- Selected polynomial convolutions report length overflow and refused
+  coefficient buffers as `SelectedPolynomialArithmeticError::StorageUnavailable`.
+  Optional inverse construction and replay propagate storage uncertainty.
 - Candidate residual queries check current row statuses in linear time
   at worst. Stale counters could previously certify an unresolved row or
   hide a violation after a report was edited.

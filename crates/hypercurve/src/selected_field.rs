@@ -24,8 +24,10 @@ pub(crate) fn curve<T>(result: CurveResult<Classification<T>>) -> Result<T> {
 }
 
 /// Run a field operation and translate its outcome to the curve API. A reached shared budget
-/// takes precedence. Arithmetic construction failures become unsupported predicates, a zero
-/// divisor is invalid, and invalid selections or enclosures become parameter errors.
+/// takes precedence. The solver converts a refused convolution buffer into
+/// storage uncertainty before this boundary. Other arithmetic construction
+/// failures become unsupported predicates. A zero divisor is invalid, and
+/// invalid selections or enclosures become parameter errors.
 pub(crate) fn finish<T>(operation: impl FnOnce() -> Result<T>) -> CurveResult<Classification<T>> {
     let result = operation();
     if hypersolve::work_budget::exhaustion().is_some() {
@@ -107,4 +109,31 @@ pub(crate) fn bounds(value: &Value, steps: usize, policy: &CurveContext) -> Resu
             .interval()
             .clone(),
     )
+}
+
+/// A selected coefficient buffer refusal is retryable at the curve boundary.
+/// A reached shared work limit still takes precedence over the field outcome.
+#[test]
+fn selected_convolution_refusal_reaches_the_curve_boundary() {
+    use hypersolve::selected_polynomial_field::SelectedPolynomialArithmeticError;
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+
+    let refused =
+        || finish::<()>(|| Err(SelectedPolynomialArithmeticError::StorageUnavailable.into()));
+    assert_eq!(
+        refused().unwrap(),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    let attempt = with_budget(WorkBudget::ZERO, || {
+        consume(WorkKind::RootRefinement, 1).unwrap_err();
+        assert_eq!(
+            refused().unwrap(),
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        );
+    });
+    assert_eq!(attempt.result.unwrap_err().kind(), WorkKind::RootRefinement);
+    assert_eq!(
+        refused().unwrap(),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
 }

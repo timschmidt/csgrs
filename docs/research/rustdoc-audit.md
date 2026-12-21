@@ -44976,6 +44976,71 @@ Local evidence branch `rustdoc-resource-review-20261221` at
 `3f5ce29f7d7fd57aad486a868a18f776a205616d` retains `docs/evidence/2026-12-21-resource-review`
 (23 files, 97,220 bytes, digest `40e57b9d218f2aacb34a206dc725b49ec6a83aa7606323265aa4f6d41d3edcf5`).
 
+## Selected polynomial coefficient storage (21 December 2026)
+
+On `92aedbc7d`, the selected field layer owned the failed convolution
+reservation (P1, P3, P5, P6, P10, P19 and P20). The existing 34 focused
+tests passed. Refusing the first three-coefficient buffer for the square
+of the positive cube root of two reproduced `ConstructionUnavailable`.
+An optional exact representation could treat that as a decline.
+
+Reviewed the convolution, division, strict sign and error paths in
+`crates/hypersolve/src/selected_polynomial_field.rs`, the conversions in
+`crates/hypersolve/src/selected_polynomial_field/definition.rs` and the
+publication boundary in `crates/hypercurve/src/selected_field.rs`.
+Length overflow and a failed checked reservation now carry
+`StorageUnavailable`. The field and replay conversions preserve resource
+uncertainty. A reached shared limit still takes precedence. Updated
+`docs/MIGRATIONS.md` and `crates/hypersolve/CHANGELOG.md` for exhaustive
+callers. Other allocations have no new recovery guarantee.
+
+Read and extended `crates/hypersolve/tests/tensor_sign_storage.rs`.
+Refused square and double buffers in strict and strict-pass-of-approximate
+contexts, then checked shared selection, both cube identities and zero
+approximate terminals on retry. Separate tests exercise the optional
+representation and curve conversions, including shared work denial.
+Replay conversion uses the injected arithmetic error. No live inverse
+or graph replay allocation was deliberately denied.
+
+Read all six research notes and separated current behavior and policy
+from the original experiments.
+
+- `docs/research/selected-enclosure-ownership-review.md` and
+  `docs/research/selected-filter-ownership-review.md` cover comparison
+  charges, denominator guards, refinement and strict retry. Traced
+  `crates/hypersolve/src/selected_polynomial_field/bounds.rs` and
+  `crates/hypersolve/src/selected_polynomial_field/filter.rs` through
+  the current field and curve consumers.
+- `docs/research/dyadic-scalar-affine.md` covers exponent repair and
+  translation after a charged product. Checked the 50 and 60 unit
+  thresholds in `crates/hyperinterval/tests/dyadic_affine.rs`.
+- `docs/research/horner-working-interval-admission.md`,
+  `docs/research/budget-borrowed-radius.md` and
+  `docs/research/budget-radius-composition.md` retain the historical
+  decisions. Checked the revised size gate, the test-only comparisons
+  and the absent radius APIs. Verified seven historical manifest rows
+  and 1,169 compressed members. No new timing or admission claim.
+
+Rust 1.95 all-feature release checks passed 84 Hypersolve and 53 Hypercurve
+cases, 14 dyadic tests and all 23 Hyperinterval doctests. Minimal builds
+passed 35 native integration cases. After a direct WASI process-launch
+failure, the repository driver verified 33 direct cases and two native
+parents with five fresh guests. Four WASI library checks and 13 Rust 1.88
+dyadic cases passed. Formatting and both feature configurations of
+all-target Clippy passed for the affected solver and curve crates.
+
+Private HTML and JSON checks covered 2,020/2,273 Hypersolve and 3,309/3,443
+Hypercurve fields (minimal/all). Only derived members lacked direct prose.
+Rendered checks passed for 1,364/1,499 and 1,636/1,673 derived members
+respectively. Checked public pages and private Hypercurve test helpers
+with the matching development dependency. Expanded registrations matched
+712 solver, 2,940 curve and five allocation tests. This counts documented
+tests separately from executions. Full workflow verification was waived.
+
+Local evidence branch `rustdoc-field-storage-20261221` at
+`5e6ca94f9fb56f40463e2e9abdab4290bec1bd12` retains `docs/evidence/2026-12-21-field-storage`
+(52 files, 1,168,254 bytes, digest `158bb4e6957fe42389583ac54d2109d49a06876afdfabb047bd6f382f4f30187`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

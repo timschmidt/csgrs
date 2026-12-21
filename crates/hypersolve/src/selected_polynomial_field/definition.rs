@@ -179,9 +179,10 @@ impl<E> From<SelectedPolynomialError<E>> for SelectedPolynomialReplayError<E> {
 }
 
 impl<E> From<super::SelectedPolynomialArithmeticError> for SelectedPolynomialReplayError<E> {
-    /// Retain arithmetic failure as the cause of the field error.
+    /// Apply the same field error conversion as live arithmetic so replay
+    /// preserves retryable coefficient storage failures.
     fn from(error: super::SelectedPolynomialArithmeticError) -> Self {
-        Self::Field(SelectedPolynomialError::Arithmetic(error))
+        Self::Field(error.into())
     }
 }
 

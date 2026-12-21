@@ -1,5 +1,24 @@
 # Selected polynomial enclosure ownership review
 
+## Current behavior, 21 December 2026
+
+In [bounds.rs](../../crates/hypersolve/src/selected_polynomial_field/bounds.rs),
+`enclosed` recognizes stored zero directly. Otherwise it compares the value
+with zero and doubles the search magnitude from one on the selected side.
+`try_new` checks the interval order and certifies containment against the
+selected value. Each `compare_at` charges one shared root refinement before
+testing the difference. Exact midpoint equality produces a singleton.
+Zero steps or a stored singleton can reuse a proof, but publication still
+checks the enclosing work scope.
+
+A difference can require a polynomial cross product. Failure to reserve
+its coefficient buffer gives storage uncertainty and supplies no ordering
+evidence. The [enclosure tests](../../crates/hypersolve/tests/selected_polynomial_bounds.rs)
+exercise refinement and the [allocation tests](../../crates/hypersolve/tests/tensor_sign_storage.rs)
+exercise the underlying addition and multiplication.
+
+## Historical review
+
 At `ee4932b4c`, all 182 lines and nine declarations in
 `crates/hypersolve/src/selected_polynomial_field/bounds.rs` were reviewed with
 their immediate policy, work-accounting and Hypercurve consumers. The inventory

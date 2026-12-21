@@ -1,4 +1,4 @@
-//! Exercise tuple signs and interval evaluation with unavailable tensor storage.
+//! Exercise tensor queries and selected polynomial arithmetic with unavailable storage.
 
 /// Selected √2 and a deferring one-root authority with a hook at the fallback boundary.
 #[path = "support/represented_roots.rs"]
@@ -209,4 +209,74 @@ fn exhausted_borrowed_sign_stops_before_tensor_copy() {
         dense_polynomial_tuple_sign(&query, &sources, &context).unwrap(),
         Classification::Decided(RealSign::Positive)
     );
+}
+
+/// Refuse the first parent-field coefficient buffer when squaring or doubling
+/// the positive cube root of two. A fresh computation must retain the selection.
+#[test]
+fn selected_polynomial_convolution_refusal_is_retryable() {
+    use hypersolve::recursive_quadratic_field::RecursiveQuadraticField;
+    use hypersolve::selected_polynomial_field::{
+        SelectedPolynomialArithmeticError, SelectedPolynomialError, SelectedPolynomialField,
+        SelectedPolynomialReplayError, SelectedPolynomialValue,
+    };
+    use support::{Authority, Mode, decided, tensor};
+
+    let one = tensor(&[], vec![Real::one()]);
+    let base = SelectedPolynomialField::from_recursive(
+        RecursiveQuadraticField::base(Vec::new(), one.clone(), one).unwrap(),
+    );
+    for mode in [Mode::Strict, Mode::StrictPassOfApproximate] {
+        let policy = Context::new(mode, Authority::Defer, false);
+        let coefficients = ints(&[-2, 0, 0, 1])
+            .into_iter()
+            .map(|v| base.constant(v).unwrap())
+            .collect();
+        let field = decided(
+            base.select(coefficients, 1.into(), 2.into(), &policy)
+                .unwrap(),
+        );
+        let a = field.generator().unwrap();
+        // Multiplication convolves [0,1] with itself. Addition first
+        // multiplies that numerator by the other denominator [1].
+        for (count, operation) in [
+            (3, SelectedPolynomialValue::multiply as fn(&_, &_) -> _),
+            (2, SelectedPolynomialValue::add),
+        ] {
+            REFUSAL.set(Some((count * size_of::<SelectedPolynomialValue>(), 0)));
+            let refused = operation(&a, &a);
+            let pending = REFUSAL.replace(None);
+            assert_eq!(pending, None);
+            let error = refused.unwrap_err();
+            assert_eq!(error, SelectedPolynomialArithmeticError::StorageUnavailable);
+            assert!(matches!(
+                SelectedPolynomialError::<()>::from(error),
+                SelectedPolynomialError::Uncertain(UncertaintyReason::StorageUnavailable)
+            ));
+            assert!(matches!(
+                SelectedPolynomialReplayError::<()>::from(error),
+                SelectedPolynomialReplayError::Field(SelectedPolynomialError::Uncertain(
+                    UncertaintyReason::StorageUnavailable
+                ))
+            ));
+        }
+        let square = a.multiply(&a).unwrap();
+        let double = a.add(&a).unwrap();
+        assert!(square.field().shares_authority(&field));
+        assert!(double.field().shares_authority(&field));
+        // a³ = 2 and (2a)³ = 16.
+        for (cube, expected) in [
+            (square.multiply(&a).unwrap(), 2),
+            (
+                double.multiply(&double).unwrap().multiply(&double).unwrap(),
+                16,
+            ),
+        ] {
+            let difference = cube
+                .subtract(&field.constant(expected.into()).unwrap())
+                .unwrap();
+            assert_eq!(decided(difference.sign(&policy).unwrap()), RealSign::Zero);
+        }
+        assert_eq!(policy.policy.observed.get(), 0);
+    }
 }

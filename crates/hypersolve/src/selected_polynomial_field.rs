@@ -64,11 +64,14 @@ use crate::{
 pub enum SelectedPolynomialArithmeticError {
     /// The operands need an embedding not supplied by their ancestor chain.
     IncompatibleField,
-    /// Checked size or underlying field construction was unavailable.
-    /// This does not assert that a declared resource budget was exhausted.
+    /// An underlying construction declined without a more specific cause.
+    /// An optional representation may give way to another exact construction.
     ConstructionUnavailable,
     /// A native base has no adjoined polynomial generator.
     NoPolynomialGenerator,
+    /// The convolution length overflowed or the coefficient buffer could not be reserved.
+    /// This is retryable and does not imply that a configured work limit was reached.
+    StorageUnavailable,
 }
 
 /// A failed selection or exact field operation.
@@ -79,7 +82,8 @@ pub enum SelectedPolynomialError<E> {
         /// Original error from the supplied decision context.
         E,
     ),
-    /// A field or storage construction could not be completed.
+    /// A field construction could not be completed. Checked convolution
+    /// storage failures enter the classification path through [`Self::Uncertain`].
     Arithmetic(
         /// Underlying field construction or arithmetic failure.
         SelectedPolynomialArithmeticError,
@@ -108,9 +112,15 @@ pub enum SelectedPolynomialError<E> {
 }
 
 impl<E> From<SelectedPolynomialArithmeticError> for SelectedPolynomialError<E> {
-    /// Wrap a representation failure while retaining its arithmetic cause.
+    /// Forward a storage refusal as a resource stop through optional field
+    /// optimizations and classification. Preserve other arithmetic causes.
     fn from(error: SelectedPolynomialArithmeticError) -> Self {
-        Self::Arithmetic(error)
+        match error {
+            SelectedPolynomialArithmeticError::StorageUnavailable => {
+                Self::Uncertain(UncertaintyReason::StorageUnavailable)
+            }
+            other => Self::Arithmetic(other),
+        }
     }
 }
 
@@ -654,6 +664,8 @@ impl SelectedPolynomialValue {
     }
 
     /// Exact addition through the common ancestor chain.
+    /// Cross products of extension numerators and denominators use the
+    /// same checked coefficient reservations as [`Self::multiply`].
     pub fn add(&self, other: &Self) -> ArithmeticResult<Self> {
         let (field, left, right) = self.align(other)?;
         // Values already own their denominator proofs. These structural
@@ -698,6 +710,12 @@ impl SelectedPolynomialValue {
     }
 
     /// Exact multiplication with local defining-relation reduction.
+    ///
+    /// Each extension convolution reserves its output before evaluating
+    /// coefficient products. A length overflow or refused reservation returns
+    /// [`SelectedPolynomialArithmeticError::StorageUnavailable`] without
+    /// changing either operand. This check does not bound other allocations
+    /// or the arithmetic needed for individual coefficients.
     pub fn multiply(&self, other: &Self) -> ArithmeticResult<Self> {
         let (field, left, right) = self.align(other)?;
         if left.stored_zero() || right.stored_zero() {
@@ -757,7 +775,10 @@ impl SelectedPolynomialValue {
     /// only at a different root of the defining polynomial, the quotient can
     /// still be represented locally with a denominator proved positive.
     /// A global Bézout inverse, when available, keeps subsequent products in
-    /// reduced polynomial coordinates.
+    /// reduced polynomial coordinates. If a convolution cannot reserve
+    /// its output, division returns an uncertain classification with
+    /// [`UncertaintyReason::StorageUnavailable`], including during the
+    /// optional inverse calculation.
     pub fn divide<C: SelectedAlgebraContext>(
         &self,
         other: &Self,
@@ -1039,11 +1060,11 @@ fn multiply(
         .len()
         .checked_add(b.len())
         .and_then(|n| n.checked_sub(1))
-        .ok_or(SelectedPolynomialArithmeticError::ConstructionUnavailable)?;
+        .ok_or(SelectedPolynomialArithmeticError::StorageUnavailable)?;
     let mut result = Vec::new();
     result
         .try_reserve_exact(count)
-        .map_err(|_| SelectedPolynomialArithmeticError::ConstructionUnavailable)?;
+        .map_err(|_| SelectedPolynomialArithmeticError::StorageUnavailable)?;
     result.resize(count, field.constant(Real::zero())?);
     for (i, left) in a.iter().enumerate() {
         for (j, right) in b.iter().enumerate() {
@@ -1051,4 +1072,23 @@ fn multiply(
         }
     }
     Ok(result)
+}
+
+/// An optional inverse or parent image may decline an unsupported construction.
+/// A refused coefficient buffer must stop the attempt before a fallback can succeed.
+#[test]
+fn optional_representation_preserves_storage_refusals() {
+    let attempt = |error: SelectedPolynomialArithmeticError| {
+        finish(optional_representation::<(), ()>(Err(error.into())))
+    };
+    assert!(matches!(
+        attempt(SelectedPolynomialArithmeticError::ConstructionUnavailable),
+        Ok(Classification::Decided(None))
+    ));
+    assert!(matches!(
+        attempt(SelectedPolynomialArithmeticError::StorageUnavailable),
+        Ok(Classification::Uncertain(
+            UncertaintyReason::StorageUnavailable
+        ))
+    ));
 }

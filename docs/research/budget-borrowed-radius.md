@@ -1,5 +1,16 @@
 # Borrowed radius proofs for named machine budgets
 
+## Current status, 21 December 2026
+
+The [Hyperinterval manifest](../../crates/hyperinterval/Cargo.toml) has no
+`real-radius` feature and the crate does not provide `RationalRadiusRef`.
+The [revised size rules](../admission.md#bounded-code-and-binary-size-exceptions)
+exclude development artifacts from blocking admission. The measured cost
+of rejecting a negative source remains an independent reason to leave the
+candidate out. The measurements below apply to the November experiment.
+
+## Historical review
+
 **Not retained.** Phase 8 section 8.3 was exercised on CSGRS
 `1b454718b08b5562b11f72291c755b30b7b15d3f` and Interface
 `32a59de0d69436427e5b97297c4929fd908bf326`. Borrowed validation preserves the
