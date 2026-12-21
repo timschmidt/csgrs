@@ -6422,6 +6422,22 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#signed-quarter-turns-on-split-conics-21-december-2026",
       "limits": "The argument quotient proof needs admitted operands, exact coefficient recovery and sufficient remaining work. The period fallback still requires a full chart."
+    },
+    {
+      "id": "rotation-inverse",
+      "source_base_revision": "507dc8049",
+      "properties": ["P1", "P3", "P6", "P17", "P18", "P19", "P20", "P27", "P35", "P36", "P37"],
+      "change": "Recover visits to a retained rotation by endpoint identity or by exact axial and radial incidence followed by signed angular lifting. Preserve both seam parameters through selected-point archive replay.",
+      "source": "../src/geometry/location.rs",
+      "regressions": [
+        "rotation_inverse_checks_the_orbit_and_the_signed_chart",
+        "retained_rotation_closed_edges_split_and_replay",
+        "rotation_inverse_preserves_uncertainty_unless_radius_excludes_the_point",
+        "circular_and_rotation_inverse_dispatch_keeps_exact_phase",
+        "rational_seams_replay_in_both_frames_and_split_at_the_antipode"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#hyperbrep-rotation-inverses-21-december-2026",
+      "limits": "Interior recovery needs stored origin and query coordinates and decided predicates. A selected endpoint witness does not admit arbitrary selected angular parameters or complete revolution intersections."
     }
   ],
   "work_packages": [

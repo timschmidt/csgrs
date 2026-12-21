@@ -46676,6 +46676,66 @@ Local evidence branch `rustdoc-affine-fidelity-20261221` at
 `e28ec5e53d06f93fd75788a70d8afc20641e8a90` retains `docs/evidence/2026-12-21-affine-fidelity`
 (28 files, 74,810 bytes, digest `f7fe2fc7b23085e19741fe42944b8739544525b09a92328331ee8611b358a8be`).
 
+## HyperBRep rotation inverses (21 December 2026)
+
+Read `crates/hyperbrep/docs/ALGORITHM_RESEARCH.md` in full. Verified its
+20 local links and 22 distinct archived blobs. Recomputed both nonzero
+squared radial residuals from the hash-checked OCCT cylinder and the
+superseded archive admission ratio of 1.529619 from its published
+medians. The dated notes now link to later archive, supplied pcurve
+and analytic export contracts. The literature, external programs and
+historical performance campaigns were not independently reproduced.
+
+For P1, P3, P6, P17–P20, P27 and P35–P37, read the retained orbit and
+translation implementations in `crates/hyperbrep/src/geometry/rotation.rs`
+and `crates/hyperbrep/src/geometry/translation.rs`. Traced dispatch, strict
+endpoint identity, angular lifts, inverse affine transport, builder
+admission and replay through the relevant portions of
+`crates/hyperbrep/src/geometry.rs`, `crates/hyperbrep/src/geometry/location.rs`
+and their consumers. On `507dc8049` a represented oblique orbit and a
+reloaded selected seam both returned `UnsupportedParameterLocation`.
+
+The signed chart is injective up to one period. An endpoint witness
+therefore determines every visit. Otherwise equal axial position and
+squared radius prove orbit membership for represented points. The
+positive squared radius scales both arguments of the inverse angle,
+so the existing periodic chart can recover the phase before lifting.
+A decided mismatch can exclude the query after an unrelated undecided
+comparison. Hard failures propagate. General selected interior inverses
+remain unsupported. No public signature or archive tag changed.
+
+Read `crates/hyperbrep/tests/closed_edges.rs` and its cylinder fixture
+`crates/hyperbrep/tests/support/closed_cylinder.rs` in full. Promoted
+the archived 24 seam cases and two off-carrier controls. Checked both
+visits, split and reloaded the antipodes. Reviewed the changed selected
+revolution, affine and inverse fixtures. Checked a non-cardinal phase,
+reversal, restriction, shear, ambient policy and fresh-process selected
+replay. Corrected the support and architecture records for affine
+periods and partly constant native NURBS preimages. The new check in
+`scripts/test-properties-ledger.py` failed on the stale spline claim.
+
+Rust 1.95 passed 430 default library tests, 143 HyperBRep integration
+tests and 27 STEP and spline tests. All 43 cases from four affected
+all-feature targets passed on Nightly and WASI, with in-process guest
+replay. Workspace formatting and focused Rust 1.95 Clippy passed,
+including all features. Nightly lacks Clippy. Warning-denied Rustdoc
+and inventory checks matched 445 library and 43 integration test
+registrations and all 15 location items. Rendered checks covered
+404 public and 1,208 private derived method entries. These checks do
+not establish direct prose on every compiler-generated member.
+
+Under both policies the seam and interior circle controls retained
+13 and 15 comparisons respectively, identical dispatch summaries
+and matching warm heap counts. The new rotation interior query used
+13 comparisons, 238 allocations, 13,040 requested bytes, 1,432 peak
+live bytes above entry and no measured residue. The development probe
+text section grew 9,092 bytes. No release speed, shipped size or total
+resource bound is claimed. The full workflow matrix remains waived.
+
+Local evidence branch `rustdoc-rotation-inverses-20261221` at
+`ce067aa338aaed698c5f3b1c0382ff8784fe45b6` retains `docs/evidence/2026-12-21-rotation-inverses`
+(38 files, 187,462 bytes, digest `3eea08bbd8ecc53fbd76e93d49368a1ce57684ff971776e1b6b4a2aabbf3abd7`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

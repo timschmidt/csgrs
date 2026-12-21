@@ -349,7 +349,7 @@ view. See the [selected-image admission](https://github.com/timschmidt/csgrs-evi
 | Planar image | Represented or retained selected point, including selected finite-domain endpoints; owner-supported represented-parameter derivatives (first order for analytic parallels) | Conservative lifted finite source or point bound | Plane membership plus exact source inverse query and chart filtering | Exact represented restriction / reversal; selected topology edge split | Exact for admitted pcurve sources, source charts and selected points/trims |
 | Tensor image | Represented or selected UV source point through the retained positive-weight rational Bézier tensor (joint rational surface image); first derivatives at represented UV points and tangents; higher orders and selected derivatives typed | Tensor control hull | Represented-point pullback census plus retained-query preimages for admitted native rational/spline and selected polynomial UV sources; complete planar projections supply all candidates, validated against all three spatial coordinates. Constant projections try another coordinate pair; whole constant images require three complete projection proofs. Shared continuous components or unavailable source inverses stay typed | Exact source restriction / reversal; topology edge split; scalar endpoints materialized when one UV coordinate is scalar or proved equal to a patch-boundary value or to an exact root candidate of the projection-event resultant Res(F, dF/d(other)), and the other is proved equal to a boundary value, a rational root (bounded exact search), a radical root of the remaining linear/quadratic factor, an exact radical root of a remaining cubic (pure cube root, or Cardano form when its comparison is decided) or quartic (shifted biquadratic, or Ferrari split with a rational resolvent root); a remaining factor of degree five or more contributes the radical roots of rational quadratic factors (bounded Kronecker search over divisors of its values at 0, 1 and -1, confirmed by exact division) and, recursively, of the quotient; undecided candidates certify nothing; open face splits on the tensor face, including radical endpoints; bridge cycles of restricted sections between the outer boundary and generated holes (`FaceRef::split_by_surface_curves`); open chains of sections between two outer-boundary points (`FaceRef::split_by_surface_curve_chain`) split the face through new junction vertices; closed chains of sections (`FaceRef::split_by_surface_curve_loop`) become an inner wire plus an enclosed face, oriented by exact area or, for implicit branches, by the exact signed ray crossings of a proposed interior grid point; whole-definition edge-image proof against a pcurve on an equal tensor or one with a proved unit-U reflection and exact source-chart reversal transport (selected endpoints need no scalar view) | Inline tensor controls and weights with the admitted pcurve source, archive 16 |
 | Translation of retained point | Authored parameter retains the original point; constant first derivative | Conservative union of endpoint bounds | Unsupported | Exact reversal and authored-parameter split | Exact retained origin and authored displacement |
-| Rotation of retained point | Authored angle retains source; positive-order derivatives require stored origin coordinates | Conservative full-orbit enclosure | Unsupported | Exact reversal and authored-angle split | Exact origin, axis and angular chart |
+| Rotation of retained point | Authored angle retains source. Positive-order derivatives require stored origin coordinates. | Conservative full-orbit enclosure | Certified endpoints including selected points. Interior visits require stored origin and query coordinates. | Exact reversal and authored-angle split | Exact origin, axis and angular chart |
 | Finite line | Exact, arbitrary positive derivative order | Exact | Certified | Exact | Exact |
 | Circular arc | Exact angle semantics | Conservative exact | Certified, including seams | Exact | Exact |
 | Elliptic arc | Exact angle semantics | Conservative exact | Certified | Exact | Exact |
@@ -478,22 +478,27 @@ recertification and complete resource bounds for decoding remain open. See the
 [parameter contract](ARCHITECTURE.md#retained-inverse-parameters) and
 [spatial point contract](ARCHITECTURE.md#retained-spatial-points).
 
-Circle, ellipse and nondegenerate retained rotation edges may retain one
-vertex at both endpoints when their exact interval spans one full period. The
-vertex lists that edge once; incident edge uses and parameter endpoints remain
-distinct. Single-edge circular caps
-and a cylinder with one periodic side face validate, subdivide and replay.
-Standalone closed ellipse and retained rotation edges subdivide and replay;
-this does not add ellipse/plane pcurve-image admission. Other closed curve families return
+Circle, ellipse and nondegenerate retained rotation edges, including their
+invertible affine images, may retain one vertex at both endpoints when
+their exact interval spans one full period. The vertex lists that edge once.
+Incident edge uses and parameter endpoints remain distinct. Single-edge
+circular caps and a cylinder with one periodic side face validate,
+subdivide and replay. Standalone closed ellipse and retained rotation edges
+subdivide and replay. Ellipse/plane pcurve-image admission remains open.
+Other closed curve families return
 `UnsupportedClosedEdge`. See the [closed-edge contract](ARCHITECTURE.md#closed-edges-and-periodic-seam-uses)
 and [evidence](https://github.com/timschmidt/csgrs-evidence/blob/b20000e377626a41b6ff8e6f87aee2b20ebd7865/crates/hyperbrep/docs/evidence/2026-10-15-closed-edges/README.md).
 
 Retained rotations preserve their point source, unit axis and signed angular chart.
-Similarities and reflections transport that chart; general affine transforms,
-independent selected angular parameters, retained-vector derivatives and general
-inverse/intersection queries remain typed frontiers. Selected revolution patches
-prove complete boundary images and axis clearance, not global embedding or solid
-interior. See the [finite qualification](https://github.com/timschmidt/csgrs-evidence/blob/b20000e377626a41b6ff8e6f87aee2b20ebd7865/crates/hyperbrep/docs/evidence/2026-10-18-selected-revolution/README.md).
+Similarities and reflections transport that chart. Other invertible affine
+maps retain the original rotation in an affine image. The
+[inverse fixtures](../tests/selected_revolution.rs) cover both seam visits
+after selected-point replay and an interior query under reversal and shear.
+General selected interior inverses, independent selected angular parameters,
+derivatives without origin coordinates and general intersections remain open.
+Selected revolution patches prove complete boundary images and axis clearance.
+Global embedding and solid interior need separate proofs. See the
+[finite qualification](https://github.com/timschmidt/csgrs-evidence/blob/b20000e377626a41b6ff8e6f87aee2b20ebd7865/crates/hyperbrep/docs/evidence/2026-10-18-selected-revolution/README.md).
 
 ## Surface carriers
 

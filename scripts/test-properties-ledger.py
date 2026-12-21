@@ -40,6 +40,31 @@ def requirements(source):
 class ClosurePlanTests(unittest.TestCase):
     """Check the supporting plans for closure (P17–P20) and HyperBREP generality (T23)."""
 
+    def test_spatial_inverse_coverage(self):
+        """Connect inverse claims to the owning result types and executable witnesses."""
+        root = ROOT / "crates/hyperbrep"
+        docs = root / "docs"
+        architecture = (docs / "ARCHITECTURE.md").read_text(encoding="utf-8")
+        inverse = architecture.split("## Retained inverse parameters")[1].split("\n## ")[0]
+        self.assertIn("CurveParameterLocation::Components", inverse)
+        self.assertNotIn("Partly constant preimages remain an explicit unsupported result", inverse)
+        matrix = (docs / "SUPPORT_MATRIX.md").read_text(encoding="utf-8")
+        row, = (line for line in matrix.splitlines() if line.startswith("| Rotation of retained point |"))
+        self.assertIn("selected", row.split("|")[4].lower())
+        status = json.loads((docs / "IMPLEMENTATION_STATUS.json").read_text(encoding="utf-8"))
+        record, = (item for item in status["increments"] if item["id"] == "rotation-inverse")
+        for target, name in [
+            ("closed_edges", "rational_seams_replay_in_both_frames_and_split_at_the_antipode"),
+            ("selected_revolution", "rotation_inverse_checks_the_orbit_and_the_signed_chart"),
+            ("selected_revolution", "retained_rotation_closed_edges_split_and_replay"),
+            ("retained_parameters", "rotation_inverse_preserves_uncertainty_unless_radius_excludes_the_point"),
+            ("retained_parameters", "circular_and_rotation_inverse_dispatch_keeps_exact_phase"),
+        ]:
+            with self.subTest(witness=name):
+                self.assertIn(name, record["regressions"])
+                source = (root / "tests" / f"{target}.rs").read_text(encoding="utf-8")
+                self.assertIn(f"fn {name}() {{", source.splitlines())
+
     def test_spatial_equations_survive_plain_text_export(self):
         """Preserve display equations and inline selections in the October assessment."""
         guide = ROOT / "crates/hyperbrep/docs/CURVE_SURFACE_CLOSURE_PLAN.md"

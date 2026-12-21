@@ -12,6 +12,94 @@ mod fixture;
 mod model_replay;
 use hyperbrep::*;
 
+/// Build the archived radius-five seam either in the world frame or with the
+/// supplied radial direction as the first axis. Both require exact incidence.
+fn seam_model(x: Real, y: Real, turns: i32, anchored: bool) -> Result<Model, BuildError> {
+    let radius = Real::from(5);
+    let shift = Real::tau() * Real::from(turns);
+    let (axis_x, axis_y, start) = if anchored {
+        let u = (&x / &radius).unwrap();
+        let v = (&y / &radius).unwrap();
+        (
+            Vector3::new([u.clone(), v.clone(), Real::zero()]),
+            Vector3::new([-v, u, Real::zero()]),
+            shift,
+        )
+    } else {
+        (
+            Vector3::x(),
+            Vector3::y(),
+            y.clone().try_atan2(x.clone()).unwrap() + shift,
+        )
+    };
+    let circle = Curve3::circle_arc(
+        Point3::origin(),
+        axis_x,
+        axis_y,
+        radius,
+        start.clone(),
+        start + Real::tau(),
+    )?;
+    let mut builder = ModelBuilder::new();
+    let vertex = builder.vertex(Point3::new(x, y, Real::zero()).into())?;
+    let domain = circle.domain().clone();
+    let carrier = builder.curve(circle)?;
+    builder.edge(&vertex, &vertex, &carrier, domain)?;
+    Ok(builder
+        .finish()
+        .expect("the single closed edge must validate"))
+}
+
+/// Exercise the original 24 frame and turn choices, then split at the
+/// antipode and reload. A radial perturbation must fail at the owning layer.
+#[test]
+fn rational_seams_replay_in_both_frames_and_split_at_the_antipode() {
+    for (x, y) in [(3, 4), (-3, 4), (-3, -4), (3, -4)] {
+        for turns in [-2, 0, 3] {
+            for anchored in [false, true] {
+                let model =
+                    fixture::replay(&seam_model(x.into(), y.into(), turns, anchored).unwrap());
+                assert_eq!((model.counts().vertices, model.counts().edges), (1, 1));
+                let edge = model.edges().next().unwrap();
+                assert_eq!(edge.start(), edge.end());
+                let CurveParameterLocation::Parameters(visits) =
+                    edge.curve().parameters_of(edge.start().point()).unwrap()
+                else {
+                    panic!("both seam parameters are required");
+                };
+                assert_eq!(visits.len(), 2);
+                assert!(visits[0].compare(edge.domain().start()).unwrap().is_eq());
+                assert!(visits[1].compare(edge.domain().end()).unwrap().is_eq());
+                let split = edge
+                    .split((visits[0].try_real().unwrap() + Real::pi()).into())
+                    .unwrap();
+                let halves = fixture::replay(split.model());
+                assert_eq!((halves.counts().vertices, halves.counts().edges), (2, 2));
+                for sign in [1, -1] {
+                    let expected =
+                        Point3::new((sign * x).into(), (sign * y).into(), 0.into()).into();
+                    assert!(
+                        halves
+                            .vertices()
+                            .any(|v| v.point().coincides_with(&expected).unwrap())
+                    );
+                }
+            }
+        }
+    }
+    let displaced = Real::from(4) + (Real::one() / Real::from(1_000_000_000_000_i64)).unwrap();
+    assert!(matches!(
+        seam_model(3.into(), displaced.clone(), 0, false),
+        Err(BuildError::EdgeEndpointMismatch {
+            endpoint: Endpoint::Start
+        })
+    ));
+    assert!(matches!(
+        seam_model(3.into(), displaced, 0, true),
+        Err(BuildError::Geometry(GeometryError::InvalidSurfaceFrame))
+    ));
+}
+
 /// Keep the selected cylinders and consume the empty result of subtracting the final component.
 #[test]
 fn closed_edges_continue_through_disconnected_selections_and_empty_results() {

@@ -2016,7 +2016,8 @@ impl Curve3 {
     ///
     /// Accepts authored points and retained selected points. Selected inputs use
     /// complete native-line, rational Bézier, NURBS, admitted tensor-source,
-    /// planar-source and affine-image inverses where available. Other selected input families
+    /// planar-source and affine-image inverses where available. Retained rotations
+    /// can also recognize a selected endpoint. Other selected input families
     /// report unsupported parameter location.
     /// Rational Bézier and NURBS queries retain selected algebraic roots even
     /// without a stored `Real` view. All three coordinates must be certified;
@@ -2037,6 +2038,14 @@ impl Curve3 {
     /// admissible lifts. On a native full-turn arc, a proved match at either
     /// endpoint yields both parameters in increasing order, even when the other
     /// endpoint's trigonometric coordinates cannot be compared directly.
+    ///
+    /// For a retained rotation, a certified endpoint match determines every
+    /// visit, including the two limits of a full turn. Otherwise the origin
+    /// and query must both have stored coordinates. The inverse checks axial
+    /// position and radius before lifting the angle into the signed chart.
+    /// If coordinates are missing, an unresolved endpoint proof retains its
+    /// error. Otherwise the missing view, like a retained translation,
+    /// returns [`GeometryError::UnsupportedParameterLocation`].
     pub fn parameters_of(
         &self,
         point: impl Into<GeometricPoint3>,
@@ -2045,6 +2054,9 @@ impl Curve3 {
         crate::context::strict(|| {
             if let CurveGeometry3::AffineImage(image) = &self.data.geometry {
                 return image.parameters_of(&point);
+            }
+            if let CurveGeometry3::Rotation(rotation) = &self.data.geometry {
+                return location::locate_rotation_parameters(self, rotation, &point);
             }
             if let CurveGeometry3::PlanarImage(image) = &self.data.geometry {
                 return image.parameters_of(&point);
@@ -2080,9 +2092,8 @@ impl Curve3 {
                 CurveGeometry3::AffineImage(_) => {
                     unreachable!("retained affine query handled above")
                 }
-                CurveGeometry3::Rotation(_) | CurveGeometry3::Translation(_) => {
-                    Err(GeometryError::UnsupportedParameterLocation)
-                }
+                CurveGeometry3::Rotation(_) => unreachable!("rotation query handled above"),
+                CurveGeometry3::Translation(_) => Err(GeometryError::UnsupportedParameterLocation),
                 CurveGeometry3::PlanarImage(_) => {
                     unreachable!("retained point query handled above")
                 }

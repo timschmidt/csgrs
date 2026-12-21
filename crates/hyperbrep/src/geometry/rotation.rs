@@ -45,6 +45,8 @@ impl Curve3 {
     /// selected source through an exact affine rotation. Independently selected
     /// angular parameters currently return `UnsupportedSelectedEvaluation`.
     /// This carrier does not require independent center or radius coordinates.
+    /// [`Self::parameters_of`] recognizes proved endpoints even on selected
+    /// orbits. Interior angle recovery needs stored origin and query coordinates.
     /// Similarity transforms retain this native family. General invertible
     /// affine transforms retain an `AffineImage` of the complete source orbit.
     /// Bounds enclose the complete circular orbit, even for a partial turn.

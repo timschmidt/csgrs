@@ -41,7 +41,8 @@ fn replay(model: &Model) -> Model {
     restored
 }
 
-/// Check position, derivatives, conservative bounds and chart restrictions across eight source families.
+/// Check positions, derivatives, bounds, restrictions and inverse visits on eight inputs.
+/// Translating an authored point constructs a native line, so it also has an inverse.
 pub fn affine_images_cover_native_and_retained_families() {
     let controls = vec![
         Point3::origin(),
@@ -207,23 +208,18 @@ pub fn affine_images_cover_native_and_retained_families() {
             let image = curve.geometry().affine_geometry().unwrap();
             assert!(image.source.affine_geometry().is_none());
         }
-        if !matches!(
-            source.kind(),
-            Curve3Kind::Rotation | Curve3Kind::Translation
-        ) {
-            let point = image.point_at(image.domain().start()).unwrap();
-            let CurveParameterLocation::Parameters(parameters) = image
-                .parameters_of(point.try_coordinates().unwrap())
-                .unwrap()
-            else {
-                panic!("complete parameter location");
-            };
-            assert!(
-                parameters
-                    .iter()
-                    .any(|p| p.compare(image.domain().start()).unwrap() == Ordering::Equal)
-            );
-        }
+        let point = image.point_at(image.domain().start()).unwrap();
+        let CurveParameterLocation::Parameters(parameters) = image
+            .parameters_of(point.try_coordinates().unwrap())
+            .unwrap()
+        else {
+            panic!("complete parameter location");
+        };
+        assert!(
+            parameters
+                .iter()
+                .any(|p| p.compare(image.domain().start()).unwrap() == Ordering::Equal)
+        );
     }
 }
 

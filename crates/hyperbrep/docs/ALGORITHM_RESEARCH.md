@@ -8,6 +8,15 @@ experiments to implement, not newly implemented capabilities or measured
 speedups. No external implementation was built or benchmarked for this
 research. The earlier native test result belongs to the audit's baseline.
 
+The dated notes below describe their original revisions. For the current
+domain see the [support matrix](SUPPORT_MATRIX.md) and
+[implementation records](IMPLEMENTATION_STATUS.json). In particular,
+the [native archive](SELECTED_ARCHIVE.md) has advanced beyond format 9.
+The exchange contract now covers specific
+[supplied analytic pcurves](../../hyperbrep-io/docs/STEP_MAPPING.md#supplied-analytic-pcurves)
+and [analytic exports](../../hyperbrep-io/docs/STEP_MAPPING.md#exact-native-analytic-export).
+These later results do not establish general trimmed-surface exchange.
+
 The governing order remains [properties.md](../../../properties.md):
 **exactness > completeness > performance > memory > binary size > source
 size**. In particular, a published algorithm's use of “topology guaranteed,”
@@ -1056,6 +1065,16 @@ In particular, the anchored probe does not serialize a source-parameter map;
 its smaller archive sizes cannot be credited as an optimization of the same
 interchange contract. Complete those missing proofs before selecting a mapping
 or claiming an import workflow.
+
+### Native seam follow-up (2026-12-21)
+
+The [closed-edge regression](../tests/closed_edges.rs) retains the 24 frame
+and period choices and both displaced inputs. After replay, it locates both
+seam parameters, splits at the antipode and checks the two vertices against
+the independent rational coordinates. A [retained rotation](ARCHITECTURE.md#retained-rotation-orbits)
+can also recover both seam visits from a selected endpoint. Interior phase
+recovery still needs stored coordinates. These tests concern native curves.
+They do not change the STEP frame selection discussed below.
 
 ## Direct circular STEP mapping and shared scalar closure (2026-10-15)
 

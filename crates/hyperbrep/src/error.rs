@@ -116,7 +116,7 @@ pub enum GeometryError {
     UnsupportedSubdivision,
     /// A subdivision parameter lies at a curve-domain boundary.
     SplitAtBoundary,
-    /// Exact inverse parameter location is not implemented for this family.
+    /// The curve and query representations lack a complete inverse for this request.
     UnsupportedParameterLocation,
     /// A certified parameter cannot enter an operation requiring a stored `Real`.
     UnrepresentableParameter,

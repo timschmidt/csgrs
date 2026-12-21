@@ -450,7 +450,7 @@ pub enum BuildError {
         /// Spatial family of the proposed one-vertex edge.
         Curve3Kind,
     ),
-    /// A closed circular/elliptic edge does not span exactly one period.
+    /// A shared-vertex edge on a regular angular carrier does not span exactly one period.
     ClosedEdgePeriodMismatch,
     /// A curve/domain endpoint does not agree with the edge's vertex point.
     EdgeEndpointMismatch {

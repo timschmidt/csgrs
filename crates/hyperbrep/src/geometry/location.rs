@@ -316,18 +316,25 @@ pub(super) fn locate_nurbs_parameters(
     }
 }
 
-/// Return the chart visits proved by either endpoint, or an empty list
-/// when the caller still needs to locate the point. Native conics traverse
-/// at most one turn at unit angular speed in either direction. If only one
-/// endpoint is proved incident and the other comparison is undecided, the
-/// exact period determines whether that same point is visited twice.
+/// Compare both represented endpoints before attempting an inverse angle.
 fn ellipse_arc_endpoint_parameters(
     curve: &Curve3,
     point: &Point3,
 ) -> GeometryResult<Vec<Parameter>> {
     let start = point3_equal(&curve.start()?, point, crate::STRICT_PREDICATES).value();
     let end = point3_equal(&curve.end()?, point, crate::STRICT_PREDICATES).value();
-    let domain = curve.domain();
+    angular_endpoint_parameters(curve.domain(), start, end)
+}
+
+/// A regular conic or rotation traverses at most one turn at unit angular
+/// speed. When one endpoint matches and the other comparison is undecided,
+/// the exact width determines whether the point is visited twice. An empty
+/// list leaves incidence unresolved until the caller checks the interior.
+fn angular_endpoint_parameters(
+    domain: &crate::ParameterRange,
+    start: Option<bool>,
+    end: Option<bool>,
+) -> GeometryResult<Vec<Parameter>> {
     let both = match (start, end) {
         (Some(true), Some(true)) => domain.start().compare(domain.end())? != Ordering::Equal,
         (Some(true), None) | (None, Some(true)) => super::spans_one_period(
@@ -346,6 +353,66 @@ fn ellipse_arc_endpoint_parameters(
     } else {
         Vec::new()
     })
+}
+
+/// Recover an orbit's visits without normalizing the radial frame. Endpoint
+/// identity works on selected points too. For other queries a certified
+/// mismatch of either height or squared radius excludes the entire orbit.
+pub(super) fn locate_rotation_parameters(
+    curve: &Curve3,
+    rotation: &super::RotationCurve3,
+    point: &GeometricPoint3,
+) -> GeometryResult<CurveParameterLocation> {
+    let mut unresolved = None;
+    let mut endpoint = |parameter: &Real| match rotation
+        .point_at(parameter)
+        .and_then(|p| p.coincides_with(point))
+    {
+        Ok(equal) => Ok(Some(equal)),
+        Err(error) if error.allows_alternative_proof() => {
+            unresolved.get_or_insert(error);
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    };
+    let visits = angular_endpoint_parameters(
+        curve.domain(),
+        endpoint(rotation.domain.start())?,
+        endpoint(rotation.domain.end())?,
+    )?;
+    if !visits.is_empty() {
+        return Ok(CurveParameterLocation::Parameters(visits));
+    }
+    let (Some(origin), Some(query)) = (rotation.origin.try_coordinates(), point.try_coordinates())
+    else {
+        return Err(unresolved.unwrap_or(GeometryError::UnsupportedParameterLocation));
+    };
+    let a = origin - &rotation.axis_origin;
+    let b = query - &rotation.axis_origin;
+    let axis = &rotation.axis;
+    let tangent = axis.cross(&a);
+    let rotated_tangent = axis.cross(&b);
+    if any_proved(
+        [
+            (axis.dot(&a), axis.dot(&b)),
+            (tangent.norm_squared(), rotated_tangent.norm_squared()),
+        ]
+        .into_iter()
+        .map(|(lhs, rhs)| {
+            decided_order(compare_reals(&lhs, &rhs, crate::STRICT_PREDICATES))
+                .map(|order| !order.is_eq())
+        }),
+    )? {
+        return Ok(CurveParameterLocation::None);
+    }
+    // The two arguments are r² sin(theta) and r² cos(theta). Construction
+    // proves a unit axis and r² > 0, so the common factor preserves phase.
+    let angle = AngleChart::Periodic.atan2(tangent.dot(&b), tangent.dot(&rotated_tangent))?;
+    let parameter = Real::from(rotation.angle_direction) * (angle - &rotation.angle_offset);
+    Ok(angular_visits(super::angular_parameter_lifts(
+        &parameter,
+        &rotation.domain,
+    )?))
 }
 
 /// Check endpoints first, then certify the plane and normalized ellipse equation
@@ -427,11 +494,15 @@ fn ellipse_arc_parameters_at_point(
     normalized_y: Real,
 ) -> GeometryResult<CurveParameterLocation> {
     let angle = AngleChart::Periodic.atan2(normalized_y, normalized_x)?;
-    let parameters = ellipse_arc_parameters_at_angle(curve, arc, angle)?;
+    Ok(angular_visits(ellipse_arc_parameters_at_angle(
+        curve, arc, angle,
+    )?))
+}
+
+/// Publish every ordered angular lift, distinguishing an excluded phase from isolated visits.
+fn angular_visits(parameters: Vec<Real>) -> CurveParameterLocation {
     if parameters.is_empty() {
-        return Ok(CurveParameterLocation::None);
+        return CurveParameterLocation::None;
     }
-    Ok(CurveParameterLocation::Parameters(
-        parameters.into_iter().map(Parameter::from_real).collect(),
-    ))
+    CurveParameterLocation::Parameters(parameters.into_iter().map(Parameter::from_real).collect())
 }

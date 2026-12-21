@@ -467,6 +467,84 @@ fn tiny_positive_difference() -> Real {
     (Real::pi() + &tiny + &tiny).exp().unwrap() - (Real::pi() + tiny).exp().unwrap()
 }
 
+/// Preserve strict comparison counts on the same non-cardinal visit through
+/// a native circle and a retained orbit under both caller policies.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn circular_and_rotation_inverse_dispatch_keeps_exact_phase() {
+    use hyperbrep::Vector3;
+    use hyperreal::dispatch_trace;
+
+    let circle = Curve3::circle_arc(
+        Point3::origin(),
+        Vector3::x(),
+        Vector3::y(),
+        5.into(),
+        Real::zero(),
+        Real::tau(),
+    )
+    .unwrap();
+    let orbit = Curve3::rotation(
+        Point3::new(5.into(), 0.into(), 0.into()).into(),
+        Point3::origin(),
+        Vector3::z(),
+        Real::zero(),
+        Real::tau(),
+    )
+    .unwrap();
+    let query = Point3::new(3.into(), 4.into(), 0.into());
+    let expected = Parameter::from_real(rational(4, 3).atan().unwrap());
+    for policy in [
+        hypercurve::PredicatePolicy::STRICT,
+        hypercurve::PredicatePolicy::APPROXIMATE_512,
+    ] {
+        let result = hypercurve::evaluate_under(policy, || {
+            for (curve, count) in [(&circle, 15), (&orbit, 13)] {
+                dispatch_trace::reset();
+                let visits = dispatch_trace::with_recording(|| parameters(curve, &query));
+                let trace = dispatch_trace::take_trace();
+                assert_eq!(trace.operation_count("hyperlimit", "compare_reals"), count);
+                assert_eq!(visits.len(), 1);
+                assert!(visits[0].compare(&expected).unwrap().is_eq());
+            }
+        });
+        assert_eq!(result.certainty(), hypercurve::CurveCertainty::Certified);
+    }
+}
+
+/// An unresolved axial comparison cannot admit the query. An independently
+/// unequal radius still excludes it, even under an ambient approximate policy.
+#[test]
+fn rotation_inverse_preserves_uncertainty_unless_radius_excludes_the_point() {
+    let orbit = Curve3::rotation(
+        Point3::new(1.into(), 0.into(), 0.into()).into(),
+        Point3::origin(),
+        hyperbrep::Vector3::z(),
+        Real::zero(),
+        Real::tau(),
+    )
+    .unwrap();
+    let gap = tiny_positive_difference();
+    for policy in [
+        hypercurve::PredicatePolicy::STRICT,
+        hypercurve::PredicatePolicy::APPROXIMATE_512,
+    ] {
+        let outcome = hypercurve::evaluate_under(policy, || {
+            assert!(matches!(
+                orbit.parameters_of(Point3::new(0.into(), 1.into(), gap.clone())),
+                Err(GeometryError::PredicateUnresolved { .. })
+            ));
+            assert!(matches!(
+                orbit
+                    .parameters_of(Point3::new(0.into(), 2.into(), gap.clone()))
+                    .unwrap(),
+                CurveParameterLocation::None
+            ));
+        });
+        assert_eq!(outcome.certainty(), hypercurve::CurveCertainty::Certified);
+    }
+}
+
 /// A nearly vertical segment still has an exact parameter chart on its y coordinate.
 #[test]
 fn line_inverse_uses_a_certified_coordinate_after_an_unresolved_one() {

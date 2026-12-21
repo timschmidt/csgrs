@@ -601,8 +601,99 @@ pub fn selected_revolution_preserves_certainty_and_budget_recovery() {
     }
 }
 
-/// Split a complete retained orbit at π and verify reflected endpoint incidence.
-pub fn retained_rotation_closed_edges_split_and_replay() {
+/// The axis passes through (7, 1, 9) five units from its authored origin.
+/// A quarter turn takes the radius (5, 0, 0) to (0, 4, −3).
+pub fn rotation_inverse_checks_the_orbit_and_the_signed_chart() {
+    let start = Real::from(2) * Real::tau();
+    let seam = Point3::new(12.into(), 1.into(), 9.into());
+    let orbit = Curve3::rotation(
+        seam.clone().into(),
+        Point3::new(7.into(), (-2).into(), 5.into()),
+        Vector3::new([0.into(), q(3, 5), q(4, 5)]),
+        start.clone(),
+        &start + Real::tau(),
+    )
+    .unwrap();
+    let at_quarter = Point3::new(7.into(), 5.into(), 6.into());
+    let check = |curve: &Curve3, point: &Point3, steps: &[i32]| {
+        let CurveParameterLocation::Parameters(visits) = curve.parameters_of(point).unwrap() else {
+            panic!("expected isolated visits");
+        };
+        assert_eq!(visits.len(), steps.len());
+        for (visit, step) in visits.iter().zip(steps) {
+            let expected = &start + Real::from(*step) * quarter();
+            assert!(visit.compare(&expected.into()).unwrap().is_eq());
+            assert!(
+                curve
+                    .point_at(visit)
+                    .unwrap()
+                    .coincides_with(&point.clone().into())
+                    .unwrap()
+            );
+        }
+    };
+    check(&orbit, &seam, &[0, 4]);
+    check(&orbit, &at_quarter, &[1]);
+    // In the radial frame this point has coefficients (3/5, 4/5).
+    let oblique = Point3::new(10.into(), q(21, 5), q(33, 5));
+    let CurveParameterLocation::Parameters(visits) = orbit.parameters_of(&oblique).unwrap() else {
+        panic!("a non-cardinal phase inside the shifted chart");
+    };
+    let expected = &start + q(4, 3).atan().unwrap();
+    assert_eq!(visits.len(), 1);
+    assert!(visits[0].compare(&expected.into()).unwrap().is_eq());
+    assert!(
+        orbit
+            .point_at(&visits[0])
+            .unwrap()
+            .coincides_with(&oblique.into())
+            .unwrap()
+    );
+    let reversed = orbit.reversed().unwrap();
+    check(&reversed, &seam, &[0, 4]);
+    check(&reversed, &at_quarter, &[3]);
+    let (left, right) = reversed.split_at(&(&start + Real::pi())).unwrap();
+    check(&left, &seam, &[0]);
+    check(&right, &seam, &[4]);
+    check(&right, &at_quarter, &[3]);
+    assert!(matches!(
+        left.parameters_of(&at_quarter).unwrap(),
+        CurveParameterLocation::None
+    ));
+    for outside in [
+        Point3::new(7.into(), 8.into(), 10.into()), // same radius, another axial station
+        Point3::new(7.into(), 1.into(), 9.into()),  // center
+        Point3::new(Real::from(12) + q(1, 1_000_000_000), 1.into(), 9.into()),
+    ] {
+        assert!(matches!(
+            orbit.parameters_of(outside).unwrap(),
+            CurveParameterLocation::None
+        ));
+    }
+    let shear = Matrix4::from_row_major([
+        1.into(),
+        2.into(),
+        0.into(),
+        0.into(),
+        0.into(),
+        1.into(),
+        0.into(),
+        0.into(),
+        0.into(),
+        0.into(),
+        1.into(),
+        0.into(),
+        0.into(),
+        0.into(),
+        0.into(),
+        1.into(),
+    ]);
+    let image = Curve3::affine_image(reversed, shear).unwrap();
+    check(&image, &Point3::new(17.into(), 5.into(), 6.into()), &[3]);
+}
+
+/// Archive a full turn of the selected end of the quadratic parallel.
+pub fn selected_orbit_archive() -> String {
     let source = selected_profile();
     let point = source.point_at(source.domain().end()).unwrap();
     let curve = Curve3::rotation(
@@ -620,9 +711,33 @@ pub fn retained_rotation_closed_edges_split_and_replay() {
     builder.edge(&vertex, &vertex, &curve, domain).expect(
         "a nondegenerate retained orbit has the same exact period proof as a native circle",
     );
-    let model = replay(&builder.finish().unwrap());
+    replay(&builder.finish().unwrap()).to_json().unwrap()
+}
+
+/// Recover both angular visits without materializing the vertex. Split the
+/// retained orbit at π and verify reflected endpoint incidence.
+pub fn verify_selected_orbit(document: &str) {
+    let model = RawModel::from_json(document, &ArchiveLimits::default())
+        .unwrap()
+        .validate()
+        .unwrap();
+    assert_eq!(model.to_json().unwrap(), document);
     let edge = model.edges().next().unwrap();
     assert_eq!(edge.start(), edge.end());
+    assert!(edge.start().point().try_coordinates().is_none());
+    let CurveParameterLocation::Parameters(visits) =
+        edge.curve().parameters_of(edge.start().point()).unwrap()
+    else {
+        panic!("a selected full-turn seam has two visits");
+    };
+    assert_eq!(visits.len(), 2);
+    assert!(visits[0].compare(edge.domain().start()).unwrap().is_eq());
+    assert!(visits[1].compare(edge.domain().end()).unwrap().is_eq());
+    let interior = edge.curve().point_at(&quarter().into()).unwrap();
+    assert!(matches!(
+        edge.curve().parameters_of(&interior),
+        Err(GeometryError::UnsupportedParameterLocation)
+    ));
     let split = edge.split(Real::pi().into()).unwrap();
     let split = replay(split.model());
     assert_eq!(split.edges().len(), 2);

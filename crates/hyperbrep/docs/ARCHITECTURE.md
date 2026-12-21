@@ -125,8 +125,20 @@ domain of at most one turn. Its chart is `theta = s*t+b`, with `s` equal to +1 o
 to the retained point. Reversal and restriction preserve the source; similarities
 transport the axis as an axial vector, including the orientation sign under
 reflection. Bounds conservatively enclose the full orbit. Positive-order vector
-derivatives require stored origin coordinates; independent selected angular
-parameters and general affine orbit transport remain typed frontiers.
+derivatives require stored origin coordinates. Independent selected angular
+parameters remain unsupported. A general invertible affine map can retain
+the complete orbit and its chart in an `AffineImage`.
+
+An endpoint match determines all visits on this chart, even if the point
+has no stored coordinates. Otherwise the [inverse](../src/geometry/location.rs)
+needs coordinates for both the zero-angle point and the query. Write their
+displacements from the axis origin as `p` and `q`, and the unit axis as `n`.
+They must have the same axial projection and squared radius. With
+`u = n × p` and `v = n × q`, the pair `(u · q, u · v)` equals
+`r² (sin θ, cos θ)`. Admission proves `r² > 0`. The periodic angle chart
+can therefore recover θ without a square root. Lift `s*(θ-b)` into the
+active interval. Reversal changes both the sign and the offset. A full
+turn preserves two visits to its seam.
 
 The [rotation implementation](../src/geometry/rotation.rs) owns these invariants.
 Selected revolution patches use it for their latitude boundaries. Ordinary
@@ -142,9 +154,11 @@ or retained rotation whose exact parameter interval spans one `tau` period.
 Positive radii and independent axes prove the native conic is regular and simple.
 A retained rotation instead certifies a unit axis, a nonzero radial component
 and a signed angular chart with derivative +1 or -1. Both endpoint images must
-still agree with the vertex. A shorter interval returns `ClosedEdgePeriodMismatch`; other closed
-curve families return `UnsupportedClosedEdge` until they have an appropriate
-regularity certificate. Equality of endpoint coordinates alone is insufficient.
+still agree with the vertex. Invertible affine images of these carriers
+inherit their period. A shorter interval returns `ClosedEdgePeriodMismatch`.
+Other closed curve families return `UnsupportedClosedEdge` until they have
+an appropriate regularity certificate. Equality of endpoint coordinates
+alone is insufficient.
 
 Vertex adjacency lists each incident edge once. Edge uses remain distinct:
 a cylinder seam can have two uses on opposite boundaries of one UV rectangle.
@@ -219,7 +233,11 @@ Independent roots of different projections cannot establish spatial incidence.
 Positive weights are already an admission invariant. NURBS queries reuse
 Bezier-span decomposition and Hypercurve's affine root transport to retain
 authored knot parameters; exact comparison deduplicates shared seams.
-Partly constant preimages remain an explicit unsupported result.
+On a partly constant native NURBS, a matching constant span contributes
+a closed interval to `CurveParameterLocation::Components`. The result also
+retains isolated visits from adjacent spans, including their side of a
+shared knot. If all controls agree, their common image has preimage
+`EntireDomain`. See the [native spline fixtures](../tests/native_nurbs_components.rs).
 
 `Curve3::parameters_of` also accepts retained `GeometricPoint3` inputs through
 the same entry point. [`geometry/point_queries.rs`](../src/geometry/point_queries.rs)
