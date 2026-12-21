@@ -8,9 +8,11 @@ associated type being defined.
 For From<Local> on an external type, check the local argument's page
 and require both type paths in the enclosing implementation header.
 Require the expected number of matching trait signatures and a description
-on each. The source location and trait link identify the signature even
+on each. The source location, member name and trait link identify it even
 when its body has no prose. This keeps hidden compiler methods visible
 as gaps and detects duplicate signatures with a single description.
+On checked method pages, reject local Eq field assertions absent from
+the inventory. This catches some mixed hidden and ordinary builds.
 This does not change the direct-doc counts in check_rustdoc_items.py
 or assess whether the type explains the semantics of the derived operation.
 Exit 1 for missing pages, mismatched signature counts or missing prose.
@@ -36,7 +38,9 @@ class MemberDocs(HTMLParser):
         self.section_class = "associatedtype" if associated_types else "method"
         self.name_class = "associatedtype" if associated_types else "fn"
         self.toggle = "toggle" if associated_types else "method-toggle"
-        self.members = Counter()
+        self.members = []
+        self.ids = Counter()
+        self.in_name = False
         self.signature = False
         self.depth = 0
         self.impl_depth = 0
@@ -47,6 +51,8 @@ class MemberDocs(HTMLParser):
         """Bind the defining link and docblock to the same trait member."""
         attrs = dict(attrs)
         classes = attrs.get("class", "").split()
+        if "id" in attrs:
+            self.ids[attrs["id"]] += 1
         if tag == "details":
             if self.impl_depth:
                 self.impl_depth += 1
@@ -77,12 +83,15 @@ class MemberDocs(HTMLParser):
             # Rustdoc can omit the entire toggle for a member without prose.
             self.signature = not self.depth or self.in_summary
             self.saw_name = False
+            self.label = []
+            self.anchor = attrs.get("id")
             self.link = self.source = None
         if self.signature and tag == "a":
             if self.name_class in classes and not self.saw_name:
                 # A missing href on the definition cannot be repaired by a
                 # later link, e.g. the right-hand side of type Abi = T::Abi.
                 self.saw_name = True
+                self.in_name = True
                 self.link = attrs.get("href")
             if "src" in classes:
                 self.source = attrs.get("href")
@@ -91,11 +100,15 @@ class MemberDocs(HTMLParser):
 
     def handle_data(self, data):
         """Accumulate the whole description so nested markup cannot split a navigation label."""
+        if self.in_name:
+            self.label.append(data)
         if self.depth == 1 and self.block:
             self.text.append(data)
 
     def handle_endtag(self, tag):
         """Record each matched signature separately from its description."""
+        if tag == "a":
+            self.in_name = False
         if tag == "summary" and self.depth == 1:
             self.in_summary = False
         if tag == "section":
@@ -106,7 +119,7 @@ class MemberDocs(HTMLParser):
                 self.types = []
         if tag == "section" and self.depth <= 1:
             if not self.depth and self.signature and self.link and self.source:
-                self.members[self.source, self.link, tuple(self.types), False] += 1
+                self.record(False)
             self.signature = False
         if tag == "div" and self.depth == 1 and self.block:
             self.block -= 1
@@ -115,17 +128,56 @@ class MemberDocs(HTMLParser):
             if not self.depth and self.link and self.source:
                 text = " ".join("".join(self.text).split())
                 documented = not self.block and text not in ("", "Read more")
-                self.members[self.source, self.link, tuple(self.types), documented] += 1
+                self.record(documented)
+
+    def record(self, documented):
+        """Keep the anchor, defining label and description on the same signature."""
+        self.members.append((self.source, self.link, tuple(self.types),
+                             "".join(self.label), self.anchor, documented))
+
+    def matches(self, source, trait, method, types):
+        """Yield the page anchor and prose flag for each matching signature."""
+        anchors = ("associatedtype",) if self.section_class == "associatedtype" else ("tymethod", "method")
+        *modules, name = trait.split("::")
+        target = "/".join([*modules, f"trait.{name}.html"])
+        suffixes = tuple(f"/{target}#{kind}.{method}" for kind in anchors)
+        for location, link, header, label, anchor, prose in self.members:
+            if not location.endswith(source) or not link.endswith(suffixes):
+                continue
+            if label == method and (not types or types == header):
+                yield anchor, prose
+
+    def unexpected_eq(self, expected):
+        """Find local compiler checks omitted by a stale or ordinary inventory.
+
+        A fieldless derive can inherit the default method. Its source belongs to
+        core, so the trait link alone does not identify a local definition.
+        """
+        roots = {"/src/" + source.split("/")[2] + "/" for source, *_ in expected}
+        known = {source for source, trait, method, _ in expected
+                 if trait == "core::cmp::Eq" and method == "assert_fields_are_eq"}
+        for source, link, *_ in self.members:
+            if (link.endswith("/core/cmp/trait.Eq.html#method.assert_fields_are_eq")
+                    and any(root in source for root in roots)
+                    and not any(source.endswith(path) for path in known)):
+                yield source
+
+    @classmethod
+    def read(cls, path, *, associated_types):
+        """Parse one defining page for a single kind of member."""
+        parser = cls(associated_types=associated_types)
+        parser.feed(path.read_text(encoding="utf-8"))
+        parser.close()
+        return parser
 
 
-def derived_members(report, kind):
-    """Group one Rustdoc member kind by owner page, source, trait and name."""
+def derived_definitions(report, kind):
+    """Yield the rendered identity, owner ID and compiler item of each derivation."""
     if report["includes_private"] is not True:
         raise ValueError("build with --document-private-items")
     index = report["index"]
     root = index[str(report["root"])]
     source_root = Path(root["span"]["filename"]).parent
-    pages = defaultdict(Counter)
     sources = {}
     for item in index.values():
         if item["crate_id"] != root["crate_id"] or "automatically_derived" not in item["attrs"]:
@@ -137,13 +189,15 @@ def derived_members(report, kind):
             member = index[str(key)]
             if kind not in member["inner"]:
                 continue
-            owner = report["paths"][str(impl["for"]["resolved_path"]["id"])]
+            owner_id = str(impl["for"]["resolved_path"]["id"])
+            owner = report["paths"][owner_id]
             trait = report["paths"][str(impl["trait"]["id"])]
             types = ()
             if owner["crate_id"] != root["crate_id"] and trait["path"] == ["core", "convert", "From"]:
                 # Rustdoc places the foreign impl alongside the local argument.
                 argument, = impl["trait"]["args"]["angle_bracketed"]["args"]
-                local = report["paths"][str(argument["type"]["resolved_path"]["id"])]
+                owner_id = str(argument["type"]["resolved_path"]["id"])
+                local = report["paths"][owner_id]
                 types = tuple(t["kind"] + " " + "::".join(t["path"]) for t in (local, owner))
                 owner = local
             if owner["crate_id"] != root["crate_id"] or trait["kind"] != "trait":
@@ -163,7 +217,15 @@ def derived_members(report, kind):
             start, end = span["begin"][0], span["end"][0]
             lines = str(start) if start == end else f"{start}-{end}"
             source = f"/src/{crate}/{file}.html#{lines}"
-            pages[page][source, "::".join(trait["path"]), member["name"], types] += 1
+            key = (source, "::".join(trait["path"]), member["name"], types)
+            yield page, key, owner_id, member
+
+
+def derived_members(report, kind):
+    """Group one Rustdoc member kind by owner page, source, trait and name."""
+    pages = defaultdict(Counter)
+    for page, key, _, _ in derived_definitions(report, kind):
+        pages[page][key] += 1
     return pages
 
 
@@ -177,29 +239,20 @@ def derived_methods(report):
 
 def check_pages(pages, directory, *, associated_types=False):
     """Require a distinct defining link and description for every selected member."""
-    anchors = ("associatedtype",) if associated_types else ("tymethod", "method")
     errors = []
     for page, expected in sorted(pages.items()):
         path = directory / page
         if not path.is_file():
             errors.append(f"{page} missing owner page")
             continue
-        parser = MemberDocs(associated_types=associated_types)
-        parser.feed(path.read_text(encoding="utf-8"))
-        parser.close()
+        parser = MemberDocs.read(path, associated_types=associated_types)
+        if not associated_types:
+            for location in parser.unexpected_eq(expected):
+                errors.append(f"{page} unexpected local Eq::assert_fields_are_eq at {location}")
         for (source, trait, method, types), count in sorted(expected.items()):
-            *modules, name = trait.split("::")
-            target = "/".join([*modules, f"trait.{name}.html"])
-            suffixes = tuple(f"/{target}#{kind}.{method}" for kind in anchors)
-            signatures = documented = 0
-            for (location, link, header, prose), n in parser.members.items():
-                if not location.endswith(source) or not link.endswith(suffixes):
-                    continue
-                if types and types != header:
-                    continue
-                signatures += n
-                if prose:
-                    documented += n
+            matches = list(parser.matches(source, trait, method, types))
+            signatures = len(matches)
+            documented = sum(prose for _, prose in matches)
             if signatures != count or documented != count:
                 noun = "signature" if signatures == 1 else "signatures"
                 errors.append(

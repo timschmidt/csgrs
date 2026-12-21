@@ -9,6 +9,7 @@ import tempfile
 import unittest
 
 from check_rustdoc_derived import check_pages, derived_methods
+from document_rustdoc_generated import binding_note, check_binding, eq_fields, reference
 from check_rustdoc_fields import field_coverage
 from check_rustdoc_html import check_introduction
 from check_rustdoc_items import item_coverage
@@ -139,6 +140,32 @@ class DerivedMethodTests(unittest.TestCase):
         index["2"]["inner"]["impl"]["items"].append(4)
         with self.assertRaisesRegex(ValueError, "ambiguous source"):
             derived_methods(self.report)
+
+    def test_defining_link_must_name_the_member(self):
+        """A trait URL alone cannot verify the signature attached to its label."""
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder)
+            page = directory / "root/enum.Root.html"
+            page.parent.mkdir()
+            page.write_text(self.method.replace(">eq</a>", ">ne</a>"))
+            error, = check_pages(derived_methods(self.report), directory)
+            self.assertIn("0 matching signatures", error)
+
+    def test_hidden_html_with_ordinary_inventory(self):
+        """Catch a locally derived hidden method even on an otherwise complete page."""
+        extra = self.method.replace("PartialEq.html#tymethod.eq", "Eq.html#method.assert_fields_are_eq")
+        extra = extra.replace(">eq<", ">assert_fields_are_eq<")
+        pages = derived_methods(self.report)
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder)
+            page = directory / "root/enum.Root.html"
+            page.parent.mkdir()
+            page.write_text(self.method + extra)
+            error, = check_pages(pages, directory)
+            self.assertIn("unexpected local Eq", error)
+            # Fieldless derives inherit the default method defined in core.
+            page.write_text(self.method + extra.replace("geometry/root.rs", "core/cmp.rs"))
+            self.assertEqual(check_pages(pages, directory), [])
 
     def test_hidden_signature_has_no_description(self):
         """A hidden compiler method with only a stability notice remains undocumented."""
@@ -310,6 +337,75 @@ class DerivedMethodTests(unittest.TestCase):
         impl["trait"]["args"]["angle_bracketed"]["args"][0]["type"] = impl["for"]
         with self.assertRaisesRegex(ValueError, "unresolved type"):
             derived_methods(self.report)
+
+    def test_eq_reference_requires_the_actual_unique_signature(self):
+        """Link a compiler check to the right owner, source, payload and section."""
+        self.report["paths"]["7"]["path"][-1] = "Eq"
+        index = self.report["index"]
+        member = index["3"]
+        member["name"] = "assert_fields_are_eq"
+        member["attrs"] = [{"other": "#[doc(hidden)]"}]
+        index["8"] = {"inner": {"enum": {"has_stripped_variants": False, "variants": [9, 10]}}}
+        index["9"] = {"name": "Known", "inner": {"variant": {"kind": {"tuple": [11]}}}}
+        index["10"] = {"name": "Other", "inner": {"variant": {"kind": "plain"}}}
+        index["11"] = {"name": "0", "inner": {"struct_field": {"primitive": "usize"}}}
+        for key in ("8", "9", "10", "11"):
+            index[key].update(crate_id=0, attrs=[])
+        html = self.method.replace("PartialEq.html#tymethod.eq", "Eq.html#method.assert_fields_are_eq")
+        html = html.replace(">eq<", ">assert_fields_are_eq<").replace(
+            "<section ", '<section id="method.assert_fields_are_eq-2" ')
+        html = html.replace("Equality <code>==</code>. ", "")
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            page = root / "geometry/root/enum.Root.html"
+            page.parent.mkdir(parents=True)
+            page.write_text(html)
+            inventory = root / "private.json"
+            inventory.write_text(json.dumps(self.report))
+            result = reference([inventory], root)
+            self.assertIn("geometry/root/enum.Root.html#method.assert_fields_are_eq-2", result)
+            self.assertIn("`Known.0`", result)
+            self.assertEqual(page.read_text(), html)
+            # Supplemental prose can never satisfy the raw checker.
+            self.assertEqual(len(check_pages(derived_methods(self.report), root / "geometry")), 1)
+            with self.assertRaisesRegex(ValueError, "duplicate crate"):
+                reference([inventory, inventory], root)
+            for broken in [
+                html + '<div id="method.assert_fields_are_eq-2"></div>',
+                html.replace('id="method.assert_fields_are_eq-2"', ""),
+                html.replace("#12", "#13"), html + html,
+            ]:
+                page.write_text(broken)
+                with self.assertRaises(ValueError):
+                    reference([inventory], root)
+            page.write_text(html)
+            index["8"]["inner"]["enum"]["has_stripped_variants"] = True
+            inventory.write_text(json.dumps(self.report))
+            with self.assertRaisesRegex(ValueError, "incomplete variants"):
+                reference([inventory], root)
+
+    def test_eq_reference_rejects_missing_and_unrelated_fields(self):
+        """A tuple position needs a real field declaration from the inventory."""
+        owner = {"inner": {"struct": {"kind": {"tuple": [4]}}}}
+        index = {"4": {"name": "0", "inner": {"struct_field": {"primitive": "u32"}}}}
+        self.assertEqual(eq_fields(index, owner), ["0"])
+        index["4"]["inner"] = {"function": {}}
+        with self.assertRaisesRegex(ValueError, "field"):
+            eq_fields(index, owner)
+        owner["inner"]["struct"]["kind"] = {"plain": {"fields": [], "has_stripped_fields": True}}
+        with self.assertRaisesRegex(ValueError, "incomplete fields"):
+            eq_fields(index, owner)
+
+    def test_vector_descriptions_require_the_reviewed_binding_contract(self):
+        """A safe inbound function or a different ABI cannot inherit the same explanation."""
+        trait = "wasm_bindgen::convert::traits::VectorFromWasmAbi"
+        self.assertIn("truncate", binding_note("enum", trait, "vector_from_abi"))
+        self.assertIn("borrow", binding_note("struct", trait, "vector_from_abi"))
+        member = {"function": {"header": {"is_unsafe": False}}}
+        with self.assertRaisesRegex(ValueError, "safety"):
+            check_binding({}, trait, "vector_from_abi", member)
+        with self.assertRaisesRegex(ValueError, "representation"):
+            check_binding({}, trait, "Abi", {"assoc_type": {"type": {"primitive": "u32"}}})
 
     def test_private_derivations_required(self):
         """An empty selection or public-only report cannot certify private coverage."""

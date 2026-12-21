@@ -156,6 +156,54 @@ missing description. Exit 2 indicates unusable inputs or an inventory
 containing neither derived methods nor derived associated types.
 Check inlined aliases, other generated items and semantic coverage separately.
 
+### Reading compiler and WebAssembly members
+
+Use [the companion generator](../../scripts/document_rustdoc_generated.py)
+to build a searchable Rustdoc page beside the original pages. Each link
+targets the actual method or associated type, including the numeric anchor
+suffix that distinguishes one `Abi` from another. The page lists the fields
+checked by hidden `Eq` methods and explains the WebAssembly descriptors,
+array ownership and conversion failures. It requires Python 3.11 or newer.
+
+Run from the workspace root with the locked dependencies available.
+Use a fresh output directory even if only the hidden-item flag changed.
+For a smaller build substitute `-p hyperbrep` for `--workspace`.
+
+```sh
+(
+    set -e
+    work=$(mktemp -d)
+    export CARGO_TARGET_DIR="$work/target"
+    export RUSTDOCFLAGS="-Dwarnings -Zunstable-options --document-hidden-items"
+    cargo +nightly -Zunstable-options doc --frozen --workspace --all-features \
+        --lib --no-deps --document-private-items --output-format json
+    mkdir "$work/json"
+    cp "$CARGO_TARGET_DIR"/doc/*.json "$work/json/"
+    cargo +nightly doc --frozen --workspace --all-features \
+        --lib --no-deps --document-private-items
+    python3 -B scripts/document_rustdoc_generated.py \
+        "$CARGO_TARGET_DIR/doc" "$work"/json/*.json > "$work/generated-members.md"
+    rustdoc +nightly --edition=2024 -Dwarnings "$work/generated-members.md" \
+        -o "$CARGO_TARGET_DIR/doc"
+    echo "$CARGO_TARGET_DIR/doc/generated-members.html"
+)
+```
+
+Keep the HTML tree together while reading it. The temporary directory
+can be deleted after review. For ordinary private bindings omit
+`--document-hidden-items` and include the `csgrs` library with `wasm`
+enabled. A build with neither member family has no companion to render.
+The script rejects ambiguous anchors, incomplete payloads and changes
+to the reviewed binding ABI. Review the underlying generator and the
+notes again when changing wasm-bindgen.
+
+Run the raw checker separately. Supplementary prose never changes its
+counts. It verifies the displayed member name as well as the trait link.
+It also flags an unexpected local `Eq` assertion on a checked method page.
+That catches some mixed builds. Inherited default methods sourced from
+`core` are distinct from locally generated checks. A clean result alone
+cannot establish that all inputs came from the same configuration.
+
 ### Checking expanded test functions
 
 Rustdoc JSON with `cfg(test)` can include test helpers while omitting
@@ -62552,6 +62600,58 @@ inventories matched 443 documented library and 11 integration tests.
 Local evidence branch `rustdoc-polar-shell-charts-20261220` at
 `897324fead86c867e0888f49ec00091c83c3e959` retains `docs/evidence/2026-12-20-polar-shell-charts`
 (65 files, 1,777,198 bytes, digest `b787773ca2140d9bdd0fdb9c13f78c45b23daa923c51e31972beff7f7fbd6598`).
+
+## Compiler field checks and WebAssembly member reference (20 December 2026)
+
+At `580d5155a2d4ad7f228bbb9f097f59ceafdcffa6`, the P37 rendered checker
+credited an `eq` link labeled `ne` on a damaged copy of a compiler
+fixture. Cargo also reused hidden HTML when rebuilding ordinary pages
+in the same target. Ordinary HyperBREP JSON against those pages passed
+804 methods despite 37 additional locally generated field assertions.
+Reproduced the mismatch separately with a struct and a fieldless enum.
+
+Reviewed `scripts/check_rustdoc_derived.py`,
+`scripts/document_rustdoc_generated.py` and
+`scripts/test-rustdoc-fields.py` in the affected paths. The checker
+matches the displayed member name and detects unexpected local
+`Eq::assert_fields_are_eq` definitions on inspected pages. A default
+method linked to core is a different case. Checked the installed
+trait source and compiler expansion. Each assertion requires field
+types to implement Eq. There is no value comparison in that body.
+
+The [reference generator](#reading-compiler-and-webassembly-members)
+lists the affected fields and enum payloads and links to individual
+methods and associated types without changing the underlying pages.
+Reviewed the locked wasm-bindgen 0.2.126 descriptors and conversion
+paths against `src/wasm/mod.rs`, `src/wasm/enum_abi.md` and
+`src/wasm/struct_abi.md`. Checked the 16 binding types on the host.
+An unsafe-to-safe change, a reversed ABI projection and a missing
+associated type in copies of the real inventory all failed generation.
+
+Fresh ordinary and hidden builds used separate targets for the 25
+all-feature primary workspace libraries on x86-64 Linux, Rust 1.100.0.
+Both private inventories found prose for 60,823 declarations, 4,456
+named and 33 unnamed re-exports and 2,152 non-derived trait members.
+Ordinary HTML covered 13,155 of 13,219 derived methods on 4,565 pages
+and 116 of 148 derived associated types. The 64 method and 32 type
+gaps were WebAssembly bindings. Hidden HTML added 994 undocumented
+Eq assertions. The raw checks still report these omissions (exit 1).
+
+An independent HTML check matched every companion link to the owner,
+source, trait and member in the raw findings. Ordinary output has 96
+links on 16 pages. Hidden output has 1,090 links on 1,010 pages.
+The binding Markdown also matched byte for byte on the wasm-only
+`wasm32-unknown-unknown` build. These are supplementary descriptions.
+They do not establish complete direct Rustdoc or line-by-line review.
+
+All 26 attribution tests passed in ordinary and optimized Python,
+along with 22 scope and expansion tests, 115 review hashes, workspace
+formatting and the binding signature test. The nightly HyperBREP example
+rendered links for all 37 local compiler checks. Full workflows waived.
+
+Local evidence branch `rustdoc-generated-member-reference-20261220` at
+`cf8bd5325adc4d54de42f7ce6c0612a7cfed61b4` retains `docs/evidence/2026-12-20-generated-member-reference`
+(113 files, 1,032,718 bytes, digest `21fa5b6ef610a1f5f95b60d31bea0d6398d3e5ec8703dbf83544e436af772318`).
 
 ## Next work
 
