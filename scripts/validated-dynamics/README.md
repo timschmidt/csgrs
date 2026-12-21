@@ -5,7 +5,7 @@ finite IVP, endpoint and whole-horizon tube contract. CAPD is an external proces
 it is not a Hyper stack dependency or a replacement for its exact source/proof
 receipts. No third-party implementation is vendored here.
 
-The corpus has eight fields, each with a point and a box initial state. The
+The short tier has eight fields, each with a point and a box initial state. The
 original four are `x'=2`, `x'=x`, `x'=x²`, and `(x',y')=(y,-x)`, starting at
 `1` or `(1,0)`. The additions are `x'=t*x`, `x'=1-8t`,
 `(x',y',z')=(y,t*z,0)` starting at `(1,0,1)`, and `(x',y')=(-x,-8y)` starting
@@ -43,7 +43,11 @@ The original sixteen cases use Cartesian whole-horizon evolution. The long tier
 uses correlated affine-noise evolution with `FlowNoiseEvolutionOptions::default()`
 (since 27 November, `Adaptive` endpoint remainders):
 up to 16 noise columns, policy-grid rounding and a 16-bit relative column cutoff.
-Each record states its `method`.
+Each Hyperdynamics record reports its `method`, Taylor order and
+`configuration` from the retained evolution. The selected coefficient
+method allows a fallback to stage formulas. The adaptive remainder can
+choose different bounds per model. These settings describe the requested
+algorithms without counting which paths the individual steps took.
 CAPD uses order 12, `IOdeSolver`, `C0Rect2Set`, and an interval `SolutionCurve`.
 Both cap a step at `1/16`, except for the two-rate case (`1/64`) and the long
 oscillator (`1/8`). These are explicit configurations, not a claim of
@@ -71,8 +75,23 @@ requires each to be representable as a finite binary64 value. The comparison
 runner checks the solver identity of every certificate against its producing
 adapter. Validation also checks the declared Taylor order and encoding for
 each known adapter and the Hyperdynamics evolution method for each case.
-Each input transcript must come from a single producer.
-Graph/scalar work counters describe Hyperdynamics integration only; they exclude
+Each transcript must name a single producer. Repeated JSON fields invalidate
+the record, including repeated settings within a configuration.
+
+The runner checks the Hyperdynamics settings in every preflight and timed
+block. It checks the case's exact step cap, the 256-step limit, 16 halvings
+and four expansions, the coefficient method and the long tier's noise
+options. The integration grid exponent is −64. The policy allows 1,000,000
+graph entries per stage, 100,000,000 graph work units, 16,384 scalar bits per
+stage and 10¹² scalar work units. Both consumed counts must be positive
+integers within their respective budgets for these nonempty horizons.
+
+Run `python3 scripts/validated-dynamics/validate.py TRANSCRIPT` for an
+independent analytic check. A complete twenty-case Hyperdynamics transcript
+without configuration records receives a historical-data warning. It cannot
+qualify a current campaign. Mixing old and new records fails either check.
+
+Graph/scalar work counters describe Hyperdynamics integration only. They exclude
 preparation and the separate tube-publication budget. CAPD has no equivalent
 counters in this adapter. Neither counters nor the runner timeout are a universal
 memory/total-work bound. Builds and preflight adapter processes have a 600-second timeout.

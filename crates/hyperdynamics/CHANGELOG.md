@@ -11,16 +11,27 @@
 - `FlowNoiseRequest` and `FlowNoiseEvolutionOptions` have a `remainder` field
   (`hypersolve::expression_program::TaylorRemainder`). It chooses the remainder
   form of the order-one endpoint model built over the noise columns.
-  - `FlowNoiseEvolutionOptions::default()` uses `Adaptive` (see
-    `docs/MIGRATIONS.md`). Across five nonlinear fields it was 2.5–3.5×
-    faster from narrow boxes, with widths +0.1–1.4%, and identical to
-    `Lagrange` from a wide box, at about 4% extra cost.
-  - Set `Lagrange` to reproduce earlier results.
-  - `MeanValue` reuses the regularity Jacobian instead of bounding
-    second-order coefficients over every column.
-  - On the validated-dynamics comparison, `oscillator_long` takes 328 ms
-    instead of 701 ms and `riccati_long` 10.1-11.6 ms instead of 16.4-20.1 ms.
-    Endpoint widths are identical, or wider by up to 0.14% on the Riccati box.
+  - `FlowNoiseEvolutionOptions::default()` uses `Adaptive`. With active
+    variables, it keeps the mean-value remainder when each output's remainder
+    width is at most 1/16 of its polynomial range width. Otherwise it
+    intersects the mean-value and Lagrange bounds for every output.
+    Variable-free adaptive models use `Lagrange`.
+  - The [27 November survey](../../INTERVAL_REFACTOR_PROGRESS.md#2026-11-27-adaptive-endpoint-remainders-become-the-noise-default)
+    compared four nonlinear fields from narrow boxes. Adaptive runs were
+    2.5–3.5× faster than Lagrange with 0.1–1.4% wider endpoints. A fifth
+    run used a wider Van der Pol box, with identical endpoint widths at
+    about 4% extra cost.
+  - `MeanValue` reuses the regularity Jacobian to avoid bounding second-order
+    coefficients over every column. In the separate
+    [long-tier experiment](../../INTERVAL_REFACTOR_PROGRESS.md#2026-11-27-mean-value-remainder-for-the-long-tier-opt-in),
+    switching from `Lagrange` to `MeanValue` reduced oscillator point time
+    from 701 to 328 ms and box time from 711 to 331 ms. The oscillator
+    widths were identical. Riccati times fell from 16.4 to 10.1 ms for
+    the point and from 20.1 to 11.6 ms for the box, with endpoint widths
+    increasing by 0.01% and 0.14% respectively.
+  - Use `Lagrange` for the previous remainder choice. To recover settings
+    from before 26 November, also select `FlowTaylorCoefficients::Formulas`.
+    See the [migration notes](../../docs/MIGRATIONS.md#hyperdynamics-affine-noise-endpoint-remainders-2026-11-27).
   - Struct literals of either type need the new field (serialized values
     default it).
 
@@ -31,10 +42,12 @@
   recurrence is unavailable on the step's boxes. `restrict_order` keeps the
   method. `Recurrence` is the default (owner decision, 26 November), so
   programs prepared by the adaptive controller and QR evolution use it as
-  well; `Formulas` reproduces earlier exact outputs. On the validated-dynamics
-  corpus, nontrivial fields run 11–37% faster with endpoint and tube widths
-  equal to about 1e-11 relative; trivial fields (constant, turnaround) run
-  3–6% slower. A transcendental quotient field gave a 5% narrower endpoint.
+  well. Select `Formulas` for the previous coefficient method. In the
+  [short-tier comparison](../../INTERVAL_REFACTOR_PROGRESS.md#2026-11-26-opt-in-taylor-mode-ode-coefficients-for-trajectory-taylor-steps),
+  nontrivial fields ran 11–37% faster. Recurrence widened 28 reported
+  lane widths by at most 2.27 × 10⁻¹¹ relative. Constant and turnaround
+  fields ran 3–6% slower. The separate transcendental quotient test gave a 5% narrower
+  endpoint.
 - `QrProposalPolicy::default()` is now `Backoff { maximum_interval: 16 }`
   (owner decision, 26 November). Options serialized without the field still
   read as `EveryWindow`. See `docs/MIGRATIONS.md`.
@@ -53,7 +66,9 @@
   horizon. It reuses the source's Picard Jacobians and contraction bounds,
   sums time-ordered Peano–Baker terms as independent interval products with a
   certified geometric tail, and composes segments on the left. Stopped
-  prefixes keep their status, and failures publish nothing.
+  sources with a certified prefix retain their status and expose only
+  prefix derivatives. A stop before any certified segment is an error.
+  A failed sensitivity calculation publishes no derivative evidence.
   `FlowTaylorEvolution`, `AdaptiveTaylorEvolution`, `CoordinateEvolution`,
   `QrEvolution` and `FlowNoiseEvolution` gain the same `sensitivity` method.
   Noise runs reuse the Picard proof each correlated segment consumed, which
@@ -62,6 +77,7 @@
   were 12–36% narrower than the native evolution. Chart runs conjugate
   chart-coordinate derivatives by the exact chart and inverse, and QR runs
   compose the exact linear part of each certified frame transition.
+  A stopped QR run contributes only completed windows.
   `FlowSensitivity<N, S>` names its source type, and `SensitivityError<F>`
   carries that source's own failure. Read status and reached time through
   `source()`.

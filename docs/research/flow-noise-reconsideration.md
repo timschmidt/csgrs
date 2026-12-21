@@ -1,7 +1,15 @@
 # Automatic affine-noise controller reconsideration
 
-**Rejected on existing-workload runtime; accepted on reconsideration, 22 November 2026 (see the final section).** Review at CSGRS
-`da19d12ef60614cab931cce2ea361242b6197a8b` revisits the generic proof-provider
+The 16 November review rejected the controller on measured runtime.
+The [22 November reconsideration](#reconsideration-22-november-2026-accepted)
+accepted it. Hyperdynamics now exposes `FlowTaylorProgram::integrate_noise`
+with the `flow-noise-evolution` feature. The
+[automatic two-rate test](../../crates/hyperdynamics/tests/flow_noise_witness.rs)
+checks its certified trajectory and endpoint bounds alongside the manual chain.
+
+## Initial review, 16 November 2026
+
+Review at CSGRS `da19d12ef60614cab931cce2ea361242b6197a8b` revisits the generic proof-provider
 controller previously rejected for 16 bytes of nonallocated symbol-table growth.
 The user's bounded-size exception applies; performance and all other gates remain
 unchanged. This review does not accept the controller or complete phases 12/13.
@@ -10,8 +18,8 @@ Hyperdynamics owns the horizon/controller and shared step boundary; Hypersolve
 retains expression, Taylor and noise authority. The affected properties are
 P6/P8–P11/P17–P20/P31/P35–P39 and plan sections 10.7/10.8. The domain is the
 existing analytic fields, finite Taylor orders, forward singleton dyadic horizons,
-affine parameter/residual outer sets, empty and zero-dimensional products. A new
-import witness fails on the current revision. The archived provider candidate
+affine parameter/residual outer sets, empty and zero-dimensional products. The import
+witness failed on that revision. The archived provider candidate
 reuses accepted native Picard proofs, retains every attempt and full residual,
 and exposes final states separately from certified prefixes. Original resource
 exclusions remain explicit; this is not a total-heap or scalar-refinement bound.
@@ -95,10 +103,9 @@ source patch, push or publication; only this admission record is retained.
 The new controller's broader feature/toolchain matrix, optimized test suite,
 package consumer, fuzz/WASM/firmware checks, complete memory qualification and
 successive_operations comparison are not completed after the decisive runtime
-rejection. No full-CI, release or full-goal completion claim. Automatic retained
-noise evolution remains an implementation gap, now with a current runtime
-rejection in addition to the historical size-only disposition. Do not retry the
-unchanged provider or previously runtime-rejected split-helper variant.
+rejection. No full-CI, release or full-goal completion claim. The controller remained unmerged
+at the end of this initial review. The later decision below supersedes this
+disposition.
 
 Raw evidence: `docs/evidence/2026-11-16-interval-flow-noise-reconsideration` in the
 evidence repository. The source patch, exact commands, toolchains, artifact
@@ -118,9 +125,11 @@ one path before and after the unchanged candidate. Each function's machine
 code was then compared with addresses, hash suffixes and folded callee names
 normalized.
 
-- `qr_evolution`, `taylor_orders` and `qr_coordinates` have identical code in
-  all 6,147, 5,742 and 5,873 function bodies. Their recorded slowdowns,
-  including all six QR evolution cases, cannot come from executed code.
+- `qr_evolution`, `taylor_orders` and `qr_coordinates` matched after normalization in
+  all 6,147, 5,742 and 5,873 function bodies respectively. This comparison
+  leaves the cause of the recorded slowdowns unresolved. It cannot exclude
+  effects of address layout or differences between the builds measured on
+  the two dates.
 - Callgrind counted instructions for one iteration of each `taylor_evolution`
   and `taylor_flow` case on hosted CI, run 45085562195. Ten of the eleven
   cases execute exactly the same number of instructions. That includes Taylor
@@ -132,8 +141,7 @@ normalized.
   function is outlined and inlining in `certify_step` changed. The
   wall-clock record of +0.22–0.29% was about ten times larger than this.
 
-The governing order ranks completeness above performance. A new capability
-with a +0.026% instruction cost on one of 39 existing cases is accepted;
-the cost is recorded rather than hidden. The full evidence is in
-`INTERVAL_REFACTOR_PROGRESS.md` under "Automatic affine-noise evolution
-accepted, 22 November 2026".
+The governing order ranks completeness above performance. The review
+accepted the new capability with a +0.026% instruction cost on Picard1024.
+The [acceptance record](../../INTERVAL_REFACTOR_PROGRESS.md#automatic-affine-noise-evolution-accepted-22-november-2026)
+separates the code comparisons from the instruction measurements.

@@ -1,14 +1,30 @@
 # External validated-dynamics comparison
 
-The maintained [runner and acceptance contract](../../scripts/validated-dynamics/README.md)
-compare Hyperdynamics with CAPD::DynSys on twenty exact initial-value problems.
-Both complete every case and enclose the independent analytic endpoint and
-whole-horizon extrema. The original eight-case campaign is recorded first; the
-extended campaign below adds explicit time dependence, noncommuting Jacobians
-and different decay rates. CAPD has lower median latency throughout the extended
-campaign; enclosure quality depends on the case. This establishes
-a concrete performance gap for the current Hyperdynamics path, not general
-superiority across representations, resource contracts or dynamical systems.
+The [runner and acceptance contract](../../scripts/validated-dynamics/README.md)
+compare Hyperdynamics with CAPD::DynSys on exact initial-value problems.
+The campaigns below used eight, sixteen and finally twenty cases. Both
+adapters completed the respective corpora and enclosed the independent
+analytic endpoint and whole-horizon extrema. CAPD had lower median latency
+throughout the recorded extended campaign. The relative enclosure widths
+varied by case. These results describe the specified revisions and options.
+
+## Interpreting a new run
+
+The 15 and 23 November runs predate two
+[changes to Hyperdynamics defaults](../MIGRATIONS.md#hyperdynamics-affine-noise-endpoint-remainders-2026-11-27).
+The earlier programs used stage formulas. The 23 November affine-noise
+models used the order-two Lagrange remainder. Current programs request
+`Recurrence` with a fallback to formulas and the long tier requests
+`Adaptive`. Reproducing a timed campaign also requires its original source,
+toolchains and measurement conditions.
+
+The runner now checks the settings retained by each Hyperdynamics report
+before accepting a block. A standalone check of a twenty-case transcript
+without settings can still verify analytic containment and width. That
+check cannot establish which algorithms produced the bounds. The earlier
+eight- and sixteen-case transcripts require their respective corpus versions.
+
+## Original eight cases, 15 November 2026
 
 The Hyper source is the clean accepted revision
 `e4d12c6f91ea197cf1153d8c5f5ce626a6eeb6c1`; the pending path-dynamics extraction is
@@ -212,8 +228,8 @@ point and box two-rate cases at order 3, with sixteen steps of `1/64` and two
 retained noise columns. The Cartesian integrator supplies candidate boxes only;
 each noise step independently re-certifies its actual incoming affine outer
 state. The original initial data, horizon and common width limits above remain
-unchanged. This is an existing manual composition capability, not an automatic
-noise-controller implementation.
+unchanged. This section records the manual chain measured on 15 November.
+The automatic controller has a separate witness below.
 
 | Input | Coordinate | Cartesian endpoint width | Noise endpoint width |
 | --- | --- | ---: | ---: |
@@ -232,14 +248,23 @@ Source/proof identity, nonzero residuals, fresh residual inputs and subsequent
 step consumption remain explicit. The rational series oracle is shared with
 the existing adaptive-Taylor tests; their original assertions remain intact.
 
-The noise chain consumes 625,855 graph-work units / 658,480,044 scalar-work units
+The original noise chain consumed 625,855 graph-work units / 658,480,044 scalar-work units
 for the point input and 625,821 / 734,947,748 for the box. Those counters cover
 one shared noise-chain budget; preparation, Cartesian proposal generation and
 tube publication have separate budgets. They are not a total CPU or heap bound.
 An exploratory profile motivates further preparation/arithmetic work, but this
 qualification does not supply a matched wall-clock comparison with the tables
-above. Automatic noise orchestration, global sensitivity and wider workload
-qualification remain open.
+above.
+
+The [two-rate tests](../../crates/hyperdynamics/tests/flow_noise_witness.rs)
+now cover both manual and automatic evolution. Both select two columns,
+the Lagrange remainder and no relative cutoff. Both keep affine centers
+and columns without grid rounding. On `409ffa5c7`, the all-feature release run with Rust 1.95.0
+recorded 397,222 graph and 673,632,922 scalar work units for the manual
+point chain, and 397,188 graph and 744,480,371 scalar units for the box.
+These counts depend on the implementation and selected coefficient method.
+The separate [sensitivity tests](../../crates/hyperdynamics/tests/flow_sensitivity.rs)
+check reuse of the Picard evidence for initial-state derivatives.
 
 ## Long-horizon tier — 2026-11-23
 
@@ -250,9 +275,9 @@ initial modulus. `riccati_long` integrates `x'=x²` from `1` to `t=1/2` with ste
 cap `1/16`. Each has a point and a `2^-10` box. The endpoint width limit stays
 `1/64`; the tube limit is `4` because a full turn spans about `2`. The oracle
 bounds `cos 8` and `sin 8` by alternating series with exact interval products.
-Hyperdynamics runs this tier with correlated affine-noise evolution and its
-default options: order 3, up to 16 columns, policy-grid rounding and a 16-bit
-relative column cutoff. The original sixteen rows keep Cartesian evolution.
+Hyperdynamics used correlated affine-noise evolution at order 3 with the
+then-default capacity of 16 columns, policy-grid rounding and a 16-bit
+relative column cutoff. The original sixteen rows kept Cartesian evolution.
 
 The benchmark tree of `92e91f5d0` (measured as `dd87532fa` before a rebase that
 added only an unrelated Hypercurve doctest fix) and CAPD `37057e589` were measured on CPU 0 with ASLR disabled, on the same Xeon

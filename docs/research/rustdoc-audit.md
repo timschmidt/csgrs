@@ -44826,6 +44826,52 @@ Local evidence branch `rustdoc-mesh-plans-20261221` at
 `bbfb44208aa74fe6609c3e0c4a2786837c401dce` retains `docs/evidence/2026-12-21-mesh-plans`
 (38 files, 217,389 bytes, digest `06cccb96578b13e48bb51308ea69a18b41fcb43241c5e21c46be1d2fc167ad2f`).
 
+## Validated dynamics comparison settings (21 December 2026)
+
+Reviewed `crates/hyperdynamics/CHANGELOG.md`,
+`docs/research/validated-dynamics-comparison.md` and
+`docs/research/flow-noise-reconsideration.md` line by line. Separated the
+historical formula, MeanValue and Adaptive runs, four narrow-box fields
+and the wider Van der Pol case. Checked the release notes against the
+current controller, prefix sensitivity rules and retained Picard evidence.
+Replayed both two-rate witnesses and recorded the current manual counters
+separately. Normalized code matches do not determine the cause of a
+wall-clock difference.
+
+Revisited `scripts/validated-dynamics/src/main.rs`,
+`scripts/validated-dynamics/validate.py`, `scripts/validated-dynamics/run.py`,
+`scripts/validated-dynamics/check_rejections.py`,
+`scripts/validated-dynamics/test_validate.py` and
+`scripts/validated-dynamics/README.md`. The comparison owns validation of
+the algorithm and consumed work attached to all twenty IVPs (P6, P19,
+P35–P37). On `409ffa5c7` the previous validator accepted a build selecting
+Formulas and Lagrange. Twelve endpoints and all twenty scalar costs differed
+from the default build. A Boolean graph count, negative scalar count and
+conflicting JSON settings also passed.
+
+The producer now reads the selected settings from its evolution report.
+All preexisting values, including the work counters, matched the parent.
+The runner checks the configuration and bounded positive work in preflight
+and measurement blocks. Older complete twenty-case transcripts retain
+standalone analytic validation with a warning. The configuration describes
+requested methods and limits. It cannot identify which fallback each step
+took or substitute for the native evidence.
+
+Rust 1.95.0 private HTML, adapter Clippy with warnings denied, formatting
+and the nondefault report regression passed. Nightly checked 24/24
+documented items, nine fields and the expanded test. Passed 77 focused
+all-feature Hyperdynamics release tests, 20 Python tests, 24 rejection
+controls and all 42 upstream CAPD tests. The pinned upstream build retains
+the GCC static-array copy warning. The adapter built with warnings denied.
+The four-block, one-iteration, one-sample smoke run completed all 40
+solver/case outcomes and 160 timing records. No comparative speed claim
+or full workflow run. Verified the changed links, 115 integration review
+hashes and eleven runner files against the recorded hashes.
+
+Local evidence branch `rustdoc-dynamics-proof-20261221` at
+`9d7c84cde4c4650d22ed4e87ec4d1c49732b1029` retains `docs/evidence/2026-12-21-dynamics-proof`
+(48 files, 406,922 bytes, digest `a9a163ee2b1bdf7778977a2343dc0b06d6395149da5f042fe78856c4270c87b0`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

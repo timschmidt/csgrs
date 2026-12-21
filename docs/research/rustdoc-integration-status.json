@@ -209,8 +209,8 @@
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "b7ffeb8a7365f3bdb1f02a7d80d183d421d29813dddbf98bed17af03909f768f",
       "review_base_revision": "aced5a61c",
-      "reviewed_sha256": "d3c044133f73e20a2754ff7b8f04cd182e44b34789a7cc234575f85bb5b96fee",
-      "generated_scope": "Current release entries reviewed. Cross-checked full-width cutoffs, endpoint policy defaults and QR backoff against source and focused tests. Historical measurements were not rerun. Reconciled the subsequent Serde coefficient-method entry with the derive and replay test, and measured the four Van der Pol derivative-width reductions again at 12%, 26%, 20% and 36% to the nearest percent."
+      "reviewed_sha256": "f1d9fa62f23dc65951eb86de0f6434db2e0ae7565e39acd8463992162df1c084",
+      "generated_scope": "Current release entries reviewed. Cross-checked full-width cutoffs, endpoint policy defaults and QR backoff against source and focused tests. Historical measurements were not rerun. Reconciled the subsequent Serde coefficient-method entry with the derive and replay test, and measured the four Van der Pol derivative-width reductions again at 12%, 26%, 20% and 36% to the nearest percent. Reconciled the four narrow-box cases and wider Van der Pol run with the separate MeanValue long-tier survey and checked source and prefix behavior against the sensitivity tests."
     },
     {
       "path": "crates/hyperdynamics/README.md",
@@ -1038,8 +1038,8 @@
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "5f561a96c7dcc26c173eecaf16697208816223790c18e62ab6fb3912795ad44f",
       "review_base_revision": "06ea78a86",
-      "reviewed_sha256": "51914b358112ec8ad0e2085cbfbafdcc3560062b6bf7bc13ae6c3e248d33ab75",
-      "generated_scope": "Checked corpus equations, limits, configuration, timed evidence lifetime, rerun comparisons, runner flags and timeouts against both adapters, the analytic oracle and campaign record. Verified numerical decoding against archived preflight transcripts and exercised rejection tests. No timing campaign was repeated. Checked pinned producer, encoding, Taylor order and evolution method against both current 20-case preflights. Checked the adapter argument tests against the pinned native CAPD build."
+      "reviewed_sha256": "c5d7d5f5b37169d89af6145a9ca09f2f438139f048ed7c0c694f7f41ea05277b",
+      "generated_scope": "Checked corpus equations, limits, configuration, timed evidence lifetime, rerun comparisons, runner flags and timeouts against both adapters, the analytic oracle and campaign record. Verified numerical decoding against archived preflight transcripts and exercised rejection tests. No timing campaign was repeated. Checked pinned producer, encoding, Taylor order and evolution method against both current 20-case preflights. Checked the adapter argument tests against the pinned native CAPD build. Verified the current configuration and work receipt requirements, standalone historical checks and both adapters in a one-iteration, one-sample four-block run. This exercises the runner without repeating the historical timing campaign."
     }
   ],
   "priority_reproductions": [

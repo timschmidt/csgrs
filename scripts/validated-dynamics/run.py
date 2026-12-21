@@ -11,7 +11,7 @@ import statistics
 import subprocess
 import time
 
-from validate import CASES, validate
+from validate import CASES, read_transcript, validate
 
 CAPD_REVISION = "37057e5899bccaa6cd5701057b7e6ea5e232ef8b"
 
@@ -96,7 +96,7 @@ def main():
     accepted = {}
     for name, binary in executables.items():
         run(name + "-preflight", [str(binary)])
-        rows = [json.loads(line) for line in (output / (name + "-preflight.log")).read_text().splitlines()]
+        rows = read_transcript(output / (name + "-preflight.log"))
         accepted[name] = rows
         (output / (name + "-validation.json")).write_text(json.dumps(validate(rows, name), indent=2) + "\n")
     for process in ("rustc", "cc1plus"):
@@ -107,7 +107,7 @@ def main():
         run(label, ["setarch", platform.machine(), "-R", "taskset", "-c", str(args.cpu),
                     str(executables[name]), str(args.iterations), str(args.samples)],
             timeout=args.block_timeout)
-        rows = [json.loads(line) for line in (output / (label + ".log")).read_text().splitlines()]
+        rows = read_transcript(output / (label + ".log"))
         certificates = [row for row in rows if row["kind"] == "certificate"]
         assert certificates == accepted[name], "measurement changed certified outputs"
         validate(certificates, name)

@@ -1,9 +1,11 @@
 """Independent contract witnesses for the maintained comparison oracle."""
 import copy
 from fractions import Fraction as Q
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
-from validate import CASES, decode, horizon, oracle, series, sqrt_bounds, validate
+from validate import CASES, decode, horizon, oracle, read_transcript, series, sqrt_bounds, validate
 
 FIELDS = ("constant", "exponential", "riccati", "oscillator", "time_growth",
           "turnaround", "noncommuting", "two_rate", "oscillator_long", "riccati_long")
@@ -29,6 +31,24 @@ def synthetic_corpus():
                      "time_domains": [dyadic((i * cap, i * cap)) for i in range(pieces + 1)],
                      "initial": [dyadic(v) for v in initial], "end": [dyadic(v) for v in end],
                      "tube": [dyadic(v) for v in tube]})
+    return rows
+
+
+def hyperdynamics_corpus():
+    """Give the synthetic bounds the current adapter's settings and positive work counts."""
+    rows = synthetic_corpus()
+    for row in rows:
+        kind = row["case"].rsplit("_", 1)[0]
+        long = kind.endswith("_long")
+        config = dict(coefficients="Recurrence", precision=-64, graph_entries=1_000_000,
+                      graph_work=100_000_000, scalar_bits=16_384, scalar_work=10**12,
+                      maximum_steps=256, maximum_halvings=16, maximum_expansions=4,
+                      maximum_step=dyadic((horizon(kind)[1],) * 2))
+        if long:
+            config.update(maximum_noise=16, remainder="Adaptive", round_coefficients=True,
+                          column_cutoff_bits=16)
+        row.update(solver="hyperdynamics", order=3, configuration=config, graph_work=1,
+                   scalar_work=1, method="affine_noise" if long else "cartesian")
     return rows
 
 
@@ -155,10 +175,7 @@ class OracleContract(unittest.TestCase):
 
     def test_pinned_adapter_settings_are_part_of_acceptance(self):
         """Identical enclosures can be labeled with the wrong order, method or encoding."""
-        rows = synthetic_corpus()
-        for row in rows:
-            row.update(solver="hyperdynamics", order=3,
-                       method="affine_noise" if "_long_" in row["case"] else "cartesian")
+        rows = hyperdynamics_corpus()
         self.assertEqual(len(validate(rows, "hyperdynamics")), 20)
         for case, field, wrong in [("constant_point", "order", 12),
                                    ("constant_point", "order", 3.0),
@@ -173,6 +190,67 @@ class OracleContract(unittest.TestCase):
             row.update(solver="capd", order=12)
         with self.assertRaises(AssertionError):
             validate(rows, "capd")
+
+    def test_historical_records_cannot_certify_a_current_measurement(self):
+        """Old records remain usable for analytic checks only as a whole historical run."""
+        rows = hyperdynamics_corpus()
+        settings = [row.pop("configuration") for row in rows]
+        self.assertEqual(len(validate(rows)), 20)
+        with self.assertRaises(AssertionError):
+            validate(rows, "hyperdynamics")
+        rows[-1]["configuration"] = settings[-1]
+        with self.assertRaises(AssertionError):
+            validate(rows)
+
+    def test_changed_solver_controls_do_not_relabel_the_same_enclosures(self):
+        """A previous method or even a numerically equal mistyped limit invalidates the run."""
+        rows = hyperdynamics_corpus()
+        for index, field, value in [
+            (0, "coefficients", "Formulas"), (0, "precision", -63),
+            (0, "graph_entries", 0), (0, "graph_work", 100_000_000.0),
+            (0, "scalar_work", 10**13), (0, "scalar_bits", 8192),
+            (0, "maximum_steps", 257), (0, "maximum_halvings", 17),
+            (0, "maximum_expansions", 5), (0, "maximum_noise", 16),
+            (14, "maximum_step", ["1", "1", -4]), (16, "maximum_noise", 2),
+            (17, "remainder", "Lagrange"), (18, "round_coefficients", 1),
+            (19, "column_cutoff_bits", None),
+        ]:
+            wrong = copy.deepcopy(rows)
+            wrong[index]["configuration"][field] = value
+            with self.subTest(field=field), self.assertRaises(AssertionError):
+                validate(wrong, "hyperdynamics")
+
+    def test_integration_work_requires_bounded_integer_counts(self):
+        """A reported counter must fit its own policy and stay separate from preparation."""
+        rows = hyperdynamics_corpus()
+        for field in ("graph_work", "scalar_work"):
+            for value in (False, 1.0, -1, 0, rows[0]["configuration"][field] + 1, None):
+                wrong = copy.deepcopy(rows)
+                if value is None:
+                    del wrong[0][field]
+                else:
+                    wrong[0][field] = value
+                with self.subTest(field=field, value=value), self.assertRaises(AssertionError):
+                    validate(wrong, "hyperdynamics")
+
+    def test_transcript_cannot_overwrite_evidence(self):
+        """The last value for a repeated setting or status cannot erase an earlier value."""
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "block.jsonl"
+            for text in ['{"configuration":{"coefficients":"Formulas","coefficients":"Recurrence"}}',
+                         '{"status":"stopped","status":"certified"}', '{"sample":1,"sample":1}', '[]']:
+                path.write_text(text)
+                with self.subTest(text=text), self.assertRaises(ValueError):
+                    read_transcript(path)
+
+    def test_producer_must_be_named(self):
+        """Consistently unnamed records do not identify a solver."""
+        rows = synthetic_corpus()
+        for label in (None, False, "   "):
+            for row in rows:
+                row["solver"] = label
+            with self.subTest(label=label), self.assertRaises(AssertionError):
+                validate(rows)
 
     def test_one_transcript_cannot_combine_two_producers(self):
         """Replacing one case with a different producer cannot complete the original corpus."""

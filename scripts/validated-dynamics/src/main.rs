@@ -9,7 +9,7 @@ use hyperdynamics::field::{
     EnclosureBudget, EnclosurePolicy, ExpressionField, FieldDefinition,
     evolution::{EvolutionOptions, EvolutionRequest},
     taylor_flow::{
-        FlowTaylorProgram,
+        FlowTaylorCoefficients, FlowTaylorProgram,
         evolution::{FlowTaylorEvolution, FlowTaylorEvolutionStatus},
         noise::{
             FlowNoiseState,
@@ -23,7 +23,7 @@ use hyperinterval::{DyadicBudget, DyadicInterval};
 use hyperlattice_interval::BoxN;
 use hypersolve::{
     Expr, SymbolId,
-    expression_program::{ExpressionBudget, ExpressionProgram},
+    expression_program::{ExpressionBudget, ExpressionProgram, TaylorRemainder},
 };
 use serde_json::{Value, json};
 use std::{hint::black_box, sync::Arc, time::Instant};
@@ -228,17 +228,68 @@ fn complete<const N: usize>(
         scalar_work: budget.policy().scalar_work - budget.remaining_scalar_work(),
     }
 }
-/// Publish dyadic bounds, segment times, method and integration work for the independent
-/// comparison oracle. The JSON summary contains no replayable native trajectory.
+/// Describe the requested integration settings retained by the completed report.
+/// Recurrence can fall back to formulas on individual steps. Adaptive selects its
+/// remainder per model. Neither selection is a count of the paths actually taken.
+/// A missing step cap violates the comparison's finite-step contract.
+fn configuration<const N: usize>(
+    program: &FlowTaylorProgram<N>,
+    policy: EnclosurePolicy,
+    search: &EvolutionOptions,
+    noise: Option<&FlowNoiseEvolutionOptions>,
+) -> Value {
+    let coefficients = match program.coefficients() {
+        FlowTaylorCoefficients::Formulas => "Formulas",
+        FlowTaylorCoefficients::Recurrence => "Recurrence",
+    };
+    let mut settings = json!({
+        "coefficients": coefficients,
+        "precision": policy.precision, "graph_entries": policy.graph_entries,
+        "graph_work": policy.graph_work, "scalar_bits": policy.scalar_bits,
+        "scalar_work": policy.scalar_work,
+        "maximum_step": exact(search.maximum_step.as_ref().expect("capped search")),
+        "maximum_steps": search.maximum_steps, "maximum_halvings": search.maximum_halvings,
+        "maximum_expansions": search.maximum_expansions,
+    });
+    if let Some(options) = noise {
+        let remainder = match options.remainder {
+            TaylorRemainder::Lagrange => "Lagrange",
+            TaylorRemainder::MeanValue => "MeanValue",
+            TaylorRemainder::Adaptive => "Adaptive",
+        };
+        settings["maximum_noise"] = json!(options.maximum_noise);
+        settings["remainder"] = json!(remainder);
+        settings["round_coefficients"] = json!(options.round_coefficients);
+        settings["column_cutoff_bits"] = json!(options.column_cutoff_bits);
+    }
+    settings
+}
+/// Publish dyadic bounds, segment times, integration settings and consumed work for
+/// the independent comparison oracle. The summary contains no replayable trajectory.
 fn record<const N: usize>(case: &str, uncertain: bool, out: &Outcome<N>) -> Value {
-    let (method, pieces) = match &out.report {
-        Report::Cartesian(report) => ("cartesian", report.segments().len()),
-        Report::Noise(report) => ("affine_noise", report.segments().len()),
+    let (method, pieces, program, policy, search, noise) = match &out.report {
+        Report::Cartesian(report) => (
+            "cartesian",
+            report.segments().len(),
+            report.program(),
+            report.policy(),
+            report.options(),
+            None,
+        ),
+        Report::Noise(report) => (
+            "affine_noise",
+            report.segments().len(),
+            report.program(),
+            report.policy(),
+            &report.options().native,
+            Some(report.options()),
+        ),
     };
     assert_eq!(pieces + 1, out.times.len());
     json!({
         "kind": "certificate", "solver": "hyperdynamics", "case": format!("{case}_{}", if uncertain {"box"} else {"point"}),
-        "status": "certified", "encoding": "dyadic", "order": 3, "method": method,
+        "status": "certified", "encoding": "dyadic", "order": program.order(), "method": method,
+        "configuration": configuration(program, policy, search, noise),
         "initial": out.initial.iter().map(exact).collect::<Vec<_>>(),
         "start": exact(&d(0,0,0)), "end_time": exact(out.times.last().unwrap()),
         "end": out.end.iter().map(exact).collect::<Vec<_>>(),
@@ -330,4 +381,39 @@ fn main() {
             }
         }
     }
+}
+
+/// A report from the earlier coefficient policy must identify its actual settings
+/// even when the same order, input and step cap still satisfy the analytic oracle.
+#[test]
+fn record_preserves_the_program_and_search_used_by_the_solver() {
+    let program = prepare::<1>("constant").with_coefficients(FlowTaylorCoefficients::Formulas);
+    let row = record("constant", false, &complete(&program, "constant", false));
+    assert_eq!(row["configuration"]["coefficients"], "Formulas");
+    assert_eq!(row["configuration"]["maximum_step"], exact(&d(1, 1, -4)));
+    assert!(row["configuration"].get("remainder").is_none());
+
+    let options = FlowNoiseEvolutionOptions {
+        native: EvolutionOptions {
+            maximum_step: Some(d(1, 1, -6)),
+            maximum_steps: 32,
+            ..Default::default()
+        },
+        maximum_noise: 2,
+        remainder: TaylorRemainder::Lagrange,
+        round_coefficients: false,
+        column_cutoff_bits: None,
+    };
+    let policy = EnclosurePolicy {
+        precision: -80,
+        ..Default::default()
+    };
+    let settings = configuration(&program, policy, &options.native, Some(&options));
+    assert_eq!(settings["precision"], -80);
+    assert_eq!(settings["maximum_step"], exact(&d(1, 1, -6)));
+    assert_eq!(settings["maximum_steps"], 32);
+    assert_eq!(settings["maximum_noise"], 2);
+    assert_eq!(settings["remainder"], "Lagrange");
+    assert_eq!(settings["round_coefficients"], false);
+    assert_eq!(settings.get("column_cutoff_bits"), Some(&Value::Null));
 }

@@ -1,20 +1,22 @@
 #!/usr/bin/env python3
 """Verify that completed corpus records cannot hide incomplete or incorrect work."""
 import copy
-import json
 from pathlib import Path
 import sys
 
-from validate import validate
+from validate import read_transcript, validate
 
 if not __debug__:
     raise RuntimeError("validation requires Python assertions enabled")
 
-rows = [json.loads(line) for line in Path(sys.argv[1]).read_text().splitlines()]
+rows = read_transcript(Path(sys.argv[1]))
 rows = [row for row in rows if row.get("kind", "certificate") == "certificate"]
-validate(rows)
+validate(rows, "hyperdynamics")
 assert rows[0]["case"] == "constant_point" and rows[0]["encoding"] == "dyadic"
 mutations = {
+    "missing_configuration": lambda r: r[0].pop("configuration"),
+    "stage_formulas": lambda r: r[0]["configuration"].update(coefficients="Formulas"),
+    "negative_work": lambda r: r[0].update(scalar_work=-1),
     "wrong_initial_set": lambda r: r[0]["initial"].__setitem__(0, ["0", "0", 0]),
     "wrong_endpoint": lambda r: r[0]["end"].__setitem__(0, ["1", "1", 0]),
     "endpoint_only_tube": lambda r: r[0]["tube"].__setitem__(0, ["3", "3", -1]),
@@ -34,6 +36,8 @@ def case(records, name):
 
 
 mutations.update({
+    "legacy_remainder": lambda r: case(r, "riccati_long_point")["configuration"].update(remainder="Lagrange"),
+    "wrong_configured_cap": lambda r: case(r, "two_rate_box")["configuration"].update(maximum_step=["1", "1", -4]),
     "turnaround_endpoint_as_tube": lambda r: case(r, "turnaround_point").__setitem__(
         "tube", copy.deepcopy(case(r, "turnaround_point")["end"])),
     "noncommuting_missed_interior_minimum": lambda r: case(r, "noncommuting_box")["tube"].__setitem__(
@@ -55,7 +59,7 @@ for name, mutate in mutations.items():
     incorrect = copy.deepcopy(rows)
     mutate(incorrect)
     try:
-        validate(incorrect)
+        validate(incorrect, "hyperdynamics")
     except AssertionError:
         print(f"rejected {name}")
     else:

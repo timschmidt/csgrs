@@ -5,6 +5,7 @@ from fractions import Fraction as Q
 import json
 import math
 import re
+import sys
 from pathlib import Path
 
 if not __debug__:
@@ -15,6 +16,25 @@ CASES = [(kind, box) for kind in ("constant", "exponential", "riccati", "oscilla
                                 "oscillator_long", "riccati_long")
          for box in (False, True)]
 END_WIDTH = Q(1, 64)
+
+
+def read_transcript(path):
+    """Read one JSON object per nonblank line, rejecting conflicting or repeated fields."""
+    def fields(pairs):
+        """Require each key exactly once, also inside the integration settings."""
+        record = dict(pairs)
+        if len(record) != len(pairs):
+            raise ValueError("duplicate transcript field")
+        return record
+
+    rows = []
+    for line in path.read_text().splitlines():
+        if line.strip():
+            row = json.loads(line, object_pairs_hook=fields)
+            if not isinstance(row, dict):
+                raise ValueError("expected a transcript object")
+            rows.append(row)
+    return rows
 
 
 def horizon(kind):
@@ -165,16 +185,46 @@ def decode(row, pair):
     return result
 
 
+def validate_configuration(row, kind, required):
+    """Check reported work and bind current campaigns to the pinned integration policy."""
+    for counter in ("graph_work", "scalar_work"):
+        if required or counter in row:
+            work = row.get(counter)
+            assert type(work) is int and work > 0, (row["case"], counter)
+    if not required:
+        return
+
+    expected = dict(coefficients="Recurrence", precision=-64, graph_entries=1_000_000,
+                    graph_work=100_000_000, scalar_bits=16_384, scalar_work=10**12,
+                    maximum_steps=256, maximum_halvings=16, maximum_expansions=4)
+    if kind.endswith("_long"):
+        expected.update(maximum_noise=16, remainder="Adaptive", round_coefficients=True,
+                        column_cutoff_bits=16)
+    settings = row.get("configuration")
+    assert isinstance(settings, dict) and settings.keys() == expected.keys() | {"maximum_step"}, (
+        row["case"], "missing or unexpected integration settings")
+    for name, value in expected.items():
+        actual = settings[name]
+        assert type(actual) is type(value) and actual == value, (row["case"], name)
+    for counter in ("graph_work", "scalar_work"):
+        assert row[counter] <= settings[counter], (row["case"], counter)
+    cap = horizon(kind)[1]
+    assert decode(row, settings["maximum_step"]) == (cap, cap), (row["case"], "maximum_step")
+
+
 def validate(rows, expected_solver=None):
     """Check one producer's full corpus, exact bounds and pinned adapter settings.
 
     An explicit expected solver binds a preflight or measurement block to its process.
-    Other labeled producers can use the common analytic oracle with either encoding.
+    Only standalone analytic checks accept an entire historical Hyperdynamics
+    transcript without settings. Other producers may use the common analytic oracle.
     """
     names = {f"{kind}_{'box' if box else 'point'}": (kind, box) for kind, box in CASES}
     assert len(rows) == len(names), "missing/duplicate corpus records"
     assert {row["case"] for row in rows} == set(names), "wrong corpus"
     solver = rows[0]["solver"] if expected_solver is None else expected_solver
+    assert isinstance(solver, str) and solver.strip(), "missing certificate producer"
+    require_settings = expected_solver is not None or any("configuration" in row for row in rows)
     result = []
     for row in rows:
         kind, box = names[row["case"]]
@@ -188,6 +238,7 @@ def validate(rows, expected_solver=None):
             if solver == "hyperdynamics":
                 method = "affine_noise" if kind.endswith("_long") else "cartesian"
                 assert row.get("method") == method, "wrong evolution method"
+                validate_configuration(row, kind, require_settings)
         assert row["status"] == "certified"
         assert type(row["pieces"]) is int and 0 < row["pieces"] <= 256
         assert decode(row, row["start"]) == (0, 0)
@@ -221,8 +272,10 @@ def main():
     args = parser.parse_args()
     output = []
     for path in args.records:
-        rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
-        output.extend(validate([row for row in rows if row.get("kind", "certificate") == "certificate"]))
+        rows = [row for row in read_transcript(path) if row.get("kind", "certificate") == "certificate"]
+        output.extend(validate(rows))
+        if rows[0]["solver"] == "hyperdynamics" and "configuration" not in rows[0]:
+            print(f"{path}: historical transcript, integration settings unverified", file=sys.stderr)
     print(json.dumps(output, indent=2))
 
 
