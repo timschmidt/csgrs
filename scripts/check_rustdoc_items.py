@@ -20,6 +20,11 @@ from pathlib import Path
 import sys
 
 
+def automatically_derived(item):
+    """Match the compiler marker in Rust 1.88 text or current structured attributes."""
+    return any(attr in ("automatically_derived", "#[automatically_derived]") for attr in item["attrs"])
+
+
 def item_coverage(report, sources, *, fields_only=False):
     """Count local declarations and anonymous records, attributing trait members via impl item IDs."""
     if report["includes_private"] is not True:
@@ -36,7 +41,7 @@ def item_coverage(report, sources, *, fields_only=False):
             implementation = inner.get("impl") if isinstance(inner, dict) else None
             if implementation is None or implementation["trait"] is None:
                 continue
-            role = ("derived trait member" if "automatically_derived" in item["attrs"]
+            role = ("derived trait member" if automatically_derived(item)
                     else "trait implementation member")
             for member in implementation["items"]:
                 trait_members[str(member)] = role

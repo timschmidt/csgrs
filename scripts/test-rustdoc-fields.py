@@ -3,6 +3,7 @@
 
 import json
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -32,6 +33,34 @@ class IntroductionTests(unittest.TestCase):
             self.assertIsNone(check_introduction(page))
             page.write_text(start + intro + '\nOne Visit\non a curve.' + end)
             self.assertEqual(check_introduction(page), f"{page} repeats its introduction")
+
+    def test_flags_overloads_follow_the_trait(self):
+        """Rust 1.88 and 1.100 assign the same Output anchor to different operators."""
+        script = Path(__file__).with_name("test-voxelis-rustdoc.py")
+        check = runpy.run_path(str(script))["check_page"]
+        expected = {"BitAnd::Output": "associatedtype.Output", "BitOr::Output": "associatedtype.Output"}
+        intro = '<details class="top-doc"><p>VTM encoding.</p><table>'
+        first = '<tr><td><a href="#impl-BitAnd-for-Flags">BitAnd::Output</a></td><td>Both bits.</td></tr>'
+        second = '<tr><td><a href="#impl-BitOr-for-Flags">BitOr::Output</a></td><td>Either bit.</td></tr>'
+        body = ('</table></details><details><section class="impl" id="impl-BitAnd-for-Flags"></section>'
+                '<section class="associatedtype trait-impl" id="associatedtype.Output-2"></section></details>'
+                '<details><section class="impl" id="impl-BitOr-for-Flags"></section>'
+                '<section class="associatedtype trait-impl" id="associatedtype.Output"></section></details>')
+        with tempfile.TemporaryDirectory() as folder:
+            page = Path(folder) / "struct.Flags.html"
+            page.write_text(intro + first + second + body)
+            check(page, expected, private=False)
+            for broken in [
+                first.replace("#impl-BitAnd-for-Flags", "#associatedtype.Output"),
+                first.replace("#impl-BitAnd-for-Flags", "#impl-BitOr-for-Flags"),
+                first.replace("Both bits.", ""), first + first, "",
+            ]:
+                with self.subTest(broken=broken), self.assertRaises(ValueError):
+                    page.write_text(intro + broken + second + body)
+                    check(page, expected, private=False)
+            page.write_text(intro + first + second + body.replace("associatedtype.Output-2", "method.fmt"))
+            with self.assertRaisesRegex(ValueError, "signature"):
+                check(page, expected, private=False)
 
     def test_export_with_intra_doc_link(self):
         """A linked code span contributes just its visible text to the summary."""
@@ -89,6 +118,15 @@ class DerivedMethodTests(unittest.TestCase):
             '</section></summary><div class="docblock">Equality <code>==</code>. '
             '<a href="#">Read more</a></div></details>'
         )
+
+    def test_rust_188_derive_marker(self):
+        """Format 45 surrounds the derive marker with attribute syntax."""
+        expected = derived_methods(self.report)
+        self.report["index"]["2"]["attrs"] = ["#[automatically_derived]"]
+        self.assertEqual(derived_methods(self.report), expected)
+        self.report["index"]["2"]["attrs"] = ['#[doc = "automatically_derived"]']
+        with self.assertRaisesRegex(ValueError, "no automatically derived methods"):
+            derived_methods(self.report)
 
     def test_match_source_and_trait_within_one_method(self):
         """Sibling documentation and another overload cannot cover the derived method."""
@@ -166,6 +204,9 @@ class DerivedMethodTests(unittest.TestCase):
             # Fieldless derives inherit the default method defined in core.
             page.write_text(self.method + extra.replace("geometry/root.rs", "core/cmp.rs"))
             self.assertEqual(check_pages(pages, directory), [])
+            page.write_text(self.method + extra.replace("assert_fields_are_eq", "assert_receiver_is_total_eq"))
+            error, = check_pages(pages, directory)
+            self.assertIn("unexpected local Eq::assert_receiver_is_total_eq", error)
 
     def test_hidden_signature_has_no_description(self):
         """A hidden compiler method with only a stability notice remains undocumented."""
@@ -359,6 +400,36 @@ class DerivedMethodTests(unittest.TestCase):
         return ('<section id="variant.Known" class="variant"></section>'
                 '<span id="variant.Known.field.0" class="section-header"></span>'
                 '<section id="variant.Other" class="variant"></section>' + html)
+
+    def test_rust_188_hidden_eq_checks(self):
+        """The older Eq derive emits a local method even for a fieldless enum."""
+        name = "assert_receiver_is_total_eq"
+        html = self.eq_reference_fixture().replace("assert_fields_are_eq", name)
+        index = self.report["index"]
+        index["2"]["attrs"] = ["#[automatically_derived]"]
+        index["3"].update(name=name, attrs=["#[doc(hidden)]"])
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            page = root / "geometry/root/enum.Root.html"
+            page.parent.mkdir(parents=True)
+            inventory = root / "private.json"
+            page.write_text(html)
+            inventory.write_text(json.dumps(self.report))
+            result = reference([inventory], root)
+            self.assertIn("#method.assert_receiver_is_total_eq-2", result)
+            self.assertIn("`Known.0`", result)
+            self.assertNotIn("assert_fields_are_eq", result)
+            index["9"]["inner"]["variant"]["kind"] = "plain"
+            inventory.write_text(json.dumps(self.report))
+            with self.assertRaisesRegex(ValueError, "field anchors"):
+                reference([inventory], root)
+            page.write_text(html.replace('<span id="variant.Known.field.0" class="section-header"></span>', ""))
+            self.assertIn("no fields", reference([inventory], root))
+            self.assertEqual(len(check_pages(derived_methods(self.report), root / "geometry")), 1)
+            index["3"]["attrs"] = []
+            inventory.write_text(json.dumps(self.report))
+            with self.assertRaisesRegex(ValueError, "changed Eq"):
+                reference([inventory], root)
 
     def test_eq_reference_requires_the_actual_unique_signature(self):
         """Link a compiler check to the right owner, source, payload and section."""
@@ -602,6 +673,8 @@ class FieldCoverageTests(unittest.TestCase):
                          [("impl", 2), ("use", 1)])
         self.assertEqual(next(row for row in result["missing"] if row["name"] == "clone")["source"],
                          "<unknown>")
+        index["8"]["attrs"] = ["#[automatically_derived]"]
+        self.assertEqual(item_coverage(self.report, set()), result)
 
     def test_renamed_reexport_docs_belong_to_the_binding(self):
         """Rustdoc stores the exposed name in the use payload, including for a private source module."""

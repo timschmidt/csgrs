@@ -214,6 +214,43 @@ That catches some mixed builds. Inherited default methods sourced from
 `core` are distinct from locally generated checks. A clean result alone
 cannot establish that all inputs came from the same configuration.
 
+Rust 1.88 emits `#[automatically_derived]` as text in JSON and generates
+`Eq::assert_receiver_is_total_eq` even for some fieldless types. Later
+compilers can emit `automatically_derived` and `Eq::assert_fields_are_eq`.
+The companion uses each actual member name and identifies empty bodies
+on the older fieldless derives.
+
+### Checking the generated VTM flag reference
+
+Run from the repository root with the locked Hypervoxel dependencies
+available. The checker reads the private tuple field and generated trait
+members from JSON. It checks their explanations on the public and private
+`Flags` pages. Overloaded formatters and operator outputs link to their
+implementations because Rustdoc can number the signatures differently
+across compiler versions. The private field has no public anchor.
+
+```sh
+(
+    set -eu
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
+    export CARGO_TARGET_DIR="$work/target"
+    export RUSTDOCFLAGS="-Dwarnings"
+    set -- --frozen --manifest-path crates/hypervoxel/Cargo.toml -p voxelis --lib --all-features
+    cargo +nightly rustdoc "$@" -- -Zunstable-options --document-private-items --output-format json
+    cp "$CARGO_TARGET_DIR/doc/voxelis.json" "$work/voxelis.json"
+    cargo +nightly doc "$@" --no-deps --document-private-items
+    mv "$CARGO_TARGET_DIR/doc" "$work/private"
+    cargo +nightly doc "$@" --no-deps
+    python3 -B scripts/test-voxelis-rustdoc.py "$work/voxelis.json" \
+        "$CARGO_TARGET_DIR/doc/voxelis" "$work/private/voxelis"
+)
+```
+
+This checks the table, visibility and destinations. Review the text
+against the locked generator and the file reader separately. The
+direct item and field inventories still report missing attachments.
+
 ### Checking expanded test functions
 
 Rustdoc JSON with `cfg(test)` can include test helpers while omitting
@@ -44462,6 +44499,61 @@ Two processes passed ten pairs apiece, then all 21 driver tests passed.
 Local evidence branch `rustdoc-voxel-workloads-20261221` at
 `405bfe003ae5e948842088b4a91ab0c3766fb9d4` retains `docs/evidence/2026-12-21-voxel-workloads`
 (79 files, 607,540 bytes, digest `c1a325e9b746201930e9f8947e3f27d7cb6bd35a887b24486f44c1cece2bef46`).
+
+## VTM flag members and older compiler inventories (21 December 2026)
+
+At `0888985c2eb3d61766b44d4a4a510a4c9729ed76`, VTM 1.0 accepted the two big-endian
+words zero and one. The type's overview lacked individually linked
+explanations. The default package documentation omitted the feature.
+Updated `crates/hypervoxel/voxelis/Cargo.toml` to request all features
+on docs.rs. The public and private `Flags` pages now explain field zero
+and the 18 generated trait members in
+`crates/hypervoxel/voxelis/src/io/flags.rs`. Checked bitflags 2.11.1
+storage, formatting, operators, name and value iterators against its
+source and the VTM reader and writer. The VTM-only compiler expansion
+matched the parent after removing documentation attributes.
+
+`crates/hypervoxel/voxelis/tests/vtm.rs` now distinguishes equality
+with the empty set from containing it. All 65,536 words went through
+the reader with an invalid depth byte. Only zero and one consumed
+that byte. The other words returned InvalidData at the flag boundary
+(P6, P35–P37). Checked retained high bits, subtraction and all four
+format examples.
+
+`scripts/test-voxelis-rustdoc.py` checks both visibility modes against
+the compiler's private tuple and trait definitions. The initial numbered
+operator links led to different traits under Rust 1.88. The references
+now link to the enclosing implementations for overloaded signatures.
+The check passed VTM alone, with defaults and with all features on
+Rust 1.100, plus all features on 1.88 and 1.101 nightly. The guide
+command also passed with a fresh target. The hosted service was not run.
+
+Reproduced missing derives and missed mixed-build errors in
+`scripts/check_rustdoc_items.py` and `scripts/check_rustdoc_derived.py`
+with Rustdoc format 45. Both now recognize the textual derive marker.
+`scripts/document_rustdoc_generated.py` also explains the older hidden
+equality assertions. Checked the seven older methods, including four
+fieldless bodies, and three nightly methods. Annotating copies preserved
+the raw failures byte for byte. Both mixed inventories failed as expected.
+The 32 tests in `scripts/test-rustdoc-fields.py` and six expanded test
+inventory cases passed.
+
+All-feature scans still count 742 of 800 directly documented items.
+The remaining 39 derived methods have rendered prose. The 19 bitflags
+items have checked explanations on the type and still lack individual
+attachments. Neither the type reference nor the hidden compiler notes
+change raw coverage.
+
+Passed 156 native all-feature tests, 154 tests with VTM, statistics
+and greedy timings, 13 downstream exporter, voxelizer and headless
+viewer tests, 30–33 doctests per feature configuration, expanded VTM
+test inventories, Voxelis Clippy and nested formatting. Used private
+ALSA development files after reproducing missing metadata. Full
+workflow checks were waived.
+
+Local evidence branch `rustdoc-vtm-docs-20261221` at
+`b3555d56839b1202bcbdb1c67c68481f2c6d1129` retains `docs/evidence/2026-12-21-vtm-docs`
+(72 files, 328,767 bytes, digest `5e364bd64f40b1bcca280b8424aa5edfc2617312cb0807c8cb4980d31738a117`).
 
 ## Next work
 

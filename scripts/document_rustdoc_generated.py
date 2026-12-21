@@ -21,10 +21,9 @@ import tempfile
 import tomllib
 from urllib.parse import quote
 
-from check_rustdoc_derived import MemberDocs, derived_definitions
+from check_rustdoc_derived import EQ_CHECKS, MemberDocs, derived_definitions
 
 
-EQ = ("core::cmp::Eq", "assert_fields_are_eq")
 DESCRIBE = "wasm_bindgen::describe::WasmDescribe"
 VECTOR = "wasm_bindgen::convert::traits::Vector"
 MEMBERS = {
@@ -165,7 +164,7 @@ class NoteLocations(MemberDocs):
 def inline_note(anchor, note, compiler_check):
     """Render the companion's code spans and mark its provenance outside docblocks."""
     if compiler_check:
-        context = ("The compiler checks these bounds at compile time. This hidden method returns unit "
+        context = ("The compiler checks field types at compile time. This hidden method returns unit "
                    "without comparing values or proving geometric equivalence. "
                    "Numbers denote tuple positions.")
     else:
@@ -274,7 +273,7 @@ def crate_notes(report, root, annotations):
         pages = defaultdict(list)
         for page, key, owner, member in derived_definitions(report, kind):
             pair = key[1:3]
-            if pair == EQ or (crate == "csgrs" and pair in MEMBERS):
+            if pair in EQ_CHECKS or (crate == "csgrs" and pair in MEMBERS):
                 pages[page].append((key, owner, member))
         for page, entries in pages.items():
             path = root / crate / page
@@ -293,14 +292,18 @@ def crate_notes(report, root, annotations):
                 title = "::".join(info["path"])
                 if (trait, name) in rows[title]:
                     raise ValueError(f"{title} duplicate {trait}::{name}")
-                if (trait, name) == EQ:
-                    if {"other": "#[doc(hidden)]"} not in member["attrs"]:
+                if (trait, name) in EQ_CHECKS:
+                    if not any(attr in ("#[doc(hidden)]", {"other": "#[doc(hidden)]"})
+                               for attr in member["attrs"]):
                         raise ValueError(f"{title} changed Eq field assertion")
                     names = eq_fields(index, index[owner])
-                    if not names:
+                    if not names and name == "assert_fields_are_eq":
                         raise ValueError(f"{title} field assertion without fields")
                     check_field_anchors(title, names, parser)
-                    note = "Requires `Eq` for the types of " + ", ".join(f"`{n}`" for n in names) + "."
+                    if names:
+                        note = "Requires `Eq` for the types of " + ", ".join(f"`{n}`" for n in names) + "."
+                    else:
+                        note = "This type has no fields. The derived method has an empty body."
                 else:
                     if info["path"][1] != "wasm":
                         raise ValueError(f"{title} outside the reviewed bindings")
@@ -308,12 +311,12 @@ def crate_notes(report, root, annotations):
                     note = binding_note(info["kind"], trait, name)
                 if annotations is not None:
                     annotations[Path(crate) / page].append((
-                        parser.locations[anchor], inline_note(anchor, note, (trait, name) == EQ)
+                        parser.locations[anchor], inline_note(anchor, note, (trait, name) in EQ_CHECKS)
                     ))
                 url = quote(f"{crate}/{page.as_posix()}") + "#" + quote(anchor)
                 rows[title][trait, name] = (url, note)
     for title, entries in rows.items():
-        bindings = set(entries) - {EQ}
+        bindings = set(entries) - EQ_CHECKS
         if bindings and bindings != MEMBERS:
             raise ValueError(f"{title} incomplete binding family")
     return rows
@@ -337,19 +340,19 @@ def reference(inventories, root, *, annotated_root=None):
     lines = ["% Generated Rust members", "",
              "Each link opens the defining signature in the supplied Rustdoc build. "
              "These supplementary notes are separate from the prose on those pages.", ""]
-    checks = [title for title in sorted(rows) if EQ in rows[title]]
+    checks = sorted((title, pair) for title, entries in rows.items() for pair in entries if pair in EQ_CHECKS)
     if checks:
         lines.extend(["# Compiler checks for derived equality", "",
-                      "Rust generates the hidden, unstable `Eq::assert_fields_are_eq` method "
-                      "to check field types at compile time. It returns unit and never compares "
+                      "Rust generates hidden methods on `Eq` implementations to check field "
+                      "types at compile time. Each method returns unit and never compares "
                       "two values. The check covers payloads of every variant. It cannot prove "
                       "the laws of a handwritten `PartialEq` or establish geometric equivalence. "
                       "The field names below refer to the linked owner. Numbers are tuple positions.", ""])
-        for crate, owners in groupby(checks, key=lambda title: title.split("::")[0]):
+        for crate, owners in groupby(checks, key=lambda row: row[0].split("::")[0]):
             lines.extend([f"## `{crate}`", ""])
-            for title in owners:
-                url, note = rows[title][EQ]
-                lines.append(f"- [`{title}::assert_fields_are_eq`]({url}) — {note}")
+            for title, pair in owners:
+                url, note = rows[title][pair]
+                lines.append(f"- [`{title}::{pair[1]}`]({url}) — {note}")
             lines.append("")
     exports = [title for title in sorted(rows) if MEMBERS.issubset(rows[title])]
     if exports:

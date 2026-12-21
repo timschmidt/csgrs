@@ -21,8 +21,15 @@ fn vtm_flags_preserve_the_header_word_and_reject_reserved_bits() {
         assert_eq!(flags.bits(), word);
         assert_eq!(Flags::from_bits(word), (word <= 1).then_some(flags));
         assert_eq!(Flags::from_bits_truncate(word).bits(), word & 1);
+        assert!(flags.contains(Flags::NONE));
+        assert_eq!(flags == Flags::NONE, word == 0);
+        assert_eq!(flags | Flags::NONE, flags);
         assert_eq!(flags.contains(Flags::COMPRESSED), word & 1 != 0);
         assert_eq!((flags - Flags::COMPRESSED).bits(), word & !1);
+        assert_eq!(
+            (flags - Flags::from_bits_retain(0xa000)).bits(),
+            word & !0xa000
+        );
         assert_eq!((!flags).bits(), !word & 1);
         assert_eq!((flags ^ Flags::COMPRESSED).bits(), word ^ 1);
         assert_eq!((flags | Flags::COMPRESSED).bits(), word | 1);
@@ -61,6 +68,29 @@ fn vtm_flags_distinguish_declared_names_and_iteration() {
     assert_eq!(format!("{flags:o}"), "120001");
     assert_eq!(format!("{flags:x}"), "a001");
     assert_eq!(format!("{flags:X}"), "A001");
+    let raw = Flags::from_bits_retain(0x000f);
+    assert_eq!(format!("{raw:b} {raw:o} {raw:x} {raw:X}"), "1111 17 f F");
+}
+
+/// Reject each reserved flag at the 16-byte header boundary, even when
+/// compression is set. Only the two valid words can advance to the depth.
+#[cfg(feature = "numeric_voxel_impls")]
+#[test]
+fn vtm_encoding_is_validated_before_reading_depth() {
+    use std::io::ErrorKind::InvalidData;
+    use voxelis::io::import::read_vtm;
+
+    let mut frame = *b"VoxTreeModel\x01\x00\x00\x00\xff";
+    for word in 0..=u16::MAX {
+        frame[14..16].copy_from_slice(&word.to_be_bytes());
+        let mut reader = &frame[..];
+        let error = read_vtm::<u8>(&mut reader, 4096, Default::default())
+            .err()
+            .unwrap();
+        assert_eq!(error.kind(), InvalidData, "word {word:#06x}");
+        // The depth byte is deliberately invalid, so both paths fail.
+        assert_eq!(reader.len(), usize::from(word > 1), "word {word:#06x}");
+    }
 }
 
 /// Both u32 input adapters must consume exactly the current field, including

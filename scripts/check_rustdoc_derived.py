@@ -28,6 +28,15 @@ import os
 from pathlib import Path
 import sys
 
+from check_rustdoc_items import automatically_derived
+
+
+EQ_CHECKS = frozenset({
+    ("core::cmp::Eq", "assert_receiver_is_total_eq"),
+    ("core::cmp::Eq", "assert_fields_are_eq"),
+})
+"""Compiler field checks emitted by the older and current Eq derives."""
+
 
 class MemberDocs(HTMLParser):
     """Collect linked trait signatures and prose, including bare sections."""
@@ -154,13 +163,15 @@ class MemberDocs(HTMLParser):
         core, so the trait link alone does not identify a local definition.
         """
         roots = {"/src/" + source.split("/")[2] + "/" for source, *_ in expected}
-        known = {source for source, trait, method, _ in expected
-                 if trait == "core::cmp::Eq" and method == "assert_fields_are_eq"}
+        known = {(source, method) for source, trait, method, _ in expected
+                 if (trait, method) in EQ_CHECKS}
         for source, link, *_ in self.members:
-            if (link.endswith("/core/cmp/trait.Eq.html#method.assert_fields_are_eq")
+            method = link.rsplit(".", 1)[-1]
+            if (("core::cmp::Eq", method) in EQ_CHECKS
+                    and link.endswith("/core/cmp/trait.Eq.html#method." + method)
                     and any(root in source for root in roots)
-                    and not any(source.endswith(path) for path in known)):
-                yield source
+                    and not any(method == name and source.endswith(path) for path, name in known)):
+                yield method, source
 
     @classmethod
     def read(cls, path, *, associated_types):
@@ -180,7 +191,7 @@ def derived_definitions(report, kind):
     source_root = Path(root["span"]["filename"]).parent
     sources = {}
     for item in index.values():
-        if item["crate_id"] != root["crate_id"] or "automatically_derived" not in item["attrs"]:
+        if item["crate_id"] != root["crate_id"] or not automatically_derived(item):
             continue
         if "impl" not in item["inner"]:
             continue
@@ -247,8 +258,8 @@ def check_pages(pages, directory, *, associated_types=False):
             continue
         parser = MemberDocs.read(path, associated_types=associated_types)
         if not associated_types:
-            for location in parser.unexpected_eq(expected):
-                errors.append(f"{page} unexpected local Eq::assert_fields_are_eq at {location}")
+            for method, location in parser.unexpected_eq(expected):
+                errors.append(f"{page} unexpected local Eq::{method} at {location}")
         for (source, trait, method, types), count in sorted(expected.items()):
             matches = list(parser.matches(source, trait, method, types))
             signatures = len(matches)

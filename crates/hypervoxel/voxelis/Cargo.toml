@@ -18,6 +18,9 @@ categories = [
 ]
 rust-version = "1.88"
 
+[package.metadata.docs.rs]
+all-features = true
+
 [features]
 default = ["numeric_voxel_impls"]
 numeric_voxel_impls = ["dep:fastnoise-lite"]
