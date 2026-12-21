@@ -252,7 +252,7 @@ pub fn ring2_facts_with_policy(points: &[Point2], policy: PredicatePolicy) -> Ri
 /// Build structural facts for an indexed closed polygonal ring with an explicit
 /// policy.
 /// Returns None for any out-of-range index; otherwise retains the supplied
-/// order/repetitions and the same receipt-loss behavior as [`ring2_facts_with_policy`].
+/// order/repetitions and the same receipt-loss behavior as [`crate::ring2_facts`].
 pub fn indexed_ring2_facts_with_policy(
     points: &[Point2],
     ring: &[usize],
@@ -463,7 +463,7 @@ pub fn classify_point_ring_even_odd_with_policy(
 }
 
 /// Policy-controlled report-bearing variant of
-/// [`classify_point_ring_even_odd_with_policy`].
+/// [`crate::classify_point_ring_even_odd`].
 /// Retains visited edge decisions; the outcome, not the report fields, carries
 /// certainty/stage. A boundary result is a prefix; Unknown publishes no partial report.
 pub fn classify_point_ring_even_odd_report_with_policy(
@@ -496,7 +496,7 @@ pub fn classify_point_indexed_ring_even_odd_with_policy(
 }
 
 /// Policy-controlled report-bearing variant of
-/// [`classify_point_indexed_ring_even_odd_with_policy`].
+/// [`crate::classify_point_indexed_ring_even_odd`].
 /// Checks all indices before classification, preserving order and repetitions.
 /// Report edge indices are positions within `ring`, not indices into `points`.
 pub fn classify_point_indexed_ring_even_odd_report_with_policy(

@@ -316,7 +316,8 @@ pub fn triangulate(
         .map(|outcome| outcome.map(|report| report.triangles))
 }
 
-/// Apply [`triangulate`]'s ring and failure rules and return ear-clipping counters.
+/// Return triangles and counters under the same ring and failure rules as
+/// [`earcut`](crate::earcut()).
 /// The outcome records the weakest predicate certainty consumed by normalization
 /// and clipping. The counters describe work performed during triangulation.
 pub fn triangulate_report(

@@ -850,7 +850,7 @@ fn classify_ray_triangle3_intersection_report_impl(
 
 /// Return the ray report's coarse relation, preserving the outer outcome receipt.
 ///
-/// Uses [`classify_ray_triangle3_intersection_report_with_policy`], including its
+/// Uses [`crate::classify_ray_triangle3_intersection_report`], including its
 /// strict-first retry, candidate construction, coplanar convention, and panic paths.
 /// This is not a construction-free classifier.
 pub fn classify_ray_triangle3_intersection_with_policy(

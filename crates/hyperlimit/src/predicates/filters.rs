@@ -46,7 +46,7 @@ pub fn classify_ball_sign_with_policy(
 ///
 /// `Some` contains a Decided outcome, which can be Approximate; inspect its
 /// certainty before using it as proof. `None` merges invalid-radius and
-/// inconclusive cases. Use [`classify_ball_sign_with_policy`] to distinguish
+/// inconclusive cases. Use [`crate::classify_ball_sign`] to distinguish
 /// their Unsupported and RealRefinement hints.
 pub fn certified_ball_sign_with_policy(
     center: &Real,

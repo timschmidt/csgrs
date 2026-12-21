@@ -640,7 +640,7 @@ pub fn classify_point_line_with_orientation_and_policy(
 /// `orientation` and `query` must have been derived from the same ordered line
 /// endpoints and query point passed here. An unavailable or inconclusive query
 /// filter enters the same rational/exact-expression resolver as
-/// [`classify_point_line_with_orientation_and_policy`].
+/// [`crate::classify_point_line_with_orientation`].
 /// No endpoint or query association is validated. An absent retained word
 /// query skips that word path rather than reconstructing it from `point`.
 pub fn classify_point_line_with_orientation_and_query_and_policy(
@@ -1002,7 +1002,7 @@ pub fn incircle2d_with_evidence_and_policy(
 ///
 /// Returns the raw determinant with rows a,b,c,d,e and columns
 /// `[x,y,z,x²+y²+z²,1]`. For a nondegenerate defining tetrahedron, an interior
-/// query has the same sign as [`orient3d_with_policy`], an exterior query the
+/// query has the same sign as [`crate::orient3`], an exterior query the
 /// opposite sign, and a sphere point gives Zero. In particular, the ordered
 /// standard tetrahedron gives a negative interior sign. Reversing orientation
 /// reverses the sign. Degeneracy is not rejected, so zero alone does not prove

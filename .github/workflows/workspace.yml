@@ -73,7 +73,15 @@ jobs:
       - name: Build private library documentation for every workspace member
         env:
           RUSTDOCFLAGS: -D warnings
-        run: cargo doc --locked --workspace --lib --all-features --no-deps --document-private-items
+        run: |
+          cargo clean --doc
+          cargo doc --locked --workspace --lib --all-features --no-deps --document-private-items
+      - name: Check rendered Rustdoc links and restore inlined interval member anchors
+        shell: bash
+        run: |
+          indexes=(target/doc/*/index.html)
+          printf '%s\0' "${indexes[@]%/index.html}" |
+            xargs -0 -n 1 -P 4 python3 -B scripts/check_rustdoc_links.py --siblings --repair-interval-links
       - name: Check every member and target
         run: cargo check --locked --workspace --all-targets
 

@@ -174,6 +174,59 @@ Non-library targets, other platforms, feature subsets and function-local
 definitions require their own checks. Read generated and inherited prose in
 context before awarding semantic review credit.
 
+### Checking rendered file links
+
+Use a fresh output directory for each feature and visibility selection.
+An old file left by an earlier build can conceal a missing destination.
+Pass the individual crate directories including their `index.html` to
+`scripts/check_rustdoc_links.py`.
+
+```sh
+(
+set -eu
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+export CARGO_TARGET_DIR="$work"
+RUSTDOCFLAGS="-D warnings" cargo doc --frozen --no-deps --lib \
+    --all-features --document-private-items -p hyperlimit -p hypertri
+python3 scripts/check_rustdoc_links.py \
+    "$CARGO_TARGET_DIR/doc/hyperlimit" "$CARGO_TARGET_DIR/doc/hypertri"
+)
+```
+
+Repeat for public pages. A renamed function in a private module can have
+different link targets in those two builds. Check the public name on both.
+For example, `crate::orient3` reaches the published predicate from the
+definition and the inlined copy. Relative paths in included Markdown
+resolve against the HTML page. Link repository files through the project
+tree and keep runnable examples relative to the package working directory.
+
+The checker scans static anchors for missing same-crate HTML files, literal
+module destinations such as `self`, and relative Markdown, Rust and STEP
+paths. It checks project `blob/main` file paths against the local checkout.
+Add `--siblings` to check links into other rendered crates that have an
+`index.html` alongside this crate. The check excludes hosted availability,
+unbuilt dependencies, general fragment resolution, missing anchors,
+literal brackets in place of links and the meaning of link labels.
+Exit 1 identifies broken destinations and exit 2 an unusable input.
+
+The private build can direct implementation methods and associated types
+on Hyperlattice's inlined `IntervalArithmetic` page to a nonexistent
+`hyperlattice_interval/foreigntype.backend.html`. Run the following from
+the repository root on fresh output to restore the local member links
+used in the public view.
+
+```sh
+python3 scripts/check_rustdoc_links.py --siblings --repair-interval-links \
+    target/doc/hyperlattice
+```
+
+Only the repair option edits generated HTML. It checks that the foreign
+type page is absent and each local declaration occurs exactly once before
+writing. Missing or duplicate anchors stop the repair. The workspace job
+applies this step and checks all private library pages after rebuilding.
+Running Cargo alone can regenerate the bad links.
+
 ### Checking rendered derived methods
 
 Use `scripts/check_rustdoc_derived.py` with matching private JSON and
@@ -46858,6 +46911,90 @@ Full CI was waived. The repository-wide audit remains open.
 Local evidence branch `rustdoc-hull-verification-20261221` at
 `1d6dbf5f509a9ca40bbe5c2695b8e8413b0af73e` retains `docs/evidence/2026-12-21-hull-verification`
 (48 files, 252,481 bytes, digest `6ae640575d55a5ecaf8e35fb0afe91b6234bbc1e4ba99e2f9a616d9a2a5363ff`).
+
+## Library documentation and rendered links (21 December 2026)
+
+At `065e0571f` the file destinations emitted for several documented
+operations were missing despite successful compiler checks. The owning
+layers are the Rustdoc definitions and reexports, the included HyperBRep
+IO guide and the rendered-page checks (P35–P37). The acceptance case
+follows links in public and private HTML from both the original item
+and its inlined copies. It also checks the selected predicate, failure
+and cancellation contracts (P3, P6, P8 and P9). No geometry code,
+signatures, predicate order or resource policy changed.
+
+Reviewed the affected predicate links in
+`crates/hyperlimit/src/predicates/coplanar.rs`,
+`crates/hyperlimit/src/predicates/filters.rs`,
+`crates/hyperlimit/src/predicates/order.rs`,
+`crates/hyperlimit/src/predicates/orient.rs`,
+`crates/hyperlimit/src/predicates/ring.rs`,
+`crates/hyperlimit/src/predicates/segment.rs`,
+`crates/hyperlimit/src/predicates/triangle.rs` and
+`crates/hyperlimit/src/predicates/triangle_triangle.rs` against their
+exports. Followed the triangulation report to the public function in
+`crates/hypertri/src/earcut.rs`. Traced cooperative cancellation from
+`crates/hypersolve/src/work_budget.rs` through Hypercurve's reexport.
+The token describes shared irreversible cancellation, callback execution
+and the need to leave the cancelled scope for a fresh attempt. Checked
+the included `crates/hyperbrep-io/README.md` against the fixture,
+mapping guide, support code, examples and archive outputs.
+
+The initial scan reported 152 broken page destinations across 55,316
+rendered page instances. Verified all replacements, including 82 in
+Hyperlimit, eight in Hypertri, 60 from the included README and two
+invalid module links on Hypercurve's token page. No same-crate errors
+remained. Repository files resolve in this checkout and at the recorded
+`origin/main`. Hosted availability was not tested.
+
+The separate sibling scan found 114 bad implementation links in the
+private Hyperlattice trait page when the companion docs were present.
+Inlining annotations and a scratch relocation of the trait did not help.
+Kept the sealed trait and all six backend implementations unchanged.
+`scripts/check_rustdoc_links.py` checks the rendered destinations and
+offers an explicit correction for the 19 unique member anchors. Tested
+the exact byte change, idempotence and refusal on ambiguous or missing
+anchors. Added regression fixtures to `scripts/test-rustdoc-fields.py`
+and a fresh private build and scan to `.github/workflows/workspace.yml`.
+Stable Rust 1.100 passed the job's build and scan on 19,821 pages in
+26 crates after restoring the 114 links. A standalone private build
+can still produce these links on Rust 1.95, stable and nightly.
+
+Reconciled all 46 library targets with the inventory table. Rebuilt
+the 26 primary and 20 nested libraries, including eight Wasm targets,
+on nightly `8006091eb` before and after the source changes. Each pass
+included 184 public/private HTML views and 184 ordinary/hidden-inclusive
+private JSON views across default and all features. Direct counts and
+derived inventories matched across revisions.
+
+| Selection | Documented declarations | Named exports | Unnamed exports | Nonderived implementation members | Rendered derived methods, public / private |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Default | 52,970 / 52,971 | 3,969 / 3,969 | 33 / 33 | 1,673 / 1,691 | 8,456 / 13,695 |
+| All features | 63,457 / 63,458 | 4,680 / 4,680 | 34 / 34 | 2,309 / 2,327 | 11,287 / 16,953 |
+
+The missing field and 18 member attachments are generated Voxelis
+flags items. Verified the separate explanations in both views. Derived
+method counts include copies. Also checked 148 rendered associated types
+per all-feature view. Compiler-generated hidden members remain a separate
+inventory. No hidden HTML or general fragment audit was performed.
+
+A serial repeat over populated workspace outputs with explicit external
+documentation roots removed literal bracketed code links observed during
+parallel builds. This is build-specific evidence. The static checker
+cannot detect links rendered as plain text. The full sibling check passed
+on all 184 views and the additional 52 serial views after repair.
+
+Passed ten Rust 1.95 documentation views, 29 doctests, 76 focused tests,
+four extrusion cases with eight nonempty files, workspace formatting,
+44 inventory and link tests, workflow path and gate tests and strict
+pedantic Zizmor. Nested builds recorded the existing external Alumina
+atomic deprecation. The early incomplete JSON read was repeated after
+all outputs were available. Full workflow checks were waived. These
+measurements do not extend line-by-line review to every inventoried item.
+
+Local evidence branch `rustdoc-rendered-links-20261221` at
+`ff3f2a931e88a4bc84898eea522de22b9a54b8b6` retains `docs/evidence/2026-12-21-rendered-links`
+(101 files, 680,633 bytes, digest `776ae81625a19a97434e6df03dc4e522f4443ef3e1df7899b7e02239ba63ac57`).
 
 ## Next work
 

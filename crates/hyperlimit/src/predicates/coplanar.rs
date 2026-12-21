@@ -212,7 +212,7 @@ pub enum TriangleDegeneracy {
 /// stage, starting at `Exact`; terminal approximate zeros remain qualified.
 /// If no nonzero witness exists and some projections remain unresolved, return
 /// the first unresolved outcome. This search order differs from the per-plane
-/// search in [`choose_coplanar_projection_with_policy`].
+/// search in [`crate::choose_coplanar_projection`].
 #[inline]
 pub fn classify_triangle3_degeneracy_with_policy(
     a: &Point3,
@@ -365,7 +365,7 @@ const fn escalation_rank(stage: Escalation) -> u8 {
 ///
 /// Out-of-range indices return a projectionless, fact-free `Unknown`, without a
 /// separate invalid-input reason. Repeated indices are allowed. Valid indices
-/// forward to [`classify_coplanar_triangle_points_with_policy`], including its
+/// forward to [`crate::classify_coplanar_triangle_points`], including its
 /// projection, degeneracy, and receipt limitations.
 pub fn classify_coplanar_triangles_with_policy(
     points: &[Point3],

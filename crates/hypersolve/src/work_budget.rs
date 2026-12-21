@@ -159,8 +159,11 @@ impl WorkBudget {
 
 /// A cooperative request to stop one or more budgeted operations.
 ///
-/// Clones share the request. See the [module documentation](self) for when
-/// cancellation is observed and how it nests.
+/// Clones share one irreversible request. A synchronous budget scope checks
+/// its token before admitting work and before publishing a result. Once a
+/// scope observes cancellation, it and its nested scopes publish no value.
+/// The callback can still run. Retry outside the cancelled scope with a
+/// fresh token. See `hypersolve::work_budget` for the polling rules.
 #[derive(Clone, Debug, Default)]
 pub struct CancellationToken(
     /// Shared one-way flag. Cancelling any clone releases a request visible to all acquire loads.

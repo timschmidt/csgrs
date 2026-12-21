@@ -205,7 +205,7 @@ impl TriangleTriangleClassification {
 
 /// Classify two closed 3D triangles from six borrowed points under `policy`.
 ///
-/// Delegate to [`classify_triangle_triangle3_points_with_policy`], preserving its
+/// Delegate to [`crate::classify_triangle_triangle3_points`], preserving its
 /// aggregate receipt, uncertainty, degeneracy handling, and report limitations.
 pub fn classify_triangle_triangle3_with_policy(
     a0: &Point3,

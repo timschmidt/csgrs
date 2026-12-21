@@ -2,7 +2,7 @@
 
 HyperBRep IO is the pure Rust STEP interchange boundary for the Hyper workspace.
 It owns bounded Part 21 syntax, source-entity accounting, exact unit conversion
-and selected representation mapping. [HyperBRep](../hyperbrep/README.md) owns
+and selected representation mapping. [HyperBRep] owns
 geometry and topology; Hyperreal owns exact scalar arithmetic.
 
 Import and export diagnostics expose their native causes through
@@ -22,7 +22,7 @@ STEP bytes ── explicit read limits ──► Part 21 Exchange
                               exact selected STEP writers + source maps
 ```
 
-The [mapping contract](docs/STEP_MAPPING.md) is the current authority for
+The [mapping contract] is the current authority for
 accepted entities, supported families, units, limits and open work. Selected
 faceted and advanced representations retain holes, directed edges and source
 parameter maps. Supported analytic and spline mappings validate complete
@@ -68,7 +68,7 @@ import preserves explicit vertex identity. Both paths validate the solid
 under the native builder’s rules and retain authored uncertainties as metadata.
 
 Run this example from the `hyperbrep-io` crate directory. The
-[fixture](tests/fixtures/faceted-through-hole.step) describes a box with
+[fixture] describes a box with
 a through hole. The file fits in memory. For untrusted input, bound the
 read itself before passing the bytes to `StepFile::read`.
 
@@ -154,19 +154,31 @@ cargo test --locked -p hyperbrep-io --all-features
 cargo run -p hyperbrep-io --example region_extrusion_step --release -- /tmp/region-step
 ```
 
-The [region extrusion example](examples/region_extrusion_step.rs) strokes a
-line with butt or round caps, extrudes it, and reimports the solid for further
-Boolean operations. Its [modeling code](tests/support/region_extrusion.rs)
-also runs in the acceptance tests. Other examples cover [faceted output](examples/faceted_step.rs),
-[advanced planar import](examples/advanced_step.rs),
-[analytic export](examples/analytic_step.rs),
-[supplied pcurves](examples/supplied_step.rs), [tori](examples/torus_step.rs)
-and [cones](examples/cone_step.rs). Each retains its declared mapping limits.
+The [region extrusion example] strokes a line with butt or round caps in
+both directions, extrudes each region and reimports the solid for further
+Boolean operations. It saves the STEP text and the revalidated native
+archive for each case. The acceptance tests use the same [modeling code].
+Other examples cover [faceted output], [advanced planar import],
+[analytic export], [supplied pcurves], [tori] and [cones].
 
-[Parser review](docs/PARSER_REVIEW.md) records dependency choices;
-[performance notes](PERFORMANCE.md) retain measured costs and their scope.
-Extensions follow the stack [admission protocol](../../docs/admission.md).
-Earlier certification and migration narratives are preserved in the
-[historical README snapshot](docs/history/README-2026-11-09.md). Current mapping
-and implementation status remains in the existing mapping contract and native
-support records, rather than a parallel README ledger.
+The [parser review] records dependency choices. The [performance notes]
+describe measured costs and their scope. Extensions follow the stack
+[admission protocol]. For earlier certification and migration records,
+see the [historical README snapshot]. Consult the [mapping contract]
+for current support.
+
+[HyperBRep]: https://github.com/timschmidt/csgrs/blob/main/crates/hyperbrep/README.md
+[mapping contract]: https://github.com/timschmidt/csgrs/blob/main/crates/hyperbrep-io/docs/STEP_MAPPING.md
+[fixture]: https://github.com/timschmidt/csgrs/blob/main/crates/hyperbrep-io/tests/fixtures/faceted-through-hole.step
+[region extrusion example]: https://github.com/timschmidt/csgrs/blob/main/crates/hyperbrep-io/examples/region_extrusion_step.rs
+[modeling code]: https://github.com/timschmidt/csgrs/blob/main/crates/hyperbrep-io/tests/support/region_extrusion.rs
+[faceted output]: https://github.com/timschmidt/csgrs/blob/main/crates/hyperbrep-io/examples/faceted_step.rs
+[advanced planar import]: https://github.com/timschmidt/csgrs/blob/main/crates/hyperbrep-io/examples/advanced_step.rs
+[analytic export]: https://github.com/timschmidt/csgrs/blob/main/crates/hyperbrep-io/examples/analytic_step.rs
+[supplied pcurves]: https://github.com/timschmidt/csgrs/blob/main/crates/hyperbrep-io/examples/supplied_step.rs
+[tori]: https://github.com/timschmidt/csgrs/blob/main/crates/hyperbrep-io/examples/torus_step.rs
+[cones]: https://github.com/timschmidt/csgrs/blob/main/crates/hyperbrep-io/examples/cone_step.rs
+[parser review]: https://github.com/timschmidt/csgrs/blob/main/crates/hyperbrep-io/docs/PARSER_REVIEW.md
+[performance notes]: https://github.com/timschmidt/csgrs/blob/main/crates/hyperbrep-io/PERFORMANCE.md
+[admission protocol]: https://github.com/timschmidt/csgrs/blob/main/docs/admission.md
+[historical README snapshot]: https://github.com/timschmidt/csgrs/blob/main/crates/hyperbrep-io/docs/history/README-2026-11-09.md

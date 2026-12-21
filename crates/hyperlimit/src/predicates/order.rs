@@ -36,7 +36,7 @@ pub fn classify_real_sign_with_policy(
 ///
 /// The returned outcome retains the certainty and escalation stage of the
 /// denominator decision. This is the construction counterpart to
-/// [`classify_real_sign_with_policy`]: downstream exact geometry can reuse one policy
+/// [`crate::classify_real_sign`]: downstream exact geometry can reuse one policy
 /// decision instead of asking `Real` division to repeat the same potentially
 /// expensive refinement for every coordinate.
 ///
@@ -351,7 +351,7 @@ pub fn real_clamp_with_policy(
 /// Compare two 2D points lexicographically by `(x, y)` with an explicit policy.
 ///
 /// Compares x first and y only after a decided Equal x. An Unknown x stops
-/// immediately even if y could prove inequality; use [`point2_equal_with_policy`]
+/// immediately even if y could prove inequality; use [`crate::point2_equal`]
 /// for the unordered coordinate-equality question. Receipts join only consumed
 /// comparisons, retaining approximate qualification. Certified results can
 /// support event queues and canonicalization; no polygon or sweep topology is
@@ -462,11 +462,11 @@ fn coordinates_equal(pairs: &[(&Real, &Real)], policy: PredicatePolicy) -> Predi
 /// Compare two 3D points lexicographically by `(x, y, z)` with an explicit
 /// policy.
 ///
-/// This is the 3D counterpart to [`compare_point2_lexicographic_with_policy`].
+/// This is the 3D counterpart to [`crate::compare_point2_lexicographic`].
 /// Only Equal advances to the next coordinate; a non-equal result or Unknown
 /// stops. Successful comparisons join consumed certainty/stages, so approximate
 /// equality of earlier coordinates qualifies the final order too. This ordered
-/// question differs from [`point3_equal_with_policy`]'s search for any inequality.
+/// question differs from [`crate::point3_equal`]'s search for any inequality.
 pub fn compare_point3_lexicographic_with_policy(
     left: &Point3,
     right: &Point3,
@@ -515,7 +515,7 @@ pub fn compare_point3_lexicographic_with_policy(
 /// predicate escalation policy.
 ///
 /// Point equality compares exact Real coordinate values under a decision policy.
-/// Keeping the 3D form beside [`point2_equal_with_policy`] gives callers a direct semantic
+/// Keeping the 3D form beside [`crate::point2_equal`] gives callers a direct semantic
 /// API for vertex identity and normal-row deduplication instead of requiring a
 /// zero-radius sphere classification.
 /// A certified unequal coordinate suffices; equality requires every coordinate.

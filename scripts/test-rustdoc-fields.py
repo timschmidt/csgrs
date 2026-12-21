@@ -14,6 +14,81 @@ from document_rustdoc_generated import DESCRIBE, VECTOR, binding_note, check_bin
 from check_rustdoc_fields import field_coverage
 from check_rustdoc_html import check_introduction
 from check_rustdoc_items import item_coverage
+from check_rustdoc_links import BLOB, check_crate, repair_interval_links
+
+
+class RenderedLinkTests(unittest.TestCase):
+    """Exercise paths that the compiler accepted but the browser could not follow."""
+
+    def test_inlined_interval_implementation_members(self):
+        """The private build must link each implementation to the inlined declaration."""
+        with tempfile.TemporaryDirectory() as folder:
+            crate = Path(folder) / "hyperlattice"
+            sibling = Path(folder) / "hyperlattice_interval"
+            for root in (crate, sibling):
+                root.mkdir()
+                (root / "index.html").touch()
+            page = crate / "trait.IntervalArithmetic.html"
+            prefix = "../hyperlattice_interval/foreigntype.backend.html"
+            links = (
+                f'<a href="{prefix}#associatedtype.Width">Width</a>'
+                f'<a href="{prefix}#tymethod.width">width</a>'
+            ) * 6
+            width = '<section id="tymethod.width"></section>'
+            declaration = '<section id="associatedtype.Width"></section>'
+            for invalid in ("", width * 2):
+                page.write_text(declaration + invalid + links)
+                with self.assertRaisesRegex(ValueError, "cannot uniquely resolve"):
+                    repair_interval_links(crate)
+                self.assertEqual(page.read_text(), declaration + invalid + links)
+            page.write_text(declaration + width + links)
+            self.assertEqual(len(check_crate(crate, check_siblings=True)[1]), 2)
+            self.assertEqual(repair_interval_links(crate), 12)
+            self.assertEqual(page.read_text(), declaration + width + links.replace(prefix, ""))
+            self.assertEqual(repair_interval_links(crate), 0)
+            self.assertEqual(check_crate(crate, check_siblings=True), (2, []))
+
+    def test_inlined_function_uses_exported_page(self):
+        """A private definition exists only at its own path, even when inlined at the root."""
+        with tempfile.TemporaryDirectory() as folder:
+            crate = Path(folder) / "hyperlimit"
+            child = crate / "predicates"
+            child.mkdir(parents=True)
+            (crate / "index.html").write_text('<a href="fn.classify_ball_sign.html">classify</a>')
+            (crate / "fn.classify_ball_sign.html").touch()
+            (child / "fn.classify_ball_sign_with_policy.html").touch()
+            source = child / "fn.certified_ball_sign_with_policy.html"
+            source.write_text('<a href="../fn.classify_ball_sign_with_policy.html">classify</a>')
+            pages, errors = check_crate(crate)
+            self.assertEqual(pages, 4)
+            self.assertEqual(errors, [
+                "hyperlimit/predicates/fn.certified_ball_sign_with_policy.html: "
+                "missing local page hyperlimit/fn.classify_ball_sign_with_policy.html"
+            ])
+            source.write_text('<a href="../fn.classify_ball_sign.html?mode=all#examples">use</a>')
+            self.assertEqual(check_crate(crate), (4, []))
+
+    def test_included_markdown_and_module_links(self):
+        """A repository file does not accompany the HTML copy of a README."""
+        with tempfile.TemporaryDirectory() as folder:
+            repo = Path(folder)
+            (repo / "guide.md").touch()
+            crate = repo / "doc" / "example"
+            crate.mkdir(parents=True)
+            with self.assertRaisesRegex(ValueError, "missing a crate index"):
+                check_crate(crate)
+            index = crate / "index.html"
+            for target in ("guide.md", "self", BLOB + "missing.md"):
+                with self.subTest(target=target):
+                    index.write_text(f'<a href="{target}">guide</a>')
+                    self.assertEqual(len(check_crate(crate, repo)[1]), 1)
+            index.write_text(
+                f'<a href="{BLOB}guide.md">guide</a>'
+                '<!-- <a href="missing.html">comment</a> -->'
+                '<a href="../other/index.html">dependency</a>'
+                '<a href="#examples">local</a>'
+            )
+            self.assertEqual(check_crate(crate, repo), (1, []))
 
 
 class IntroductionTests(unittest.TestCase):

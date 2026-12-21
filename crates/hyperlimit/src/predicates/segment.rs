@@ -104,7 +104,7 @@ pub fn classify_point_segment_with_orientation_and_policy(
 ///
 /// Both records must correspond to the supplied current coordinates and ordered
 /// endpoints. Neither association is checked before reuse. Inherits the scheduling
-/// and receipt behavior of [`classify_point_segment_with_orientation_and_policy`].
+/// and receipt behavior of [`crate::classify_point_segment_with_orientation`].
 pub fn classify_point_segment_with_orientation_and_query_and_policy(
     a: &Point2,
     b: &Point2,
@@ -292,7 +292,7 @@ pub fn point_on_segment_with_policy(
 /// Map retained-line classification to closed membership, preserving its outcome metadata.
 ///
 /// Inherits the matching-source precondition of
-/// [`classify_point_segment_with_orientation_and_policy`].
+/// [`crate::classify_point_segment_with_orientation`].
 pub fn point_on_segment_with_orientation_and_policy(
     a: &Point2,
     b: &Point2,
@@ -313,7 +313,7 @@ pub fn point_on_segment_with_orientation_and_policy(
 /// Map retained line/query classification to closed membership with the same receipt.
 ///
 /// Both retained records must match current inputs, as required by
-/// [`classify_point_segment_with_orientation_and_query_and_policy`].
+/// [`crate::classify_point_segment_with_orientation_and_query`].
 pub fn point_on_segment_with_orientation_and_query_and_policy(
     a: &Point2,
     b: &Point2,
@@ -342,7 +342,7 @@ pub fn point_on_segment_with_orientation_and_query_and_policy(
 /// Map fact-assisted classification to closed membership, preserving its receipt or Unknown.
 ///
 /// Facts must match the supplied endpoints; see
-/// [`classify_point_segment_with_policy_and_facts`] for the trusted degeneracy shortcut.
+/// [`crate::classify_point_segment_with_facts`] for the trusted degeneracy shortcut.
 pub fn point_on_segment_with_policy_and_facts(
     a: &Point2,
     b: &Point2,
