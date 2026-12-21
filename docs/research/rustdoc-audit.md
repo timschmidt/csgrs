@@ -363,9 +363,10 @@ Use `--exports` with matching private HTML to include inlined copies.
 For example, both `perf_atlas::Heap` and `perf_atlas::memory::Heap`
 then have a note beside the field check. With `--annotated-root` it also
 copies the HTML tree and places a labelled note beside each matching
-signature in that copy. The original pages stay unchanged. Omit the
-option to produce Markdown alone. Both modes require Python 3.11 or
-newer.
+signature in that copy. The original pages stay unchanged. Use
+`--verify-annotated-root` to recheck an existing copy against the
+original build. Omit both options to produce Markdown alone. These
+commands require Python 3.11 or newer.
 
 Each link targets the defining signature, including the numeric suffix
 that distinguishes one `Abi` from another. The notes list fields checked
@@ -386,12 +387,17 @@ For a smaller build substitute `-p hyperbrep` for `--workspace`.
         --lib --no-deps --document-private-items --output-format json
     mkdir "$work/json"
     cp "$CARGO_TARGET_DIR"/doc/*.json "$work/json/"
+    cargo +nightly doc --frozen -p clap_builder --lib --no-deps --document-private-items
     cargo +nightly doc --frozen --workspace --all-features \
         --lib --no-deps --document-private-items
     python3 -B scripts/document_rustdoc_generated.py --exports \
         --annotated-root "$work/annotated" "$CARGO_TARGET_DIR/doc" "$work"/json/*.json > "$work/generated-members.md"
     rustdoc +nightly --edition=2024 -Dwarnings "$work/generated-members.md" \
         -o "$work/annotated"
+    python3 -B scripts/document_rustdoc_generated.py --exports \
+        --verify-annotated-root "$work/annotated" "$CARGO_TARGET_DIR/doc" "$work"/json/*.json \
+        > "$work/verified.md"
+    cmp "$work/generated-members.md" "$work/verified.md"
     echo "$work/annotated/generated-members.html"
 )
 ```
@@ -402,12 +408,22 @@ it. Delete the temporary directory after review. For ordinary private bindings o
 `--document-hidden-items` and include the `csgrs` library with `wasm`
 enabled. A build with neither member family has no companion to render.
 The script rejects ambiguous anchors, incomplete payloads, repeated
-annotation and changes to the reviewed binding ABI. The field list must
-match the rendered field anchors. For tuple variants without individual
-anchors it checks the arity in the variant heading. These checks cannot
+annotation and changes to the reviewed binding ABI. An equality check
+must have the reviewed hidden `fn(&self)` signature in JSON. Every
+variant must have a unique anchor, including empty variants alongside
+payloads. The field list must match the rendered field anchors. For
+tuple variants without individual anchors it checks the arity in the
+variant heading. These checks cannot
 detect every stale build, including changes to field types that preserve
 names and positions. Review the underlying generator and the
 notes again when changing wasm-bindgen.
+
+Verification reconstructs each selected owner page from the original
+HTML and the inventory. It checks the complete text, including the
+position, target and content of every note, one page at a time. Use
+the same `--exports` setting to include the same copies. The command
+leaves both trees unchanged. It checks neither unrelated pages nor the
+rendered Markdown index. The `cmp` above checks the index source.
 
 Run the raw checker separately. Supplementary prose never changes its
 counts. It verifies the displayed member name as well as the trait link.
@@ -420,7 +436,8 @@ Rust 1.88 emits `#[automatically_derived]` as text in JSON and generates
 `Eq::assert_receiver_is_total_eq` even for some fieldless types. Later
 compilers can emit `automatically_derived` and `Eq::assert_fields_are_eq`.
 The companion uses each actual member name and identifies empty bodies
-on the older fieldless derives.
+on fieldless derives. A compiler that inherits the default method
+instead emits no local assertion to document for that owner.
 
 ### Checking the generated VTM flag reference
 
@@ -47982,6 +47999,63 @@ correspondences and the remaining file reviews are open.
 Local evidence branch `rustdoc-parallel-crossings-20261221` at
 `48015079fe2ef82676ee2e42f28a2ca4c0d20f86` retains `docs/evidence/2026-12-21-parallel-crossings`
 (94 files, 573,978 bytes, digest `ad9750bbf1f135c6728ca2103554bd6047ca37b9ff8cd270eca794fed75a0e3e`).
+
+## Generated equality notes and workspace review (21 December 2026)
+
+At `b75c1c810`, reviewed `scripts/document_rustdoc_generated.py` and
+`scripts/check_rustdoc_derived.py` throughout, the relevant inventory
+logic in `scripts/check_rustdoc_items.py` and the affected fixtures
+in `scripts/test-rustdoc-fields.py`. P35–P37 require checking the
+actual generated signatures, their owners and each rendered copy.
+
+The original generator accepted nine changes to the hidden method
+contract and four changes to enum variant anchors. Reproduced a
+changed return type and a renamed empty variant in a copy of real
+compiler output. The tool now checks the hidden receiver, signature,
+generics and body availability, plus all variant and payload anchors.
+The new read-only mode compares selected pages against the original
+build with the expected notes inserted. A missing, moved, duplicated
+or changed note fails verification, including on an inlined alias.
+All 48 tests passed in ordinary and optimized Python.
+
+For a generic enum with one empty variant and two fields of the same
+type, the expansion checks the field type once. On an empty marker
+Rust 1.88 emitted an empty `assert_receiver_is_total_eq` method,
+1.95 and 1.98.1 emitted empty `assert_fields_are_eq` methods and
+nightly `8006091eb` inherited the default. Verified the signature
+and field descriptions against each fixture, including the compiler
+that emits no local marker method.
+
+### Primary workspace libraries
+
+Built all 26 library targets on that nightly with all features and
+warnings denied. The first hidden build lacked local Clap links for
+17 HyperDRC methods. Building the locked dependency before each HTML
+view resolved all 17. The eight crate-specific checks passed.
+Both private JSON inventories had attached prose for all 60,963
+declarations, 2,153 authored trait implementation members, 4,459 named
+exports and 33 unnamed exports. Inherited method descriptions require
+a separate HTML check.
+
+| Rendered view | Derived method appearances | Owner pages with methods | Associated types | Missing descriptions |
+| --- | ---: | ---: | ---: | ---: |
+| Public | 10,793 | 3,336 | 148 | 0 |
+| Private | 15,939 | 5,558 | 148 | 0 |
+| Private with hidden items | 14,236 | 4,571 | 148 | 998 |
+
+All hidden gaps were compiler checks on 997 definitions and the
+`perf_atlas::Heap` copy. The rendered index linked each exactly once
+and had 96 further links for the WebAssembly binding hooks. Verified
+every anchor, the adjacent note and the original text after stripping
+the notes. Raw inventories and failures matched before and after
+annotation. Supplementary explanations remain separate from raw
+coverage. This automated pass leaves semantic review, non-library
+targets, other configurations and nested workspaces open. Full
+workflows were waived.
+
+Local evidence branch `rustdoc-generated-member-notes-20261221` at
+`06d50375147ce72a90dd48285ba4f7f03a354b85` retains `docs/evidence/2026-12-21-generated-member-notes`
+(90 files, 333,328 bytes, digest `cfbe7c023a1ac3a9861542253687fcbcf840b83d9dcbf9e389d57b904bf243ac`).
 
 ## Next work
 

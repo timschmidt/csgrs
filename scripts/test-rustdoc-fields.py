@@ -594,6 +594,13 @@ class DerivedMethodTests(unittest.TestCase):
         member = index["3"]
         member["name"] = "assert_fields_are_eq"
         member["attrs"] = [{"other": "#[doc(hidden)]"}]
+        receiver = {"borrowed_ref": {"lifetime": None, "is_mutable": False, "type": {"generic": "Self"}}}
+        member["inner"]["function"] = {
+            "sig": {"inputs": [["self", receiver]], "output": None, "is_c_variadic": False},
+            "header": {"is_const": False, "is_unsafe": False, "is_async": False, "abi": "Rust"},
+            "generics": {"params": [], "where_predicates": []},
+            "has_body": True,
+        }
         index["8"] = {"inner": {"enum": {"has_stripped_variants": False, "variants": [9, 10]}}}
         index["9"] = {"name": "Known", "inner": {"variant": {"kind": {"tuple": [11]}}}}
         index["10"] = {"name": "Other", "inner": {"variant": {"kind": "plain"}}}
@@ -607,6 +614,92 @@ class DerivedMethodTests(unittest.TestCase):
         return ('<section id="variant.Known" class="variant"></section>'
                 '<span id="variant.Known.field.0" class="section-header"></span>'
                 '<section id="variant.Other" class="variant"></section>' + html)
+
+    def test_eq_note_requires_the_compiler_receiver_and_unit_result(self):
+        """Hidden status and a method name alone cannot justify the field-check note."""
+        html = self.eq_reference_fixture()
+        function = self.report["index"]["3"]["inner"]["function"]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            page = root / "geometry/root/enum.Root.html"
+            page.parent.mkdir(parents=True)
+            page.write_text(html)
+            inventory = root / "private.json"
+            for section, key, wrong in (
+                ("sig", "inputs", []),
+                ("sig", "inputs", [["self", {"generic": "Self"}]]),
+                ("sig", "output", {"primitive": "bool"}),
+                ("sig", "is_c_variadic", True),
+                ("header", "is_unsafe", True),
+                ("header", "is_async", True),
+                ("header", "abi", "C"),
+                ("generics", "params", [{"name": "T"}]),
+                (None, "has_body", False),
+            ):
+                with self.subTest(section=section, key=key, wrong=wrong):
+                    target = function[section] if section else function
+                    original = target[key]
+                    target[key] = wrong
+                    inventory.write_text(json.dumps(self.report))
+                    target[key] = original
+                    with self.assertRaisesRegex(ValueError, "changed Eq"):
+                        reference([inventory], root)
+
+    def test_eq_mixed_enum_needs_each_variant_even_without_fields(self):
+        """Names of empty variants distinguish layouts with identical payload anchors."""
+        html = self.eq_reference_fixture()
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            page = root / "geometry/root/enum.Root.html"
+            page.parent.mkdir(parents=True)
+            inventory = root / "private.json"
+            inventory.write_text(json.dumps(self.report))
+            for broken in (
+                html.replace("variant.Other", "variant.Extra"),
+                html.replace('id="variant.Other"', ""),
+                html + '<section id="variant.Other"></section>',
+                html.replace('id="variant.Known"', 'id="variant.Stale"'),
+            ):
+                with self.subTest(broken=broken):
+                    page.write_text(broken)
+                    with self.assertRaisesRegex(ValueError, "variant anchors"):
+                        reference([inventory], root)
+
+    def test_verify_published_notes_requires_matching_owner_and_position(self):
+        """A stale note, duplicate or detached explanation cannot document this build."""
+        html = self.eq_reference_fixture()
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / "html"
+            page = root / "geometry/root/enum.Root.html"
+            page.parent.mkdir(parents=True)
+            page.write_text(html)
+            inventory = root.parent / "private.json"
+            inventory.write_text(json.dumps(self.report))
+            output = root.parent / "annotated"
+            expected = reference([inventory], root, annotated_root=output)
+            self.assertEqual(reference([inventory], root, verify_annotated_root=output), expected)
+            copy = output / page.relative_to(root)
+            rendered = copy.read_text()
+            note = rendered[rendered.index("<aside"):rendered.index("</aside>") + len("</aside>")]
+            for broken in (
+                html,
+                rendered + note,
+                html + note,
+                rendered.replace("Known.0", "Known.1"),
+                rendered.replace("root.rs.html#12", "root.rs.html#13"),
+                rendered.replace('data-member="method.', 'data-member="unrelated.'),
+            ):
+                with self.subTest(broken=broken):
+                    copy.write_text(broken)
+                    with self.assertRaisesRegex(ValueError, "enum.Root.html"):
+                        reference([inventory], root, verify_annotated_root=output)
+                    self.assertEqual(copy.read_text(), broken)
+                    self.assertEqual(page.read_text(), html)
+            copy.unlink()
+            with self.assertRaises(FileNotFoundError):
+                reference([inventory], root, verify_annotated_root=output)
+            with self.assertRaises(ValueError):
+                reference([inventory], root, annotated_root=output, verify_annotated_root=output)
 
     def test_rust_188_hidden_eq_checks(self):
         """The older Eq derive emits a local method even for a fieldless enum."""
@@ -778,6 +871,11 @@ class DerivedMethodTests(unittest.TestCase):
             for path in ("geometry/enum.Heap.html", "geometry/root/enum.Root.html"):
                 self.assertEqual((output / path).read_text().count("generated-member-note"), 1)
                 self.assertNotIn("generated-member-note", (root / path).read_text())
+            self.assertEqual(reference([inventory], root, exports=True, verify_annotated_root=output), notes)
+            alias_page = output / "geometry/enum.Heap.html"
+            alias_page.write_text(alias_page.read_text().replace("Known.0", "Known.1"))
+            with self.assertRaisesRegex(ValueError, "enum.Heap.html"):
+                reference([inventory], root, exports=True, verify_annotated_root=output)
             page = crate / "enum.Heap.html"
             good = page.read_text()
             for broken in (good.replace("Heap", "Other"), good.replace("Known.field.0", "Known.field.1"),

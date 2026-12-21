@@ -4,7 +4,8 @@
 Supply the Rustdoc HTML root and matching private JSON files. Render stdout
 with rustdoc in the HTML root so each entry links to its actual signature.
 Use --exports to include the corresponding inlined copies in the private view.
-Optionally publish a separate HTML copy with the same notes at each signature.
+Optionally publish a separate HTML copy with the same notes at each signature,
+or verify those pages against the originals without writing a second copy.
 The input pages stay unchanged. Supplementary notes supply no coverage to
 check_rustdoc_derived.py. Run that checker separately for all raw gaps.
 """
@@ -73,6 +74,19 @@ def eq_fields(index, owner):
     return result
 
 
+def check_eq_assertion(title, member):
+    """Require the hidden, safe fn(&self) method emitted by the reviewed derives."""
+    method = member["inner"]["function"]
+    receiver = {"borrowed_ref": {"lifetime": None, "is_mutable": False, "type": {"generic": "Self"}}}
+    if (not isinstance(method, dict)
+            or not any(attr in ("#[doc(hidden)]", {"other": "#[doc(hidden)]"}) for attr in member["attrs"])
+            or method.get("has_body") is not True
+            or method.get("generics") != {"params": [], "where_predicates": []}
+            or method.get("header") != {"abi": "Rust", "is_const": False, "is_unsafe": False, "is_async": False}
+            or method.get("sig") != {"inputs": [["self", receiver]], "output": None, "is_c_variadic": False}):
+        raise ValueError(f"{title} changed Eq field assertion")
+
+
 def tuple_arity(payload):
     """Count top-level types in Rustdoc's tuple payload, excluding nested commas."""
     closing = {"(": ")", "[": "]", "<": ">", "{": "}"}
@@ -97,12 +111,17 @@ def tuple_arity(payload):
     return count + bool(payload[start:].strip())
 
 
-def check_field_anchors(title, names, parser):
+def check_field_anchors(title, names, variants, parser):
     """Check the complete field list even if a rename preserved the derive line.
 
+    Verify empty variants even when the same enum has payloads elsewhere.
     Rustdoc omits all field anchors for a tuple variant without field prose.
     Only then use the variant signature to verify its positional fields.
     """
+    expected_variants = Counter("variant." + name for name in variants)
+    actual_variants = {k: n for k, n in parser.ids.items() if re.fullmatch(r"variant\.[^.]+", k)}
+    if actual_variants != expected_variants or any(n != 1 for n in expected_variants.values()):
+        raise ValueError(f"{title} variant anchors disagree with the inventory")
     expected = Counter(
         "variant." + name.replace(".", ".field.") if "." in name else "structfield." + name
         for name in names
@@ -176,6 +195,27 @@ def inline_note(anchor, note, compiler_check):
             f'<p><strong>Supplementary documentation</strong></p><p>{body} {context}</p></aside>')
 
 
+def annotated_page(original, page, notes):
+    """Insert notes from the last signature back to preserve the original offsets."""
+    lines = (original / page).read_text(encoding="utf-8").split("\n")
+    for (line, column, closing), note in sorted(notes, reverse=True):
+        text = lines[line - 1]
+        if not text.startswith(closing, column):
+            raise ValueError(f"unexpected signature markup in {page}")
+        offset = column + len(closing)
+        lines[line - 1] = text[:offset] + note + text[offset:]
+    return "\n".join(lines)
+
+
+def annotated_pages(root, destination, annotations):
+    """Pair each output path with the expected page, processing one owner at a time."""
+    for page, notes in annotations.items():
+        path = destination / page
+        if not path.resolve().is_relative_to(destination.resolve()):
+            raise ValueError(f"owner outside annotated tree {page}")
+        yield path, annotated_page(root, page, notes)
+
+
 def publish_copy(root, destination, annotations):
     """Stage a separate HTML tree and publish it only after all insertions succeed."""
     if destination.resolve().is_relative_to(root.resolve()):
@@ -185,18 +225,8 @@ def publish_copy(root, destination, annotations):
     with tempfile.TemporaryDirectory(dir=destination.parent) as work:
         copy = Path(work) / "html"
         shutil.copytree(root, copy, symlinks=True)
-        for page, notes in annotations.items():
-            path = copy / page
-            if not path.resolve().is_relative_to(copy.resolve()):
-                raise ValueError(f"owner outside annotated tree {page}")
-            lines = path.read_text(encoding="utf-8").split("\n")
-            for (line, column, closing), note in sorted(notes, reverse=True):
-                text = lines[line - 1]
-                if not text.startswith(closing, column):
-                    raise ValueError(f"unexpected signature markup in {page}")
-                offset = column + len(closing)
-                lines[line - 1] = text[:offset] + note + text[offset:]
-            path.write_text("\n".join(lines), encoding="utf-8")
+        for path, text in annotated_pages(root, copy, annotations):
+            path.write_text(text, encoding="utf-8")
         copy.rename(destination)
 
 
@@ -351,22 +381,13 @@ def crate_notes(report, root, annotations, *, exports):
                 if (trait, name) in rows[title]:
                     raise ValueError(f"{title} duplicate {trait}::{name}")
                 if (trait, name) in EQ_CHECKS:
-                    if not any(attr in ("#[doc(hidden)]", {"other": "#[doc(hidden)]"})
-                               for attr in member["attrs"]):
-                        raise ValueError(f"{title} changed Eq field assertion")
+                    check_eq_assertion(title, member)
                     names = eq_fields(index, index[owner])
-                    check_field_anchors(title, names, parser)
+                    variants = index[owner]["inner"].get("enum", {}).get("variants", [])
+                    check_field_anchors(title, names, (index[str(v)]["name"] for v in variants), parser)
                     if names:
                         note = "Requires `Eq` for the types of " + ", ".join(f"`{n}`" for n in names) + "."
                     else:
-                        # Rust 1.95 emits assert_fields_are_eq even for fieldless
-                        # types. Check variant identities when no payload anchors
-                        # distinguish two builds of the same enum.
-                        variants = index[owner]["inner"].get("enum", {}).get("variants", [])
-                        expected = Counter("variant." + index[str(v)]["name"] for v in variants)
-                        actual = {k: n for k, n in parser.ids.items() if re.fullmatch(r"variant\.[^.]+", k)}
-                        if actual != expected or any(n != 1 for n in expected.values()):
-                            raise ValueError(f"{title} variant anchors disagree with the inventory")
                         note = "This type has no fields. The derived method has an empty body."
                 else:
                     if info["path"][1] != "wasm":
@@ -386,9 +407,11 @@ def crate_notes(report, root, annotations, *, exports):
     return rows
 
 
-def reference(inventories, root, *, annotated_root=None, exports=False):
+def reference(inventories, root, *, annotated_root=None, verify_annotated_root=None, exports=False):
     """Build a deterministic standalone Rustdoc page without crediting raw prose."""
-    annotations = defaultdict(list) if annotated_root is not None else None
+    if annotated_root is not None and verify_annotated_root is not None:
+        raise ValueError("choose either publication or verification")
+    annotations = None if annotated_root is None and verify_annotated_root is None else defaultdict(list)
     rows = {}
     seen = set()
     for file in inventories:
@@ -434,6 +457,10 @@ def reference(inventories, root, *, annotated_root=None, exports=False):
             lines.append("")
     if annotated_root is not None:
         publish_copy(root, annotated_root, annotations)
+    if verify_annotated_root is not None:
+        for path, text in annotated_pages(root, verify_annotated_root, annotations):
+            if path.read_text(encoding="utf-8") != text:
+                raise ValueError(f"{path} differs from the expected annotated page")
     return "\n".join(lines)
 
 
@@ -444,11 +471,15 @@ def main():
     parser.add_argument("inventories", type=Path, nargs="+")
     parser.add_argument("--exports", action="store_true",
                         help="Also check and document inlined copies in the private HTML tree.")
-    parser.add_argument("--annotated-root", type=Path, metavar="NEW_DIRECTORY",
-                        help="Copy the HTML tree and add labelled notes beside generated members.")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--annotated-root", type=Path, metavar="NEW_DIRECTORY",
+                      help="Copy the HTML tree and add labelled notes beside generated members.")
+    mode.add_argument("--verify-annotated-root", type=Path, metavar="DIRECTORY",
+                      help="Check existing annotated owner pages against the original build.")
     args = parser.parse_args()
     try:
-        print(reference(args.inventories, args.root, annotated_root=args.annotated_root, exports=args.exports))
+        print(reference(args.inventories, args.root, annotated_root=args.annotated_root,
+                        verify_annotated_root=args.verify_annotated_root, exports=args.exports))
     except (OSError, KeyError, IndexError, TypeError, ValueError) as error:
         print(f"cannot document generated members ({error})", file=sys.stderr)
         return 2
