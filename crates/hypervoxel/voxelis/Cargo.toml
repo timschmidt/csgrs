@@ -21,7 +21,7 @@ rust-version = "1.88"
 [features]
 default = ["numeric_voxel_impls"]
 numeric_voxel_impls = ["dep:fastnoise-lite"]
-vtm = ["dep:bitflags", "dep:byteorder", "dep:md-5", "dep:zstd"]
+vtm = ["dep:bitflags", "dep:byteorder", "dep:md-5", "dep:parking_lot", "dep:zstd"]
 memory_stats = []
 debug_trace_ref_counts = []
 trace_greedy_timings = []
@@ -31,8 +31,7 @@ tracy = ["dep:tracy-client"]
 voxelis-memory = { version = "25.5.0", path = "../voxelis-memory" }
 fastnoise-lite = { workspace = true, optional = true }
 glam.workspace = true
-parking_lot.workspace = true
-rayon.workspace = true
+parking_lot = { workspace = true, optional = true }
 rustc-hash.workspace = true
 wide.workspace = true
 bitflags = { workspace = true, optional = true }

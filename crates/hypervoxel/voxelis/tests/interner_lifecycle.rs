@@ -9,6 +9,54 @@ fn store(slots: usize) -> VoxInterner<u8> {
     VoxInterner::with_memory_budget(VoxInterner::<u8>::node_size() * (slots + 1))
 }
 
+/// Edit two different octants, then release the complete shared tree.
+/// The parent test checks the diagnostic output in fresh processes.
+#[cfg(feature = "debug_trace_ref_counts")]
+#[test]
+fn trace_shared_subtree_edits() {
+    use glam::IVec3;
+    use voxelis::{
+        MaxDepth,
+        spatial::{VoxOpsBulkWrite, VoxOpsRead, VoxOpsWrite, VoxTree},
+    };
+    let mut store = store(16);
+    let mut tree = VoxTree::new(MaxDepth::new(3));
+    for address in [IVec3::ZERO, IVec3::splat(4)] {
+        assert!(tree.set(&mut store, address, 7));
+    }
+    for address in [IVec3::ZERO, IVec3::splat(4)] {
+        assert_eq!(tree.get(&store, address), Some(7));
+    }
+    assert_eq!(store.count_nodes(tree.get_root_id()), 7);
+    tree.clear(&mut store);
+    assert!(store.patterns_empty());
+}
+
+/// Reference updates stay visible in both modes. Recursive node output
+/// during an edit requires an explicit request before the first trace.
+#[cfg(all(feature = "debug_trace_ref_counts", not(target_family = "wasm")))]
+#[test]
+fn reference_trace_expands_subtrees_only_on_request() {
+    for expand in [false, true] {
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command.args(["--exact", "trace_shared_subtree_edits", "--nocapture"]);
+        command.env_remove("VOXELIS_TRACE_SUBTREES");
+        if expand {
+            command.env("VOXELIS_TRACE_SUBTREES", "1");
+        }
+        let output = command.output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let trace = String::from_utf8(output.stdout).unwrap();
+        assert!(trace.contains("ref_count = 1 -> 0"));
+        assert_eq!(trace.contains("Discovered nodes: 7"), expand);
+        assert_eq!(trace.contains("Discovered nodes:"), expand);
+    }
+}
+
 /// Rejecting a file slot must leave the next fresh or recycled slot available.
 #[test]
 fn legacy_slot_mismatch_preserves_capacity() {
@@ -55,6 +103,37 @@ fn slot_validity_tracks_allocation_and_reuse() {
     assert_eq!(store.get_or_create_leaf(7), successor);
     assert!(store.is_valid_block_id(&successor));
     assert!(!store.is_valid_block_id(&first));
+}
+
+/// A copied ID can recur after a full generation cycle. A retained leaf
+/// keeps its own slot and material throughout the same sequence of edits.
+#[test]
+fn generation_wrap_distinguishes_a_copy_from_an_owned_reference() {
+    let mut store = store(2);
+    let held = store.get_or_create_leaf(1);
+    let first = store.get_or_create_leaf(2);
+    for generation in 0..BlockId::MAX_GENERATION {
+        let current = if generation == 0 {
+            first
+        } else {
+            store.get_or_create_leaf(2)
+        };
+        assert_eq!(current.index(), first.index());
+        assert_eq!(current.generation(), generation);
+        assert_eq!(store.is_valid_block_id(&first), generation == 0);
+        store.dec_ref_recursive(&current);
+        assert!(!store.is_valid_block_id(&first));
+    }
+    let replacement = store.get_or_create_leaf(3);
+    assert_eq!(replacement, first);
+    assert_eq!(*store.get_value(&replacement), 3);
+    assert_eq!(*store.get_value(&held), 1);
+    assert_eq!(store.get_ref(&held), 1);
+    #[cfg(feature = "memory_stats")]
+    assert_eq!(store.stats().generations_overflows, 1);
+    store.dec_ref_recursive(&held);
+    store.dec_ref_recursive(&replacement);
+    assert!(store.patterns_empty());
 }
 
 /// The sentinel is a live branch from the first snapshot onward.

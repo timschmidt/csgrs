@@ -44375,6 +44375,94 @@ Local evidence branch `rustdoc-section-charts-20261221` at
 `16b1e645727ee545da3a7be6b7c22d4aadeeb0d3` retains `docs/evidence/2026-12-21-section-charts`
 (37 files, 164,220 bytes, digest `c561ddb126c1ca7599dadecc3d5a3585b69d01b2529453b3dc95b141c3396c8c`).
 
+## Voxelis workload guides and reference tracing (21 December 2026)
+
+At `32445b0c3b95f14620b05ea0be541b2f2b4d4ff7` the dense example in
+`crates/hypervoxel/docs/benches.md` failed with E0599. All 253 intervals
+there matched entries in `crates/hypervoxel/docs/benches-raw.md`.
+The guide now describes the current harness and links to the tested
+export. Reviewed the extracted text of all 41 pages of
+`crates/hypervoxel/docs/The Voxelis Bible_ From Pixels to Worlds - An In-Depth Guide v2.3.pdf`
+for relevance to the checkout. Preserve that historical source. The
+checks here exclude artwork, external comparisons and the large
+upstream case studies.
+
+`scripts/voxelis_benchmarks.py` generates
+`crates/hypervoxel/docs/benches-tables.md` from the one raw log.
+An independent rational check matched all 289 middle estimates and
+230 ratios. The 64³ uniform batch took 191.93 µs in that log. At 32³
+the uniform edit loop and root fill favored opposite paths. Added
+both cases, the mixed-unit sphere LOD ratio and corrupt input cases
+to `scripts/test-benchmark-driver.py`. Criterion2 test mode completed
+76 cases at depth zero, 142 at depth three and four filtered terrain
+cases. No new timing comparison is claimed.
+
+Reviewed `crates/hypervoxel/voxelis/README.md` and
+`crates/hypervoxel/voxelis-bevy/README.md` against their consumers.
+The tree example runs through `crates/hypervoxel/voxelis/src/lib.rs`.
+The model example in `crates/hypervoxel/voxelis/src/world/voxmodel.rs`
+writes a local cell in a negative chunk and releases the guard before
+clearing. Checked all 19 local links. Six Bevy example tests ran
+headlessly with ALSA development files in temporary storage.
+
+Two all-feature runs were stopped during excessive diagnostic output.
+The second wrote over 3 GB in 195 seconds even with capture disabled.
+A two-edit test reproduced automatic recursive dumps.
+`crates/hypervoxel/voxelis/src/interner/mod.rs` and
+`crates/hypervoxel/voxelis/src/spatial/voxtree.rs` now trace individual
+nodes unless `VOXELIS_TRACE_SUBTREES=1` precedes the first trace.
+Explicit dumps still expand. Both modes verify material, traversal,
+reference changes and release in
+`crates/hypervoxel/voxelis/tests/interner_lifecycle.rs`. Another test
+cycles a slot 32,766 times while retaining a second leaf. A copied ID
+then recurs with a different material. The edit and generation cases
+passed on WASI. The subprocess output check ran natively.
+
+All 155 native all-feature tests passed with two threads and again
+with normal parallelism under a 12 GiB per-process address-space cap.
+The latter run recorded 6,229,680 KiB maximum child RSS. This is one
+host observation. The node budget excludes captured output and other
+storage (P6, P18–P20, P35–P37).
+
+Removed unused direct dependencies from
+`crates/hypervoxel/voxelis/Cargo.toml` and
+`crates/hypervoxel/voxelis-bevy/Cargo.toml`. The model lock dependency
+now follows VTM. Checked every frozen edge for the 649 packages in
+`crates/hypervoxel/Cargo.lock` and 55 in
+`crates/hypervoxel/fuzz/Cargo.lock`, plus 115 integration hashes.
+
+Public and private docs built with warnings denied. The following
+inventory separates generated attachments from rendered method checks.
+
+| Features | Direct item docs | Rendered derives | Missing direct docs beyond derives |
+| --- | ---: | ---: | ---: |
+| Minimal | 512/538 | 26 | 0 |
+| Default | 578/604 | 26 | 0 |
+| VTM alone | 628/681 | 34 | 19 |
+| All | 742/800 | 39 | 19 |
+
+The bitflags expansion in `crates/hypervoxel/voxelis/src/io/flags.rs`
+still lacks prose on one tuple field and 18 trait members. Test
+expansion checks matched 91 library and 14 lifecycle functions.
+Default and all-feature doctests passed 31 and 33 examples. VTM with
+memory statistics and greedy timing passed 153 native tests and 33 doctests.
+Minimal custom materials, fuzz compilation, all-feature all-target
+Voxelis Clippy, workspace formatting and the benchmark driver passed.
+Full workflow checks were waived.
+
+Two concurrent benchmark driver suites exposed a separate abort
+in the filtered Hyperlattice trace. Forty serial invocations passed.
+With two concurrent workers 35 of 40 aborted. Restricted Symbolica
+expects a single instance. The POSIX test driver now takes an advisory
+lock on its own file until each trace child exits. Independent launchers
+still require separate scheduling. The regression compares both complete
+reports and checks the selected name and four vector dot3 dispatches.
+Two processes passed ten pairs apiece, then all 21 driver tests passed.
+
+Local evidence branch `rustdoc-voxel-workloads-20261221` at
+`405bfe003ae5e948842088b4a91ab0c3766fb9d4` retains `docs/evidence/2026-12-21-voxel-workloads`
+(79 files, 607,540 bytes, digest `c1a325e9b746201930e9f8947e3f27d7cb6bd35a887b24486f44c1cece2bef46`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

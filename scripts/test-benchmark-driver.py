@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Check benchmark target selection, runner arguments and reported fixture identities."""
 
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 import csv
 from fractions import Fraction
 import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shlex
 import shutil
 import subprocess
@@ -221,10 +224,22 @@ class MathbenchReports(unittest.TestCase):
             self.env.pop(key, None)
         self.report = self.root / "benchmarks.md"
 
-    def invoke(self, *args, mode="timing", check=True):
-        """Run the real driver without Cargo's --bench flag so the crate catalog stays isolated."""
-        return subprocess.run([self.binaries[mode], *args], cwd=self.root, env=self.env,
-                              capture_output=True, text=True, check=check, timeout=120)
+    def invoke(self, *args, mode="timing", check=True, root=None):
+        """Isolate reports and serialize POSIX trace processes launched by this script.
+
+        Even filtered traces initialize Symbolica, whose restricted mode can abort
+        a second instance. Hold the advisory lock until the child exits. Other
+        launchers must still arrange exclusive use of the restricted engine.
+        """
+        root = self.root if root is None else root
+        env = dict(self.env, CRITERION_HOME=str(root / "criterion"))
+        with ExitStack() as resources:
+            if mode == "trace" and os.name == "posix":
+                import fcntl
+                driver = resources.enter_context(Path(__file__).open("rb"))
+                fcntl.flock(driver, fcntl.LOCK_EX)
+            return subprocess.run([self.binaries[mode], *args], cwd=root, env=env,
+                                  capture_output=True, text=True, check=check, timeout=120)
 
     def estimate(self, name, contents):
         """Install one stored Criterion estimate beneath the selected directory."""
@@ -323,6 +338,26 @@ class MathbenchReports(unittest.TestCase):
             self.assertIn("requires UTF-8", failed.stderr)
         self.invoke("--update-benchmarks-md", b"\xff")
 
+    @unittest.skipUnless(os.name == "posix", "POSIX trace process coordination")
+    def test_overlapping_trace_requests(self):
+        """Two independent reports must survive restricted Symbolica's single-instance limit."""
+        name = "vector_ops/hyperreal/vec3 dot_sparse"
+
+        def collect(index):
+            """Read the summary and all dispatch paths from a distinct report directory."""
+            root = self.root / str(index)
+            root.mkdir()
+            self.invoke("--dispatch-trace-only", "--trace-dispatch-filter", name,
+                        mode="trace", root=root)
+            return (root / "dispatch_trace.md").read_text()
+
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            first, second = workers.map(collect, range(2))
+        self.assertEqual(first, second)
+        rows = [line for line in first.splitlines() if line.startswith("| `")]
+        self.assertEqual({line.split("`")[1] for line in rows}, {name})
+        self.assertIn(f"| `{name}` | `hyperlattice_vector` | `method` | `dot3` | 4 |", rows)
+
     def test_selected_trace_and_refused_publication(self):
         """Accept both filter spellings, report only the selected row and propagate write failures."""
         name = "vector_ops/hyperreal/vec3 dot_sparse"
@@ -346,6 +381,28 @@ class MathbenchReports(unittest.TestCase):
 
 class RetainedInputs(unittest.TestCase):
     """Cross-check the committed promotions without regenerating timing observations."""
+
+    def test_voxelis_historical_estimates(self):
+        """Distinguish root fill from a full edit loop and check the mixed-unit LOD ratio."""
+        docs = ROOT / "crates/hypervoxel/docs"
+        tables = (docs / "benches-tables.md").read_text(encoding="utf-8")
+        self.assertIn("| `fill` | 32³ | 8.9841 ns | 10.604 ns | 0.8472 |", tables.splitlines())
+        self.assertIn("| `set_uniform` | 32³ | 5.1711 ms | 23.110 µs | 223.8 |", tables.splitlines())
+        self.assertIn("| `set_uniform` | 64³ | 48.137 ms | 191.93 µs | 250.8 |", tables.splitlines())
+        self.assertIn("| 64³ | 5 | 30.814 ns | 35010 |", tables.splitlines())
+        subprocess.run(["python3", ROOT / "scripts/voxelis_benchmarks.py"], check=True)
+
+    def test_voxelis_rejects_invalid_archive(self):
+        """Refuse a duplicated label, a reversed interval or an omitted timing group."""
+        report = runpy.run_path(str(ROOT / "scripts/voxelis_benchmarks.py"))
+        raw = (report["DOCS"] / "benches-raw.md").read_text(encoding="utf-8")
+        for reason, broken in [
+            ("duplicate", raw.replace("voxtree_fill/8/batch", "voxtree_fill/8/single")),
+            ("inconsistent", raw.replace("542.40 ps", "542.40 ns")),
+            ("expected all", raw.replace("```accesslog", "```text", 1)),
+        ]:
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
+                report["estimates"](broken)
 
     def roster(self, crate):
         """Verify the row format, identities and descending historical durations."""

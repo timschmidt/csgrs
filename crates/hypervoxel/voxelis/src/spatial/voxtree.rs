@@ -20,6 +20,12 @@ use super::{
 /// Nodes and values live in a [`VoxInterner`]; a tree must always be operated
 /// on with the interner that owns its [`BlockId`]. Edits path-copy shared nodes,
 /// allowing multiple trees to deduplicate identical subtrees.
+///
+/// The handle does not borrow the store. Call [`VoxOpsBulkWrite::clear`]
+/// before dropping a populated tree if the store will remain in use. A
+/// write can panic if the store cannot allocate a required node.
+/// To expand a live root, pass [`Self::get_root_id`] and the effective
+/// [`VoxOpsConfig::max_depth`] to [`crate::utils::common::to_vec`].
 pub struct VoxTree<T: VoxelTrait> {
     /// Finest level accepted by coordinate and batch operations.
     max_depth: MaxDepth,
@@ -111,7 +117,7 @@ impl<T: VoxelTrait> VoxOpsWrite<T> for VoxTree<T> {
             #[cfg(feature = "debug_trace_ref_counts")]
             {
                 println!("Some(root) set position: {position:?} voxel: {voxel}");
-                interner.dump_node(self.root_id, 0, "  ");
+                interner.trace_node(self.root_id);
             }
 
             set_at_root(
@@ -125,7 +131,7 @@ impl<T: VoxelTrait> VoxOpsWrite<T> for VoxTree<T> {
             #[cfg(feature = "debug_trace_ref_counts")]
             {
                 println!("None set position: {position:?} voxel: {voxel}");
-                interner.dump_node(self.root_id, 0, "  ");
+                interner.trace_node(self.root_id);
             }
 
             set_at_root(
@@ -149,9 +155,9 @@ impl<T: VoxelTrait> VoxOpsWrite<T> for VoxTree<T> {
                 #[cfg(feature = "debug_trace_ref_counts")]
                 {
                     println!("existing_root_id:");
-                    interner.dump_node(self.root_id, 0, "  ");
+                    interner.trace_node(self.root_id);
                     println!("new_root_id:");
-                    interner.dump_node(new_root_id, 0, "  ");
+                    interner.trace_node(new_root_id);
                     println!(
                         "  existing_root_id: {:?} new_root: {new_root_id:?}",
                         self.root_id,
@@ -163,13 +169,13 @@ impl<T: VoxelTrait> VoxOpsWrite<T> for VoxTree<T> {
                 #[cfg(feature = "debug_trace_ref_counts")]
                 {
                     println!("new_root after recycling existing_root position: {position:?}");
-                    interner.dump_node(new_root_id, 0, "  ");
+                    interner.trace_node(new_root_id);
                 }
             } else {
                 #[cfg(feature = "debug_trace_ref_counts")]
                 {
                     println!("new_root_id:");
-                    interner.dump_node(new_root_id, 0, "  ");
+                    interner.trace_node(new_root_id);
                     println!("  new_root: {new_root_id:?}");
                 }
             }
@@ -374,7 +380,7 @@ fn set_at_depth_iterative<T: VoxelTrait>(
     #[cfg(feature = "debug_trace_ref_counts")]
     {
         println!(" Phase 1 - Find the spot");
-        interner.dump_node(current_node_id, 0, "  ");
+        interner.trace_node(current_node_id);
     }
 
     let mut leaf_node_id = BlockId::EMPTY;
@@ -512,7 +518,7 @@ fn set_at_depth_iterative<T: VoxelTrait>(
     {
         println!(" Phase 4 - Finalize");
         println!("  new_root: {current_node_id:?}");
-        interner.dump_node(current_node_id, 0, "  ");
+        interner.trace_node(current_node_id);
     }
 
     current_node_id

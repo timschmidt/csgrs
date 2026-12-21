@@ -1,17 +1,20 @@
 # Voxelis Bevy
 
 `voxelis-bevy` contains interactive Bevy examples for Voxelis LOD selection and
-greedy-mesh generation. The library target currently exports no stable API;
-use the examples as integration references.
+greedy-mesh generation. The library target contains only package
+documentation. Run the examples from `crates/hypervoxel`. On Linux the
+default Bevy build needs the ALSA and udev development files.
 
 ```sh
-cargo run -p voxelis-bevy --example lod --release
-cargo run -p voxelis-bevy --example greedy_meshing --release
+cargo run -p voxelis-bevy --example lod --release --locked
+cargo run -p voxelis-bevy --example greedy_meshing --release --locked
 ```
 
 Both examples mesh a `VoxChunk` at a selected `Lod` and display the
-result as a Bevy mesh asset with an orbit camera. The comparison example
-also offers wireframe rendering, triangle counts and CPU extraction times.
+result as a Bevy mesh asset with an orbit camera. Press Space to toggle
+wireframe in either example. In `lod`, the slider selects the number of
+levels to omit from a sphere stored at depth six. Level zero meshes 64
+cells per side and level six uses the root material alone.
 Interactive rendering requires a graphics-capable desktop environment. Both
 examples request `environment_maps/pisa_specular_rgb9e5_zstd.ktx2` from
 Bevy’s asset directory for the skybox.
@@ -30,7 +33,7 @@ only, so the reported reduction includes those faces. Mesh array time covers
 CPU extraction. Bevy asset conversion is listed separately when detailed
 timings are enabled.
 
-Features:
+## Features
 
 - `memory_stats` enables Voxelis allocator statistics and is on by default.
 - `tracy` enables Tracy instrumentation.

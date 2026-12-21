@@ -491,7 +491,7 @@ impl<T: VoxelTrait> VoxInterner<T> {
         #[cfg(feature = "debug_trace_ref_counts")]
         {
             println!("dec_ref_recursive block_id: {block_id:?}");
-            self.dump_node(*block_id, 0, "  ");
+            self.trace_node(*block_id);
         }
 
         while let Some(current_id) = self.release_queue.pop_front() {
@@ -501,7 +501,7 @@ impl<T: VoxelTrait> VoxInterner<T> {
             #[cfg(feature = "debug_trace_ref_counts")]
             {
                 println!("Processing: {current_id:?}");
-                self.dump_node(current_id, 0, "  ");
+                self.trace_node(current_id);
             }
 
             let current_index = current_id.index();
@@ -1230,6 +1230,26 @@ impl<T: VoxelTrait> VoxInterner<T> {
             }
         }
         println!("=== End of Patterns ===\n");
+    }
+
+    /// Report one node during an edit or release. Expanding shared paths
+    /// on every update can dwarf the work and storage of the edit itself.
+    /// Set `VOXELIS_TRACE_SUBTREES=1` before the first trace in this process
+    /// for the complete recursive dump. Explicit [`Self::dump_node`] calls
+    /// always expand their subtree.
+    #[cfg(feature = "debug_trace_ref_counts")]
+    pub(crate) fn trace_node(&self, id: BlockId) {
+        /// One process-wide choice keeps concurrent traces in the same mode.
+        static EXPAND: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+            std::env::var("VOXELIS_TRACE_SUBTREES").as_deref() == Ok("1")
+        });
+        if *EXPAND {
+            self.dump_node(id, 0, "  ");
+        } else if self.is_valid_block_id(&id) {
+            println!("  Node: {id:?}, ref_count: {}", self.get_ref(&id));
+        } else {
+            println!("  Invalid block id: {id:?}");
+        }
     }
 
     /// Print the reachable octants and a traversal count using the supplied indentation and depth.

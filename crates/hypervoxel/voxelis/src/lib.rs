@@ -31,3 +31,8 @@ pub use core::TraversalDepth;
 pub use core::VoxelTrait;
 /// Own the shared node pool and its references for trees of one material type.
 pub use interner::VoxInterner;
+
+// The package example uses u8, which needs the built-in material implementations.
+#[cfg(all(doctest, feature = "numeric_voxel_impls"))]
+#[doc = include_str!("../README.md")]
+mod readme_examples {}

@@ -84,6 +84,26 @@ fn initialize_chunks<T: VoxelTrait>(
 
 impl<T: VoxelTrait> VoxModel<T> {
     /// Create an empty sparse model and allocate a node pool from the byte budget.
+    /// See [`VoxInterner::with_memory_budget`] for slot limits and panics.
+    /// Edits target a chunk in local coordinates. Drop the write guard
+    /// before [clearing the model](Self::clear), which locks the same store.
+    ///
+    /// ```
+    /// # #[cfg(feature = "numeric_voxel_impls")]
+    /// # {
+    /// use glam::IVec3;
+    /// use voxelis::{MaxDepth, spatial::{VoxOpsRead, VoxOpsWrite}, world::VoxModel};
+    ///
+    /// let mut model = VoxModel::<u8>::empty(MaxDepth::new(2), 1.0, 4096);
+    /// let store = model.get_interner();
+    /// let chunk = model.get_or_create_chunk(IVec3::new(-1, 0, 0));
+    /// let cell = IVec3::new(3, 0, 1);
+    /// assert!(chunk.set(&mut store.write(), cell, 7));
+    /// assert_eq!(chunk.get(&store.read(), cell), Some(7));
+    /// model.clear();
+    /// assert!(model.chunks.is_empty());
+    /// # }
+    /// ```
     pub fn empty(max_depth: MaxDepth, chunk_world_size: f32, memory_budget: usize) -> Self {
         #[cfg(feature = "tracy")]
         let _span = tracy_client::span!("VoxModel::empty");

@@ -19,7 +19,6 @@ bevy.workspace = true
 egui_plot.workspace = true
 fastnoise-lite.workspace = true
 humanize-bytes.workspace = true
-parking_lot.workspace = true
 tracy-client = { workspace = true, optional = true }
 
 [features]
