@@ -51,7 +51,11 @@ impl BezierParallel2 {
     /// Projects finite contacts onto both unit parameter intervals. An oriented
     /// tangent field supplies the normal direction on its selected source branch.
     /// Without that override, a previously certified rational PH image can supply
-    /// the projections directly. The general system certifies finite weights and
+    /// the projections directly. A shared rational arc may also have isolated
+    /// crossings outside its parameter correspondence. Retain those pairs for
+    /// replay on both cached and newly recognized images. Work and storage
+    /// refusals during recognition or contact recovery end the query.
+    /// The general system certifies finite weights and
     /// regularity for nonzero distance, then eliminates the perpendicularity and
     /// squared-distance equations. Common factors can contribute selected pairs,
     /// overlaps, and residual equations. A degenerate residual needs further replay.
@@ -95,16 +99,15 @@ impl BezierParallel2 {
                             BezierParallelIntersectionCandidateSystem2::projected(candidates, None),
                         ));
                     }
-                    if let Classification::Decided(contacts) = offset
-                        .curve()
-                        .intersection_contacts_classified(other, policy)?
-                        && let Some(overlap) = contacts.overlap().cloned()
-                    {
-                        return Ok(Classification::Decided(
-                            BezierParallelIntersectionCandidateSystem2::overlaps(Arc::from([
-                                overlap,
-                            ])),
-                        ));
+                    if let Some(system) = decided!(
+                        BezierParallelIntersectionCandidateSystem2::rational_overlap(
+                            offset.curve(),
+                            other,
+                            policy
+                        )?,
+                        Ok
+                    ) {
+                        return Ok(Classification::Decided(system));
                     }
                 }
                 Classification::Uncertain(reason) => {
@@ -191,15 +194,22 @@ impl BezierParallel2 {
             let component_equations = reduced.as_ref().unwrap_or(&equations);
             if sampled_fibers_suggest_component(component_equations.each_ref()) {
                 if tangent_field.is_none()
-                    && let Classification::Decided(Some(exact_parallel)) =
-                        self.exact_rational_parallel_component(policy)?
-                    && let Classification::Decided(contacts) =
-                        exact_parallel.intersection_contacts_classified(other, policy)?
-                    && let Some(overlap) = contacts.overlap().cloned()
+                    && let Some(exact_parallel) = decided!(
+                        crate::policy::optional_specialization(
+                            self.exact_rational_parallel_component(policy)?
+                        ),
+                        Ok
+                    )
+                    && let Some(system) = decided!(
+                        BezierParallelIntersectionCandidateSystem2::rational_overlap(
+                            &exact_parallel,
+                            other,
+                            policy
+                        )?,
+                        Ok
+                    )
                 {
-                    return Ok(Classification::Decided(
-                        BezierParallelIntersectionCandidateSystem2::overlaps(Arc::from([overlap])),
-                    ));
+                    return Ok(Classification::Decided(system));
                 }
                 let branch = parallel_rational_component_branch(
                     &source,

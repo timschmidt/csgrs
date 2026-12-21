@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Parallel intersections now retain isolated crossings alongside a
+  shared rational arc. Rebuilding the arc independently or reversing
+  its traversal preserves the distinct parameter pairs at a node.
+
 - Circle and parallel intersections now stop when rational replay
   runs out of work or storage. A failed check for a constant curve
   also preserves that refusal during component discovery.

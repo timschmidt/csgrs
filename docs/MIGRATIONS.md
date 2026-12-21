@@ -5,6 +5,15 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercurve crossings on shared arcs (2026-12-21)
+
+Recompute stored intersection and split results for self-crossing
+rational Béziers and their rational parallel images. A shared arc
+can contain a point visited by two branches. Each visit can meet
+the opposite branch, even when the entire arc overlaps. Keep the
+ordered parameter pairs when applying cuts. Deduplicating by point
+alone can lose a cut on one branch.
+
 ## Hypercurve parallel intersection retries (2026-12-21)
 
 When intersecting a selected semicircle with a parallel, a resource

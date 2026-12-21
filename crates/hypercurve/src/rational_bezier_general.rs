@@ -1234,22 +1234,16 @@ fn bivariate_determinant(
     decided_after_work(BivariatePolynomial::new(coefficients))
 }
 
-/// Remove the equality of the two affine source parameters in local coordinates.
-/// Distinct visits to a crossing can remain even for disjoint source intervals.
-fn rational_retained_lineage_residual_system(
+/// Divide both homogeneous equalities by the certified correspondence
+/// `D(t)u − N(t)` between the two charts. Exact division is required.
+/// Other visits to the same point can survive even inside the overlap.
+fn rational_correspondence_residual_system(
     first: &RationalBezier2,
     second: &RationalBezier2,
+    correspondence: &BivariatePolynomial,
 ) -> CurveResult<Classification<[BivariatePolynomial; 2]>> {
     let first_basis = first.homogeneous_power_basis()?;
     let second_basis = second.homogeneous_power_basis()?;
-    let first_range = first.source_parameter_range();
-    let second_range = second.source_parameter_range();
-    let first_delta = first_range.end() - first_range.start();
-    let second_delta = second_range.end() - second_range.start();
-    let same_source_parameter = BivariatePolynomial::new(vec![
-        vec![second_range.start() - first_range.start(), second_delta],
-        vec![-first_delta],
-    ]);
     let x = decided!(
         bivariate_determinant(
             &first_basis.x_numerator,
@@ -1268,12 +1262,12 @@ fn rational_retained_lineage_residual_system(
         ),
         Ok
     );
-    Ok(divide_parameter_diagonal(&x, &y, &same_source_parameter))
+    Ok(divide_parameter_diagonal(&x, &y, correspondence))
 }
 
 /// Project residuals onto both unit charts. An empty projection excludes contacts even
 /// when the other degenerates. Two finite projections still need pairing.
-fn project_retained_lineage_residual_system(
+fn project_rational_residual_system(
     equations: &[BivariatePolynomial; 2],
     policy: &CurveContext,
 ) -> CurveResult<Classification<CurveIntersectionCandidates2>> {
@@ -9704,6 +9698,131 @@ mod tests {
             assert_eq!(
                 repeated.certainty,
                 crate::CurveCertainty::Approximate512Consumed
+            );
+        }
+    }
+
+    /// Bernstein controls of (3s², 3s(s² − 1)) for s = 4t − 2.
+    /// The visits at s = ±1 meet at (3, 0) with tangents (±6, 6).
+    fn crossing_cubic_controls() -> Vec<Point2> {
+        vec![pt!(12, -18), pt!(-4, 26), pt!(-4, -26), pt!(12, 18)]
+    }
+
+    /// Compare every ordered visit with its independently specified chart
+    /// coordinates. Check both cold discovery and reuse of prepared evidence.
+    fn assert_cubic_crossings(
+        first: &RationalBezier2,
+        second: &RationalBezier2,
+        orientation: CurveOverlapOrientation2,
+        expected: &[(Real, Real)],
+        policy: &CurveContext,
+    ) {
+        use crate::test_support::{assert_same_point, decided_ok};
+        let pair = RationalBezierIntersectionContext::try_new(first, second, policy).unwrap();
+        let at = |parameter: &BezierParameter2, value: &Real| {
+            decided_ok(parameter.same_value(&BezierParameter2::Exact(value.clone()), policy))
+        };
+        for result in [
+            first.intersection_contacts(second, policy).unwrap(),
+            pair.try_contacts().unwrap(),
+            pair.try_contacts().unwrap(),
+        ] {
+            assert_eq!(result.overlap().unwrap().orientation(), orientation);
+            assert_eq!(result.isolated_contacts().len(), expected.len());
+            for (t, u) in expected {
+                let contact = result
+                    .isolated_contacts()
+                    .iter()
+                    .find(|contact| at(contact.first_parameter(), t))
+                    .unwrap();
+                assert!(at(contact.second_parameter(), u));
+                assert!(contact.is_certified_transverse());
+                assert_same_point(contact.point(), &pt!(3, 0).into(), policy);
+            }
+        }
+    }
+
+    /// Rebuild the middle three quarters with Bernstein scales 2^i.
+    /// The retained local parameter u becomes u/(2 − u), so the opposite
+    /// visits use 5/7 and 1/11. Reverse and swap the operands separately.
+    #[test]
+    fn independent_projective_subarc_keeps_crossings() {
+        use CurveOverlapOrientation2::{Reversed, Same};
+        let first =
+            RationalBezier2::try_new(crossing_cubic_controls(), vec![Real::one(); 4]).unwrap();
+        let second = RationalBezier2::try_new(
+            vec![
+                Point2::new(r!(27 / 4), -r!(45 / 8)),
+                Point2::new(-r!(9 / 4), r!(93 / 8)),
+                Point2::new(-r!(9 / 4), -r!(93 / 8)),
+                Point2::new(r!(27 / 4), r!(45 / 8)),
+            ],
+            vec![r!(1), r!(2), r!(4), r!(8)],
+        )
+        .unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let visits = [(r!(1 / 4), r!(5 / 7)), (r!(3 / 4), r!(1 / 11))];
+            assert_cubic_crossings(&first, &second, Same, &visits, &policy);
+            assert_cubic_crossings(
+                &first,
+                &second.reversed(),
+                Reversed,
+                &visits.clone().map(|(t, u)| (t, Real::one() - u)),
+                &policy,
+            );
+            assert_cubic_crossings(&second, &first, Same, &visits.map(|(t, u)| (u, t)), &policy);
+        }
+    }
+
+    /// A complete overlap leaves both ordered crossings outside its
+    /// correspondence. Complement and rescale the second chart separately
+    /// and together to check each supported full-chart parameter map.
+    #[test]
+    fn complete_cubic_overlap_keeps_ordered_crossings() {
+        use CurveOverlapOrientation2::{Reversed, Same};
+        let first =
+            RationalBezier2::try_new(crossing_cubic_controls(), vec![Real::one(); 4]).unwrap();
+        let projective =
+            RationalBezier2::try_new(crossing_cubic_controls(), vec![r!(1), r!(2), r!(4), r!(8)])
+                .unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for (second, orientation, left, right) in [
+                (&first, Same, r!(3 / 4), r!(1 / 4)),
+                (&first.reversed(), Reversed, r!(1 / 4), r!(3 / 4)),
+                (&projective, Same, r!(3 / 5), r!(1 / 7)),
+                (&projective.reversed(), Reversed, r!(2 / 5), r!(6 / 7)),
+            ] {
+                assert_cubic_crossings(
+                    &first,
+                    second,
+                    orientation,
+                    &[(r!(1 / 4), left), (r!(3 / 4), right)],
+                    &policy,
+                );
+            }
+        }
+    }
+
+    /// Restrict the crossing cubic to [1/2, 1] and scale consecutive
+    /// weights by 1/3. The first-to-second parameter map (6t−3)/(4t−1)
+    /// has a pole at t = 1/4 outside that interval. The original cubic
+    /// remains finite there and crosses the other branch at u = 3/4.
+    #[test]
+    fn overlap_map_pole_does_not_exclude_a_finite_crossing() {
+        let first =
+            RationalBezier2::try_new(crossing_cubic_controls(), vec![Real::one(); 4]).unwrap();
+        let second = RationalBezier2::try_new(
+            vec![pt!(0, 0), pt!(0, -2), pt!(4, -4), pt!(12, 18)],
+            vec![r!(27), r!(9), r!(3), r!(1)],
+        )
+        .unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            assert_cubic_crossings(
+                &first,
+                &second,
+                CurveOverlapOrientation2::Same,
+                &[(r!(1 / 4), r!(3 / 4))],
+                &policy,
             );
         }
     }

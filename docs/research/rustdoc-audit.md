@@ -47896,6 +47896,93 @@ Local evidence branch `rustdoc-parallel-retries-20261221` at
 `17ef3b2062b6a9e6c22c26ca4041b334b72213b2` retains `docs/evidence/2026-12-21-parallel-retries`
 (90 files, 431,722 bytes, digest `166ec796c9bbdab3a08a45f07390217cfabbed74edcd22e168a5436f334fa724`).
 
+## Crossings on shared arcs (21 December 2026)
+
+At `52244f537`, checked P6, P14–P15, P17–P20, P30 and P37 for
+closed unit charts of finite rational Béziers and nonzero regular
+source offsets with a certified rational image. A correspondence
+pairs visits along a shared arc. At a node, both visits can also
+meet the opposite branch. Counting points alone loses those cuts.
+
+### Incidence and replay
+
+In `crates/hypercurve/src/bezier_offset/parallel/rational_kernel.rs`
+and `crates/hypercurve/src/bezier_offset/parallel_pair_sets.rs`,
+reviewed the two rational overlap shortcuts, selected parameter
+pairs, source overlap and replay of the point and tangent evidence.
+With a cached Pythagorean-hodograph image, the rational result held
+two isolated pairs. The parallel reported a complete overlap with
+zero contacts. Both shortcuts now stage the exact ordered pairs
+alongside the overlap. A work or storage refusal stops the attempt.
+
+The fresh image still failed. Reviewed chart recognition, exact
+division, projections, retained lineage and prepared contact replay
+in `crates/hypercurve/src/rational_bezier_general.rs` and
+`crates/hypercurve/src/rational_bezier_general/intersections.rs`.
+Independently built restrictions and complete coincident charts
+could skip the residual equations. For potentially nodal images the
+solver now uses the certified affine or projective map from the
+aligned control nets. It divides both homogeneous equalities by
+`D(t)u − N(t)` exactly and checks residual candidates against both
+original curves. The fractional map test uses that polynomial
+directly. Dividing by `D(t)` gave a spurious boundary blocker at a
+pole outside the shared interval. Unresolved components still need
+further replay. The existing finite-domain check in
+`crates/hypercurve/src/curve_support_intersection.rs` already covers
+noninjective rational unions and remains in place.
+
+### Regression witnesses
+
+- In `crates/hypercurve/src/bezier_offset/conversion_tests.rs`,
+  offset `(s³ − 12s, 6s²)` by −55/4 on the left, with `s = 4t − 2`.
+  The only distinct visits to the node are at 1/4 and 3/4. Restrict
+  the rational image to [1/8, 7/8]. The opposite visits are at 5/6
+  and 1/6 in that chart. Check the common point (0, 57/4), ordered
+  tangent signs, included boundaries, reversal, independent image
+  construction and retry after denied work and storage.
+- On the cubic `(3s², 3s(s² − 1))`, check both ordered visits
+  to (3, 0) on the full chart and an independently weighted subarc.
+  Reverse, swap and reuse prepared evidence. On the right half with
+  successive weight ratio 1/3, the map has a pole at 1/4 while
+  the remaining crossing has parameters (1/4, 3/4).
+
+All four tests failed on the base with the test patch alone. Both
+policies passed after the fix. Rust 1.95 passed 133 focused native
+tests with dispatch tracing, SVG, triangulation and interval ranges,
+five each with default and all features, seven on WASI Preview 1
+with Node 24.22.2, 42 Hypercurve integration cases and six HyperBREP
+face chart tests. Package formatting and all-feature library and test
+Clippy passed. Full workflows were waived. See
+`crates/hypercurve/CHANGELOG.md`, `docs/MIGRATIONS.md` and the
+[cost record](feature-tradeoffs.md#hypercurve-crossings-on-shared-arcs-21-december-2026).
+
+### Rustdoc review
+
+Warnings-denied public and private builds passed for both feature
+sets. The test expansions matched 2,879 and 2,947 registrations,
+all documented. Checked the rendered helper text and the four
+expanded test comments in both builds. The following inventory
+counts had no missing prose in these categories.
+
+| Hypercurve configuration | Declarations | Authored trait members | Named exports |
+| --- | ---: | ---: | ---: |
+| Default library | 12,242 | 158 | 266 |
+| Default with tests | 13,213 | 165 | 266 |
+| All features library | 12,869 | 175 | 315 |
+| All features with tests | 13,896 | 182 | 315 |
+
+The ordinary derived checks passed for 2,277 private and 641 public
+renderings by default and 2,327 and 674 with all features. In the
+test builds, 105 and 110 hidden `Eq::assert_fields_are_eq` methods
+still lack inline prose. Checked their supplementary links in both
+trees and reproduced the same raw failures in the annotated copies.
+This review covers the paths above. Other configurations, general
+correspondences and the remaining file reviews are open.
+
+Local evidence branch `rustdoc-parallel-crossings-20261221` at
+`48015079fe2ef82676ee2e42f28a2ca4c0d20f86` retains `docs/evidence/2026-12-21-parallel-crossings`
+(94 files, 573,978 bytes, digest `ad9750bbf1f135c6728ca2103554bd6047ca37b9ff8cd270eca794fed75a0e3e`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -48159,8 +48246,8 @@ in endpoint, adjacency and traversal index collections.
 In `crates/hypercurve/src/bezier_offset/parallel/rational_kernel.rs`,
 reproduce work and storage refusals during optional circle recognition,
 inverse chart replay, component projection and residual branch selection.
-Check that an overlap found by the cached PH or high-degree shortcut
-does not drop isolated visits on the same pair. Trace optional endpoint
+Check component replay for nonprojective correspondences and retraced
+line images. Trace optional endpoint
 tangency evidence after circle–parallel discovery in
 `crates/hypercurve/src/curve_region_boolean/pair_kernels.rs`.
 Follow resource refusals through the remaining parallel endpoint and

@@ -402,6 +402,26 @@ pub(super) struct BezierParallelIntersectionParameterPair2 {
     pub(in crate::bezier_offset) other_parameter: BezierParameter2,
 }
 
+impl BezierParallelIntersectionParameterPair2 {
+    /// Keep the two parameters of each isolated visit together, even when
+    /// several visits share an affine point. Refuse unavailable staging space
+    /// before copying the parameters. The caller checks replay completeness.
+    fn from_rational_contacts(
+        contacts: &RationalBezierIntersectionContacts2,
+    ) -> Classification<Arc<[Self]>> {
+        let isolated = contacts.isolated_contacts();
+        if isolated.is_empty() {
+            return Classification::Decided(Arc::from([]));
+        }
+        let mut pairs = decided!(crate::storage::workspace(isolated.len()));
+        pairs.extend(isolated.iter().map(|contact| Self {
+            parallel_parameter: contact.first_parameter().clone(),
+            other_parameter: contact.second_parameter().clone(),
+        }));
+        Classification::Decided(pairs.into())
+    }
+}
+
 impl BezierParallelIntersectionCandidateSystem2 {
     /// Starts residual replay with the supplied projection and optional reduced equations.
     pub(super) fn projected(
@@ -418,16 +438,38 @@ impl BezierParallelIntersectionCandidateSystem2 {
         }
     }
 
-    /// Carries certified overlap ranges when there are no residual roots to pair.
-    pub(super) fn overlaps(overlaps: Arc<[RationalBezierIntersectionOverlap2]>) -> Self {
-        Self {
+    /// A rational image in the parallel's own parameter chart certifies
+    /// both the overlap and any isolated pairs outside its correspondence.
+    /// Replay those pairs on the selected branch without further elimination.
+    /// Decline when no overlap is proved. Propagate work and storage failures.
+    pub(super) fn rational_overlap(
+        image: &RationalBezier2,
+        other: &RationalBezier2,
+        policy: &CurveContext,
+    ) -> CurveResult<Classification<Option<Self>>> {
+        let Some(contacts) = decided!(
+            crate::policy::optional_predicate(
+                image.intersection_contacts_classified(other, policy)?
+            ),
+            Ok
+        ) else {
+            return Ok(Classification::Decided(None));
+        };
+        let Some(overlap) = contacts.overlap() else {
+            return Ok(Classification::Decided(None));
+        };
+        let component_pairs = decided!(
+            BezierParallelIntersectionParameterPair2::from_rational_contacts(&contacts),
+            Ok
+        );
+        Ok(Classification::Decided(Some(Self {
             candidates: CurveIntersectionCandidates2::NoIntersection,
             replay_equations: None,
-            overlaps,
+            overlaps: Arc::from([overlap.clone()]),
             component_overlaps: Arc::from([]),
-            component_pairs: Arc::from([]),
-            selected_component_pair_count: 0,
-        }
+            selected_component_pair_count: component_pairs.len(),
+            component_pairs,
+        })))
     }
 }
 
@@ -1234,14 +1276,10 @@ pub(super) fn certified_parallel_source_overlap(
         first_source.intersection_contacts_classified(&second_source, policy)?,
         Ok
     );
-    let isolated = contacts
-        .isolated_contacts()
-        .iter()
-        .map(|contact| BezierParallelIntersectionParameterPair2 {
-            parallel_parameter: contact.first_parameter().clone(),
-            other_parameter: contact.second_parameter().clone(),
-        })
-        .collect::<Arc<[_]>>();
+    let isolated = decided!(
+        BezierParallelIntersectionParameterPair2::from_rational_contacts(&contacts),
+        Ok
+    );
     let overlap = match contacts {
         RationalBezierIntersectionContacts2::Overlap(overlap)
         | RationalBezierIntersectionContacts2::ContactsAndOverlap { overlap, .. } => Some(overlap),

@@ -41654,6 +41654,116 @@ fn radical_component_saturation_retains_norm_intersections() {
     }
 }
 
+/// With s = 4t − 2 the source is (s³ − 12s, 6s²), with speed
+/// 3(s² + 4) in s. Its left parallel at −55/4 has coordinates
+/// s(s² − 1)(s² − 7)/(s² + 4) and 6s² − (55/4)(s² − 4)/(s² + 4).
+/// Equal ordinates at distinct s and v require s = −v or
+/// 6(s² + 4)(v² + 4) = 110. In the latter case the abscissas differ by
+/// (s − v)³. Only s = ±1 give distinct visits in [−2, 2]. Both reach
+/// (0, 57/4), with tangents (−12/5, ±16/5) in increasing s.
+/// Each meets the opposite branch alongside the overlap in either traversal.
+#[test]
+fn ph_parallel_retains_crossings_beside_a_shared_interval() {
+    use crate::test_support::{after_denial, assert_same_point, decided_ok};
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let source = CubicBezier2::new(pt!(16, 24), pt!(16, -8), pt!(-16, -8), pt!(-16, 24));
+        let parallel = source.parallel_left(-r!(55 / 4)).unwrap();
+        let offset =
+            decided_ok(parallel.exact_pythagorean_hodograph_offset_with_policy(&policy)).unwrap();
+        let middle = decided_ok(offset.curve().subcurve_between_exact_with_policy(
+            &r!(1 / 8),
+            &r!(7 / 8),
+            &policy,
+        ));
+        let rational = decided_ok(
+            offset
+                .curve()
+                .intersection_contacts_classified(&middle, &policy),
+        );
+        assert!(rational.overlap().is_some());
+        assert_eq!(rational.isolated_contacts().len(), 2);
+        let at = |parameter: &BezierParameter2, value| {
+            decided_ok(parameter.same_value(&BezierParameter2::Exact(value), &policy))
+        };
+        let check = |image: &BezierParallel2, other: &RationalBezier2, reversed: bool| {
+            let result = decided_ok(image.intersections(other, &policy));
+            assert!(result.is_complete());
+            assert!(result.parameter_components().is_empty());
+            assert_eq!(result.overlaps().len(), 1);
+            let overlap = &result.overlaps()[0];
+            assert!(overlap.includes_start() && overlap.includes_end());
+            assert!(at(overlap.first_range().start(), r!(1 / 8)));
+            assert!(at(overlap.first_range().end(), r!(7 / 8)));
+            let (orientation, start, end, left, right) = if reversed {
+                (
+                    CurveOverlapOrientation2::Reversed,
+                    Real::one(),
+                    Real::zero(),
+                    RealSign::Positive,
+                    RealSign::Negative,
+                )
+            } else {
+                (
+                    CurveOverlapOrientation2::Same,
+                    Real::zero(),
+                    Real::one(),
+                    RealSign::Negative,
+                    RealSign::Positive,
+                )
+            };
+            assert_eq!(overlap.orientation(), orientation);
+            assert!(at(overlap.second_range().start(), start));
+            assert!(at(overlap.second_range().end(), end));
+            assert_eq!(result.contacts().len(), 2);
+            let expected = CurvePoint2::from(Point2::new(Real::zero(), r!(57 / 4)));
+            for (first, second, sign) in
+                [(r!(1 / 4), r!(5 / 6), left), (r!(3 / 4), r!(1 / 6), right)]
+            {
+                let contact = result
+                    .contacts()
+                    .iter()
+                    .find(|contact| at(contact.parallel_parameter(), first.clone()))
+                    .unwrap();
+                assert!(at(
+                    contact.other_parameter(),
+                    if reversed {
+                        Real::one() - second
+                    } else {
+                        second
+                    }
+                ));
+                assert!(contact.is_certified_transverse());
+                assert_eq!(contact.tangent_cross_sign(), Some(sign));
+                assert_same_point(contact.point(), &expected, &policy);
+            }
+        };
+        after_denial(|| {
+            assert!(matches!(
+                parallel.intersections(&middle, &policy),
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::BudgetExhausted
+                ))
+            ));
+        });
+        let refused = crate::storage::with_refused_workspace(2, 0, || {
+            parallel.intersections(&middle, &policy)
+        });
+        assert!(matches!(
+            refused,
+            Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        ));
+        check(&parallel, &middle, false);
+        check(&parallel, &middle.reversed(), true);
+        let fresh = source.parallel_left(-r!(55 / 4)).unwrap();
+        check(&fresh, &middle, false);
+        let independent = decided_ok(fresh.exact_rational_parallel_component(&policy)).unwrap();
+        let recovered = decided_ok(independent.intersection_contacts_classified(&middle, &policy));
+        assert_eq!(recovered.isolated_contacts().len(), 2);
+    }
+}
+
 /// Combine coincident spans of a selected cubic parallel with its distinct off-diagonal
 /// contacts. Replay the shared component without discarding isolated crossings.
 #[test]

@@ -84,8 +84,8 @@ impl RationalBezier2 {
 
     /// Prepare a contact set with the first applicable native construction, or retain the
     /// two resultant projections for affine replay. Identity and reversal give full chart
-    /// correspondences. The consumer checks for additional off-diagonal contacts
-    /// on noninjective images. Circle tables are indexed in supporting-point order.
+    /// correspondences. Replay isolated crossings separately from these
+    /// correspondences. Circle tables are indexed in supporting-point order.
     /// Degree elevation changes the control net without changing the parameter.
     pub(super) fn intersection_context_classified(
         &self,
@@ -118,7 +118,7 @@ impl RationalBezier2 {
                 orientation: CurveOverlapOrientation2::Same,
                 endpoint_inclusion: [true, true],
             };
-            let contacts = RationalBezierIntersectionContacts2::Overlap(overlap);
+            let contacts = decided!(self.replay_chart_overlap(other, overlap, policy)?, Ok);
             return prepared(contacts);
         }
         if self
@@ -140,7 +140,7 @@ impl RationalBezier2 {
                 orientation: CurveOverlapOrientation2::Reversed,
                 endpoint_inclusion: [true, true],
             };
-            let contacts = RationalBezierIntersectionContacts2::Overlap(overlap);
+            let contacts = decided!(self.replay_chart_overlap(other, overlap, policy)?, Ok);
             return prepared(contacts);
         }
         if self.certified_bounds_are_disjoint(other, policy) {
@@ -667,64 +667,137 @@ impl RationalBezier2 {
                 return Ok(Some(Classification::Uncertain(reason)));
             }
         };
-        let equations = match rational_retained_lineage_residual_system(self, other)? {
-            Classification::Decided(grid) => grid,
-            Classification::Uncertain(reason) => {
-                return Ok(Some(Classification::Uncertain(reason)));
+        let first = self.source_parameter_range();
+        let second = other.source_parameter_range();
+        let numerator = [first.start() - second.start(), first.end() - first.start()];
+        let denominator = [second.end() - second.start(), Real::zero()];
+        self.replay_correspondence_residual(other, source_overlap, numerator, denominator, policy)
+            .map(Some)
+    }
+
+    /// An overlap can coexist with isolated crossings. A nonlinear conic
+    /// has no node, and a common strictly monotone axis rules out distinct
+    /// visits. Otherwise recover the projective map from the control nets,
+    /// including for independently constructed restrictions. Endpoint pairs
+    /// alone do not establish a parameter correspondence.
+    fn replay_chart_overlap(
+        &self,
+        other: &Self,
+        overlap: RationalBezierIntersectionOverlap2,
+        policy: &CurveContext,
+    ) -> CurveResult<Classification<RationalBezierIntersectionContacts2>> {
+        use RationalBezierOverlapParameterCorrespondence2 as Map;
+        if self.degree() < 3
+            || other.degree() < 3
+            || decided!(self.has_certified_injective_union(other, false, policy), Ok)
+        {
+            return Ok(Classification::Decided(
+                RationalBezierIntersectionContacts2::Overlap(overlap),
+            ));
+        }
+        let map = decided!(Map::for_overlap(self, other, &overlap, policy), Ok);
+        let coefficients = match map {
+            Map::Identity | Map::UnitComplement => {
+                Some(endpoint_projective_parameter_coefficients(
+                    &Real::one(),
+                    matches!(map, Map::UnitComplement),
+                    true,
+                ))
             }
+            Map::EndpointProjective {
+                second_to_first_scale,
+                reversed,
+            } => Some(endpoint_projective_parameter_coefficients(
+                &second_to_first_scale,
+                reversed,
+                true,
+            )),
+            Map::RangeProjective {
+                second_to_first_scale,
+                reversed,
+            } => range_projective_parameter_coefficients(
+                overlap.first_range(),
+                overlap.second_range(),
+                &second_to_first_scale,
+                reversed,
+                true,
+            ),
+            Map::General { .. } => None,
         };
-        let candidates = match project_retained_lineage_residual_system(&equations, policy)? {
-            Classification::Decided(candidates) => candidates,
-            Classification::Uncertain(reason) => {
-                return Ok(Some(Classification::Uncertain(reason)));
+        let Some((numerator, denominator)) = coefficients else {
+            if decided!(
+                optional_predicate(self.shares_implicit_quadratic_conic(other, policy)),
+                Ok
+            ) == Some(true)
+            {
+                return Ok(Classification::Decided(
+                    RationalBezierIntersectionContacts2::Overlap(overlap),
+                ));
             }
+            return Ok(Classification::Decided(
+                RationalBezierIntersectionContacts2::DegenerateResultant,
+            ));
         };
+        self.replay_correspondence_residual(other, Some(overlap), numerator, denominator, policy)
+    }
+
+    /// Project the remaining equations, verify finite pairs on both original
+    /// charts and remove visits lying on the known correspondence. A missing
+    /// overlap here denotes two restrictions of a common source that may
+    /// still touch at an endpoint. An unresolved residual cannot certify
+    /// an overlap alone.
+    fn replay_correspondence_residual(
+        &self,
+        other: &Self,
+        source_overlap: Option<RationalBezierIntersectionOverlap2>,
+        numerator: [Real; 2],
+        denominator: [Real; 2],
+        policy: &CurveContext,
+    ) -> CurveResult<Classification<RationalBezierIntersectionContacts2>> {
+        let correspondence = BivariatePolynomial::new(vec![
+            vec![-&numerator[0], denominator[0].clone()],
+            vec![-&numerator[1], denominator[1].clone()],
+        ]);
+        let equations = decided!(
+            rational_correspondence_residual_system(self, other, &correspondence)?,
+            Ok
+        );
+        let candidates = decided!(project_rational_residual_system(&equations, policy)?, Ok);
         let replayed = if matches!(
             candidates,
             CurveIntersectionCandidates2::DegenerateResultant
         ) {
             RationalBezierIntersectionContacts2::DegenerateResultant
         } else {
-            match self.replay_intersection_candidate_set(other, &candidates, policy)? {
-                Classification::Decided(replayed) => replayed,
-                Classification::Uncertain(reason) => {
-                    return Ok(Some(Classification::Uncertain(reason)));
-                }
-            }
+            decided!(
+                self.replay_intersection_candidate_set(other, &candidates, policy)?,
+                Ok
+            )
         };
-        let replayed = match self.remove_same_source_parameter_contacts(other, replayed, policy)? {
-            Classification::Decided(replayed) => replayed,
-            Classification::Uncertain(reason) => {
-                return Ok(Some(Classification::Uncertain(reason)));
-            }
-        };
+        let affine = (denominator[1] == Real::zero()).then_some((&numerator, &denominator[0]));
+        let replayed = decided!(
+            Self::remove_corresponding_contacts(replayed, &correspondence, affine, policy)?,
+            Ok
+        );
         let replayed = if replayed.isolated_contacts().is_empty() {
             replayed
         } else {
-            let tangent_cross = match rational_pair_tangent_cross_polynomial(
-                self.homogeneous_power_basis()?,
-                other.homogeneous_power_basis()?,
-            ) {
-                Classification::Decided(grid) => grid,
-                Classification::Uncertain(reason) => {
-                    return Ok(Some(Classification::Uncertain(reason)));
-                }
-            };
-            match retain_rational_contact_tangent_cross_signs(replayed, &tangent_cross, policy)? {
-                Classification::Decided(replayed) => replayed,
-                Classification::Uncertain(reason) => {
-                    return Ok(Some(Classification::Uncertain(reason)));
-                }
-            }
+            let tangent_cross = decided!(
+                rational_pair_tangent_cross_polynomial(
+                    self.homogeneous_power_basis()?,
+                    other.homogeneous_power_basis()?,
+                ),
+                Ok
+            );
+            decided!(
+                retain_rational_contact_tangent_cross_signs(replayed, &tangent_cross, policy)?,
+                Ok
+            )
         };
 
         let replayed = if source_overlap.is_none() {
-            let identity_contacts = match self.retained_lineage_touch_contacts(other, policy)? {
-                Classification::Decided(contacts) => contacts,
-                Classification::Uncertain(reason) => {
-                    return Ok(Some(Classification::Uncertain(reason)));
-                }
-            };
+            let identity_contacts =
+                decided!(self.retained_lineage_touch_contacts(other, policy)?, Ok);
             append_complete_rational_contacts(replayed, identity_contacts)
         } else {
             replayed
@@ -747,44 +820,38 @@ impl RationalBezier2 {
                 unreachable!("residual replay cannot produce an image overlap")
             }
         };
-        Ok(Some(Classification::Decided(result)))
+        Ok(Classification::Decided(result))
     }
 
-    /// Map the first local parameter through the shared root into the second
-    /// chart. Remove identity visits from residual contacts, keeping pending
-    /// candidates intact. A collapsed or undecidable divisor blocks filtering.
-    pub(super) fn remove_same_source_parameter_contacts(
-        &self,
-        other: &Self,
+    /// Remove visits satisfying the certified first-to-second parameter map.
+    /// Use the scalar image for an affine chart. For a fractional map check
+    /// `D(t)u − N(t)` directly. A pole outside the common interval excludes
+    /// the correspondence there, while both original curves may be finite.
+    fn remove_corresponding_contacts(
         replayed: RationalBezierIntersectionContacts2,
+        correspondence: &BivariatePolynomial,
+        affine: Option<(&[Real; 2], &Real)>,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RationalBezierIntersectionContacts2>> {
-        let first_range = self.source_parameter_range();
-        let second_range = other.source_parameter_range();
-        let numerator = vec![
-            first_range.start() - second_range.start(),
-            first_range.end() - first_range.start(),
-        ];
-        let denominator = vec![second_range.end() - second_range.start()];
-        if is_zero(&denominator[0], policy) != Some(false) {
+        if let Some((_, scale)) = affine
+            && is_zero(scale, policy) != Some(false)
+        {
             return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
         }
         let retain = |contacts: Arc<[RationalBezierIntersectionContact2]>|
          -> CurveResult<Classification<Arc<[RationalBezierIntersectionContact2]>>> {
-            let mut retained = Vec::with_capacity(contacts.len());
+            let mut retained = decided!(crate::storage::workspace(contacts.len()), Ok);
             for contact in contacts.iter() {
-                match rational_parameter_image_matches(
-                    contact.first_parameter(),
-                    contact.second_parameter(),
-                    &numerator,
-                    &denominator,
-                    policy,
-                )? {
-                    Classification::Decided(true) => {}
-                    Classification::Decided(false) => retained.push(contact.clone()),
-                    Classification::Uncertain(reason) => {
-                        return Ok(Classification::Uncertain(reason));
-                    }
+                let first = contact.first_parameter();
+                let second = contact.second_parameter();
+                let on_map = if let Some((numerator, scale)) = affine {
+                    rational_parameter_image_matches(first, second, numerator, std::slice::from_ref(scale), policy)?
+                } else {
+                    crate::bezier_offset::signed_bivariate_at_parameter_pair(correspondence, first, second, policy)?
+                        .map(|sign| sign == RealSign::Zero)
+                };
+                if !decided!(on_map, Ok) {
+                    retained.push(contact.clone());
                 }
             }
             Ok(Classification::Decided(retained.into()))
@@ -1596,9 +1663,7 @@ impl RationalBezier2 {
                 match self.image_overlap(other, policy) {
                     Classification::Decided(RationalBezierSharedComponentReplay::Overlap(
                         overlap,
-                    )) => Ok(Classification::Decided(
-                        RationalBezierIntersectionContacts2::Overlap(overlap),
-                    )),
+                    )) => self.replay_chart_overlap(other, overlap, policy),
                     Classification::Decided(RationalBezierSharedComponentReplay::Contacts(
                         contacts,
                     )) => {

@@ -14,6 +14,27 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypercurve crossings on shared arcs (21 December 2026)
+
+Keep the [ordered crossing checks](rustdoc-audit.md#crossings-on-shared-arcs-21-december-2026).
+The rational solver removes the certified parameter correspondence
+before projecting the remaining equations. The parallel solver stages
+the isolated parameter pairs for replay. Revisit the extra projection
+when the finite-domain solver can reuse that evidence across trims.
+
+The Linux development test binaries at `52244f537` and after the fix
+included the same 2,933 tests. Five unchanged cases covering retained
+branches, self-intersections and oriented parallel domains ran in
+3.13 s and 3.17 s respectively (median of three fresh processes each).
+Maximum observed RSS was 34,388 and 34,136 KiB. All four new cases
+failed before the change. Together they took 3.91 s after it, with
+33,892 KiB peak RSS. These samples include the harness and concurrent
+build activity. They establish no speed or memory trend.
+
+The revised test executable grew by 11,080 bytes on disk, including
+7,008 additional text bytes. Build paths differed. Per-query heap
+usage and shipped size remain unmeasured.
+
 ### Hypercurve parallel intersection retries (21 December 2026)
 
 Keep the [resource checks before fallback](rustdoc-audit.md#parallel-component-retries-21-december-2026).
