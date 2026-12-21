@@ -69,6 +69,40 @@ serialization. These tests establish facts about their exact polyhedral sets;
 they do not establish fidelity to an analytic surface or certify earlier
 approximate construction intent.
 
+## Downstream solid checks
+
+Run the complete [solid fixture suite](../tests/downstream_solids.rs),
+including the 18-operation cylinder matrix and the full-resolution planter,
+from the repository root with
+
+```sh
+cargo test --locked --release --no-default-features --features curve --test downstream_solids -- --include-ignored
+```
+
+For the convex polygonal cylinders, probes on both sides of each emitted
+triangle check local orientation and operand membership. A second check
+derives strict interior points from the operands alone, so deleting an
+entire component cannot hide it from the test.
+
+For a difference, intersect the left interior with each open exterior
+half-space of the right operand. Each nonempty intersection is convex,
+and together they cover the open difference. An affine plane value is
+positive somewhere on the left polyhedron exactly when it is positive
+at some vertex. If the left vertex mean lies outside that plane, use
+the mean. Otherwise move the exterior vertex halfway toward the plane
+along the segment to the mean. This enters the left interior while
+retaining half the positive plane value, even for a very thin component.
+For a union, test both vertex means. For these convex intersections,
+the left mean is verified strictly inside both inputs.
+
+The output must contain the witnesses under strict native containment.
+Deleting a rotated octagon lobe or a slab of width `2^-80` defeats the
+local probes alone and fails the witness check. These tests do not
+prove full set equality, embedding or fidelity to an analytic cylinder.
+The planter uses separate floor and cavity probes, including checks in
+the final two-part scene. Its drain and scene volume comparisons use
+certified `10^-30` enclosures.
+
 ## Scope and resource limits
 
 The format-boundary workflow in

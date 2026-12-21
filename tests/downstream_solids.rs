@@ -18,6 +18,7 @@ mod support;
 
 use csgrs::solid::SolidExt;
 use csgrs::{GeometryCertainty, GeometryContext, Real, TriangleMesh, solid};
+use hyperlattice::{Point3, Vector3};
 use hyperlimit::Sign;
 use hyperreal::Rational;
 use std::cmp::Ordering;
@@ -178,6 +179,18 @@ fn near_coincident_rotated_cube_booleans_complete_exactly() {
     assert_eq!(six_volume(&union).exact_rational(), Some(Rational::new(48)));
 }
 
+/// Yields a point and an unnormalized outward normal per convex fixture triangle.
+/// Requires valid indices, nondegenerate faces and outward winding.
+fn convex_planes(mesh: &TriangleMesh) -> impl Iterator<Item = (Vector3, Vector3)> {
+    mesh.triangles.iter().map(|triangle| {
+        let [a, b, c] = triangle
+            .indices()
+            .map(|index| mesh.positions[index].to_vector());
+        let normal = (&b - &a).cross(&(&c - &a));
+        (a, normal)
+    })
+}
+
 /// Whether `point` lies strictly inside the closed convex mesh `mesh`: every
 /// face plane, oriented outward by the face's winding, is negative there.
 /// Each sign is decided exactly from the operand's own vertices, so the
@@ -186,13 +199,100 @@ fn near_coincident_rotated_cube_booleans_complete_exactly() {
 /// convex boundary. Does not validate these assumptions; an empty triangle list
 /// passes vacuously. Boundary points fail the strict negative half-space test.
 fn strictly_inside_convex(mesh: &TriangleMesh, point: &hyperlattice::Vector3) -> bool {
-    mesh.triangles.iter().all(|triangle| {
-        let [a, b, c] = triangle
-            .indices()
-            .map(|index| mesh.positions[index].to_vector());
-        let normal = (&b - &a).cross(&(&c - &a));
-        strict_sign(&normal.dot(&(point - &a))) == Sign::Negative
-    })
+    convex_planes(mesh)
+        .all(|(a, normal)| strict_sign(&normal.dot(&(point - &a))) == Sign::Negative)
+}
+
+/// Checks a strict interior witness for every expected material component.
+///
+/// Both inputs must be full-dimensional, outward convex polyhedra with only
+/// hull or interior vertices. A union contains both vertex means. These
+/// intersection fixtures contain the left mean and are convex.
+///
+/// The open difference is the union of the left interior clipped to each
+/// open exterior half-space of the right. Each nonempty clip is convex and
+/// has a left vertex strictly outside that plane. Moving that vertex toward
+/// the left mean gives a strict witness in the same clip. Thus every component
+/// is tested even if it contributes no output triangles. This does not prove
+/// the full boundary or exclude extra material. Undecided queries panic.
+fn covers_convex_components(
+    result: &TriangleMesh,
+    left: &TriangleMesh,
+    right: &TriangleMesh,
+    operation: hypermesh::BooleanOp,
+) -> bool {
+    let contains = |point: &Point3| {
+        let answer =
+            solid::contains_point_with_context(result, point, GeometryContext::STRICT)
+                .expect("strict component query");
+        assert_eq!(answer.certainty, GeometryCertainty::Certified);
+        answer.value
+    };
+    let center = Point3::centroid(&left.positions).expect("left vertex mean");
+    assert!(strictly_inside_convex(left, &center.to_vector()));
+    match operation {
+        hypermesh::BooleanOp::Union => {
+            let other = Point3::centroid(&right.positions).expect("right vertex mean");
+            assert!(strictly_inside_convex(right, &other.to_vector()));
+            contains(&center) && contains(&other)
+        },
+        hypermesh::BooleanOp::Intersection => {
+            assert!(strictly_inside_convex(right, &center.to_vector()));
+            contains(&center)
+        },
+        hypermesh::BooleanOp::Difference => {
+            for (a, normal) in convex_planes(right) {
+                let side = |p: &Point3| normal.dot(&(p.to_vector() - &a));
+                let Some(vertex) = left
+                    .positions
+                    .iter()
+                    .find(|p| strict_sign(&side(p)) == Sign::Positive)
+                else {
+                    continue;
+                };
+                let c = side(&center);
+                let probe = if strict_sign(&c) == Sign::Positive {
+                    center.clone()
+                } else {
+                    // Halfway to the plane along this segment leaves exactly
+                    // half the original positive signed plane value.
+                    let d = side(vertex);
+                    let t = (&d / (r(2) * (&d - c))).expect("positive plane separation");
+                    vertex.lerp(&center, &t)
+                };
+                assert_eq!(strict_sign(&side(&probe)), Sign::Positive);
+                if !contains(&probe) {
+                    return false;
+                }
+            }
+            true
+        },
+        other => panic!("{other:?} is not exercised here"),
+    }
+}
+
+/// Deleting a 2^-80 slab leaves a perfectly closed unit cube with correct
+/// local boundary probes and positive volume. The cutter still requires a
+/// second component between its right face and x = 4.
+#[test]
+fn missing_difference_sliver_fails_component_coverage() {
+    let left = solid::cuboid(r(4), r(1), r(1)).unwrap();
+    let thin = q(1, 1 << 40) * q(1, 1 << 40);
+    let cutter = solid::cuboid(r(3) - thin, r(3), r(3))
+        .unwrap()
+        .translated(r(1), r(-1), r(-1))
+        .unwrap();
+    let truncated = solid::cube(r(1)).unwrap();
+    let op = hypermesh::BooleanOp::Difference;
+    assert_certified_paired_edges(&truncated, "truncated");
+    assert_boundary_matches_convex_operands(&truncated, &left, &cutter, op, "truncated");
+    let volume = six_volume(&truncated);
+    assert_eq!(strict_sign(&volume), Sign::Positive);
+    assert_eq!(strict_order(&volume, &six_volume(&left)), Ordering::Less);
+    assert!(!covers_convex_components(&truncated, &left, &cutter, op));
+    let complete = strict_boolean(&left, &cutter, op);
+    assert_eq!(euler_characteristic_and_components(&complete), (4, 2));
+    assert!(covers_convex_components(&complete, &left, &cutter, op));
 }
 
 /// Combines two exact convex-interior predicates by the selected Boolean truth table.
@@ -265,8 +365,8 @@ fn assert_boundary_matches_convex_operands(
 /// Requires a certified, nonempty Boolean of two convex polygonal cylinder operands.
 ///
 /// Runs native face/edge checks and exact finite probes on both sides of each
-/// result triangle before returning it. This preserves the boundary-probe
-/// helper's limits, including failure to detect a wholly missing component.
+/// result triangle. Operand-derived interior witnesses also test components
+/// independently of the triangles that were returned.
 fn assert_exact_cylinder_boolean(
     left: &TriangleMesh,
     right: &TriangleMesh,
@@ -280,6 +380,10 @@ fn assert_exact_cylinder_boolean(
     assert!(!mesh.triangles.is_empty(), "{label}: empty");
     assert_certified_paired_edges(&mesh, label);
     assert_boundary_matches_convex_operands(&mesh, left, right, operation, label);
+    assert!(
+        covers_convex_components(&mesh, left, right, operation),
+        "{label}: missing material"
+    );
     mesh
 }
 
@@ -307,6 +411,31 @@ fn decided_cylinder_rotations(cylinder: &TriangleMesh) -> Vec<(&'static str, Tri
     ]
 }
 
+/// A nonzero rotation below one octagon sector cuts off eight separate
+/// corner prisms. Delete one entire lobe from the actual +Z result while
+/// leaving the position buffer intact. The seven surviving closed shells
+/// still pass the triangle probes but cannot cover all operand witnesses.
+fn check_deleted_cylinder_lobe(
+    result: &TriangleMesh,
+    left: &TriangleMesh,
+    right: &TriangleMesh,
+) {
+    let (euler, labels) = indexed_triangle_components(result);
+    assert_eq!(euler, 16);
+    let triangles = result
+        .triangles
+        .iter()
+        .zip(&labels)
+        .filter_map(|(&triangle, &label)| (label != labels[0]).then_some(triangle))
+        .collect();
+    let missing = TriangleMesh::new(result.positions.to_vec(), triangles);
+    assert_eq!(euler_characteristic_and_components(&missing), (14, 7));
+    assert_certified_paired_edges(&missing, "seven lobes");
+    let op = hypermesh::BooleanOp::Difference;
+    assert_boundary_matches_convex_operands(&missing, left, right, op, "seven lobes");
+    assert!(!covers_convex_components(&missing, left, right, op));
+}
+
 /// Checks two octagonal-prism differences and the retained four-sided reproduction.
 ///
 /// Positive-Y/Z rotations require positive sliver volume below the source volume,
@@ -330,6 +459,9 @@ fn near_coincident_rotated_cylinder_booleans_complete_exactly() {
             hypermesh::BooleanOp::Difference,
             label,
         );
+        if *label == "+z" {
+            check_deleted_cylinder_lobe(&sliver, &cylinder, rotated);
+        }
         let volume = six_volume(&sliver);
         assert_eq!(strict_sign(&volume), Sign::Positive, "{label}");
         assert_eq!(
@@ -407,7 +539,7 @@ fn skew_near_coincident_cylinder_rotations_complete_exactly() {
 ///
 /// Covers eight coordinate-axis differences, four skew/compound unions or
 /// intersections, and six positive-Y Booleans across centered/uncentered prisms.
-/// Every output uses the same certified boundary-probe helper. The ignore reason's
+/// Every output uses the same boundary and component checks. The ignore reason's
 /// timing is historical guidance, not a fresh performance measurement.
 #[test]
 #[ignore = "full rotation matrix; run with --release -- --ignored (under a minute)"]
@@ -531,7 +663,7 @@ fn planter_box(min: [i64; 3], max: [i64; 3]) -> TriangleMesh {
         .expect("translation")
 }
 
-/// Executes a strict planter Boolean and requires a locally Certified receipt.
+/// Executes a strict fixture Boolean and requires a locally Certified receipt.
 ///
 /// Panics with the operation on failure and returns the mesh for later checks.
 /// This assertion does not erase inherited source qualifications or establish
@@ -658,7 +790,8 @@ fn planter_body_and_tray_admit_with_exact_measures() {
 /// Builds the slab, rim, cavity, rim interior, four 48-sided drains, disjoint
 /// chamfer and separate tray. Each drain's removed signed six-volume matches its
 /// polygonal plug within a certified `10^-30` enclosure. Selected memberships,
-/// two unobstructed cavity-exit segments, exact bounds, native face/edge validity
+/// two unobstructed cavity-exit segments, final planter and tray floor witnesses,
+/// exact bounds, native face/edge validity
 /// and index components constrain the result. Scene volume is also enclosed;
 /// these witnesses are not an exhaustive independent set oracle. The ignore
 /// reason's runtime estimate is historical, not measured by documentation checks.
@@ -766,6 +899,15 @@ fn viral_planter_keeps_every_child() {
     let scene = strict_boolean(&chamfered, &tray, hypermesh::BooleanOp::Union);
     assert_certified_paired_edges(&scene, "scene");
     assert_eq!(euler_characteristic_and_components(&scene).1, 2);
+    // The common axis of the planter misses all four drains. The tray axis
+    // crosses the floor from z = 14 to 16, then its open cavity.
+    for (probe, inside) in [
+        (point(r(0), r(0), q(-25, 2)), true),
+        (point(r(154), r(0), r(15)), true),
+        (point(r(154), r(0), r(17)), false),
+    ] {
+        assert_eq!(solid::contains_point(&scene, &probe), Ok(inside), "{probe:?}");
+    }
     assert_certified_within(
         &six_volume(&scene),
         &(six_volume(&chamfered) + q(259_713, 8) * sqrt(3)),

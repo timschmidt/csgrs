@@ -201,6 +201,16 @@ pub fn assert_exact_profile(mesh: &TriangleMesh, label: &str) {
 /// unions endpoints to count components. Equal coordinates at distinct indices remain distinct.
 /// No geometric validity/manifold test is performed; invalid indices or counts beyond i64 panic.
 pub fn euler_characteristic_and_components(mesh: &TriangleMesh) -> (i64, usize) {
+    let (euler, labels) = indexed_triangle_components(mesh);
+    let components = labels.into_iter().collect::<std::collections::BTreeSet<_>>();
+    (euler, components.len())
+}
+
+/// Returns the index Euler characteristic and one component label per triangle.
+/// Shared vertex indices connect faces even at point contacts. Labels are
+/// union-find roots local to this traversal, not geometric or persistent IDs.
+/// Requires valid indices and counts that fit i64.
+pub fn indexed_triangle_components(mesh: &TriangleMesh) -> (i64, Vec<usize>) {
     let mut edges = std::collections::BTreeSet::new();
     let mut parent: Vec<usize> = (0..mesh.positions.len()).collect();
     /// Finds a disjoint-set root with path halving; assumes valid parent indices and an acyclic forest.
@@ -221,15 +231,15 @@ pub fn euler_characteristic_and_components(mesh: &TriangleMesh) -> (i64, usize) 
         }
         used.extend([a, b, c]);
     }
-    let components = used
+    let labels = mesh
+        .triangles
         .iter()
-        .map(|&index| root(&mut parent, index))
-        .collect::<std::collections::BTreeSet<_>>()
-        .len();
+        .map(|triangle| root(&mut parent, triangle.indices()[0]))
+        .collect();
     let count = |value: usize| i64::try_from(value).expect("small mesh");
     (
         count(used.len()) - count(edges.len()) + count(mesh.triangles.len()),
-        components,
+        labels,
     )
 }
 

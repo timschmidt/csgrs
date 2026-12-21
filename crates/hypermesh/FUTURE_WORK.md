@@ -410,8 +410,10 @@ union, intersection and difference about y with and without centring, now
 complete with certified decisions. The cylinder tests check unique
 nondegenerate triangles, paired geometric edges and finite exact probes on
 both sides of each output triangle against the convex operands' half-spaces.
-A whole component could be absent or a vertex link disconnected despite
-these checks. For the 4-gon prism `APPROXIMATE_512` gives the same
+The [component checks](../../docs/workflow-corpus.md#downstream-solid-checks)
+also require interior witnesses derived from the operands. They detect
+deletion of an entire lobe, but do not establish vertex-link connectivity
+or equality of the full sets. For the 4-gon prism `APPROXIMATE_512` gives the same
 rows as `STRICT` without consuming its terminal.
 
 **Fixed below this layer (2026-10-23).** About a skew axis,

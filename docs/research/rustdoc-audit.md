@@ -46571,6 +46571,61 @@ Local evidence branch `rustdoc-successive-journals-20261221` at
 `95c80d39a5aa3204e013bbd7205ad9c3be53ec9d` retains `docs/evidence/2026-12-21-successive-journals`
 (47 files, 203,248 bytes, digest `52334eac9f6f4a55ffb269e0e7a0fbf338b5ed66e0e11255dc8af8a15895e027`).
 
+## Downstream solid component witnesses (21 December 2026)
+
+Read `docs/research/csgrs-remaining-research-projects2.txt` in full.
+The pinned campaign has 43 commits and 102 changed files. Checked the
+43 cited disposition commits against its history and reconciled all 44
+original dispositions, 30 follow-on titles and nine alternative entries
+with `docs/research-program.md`. Of 122 repository links, two line
+ranges ran beyond the pinned files. Corrected R18 and R25 and rechecked
+all 72 line ranges and two heading anchors. This review does not verify
+the external OpenSCAD sources or qualify the remaining projects.
+
+Corrected F02 against the eleven historical import measurements in
+`crates/hyperreal/PERFORMANCE.md`. Two rows increased both allocations
+and time. Corrected the superseded T01 cylinder blocker. New checks in
+`scripts/test-evidence-archive.py` failed on both original ranges, both
+omitted cost exceptions and the missing release link. The downstream
+command in `docs/workflow-corpus.md` explicitly includes the ignored
+fixtures. Historical decode timings were not remeasured.
+
+For P21 and P35–P39, reread `tests/downstream_solids.rs` and
+`tests/support/downstream_workloads.rs` in full. Traced the strict
+point query from `src/solid.rs` through `crates/hypermesh/src/mesh.rs`
+and checked the affine point helpers in `crates/hyperlattice/src/point.rs`.
+On `2505e5599` the old face, edge, volume inequality and boundary checks
+accepted a deliberately truncated difference missing a slab of width
+`2^-80`. This demonstrates an acceptance gap. The production difference
+returned both components.
+
+For each nonempty convex clip outside a cutter plane, an exterior vertex
+and the left vertex mean give an interior witness without a fixed distance
+threshold. Union and intersection use certified interior means within the
+stated fixture domain. Native strict containment checks output membership.
+Retained both triangle probes and added the slab and a deletion from the
+actual eight-lobe difference. The seven remaining shells pass the old
+probes. Supplementary checks rejected each possible lobe deletion, either
+omitted part of a disjoint union and a missing intersection. Updated
+`crates/hypermesh/FUTURE_WORK.md` to distinguish these witnesses from
+full set equality and vertex-link validity.
+
+All 31 release tests passed with the root curve feature, including
+the 18-operation matrix and full-resolution planter in the same eight-test
+run (438.21 s). The final scene retained both floors and excluded the
+tray cavity at the selected probes. These checks and the retained certified
+volume enclosures do not establish complete planter set equality.
+Rust 1.95 passed workspace formatting and Clippy with warnings denied
+for all five affected test targets. Private Rustdoc with warnings denied
+rendered 42 helper pages with prose and index links, plus the support
+module and constant. Nightly matched all eight documented tests against
+the expanded harness and ran the slab regression. No production geometry
+or public API changed. The full workflow matrix remains waived.
+
+Local evidence branch `rustdoc-solid-components-20261221` at
+`b1cf865d0bfbfd733dabfc4c82af9dd2379259f1` retains `docs/evidence/2026-12-21-solid-components`
+(32 files, 80,557 bytes, digest `2eee0815fcaff0110aefc824e17b205680a9dd20ca703d16125b23bde0ecad90`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

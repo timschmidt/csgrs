@@ -35,6 +35,65 @@ class EvidenceArchiveTests(unittest.TestCase):
                   "crates/hypercurve/src/curve_region_boolean/pair_kernels.rs")
         self.assertIn(target + "#L4483-L4555", section.splitlines())
 
+    def test_follow_on_research_handoff(self):
+        """Reconcile R01–R30 and the earlier dispositions, including two truncated source ranges."""
+        docs = Path(__file__).resolve().parents[1] / "docs"
+        handoff = (docs / "research/csgrs-remaining-research-projects2.txt").read_text()
+        program = (docs / "research-program.md").read_text()
+        projects = re.findall(r"^(R\d\d) (.+)\nPriority:", handoff, re.M)
+        self.assertEqual([key for key, _ in projects], [f"R{i:02}" for i in range(1, 31)])
+        self.assertEqual(projects, re.findall(r"^\| (R\d\d) \| (.+?) \|", program, re.M))
+        appendix = handoff.split("DISPOSITION OF ALL 44 ORIGINAL PROJECTS")[1]
+        earlier = program.split("## Follow-on program")[0]
+        self.assertCountEqual(re.findall(r"^([A-Z]\d\d)  ", appendix, re.M),
+                              re.findall(r"^\| ([A-Z]\d\d) \|", earlier, re.M))
+
+        # Both ranges originally ran past EOF. Pin the final line of the
+        # historical file, independent of subsequent edits to the live code.
+        base = "https://github.com/timschmidt/csgrs/blob/3cca6a894858c8b98497a3cfe81cff5e17e1a7f2/"
+        for key, path, span in [
+            ("R18", "crates/hyperreal/src/computable/node/ring_relations.rs", "L109-L142"),
+            ("R25", "tests/downstream_solids.rs", "L580-L689"),
+        ]:
+            with self.subTest(project=key):
+                section = handoff.split(f"\n{key} ")[1].split("\n\n")[0]
+                self.assertIn(base + path + "#" + span, section.splitlines())
+
+    def test_downstream_solid_replay(self):
+        """Keep T01 and R25 linked to a release run that includes the long fixtures."""
+        docs = Path(__file__).resolve().parents[1] / "docs"
+        program = (docs / "research-program.md").read_text().splitlines()
+        for key in ("T01", "R25"):
+            row, = (line for line in program if line.startswith(f"| {key} |"))
+            self.assertIn("(workflow-corpus.md#downstream-solid-checks)", row)
+        guide = (docs / "workflow-corpus.md").read_text()
+        section = guide.split("## Downstream solid checks")[1].split("\n## ")[0]
+        command = shlex.split(section.split("```sh\n")[1].split("```")[0])
+        self.assertEqual(command[:2], ["cargo", "test"])
+        self.assertIn("--release", command)
+        self.assertIn("curve", command[command.index("--features") + 1].split(","))
+        self.assertEqual(command[command.index("--test") + 1], "downstream_solids")
+        self.assertEqual(command[command.index("--") + 1:], ["--include-ignored"])
+
+    def test_import_cost_exceptions(self):
+        """Require the F02 summary to account for every allocation regression in its source table."""
+        root = Path(__file__).resolve().parents[1]
+        owner = (root / "crates/hyperreal/PERFORMANCE.md").read_text()
+        section = owner.split("## Imported operand-domain proofs")[1].split("\n## ")[0]
+        rows = [line.strip("|").split(" | ") for line in section.splitlines()
+                if " → " in line and line.startswith("|")]
+        self.assertEqual(len(rows), 11)
+        program = (root / "docs/research-program.md").read_text()
+        summary, = (line for line in program.splitlines() if line.startswith("| F02 |"))
+        for row in rows:
+            name, before, after, change, allocations = (cell.strip() for cell in row)
+            old, new = allocations.split(" → ")
+            if old != new:
+                with self.subTest(payload=name):
+                    increase = Decimal(after.replace(",", "")) / Decimal(before.replace(",", "")) - 1
+                    self.assertEqual(change, f"{increase:+.0%}")
+                    self.assertIn(f"`{name}` {change} ({allocations} allocations)", summary)
+
     def test_part21_ratios_use_elapsed_totals(self):
         """Integer nanoseconds per iteration obscure the difference between two 5 ns rows."""
         # Median elapsed nanoseconds from the three baseline and candidate logs

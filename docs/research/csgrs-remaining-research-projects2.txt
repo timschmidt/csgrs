@@ -3,6 +3,10 @@ Consolidated remaining and new projects
 25 October 2026
 Maintainer decision update: 25 October 2026; historical evidence and dispositions retained.
 
+Historical input. See ../research-program.md for subsequent R01–R30
+decisions and ../workflow-corpus.md for the downstream solid checks.
+The review boundary and remaining-work claims below refer to October.
+
 Repository: https://github.com/timschmidt/csgrs
 Reviewed HEAD: 3cca6a894858c8b98497a3cfe81cff5e17e1a7f2
 Campaign scope: 43 commits and 102 changed files since 1a279a3, plus the earlier
@@ -745,7 +749,7 @@ general speedup.
 Old ID mapping: M05 residual; no restart of the original fixed-field descriptor or S01 public workspace.
 Pinned sources:
 https://github.com/timschmidt/csgrs/blob/3cca6a894858c8b98497a3cfe81cff5e17e1a7f2/crates/hyperreal/src/real/arithmetic/facts.rs#L172-L205
-https://github.com/timschmidt/csgrs/blob/3cca6a894858c8b98497a3cfe81cff5e17e1a7f2/crates/hyperreal/src/computable/node/ring_relations.rs#L109-L151
+https://github.com/timschmidt/csgrs/blob/3cca6a894858c8b98497a3cfe81cff5e17e1a7f2/crates/hyperreal/src/computable/node/ring_relations.rs#L109-L142
 https://github.com/timschmidt/csgrs/blob/3cca6a894858c8b98497a3cfe81cff5e17e1a7f2/crates/hyperlimit/src/resolve.rs#L18-L158
 https://github.com/timschmidt/csgrs/blob/3cca6a894858c8b98497a3cfe81cff5e17e1a7f2/crates/hypermesh/FUTURE_WORK.md
 
@@ -958,7 +962,7 @@ https://github.com/timschmidt/csgrs/blob/3cca6a894858c8b98497a3cfe81cff5e17e1a7f
 https://github.com/timschmidt/csgrs/blob/3cca6a894858c8b98497a3cfe81cff5e17e1a7f2/docs/admission.md#6-gate-optimization-on-reproducible-evidence
 https://github.com/timschmidt/csgrs/blob/3cca6a894858c8b98497a3cfe81cff5e17e1a7f2/docs/evidence-archive.tsv
 https://github.com/timschmidt/csgrs/blob/3cca6a894858c8b98497a3cfe81cff5e17e1a7f2/tests/downstream_solids.rs#L187-L247
-https://github.com/timschmidt/csgrs/blob/3cca6a894858c8b98497a3cfe81cff5e17e1a7f2/tests/downstream_solids.rs#L580-L690
+https://github.com/timschmidt/csgrs/blob/3cca6a894858c8b98497a3cfe81cff5e17e1a7f2/tests/downstream_solids.rs#L580-L689
 https://github.com/timschmidt/csgrs/blob/3cca6a894858c8b98497a3cfe81cff5e17e1a7f2/tests/support/downstream_workloads.rs#L131-L151
 
 
