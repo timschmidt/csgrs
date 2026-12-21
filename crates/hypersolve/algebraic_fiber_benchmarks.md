@@ -1,6 +1,17 @@
 # Hypersolve Algebraic Fiber Benchmarks
 
-Generated automatically by `cargo bench --bench algebraic_fiber`. Each row times a fixed workload under the strict policy and reports an aggregate checksum. Set `HYPERSOLVE_FIBER_BENCH_ITERATIONS` to a positive 32-bit unsigned integer to override the default of 1000. Test runs and `HYPERSOLVE_SKIP_BENCHMARK_REPORTS` suppress report publication.
+These historical timings predate the per-interval root checks. The
+`root` values sum the reported distinct counts across iterations
+and intervals. The two eight-interval totals alone cannot show whether
+the right intervals contained the root. The `component` values count
+numerator coefficients of rational factors or stored coefficients of
+implicit factors.
+
+Run `cargo bench -p hypersolve --bench algebraic_fiber` to replace the
+table. The updated driver checks each count before including it in the
+total. Set `HYPERSOLVE_FIBER_BENCH_ITERATIONS` to a positive 32-bit
+unsigned integer to override the default of 1000. Test runs and the
+presence of `HYPERSOLVE_SKIP_BENCHMARK_REPORTS` suppress publication.
 
 | Benchmark | Iterations | Total | Mean per iteration | Validation checksum |
 | --- | ---: | ---: | ---: | --- |

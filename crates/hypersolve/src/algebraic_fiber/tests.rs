@@ -3010,8 +3010,9 @@ fn local_field_sturm_counts_even_multiplicity_in_both_orientations() {
     }
 }
 
-/// Count a repeated cube-root contact in three candidate intervals and diagnose a reversed
-/// interval in the same batch. Compare each report to a single query.
+/// Check the benchmark's eight unsorted, overlapping intervals and a reversed
+/// interval in one batch. Cubing the positive endpoints gives each expected
+/// count independently of both the single and batched implementations.
 #[test]
 fn local_field_sturm_batches_candidate_intervals_without_changing_reports() {
     // At alpha = cbrt(1/2), this relation specializes to
@@ -3035,6 +3036,11 @@ fn local_field_sturm_batches_candidate_intervals_without_changing_reports() {
         (&three_fifths, &two_thirds),
         (&two_thirds, &one),
         (&reversed_lower, &reversed_upper),
+        (&rational(1, 10), &rational(11, 20)),
+        (&rational(31, 50), &rational(13, 20)),
+        (&rational(7, 10), &rational(9, 10)),
+        (&rational(29, 50), &rational(33, 50)),
+        (&rational(1, 4), &rational(3, 4)),
     ];
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let alpha = represented_root(
@@ -3073,9 +3079,22 @@ fn local_field_sturm_batches_candidate_intervals_without_changing_reports() {
             }
             assert_eq!(batch_report.certainty, independent.certainty);
         }
-        assert_eq!(batched[0].distinct_root_count, Some(0));
-        assert_eq!(batched[1].distinct_root_count, Some(1));
-        assert_eq!(batched[2].distinct_root_count, Some(0));
+        for (index, count) in [
+            (0, 0),
+            (1, 1),
+            (2, 0),
+            (4, 0),
+            (5, 1),
+            (6, 0),
+            (7, 1),
+            (8, 1),
+        ] {
+            let report = &batched[index];
+            assert_eq!(report.status, AlgebraicFiberRootCountStatus::Counted);
+            assert_ne!(report.certainty, Certainty::Approximate);
+            assert_eq!(report.distinct_root_count, Some(count), "interval {index}");
+        }
+        assert_eq!(batched[3].distinct_root_count, None);
         assert_eq!(
             batched[3].status,
             AlgebraicFiberRootCountStatus::InvalidInterval

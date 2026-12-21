@@ -4,14 +4,27 @@
 from collections import Counter
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
 
 def check_report(report, console):
-    """Reconcile console workloads, marker identities and per-row dependency counts."""
+    """Reconcile the Markdown columns with the same run's trace and marker counts."""
     summary, paths = report.split("## Dispatch Paths")
+    # Categories overlap. Compare each to the recorded counter independently.
+    columns = (
+        "predicate_events", "linear_algebra_events", "exact_reducer_events",
+        "approximation_events", "refinement_events", "cache_events",
+        "fallback_or_abort_events", "rational_temporaries", "rational_reductions",
+        "rational_gcds",
+    )
+    recorded = {}
+    for line in console.splitlines():
+        name, _, counters = line.partition(": ")
+        assert name not in recorded
+        recorded[name] = dict(re.findall(r"(\w+): (\d+)", counters))
     totals = {}
     for line in summary.splitlines():
         if line.startswith("| `"):
@@ -20,8 +33,11 @@ def check_report(report, console):
             assert key not in totals
             totals[key] = int(dispatch)
             assert totals[key] > 0 or int(categories[-3]) > 0
-    names = [line.partition(":")[0] for line in console.splitlines()]
-    assert names == sorted(totals)
+            # Console totals include the one benchmark marker checked below.
+            assert int(recorded[key]["dispatch_events"]) == totals[key] + 1, key
+            for column, value in zip(columns, categories, strict=True):
+                assert int(recorded[key][column]) == int(value), (key, column)
+    assert list(recorded) == sorted(totals)
     expected = {
         "affine_krawczyk_certification", "algebraic_comparison", "algebraic_evaluation",
         "algebraic_rational_images", "candidate_batch_and_active_set",

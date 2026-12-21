@@ -2,17 +2,18 @@
 //! components. Each row times a fixed input and records its operation-specific
 //! checks. The single aggregate duration includes the assertions in the timed loop.
 
-use std::fs;
 use std::hint::black_box;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use hyperreal::Real;
 use hypersolve::{
     AlgebraicFiberPolynomialImageProjectionConfig, AlgebraicFiberPolynomialImageProjectionStatus,
-    AlgebraicFiberRootCountStatus, AlgebraicRootRepresentation, AlgebraicRootValidationReport,
-    AlgebraicRootValidationStatus, BivariatePolynomial, BivariatePolynomialComponentStatus,
-    CurveIntersectionResultantConfig, CurveResultantParameter, IsolatedRootInterval,
-    PredicatePolicy, SymbolId, count_bivariate_common_fiber_roots_at_algebraic_parameter,
+    AlgebraicFiberRootCountReport, AlgebraicFiberRootCountStatus, AlgebraicRootRepresentation,
+    AlgebraicRootValidationReport, AlgebraicRootValidationStatus, BivariatePolynomial,
+    BivariatePolynomialComponentStatus, CurveIntersectionResultantConfig, CurveResultantParameter,
+    IsolatedRootInterval, PredicateCertainty, PredicatePolicy, SymbolId,
+    count_bivariate_common_fiber_roots_at_algebraic_parameter,
     count_bivariate_fiber_roots_at_algebraic_parameter,
     count_bivariate_fiber_roots_at_algebraic_parameter_intervals,
     parameter_component_bivariate_polynomial_system, project_algebraic_fiber_polynomial_image,
@@ -56,11 +57,13 @@ fn record_timing(
 }
 
 /// Replace the custom timing table in the benchmark working directory. The caller
-/// checks report mode first. An unwritable destination fails the benchmark.
+/// checks report mode first. Stage the complete table beside the destination
+/// so a failed write preserves the previous report and fails the benchmark.
+/// The separate Criterion catalog is refreshed afterwards.
 fn write_timing_report(rows: &[TimingRow]) {
     let mut report = String::from(
         "# Hypersolve Algebraic Fiber Benchmarks\n\n\
-Generated automatically by `cargo bench --bench algebraic_fiber`. Each row times a fixed workload under the strict policy and reports an aggregate checksum. Set `HYPERSOLVE_FIBER_BENCH_ITERATIONS` to a positive 32-bit unsigned integer to override the default of 1000. Test runs and `HYPERSOLVE_SKIP_BENCHMARK_REPORTS` suppress report publication.\n\n\
+Generated automatically by `cargo bench --bench algebraic_fiber`. Each row includes its validation work under the strict policy. Root counts are checked per interval. The `component` checksum sums numerator coefficient counts for rational factors and stored coefficient counts for implicit factors. Set `HYPERSOLVE_FIBER_BENCH_ITERATIONS` to a positive 32-bit unsigned integer to override the default of 1000. Test runs and `HYPERSOLVE_SKIP_BENCHMARK_REPORTS` suppress report publication.\n\n\
 | Benchmark | Iterations | Total | Mean per iteration | Validation checksum |\n\
 | --- | ---: | ---: | ---: | --- |\n",
     );
@@ -75,8 +78,11 @@ Generated automatically by `cargo bench --bench algebraic_fiber`. Each row times
             row.detail,
         ));
     }
-    fs::write("algebraic_fiber_benchmarks.md", report)
-        .expect("algebraic fiber benchmark report should be writable");
+    perf_atlas::benchmark_report::write_snapshot(
+        Path::new("algebraic_fiber_benchmarks.md"),
+        &report,
+    )
+    .expect("algebraic fiber benchmark report should be writable");
 }
 
 /// Format a mean in nanoseconds using the largest applicable unit, up to seconds.
@@ -127,6 +133,22 @@ fn multiply_bivariate(
     BivariatePolynomial::new(coefficients)
 }
 
+/// Require the distinct count for this particular open interval before
+/// adding it to the timing checksum. A missing count cannot certify zero.
+/// Use wide totals even when the benchmark runs on a 32-bit target.
+fn checked_count(report: &AlgebraicFiberRootCountReport, expected: usize) -> u64 {
+    assert_eq!(report.status, AlgebraicFiberRootCountStatus::Counted);
+    assert_ne!(report.certainty, PredicateCertainty::Approximate);
+    let count = report
+        .distinct_root_count
+        .expect("counted fiber has a root count");
+    assert_eq!(
+        count, expected,
+        "wrong distinct count for the fiber interval"
+    );
+    count as u64
+}
+
 /// Exercise the positive root of `2t³ − 1`, compare individual and batched counts,
 /// and check projection and factor-removal outcomes. An absent or unparsable
 /// iteration count selects 1000. Zero cannot produce a mean and returns an error.
@@ -165,8 +187,8 @@ fn main() -> Result<(), &'static str> {
     let lower = q(3, 5);
     let upper = q(2, 3);
     let started = Instant::now();
-    let mut root_count = 0_usize;
-    let mut refinement_steps = 0_usize;
+    let mut root_count = 0_u64;
+    let mut refinement_steps = 0_u64;
     for _ in 0..iterations {
         let report = count_bivariate_fiber_roots_at_algebraic_parameter(
             black_box(&fiber),
@@ -176,9 +198,8 @@ fn main() -> Result<(), &'static str> {
             black_box(&upper),
             PredicatePolicy::STRICT,
         );
-        assert_eq!(report.status, AlgebraicFiberRootCountStatus::Counted);
-        root_count += black_box(report.distinct_root_count.unwrap_or(0));
-        refinement_steps += black_box(report.retained_refinement_steps);
+        root_count += black_box(checked_count(&report, 1));
+        refinement_steps += black_box(report.retained_refinement_steps as u64);
     }
     let elapsed = started.elapsed();
     record_timing(
@@ -189,6 +210,10 @@ fn main() -> Result<(), &'static str> {
         format!("root={root_count}; refinement={refinement_steps}"),
     );
 
+    // The specialized polynomial is (y − t²)² with 2t³ = 1. Its
+    // only distinct root satisfies 4y³ = 1. Cubing the positive
+    // rational endpoints locates it independently in each interval.
+    let expected_counts = [0, 1, 0, 0, 1, 0, 1, 1];
     let batch_interval_values = [
         (q(0, 1), q(1, 2)),
         (q(3, 5), q(2, 3)),
@@ -199,14 +224,15 @@ fn main() -> Result<(), &'static str> {
         (q(29, 50), q(33, 50)),
         (q(1, 4), q(3, 4)),
     ];
+    assert_eq!(batch_interval_values.len(), expected_counts.len());
     let batch_intervals = batch_interval_values
         .iter()
         .map(|(lower, upper)| (lower, upper))
         .collect::<Vec<_>>();
     let started = Instant::now();
-    let mut independent_checksum = 0_usize;
+    let mut independent_checksum = 0_u64;
     for _ in 0..iterations {
-        for (lower, upper) in &batch_intervals {
+        for ((lower, upper), expected) in batch_intervals.iter().zip(expected_counts) {
             let report = count_bivariate_fiber_roots_at_algebraic_parameter(
                 black_box(&fiber),
                 CurveResultantParameter::First,
@@ -215,8 +241,7 @@ fn main() -> Result<(), &'static str> {
                 black_box(upper),
                 PredicatePolicy::STRICT,
             );
-            assert_eq!(report.status, AlgebraicFiberRootCountStatus::Counted);
-            independent_checksum += black_box(report.distinct_root_count.unwrap_or(0));
+            independent_checksum += black_box(checked_count(&report, expected));
         }
     }
     let elapsed = started.elapsed();
@@ -229,7 +254,7 @@ fn main() -> Result<(), &'static str> {
     );
 
     let started = Instant::now();
-    let mut batch_checksum = 0_usize;
+    let mut batch_checksum = 0_u64;
     for _ in 0..iterations {
         let reports = count_bivariate_fiber_roots_at_algebraic_parameter_intervals(
             black_box(&fiber),
@@ -239,9 +264,8 @@ fn main() -> Result<(), &'static str> {
             PredicatePolicy::STRICT,
         );
         assert_eq!(reports.len(), batch_intervals.len());
-        for report in reports {
-            assert_eq!(report.status, AlgebraicFiberRootCountStatus::Counted);
-            batch_checksum += black_box(report.distinct_root_count.unwrap_or(0));
+        for (report, expected) in reports.into_iter().zip(expected_counts) {
+            batch_checksum += black_box(checked_count(&report, expected));
         }
     }
     let elapsed = started.elapsed();
@@ -254,6 +278,8 @@ fn main() -> Result<(), &'static str> {
     );
     assert_eq!(batch_checksum, independent_checksum);
 
+    // At 2t³ = 1 the cubic terms and 1 − 2t³ vanish, leaving
+    // y − t² and 2(y − t²) with that same single common root.
     let second = BivariatePolynomial::new(vec![
         vec![r(1), r(2), r(0), r(-4)],
         vec![],
@@ -267,8 +293,8 @@ fn main() -> Result<(), &'static str> {
         vec![r(-2), r(0), r(0), r(8)],
     ]);
     let started = Instant::now();
-    let mut common_root_count = 0_usize;
-    let mut common_refinement_steps = 0_usize;
+    let mut common_root_count = 0_u64;
+    let mut common_refinement_steps = 0_u64;
     for _ in 0..iterations {
         let report = count_bivariate_common_fiber_roots_at_algebraic_parameter(
             black_box(&first),
@@ -279,9 +305,8 @@ fn main() -> Result<(), &'static str> {
             black_box(&upper),
             PredicatePolicy::STRICT,
         );
-        assert_eq!(report.status, AlgebraicFiberRootCountStatus::Counted);
-        common_root_count += black_box(report.distinct_root_count.unwrap_or(0));
-        common_refinement_steps += black_box(report.retained_refinement_steps);
+        common_root_count += black_box(checked_count(&report, 1));
+        common_refinement_steps += black_box(report.retained_refinement_steps as u64);
     }
     let elapsed = started.elapsed();
     record_timing(
@@ -308,7 +333,7 @@ fn main() -> Result<(), &'static str> {
         max_image_degree_bound: 1,
     };
     let started = Instant::now();
-    let mut image_checksum = 0_usize;
+    let mut image_checksum = 0_u64;
     for _ in 0..iterations {
         let report = project_algebraic_fiber_polynomial_image(
             black_box(&linear_fiber),
@@ -324,7 +349,7 @@ fn main() -> Result<(), &'static str> {
             AlgebraicFiberPolynomialImageProjectionStatus::Constructed
         );
         assert_eq!(report.coefficients, vec![Real::one(), Real::one()]);
-        image_checksum += black_box(report.coefficients.len());
+        image_checksum += black_box(report.coefficients.len() as u64);
     }
     let elapsed = started.elapsed();
     record_timing(
@@ -351,7 +376,7 @@ fn main() -> Result<(), &'static str> {
         max_resultant_degree: 64,
     };
     let started = Instant::now();
-    let mut component_checksum = 0_usize;
+    let mut component_checksum = 0_u64;
     for _ in 0..iterations {
         let first_report = parameter_component_bivariate_polynomial_system(
             black_box(&first),
@@ -378,7 +403,8 @@ fn main() -> Result<(), &'static str> {
             BivariatePolynomialComponentStatus::Rational
         );
         component_checksum += black_box(
-            first_report.numerator_coefficients.len() + second_report.numerator_coefficients.len(),
+            (first_report.numerator_coefficients.len() + second_report.numerator_coefficients.len())
+                as u64,
         );
     }
     let elapsed = started.elapsed();
@@ -401,7 +427,7 @@ fn main() -> Result<(), &'static str> {
         &BivariatePolynomial::new(vec![vec![r(2), r(2)], vec![r(-1)]]),
     );
     let started = Instant::now();
-    let mut component_checksum = 0_usize;
+    let mut component_checksum = 0_u64;
     for _ in 0..iterations {
         let report = parameter_component_bivariate_polynomial_system(
             black_box(&first),
@@ -418,7 +444,7 @@ fn main() -> Result<(), &'static str> {
                 .coefficients
                 .iter()
                 .map(Vec::len)
-                .sum::<usize>(),
+                .sum::<usize>() as u64,
         );
     }
     let elapsed = started.elapsed();
@@ -475,7 +501,7 @@ fn main() -> Result<(), &'static str> {
         max_resultant_degree: 256,
     };
     let started = Instant::now();
-    let mut component_checksum = 0_usize;
+    let mut component_checksum = 0_u64;
     for _ in 0..iterations {
         let report = parameter_component_bivariate_polynomial_system(
             black_box(&first),
@@ -492,7 +518,7 @@ fn main() -> Result<(), &'static str> {
                 .coefficients
                 .iter()
                 .map(Vec::len)
-                .sum::<usize>(),
+                .sum::<usize>() as u64,
         );
     }
     let elapsed = started.elapsed();
@@ -519,7 +545,7 @@ fn main() -> Result<(), &'static str> {
         &BivariatePolynomial::new(vec![vec![r(2), r(1)], vec![r(-1)]]),
     );
     let started = Instant::now();
-    let mut component_checksum = 0_usize;
+    let mut component_checksum = 0_u64;
     for _ in 0..iterations {
         let mut residual = [first.clone(), second.clone()];
         for _ in 0..3 {
@@ -530,7 +556,7 @@ fn main() -> Result<(), &'static str> {
                 config,
             );
             assert_eq!(report.status, BivariatePolynomialComponentStatus::Rational);
-            component_checksum += black_box(report.numerator_coefficients.len());
+            component_checksum += black_box(report.numerator_coefficients.len() as u64);
             residual = report
                 .reduced_equations
                 .expect("each cubic factor retains its exact residual");

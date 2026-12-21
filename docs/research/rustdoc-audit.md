@@ -63634,6 +63634,54 @@ Local evidence branch `rustdoc-blocker-seeds-20261220` at
 `52474ab66e157d179f8d983904809ef977892c1d` retains `docs/evidence/2026-12-20-blocker-seeds`
 (66 files, 641,498 bytes, digest `11935a9d9a2ff290050eac2f7d709d956da40bd697136fe8bf8528f179feb3fa`).
 
+## Hypersolve fiber counts and trace evidence (20 December 2026)
+
+Reviewed `crates/hypersolve/algebraic_fiber_benchmarks.md` and
+`crates/hypersolve/dispatch_trace.md`. Reproduced the failures on
+`9210c24636ad0c769eb3799d6a29ce68a47c89d9`. The Hypersolve sources
+were unchanged at parent `4be8a0faa55f695591e4cd4c5759f5ef18bd88ae` (P6, P8–P10, P35–P37).
+
+The old count benchmark accepted both a swapped pair of interval
+reports and a missing count in place of zero. In
+`crates/hypersolve/benches/algebraic_fiber.rs`, require each strict
+count before adding it to a 64-bit total. At 2t³ = 1 the fiber is
+(y − t²)² and the distinct root satisfies 4y³ = 1. Cubing the rational
+endpoints gives 0, 1, 0, 0, 1, 0, 1, 1. Extended the two-policy test in
+`crates/hypersolve/src/algebraic_fiber/tests.rs` to cover all eight
+intervals alongside the reversed one. Swapped, absent and approximate
+reports now fail before publication. All nine aggregate checksums agreed
+with the historical rows in a 1000-iteration release run. The added checks
+are timed. Kept the previous measurements labelled as historical.
+
+A 1 KiB write limit also exposed truncation of an existing report.
+Use `crates/perf-atlas/src/benchmark_report.rs` to stage the snapshot
+and test preservation and cleanup in
+`crates/hypersolve/scripts/test-algebraic-fiber-bench.sh`.
+All 12 report tests passed. The separate catalog refresh remains
+independent of the snapshot.
+
+Checked the 12 workload summaries and 298 paths against
+`crates/hypersolve/benches/dispatch_trace.rs` and the counter rules in
+`crates/hyperreal/src/dispatch_trace.rs`. Updated two stale summaries
+and their paths. The unchanged optimized parent and current Cargo bench
+outputs were byte-identical. Debug differs on rational images. The
+original report check accepted changes in all ten category columns.
+`crates/hypersolve/scripts/test-dispatch-trace-bench.py` now checks
+each against the same invocation. Independently perturbing each of the
+132 numeric summary cells failed for each profile.
+
+Six focused Sturm tests passed at the feature floor and with all
+features, along with 37 rational image and two comparison/sign tests.
+Checked both batch tests and the benchmark on Rust 1.95.0 and WASI.
+ShellCheck, Clippy, private Rustdoc, 709 expanded registrations, 24
+benchmark items, 9352 library and support items including 1503 derived
+methods in HTML, formatting, scope and 115 integration digests passed.
+No performance comparison or full workflow run.
+
+Local evidence branch `rustdoc-fiber-counts-20261220` at
+`e6da12ecff7dc69efd6b7512ed837d0c882d4598` retains `docs/evidence/2026-12-20-fiber-counts`
+(90 files, 1,345,260 bytes, digest `7e9e93c0879257e189742f392365742d9f233e2cc8f0e62ae56acbf5dbc5e5dc`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

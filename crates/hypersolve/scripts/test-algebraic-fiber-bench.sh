@@ -14,6 +14,14 @@ printf 'existing timing evidence\n' > expected
 cp expected "$report"
 "$binary" --bench --test > output
 [[ "$(wc -l < output)" -eq 9 ]]
+# The double root satisfies 4y³ = 1. Four of the eight intervals contain it.
+# Check both paths and the single-root cases without pinning refinement costs.
+for mode in independent batched; do
+    grep -Eq "^algebraic_fiber_eight_${mode}_intervals: .*, root=4$" output
+done
+for name in algebraic_fiber_even_multiplicity algebraic_common_fiber_degree_drop; do
+    grep -Eq "^${name}: .*, root=1; refinement=[0-9]+$" output
+done
 cmp expected "$report"
 HYPERSOLVE_SKIP_BENCHMARK_REPORTS=1 "$binary" --bench > output
 cmp expected "$report"
@@ -25,3 +33,17 @@ fi
 [[ ! -s output ]]
 grep -Fq 'HYPERSOLVE_FIBER_BENCH_ITERATIONS must be positive' error
 cmp expected "$report"
+
+# Limit only the publishing child. The table exceeds 1 KiB, so a short
+# write must preserve the previous file and leave no staging debris.
+mkdir short
+cp expected "short/$report"
+if (cd short && trap '' XFSZ && ulimit -f 1 && "$binary" --bench > /dev/null 2> ../error); then
+    echo 'short report write unexpectedly succeeded' >&2
+    exit 1
+fi
+grep -Fq 'algebraic fiber benchmark report should be writable' error
+cmp expected "short/$report"
+shopt -s dotglob nullglob
+files=(short/*)
+[[ ${#files[@]} -eq 1 ]]
