@@ -18,6 +18,23 @@ import evidence_archive as archive
 class EvidenceArchiveTests(unittest.TestCase):
     """Check the independent digest framing, package exclusion and Git stream contracts."""
 
+    def test_first_research_handoff(self):
+        """Match the October index to its dispositions and keep H03 inside the pinned file."""
+        docs = Path(__file__).resolve().parents[1] / "docs"
+        handoff = (docs / "research/csgrs-remaining-research-projects.txt").read_text()
+        program = (docs / "research-program.md").read_text().split("## Follow-on program")[0]
+        projects = re.findall(r"^([A-Z]\d\d) — ", handoff, re.M)
+        self.assertEqual(len(set(projects)), 44)
+        self.assertEqual(projects, re.findall(r"^([A-Z]\d\d): ", handoff, re.M))
+        self.assertCountEqual(projects, re.findall(r"^\| ([A-Z]\d\d) \|", program, re.M))
+
+        # At this revision paired_overlap_ranges starts at 4483 and the file
+        # ends at 4555. Keep the check usable in source archives without Git.
+        section = handoff.split("\nH03 — ")[1].split("\nH04 — ")[0]
+        target = ("https://github.com/timschmidt/csgrs/blob/7c726d4c9e5a1a5fefeb9d21a20898f654ae9525/"
+                  "crates/hypercurve/src/curve_region_boolean/pair_kernels.rs")
+        self.assertIn(target + "#L4483-L4555", section.splitlines())
+
     def test_part21_ratios_use_elapsed_totals(self):
         """Integer nanoseconds per iteration obscure the difference between two 5 ns rows."""
         # Median elapsed nanoseconds from the three baseline and candidate logs

@@ -222,29 +222,115 @@ def build(args):
     print(retained)
 
 
-def journal_summary(path):
-    """Count newline-terminated 18-column data rows and detect the completion marker.
+# The raw TSV header in benchmarks/rust/successive_operations.rs fixes the
+# meaning of each position. The historical manifold column records edge pairing.
+RAW_COLUMNS = (
+    "chain step outcome manifold triangles vertices rational symbolic max_denominator_bits "
+    "max_graph_nodes max_graph_depth step_ns validation_ns drop_ns allocated_bytes "
+    "peak_growth_bytes live_bytes_at_start allocator_calls"
+).split()
+# Failed steps use ValidationErrorKind::as_str and end the current chain.
+FAILURES = {
+    "invalid_input", "unsupported", "undecided", "resource_exhausted",
+    "resource_unavailable", "unbounded", "geometry_failure",
+}
 
-    Counts the third column verbatim as an outcome label. A partial final line is
-    ignored; row types, numeric values, build identity and outcome grammar are not
-    validated. Missing files yield zero rows/no marker; read errors propagate.
+
+def check_row(columns, next_step, untouched):
+    """Check the current raw step format and advance only a valid chain prefix.
+
+    Steps start at one. An absent validation time covers untouched runs and
+    returned failures. An empty validated mesh also has no edge-pairing answer.
+    Counts and timings are unsigned decimal text, not independently measured here.
+    """
+    if len(columns) != len(RAW_COLUMNS):
+        raise ValueError("wrong column count")
+    name, step, outcome, paired = columns[:4]
+    expected = next_step.get(name, 1)
+    if not name or expected is None or step != str(expected):
+        raise ValueError("missing chain or unexpected step")
+    if outcome not in FAILURES and outcome not in ("certified", "approximate"):
+        raise ValueError("unknown outcome")
+    for field, value in zip(RAW_COLUMNS[4:], columns[4:]):
+        if field == "validation_ns" and value == "-":
+            continue
+        if not (value.isascii() and value.isdecimal()):
+            raise ValueError(f"invalid {field}")
+    failed = outcome in FAILURES
+    unvalidated = columns[RAW_COLUMNS.index("validation_ns")] == "-"
+    if unvalidated != (untouched or failed):
+        raise ValueError("validation time disagrees with run mode or outcome")
+    if unvalidated or columns[4] == "0":
+        if paired != "-":
+            raise ValueError("unexpected edge validation")
+    elif paired not in ("yes", "no"):
+        raise ValueError("missing edge validation")
+    if failed and columns[4:11] != ["0"] * 7:
+        raise ValueError("failed step has result measurements")
+    next_step[name] = None if failed else expected + 1
+
+
+def check_header(number, line, build):
+    """Bind the four journal header lines to this executable and the expected column order.
+
+    Rust writes arguments with Debug escaping. Only the list framing is checked
+    here. The driver's manifest separately records the actual process arguments.
+    """
+    if number == 1 and line != "# successive_operations raw rows":
+        raise ValueError("wrong journal header")
+    if number == 2:
+        tag, _, payload = line.partition("\t")
+        if tag != "# build" or json.loads(payload) != build:
+            raise ValueError("build record mismatch")
+    if number == 3 and not (line.startswith("# arguments\t[") and line.endswith("]")):
+        raise ValueError("missing arguments")
+    if number == 4 and line.split("\t") != RAW_COLUMNS:
+        raise ValueError("wrong column header")
+
+
+def journal_summary(path, build, arguments):
+    """Count the valid journal prefix, retaining it even after a torn UTF-8 write.
+
+    Require the queried build record, known header, ordered steps, failure
+    diagnostics and a final completion marker. A row written just before an
+    interrupted diagnostic still counts. Report the first format error without
+    replacing the child's termination status. Missing files have no marker.
     """
     counts = collections.Counter()
-    rows = 0
+    next_step = {}
+    failure = None
     completed = False
+    summary = {}
+    untouched = "--untouched" in arguments
     if path.exists():
-        with path.open() as stream:
-            for line in stream:
-                if not line.endswith("\n"):
-                    continue  # A partial final write is never a completed row.
-                if line == "# completed\n":
-                    completed = True
-                elif not line.startswith(("#", "chain\t")):
-                    columns = line.rstrip("\n").split("\t")
-                    if len(columns) == 18:
-                        rows += 1
-                        counts[columns[2]] += 1
-    return {"rows": rows, "outcomes": dict(counts), "completion_marker": completed}
+        with path.open("rb") as stream:
+            try:
+                for number, raw in enumerate(stream, 1):
+                    if completed:
+                        raise ValueError("data after completion marker")
+                    if not raw.endswith(b"\n"):
+                        raise ValueError("partial line")
+                    line = raw[:-1].decode("utf-8")
+                    if number <= 4:
+                        check_header(number, line, build)
+                    elif failure is not None:
+                        if not line.startswith(failure) or not line.endswith('"') or line == failure:
+                            raise ValueError("missing or mismatched failure detail")
+                        failure = None
+                    elif line == "# completed":
+                        completed = True
+                    else:
+                        columns = line.split("\t")
+                        check_row(columns, next_step, untouched)
+                        name, step, outcome = columns[:3]
+                        counts[outcome] += 1
+                        if outcome in FAILURES:
+                            failure = f'# failure\t"{name}"\t{step}\t"'
+            except (ValueError, RecursionError) as problem:
+                summary["journal_error"] = f"line {number}: {problem}"
+                completed = False
+    summary.update(rows=counts.total(), outcomes=dict(counts), completion_marker=completed)
+    return summary
 
 
 def stop_process(process, signum):
@@ -267,7 +353,7 @@ def run(args):
     SIGTERM and escalates to SIGKILL after five seconds. Ordinary child failure
     retains its process status and complete journal rows.
 
-    Exit zero additionally needs a completion marker and at least one row; it does
+    Exit zero additionally needs a well-formed journal and at least one row; it does
     not require every outcome to be certified. Rehashes the executable after the
     run and marks changes. Unexpected errors can leave the initial manifest; this
     function has no general finally-based cleanup around every possible failure.
@@ -316,7 +402,7 @@ def run(args):
                 stop_process(process, signal.SIGKILL)
                 process.wait()
             code = 124 if manifest["status"] == "timeout" else 130
-    manifest.update(journal_summary(output / "rows.tsv"))
+    manifest.update(journal_summary(output / "rows.tsv", info, arguments))
     manifest.update(ended_unix_ns=time.time_ns(), exit_code=code, process_returncode=process.returncode)
     if code == 0 and (not manifest["completion_marker"] or not manifest["rows"]):
         manifest["status"] = "incomplete"

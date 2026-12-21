@@ -88,18 +88,32 @@ The run directory retains the actual executable's SHA-256, embedded build
 record, arguments, host/CPU affinity, timeout, stdout/stderr and raw rows. It
 does not query the current checkout or the runtime compiler to identify the
 build. `run.json` starts as `incomplete`; normal completion, a signal and a
-timeout are distinct. A missing completion marker or zero counted rows prevents
-a completed run. The
-journal summary accepts newline-terminated 18-column rows and counts the outcome
-column verbatim; it does not fully validate numeric fields or outcome grammar.
-Killing the driver itself can leave that initial incomplete state. The
-interruption tests cover process termination, not storage-device failure.
-Completed harness execution is distinct from certified geometry completion:
-the manifest counts reported outcome labels, including typed failures. A returned
-failure stops its chain, but other chains can continue and the Rust harness can
-still write `# completed`. The driver keeps its exit code separate from the child
-return code and rejects an executable whose final digest differs from its initial
-one. Unexpected driver errors can leave partial evidence without a finalized status.
+timeout are distinct. The driver records the child return code separately
+from its own exit code. It rejects an executable whose final digest differs
+from its initial one.
+
+For a successful process to count as `completed`, its journal must match
+the executable's build record, use the expected 18 columns, contain at least
+one step and end with a single `# completed` line. Steps start at one and
+advance consecutively within each chain. The driver checks unsigned decimal
+fields, the validation mode, edge-pairing answers and outcome labels. A typed
+failure must have a matching diagnostic and ends that chain. Another chain
+can still run. Inspect `outcomes` separately for geometry success.
+
+On a malformed or partial line, `run.json` records `journal_error` and counts
+only the valid prefix. For example, a signal during a UTF-8 diagnostic
+preserves the preceding failure row. The original journal and its hash
+remain available. A child that exited successfully with a damaged journal
+receives status `incomplete` and driver exit code 1. A failed, interrupted or
+timed-out child retains its process status.
+
+These checks cannot independently verify the measurements, reconstruct
+the intended chain lengths or detect every omitted suffix. The manifest
+records the actual arguments. The reader checks only the framing of the
+Rust debug representation of those arguments. Killing the driver itself
+or an unexpected driver error can leave an incomplete manifest. The tests
+exercise process termination and damaged records on disk. They make no
+storage-device durability guarantee.
 
 The 25 October R25 check reproduced both old failures (a moved executable
 reported an unrelated revision; SIGKILL after completed steps lost the raw

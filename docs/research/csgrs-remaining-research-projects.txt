@@ -1,6 +1,10 @@
 CSGRS: REMAINING RESEARCH AND IMPLEMENTATION PROJECTS
 Consolidated agent handoff — 22 October 2026
 
+Historical research input. See ../research-program.md for the dispositions
+of these 44 projects and the follow-on program. For F01, use the current
+driver and interpretation rules in ../successive-operations.md.
+
 Repository: https://github.com/timschmidt/csgrs
 Latest reviewed/rechecked baseline: e2def0b69f7766cd3d5b167f9dfda62d4b23c70d (HEAD rechecked 16:01 UTC).
 Earlier source-study baseline: 7c726d4c9e5a1a5fefeb9d21a20898f654ae9525.
@@ -243,7 +247,7 @@ Migrate rational overlap singleton repairs first, then CurveParameterSet2 compon
 Source anchors:
 https://github.com/timschmidt/csgrs/blob/7c726d4c9e5a1a5fefeb9d21a20898f654ae9525/crates/hypercurve/src/curve_intersection.rs#L305-L398
 https://github.com/timschmidt/csgrs/blob/7c726d4c9e5a1a5fefeb9d21a20898f654ae9525/crates/hypercurve/src/curve_support_intersection.rs#L1258-L1450
-https://github.com/timschmidt/csgrs/blob/7c726d4c9e5a1a5fefeb9d21a20898f654ae9525/crates/hypercurve/src/curve_region_boolean/pair_kernels.rs#L4483-L4573
+https://github.com/timschmidt/csgrs/blob/7c726d4c9e5a1a5fefeb9d21a20898f654ae9525/crates/hypercurve/src/curve_region_boolean/pair_kernels.rs#L4483-L4555
 
 ==============================================================================
 H04 — Own point incidence below topology and reuse concurrency proofs

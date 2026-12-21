@@ -46525,6 +46525,52 @@ Local evidence branch `rustdoc-spatial-order-20261221` at
 `0460ce0311f44ae3418a71b14fd741aea72dafa9` retains `docs/evidence/2026-12-21-spatial-order`
 (25 files, 293,960 bytes, digest `ce586cce44bbda4831d28de88be724802b34953c0131d84b31b17ce17014ff85`).
 
+## Successive operation journal recovery (21 December 2026)
+
+Reviewed `docs/research/csgrs-remaining-research-projects.txt` in full.
+Its index and the initial dispositions in `docs/research-program.md`
+agree on 44 projects. Checked 136 pinned csgrs and evidence paths,
+including 103 line anchors. H03 ended 18 lines past the pinned source.
+Corrected the range from the start of `paired_overlap_ranges` to the
+actual end of the file. The new `scripts/test-evidence-archive.py`
+case failed on the old handoff and passed after correction. This checks
+the historical references without requalifying the projects, external
+papers or downstream repositories.
+
+For F01 and R25 (P6, P20, P27, P35–P37 and P39), reviewed
+`scripts/successive-operations.py`, `scripts/test-successive-evidence.py`
+and `benchmarks/rust/successive_operations.rs`. Traced the step observer
+in `tests/support/successive_operations.rs`, error labels in `src/errors.rs`
+and affected validation and drill cases in `tests/successive_operations.rs`.
+On `09bbe637f` seven corruptions of a real 16-step journal still counted
+as completed. A partial UTF-8 tail left only the initial manifest and
+obscured child exit 7. Replaying those bytes now rejects all seven false
+completions and preserves the 16 rows and exit 7 on the torn write.
+
+The driver checks build identity, columns, step sequence, outcomes,
+validation markers, diagnostics and final framing. Added damaged replays
+and a failure followed by another chain to the integration test. Additional
+checks matched the Rust header and seven failure labels and rejected 75
+invalid numeric fields. Updated `docs/successive-operations.md`. The reader
+cannot establish measurement accuracy or infer every missing suffix.
+Harness completion alone cannot establish geometry success.
+
+Rust 1.95 passed 17 default and three long release chain tests. The
+development build missed the existing 90-second first-row deadline.
+The attributed release run passed both 16-step modes, moved-binary
+attribution with replaced runtime tools, timeout and both signal paths.
+Each interruption preserved one certified row. The old and new drivers
+agreed on the first eleven validated columns, allocated bytes and calls
+for the same release executable. The unfiltered run reported 200 certified
+steps with paired edges across all 21 chains. Verified the per-chain
+lengths, journal digests and release binary identity independently.
+No Rust implementation changed. These host checks support no new
+performance or general closure claim. Full workflows remain waived.
+
+Local evidence branch `rustdoc-successive-journals-20261221` at
+`95c80d39a5aa3204e013bbd7205ad9c3be53ec9d` retains `docs/evidence/2026-12-21-successive-journals`
+(47 files, 203,248 bytes, digest `52334eac9f6f4a55ffb269e0e7a0fbf338b5ed66e0e11255dc8af8a15895e027`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
