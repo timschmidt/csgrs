@@ -727,11 +727,14 @@ impl AcDeviceLoweringReport {
 }
 
 /// Dense exact complex MNA system at one angular frequency.
+/// Solve and replay check the current equations and column identities.
+/// After public edits they cannot certify that the matrix and right-hand
+/// side still correspond to the stored stamps or frequency.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AcMnaSystem {
     /// Exact positive angular frequency in radians per second.
     pub angular_frequency: Real,
-    /// Unknown ordering shared with DC/transient MNA.
+    /// Distinct column identities in candidate order, as in DC and transient MNA.
     pub unknowns: Vec<MnaUnknown>,
     /// Dense complex matrix.
     pub matrix: Vec<Vec<Phasor>>,
@@ -899,7 +902,8 @@ impl AcMnaSystem {
         })
     }
 
-    /// Replay the stored square phasor system in unknown order. Reject a shape mismatch
+    /// Replay the stored square phasor system in unknown order. Reject a
+    /// shape mismatch or repeated column identity ([`CircuitError::DuplicateUnknown`])
     /// before evaluating any row. A proved nonzero real or imaginary residual component
     /// rejects the candidate and an undecided complex zero test returns an error.
     pub fn replay_candidate(
@@ -909,7 +913,16 @@ impl AcMnaSystem {
         if candidate.len() != self.unknowns.len() {
             return Err(CircuitError::CandidateLengthMismatch);
         }
-        crate::mna::validate_mna_shape(self.unknowns.len(), &self.matrix, &self.rhs)?;
+        crate::mna::validate_mna_system(&self.unknowns, &self.matrix, &self.rhs)?;
+        self.replay_validated(candidate)
+    }
+
+    /// Evaluate the checked vector against the original rows, which stay
+    /// unchanged during elimination on the working copy.
+    fn replay_validated(
+        &self,
+        candidate: &[Phasor],
+    ) -> Result<AcResidualReplayReport, CircuitError> {
         check_solver_work()?;
         let mut residuals = Vec::with_capacity(self.unknowns.len());
         let mut accepted = true;
@@ -938,6 +951,7 @@ impl AcMnaSystem {
     }
 
     /// Solve the stored square equations by Gauss-Jordan elimination.
+    /// Reject repeated column identities before copying the matrix.
     /// Choose the first provably nonzero pivot. Missing pivots distinguish
     /// proved singularity from unresolved zero tests. Replay is mandatory.
     /// Storage is quadratic and the number of phasor operations cubic.
@@ -945,7 +959,7 @@ impl AcMnaSystem {
     /// replay. This does not bound the work inside a scalar operation.
     pub fn solve_exact(&self) -> Result<AcSolveReport, CircuitError> {
         let dimension = self.unknowns.len();
-        crate::mna::validate_mna_shape(dimension, &self.matrix, &self.rhs)?;
+        crate::mna::validate_mna_system(&self.unknowns, &self.matrix, &self.rhs)?;
         check_solver_work()?;
         let mut matrix = self.matrix.clone();
         let mut rhs = self.rhs.clone();
@@ -996,7 +1010,7 @@ impl AcMnaSystem {
                 rhs[row] = rhs[row].subtract(&factor.multiply(&pivot_rhs));
             }
         }
-        let replay = self.replay_candidate(&rhs)?;
+        let replay = self.replay_validated(&rhs)?;
         if !replay.accepted {
             return Err(CircuitError::UnknownResidual);
         }

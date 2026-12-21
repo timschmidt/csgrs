@@ -5,6 +5,17 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercircuit MNA column identities (2026-12-20)
+
+When editing a `LinearMnaSystem` or `AcMnaSystem`, keep one column per
+net voltage or branch current. Both `solve_exact` and `replay_candidate`
+now return `CircuitError::DuplicateUnknown` for a repeated identity,
+even when the candidate values agree. A net and a branch may still
+share a name. Keep the candidate and matrix columns in the same order.
+
+Reassemble from the intended circuit or stamps if the correspondence
+is uncertain. Successful replay certifies the stored equations only.
+
 ## Hypercircuit KiCad dimensions and semantic edits (2026-12-20)
 
 Add `KiCadExportError::DegenerateDimension(field)` to exhaustive

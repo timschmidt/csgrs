@@ -123,3 +123,151 @@ fn real_mna_preserves_work_denial_and_retry() {
     .result
     .unwrap();
 }
+
+/// With an identity matrix both residuals vanish for [1, 2], even
+/// when a public edit has bound the two columns to one unknown.
+/// A voltage and a branch current may legitimately share a label.
+#[test]
+fn edited_columns_require_distinct_mna_identities_before_solve_and_replay() {
+    use hypercircuit::BranchId;
+
+    let net = MnaUnknown::NetVoltage(NetId::new("node").unwrap());
+    let branch = MnaUnknown::BranchCurrent(BranchId::new("node").unwrap());
+    let valid = vec![net.clone(), branch.clone()];
+    let mut real = LinearMnaSystem {
+        unknowns: valid.clone(),
+        matrix: vec![
+            vec![Real::one(), Real::zero()],
+            vec![Real::zero(), Real::one()],
+        ],
+        rhs: vec![Real::one(), Real::from(2)],
+    };
+    let mut ac = AcMnaSystem {
+        angular_frequency: Real::one(),
+        unknowns: valid.clone(),
+        matrix: real
+            .matrix
+            .iter()
+            .map(|row| row.iter().cloned().map(Phasor::real).collect())
+            .collect(),
+        rhs: vec![
+            Phasor::real(Real::one()),
+            Phasor::new(Real::from(2), Real::from(-1)),
+        ],
+        stamps: vec![],
+    };
+    #[cfg(feature = "dispatch-trace")]
+    {
+        // The identity check must leave scalar work unchanged on valid systems.
+        use hyperreal::dispatch_trace::{recording_scope, reset, snapshot_trace};
+        let counts = |run: &dyn Fn() -> bool| {
+            reset();
+            let _recording = recording_scope();
+            assert!(run());
+            let summary = snapshot_trace().correlation_summary();
+            assert_eq!(summary.approximation_events, 0);
+            assert_eq!(summary.unknown_fact_events, 0);
+            (summary.dispatch_events, summary.sign_or_zero_query_events)
+        };
+        assert_eq!(
+            counts(&|| real.replay_candidate(&real.rhs).unwrap().accepted),
+            (25, 11)
+        );
+        assert_eq!(
+            counts(&|| real.solve_exact().unwrap().replay.accepted),
+            (38, 17)
+        );
+        assert_eq!(
+            counts(&|| ac.replay_candidate(&ac.rhs).unwrap().accepted),
+            (83, 21)
+        );
+        assert_eq!(
+            counts(&|| ac.solve_exact().unwrap().replay.accepted),
+            (200, 44)
+        );
+    }
+    for duplicate in [net, branch] {
+        real.unknowns.fill(duplicate.clone());
+        ac.unknowns.fill(duplicate);
+        assert_eq!(
+            real.replay_candidate(&real.rhs),
+            Err(CircuitError::DuplicateUnknown)
+        );
+        assert_eq!(real.solve_exact(), Err(CircuitError::DuplicateUnknown));
+        assert_eq!(
+            ac.replay_candidate(&ac.rhs),
+            Err(CircuitError::DuplicateUnknown)
+        );
+        assert_eq!(ac.solve_exact(), Err(CircuitError::DuplicateUnknown));
+        real.unknowns.clone_from(&valid);
+        ac.unknowns.clone_from(&valid);
+        assert!(real.replay_candidate(&real.rhs).unwrap().accepted);
+        assert!(ac.replay_candidate(&ac.rhs).unwrap().accepted);
+        assert_eq!(real.solve_exact().unwrap().candidate, real.rhs);
+        assert_eq!(ac.solve_exact().unwrap().candidate, ac.rhs);
+    }
+}
+
+/// Shape errors and a prior denial take precedence. In a fresh scope
+/// nonadjacent aliases fail even for equal values and a singular matrix.
+#[test]
+fn column_identity_is_checked_after_shape_and_denial_but_before_pivots() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+
+    let net = |name| MnaUnknown::NetVoltage(NetId::new(name).unwrap());
+    let mut real = LinearMnaSystem {
+        unknowns: vec![net("z"), net("a"), net("z")],
+        matrix: vec![vec![Real::zero(); 3]; 3],
+        rhs: vec![Real::zero(); 3],
+    };
+    let mut ac = AcMnaSystem {
+        angular_frequency: Real::one(),
+        unknowns: real.unknowns.clone(),
+        matrix: vec![vec![Phasor::zero(); 3]; 3],
+        rhs: vec![Phasor::zero(); 3],
+        stamps: vec![],
+    };
+    assert_eq!(
+        real.replay_candidate(&[]),
+        Err(CircuitError::CandidateLengthMismatch)
+    );
+    assert_eq!(
+        ac.replay_candidate(&[]),
+        Err(CircuitError::CandidateLengthMismatch)
+    );
+    real.matrix[2].pop();
+    ac.matrix[2].pop();
+    let errors = |real: &LinearMnaSystem, ac: &AcMnaSystem| {
+        [
+            real.replay_candidate(&real.rhs).unwrap_err(),
+            real.solve_exact().unwrap_err(),
+            ac.replay_candidate(&ac.rhs).unwrap_err(),
+            ac.solve_exact().unwrap_err(),
+        ]
+    };
+    assert_eq!(
+        errors(&real, &ac),
+        std::array::from_fn(|_| CircuitError::CandidateLengthMismatch)
+    );
+    real.matrix[2].push(Real::zero());
+    ac.matrix[2].push(Phasor::zero());
+    let denied = with_budget(WorkBudget::ZERO, || {
+        let receipt = consume(WorkKind::AlgebraicPromotion, 1).unwrap_err();
+        assert_eq!(
+            errors(&real, &ac),
+            std::array::from_fn(|_| CircuitError::WorkDenied(receipt))
+        );
+    });
+    assert_eq!(
+        denied.result.unwrap_err().kind(),
+        WorkKind::AlgebraicPromotion
+    );
+    assert_eq!(
+        errors(&real, &ac),
+        std::array::from_fn(|_| CircuitError::DuplicateUnknown)
+    );
+    real.unknowns[2] = net("m");
+    ac.unknowns[2] = net("m");
+    assert!(real.replay_candidate(&real.rhs).unwrap().accepted);
+    assert!(ac.replay_candidate(&ac.rhs).unwrap().accepted);
+}

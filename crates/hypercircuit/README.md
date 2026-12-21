@@ -211,9 +211,12 @@ identity.
 
 Supported stamps include conductance, current and voltage sources,
 voltage-controlled current sources, and transient capacitor and inductor
-companions. Assembly rejects duplicate unknowns. The solver requires a
-certified nonzero pivot at each step. Inspect `solution.replay.accepted`
-before consuming the candidate.
+companions. Assembly, solve and replay require distinct unknowns in
+both real and AC systems. A net and a branch can share a name. If you
+edit the columns, keep candidate values in the same order. Replay
+certifies only the stored equations. Reassemble to check against the
+original circuit. The solver requires a certified nonzero pivot at
+each step. Inspect `solution.replay.accepted` before using the candidate.
 
 ### Transient, events, and behavior
 

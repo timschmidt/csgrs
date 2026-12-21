@@ -256,6 +256,8 @@
 
 ### Changed
 
+- DC and AC solve and replay now reject repeated column identities
+  after public edits. See the [migration notes](../../docs/MIGRATIONS.md#hypercircuit-mna-column-identities-2026-12-20).
 - Shockley replay preserves tiny forward and reverse currents at rational
   normalized voltages. The convergence tolerances and proposal arithmetic
   are unchanged. See the [migration notes](../../docs/MIGRATIONS.md#hypercircuit-shockley-current-replay-2026-12-20).

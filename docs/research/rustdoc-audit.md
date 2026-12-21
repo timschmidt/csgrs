@@ -62890,6 +62890,57 @@ Local evidence branch `rustdoc-circuit-guide-20261220` at
 `969ac88fef82282bbc5107075251c2eafb44d452` retains `docs/evidence/2026-12-20-circuit-guide`
 (58 files, 5,916,151 bytes, digest `40280799009091f9ee2007a1e42ea56f12c7145b160f87df7ff32d3d04abc978`).
 
+## Hypercircuit MNA column identities (20 December 2026)
+
+At `0747796c1e85ac193a16ea7e0b469e615b2979e2`, reviewed all of
+`crates/hypercircuit/src/mna.rs` and
+`crates/hypercircuit/tests/mna_replay_shape.rs`. Reviewed the
+phasor zero test, assembly, solve and replay paths in
+`crates/hypercircuit/src/ac.rs` and the corresponding real residual
+and interval snapshot checks. Clarified stamp polarity, source
+attribution, current balance, work checks and the scope of replay
+in Rustdoc and `crates/hypercircuit/README.md`. The migration notes
+describe the use of the existing `CircuitError::DuplicateUnknown`.
+
+For P1, P3, P5–P6, P19, P30, P35 and P37, the parent accepted a
+two-column identity matrix assigning both 1 and 2 to the same voltage
+or branch current. Both real and complex solve and replay accepted
+the assignment. Two new tests failed there. Each public entry now
+checks dimensions, prior work denial and typed identities before
+scalar decisions. A strictly increasing order takes one scan.
+Other orders use up to one temporary borrowed key per column and
+O(n log n) comparisons. Neither check charges a total work budget.
+Elimination uses copies, so mandatory replay reuses the checks.
+The certificate covers only the stored equations. It cannot recover
+ground or validate edits against the source stamps.
+
+The final probe rejected all eight duplicate calls and accepted
+same-name voltage and current controls. All six shape tests passed
+natively and on WASI, including nonadjacent duplicates, equal
+candidates, prior denial, malformed dimensions and empty systems.
+Default and combined dispatch-trace, behavior-async and
+interval-residuals runs covered AC, MNA, simulation, nonlinear,
+MOSFET, declarative and guide consumers. The interval path kept
+its duplicate-slot diagnostic. The valid two-column fixture preserved
+25/38 DC and 83/200 AC dispatch events for replay/solve, with
+11/17 and 21/44 sign or zero queries. Five debug benchmark workloads
+ran without a performance claim. Targeted Clippy, the doctest,
+workspace formatting, 115 review hashes and 22 inventory tests passed.
+
+Default, interval-residuals and all-feature public and private docs
+built with warnings denied. Root checks covered 314, 314 and 787
+re-exports. Ordinary HTML accounted for 1,126, 1,142 and 3,110
+derived members. Expanded tests matched nine library and six matrix
+cases. Explicit hidden output exposed 361 additional generated
+`Eq::assert_fields_are_eq` members with no local prose. The archived
+supplement links all 361 to verified rendered anchors. That separate
+supplement does not establish in-place hidden coverage. Repository
+review remains open. Full workflows waived.
+
+Local evidence branch `rustdoc-mna-column-identities-20261220` at
+`624816655d0851303277f40cd1d2310ee1f4baa7` retains `docs/evidence/2026-12-20-mna-column-identities`
+(31 files, 3,067,728 bytes, digest `125711f3c1f8816f2160ce89bbb2b7476366df04e79d30392706f9d7dbbd3450`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

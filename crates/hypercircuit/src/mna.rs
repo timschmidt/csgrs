@@ -1,16 +1,18 @@
 //! Modified nodal analysis with one equation per non-ground voltage or introduced branch current.
 //!
 //! Stamping fixes row and column order. Replay uses the stored matrix and right-hand side.
-//! It checks Kirchhoff and source equations in that representation, including after public edits.
+//! After public edits it certifies only the current equations. It cannot establish that
+//! they still represent the original circuit or its choice of ground.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use hyperreal::{Real, ZeroKnowledge};
 use hypersolve::{DenseResidualReplayError, PredicatePolicy, replay_dense_linear_residuals};
 
 use crate::{BranchId, CircuitError, CircuitResult, ComponentId, NetId, PartRef};
 
-/// Unknown in a linear MNA system.
+/// Identity of one MNA column. A net and a branch may share a name
+/// because their voltage and current are distinct unknowns.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum MnaUnknown {
     /// Voltage of a non-ground net.
@@ -25,92 +27,97 @@ pub enum MnaUnknown {
     ),
 }
 
-/// Linear circuit stamp.
+/// One device contribution to the linear equations. Each absent terminal
+/// denotes ground. Terminal voltage is the potential at `pos` minus the
+/// potential at `neg`. Positive current flows from `pos` to `neg`.
+/// Assembly adds the supplied coefficients without checking passivity or
+/// physical units. Keep the stamps for source and part attribution. The
+/// dense equations retain only column identities and scalar values.
 #[cfg_attr(feature = "interchange", derive(serde::Deserialize, serde::Serialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub enum LinearStamp {
     /// Conductance between two nets. `None` means ground.
     Conductance {
-        /// Component id.
+        /// Source device for this admittance, including a linearized device.
         component: ComponentId,
-        /// Optional part reference.
+        /// Optional part reference carried through hierarchy expansion.
         part: Option<PartRef>,
-        /// Positive terminal.
+        /// First terminal in the voltage difference that drives current.
         pos: Option<NetId>,
-        /// Negative terminal.
+        /// Return terminal subtracted in the driving voltage difference.
         neg: Option<NetId>,
-        /// Exact conductance.
+        /// Multiplier of the terminal voltage difference in the current law.
         conductance: Real,
     },
     /// Current source from `pos` to `neg`.
     CurrentSource {
-        /// Component id.
+        /// Device contributing this independent current term.
         component: ComponentId,
-        /// Positive terminal.
+        /// Node where the source current leaves, decreasing the right-hand side.
         pos: Option<NetId>,
-        /// Negative terminal.
+        /// Node where the source current enters, increasing the right-hand side.
         neg: Option<NetId>,
-        /// Exact source current.
+        /// Signed current, which may include a linearization offset.
         current: Real,
     },
     /// Ideal voltage source introducing one branch-current unknown.
     VoltageSource {
-        /// Component id.
+        /// Source device, including an inductor represented by a DC short.
         component: ComponentId,
-        /// Branch id.
+        /// Unique name of the current column and matching voltage equation.
         branch: BranchId,
-        /// Positive terminal.
+        /// Node with coefficient +1 in the branch equation.
         pos: Option<NetId>,
-        /// Negative terminal.
+        /// Node with coefficient −1 in the branch equation.
         neg: Option<NetId>,
-        /// Exact source voltage.
+        /// Prescribed voltage difference, zero for a short.
         voltage: Real,
     },
     /// Voltage-controlled current source from `pos` to `neg`.
     Vccs {
-        /// Component id.
+        /// Controlled device contributing to the output rows.
         component: ComponentId,
-        /// Positive output terminal.
+        /// Node from which the controlled current flows.
         pos: Option<NetId>,
-        /// Negative output terminal.
+        /// Node into which the controlled current flows.
         neg: Option<NetId>,
-        /// Positive control terminal.
+        /// Node whose voltage adds to the controlling difference.
         ctrl_pos: Option<NetId>,
-        /// Negative control terminal.
+        /// Node whose voltage is subtracted from the controlling difference.
         ctrl_neg: Option<NetId>,
-        /// Exact transconductance gain.
+        /// Signed output current per unit of control voltage.
         transconductance: Real,
     },
-    /// Linear companion conductance plus history current for transient R/C/L setup.
+    /// Conductance in parallel with a history current for one transient step.
     Companion {
-        /// Component id.
+        /// Reactive device whose state supplied the history term.
         component: ComponentId,
-        /// Positive terminal.
+        /// Node where the companion current leaves.
         pos: Option<NetId>,
-        /// Negative terminal.
+        /// Node where the companion current returns.
         neg: Option<NetId>,
-        /// Exact companion conductance.
+        /// Voltage coefficient computed by the time integration rule.
         conductance: Real,
-        /// Exact history/source current from `pos` to `neg`.
+        /// Additive current from the prior state, independent of the new voltage.
         history_current: Real,
     },
 }
 
-/// Dense exact linear MNA system.
+/// Dense equations `A*x = b` in the supplied voltage and branch order.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LinearMnaSystem {
-    /// Unknown ordering.
+    /// Distinct column identities in candidate order.
     pub unknowns: Vec<MnaUnknown>,
-    /// Dense matrix `A`.
+    /// One current balance per net and one voltage equation per branch.
     pub matrix: Vec<Vec<Real>>,
-    /// Right-hand side `b`.
+    /// Net current injections followed by the imposed branch voltages at assembly.
     pub rhs: Vec<Real>,
 }
 
 /// Exact residual replay report for a candidate vector.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ResidualReplayReport {
-    /// Residual vector `A*x - b`.
+    /// Signed imbalance `A*x - b` for every stored row, even on rejection.
     pub residuals: Vec<Real>,
     /// True when every residual was certified zero.
     pub accepted: bool,
@@ -240,15 +247,24 @@ impl LinearMnaSystem {
         })
     }
 
-    /// Check one value and one complete equation per unknown, then classify every
+    /// Require one value and one complete equation per distinct unknown.
+    /// Repeated net or branch IDs return [`CircuitError::DuplicateUnknown`]
+    /// even if the candidate values agree. For a valid system, classify every
     /// entry of `A*x − b` under the strict predicate policy. A decided nonzero
     /// residual gives a rejected report. An undecided sign gives an error. A
     /// denied solver scope returns [`CircuitError::WorkDenied`] with its receipt.
     pub fn replay_candidate(&self, candidate: &[Real]) -> CircuitResult<ResidualReplayReport> {
-        if candidate.len() != self.unknowns.len() || self.matrix.len() != self.unknowns.len() {
+        if candidate.len() != self.unknowns.len() {
             return Err(CircuitError::CandidateLengthMismatch);
         }
 
+        validate_mna_system(&self.unknowns, &self.matrix, &self.rhs)?;
+        self.replay_validated(candidate)
+    }
+
+    /// Replay after checking the stored system and vector length. Elimination
+    /// works on copies, so the same checks cover the resulting candidate.
+    fn replay_validated(&self, candidate: &[Real]) -> CircuitResult<ResidualReplayReport> {
         let report = replay_dense_linear_residuals(
             &self.matrix,
             &self.rhs,
@@ -270,12 +286,15 @@ impl LinearMnaSystem {
 
     /// Solves a square linear MNA system by exact-aware Gauss-Jordan elimination.
     ///
-    /// A pivot must be certified nonzero; an unknown zero predicate is reported
-    /// rather than resolved by a floating tolerance. The result is replayed
-    /// through the original equations before it is returned.
+    /// Check dimensions and reject repeated column identities before
+    /// copying the matrix. Each pivot must be certified nonzero. If no
+    /// pivot is available, an unresolved zero test is distinct from proved
+    /// singularity. Replay the result against the stored equations.
+    /// Dense storage is quadratic and scalar operation count is cubic.
+    /// Work checks between columns do not bound individual scalar operations.
     pub fn solve_exact(&self) -> CircuitResult<LinearSolveReport> {
         let dimension = self.unknowns.len();
-        validate_mna_shape(dimension, &self.matrix, &self.rhs)?;
+        validate_mna_system(&self.unknowns, &self.matrix, &self.rhs)?;
         crate::predicate::check_solver_work()?;
         let mut matrix = self.matrix.clone();
         let mut rhs = self.rhs.clone();
@@ -327,7 +346,7 @@ impl LinearMnaSystem {
                 rhs[row] = rhs[row].clone() - factor * pivot_rhs.clone();
             }
         }
-        let replay = self.replay_candidate(&rhs)?;
+        let replay = self.replay_validated(&rhs)?;
         if !replay.accepted {
             return Err(CircuitError::UnknownResidual);
         }
@@ -336,6 +355,29 @@ impl LinearMnaSystem {
             replay,
         })
     }
+}
+
+/// Check the current equations before solving or replaying a public MNA system.
+/// Poll for a prior denial before examining identities. Strictly increasing
+/// columns need only a scan. Other orders use up to one borrowed key per
+/// column and O(n log n) comparisons without reordering the equations.
+/// Interval snapshots check shape separately to report the duplicate slot.
+pub(crate) fn validate_mna_system<T>(
+    unknowns: &[MnaUnknown],
+    matrix: &[Vec<T>],
+    rhs: &[T],
+) -> CircuitResult<()> {
+    validate_mna_shape(unknowns.len(), matrix, rhs)?;
+    crate::predicate::check_solver_work()?;
+    if !unknowns.is_sorted_by(|a, b| a < b) {
+        let mut seen = BTreeSet::new();
+        for unknown in unknowns {
+            if !seen.insert(unknown) {
+                return Err(CircuitError::DuplicateUnknown);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Require exactly one complete equation for each ordered unknown before solving or replaying.
