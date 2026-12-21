@@ -1,5 +1,31 @@
 # Cancellation publication within the finish borrow
 
+## Current publication behavior
+
+The [solver](../../crates/hypersolve/src/work_budget.rs) adopted the
+[final check](../MIGRATIONS.md#cancellable-publication-check-2026-11-21)
+in `004151550`. The check runs before removing the frame. An unpublished
+result drops after the caller's budget has been restored. A callback still
+runs if its token was cancelled before entry. Each scope keeps its first
+denial, so a child can report a local refinement failure while its parent
+reports cancellation through a shared token.
+
+In `2694c8064`, the check extended to
+[ordinary nested budgets](../MIGRATIONS.md#selected-sketch-arcs-and-work-budget-observations-2026-12-03).
+The [curve tests](../../crates/hypercurve/tests/work_budget.rs) cancel
+after an intersection completes and retry on the same curves. The
+[stroke tests](../../crates/hypercurve/tests/hypercurve_open_path_compositions.rs)
+distinguish cancellation before a stroke from interrupting a running worker.
+The [heap test](../../crates/hypercurve/tests/cancellation_release.rs)
+checks the latter on threaded hosts. Single-threaded WASI Preview 1
+checks release of the completed source path at publication.
+
+These checks establish neither a latency bound nor completion of the
+stalled stroke. The timing and resource results below belong to the
+historical candidate.
+
+## Original candidate
+
 Candidate `1abfbc3fc80c52d7d57be26ac031ef824ca92d9d` moves the final cancellation
 decision into the existing scope-finish borrow. It remains isolated pending
 admission. This follows the [allowance/runtime review](cancellation-allowance-runtime.md)

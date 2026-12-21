@@ -1,5 +1,12 @@
 # Complete cancellation consumer: initial cost qualification
 
+The wrapper measurements below predate the
+[adopted publication check](cancellation-finish-borrow.md#current-publication-behavior).
+The current solver polls while removing the scope. The wrapper's stack
+charges remain attached to the original experiment.
+
+## Historical scope
+
 The wrapper candidate `9457d39b8b03e58ebabeb7871549b362371f5f7b` passes the
 complete consumer's functional comparisons but exceeds its initial stack and
 some active-trace memory caps. It remains unadmitted. This extends the

@@ -1637,12 +1637,59 @@ fn corner_seed(first: u8) -> Seed {
     }
 }
 
-/// Cooperative cancellation reaches the stalled bevel stroke of a filleted
-/// elliptic arcs above. Its band regularization spends minutes in dense
-/// two-radical signs: tensor products, pseudo-quotient matrices and Bareiss
-/// determinants that admit no counted work units. Those loops observe the
-/// request between steps, so the operation reports `Cancellation` promptly
-/// instead of finishing its current sign.
+/// Stop between the exact fillet and its bevel stroke without needing a
+/// concurrent worker. The stroke must report the denied offset internally,
+/// and the caller must receive cancellation before any region can escape.
+#[test]
+fn cancellation_between_fillet_and_bevel_stroke() {
+    use hypercurve::{
+        CancellationToken, CurveOperation2, ExactCurveError, UncertaintyReason, WorkBudget,
+        WorkKind, evaluate_with_cancellable_budget,
+    };
+    let path = seed_path(&filleted_ellipse_seed());
+    let fillet = path
+        .fillet_vertex(
+            1,
+            &CurveFillet2::new(fraction(1, 2)),
+            CurveCornerMode2::TrimOnly,
+        )
+        .unwrap()
+        .into_solutions()
+        .into_iter()
+        .next()
+        .unwrap();
+    assert_eq!(fillet.curves().len(), 3);
+    let token = CancellationToken::new();
+    let stopped = evaluate_with_cancellable_budget(STRICT, WorkBudget::UNLIMITED, &token, || {
+        token.cancel();
+        let error = CurveRegion2::stroke_path(
+            &fillet,
+            fraction(3, 4),
+            &OffsetCornerStyle2::Bevel,
+            OffsetCap::Round,
+        )
+        .unwrap_err();
+        assert!(matches!(error, ExactCurveError::Blocked(blocker)
+            if blocker.operation() == CurveOperation2::Offset
+            && blocker.reason() == UncertaintyReason::BudgetExhausted));
+    });
+    assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
+    assert_eq!(stopped.usage, hypercurve::WorkUsage::default());
+    same_point("start after cancellation", &fillet.start(), &path.start()).unwrap();
+    same_point("end after cancellation", &fillet.end(), &path.end()).unwrap();
+}
+
+/// Interrupt the bevel stroke of the filleted elliptic arcs on a worker.
+/// During band regularization, tensor products, pseudo-quotient matrices
+/// and Bareiss determinants can spend minutes on a single sign. Their
+/// cancellation polls run between steps even when no unit is charged.
+/// Bound the wait for a reply, then join the worker to check cleanup.
+#[cfg(not(all(
+    target_arch = "wasm32",
+    target_os = "wasi",
+    target_env = "p1",
+    not(target_feature = "atomics")
+)))]
 #[test]
 fn cancellation_stops_the_stalled_filleted_ellipse_bevel_stroke() {
     use std::sync::mpsc;
@@ -1650,7 +1697,7 @@ fn cancellation_stops_the_stalled_filleted_ellipse_bevel_stroke() {
 
     let token = hypercurve::CancellationToken::new();
     let (sender, receiver) = mpsc::channel();
-    {
+    let worker = {
         let token = token.clone();
         std::thread::Builder::new()
             .stack_size(256 << 20)
@@ -1667,8 +1714,8 @@ fn cancellation_stops_the_stalled_filleted_ellipse_bevel_stroke() {
                     Instant::now(),
                 ));
             })
-            .unwrap();
-    }
+            .unwrap()
+    };
     // Release replies take well under a second. Without checkpoints in those
     // loops the same request took 21 s at this point, and never returned
     // within twenty minutes when issued after one minute.
@@ -1679,6 +1726,7 @@ fn cancellation_stops_the_stalled_filleted_ellipse_bevel_stroke() {
     let (result, finished) = receiver
         .recv_timeout(bound)
         .expect("the stroke did not observe cancellation within its bound");
+    worker.join().expect("stroke worker failed during cleanup");
     eprintln!(
         "cancellation latency {:?}",
         finished.saturating_duration_since(cancelled)

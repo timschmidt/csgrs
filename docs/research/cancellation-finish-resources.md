@@ -1,5 +1,11 @@
 # Finish-borrow complete consumer resources
 
+The [publication check](cancellation-finish-borrow.md#current-publication-behavior)
+was subsequently adopted. These measurements still describe the archived
+four-case consumer. Adoption did not change the failed resource accounts.
+
+## Historical scope
+
 This qualification evaluates the previously unmeasured lifetime, stack and final
 native consumer costs of candidate `1abfbc3fc80c52d7d57be26ac031ef824ca92d9d`.
 It follows the [functional/runtime review](cancellation-finish-borrow.md), under

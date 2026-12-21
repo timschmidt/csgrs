@@ -569,6 +569,12 @@ Hypercurve separates exact values from decisions about them:
   scalar refinement, coefficient growth, allocation, or wall-clock time. The
   [accounting module](../hypersolve/src/work_budget.rs) lists the coverage and
   remaining gaps; the full per-operation bound remains an open target.
+- `evaluate_with_cancellable_budget` also takes a shared `CancellationToken`.
+  Inspect the outer result before using a `Provisional` value. A request
+  observed before publication discards even a completed intersection.
+  The callback can still run and its side effects remain. Cancelling a
+  parent reaches ordinary nested budget scopes too. Retry with a fresh
+  token outside the cancelled scope.
 - `CurvePreviewOptions` owns finite display tolerances separately. Operations
   called inside `evaluate` use its edge-preview context; its scoped preview
   results are never exact topology or construction provenance.

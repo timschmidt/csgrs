@@ -255,6 +255,12 @@ fn cancelled_intersections_publish_nothing_and_retry_with_a_new_token() {
 /// Another thread cancels while fresh intersections run. Each attempt either
 /// observes the request and publishes nothing, or completed first with the
 /// independent expected contacts; it never publishes a partial result.
+#[cfg(not(all(
+    target_arch = "wasm32",
+    target_os = "wasi",
+    target_env = "p1",
+    not(target_feature = "atomics")
+)))]
 #[test]
 fn concurrent_cancellation_never_publishes_a_partial_intersection() {
     let (first, second) = crossing_rational_cubics();
@@ -478,5 +484,96 @@ fn path_intersection_preserves_denied_pair_and_recovers_all_crossings() {
         assert_eq!(report.contacts().len(), 3);
         assert!(!report.is_disjoint());
         assert!(report.overlaps().is_empty());
+    }
+}
+
+/// Cancel the parent after a nested solve has produced all three contacts.
+/// Both publication boundaries must deny the result and keep the same usage.
+/// On retry, the common strictly increasing x coordinate forces equal
+/// parameters. The y equation factors as (2t−1)(7t²−7t+1) = 0.
+#[test]
+fn nested_cancellation_after_intersection_preserves_charges_and_retry() {
+    use hypercurve::{Axis2, CurveParameter2, CurvePoint2};
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let (first, second) = crossing_rational_cubics();
+        let token = CancellationToken::new();
+        let mut child_usage = None;
+        let cancelled = BudgetExceeded::new(WorkKind::Cancellation, 0, 0, 0).unwrap();
+        let parent =
+            evaluate_with_cancellable_budget(policy, WorkBudget::UNLIMITED, &token, || {
+                let child = evaluate_with_budget(policy, WorkBudget::UNLIMITED, || {
+                    let report = first.intersect_curve(&second).unwrap();
+                    assert!(report.is_complete());
+                    assert_eq!(report.contacts().len(), 3);
+                    token.cancel();
+                    report
+                });
+                assert_eq!(child.result.unwrap_err(), cancelled);
+                child_usage = Some(child.usage);
+            });
+        assert_eq!(parent.result.unwrap_err(), cancelled);
+        assert!(parent.usage.promotions > 0);
+        assert_eq!(child_usage, Some(parent.usage));
+        assert!(!hypersolve::work_budget::is_active());
+
+        let fresh = CancellationToken::new();
+        let retry = evaluate_with_cancellable_budget(policy, WorkBudget::UNLIMITED, &fresh, || {
+            first.intersect_curve(&second)
+        });
+        let report = retry.result.unwrap().certified().unwrap().unwrap();
+        assert!(report.is_complete());
+        assert!(report.overlaps().is_empty());
+        let half = rational(1, 2);
+        let center = CurvePoint2::from(Point2::new(half.clone(), half.clone()));
+        let middle = CurveParameter2::from(half);
+        let mut counts = [0; 3];
+        for contact in report.contacts() {
+            let left = contact.first().local_parameter();
+            let right = contact.second().local_parameter();
+            assert_eq!(left.compare(right).unwrap(), Ordering::Equal);
+            assert_eq!(
+                contact
+                    .point()
+                    .compare_coordinate(&center, Axis2::Y)
+                    .unwrap(),
+                Ordering::Equal
+            );
+            let side = left.compare(&middle).unwrap();
+            assert_eq!(
+                contact
+                    .point()
+                    .compare_coordinate(&center, Axis2::X)
+                    .unwrap(),
+                side
+            );
+            // The quadratic changes sign across each outer interval.
+            let slot = match side {
+                Ordering::Less => {
+                    assert_eq!(
+                        left.compare(&rational(1, 6).into()).unwrap(),
+                        Ordering::Greater
+                    );
+                    assert_eq!(
+                        left.compare(&rational(1, 5).into()).unwrap(),
+                        Ordering::Less
+                    );
+                    0
+                }
+                Ordering::Equal => 1,
+                Ordering::Greater => {
+                    assert_eq!(
+                        left.compare(&rational(4, 5).into()).unwrap(),
+                        Ordering::Greater
+                    );
+                    assert_eq!(
+                        left.compare(&rational(5, 6).into()).unwrap(),
+                        Ordering::Less
+                    );
+                    2
+                }
+            };
+            counts[slot] += 1;
+        }
+        assert_eq!(counts, [1, 1, 1]);
     }
 }

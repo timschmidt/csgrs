@@ -95,19 +95,17 @@
 //! worker explicitly.
 //!
 //! A scope can also carry a [`CancellationToken`]. Cancellation is cooperative:
-//! the computing thread observes it at its next admitted unit or exhaustion
-//! check, including a final check before a cancellable scope publishes its
-//! result. It never interrupts one exact arithmetic step, so the delay before an
-//! instrumented operation stops is bounded by its longest uninstrumented
-//! stretch, not by a time limit. A cancelled scope then behaves as an exhausted
-//! one with [`WorkKind::Cancellation`]: it publishes no value and its callers
-//! unwind through their ordinary typed resource failures. Cancelling an
-//! enclosing scope's token stops every nested scope; cancelling a nested
-//! scope's token leaves its parent free to continue. Tokens are `Send` and
-//! `Sync`, so another thread may cancel, and a worker can join the same request
-//! by entering its own scope with a clone. A cancelled token stays cancelled;
-//! a retry uses a new token and repeats the work its earlier attempt had not
-//! retained as a proof.
+//! the computing thread polls before admitting work, on [`exhaustion`] and
+//! before publishing a result from a cancellable scope or any nested scope.
+//! A request cannot interrupt an arithmetic step or force the callback to
+//! return. The scope with the outermost matching token and its descendants
+//! publish no value. Each reports [`WorkKind::Cancellation`] unless it
+//! already recorded another denial.
+//!
+//! A child with its own independent token can cancel locally. Clones share
+//! a request, including across threads. A worker must enter its own scope
+//! with a clone to participate. A cancelled token stays cancelled. Retry
+//! with a fresh token outside any cancelled parent.
 //!
 //! Some long loops charge no units but still observe [`exhaustion`] between
 //! steps, so cancelled or exhausted scopes leave them promptly: integer
@@ -115,8 +113,9 @@
 //! dense tensor products. They report their existing "unavailable" outcome,
 //! never a zero or partial value. Other uninstrumented arithmetic, such as one
 //! large integer product or a scalar refinement, still runs to completion.
-//! Dense scalar Bareiss elimination and residual replay also poll between rows.
-//! Their typed work errors retain the first denial, including cancellation.
+//! Dense scalar Bareiss elimination and dense linear residual replay also
+//! poll between rows and report the first denial, including cancellation.
+//! General candidate certification has no such row poll.
 //! The dense workspace and a single scalar operation have no byte or time cap here.
 //!
 //! [`with_coefficient_bit_limit`] bounds instrumented Bareiss and pseudo-quotient
@@ -563,12 +562,11 @@ pub fn with_budget<T>(budget: WorkBudget, operation: impl FnOnce() -> T) -> Budg
 
 /// Evaluate one synchronous operation with a work budget and a cancellation token.
 ///
-/// This is [`with_budget`] with cooperative cancellation: once `cancellation`
-/// is cancelled, from any thread, the operation's next admitted unit or
-/// exhaustion check fails with [`WorkKind::Cancellation`] and no value is
-/// published. A final check after the callback returns also observes requests
-/// made during work that did not reach an instrumented unit. An earlier resource
-/// failure keeps precedence over a later cancellation request.
+/// The callback runs even when the token was cancelled before entry. Poll
+/// [`exhaustion`] to stop early. A final check after the callback returns
+/// also observes requests made during uninstrumented work. An earlier
+/// resource failure keeps precedence within the scope that recorded it.
+/// An unpublished value is dropped after restoring the enclosing budget.
 ///
 /// During the callback, [transient rational arithmetic](hyperreal::Rational::with_transient_arithmetic)
 /// keeps temporary arithmetic results out of protected process-lifetime
@@ -579,6 +577,32 @@ pub fn with_budget<T>(budget: WorkBudget, operation: impl FnOnce() -> T) -> Budg
 /// arriving after the final check may race with successful publication. Use
 /// [`WorkBudget::UNLIMITED`] to select cancellation without unit limits; it does
 /// not impose a time or memory bound.
+///
+/// Cancelling a clone reaches the parent even when the child already has a
+/// local failure. The child keeps its first denial and the parent retains
+/// the work admitted before it.
+///
+/// ```
+/// use hypersolve::work_budget::{
+///     CancellationToken, WorkBudget, WorkKind, consume, with_cancellable_budget,
+/// };
+///
+/// let token = CancellationToken::new();
+/// let shared = token.clone();
+/// let outer = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+///     let one = WorkBudget { refinements: 1, promotions: 0 };
+///     let child = with_cancellable_budget(one, &shared, || {
+///         consume(WorkKind::RootRefinement, 1).unwrap();
+///         let denial = consume(WorkKind::RootRefinement, 1).unwrap_err();
+///         assert_eq!(denial.kind(), WorkKind::RootRefinement);
+///         shared.cancel();
+///     });
+///     assert_eq!(child.result.unwrap_err().kind(), WorkKind::RootRefinement);
+///     assert_eq!(child.usage.refinements, 1);
+/// });
+/// assert_eq!(outer.result.unwrap_err().kind(), WorkKind::Cancellation);
+/// assert_eq!(outer.usage.refinements, 1);
+/// ```
 pub fn with_cancellable_budget<T>(
     budget: WorkBudget,
     cancellation: &CancellationToken,

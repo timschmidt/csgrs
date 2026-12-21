@@ -234,8 +234,12 @@ promotion attempts across nested synchronous operations. Exhaustion is a typed
 resource failure and never authorizes approximation. The counters do not yet
 cover every solver path or bound scalar arithmetic, coefficient sizes,
 allocation, or elapsed time. `work_budget::with_cancellable_budget` adds a
-`CancellationToken` that another thread can cancel; the operation stops at its
-next instrumented unit with a typed `Cancellation` failure.
+`CancellationToken`. The callback runs even if cancellation preceded entry.
+The solver checks the request before admitting work, on `exhaustion()` and
+before publishing a value, including in ordinary nested scopes. A child
+can cancel independently using its own token. Clones share cancellation.
+An earlier denial keeps its original reason within the affected scope.
+Retry outside the cancelled scope with a fresh token.
 `work_budget::with_coefficient_bit_limit` bounds the exact coefficients that
 Bareiss determinants, pseudo-quotient matrices,
 `DenseTensorPolynomial::multiply` and the fused

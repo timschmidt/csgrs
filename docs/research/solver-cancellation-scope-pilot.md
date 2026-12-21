@@ -1,5 +1,12 @@
 # Scope-local cancellation publication pilot
 
+The pilot used a separate exhaustion query. The
+[current solver](cancellation-finish-borrow.md#current-publication-behavior)
+checks inside the borrow that removes the scope. Ordinary nested budgets
+also observe enclosing cancellation at publication.
+
+## Historical scope
+
 Isolated candidate `ab81708aa8c44eb895043879162803a964f6ebc5` preserves the
 publication contract and passes the initial stack comparisons that its wrapper
 predecessor failed. The change is one Hypersolve source file: seven insertions

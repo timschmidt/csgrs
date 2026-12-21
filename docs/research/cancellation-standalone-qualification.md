@@ -1,5 +1,11 @@
 # Standalone cancellation publication qualification
 
+The standalone experiment preceded the
+[adopted implementation](cancellation-finish-borrow.md#current-publication-behavior).
+The original failing controls below describe primary at `e63cbf68`.
+
+## Historical scope
+
 The publication check can be evaluated independently of the unadmitted solver
 repairs. Candidate `8a454c86054ae4d5a4b0813d8e9edd1e6775ec47`, based on primary
 `e63cbf68aea24a5939332c738c4a6652be881627`, passes the affected functional and

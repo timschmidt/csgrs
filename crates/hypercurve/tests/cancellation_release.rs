@@ -1,12 +1,10 @@
-//! Heap retained after a cancelled stalled operation, measured by a counting
-//! allocator independently of the operation's own bookkeeping.
+//! Heap retention after cancellation. Threaded tests stop an active stroke.
+//! Single-threaded WASI checks disposal of the source path at publication.
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicIsize, Ordering};
-use std::time::Duration;
 
 use hypercurve::{
-    CancellationToken, CurveCornerMode2, CurveFillet2, CurvePath2, CurveRegion2, OffsetCap,
-    OffsetCornerStyle2, Point2, PredicatePolicy, RationalQuadraticBezier2,
+    CancellationToken, CurvePath2, Point2, PredicatePolicy, RationalQuadraticBezier2,
     RationalQuadraticConicKind, Real, WorkBudget, WorkKind, evaluate_with_cancellable_budget,
 };
 
@@ -76,7 +74,14 @@ fn stroke_source_arcs() -> [RationalQuadraticBezier2; 2] {
 }
 
 /// Strokes the first trim-only radius-1/2 fillet solution with bevel joins and round caps.
-fn filleted_arc_bevel_stroke() -> hypercurve::ExactCurveResult<CurveRegion2> {
+#[cfg(not(all(
+    target_arch = "wasm32",
+    target_os = "wasi",
+    target_env = "p1",
+    not(target_feature = "atomics")
+)))]
+fn filleted_arc_bevel_stroke() -> hypercurve::ExactCurveResult<hypercurve::CurveRegion2> {
+    use hypercurve::{CurveCornerMode2, CurveFillet2, CurveRegion2, OffsetCap, OffsetCornerStyle2};
     let [first, second] = stroke_source_arcs();
     let path = CurvePath2::try_new(vec![first.into(), second.into()]).unwrap();
     let filleted = path
@@ -100,7 +105,13 @@ fn filleted_arc_bevel_stroke() -> hypercurve::ExactCurveResult<CurveRegion2> {
 /// Starts an unlimited-work strict worker with a 256 MiB stack and requests cancellation
 /// after `running_for`. Requires a typed cancellation on join. Returns process-wide live
 /// heap growth just before cancellation, peak growth and growth after the worker exits.
-fn cancelled_attempt(running_for: Duration) -> (isize, isize, isize) {
+#[cfg(not(all(
+    target_arch = "wasm32",
+    target_os = "wasi",
+    target_env = "p1",
+    not(target_feature = "atomics")
+)))]
+fn cancelled_attempt(running_for: std::time::Duration) -> (isize, isize, isize) {
     let baseline = LIVE_BYTES.load(Ordering::Relaxed);
     PEAK_BYTES.store(baseline, Ordering::Relaxed);
     let token = CancellationToken::new();
@@ -132,9 +143,15 @@ fn cancelled_attempt(running_for: Duration) -> (isize, isize, isize) {
 
 /// Requires six one-second attempts to reach cancellation with live heap allocations.
 /// After four warm-ups each of the last two must retain less than 1% of its peak growth.
+#[cfg(not(all(
+    target_arch = "wasm32",
+    target_os = "wasi",
+    target_env = "p1",
+    not(target_feature = "atomics")
+)))]
 #[test]
 fn cancelled_stalled_stroke_releases_its_temporary_heap() {
-    let attempts = [1; 6].map(|seconds| cancelled_attempt(Duration::from_secs(seconds)));
+    let attempts = [1; 6].map(|seconds| cancelled_attempt(std::time::Duration::from_secs(seconds)));
     eprintln!("(live while running, peak, retained) bytes per attempt: {attempts:?}");
     for (running, peak, _) in attempts {
         assert!(running > 0 && peak >= running);
@@ -145,6 +162,11 @@ fn cancelled_stalled_stroke_releases_its_temporary_heap() {
             "a warm cancelled attempt retained {retained} of its {peak} peak bytes"
         );
     }
+    check_elliptic_sources();
+}
+
+/// Verify both exact conic classes and oriented control determinants after cleanup.
+fn check_elliptic_sources() {
     for (arc, determinant) in stroke_source_arcs().into_iter().zip([-6, -12]) {
         assert_eq!(
             arc.conic_kind().unwrap(),
@@ -155,4 +177,38 @@ fn cancelled_stalled_stroke_releases_its_temporary_heap() {
             - (end.y() - start.y()) * (middle.x() - start.x());
         assert_eq!(area, Real::from(determinant));
     }
+}
+
+/// On a single-threaded runner, cancel after building the exact source path.
+/// This checks disposal at publication, without claiming mid-stroke preemption.
+#[cfg(all(
+    target_arch = "wasm32",
+    target_os = "wasi",
+    target_env = "p1",
+    not(target_feature = "atomics")
+))]
+#[test]
+fn cancelled_path_publication_releases_owned_geometry() {
+    use std::sync::Arc;
+    let token = CancellationToken::new();
+    let mut witness = None;
+    let mut live = 0;
+    let attempt = evaluate_with_cancellable_budget(
+        PredicatePolicy::STRICT,
+        WorkBudget::UNLIMITED,
+        &token,
+        || {
+            let [first, second] = stroke_source_arcs();
+            let path = Arc::new(CurvePath2::try_new(vec![first.into(), second.into()]).unwrap());
+            assert_eq!(path.curves().len(), 2);
+            witness = Some(Arc::downgrade(&path));
+            live = LIVE_BYTES.load(Ordering::Relaxed);
+            token.cancel();
+            path
+        },
+    );
+    assert_eq!(attempt.result.unwrap_err().kind(), WorkKind::Cancellation);
+    assert!(witness.as_ref().unwrap().upgrade().is_none());
+    assert!(LIVE_BYTES.load(Ordering::Relaxed) < live);
+    check_elliptic_sources();
 }

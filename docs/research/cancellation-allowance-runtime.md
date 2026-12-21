@@ -1,5 +1,11 @@
 # Cancellation memory allowance and focused runtime review
 
+The byte proposal and paired timings apply to the original standalone
+candidate. See [current publication behavior](cancellation-finish-borrow.md#current-publication-behavior)
+for the later implementation and the scope of its guarantees.
+
+## Historical scope
+
 The standalone publication check remains isolated at
 `8a454c86054ae4d5a4b0813d8e9edd1e6775ec47`. A proposed, target-specific byte
 allowance reduces its failed resource accounts from 17 to one while retaining

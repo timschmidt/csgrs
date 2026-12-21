@@ -260,18 +260,22 @@ class ScopeInventory(unittest.TestCase):
     def test_indexed_volume_references_and_stability(self):
         """Keep locators relative to each source and reject edits after capture."""
         volume = self.write("audit.part-1.md", "# Early work\n| `a.rs` | partial |\n")
+        later = self.write("audit.part-2.md", "# Later work\nReviewed `a.rs` again.\n")
         self.write("audit.md", "`a.rs`\n")
         self.write("a.rs", "fn a() {}\n")
         self.write("audit.part-other.md", "`a.rs`\n")
-        self.git("add", "--", "audit.md", "audit.part-1.md", "a.rs")
-        expected_hash = hashlib.sha256(volume.read_bytes()).hexdigest()
+        self.git("add", "--", "audit.md", volume.name, later.name, "a.rs")
+        expected_hashes = {
+            path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in (volume, later)
+        }
         report = self.report()
         records = {row["path"]: row for row in report["files"]}
         self.assertEqual(records["a.rs"]["ledger_references"], [
             {"line": 1, "kind": "mention"},
             {"ledger": "audit.part-1.md", "line": 2, "kind": "table_entry"},
+            {"ledger": "audit.part-2.md", "line": 2, "kind": "mention"},
         ])
-        self.assertEqual(report["ledger_volumes"], {"audit.part-1.md": expected_hash})
+        self.assertEqual(report["ledger_volumes"], expected_hashes)
         self.assertTrue(report["metadata_scan_complete"])
         original = rustdoc_scope.file_record
 
@@ -285,7 +289,7 @@ class ScopeInventory(unittest.TestCase):
             report = self.report()
         self.assertFalse(report["metadata_scan_complete"])
         self.assertFalse(report["ledger_observation_unchanged"])
-        self.assertEqual(report["ledger_volumes"], {"audit.part-1.md": expected_hash})
+        self.assertEqual(report["ledger_volumes"], expected_hashes)
 
     def test_volume_must_remain_a_regular_file(self):
         """An indexed volume replaced by a link cannot provide audit text."""

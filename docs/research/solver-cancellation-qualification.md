@@ -1,5 +1,12 @@
 # Cancellation consumer qualification and launch controls
 
+The launch and resource results below describe the combined candidate.
+For the behavior callers can rely on, see
+[current publication behavior](cancellation-finish-borrow.md#current-publication-behavior).
+The command overrun and the original resource failures remain recorded.
+
+## Historical scope
+
 A [standalone primary evaluation](cancellation-standalone-qualification.md) now
 isolates the publication check from this unadmitted solver bundle. It preserves
 this complete ledger and its failures; its different source path and consumer
