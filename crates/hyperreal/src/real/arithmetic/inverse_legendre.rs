@@ -9,6 +9,9 @@ impl Real {
     /// The result retains its defining equation and can be refined without
     /// replacing it with a finite root estimate. Existing scalar precision
     /// and cancellation contracts apply; no work or heap-byte bound is added.
+    /// The result keeps the argument's stop flag or, if absent, the
+    /// parameter's. This also applies when the inverse recovers an exact
+    /// multiple of π/2 or a previously supplied amplitude.
     pub fn jacobi_amplitude(self, parameter: &Self) -> Result<Self, Problem> {
         self.inverse_elliptic_legendre(parameter, false)
     }
@@ -29,10 +32,11 @@ impl Real {
     fn inverse_elliptic_legendre(self, parameter: &Self, second: bool) -> Result<Self, Problem> {
         let log_complement = (Self::one() - parameter).ln()?.fold();
         if self.definitely_zero() || parameter.definitely_zero() {
-            return Ok(self);
+            return Ok(self.with_parameter_signal(parameter));
         }
         Ok(Self::elliptic_result(
-            self.fold()
+            self.with_parameter_signal(parameter)
+                .fold()
                 .inverse_elliptic_legendre(log_complement, second),
         ))
     }
@@ -43,14 +47,15 @@ impl Real {
     /// or admitted pure-quadratic carriers and retains other expressions as opaque
     /// Computable-backed values. This is limited structural reconstruction, not a
     /// canonical-form or general scalar-equality decision; no rounding is introduced.
-    /// The pi branch constructs a fresh public carrier and does not transport the
-    /// supplied Computable's abort signal. Inverting a flagged complete integral
-    /// to pi/2 exposes this existing attachment loss; exact value recovery alone
-    /// does not establish cancellation propagation through the public adapter.
+    /// Reattach the selected flag after recovery, since a fresh named carrier
+    /// can replace the entire input graph, including its root controller.
     fn elliptic_result(value: Computable) -> Self {
-        if let Some(scale) = value.pi_rational_multiple() {
-            return Self::pi().scaled_by_rational(&scale);
-        }
-        Self::irrational_from_computable(value).make_computable(|value| value)
+        let signal = value.signal.clone();
+        let result = if let Some(scale) = value.pi_rational_multiple() {
+            Self::pi().scaled_by_rational(&scale)
+        } else {
+            Self::irrational_from_computable(value).make_computable(|value| value)
+        };
+        result.with_result_signal(signal)
     }
 }

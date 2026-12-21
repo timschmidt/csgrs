@@ -66,6 +66,16 @@ scalar precision, allocation and abort limits apply; this extension adds no
 total-work, heap-byte or wall-time bound. Check cancellation throughout
 refinement, and never cache an interrupted estimate as an exact inverse.
 
+## Exact recovery and cancellation
+
+The [forward cancellation contract](admission-legendre-integrals.md#cancellation-across-reductions)
+also applies to inverse F and E. The value being inverted takes the
+amplitude's place when selecting the flag. Recovering π/2 from a complete
+integral or restoring a rational or square root after a matched composition
+must carry that flag to the new result. The
+[inverse tests](../tests/inverse_legendre.rs) exercise both composition
+orders, stop and retry, and the absence of a live controller after replay.
+
 ## Acceptance
 
 Require independent MPFR constructions, fresh inputs rather than only paired

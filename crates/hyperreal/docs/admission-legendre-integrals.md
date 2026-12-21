@@ -70,6 +70,22 @@ proves these formulas for either sign of n. The represented value retains
 phi, not a particular reduction choice. Abort checks must prevent an interrupted
 phase approximation from being consumed as a branch proof.
 
+## Cancellation across reductions
+
+Complete integrals keep the parameter's stop flag. Incomplete integrals
+prefer the amplitude's flag and otherwise use the parameter's. Preserve
+this choice through the circular and zero identities, inverse cancellation
+and quarter-period recovery. It must survive even when rational subtraction
+produces a new `1-m` without an attached flag.
+
+A live flag can materialize a named basis that would otherwise have no
+stored payload. Its serialization can therefore differ from the unflagged
+value. The basis has the same mathematical meaning, and replay carries
+no live controller. A rational point interval is available without
+refinement even while the flag is set. A subsequent nonrational integral
+can still consume that flag. See the [composition and retry
+tests](../tests/inverse_legendre.rs).
+
 ## Required acceptance
 
 - Complete/circular/equatorial identities, odd symmetry, quarter and full
@@ -84,7 +100,8 @@ phase approximation from being consumed as a branch proof.
   replay, production coverage, stable/MSRV/WASM and affected downstream checks.
 
 The tests compare independent binomial expansions of the defining integrands
-at 1024-bit MPFR precision, with 2048 terms and a bounded analytical tail below
+at 1024-bit MPFR precision, with the constant term and 2048 further terms.
+The analytic tail is below
 2^-840 for the chosen corpus. Native comparisons use 512-bit acceptance.
 Complete values also use an independent
 [AGM and square-sum oracle](https://dlmf.nist.gov/19.8#i), including complements

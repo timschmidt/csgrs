@@ -186,3 +186,118 @@ fn shared_amplitude_preserves_precision_order_cancellation_and_concurrency() {
         assert!(value.certified_rational_interval(-128).is_some());
     }
 }
+
+/// For m=3/4 and u=K, separate epsilon used to lose the flag at π/2
+/// recovery. Both evaluations must stop and retry with the exact E(m).
+#[test]
+fn separate_and_shared_epsilon_keep_the_stop_flag() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    let m: Real = representations::fraction(3, 4);
+    let mut u = Real::elliptic_k(&m).unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    u.abort(stop.clone());
+    let expected = Real::elliptic_e_complete(&m).unwrap();
+    let [_, _, _, shared] = outputs(u.clone(), &m);
+    let separate = u.jacobi_epsilon(&m).unwrap();
+    for bits in [64, 160] {
+        stop.store(true, Ordering::Relaxed);
+        assert!(shared.certified_rational_interval(-bits).is_none());
+        assert!(separate.certified_rational_interval(-bits).is_none());
+        stop.store(false, Ordering::Relaxed);
+        for value in [&shared, &separate] {
+            assert_eq!(
+                (value - &expected).exact_rational_normal_form(),
+                Some(Rational::zero())
+            );
+            let [lo, hi] = value.certified_rational_interval(-bits).unwrap();
+            assert!(lo > Rational::one() && hi < Rational::from(2));
+        }
+    }
+}
+
+/// The argument flag takes precedence over the parameter flag. Exercise
+/// both APIs at zero, at K where dn=√2 for m=-1, and in the circular case.
+/// Exact rational results keep the flag for subsequent computations.
+#[test]
+fn jacobi_endpoints_keep_the_stop_flag() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    for m in [Real::from(-1), Real::zero()] {
+        for input in [Real::zero(), Real::elliptic_k(&m).unwrap()] {
+            for attach_input in [true, false] {
+                let mut u = input.clone();
+                let mut parameter = m.clone();
+                let argument_stop = Arc::new(AtomicBool::new(false));
+                let parameter_stop = Arc::new(AtomicBool::new(false));
+                parameter.abort(parameter_stop.clone());
+                if attach_input {
+                    u.abort(argument_stop.clone());
+                }
+                let stop = if attach_input {
+                    &argument_stop
+                } else {
+                    &parameter_stop
+                };
+                let shared = outputs(u.clone(), &parameter);
+                let (sn, cn, dn) = u.clone().jacobi_sncndn(&parameter).unwrap();
+                let separate = [sn, cn, dn, u.jacobi_epsilon(&parameter).unwrap()];
+                for (a, b) in shared.into_iter().zip(separate) {
+                    #[cfg(feature = "serde")]
+                    assert_eq!(a.to_json(), b.to_json());
+                    for value in [a, b] {
+                        assert!(value.abort_signal().is_some_and(|s| Arc::ptr_eq(s, stop)));
+                        stop.store(true, Ordering::Relaxed);
+                        assert_eq!(
+                            value.certified_rational_interval(-96).is_some(),
+                            value.exact_rational().is_some()
+                        );
+                        stop.store(false, Ordering::Relaxed);
+                        assert!(value.certified_rational_interval(-96).is_some());
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// At K(-1), retain one parameter logarithm for shared evaluation and
+/// three for separate evaluation. Both use the exact trigonometric paths.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn shared_quarter_signal_preserves_dispatch() {
+    use hyperreal::dispatch_trace::{reset, take_trace, with_recording};
+    let m = Real::from(-1);
+    let mut k = Real::elliptic_k(&m).unwrap();
+    k.abort(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+        false,
+    )));
+    for shared in [true, false] {
+        reset();
+        with_recording(|| {
+            if shared {
+                outputs(k.clone(), &m);
+            } else {
+                k.clone().jacobi_sncndn(&m).unwrap();
+                k.clone().jacobi_epsilon(&m).unwrap();
+            }
+        });
+        let trace = take_trace();
+        assert_eq!(
+            trace.path_count("real", "ln", "rational-shared-log"),
+            if shared { 1 } else { 3 }
+        );
+        for (operation, path) in [
+            ("sin", "pi-rational-special-form"),
+            ("cos", "pi-rational-exact-table"),
+            ("sqrt", "rational-sqrt-special-form"),
+        ] {
+            assert_eq!(trace.path_count("real", operation, path), 1);
+        }
+        assert_eq!(trace.operation_count("computable", "inverse_legendre"), 0);
+    }
+}

@@ -43,10 +43,16 @@ Square-term recognition has depth eight per operand. Coefficient equality
 uses the existing bounded rational-polynomial recognizer; neither budget
 adds a bound on the entire scalar operation or structural DAG comparisons.
 
-Recovery of `exp(ln(c))` from native log reductions is optional and bounded:
-64 visits, binary power shifts at most four, integer powers at most 16,
-and 4096 retained rational coefficient bits. A single bounded power may
-temporarily use up to 65536 coefficient bits. Generic log arguments require
+Recovery of `exp(ln(c))` from native log reductions uses 64 visits.
+A binary shift applied **to the logarithm** has magnitude at most four
+on this route. A binary scale stored **inside the logarithm** can instead
+retain its full signed 32-bit shift lazily. The
+[extreme shift regression](../src/computable/node/log_rational_range_tests.rs)
+checks that the coefficient stays unexpanded. Multiplication of the log
+by an integer admits magnitudes up to 16. A recognized rational result
+must pass a storage-class check and fit 4096 numerator plus denominator
+bits. These limits do not bound intermediate arithmetic or later expansion.
+Generic log arguments require
 an existing positive-domain proof or a cached residual enclosure; inspection
 never requests digits. After import, warming may supply that proof. The
 unit norm and dn positivity need no such recovery. Unknown is never false,
@@ -88,8 +94,9 @@ Record executed results separately; this contract is not validation evidence.
 Executed commands, diagnostic failures, completed checks and remaining limits
 are recorded in the [Jacobi verification record](https://github.com/timschmidt/csgrs-evidence/blob/b20000e377626a41b6ff8e6f87aee2b20ebd7865/crates/hyperspatial/verification/2026-10-19-e2-jacobi/README.md).
 
-Complex Jacobi continuation, ellipsoidal Transverse Mercator/UTM, geodesics,
-and the remaining E1–E4/A1–A5 requirements stay open.
+The original increment covered real arguments. The subsequent
+[complex continuation](../../hyperlattice/docs/admission-complex-jacobi.md)
+extends the triplet to nonreal arguments.
 
 ## Shared epsilon output
 
@@ -101,3 +108,14 @@ cancellation and exact downstream relations. No precision or campaign budget
 is relaxed. The [epsilon verification record](https://github.com/timschmidt/csgrs-evidence/blob/b20000e377626a41b6ff8e6f87aee2b20ebd7865/crates/hyperspatial/verification/2026-10-19-e2-jacobi-epsilon/README.md)
 records passing stable/MSRV tests, independent coverage floors, all four cache
 configurations, exact serialized equivalence and actual sanitizer mutations.
+
+## Live cancellation
+
+The [shared and separate evaluations](../tests/jacobi_prepared.rs) retain
+the argument's flag first and otherwise the parameter's. This applies to
+all outputs, including the exact origin triplet and quarter-period values.
+At `u=K(3/4)` the inverse gives π/2 and epsilon gives complete E. Replacing
+the inverse graph with π/2 must preserve the controller for the next
+evaluation. At `u=K(-1)`, dn is √2 and likewise needs the flag for
+refinement. The [complex real-axis delegate](../../hyperlattice/tests/jacobi_epsilon.rs)
+uses both reduced values. Independent flags are never combined.

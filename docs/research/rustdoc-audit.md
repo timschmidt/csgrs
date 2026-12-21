@@ -63294,6 +63294,79 @@ Local evidence branch `rustdoc-complex-audit-20261220` at
 `8581824e3f09ab8add534537fd48395af97f3158` retains `docs/evidence/2026-12-20-complex-audit`
 (81 files, 1,117,376 bytes, digest `32f7f8eefe43d5d5178a32b41ef4d74a57b11488f8e9a37f7b8dd89d1d70724a`).
 
+## Cancellation through exact elliptic reductions (20 December 2026)
+
+At `6bf3a0114026958bde011ad4bcab8c1cf97469b9`, six new scalar regressions failed.
+For a flagged K(3/4), separate Jacobi epsilon refined through a stop
+request after recovering π/2. Shared epsilon stopped. The inverse of
+complete E, matched reductions recovering √2 or 1/2, parameter-only
+controllers and diagonal RF and RD at (2,2,2) also exposed lost flags.
+
+Reviewed the Real adapters in
+`crates/hyperreal/src/real/arithmetic/elliptic_integrals.rs`,
+`crates/hyperreal/src/real/arithmetic/legendre_integrals.rs`,
+`crates/hyperreal/src/real/arithmetic/inverse_legendre.rs` and
+`crates/hyperreal/src/real/arithmetic/jacobi.rs`. Traced relevant native
+construction, recovery, refinement and conversion paths. Carlson keeps
+the constructed result's controller and falls back to the first available
+flag after permutation. Legendre and Jacobi carry the argument flag or,
+if absent, the parameter flag through exact recovery. Flags stay local to
+a live handle. Rational points remain readable during cancellation and
+retain the controller for subsequent refinement. No combined flag or new
+total-work, latency or heap bound is implied.
+
+Read the five admission records and verified twelve project links and
+seven pinned evidence objects.
+
+- `crates/hyperreal/docs/admission-elliptic-integrals.md` and
+  `crates/hyperreal/docs/admission-carlson-mean-enclosure.md` distinguish
+  RF and RD domain validation, diagonal reductions and mean bounds.
+- `crates/hyperreal/docs/admission-legendre-integrals.md` and
+  `crates/hyperreal/docs/admission-inverse-legendre.md` now describe
+  controller selection in both composition orders. The forward oracle
+  sums 2048 terms after the constant.
+- `crates/hyperreal/docs/admission-jacobi.md` separates the shift of a
+  logarithm (magnitude at most four on the recovery path) from a lazy
+  signed 32-bit scale inside it. Reran the extreme-shift regression in
+  `crates/hyperreal/src/computable/node/log_rational_range_tests.rs`.
+
+Reviewed `crates/hyperreal/tests/support/legendre_oracle.rs`,
+`crates/hyperreal/tests/support/inverse_legendre_oracle.rs` and
+`crates/hyperreal/tests/support/jacobi_oracle.rs`. The independent MPFR
+points have rounding error beyond any analytical truncation estimate
+or iterative residual. All 8,450 comparisons in 345 test-profile rows
+across four benchmark harnesses passed. These comparisons establish
+neither directed enclosures nor a speed claim.
+
+The six regressions and two dispatch tests in
+`crates/hyperreal/tests/elliptic_integrals.rs`,
+`crates/hyperreal/tests/inverse_legendre.rs` and
+`crates/hyperreal/tests/jacobi_prepared.rs` passed under all four cache
+configurations. `crates/hyperlattice/tests/jacobi_epsilon.rs` checks
+dn = √2 and epsilon = complete E at K(−1) on the real axis. The 169
+unflagged JSON and dispatch rows matched the parent byte for byte.
+On the candidate, 27 of 54 flagged outputs had different JSON from
+their unflagged counterparts because attachment can materialize a lazy
+basis. All 54 replayed with the expected exact value, stable reserialization
+and no controller. The wire format is unchanged.
+
+The focused suites passed, including 17 Hyperspatial tests and the
+scalar pair matrices. LLVM recorded 168/179 executable lines in the
+four adapters with the eight signal and dispatch cases. Adding three
+domain, quarter and symbolic cases reached 179/179. Stopped a redundant
+unoptimized instrumented suite run. These counts cover physical lines
+only. Hyperreal public and private Rustdoc passed with warnings denied
+under default and all features, with 228 and 307 generated methods
+checked in HTML. Verified 44 expanded tests and the generated oracle
+Clone. Doctests, native all-target Clippy, Rust 1.95 checks, bare Wasm
+library checks and Clippy, formatting, driver tests and 115 integration
+hashes passed. Full checks were waived. Evidence is scoped to these
+paths and configurations (P1–P7, P17–P20, P35–P37).
+
+Local evidence branch `rustdoc-legendre-audit-20261220` at
+`61428eef9e5be57ea2847d2a838c81dfda763aa5` retains `docs/evidence/2026-12-20-legendre-audit`
+(71 files, 1,108,363 bytes, digest `41e38bfa15f663bc56016d7ac49cd3347fc82319f378851a12561edd205d034f`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

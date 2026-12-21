@@ -9,6 +9,9 @@ impl Real {
     /// integral and refines certified enclosures, without a finite series model
     /// or floating-point intermediate. Existing scalar precision and abort
     /// contracts apply; this does not add a total-work or heap-byte budget.
+    /// A single stop flag on any input follows the result, including
+    /// diagonal reductions. If inputs carry distinct flags the native
+    /// construction selects one controller without combining them.
     pub fn elliptic_rf(x: &Self, y: &Self, z: &Self) -> Result<Self, Problem> {
         Self::elliptic_carlson(x, y, z, false)
     }
@@ -48,29 +51,35 @@ impl Real {
         {
             return Err(Problem::NotANumber);
         }
-        if x == y && y == z {
+        let result = if x == y && y == z {
             crate::trace_dispatch!("real", "elliptic_carlson", "exact-diagonal");
             let inverse_root = x.clone().sqrt()?.inverse()?;
-            return if second {
-                inverse_root / x
+            if second {
+                (inverse_root / x)?
             } else {
-                Ok(inverse_root)
-            };
+                inverse_root
+            }
+        } else {
+            if let Some(index) = signs.iter().position(|&s| s == Sign::NoSign) {
+                values.swap(0, index);
+            }
+            // Encode the domain in the defining payload itself: square(root_x),
+            // exp(log_y), exp(log_z). Finite, valid child expressions encode the domain.
+            // The optional zero has been permuted to x; RD never swaps z.
+            let arguments = [
+                values[0].clone().sqrt()?.fold(),
+                values[1].clone().ln()?.fold(),
+                values[2].clone().ln()?.fold(),
+            ];
+            crate::trace_dispatch!("real", "elliptic_carlson", "certified-duplication");
+            Self::irrational_from_computable(Computable::elliptic_carlson(arguments, second))
+        };
+        // Preserve the constructor's choice. Exact square roots and diagonal
+        // formulas can replace the only operand that carried a stop flag.
+        if result.abort_signal().is_some() {
+            Ok(result)
+        } else {
+            Ok(result.with_result_signal(values.iter().find_map(|v| v.abort_signal().cloned())))
         }
-        if let Some(index) = signs.iter().position(|&s| s == Sign::NoSign) {
-            values.swap(0, index);
-        }
-        // Encode the domain in the defining payload itself: square(root_x),
-        // exp(log_y), exp(log_z). Finite, valid child expressions encode the domain.
-        // The optional zero has been permuted to x; RD never swaps z.
-        let arguments = [
-            values[0].clone().sqrt()?.fold(),
-            values[1].clone().ln()?.fold(),
-            values[2].clone().ln()?.fold(),
-        ];
-        crate::trace_dispatch!("real", "elliptic_carlson", "certified-duplication");
-        Ok(Self::irrational_from_computable(
-            Computable::elliptic_carlson(arguments, second),
-        ))
     }
 }

@@ -346,3 +346,56 @@ fn serialization_preserves_expression_sign_and_structural_identity() {
         close(&decoded, &value, 256);
     }
 }
+
+/// Each input can be the sole controller of a diagonal, an ordinary
+/// duplication or a zero-permuted RF/RD. Check cancellation before and
+/// after warming and positive bounds on retry.
+#[test]
+fn carlson_reductions_keep_the_stop_flag() {
+    for triple in [[2, 2, 2], [2, 3, 4], [2, 0, 3]] {
+        for index in 0..3 {
+            let mut values = triple.map(Real::from);
+            let stop = Arc::new(AtomicBool::new(false));
+            values[index].abort(stop.clone());
+            let [x, y, z] = &values;
+            for result in [
+                Real::elliptic_rf(x, y, z).unwrap(),
+                Real::elliptic_rd(x, y, z).unwrap(),
+            ] {
+                for bits in [64, 128] {
+                    stop.store(true, Ordering::Relaxed);
+                    assert!(
+                        result.certified_rational_interval(-bits).is_none(),
+                        "{triple:?} index {index}"
+                    );
+                    stop.store(false, Ordering::Relaxed);
+                    let [lo, hi] = result.certified_rational_interval(-bits).unwrap();
+                    assert!(lo > Rational::zero() && hi < Rational::from(2));
+                }
+            }
+        }
+    }
+}
+
+/// Attaching a controller must preserve diagonal simplification and the
+/// zero-permuted duplication path in both Carlson constructors.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn carlson_signal_does_not_change_dispatch() {
+    use hyperreal::dispatch_trace::{reset, take_trace, with_recording};
+    let mut x = Real::from(2);
+    let zero = Real::zero();
+    x.abort(Arc::new(AtomicBool::new(false)));
+    reset();
+    with_recording(|| {
+        for y in [&x, &zero] {
+            Real::elliptic_rf(&x, y, &x).unwrap();
+            Real::elliptic_rd(&x, y, &x).unwrap();
+        }
+    });
+    let trace = take_trace();
+    assert_eq!(trace.operation_count("real", "elliptic_carlson"), 4);
+    for path in ["exact-diagonal", "certified-duplication"] {
+        assert_eq!(trace.path_count("real", "elliptic_carlson", path), 2);
+    }
+}

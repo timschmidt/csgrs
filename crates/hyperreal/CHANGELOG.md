@@ -229,6 +229,13 @@
 
 ### Fixed
 
+- Carlson, Legendre and real Jacobi results now retain cancellation across
+  exact reductions. In particular, `jacobi_epsilon` and
+  `jacobi_sncndn_epsilon` both retain the flag on a complete quarter period.
+  Legendre and Jacobi use the argument's flag first, then the parameter's.
+  A flagged result can materialize a previously lazy basis in serialized
+  data. The format is unchanged and live flags are never serialized.
+
 - `Real::atan` and `Real::atanh` retain the input's cancellation flag
   through exact reductions and deferred evaluation. `Real::try_atan2` and
   `Real::atan2` retain a single flag supplied by either or both coordinates.

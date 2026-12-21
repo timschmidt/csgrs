@@ -391,3 +391,101 @@ fn serialization_preserves_values_and_both_defining_relations() {
         }
     }
 }
+
+/// Complete-integral inverses recover exact π/2. A stop request on the
+/// integral must survive the fresh π carrier and the next forward operation.
+#[test]
+fn quarter_recovery_keeps_the_stop_flag() {
+    let m = representations::fraction(3, 4);
+    let half_pi = (Real::pi() / Real::from(2)).unwrap();
+    for second in [false, true] {
+        let mut source = complete(&m, second);
+        let stop = Arc::new(AtomicBool::new(false));
+        source.abort(stop.clone());
+        let angle = inverse(source, &m, second);
+        assert_eq!(angle, half_pi);
+        let integral = forward(angle.clone(), &m, second);
+        for bits in [64, 192] {
+            stop.store(true, Ordering::Relaxed);
+            for value in [&angle, &integral] {
+                assert!(value.certified_rational_interval(-bits).is_none());
+                assert!(value.cached_rational_interval(-64).is_none());
+            }
+            stop.store(false, Ordering::Relaxed);
+            let [lo, hi] = angle.certified_rational_interval(-bits).unwrap();
+            assert!(lo > Rational::fraction(3, 2).unwrap() && hi < Rational::from(2));
+            close(&integral, &complete(&m, second), bits);
+        }
+    }
+}
+
+/// Both composition orders may reconstruct √2 or 1/2 without keeping
+/// the original graph. The live flag follows either exact carrier.
+/// Rational points remain directly readable while refinement is stopped.
+#[test]
+fn matched_reductions_keep_the_stop_flag() {
+    let m = Real::from(-1);
+    for second in [false, true] {
+        for mut input in [
+            Real::from(2).sqrt().unwrap(),
+            representations::fraction(1, 2),
+        ] {
+            let stop = Arc::new(AtomicBool::new(false));
+            input.abort(stop.clone());
+            let recovered = [
+                inverse(forward(input.clone(), &m, second), &m, second),
+                forward(inverse(input.clone(), &m, second), &m, second),
+            ];
+            for result in recovered {
+                assert_eq!(result, input);
+                assert!(result.abort_signal().is_some_and(|s| Arc::ptr_eq(s, &stop)));
+                stop.store(true, Ordering::Relaxed);
+                let interval = result.certified_rational_interval(-96);
+                assert_eq!(interval.is_some(), input.exact_rational().is_some());
+                assert!(
+                    forward(result.clone(), &m, second)
+                        .certified_rational_interval(-96)
+                        .is_none()
+                );
+                stop.store(false, Ordering::Relaxed);
+                assert!(result.certified_rational_interval(-96).is_some());
+                #[cfg(feature = "serde")]
+                {
+                    let replay = Real::from_json(&result.to_json()).unwrap();
+                    assert_eq!(replay, result);
+                    assert!(replay.abort_signal().is_none());
+                }
+            }
+        }
+    }
+}
+
+/// A parameter-only controller reaches complete, forward and inverse values
+/// even when 1-m is rational or m=0 returns an existing operand.
+#[test]
+fn parameter_reductions_keep_the_stop_flag() {
+    for mut m in [
+        Real::zero(),
+        representations::fraction(3, 4),
+        Real::from(-1),
+    ] {
+        let stop = Arc::new(AtomicBool::new(false));
+        m.abort(stop.clone());
+        for second in [false, true] {
+            let source = Real::from(2).sqrt().unwrap();
+            let unaffected = source.clone();
+            for result in [
+                complete(&m, second),
+                forward(source.clone(), &m, second),
+                inverse(source, &m, second),
+            ] {
+                stop.store(true, Ordering::Relaxed);
+                assert!(result.certified_rational_interval(-64).is_none());
+                assert!(unaffected.certified_rational_interval(-64).is_some());
+                stop.store(false, Ordering::Relaxed);
+                let [lo, hi] = result.certified_rational_interval(-64).unwrap();
+                assert!(Rational::zero() < lo && lo <= hi && hi < Rational::from(4));
+            }
+        }
+    }
+}

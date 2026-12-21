@@ -321,3 +321,31 @@ fn serialized_components_replay_values_and_domain_obligations() {
         assert_eq!(serialized, serde_json::to_string(&decoded).unwrap());
     }
 }
+
+/// The complex real-axis delegates must retain cancellation through
+/// reduction to π/2. At K(-1), dn=√2 and epsilon=E_complete(-1).
+#[test]
+fn real_axis_quarter_preserves_cancellation() {
+    let m = Real::from(-1);
+    let mut k = Real::elliptic_k(&m).unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    k.abort(stop.clone());
+    let z = Complex::from(k);
+    let (_, _, dn) = z.clone().jacobi_sncndn(&m).unwrap();
+    let epsilon = z.jacobi_epsilon(&m).unwrap();
+    for (value, expected) in [
+        (dn, Real::from(2).sqrt().unwrap()),
+        (epsilon, Real::elliptic_e_complete(&m).unwrap()),
+    ] {
+        assert_eq!(value.im, Real::zero());
+        stop.store(true, Ordering::Relaxed);
+        assert!(value.re.certified_rational_interval(-96).is_none());
+        stop.store(false, Ordering::Relaxed);
+        let [lo, hi] = value.re.certified_rational_interval(-96).unwrap();
+        assert!(lo > Rational::one() && hi < Rational::from(2));
+        assert_eq!(
+            (value.re - expected).exact_rational_normal_form(),
+            Some(Rational::zero())
+        );
+    }
+}

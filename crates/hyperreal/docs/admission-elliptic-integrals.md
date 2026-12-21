@@ -66,6 +66,16 @@ apply. Precision integers, allocation limits and operand-refinement work remain
 the existing scalar limits. Arbitrarily huge mathematical domains do not imply
 that every input finishes within a fixed resource budget.
 
+## Cancellation at construction
+
+The RF and RD results retain a single stop flag supplied on any input.
+This includes an exact diagonal reduction and a zero moved into the first
+slot. The native constructor keeps its selected flag. If the reduced
+expression has none, take the first available input flag in the order
+after permutation. There is no merged controller for independent flags.
+The [Carlson tests](../tests/elliptic_integrals.rs) toggle each input's
+flag after construction and retry cold and warmed nonrational enclosures.
+
 ## Acceptance and consumers
 
 The later [mean-enclosure admission](admission-carlson-mean-enclosure.md)
