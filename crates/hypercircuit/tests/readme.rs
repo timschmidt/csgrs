@@ -155,3 +155,35 @@ fn readme_examples_name_their_required_features() {
         assert!(seen.contains(name), "unlisted command example {name}");
     }
 }
+
+/// The published matrix must follow both ends of the migration window.
+/// The numeric comparison uses the exact terminal tree, which can exceed
+/// the length of a connected route with a shared junction.
+#[cfg(feature = "interchange")]
+#[test]
+fn capability_matrix_tracks_schema_and_terminal_tree_contracts() {
+    use hypercircuit::{SEMANTIC_SCHEMA_MIN_MIGRATABLE_VERSION, SEMANTIC_SCHEMA_VERSION};
+
+    let matrix = include_str!("../CAPABILITY_MATRIX.md");
+    let row = |workflow: &str| {
+        let prefix = format!("| {workflow} |");
+        let mut rows = matrix.lines().filter(|line| line.starts_with(&prefix));
+        let found = rows.next().unwrap_or_else(|| panic!("missing {workflow}"));
+        assert!(rows.next().is_none(), "duplicate {workflow}");
+        found
+    };
+    let migration = format!(
+        "v{SEMANTIC_SCHEMA_MIN_MIGRATABLE_VERSION}–v{} inputs to v{SEMANTIC_SCHEMA_VERSION}",
+        SEMANTIC_SCHEMA_VERSION - 1,
+    );
+    assert!(
+        row("JSON/editor interchange").contains(&migration),
+        "expected {migration}"
+    );
+    let quality = row("Routing and router handoff");
+    assert!(quality.contains("`terminal_mst_length()`"));
+    assert!(!quality.contains("spanning-tree lower bound"));
+    let geometry = row("`csgrs` materialization");
+    assert!(geometry.contains("binary64 stroke for the whole route"));
+    assert!(!geometry.contains("round-cap sampling"));
+}

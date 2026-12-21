@@ -626,8 +626,8 @@ fn route_quality_recovers_a_small_rational_diagonal() {
     let measured = solution.quality_report(&short_tree);
     assert_eq!(measured.status, RoutingQualityStatus::Complete);
     assert_eq!(
-        measured.nets[0].euclidean_mst_lower_bound,
-        report.nets[0].routed_length
+        measured.nets[0].terminal_mst_length(),
+        report.nets[0].routed_length.as_ref()
     );
 }
 
@@ -650,7 +650,7 @@ fn route_quality_cannot_publish_a_missing_length_as_complete() {
     assert_eq!(report.status, RoutingQualityStatus::Unmeasurable);
     assert!(report.nets[0].routed_length.is_none());
     assert_eq!(report.nets[1].routed_length, Some(Real::from(6)));
-    assert_eq!(report.euclidean_mst_lower_bound, Some(Real::from(12)));
+    assert_eq!(report.terminal_mst_length(), Some(&Real::from(12)));
     assert!(report.routed_length.is_none());
     assert!(report.excess_length.is_none());
     assert!(report.stretch.is_none());
@@ -731,12 +731,50 @@ fn route_quality_can_be_shorter_than_the_terminal_spanning_tree() {
         vias: Vec::new(),
         omissions: Vec::new(),
     };
+    #[cfg(feature = "dispatch-trace")]
+    let recording = {
+        hyperreal::dispatch_trace::reset();
+        hyperreal::dispatch_trace::recording_scope()
+    };
     let quality = candidate.quality_report(&problem);
+    #[cfg(feature = "dispatch-trace")]
+    {
+        drop(recording);
+        // A process-wide rational reduction cache changes the total between
+        // isolated and grouped runs. Pin the geometric operations themselves.
+        let snapshot = hyperreal::dispatch_trace::snapshot_trace();
+        assert_eq!(snapshot.operation_count("real", "sqrt"), 10);
+        assert_eq!(snapshot.operation_count("real", "certified_cmp_until"), 8);
+        assert_eq!(snapshot.operation_count("real", "div"), 2);
+        let trace = snapshot.correlation_summary();
+        assert_eq!(trace.sign_or_zero_query_events, 50);
+        assert_eq!(trace.approximation_events, 0);
+        assert_eq!(trace.unknown_fact_events, 0);
+    }
     assert_eq!(quality.status, RoutingQualityStatus::Complete);
     assert_eq!(quality.routed_length, Some(Real::from(12)));
     let tree = Real::from(3) * Real::from(18).sqrt().unwrap();
+    assert_eq!(quality.nets.len(), 1);
     assert_eq!(
-        real_order(quality.euclidean_mst_lower_bound.as_ref().unwrap(), &tree),
+        quality.nets[0].terminal_mst_length(),
+        quality.terminal_mst_length()
+    );
+    #[expect(
+        deprecated,
+        reason = "both new accessors must borrow the legacy fields"
+    )]
+    {
+        assert!(std::ptr::eq(
+            quality.terminal_mst_length().unwrap(),
+            quality.euclidean_mst_lower_bound.as_ref().unwrap()
+        ));
+        assert!(std::ptr::eq(
+            quality.nets[0].terminal_mst_length().unwrap(),
+            quality.nets[0].euclidean_mst_lower_bound.as_ref().unwrap()
+        ));
+    }
+    assert_eq!(
+        real_order(quality.terminal_mst_length().unwrap(), &tree),
         Ordering::Equal
     );
     assert_eq!(
@@ -785,7 +823,7 @@ fn exact_route_quality_report_measures_stretch_and_typed_incompleteness() {
     assert_eq!(quality.status, RoutingQualityStatus::Complete);
     assert_eq!(quality.nets.len(), 2);
     assert_eq!(quality.routed_length, Some(Real::from(12)));
-    assert_eq!(quality.euclidean_mst_lower_bound, Some(Real::from(12)));
+    assert_eq!(quality.terminal_mst_length(), Some(&Real::from(12)));
     assert_eq!(quality.excess_length, Some(Real::zero()));
     assert_eq!(quality.stretch, Some(Real::one()));
     assert_eq!(quality.vias, 0);
@@ -999,11 +1037,8 @@ fn negotiated_router_rips_up_conflicts_and_emits_hyperpath_geometry() {
         .unwrap()
         .quality_report(&problem.problem);
     assert_eq!(quality.status, RoutingQualityStatus::Complete);
-    assert_eq!(quality.euclidean_mst_lower_bound, Some(Real::from(12)));
-    assert!(
-        quality.routed_length.as_ref().unwrap()
-            >= quality.euclidean_mst_lower_bound.as_ref().unwrap()
-    );
+    assert_eq!(quality.terminal_mst_length(), Some(&Real::from(12)));
+    assert!(quality.routed_length.as_ref().unwrap() >= quality.terminal_mst_length().unwrap());
     assert_eq!(quality.vias, route.vias().len());
     let routed = report.apply_to(&layout).unwrap();
     assert!(routed.validate(&circuit).is_valid());
@@ -1084,11 +1119,11 @@ fn feature_aligned_grid_routes_exact_off_lattice_terminals_and_audits_injection(
         .iter()
         .find(|net| net.net.as_str() == "A")
         .unwrap();
-    assert_eq!(net.euclidean_mst_lower_bound, Some(Real::from(7)));
+    assert_eq!(net.terminal_mst_length(), Some(&Real::from(7)));
     assert!(matches!(
         real_order(
             net.routed_length.as_ref().unwrap(),
-            net.euclidean_mst_lower_bound.as_ref().unwrap(),
+            net.terminal_mst_length().unwrap(),
         ),
         Ordering::Equal | Ordering::Greater
     ));
@@ -1659,15 +1694,12 @@ fn octilinear_router_accounts_for_crossing_diagonal_cells_and_reports_exact_qual
     let quality = solution.quality_report(&problem.problem);
     assert_eq!(quality.status, RoutingQualityStatus::Complete);
     assert!(quality.issues.is_empty());
-    assert!(quality.euclidean_mst_lower_bound.is_some());
+    assert!(quality.terminal_mst_length().is_some());
     assert_eq!(
         quality.routed_length,
         Some(Real::from(6) * Real::from(2).sqrt().unwrap())
     );
-    assert!(
-        quality.routed_length.as_ref().unwrap()
-            >= quality.euclidean_mst_lower_bound.as_ref().unwrap()
-    );
+    assert!(quality.routed_length.as_ref().unwrap() >= quality.terminal_mst_length().unwrap());
     let routed = report.apply_to(&layout).unwrap();
     assert!(routed.validate(&circuit).is_valid());
     #[cfg(feature = "geometry")]
@@ -3177,11 +3209,11 @@ fn electrically_unmapped_placed_pads_remain_physical_routing_obstacles() {
         .iter()
         .find(|net| net.net.as_str() == "A")
         .unwrap();
-    assert_eq!(net.euclidean_mst_lower_bound, Some(Real::from(6)));
+    assert_eq!(net.terminal_mst_length(), Some(&Real::from(6)));
     assert_eq!(
         real_order(
             net.routed_length.as_ref().unwrap(),
-            net.euclidean_mst_lower_bound.as_ref().unwrap(),
+            net.terminal_mst_length().unwrap(),
         ),
         Ordering::Greater,
         "{net:?}",
@@ -4767,5 +4799,53 @@ fn cycle_search_can_certify_a_later_span() {
     assert_eq!(
         tuned.realize_length_tuning(&id).status,
         LengthTuningStatus::AlreadySatisfied
+    );
+}
+
+/// Measurement is defined for coincident terminals even though their
+/// zero tree length cannot be the denominator of a stretch ratio.
+#[test]
+fn route_quality_distinguishes_zero_terminal_tree_from_an_unmeasurable_tree() {
+    let (circuit, layout) = fixture(false);
+    let mut problem = RoutingProblemReport::from_layout(&circuit, &layout)
+        .unwrap()
+        .problem;
+    let solution = metric_candidate(
+        LinePathSegment::new(p(2, 5), p(8, 5), hyperlimit::PredicatePolicy::STRICT).unwrap(),
+    );
+    for terminal in &mut problem.terminals {
+        terminal.center = p(5, 5);
+    }
+    let coincident = solution.quality_report(&problem);
+    assert_eq!(coincident.status, RoutingQualityStatus::Complete);
+    assert_eq!(coincident.terminal_mst_length(), Some(&Real::zero()));
+    assert_eq!(coincident.stretch, None);
+    assert_eq!(coincident.excess_length, coincident.routed_length);
+    for net in &coincident.nets {
+        assert_eq!(net.terminal_mst_length(), Some(&Real::zero()));
+        assert_eq!(net.stretch, None);
+    }
+
+    let tiny = small_metric_line(true);
+    let mut ends = [tiny.start().clone(), tiny.end().clone()].into_iter();
+    for terminal in &mut problem.terminals {
+        if terminal.net == solution.routes[0].net {
+            terminal.center = ends.next().unwrap();
+        }
+    }
+    assert!(ends.next().is_none());
+    let undecided = solution.quality_report(&problem);
+    assert_eq!(undecided.status, RoutingQualityStatus::Unmeasurable);
+    assert_eq!(undecided.terminal_mst_length(), None);
+    assert_eq!(undecided.nets[0].terminal_mst_length(), None);
+    assert_eq!(undecided.nets[1].terminal_mst_length(), Some(&Real::zero()));
+    assert_eq!(undecided.routed_length, coincident.routed_length);
+    assert_eq!(undecided.excess_length, None);
+    assert_eq!(undecided.stretch, None);
+    assert_eq!(
+        undecided.issues,
+        vec![RoutingQualityIssue::IndeterminateMetric(
+            solution.routes[0].net.clone()
+        )]
     );
 }

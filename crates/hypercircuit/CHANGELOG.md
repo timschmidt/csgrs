@@ -256,6 +256,10 @@
 
 ### Changed
 
+- Use `terminal_mst_length()` on routing quality reports and per-net
+  evidence. The former field name overstated the guarantee for routes
+  with shared junctions. See the
+  [migration notes](../../docs/MIGRATIONS.md#hypercircuit-terminal-tree-length-2026-12-20).
 - DC and AC solve and replay now reject repeated column identities
   after public edits. See the [migration notes](../../docs/MIGRATIONS.md#hypercircuit-mna-column-identities-2026-12-20).
 - Shockley replay preserves tiny forward and reverse currents at rational

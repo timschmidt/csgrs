@@ -124,6 +124,33 @@ jobs:
           ARGS: ${{ matrix.args }}
           HYPERDRC_REQUIRE_COMPLEX_FIXTURES: "1"
         run: cargo test --locked -p "${CRATE}" ${ARGS}
+      - name: Exercise Hypercircuit board release and geometry contracts
+        if: matrix.crate == 'hypercircuit'
+        shell: bash
+        run: |
+          # These targets can pass with zero registrations under default features.
+          log="$RUNNER_TEMP/hypercircuit-board-tests.log"
+          cargo test --locked -p hypercircuit --all-features \
+            --test authoring --test layout_module --test release_workflow --test workflow \
+            --test cli --test interchange --test curved_outline --test curved_routing \
+            --test legacy_csgrs --test readme --test routing_corpus --test autoroute \
+            --test stitching --test lceda --test simulation --test mosfet \
+            -- --format pretty --color never --test-threads=2 | tee "$log"
+          for case in \
+            representative_board_spans_authoring_review_verification_and_release_outputs \
+            checked_hierarchy_reports_release_from_its_path_qualified_flat_view \
+            retained_project_cli_checks_exports_and_releases_one_document \
+            mixed_linear_reactive_diode_run_replays_every_nonlinear_endpoint \
+            route_quality_can_be_shorter_than_the_terminal_spanning_tree \
+            capability_matrix_tracks_schema_and_terminal_tree_contracts
+          do
+            grep -Fxq "test $case ... ok" "$log" || { echo "Missing passing test $case"; exit 1; }
+          done
+          cargo package --locked -p hypercircuit --list > "$RUNNER_TEMP/hypercircuit-package.list"
+          for guide in CAPABILITY_MATRIX.md PERFORMANCE.md docs/manufacturing-release.md
+          do
+            grep -Fxq "$guide" "$RUNNER_TEMP/hypercircuit-package.list" || { echo "Missing $guide"; exit 1; }
+          done
       - name: Install Node for WASI tests
         if: matrix.crate == 'hyperbrep' || matrix.crate == 'hypersdf' || matrix.crate == 'hyperevolution'
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0

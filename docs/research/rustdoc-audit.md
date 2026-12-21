@@ -62995,6 +62995,67 @@ Local evidence branch `rustdoc-generated-member-pages-20261220` at
 `09a282ec7c6221fce765e0f962d2e99466804c5b` retains `docs/evidence/2026-12-20-generated-member-pages`
 (98 files, 965,154 bytes, digest `6b76eb247ccf9263e3f6615c9592bf9f14828fd02a765cc81e63212e6e440300`).
 
+## Hypercircuit capability matrix and terminal tree length (20 December 2026)
+
+At `956c3f3e81719f5c74135fc1d07a169e348d7451` reviewed
+`crates/hypercircuit/CAPABILITY_MATRIX.md` throughout, including
+all 43 workflow rows and the public vocabulary. Cross-checked the
+routing metric, stroke materialization, interchange constants and
+workflow claims against their owners, consumers and examples
+(P1, P5, P8, P19, P30, P37). Reviewed
+`scripts/test-hypercircuit-rustdoc.py` throughout. The Rust review
+here covers the affected definitions and tests. Automated inventories
+remain separate from source review.
+
+- The old guide stopped at v26. The reader migrates v8–v29 to v30.
+  The regression in `crates/hypercircuit/tests/readme.rs` failed
+  against the old row. It also checks the route metric and stroke
+  boundary. Straight round strokes can use exact geometry. A curved
+  segment sends the whole route through binary64 stroking, even
+  with strict predicates. The matrix distinguishes supported subsets,
+  replay, projections and remaining limits. The July comparisons
+  are historical. External releases were not reassessed.
+- In `crates/hypercircuit/src/routing.rs` both reports now borrow
+  the original field via `terminal_mst_length()`. The old fields
+  are deprecated for one release as recorded in `docs/MIGRATIONS.md`.
+  A separate rustc consumer compiled the accessors with warnings
+  denied and observed both migration warnings for old reads.
+  The existing four-spoke fixture measures 12 against a terminal
+  tree of 3√18. Shared junctions permit negative excess. Added checks
+  in `crates/hypercircuit/tests/autoroute.rs` for borrowed identity,
+  coincident terminals, an unresolved tree and aggregate absence.
+  Every dispatch row matched the parent for this fixture with the
+  same test order, 375 events grouped and 376 isolated. Both recorded
+  50 sign or zero queries and no approximations or unknown facts.
+  The regression checks the stable counts including ten square roots,
+  eight certified comparisons and two divisions.
+- Eight selected default test binaries registered zero tests. The
+  added `.github/workflows/workspace.yml` step retains the default
+  suite and runs 16 board suites with all features. Local replay
+  passed 354 tests and verified six named results. The Cargo package
+  list now contains the matrix, performance notes and manufacturing
+  guide linked by `crates/hypercircuit/README.md`. The guards rejected
+  each missing guide and each ignored witness individually.
+- Checked public and private Rustdoc with warnings denied for layout,
+  drc plus interchange and all features. The respective root export
+  counts were 598, 771 and 787. All non-derived items passed. The
+  2,053, 3,057 and 3,110 derived members resolved on 619, 760 and 780
+  defining pages. Checked 191 vocabulary names and rejected a stale
+  re-export. Expanded tests matched 80 autoroute and seven README
+  registrations. Their ordinary inventories covered 16 and three
+  supporting items respectively.
+- Also passed 109 library tests, six MNA replay tests, both examples
+  exercised here, six route-quality tests on WASI, the affected
+  layout targets on Rust 1.95, targeted strict Clippy, workspace
+  formatting, integration hashes, inventory and ledger checks.
+  Offline zizmor reported no findings. Full checks were waived.
+  No hosted run, package publication, performance qualification
+  or repository-wide coverage claim follows from this batch.
+
+Local evidence branch `rustdoc-circuit-capabilities-20261220` at
+`9cb217e80e41a1474add878748915b6a2ac82a16` retains `docs/evidence/2026-12-20-circuit-capabilities`
+(80 files, 4,320,452 bytes, digest `319a1b0618f03967c9d2c6ea9d42c082e24a06d15f2c6b8a748f25aafc716405`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

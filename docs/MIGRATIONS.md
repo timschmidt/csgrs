@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercircuit terminal tree length (2026-12-20)
+
+In Hypercircuit 0.3.0 replace reads of
+`euclidean_mst_lower_bound.as_ref()` with `terminal_mst_length()`
+on both `RoutingQualityReport` and `RoutingQualityNetEvidence`.
+The accessor borrows the existing value. Use `.cloned()` for an owned
+copy. The deprecated fields remain available during this release,
+including for struct literals.
+
+The metric is unchanged. It measures a Euclidean minimum spanning
+tree on terminal centers. Additional junctions can make a connected
+route shorter, so allow negative excess and stretch below one.
+Coincident terminals can give zero length and no stretch. If a tree
+is unresolved the aggregate tree length is absent. Check the report
+issues and validate connectivity and clearance separately.
+
 ## Hypercircuit MNA column identities (2026-12-20)
 
 When editing a `LinearMnaSystem` or `AcMnaSystem`, keep one column per

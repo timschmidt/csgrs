@@ -7,6 +7,7 @@ each feature set so isolated and combined export gates are both exercised.
 
 import argparse
 import json
+import re
 from pathlib import Path
 
 from check_rustdoc_items import item_coverage
@@ -79,6 +80,7 @@ def check(inventory, root):
             "LayoutModuleValidationIssue", "LayoutTransform", "PlacementGroup",
             "PcbStackup", "LandPatternPad", "RoutingProblemReport", "RoutingAdapterError",
             "NegotiatedRouteReport", "PhaseTuningIssue", "TscircuitRoutingError", "PcbSvgReport",
+            "RoutingQualityStatus", "RoutingQualityIssue", "RoutingQualityNetEvidence", "RoutingQualityReport",
             "KiCadImportError", "KiCadImportOmission", "KiCadImportOptions",
             "KiCadImportReport", "KiCadNumericImport", "KiCadDesignRuleProjection",
             "KiCadExportError", "KiCadExportOmission", "KiCadExportOptions", "KiCadExportReport",
@@ -125,6 +127,15 @@ def check(inventory, root):
             "FabricationIpc356RoundTripEvidence",
         })
     if "manufacturing_release" in modules:
+        # This module combines the geometry, DRC and interchange gates used
+        # by the public names in the capability matrix.
+        matrix = Path(__file__).resolve().parents[1] / "crates/hypercircuit/CAPABILITY_MATRIX.md"
+        _, vocabulary = matrix.read_text().split("## Vocabulary placement\n")
+        vocabulary, _ = vocabulary.split("## Completion gates\n")
+        names_in_guide = set(re.findall(r"`([A-Z][A-Za-z0-9_]+)`", vocabulary))
+        if not names_in_guide:
+            raise ValueError("missing public vocabulary in capability matrix")
+        required.update(names_in_guide)
         files.add(str(source.with_name("manufacturing_release.rs")))
         required.update({
             "Ed25519ReleaseSigner", "Ed25519ReleaseVerifier", "MANUFACTURING_RELEASE_JSON_SCHEMA_PATH",

@@ -350,8 +350,13 @@ accepted Hyperpath paths back into semantic route/via identities.
 `adaptive_negotiated_autoroute` provide bounded deterministic proposal
 engines. Their policies and reports retain grid topology, refinements, passes,
 expansions, conflicts, failures, differential-pair evidence, via styles,
-regional rules, and exact quality metrics. `iteration_svg` and `replay_html`
-render that retained evidence without becoming another routing IR.
+and regional rules. `iteration_svg` and `replay_html` render that evidence.
+
+Use `RoutingSolution::quality_report` for straight centerline measurements.
+Both the report and its per-net entries offer `terminal_mst_length()`.
+The Euclidean minimum spanning tree uses only terminal centers.
+A shared junction can shorten the route below this baseline, so stretch
+can be below one. Check connectivity and clearance separately.
 
 The tsCircuit adapter projects a routing problem to SimpleRouteJson.
 Check `TscircuitSimpleRouteJsonReport` for numeric projections and
@@ -382,8 +387,12 @@ changes in connectivity and clearance.
   directory and ZIP bundles, signatures, verification and comparison.
 
 See [manufacturing release](docs/manufacturing-release.md) for the CLI and
-bundle contract. Fabrication projection is explicit; exact curve and route
-intent is not silently relabeled as exact Gerber geometry.
+bundle contract. A line-only route uses exact round strokes. An arc or
+cubic segment selects a binary64 polyline and polygonal stroke for the
+whole route. Even with `MaterializationContext::STRICT`, review the
+materialization report's `projections` alongside `predicate_certainty`.
+A certified predicate on projected copper cannot certify its fidelity
+to the source.
 
 ### Interchange, editing, and external tools
 
@@ -459,13 +468,13 @@ Features are cumulative where shown in `Cargo.toml`: `geometry` and
   and semantic omissions.
 - Manufacturing release is deterministic evidence packaging, not fabrication
   certification.
-- Performance measurements, rejected experiments, and machine-neutral routing
-  work units are maintained in [PERFORMANCE.md](PERFORMANCE.md), not embedded
-  as release promises.
+- Performance measurements and machine-neutral routing
+  work units have separate evidence. [PERFORMANCE.md](PERFORMANCE.md)
+  covers dense MNA. The [routing corpus](CAPABILITY_MATRIX.md#routing-evidence)
+  checks expansion limits.
 
-The [capability matrix](CAPABILITY_MATRIX.md) records detailed tsCircuit/via-rs
-equivalence and acceptance gates; the README describes only supported public
-behavior.
+The [capability matrix](CAPABILITY_MATRIX.md) lists the tested workflow
+subsets, projection limits and commands for exercising the board release gates.
 
 ## Examples
 

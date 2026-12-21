@@ -184,6 +184,10 @@ pub struct RoutingQualityNetEvidence {
     pub routed_length: Option<Real>,
     /// Euclidean minimum spanning tree length on terminal centers alone.
     /// A network with additional junctions can be shorter.
+    #[deprecated(
+        since = "0.3.0",
+        note = "use terminal_mst_length(). A route with shared junctions can be shorter"
+    )]
     pub euclidean_mst_lower_bound: Option<Real>,
     /// Routed length minus the terminal tree length. May be negative.
     pub excess_length: Option<Real>,
@@ -203,6 +207,10 @@ pub struct RoutingQualityReport {
     /// Exact aggregate candidate centerline length when every net is measurable.
     pub routed_length: Option<Real>,
     /// Sum of the terminal tree lengths, absent if any tree is unavailable.
+    #[deprecated(
+        since = "0.3.0",
+        note = "use terminal_mst_length(). A route with shared junctions can be shorter"
+    )]
     pub euclidean_mst_lower_bound: Option<Real>,
     /// Aggregate routed length minus aggregate tree length, possibly negative.
     pub excess_length: Option<Real>,
@@ -212,6 +220,28 @@ pub struct RoutingQualityReport {
     pub vias: usize,
     /// Typed missing/unsupported/indeterminate evidence.
     pub issues: Vec<RoutingQualityIssue>,
+}
+
+impl RoutingQualityNetEvidence {
+    /// Borrow the Euclidean minimum spanning tree length on this net's
+    /// terminal centers. A route with additional junctions can be shorter.
+    /// Coincident centers can give zero. An unresolved tree gives `None`,
+    /// independently of whether the candidate has measurable segments.
+    pub const fn terminal_mst_length(&self) -> Option<&Real> {
+        #[expect(deprecated, reason = "borrow the original storage during migration")]
+        self.euclidean_mst_lower_bound.as_ref()
+    }
+}
+
+impl RoutingQualityReport {
+    /// Borrow the sum of the terminal tree lengths for all nets with
+    /// at least two terminals. An empty sum is zero. If any tree was
+    /// undecidable the sum is absent. This baseline neither measures
+    /// connectivity nor bounds the length of routes with shared junctions.
+    pub const fn terminal_mst_length(&self) -> Option<&Real> {
+        #[expect(deprecated, reason = "borrow the original storage during migration")]
+        self.euclidean_mst_lower_bound.as_ref()
+    }
 }
 
 /// Structural failure at the circuit/layout/hyperpath boundary.
@@ -571,7 +601,8 @@ impl RoutingSolution {
     /// Compare summed straight centerline lengths with the Euclidean minimum
     /// spanning tree on each net’s placed terminal centers. Ignore nets with
     /// fewer than two terminals. A junction away from the terminals can
-    /// shorten a connected route below this baseline. The measurement does
+    /// shorten a connected route below this baseline. Read the sum with
+    /// [`RoutingQualityReport::terminal_mst_length`]. The measurement does
     /// not check connectivity, clearance or design rules.
     ///
     /// A net with no segments has no routed length. Unsupported curves,
@@ -598,8 +629,8 @@ impl RoutingSolution {
                 .iter()
                 .filter(|route| route.net == net)
                 .collect::<Vec<_>>();
-            let lower_bound = euclidean_mst_lower_bound(&points);
-            if lower_bound.is_none() {
+            let tree_length = terminal_mst_length(&points);
+            if tree_length.is_none() {
                 issues.push(RoutingQualityIssue::IndeterminateMetric(net.clone()));
             }
             let routed_length = if routes.iter().all(|route| route.segments.is_empty()) {
@@ -612,30 +643,31 @@ impl RoutingSolution {
             };
             let excess_length = routed_length
                 .as_ref()
-                .zip(lower_bound.as_ref())
-                .map(|(routed, lower)| routed.clone() - lower.clone());
-            let stretch = exact_ratio(routed_length.as_ref(), lower_bound.as_ref());
+                .zip(tree_length.as_ref())
+                .map(|(routed, tree)| routed.clone() - tree.clone());
+            let stretch = exact_ratio(routed_length.as_ref(), tree_length.as_ref());
             nets.push(RoutingQualityNetEvidence {
                 net: net.clone(),
                 terminals: points.len(),
                 routes: routes.len(),
                 routed_length,
-                euclidean_mst_lower_bound: lower_bound,
+                #[expect(deprecated, reason = "retain the original field for one release")]
+                euclidean_mst_lower_bound: tree_length,
                 excess_length,
                 stretch,
                 vias: self.vias.iter().filter(|via| via.net == net).count(),
             });
         }
         let routed_length = sum_optional(nets.iter().map(|net| net.routed_length.as_ref()));
-        let lower_bound = sum_optional(
+        let tree_length = sum_optional(
             nets.iter()
-                .map(|net| net.euclidean_mst_lower_bound.as_ref()),
+                .map(RoutingQualityNetEvidence::terminal_mst_length),
         );
         let excess_length = routed_length
             .as_ref()
-            .zip(lower_bound.as_ref())
-            .map(|(routed, lower)| routed.clone() - lower.clone());
-        let stretch = exact_ratio(routed_length.as_ref(), lower_bound.as_ref());
+            .zip(tree_length.as_ref())
+            .map(|(routed, tree)| routed.clone() - tree.clone());
+        let stretch = exact_ratio(routed_length.as_ref(), tree_length.as_ref());
         let vias = nets.iter().map(|net| net.vias).sum();
         let status = if issues.iter().any(|issue| {
             matches!(
@@ -658,7 +690,8 @@ impl RoutingSolution {
             status,
             nets,
             routed_length,
-            euclidean_mst_lower_bound: lower_bound,
+            #[expect(deprecated, reason = "retain the original field for one release")]
+            euclidean_mst_lower_bound: tree_length,
             excess_length,
             stretch,
             vias,
@@ -871,7 +904,7 @@ fn straight_routes_length(routes: &[&PcbRoute]) -> Result<Real, RoutingQualityIs
 /// Run Prim’s algorithm on the complete Euclidean graph of terminal centers.
 /// Keep the first minimum on ties. An undecided distance or ordering aborts
 /// the tree. The scan takes quadratic work and linear storage in point count.
-fn euclidean_mst_lower_bound(points: &[&Point2]) -> Option<Real> {
+fn terminal_mst_length(points: &[&Point2]) -> Option<Real> {
     if points.is_empty() {
         return Some(Real::zero());
     }
