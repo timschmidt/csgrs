@@ -3,7 +3,8 @@
 //! The finite corpus covers integer rounding, rational remainder, angle/aggregate
 //! helpers and selected linear algebra aliases. Adjacent-integer choices may differ
 //! after refinement while remaining valid. These tests do not establish arbitrary
-//! symbolic completion, resource bounds or cancellation behavior.
+//! symbolic completion or resource bounds. Cancellation cases exercise a held
+//! root signal, including reuse after the request has been cleared.
 
 use hyperreal::{Computable, Problem, Rational, Real};
 use num::BigInt;
@@ -332,4 +333,61 @@ fn public_aliases_and_structural_accessors_are_consistent() {
         Real::lbeta(&Real::from(2), &Real::from(3)),
         Real::ln_beta(&Real::from(2), &Real::from(3))
     );
+}
+
+/// The alternating sine series gives 5/6 < sin(1) < 1. The same handle
+/// must permit a complete retry, and cancellation must still win after
+/// the retry has warmed the graph. Check each remainder operand separately.
+#[test]
+fn cancelled_integer_decisions_preserve_the_signal_and_allow_retry() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let stop = Arc::new(AtomicBool::new(true));
+    let mut x = Real::one().sin();
+    x.abort(stop.clone());
+    for _ in 0..2 {
+        for result in [
+            x.floor_certified(),
+            x.ceil_certified(),
+            x.round_certified(),
+            x.trunc_certified(),
+        ] {
+            assert_eq!(result, Err(Problem::Cancelled));
+        }
+        assert_eq!(x.fract_certified(), Err(Problem::Cancelled));
+        assert_eq!(
+            x.rem_euclid_certified(&Real::one()),
+            Err(Problem::Cancelled)
+        );
+        assert_eq!(
+            Real::one().rem_euclid_certified(&x),
+            Err(Problem::Cancelled)
+        );
+        assert_eq!(
+            x.rem_euclid_certified(&Real::zero()),
+            Err(Problem::NotANumber)
+        );
+
+        stop.store(false, Ordering::Relaxed);
+        assert_eq!(x.floor_certified(), Ok(BigInt::from(0)));
+        assert_eq!(x.ceil_certified(), Ok(BigInt::from(1)));
+        assert_eq!(x.round_certified(), Ok(BigInt::from(1)));
+        assert_eq!(x.trunc_certified(), Ok(BigInt::from(0)));
+        assert_eq!(x.fract_certified(), Ok(x.clone()));
+        assert_eq!(x.rem_euclid_certified(&Real::one()), Ok(x.clone()));
+        assert_eq!(Real::one().rem_euclid_certified(&x), Ok(Real::one() - &x));
+        stop.store(true, Ordering::Relaxed);
+    }
+
+    let mut exact = r(-3, 2);
+    exact.abort(stop);
+    assert_eq!(exact.floor_certified(), Ok(BigInt::from(-2)));
+    assert_eq!(exact.ceil_certified(), Ok(BigInt::from(-1)));
+    assert_eq!(exact.trunc_certified(), Ok(BigInt::from(-1)));
+    assert_eq!(exact.round_certified(), Ok(BigInt::from(-2)));
+    assert_eq!(exact.fract_certified(), Ok(r(-1, 2)));
+    assert_eq!(exact.rem_euclid_certified(&Real::one()), Ok(r(1, 2)));
 }

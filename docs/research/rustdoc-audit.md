@@ -62653,6 +62653,74 @@ Local evidence branch `rustdoc-generated-member-reference-20261220` at
 `cf8bd5325adc4d54de42f7ce6c0612a7cfed61b4` retains `docs/evidence/2026-12-20-generated-member-reference`
 (113 files, 1,032,718 bytes, digest `21fa5b6ef610a1f5f95b60d31bea0d6398d3e5ec8703dbf83544e436af772318`).
 
+## Certified integer cancellation and periodic evaluation (20 December 2026)
+
+At `45e3b1ed8fbe22c9860d1a671352e58c71a367d6`, an asserted stop
+on sin(1) gave `Exhausted` from floor and ceiling. Strict periodic
+reduction lost the cause as an ordering blocker. The approximate
+policy could enter an adjacent-integer fallback despite a stop.
+The two regressions failed on that revision. The alternating sine
+series places sin(1) strictly between 5/6 and 1, fixing all four
+integer answers and both remainders modulo one and modulo sin(1).
+
+Reviewed the signal and integer decisions in
+`crates/hyperreal/src/real/arithmetic/representation.rs` against
+the folding, interval, sign and ordering paths (P1/P3–P6). Certified
+integer operations poll original operands outside rational storage
+before work and before publication. Remainder validates the modulus
+before consulting the dividend. Hold the flag through return. Short
+pulses may escape observation and nested work can continue between
+polls. Exact rational storage still bypasses these checks.
+`near_integer` still requires uninterrupted evaluation.
+
+`crates/hyperreal/tests/public_numeric_semantics.rs` covers cold
+and warm stops, retry, both remainder operands, zero modulus and
+rational shortcuts. The added case in
+`crates/hyperreal/src/real/arithmetic/tests.rs` interrupts success
+and exhaustion between the polls. Reviewed all of
+`crates/hypercurve/src/spline_periodic.rs` against both spline
+families and the relevant wrapping and display paths in
+`crates/hypercurve/src/error.rs` (P8/P14/P19). Both policies now
+propagate scalar cancellation through the existing native cause
+of `ExactCurveError::Invalid`. The display reports cancellation.
+The outer variant alone cannot identify invalid geometry. Checked
+the transition in `docs/MIGRATIONS.md` and refreshed its review hash.
+
+Read `crates/hyperreal/AGENTS.md` and the complete guides
+`crates/hyperreal/src/README.md`,
+`crates/hyperreal/src/real/README.md` and
+`crates/hyperreal/src/computable/README.md`. Corrected the first
+two for graph construction, storage, module ownership, proof limits
+and failures. Rechecked `docs/research/computable-graph-walkthrough.md`
+against `crates/hyperreal/examples/computable_graphs.rs` and
+`crates/hyperreal/examples/computable_refinement_steps.rs`. The six
+diagrams and refinement transcript matched. Independent 95-digit
+decimal calculations placed all 21 samples within one unit of their
+requested grid. This numerical cross-check supplies no general error
+proof. All 44 local links resolved.
+
+Native checks passed 27 Hyperreal unit cases, 11 public cases under
+each of default and all features, three periodic replay cases, 44
+doctests, 13 Hypercurve periodic cases and five Hyperspatial unit
+integration cases. Both periodic helper cases also passed on WASI.
+Targeted all-feature Clippy, workspace formatting, 115 review hashes
+and 22 scope and expansion checks passed. Expanded registered test
+documentation matched 1,143 Hyperreal library cases, 11 public cases
+and 2,871 default Hypercurve library cases.
+
+Warning-denied private HTML passed for both feature configurations,
+with public and hidden builds under all features. The ordinary HTML
+checks found prose on all 307 and 1,673 derived methods respectively.
+Raw JSON missing rows were derived members only. After a Cargo output
+link failure, a separate target supplied hidden JSON. Hidden HTML
+still lacks direct prose for 30 and 45 compiler Eq checks respectively.
+The separately rendered reference links all 75. These scoped P37
+checks leave the repository-wide audit open. Full workflows waived.
+
+Local evidence branch `rustdoc-scalar-rounding-guides-20261220` at
+`e4d90023f14f88ede9bdeefc6a7b248c0947ab4f` retains `docs/evidence/2026-12-20-scalar-rounding-guides`
+(39 files, 2,770,384 bytes, digest `fce5a64b3621877428469eeb5086de5ee431237eb7e7c79b05dde2092796c370`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

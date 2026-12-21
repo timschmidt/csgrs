@@ -2896,6 +2896,27 @@ mod tests {
         );
     }
 
+    /// Set the flag between the two polls without a scheduler race. Both a
+    /// completed candidate and an inconclusive decision must yield to the stop.
+    #[test]
+    fn cancellation_before_integer_publication_overrides_the_inner_result() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut value = Real::pi();
+        value.abort(stop.clone());
+        for candidate in [Ok(BigInt::from(3)), Err(Problem::Exhausted)] {
+            let result = value.with_rounding_signal(|| {
+                stop.store(true, Relaxed);
+                candidate
+            });
+            assert_eq!(result, Err(Problem::Cancelled));
+            stop.store(false, Relaxed);
+            assert_eq!(value.floor_certified(), Ok(BigInt::from(3)));
+        }
+    }
+
     /// Check integer and fractional parts on both sides of zero, nearest-integer ties and
     /// π. Exercise Euclidean remainder with a positive modulus and typed failure for
     /// invalid moduli.

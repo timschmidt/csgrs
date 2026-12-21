@@ -549,6 +549,28 @@ impl Real {
         self.fold_ref().near_integer()
     }
 
+    /// Poll the original non-rational operand before work and before publication.
+    /// Arithmetic can replace its graph or retain only one operand's signal.
+    /// Keep a stop request asserted through return so even a translated or
+    /// cached decision cannot hide it. Rational storage needs no refinement.
+    #[inline]
+    fn with_rounding_signal<T>(
+        &self,
+        decide: impl FnOnce() -> Result<T, Problem>,
+    ) -> Result<T, Problem> {
+        if self.abort_signal().is_none() || self.exact_rational_ref().is_some() {
+            return decide();
+        }
+        if self.is_aborted() {
+            return Err(Problem::Cancelled);
+        }
+        let result = decide();
+        if self.is_aborted() {
+            return Err(Problem::Cancelled);
+        }
+        result
+    }
+
     /// Certified floor as an integer.
     ///
     /// After ordinary bounded comparisons, an exact rational normal form can
@@ -559,53 +581,63 @@ impl Real {
     /// approx(0), testing at floor -1024, then attempt exact rational normalization.
     /// Exhausted here reports failure of that decision schedule, not a reached
     /// total-work/memory budget. No certificate receipt is returned with the integer.
+    /// For non-rational storage an asserted signal observed before work or
+    /// before publication returns [`Problem::Cancelled`], even on a warm graph.
+    /// Keep the signal set through return. These polls cannot interrupt every
+    /// nested kernel or detect a pulse between them. Rational storage bypasses
+    /// the polls. Clear the signal before retrying.
     pub fn floor_certified(&self) -> Result<BigInt, Problem> {
-        if let Some(rational) = self.exact_rational_ref() {
-            crate::trace_dispatch!("real", "integer-rounding", "floor-exact-rational");
-            return Ok(Self::exact_rational_floor(rational));
-        }
-
-        crate::trace_dispatch!("real", "integer-rounding", "floor-certified");
-        let estimate = self.fold_ref().approx(0);
-        for offset in -4_i8..=4 {
-            let candidate = &estimate + BigInt::from(offset);
-            if let Some(floor) = self.certified_floor_candidate(&candidate) {
-                return Ok(floor);
+        self.with_rounding_signal(|| {
+            if let Some(rational) = self.exact_rational_ref() {
+                crate::trace_dispatch!("real", "integer-rounding", "floor-exact-rational");
+                return Ok(Self::exact_rational_floor(rational));
             }
-        }
-        // Refinement may expose exact facts needed by symbolic normalization.
-        // A failed comparison is not a proof that the rational form is absent.
-        if let Some(rational) = self.exact_rational_normal_form() {
-            crate::trace_dispatch!("real", "integer-rounding", "floor-rational-normal-form");
-            return Ok(Self::exact_rational_floor(&rational));
-        }
-        Err(Problem::Exhausted)
+
+            crate::trace_dispatch!("real", "integer-rounding", "floor-certified");
+            let estimate = self.fold_ref().approx(0);
+            for offset in -4_i8..=4 {
+                let candidate = &estimate + BigInt::from(offset);
+                if let Some(floor) = self.certified_floor_candidate(&candidate) {
+                    return Ok(floor);
+                }
+            }
+            // Refinement may expose exact facts needed by symbolic normalization.
+            // A failed comparison is not a proof that the rational form is absent.
+            if let Some(rational) = self.exact_rational_normal_form() {
+                crate::trace_dispatch!("real", "integer-rounding", "floor-rational-normal-form");
+                return Ok(Self::exact_rational_floor(&rational));
+            }
+            Err(Problem::Exhausted)
+        })
     }
 
     /// Certified ceiling as an integer, with an exact rational fast path.
     /// Otherwise certify floor, then equality to it at precision -1024: equality
     /// keeps floor, inequality adds one. An unresolved equality tries rational
     /// normalization; unresolved work or failed floor propagates Problem::Exhausted.
+    /// The cancellation rules of [`Self::floor_certified`] cover the equality check too.
     pub fn ceil_certified(&self) -> Result<BigInt, Problem> {
-        if let Some(rational) = self.exact_rational_ref() {
-            crate::trace_dispatch!("real", "integer-rounding", "ceil-exact-rational");
-            return Ok(Self::exact_rational_ceil(rational));
-        }
-
-        crate::trace_dispatch!("real", "integer-rounding", "ceil-certified");
-        let floor = self.floor_certified()?;
-        let floor_real = Self::integer(floor.clone());
-        match self.certified_eq_until(&floor_real, Self::CERTIFIED_INTEGER_COMPARE_TOLERANCE) {
-            CertifiedRealEquality::Equal { .. } => Ok(floor),
-            CertifiedRealEquality::NotEqual { .. } => Ok(floor + 1),
-            CertifiedRealEquality::Unknown { .. } => {
-                let rational = self
-                    .exact_rational_normal_form()
-                    .ok_or(Problem::Exhausted)?;
-                crate::trace_dispatch!("real", "integer-rounding", "ceil-rational-normal-form");
-                Ok(Self::exact_rational_ceil(&rational))
+        self.with_rounding_signal(|| {
+            if let Some(rational) = self.exact_rational_ref() {
+                crate::trace_dispatch!("real", "integer-rounding", "ceil-exact-rational");
+                return Ok(Self::exact_rational_ceil(rational));
             }
-        }
+
+            crate::trace_dispatch!("real", "integer-rounding", "ceil-certified");
+            let floor = self.floor_certified()?;
+            let floor_real = Self::integer(floor.clone());
+            match self.certified_eq_until(&floor_real, Self::CERTIFIED_INTEGER_COMPARE_TOLERANCE) {
+                CertifiedRealEquality::Equal { .. } => Ok(floor),
+                CertifiedRealEquality::NotEqual { .. } => Ok(floor + 1),
+                CertifiedRealEquality::Unknown { .. } => {
+                    let rational = self
+                        .exact_rational_normal_form()
+                        .ok_or(Problem::Exhausted)?;
+                    crate::trace_dispatch!("real", "integer-rounding", "ceil-rational-normal-form");
+                    Ok(Self::exact_rational_ceil(&rational))
+                }
+            }
+        })
     }
 
     /// Certify integer zero when a closed enclosure of the scaled value lies
@@ -630,31 +662,36 @@ impl Real {
     /// inside (−1, 1) still certifies zero. This enclosure check reports an
     /// observed abort as [`Problem::Cancelled`] and insufficient separation
     /// as [`Problem::Exhausted`].
+    /// The cancellation rules of [`Self::floor_certified`] apply to all sign branches.
     pub fn trunc_certified(&self) -> Result<BigInt, Problem> {
-        if let Some(rational) = self.exact_rational_ref() {
-            crate::trace_dispatch!("real", "integer-rounding", "trunc-exact-rational");
-            return Ok(rational
-                .trunc()
-                .to_big_integer()
-                .expect("truncated rational is an integer"));
-        }
+        self.with_rounding_signal(|| {
+            if let Some(rational) = self.exact_rational_ref() {
+                crate::trace_dispatch!("real", "integer-rounding", "trunc-exact-rational");
+                return Ok(rational
+                    .trunc()
+                    .to_big_integer()
+                    .expect("truncated rational is an integer"));
+            }
 
-        crate::trace_dispatch!("real", "integer-rounding", "trunc-certified");
-        match self.certified_sign_until(Self::CERTIFIED_INTEGER_COMPARE_TOLERANCE) {
-            CertifiedRealSign::Known {
-                sign: RealSign::Negative,
-                ..
-            } => self.ceil_certified(),
-            CertifiedRealSign::Known {
-                sign: RealSign::Zero,
-                ..
-            } => Ok(BigInt::from(0_u8)),
-            CertifiedRealSign::Known {
-                sign: RealSign::Positive,
-                ..
-            } => self.floor_certified(),
-            CertifiedRealSign::Unknown { .. } => self.certify_zero_integer_within(&Rational::one()),
-        }
+            crate::trace_dispatch!("real", "integer-rounding", "trunc-certified");
+            match self.certified_sign_until(Self::CERTIFIED_INTEGER_COMPARE_TOLERANCE) {
+                CertifiedRealSign::Known {
+                    sign: RealSign::Negative,
+                    ..
+                } => self.ceil_certified(),
+                CertifiedRealSign::Known {
+                    sign: RealSign::Zero,
+                    ..
+                } => Ok(BigInt::from(0_u8)),
+                CertifiedRealSign::Known {
+                    sign: RealSign::Positive,
+                    ..
+                } => self.floor_certified(),
+                CertifiedRealSign::Unknown { .. } => {
+                    self.certify_zero_integer_within(&Rational::one())
+                }
+            }
+        })
     }
 
     /// Certified nearest integer, with ties rounded away from zero.
@@ -663,54 +700,71 @@ impl Real {
     /// an enclosure strictly inside (−1/2, 1/2) suffices to round to zero.
     /// This enclosure check reports an observed abort as [`Problem::Cancelled`].
     /// An unresolved rounding boundary returns [`Problem::Exhausted`].
+    /// The cancellation rules of [`Self::floor_certified`] apply to the original
+    /// operand even if translation by a half changes the graph.
     pub fn round_certified(&self) -> Result<BigInt, Problem> {
-        crate::trace_dispatch!("real", "integer-rounding", "round-certified");
-        let half = Self::new(Rational::fraction(1, 2).expect("2 is nonzero"));
-        match self.certified_sign_until(Self::CERTIFIED_INTEGER_COMPARE_TOLERANCE) {
-            CertifiedRealSign::Known {
-                sign: RealSign::Negative,
-                ..
-            } => (self - &half).ceil_certified(),
-            CertifiedRealSign::Known {
-                sign: RealSign::Zero,
-                ..
-            } => Ok(BigInt::from(0_u8)),
-            CertifiedRealSign::Known {
-                sign: RealSign::Positive,
-                ..
-            } => (self + &half).floor_certified(),
-            CertifiedRealSign::Unknown { .. } => self.certify_zero_integer_within(&half.rational),
-        }
+        self.with_rounding_signal(|| {
+            crate::trace_dispatch!("real", "integer-rounding", "round-certified");
+            let half = Self::new(Rational::fraction(1, 2).expect("2 is nonzero"));
+            match self.certified_sign_until(Self::CERTIFIED_INTEGER_COMPARE_TOLERANCE) {
+                CertifiedRealSign::Known {
+                    sign: RealSign::Negative,
+                    ..
+                } => (self - &half).ceil_certified(),
+                CertifiedRealSign::Known {
+                    sign: RealSign::Zero,
+                    ..
+                } => Ok(BigInt::from(0_u8)),
+                CertifiedRealSign::Known {
+                    sign: RealSign::Positive,
+                    ..
+                } => (self + &half).floor_certified(),
+                CertifiedRealSign::Unknown { .. } => {
+                    self.certify_zero_integer_within(&half.rational)
+                }
+            }
+        })
     }
 
     /// Certified fractional part x-trunc(x), retaining the original sign for nonzero fractions.
     /// Propagate truncation failure; success is an exact Real difference, not a
     /// floating remainder or the always-nonnegative fractional convention.
+    /// The cancellation rules of [`Self::floor_certified`] cover the subtraction too.
     pub fn fract_certified(&self) -> Result<Real, Problem> {
-        crate::trace_dispatch!("real", "integer-rounding", "fract-certified");
-        let trunc = Self::integer(self.trunc_certified()?);
-        Ok(self - &trunc)
+        self.with_rounding_signal(|| {
+            crate::trace_dispatch!("real", "integer-rounding", "fract-certified");
+            let trunc = Self::integer(self.trunc_certified()?);
+            Ok(self - &trunc)
+        })
     }
 
     /// Certified Euclidean remainder x-floor(x/modulus)*modulus for positive modulus.
     /// Check modulus > 0 first at -1024: proved nonpositive gives NotANumber,
     /// unresolved order gives Exhausted. Then propagate division/floor failures.
     /// Successful valid evaluation lies in [0, modulus); no approximate quotient is used.
+    /// Apply the cancellation rules of [`Self::floor_certified`] to the modulus
+    /// throughout and to the dividend after establishing a positive modulus.
+    /// A cancelled decision must not be used to select an approximate quotient.
     pub fn rem_euclid_certified(&self, modulus: &Real) -> Result<Real, Problem> {
-        crate::trace_dispatch!("real", "integer-rounding", "rem-euclid-certified");
-        match modulus.certified_cmp_until(&Self::zero(), Self::CERTIFIED_INTEGER_COMPARE_TOLERANCE)
-        {
-            CertifiedRealOrdering::Known {
-                ordering: Ordering::Greater,
-                ..
-            } => {}
-            CertifiedRealOrdering::Known { .. } => return Err(Problem::NotANumber),
-            CertifiedRealOrdering::Unknown { .. } => return Err(Problem::Exhausted),
-        }
+        modulus.with_rounding_signal(|| {
+            crate::trace_dispatch!("real", "integer-rounding", "rem-euclid-certified");
+            match modulus
+                .certified_cmp_until(&Self::zero(), Self::CERTIFIED_INTEGER_COMPARE_TOLERANCE)
+            {
+                CertifiedRealOrdering::Known {
+                    ordering: Ordering::Greater,
+                    ..
+                } => {}
+                CertifiedRealOrdering::Known { .. } => return Err(Problem::NotANumber),
+                CertifiedRealOrdering::Unknown { .. } => return Err(Problem::Exhausted),
+            }
 
-        let quotient = (self / modulus)?;
-        let quotient_floor = Self::integer(quotient.floor_certified()?);
-        Ok(self - &(&quotient_floor * modulus))
+            self.with_rounding_signal(|| {
+                let quotient = (self / modulus)?;
+                let quotient_floor = Self::integer(quotient.floor_certified()?);
+                Ok(self - &(&quotient_floor * modulus))
+            })
+        })
     }
 
     /// Converts degrees to radians exactly as `degrees * pi / 180`.

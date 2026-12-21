@@ -122,13 +122,16 @@ impl ExactCurveBlocker {
 /// Contextual failure from a top-level exact curve operation.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ExactCurveError {
-    /// Input or retained state violated a curve invariant.
+    /// A curve invariant failed or a native operation returned a diagnostic.
+    /// Inspect the cause before rejecting geometry. For example, periodic
+    /// evaluation preserves [`CurveError::Scalar`] with [`hyperreal::Problem::Cancelled`]
+    /// here so the caller can clear the signal and retry.
     Invalid {
         /// Operation that detected the invalid state.
         operation: CurveOperation2,
         /// Curve family being processed, when the state concerned one support.
         family: Option<CurveFamily2>,
-        /// Underlying invariant failure.
+        /// Underlying invariant failure or native diagnostic.
         cause: CurveError,
     },
     /// The operation could not complete under its representation, policy, or resources.
@@ -339,6 +342,17 @@ impl fmt::Display for ExactCurveError {
     /// Include operation context with the native cause or delegate to the blocker description.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Invalid {
+                operation,
+                family,
+                cause: CurveError::Scalar(hyperreal::Problem::Cancelled),
+            } => {
+                write!(f, "scalar calculation cancelled during exact {operation:?}")?;
+                if let Some(family) = family {
+                    write!(f, " for {family:?}")?;
+                }
+                Ok(())
+            }
             Self::Invalid {
                 operation,
                 family,

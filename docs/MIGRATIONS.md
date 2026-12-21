@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperreal certified integer decisions (2026-12-20)
+
+Handle `Problem::Cancelled` from certified floor, ceiling, truncation,
+nearest rounding, fractional part and Euclidean remainder. A stop on a
+non-rational operand could previously appear as `Exhausted` or be missed
+on a warm graph. Keep the flag set through return and clear it before
+retrying. Exact rational storage still bypasses these polls. Remainder
+checks the modulus before considering the dividend.
+
+For periodic spline evaluation, inspect the cause of
+`ExactCurveError::Invalid`. A `CurveError::Scalar(Problem::Cancelled)`
+means the scalar decision stopped. Retry after clearing the signal.
+This failure no longer enters the approximate quotient fallback.
+
 ## HyperBREP spherical latitude charts (2026-12-20)
 
 Revalidate partitioned spheres and coaxial cylinder intersections

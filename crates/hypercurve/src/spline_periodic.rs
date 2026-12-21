@@ -118,6 +118,8 @@ pub(crate) fn expand_periodic_spline(
 
 /// Reduce displacement from the active start modulo the period. At a seam, return the end
 /// for a left-sided query and the start otherwise. An open curve rejects wrapping.
+/// Preserve scalar cancellation as an evaluation error under both policies.
+/// An interrupted approximation cannot establish the adjacent-integer pair.
 pub(crate) fn wrap_periodic_parameter(
     parameter: &Real,
     domain_start: &Real,
@@ -137,6 +139,13 @@ pub(crate) fn wrap_periodic_parameter(
     let displacement = parameter - domain_start;
     let remainder = match displacement.rem_euclid_certified(period) {
         Ok(remainder) => remainder,
+        Err(problem @ hyperreal::Problem::Cancelled) => {
+            return Err(ExactCurveError::invalid(
+                CurveOperation2::Evaluation,
+                family,
+                CurveError::Scalar(problem),
+            ));
+        }
         Err(_) if policy.permits_approximate_512() => {
             terminal_periodic_remainder(&displacement, period, family, policy)?
         }
@@ -218,6 +227,52 @@ mod tests {
                 crate::classify::compare_reals(&remainder, &half, &CurveContext::APPROXIMATE_512,),
                 Some(std::cmp::Ordering::Equal),
             );
+        }
+    }
+
+    /// An interrupted quotient cannot authorize a terminal integer choice.
+    /// Retry the same interior parameter after clearing its signal.
+    #[test]
+    fn cancelled_periodic_reduction_preserves_the_scalar_cause() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+
+        let period = SplinePeriodicity2::Periodic {
+            period: Real::one(),
+        };
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let mut parameter = Real::one().sin();
+            let stop = Arc::new(AtomicBool::new(true));
+            parameter.abort(stop.clone());
+            let family = CurveFamily2::PolynomialBSpline;
+            let wrap = || {
+                wrap_periodic_parameter(
+                    &parameter,
+                    &Real::zero(),
+                    &Real::one(),
+                    &period,
+                    CurveParameterSide2::Automatic,
+                    family,
+                    &policy,
+                )
+            };
+            let error = wrap().unwrap_err();
+            assert_eq!(
+                error,
+                ExactCurveError::Invalid {
+                    operation: CurveOperation2::Evaluation,
+                    family: Some(family),
+                    cause: CurveError::Scalar(hyperreal::Problem::Cancelled),
+                }
+            );
+            assert_eq!(
+                error.to_string(),
+                "scalar calculation cancelled during exact Evaluation for PolynomialBSpline"
+            );
+            stop.store(false, Ordering::Relaxed);
+            assert_eq!(wrap(), Ok(parameter.clone()));
         }
     }
 }
