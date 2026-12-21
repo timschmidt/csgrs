@@ -2,8 +2,9 @@
 //!
 //! Native regions remain authoritative through modeling and Boolean operations.
 //! JS numbers enter as exact finite binary64 values; sampled constructors and
-//! finite profile/array exports have their own source-fidelity limits. Counts
-//! typed as `usize` use the binding's integer ABI before native validation.
+//! finite profile/array exports have their own source-fidelity limits. JavaScript
+//! counts must be finite integers in `0..=u32::MAX` before native validation,
+//! even for empty profiles and collapsed shapes.
 //! Context outcomes expose consumed predicate certainty, not an independent proof
 //! of source fidelity. Profile conversion, scalar ingress and modeling
 //! failures throw host-owned `GeometryError` objects.
@@ -572,49 +573,6 @@ impl CurveRegionJs {
         .map_err(geometry_error)
     }
 
-    /// Builds [`curve::revolve`]'s segmented swept boundary about Y from finite signed degrees.
-    /// X is signed radius. Requires at least two segments for a partial turn or
-    /// three for full coverage; zero and oversized noninteger turns fail before
-    /// empty handling. Partial loops crossing the axis fail. The sampled result
-    /// and its receipt do not imply an analytic or embedded solid; use `revolveSolid`
-    /// for regularized partial material. A nonfinite angle throws `invalid_input`.
-    pub fn revolve(
-        &self,
-        angle_degrees: f64,
-        segments: usize,
-        approximate_512: bool,
-    ) -> Result<GeometryMeshResultJs, JsValue> {
-        curve::revolve(
-            &self.inner,
-            geometry_scalar(angle_degrees, "angleDegrees")?,
-            segments,
-            geometry_context(approximate_512),
-        )
-        .map(Into::into)
-        .map_err(geometry_error)
-    }
-
-    /// Builds [`curve::revolve_solid`]'s regularized material from a segmented Y-axis revolution.
-    /// Admits axis-crossing profiles and resolves overlapping pieces through native
-    /// arrangement. Shares `revolve`'s angle/count domain; closed-PWN output can
-    /// have a nonmanifold boundary. A nonfinite angle throws `invalid_input`.
-    #[wasm_bindgen(js_name = revolveSolid)]
-    pub fn revolve_solid(
-        &self,
-        angle_degrees: f64,
-        segments: usize,
-        approximate_512: bool,
-    ) -> Result<GeometryMeshResultJs, JsValue> {
-        curve::revolve_solid(
-            &self.inner,
-            geometry_scalar(angle_degrees, "angleDegrees")?,
-            segments,
-            geometry_context(approximate_512),
-        )
-        .map(Into::into)
-        .map_err(geometry_error)
-    }
-
     /// Consumes the supplied point handles and sweeps along their native 3D positions.
     /// Uses [`curve::try_sweep`]'s minimal-rotation frames, adjacent-point coalescing,
     /// closed-loop seam and fixed triangle bands. Revisited points/reversals fail;
@@ -631,12 +589,88 @@ impl CurveRegionJs {
             .map_err(geometry_error)
     }
 
-    /// Connects `slices + 1` sections with linearly varying height, degree twist and XY scale.
-    /// Requires nonzero finite height, at least one slice and both end scales
-    /// positive or both zero (an apex). Uses [`curve::extrude_twisted`]'s fixed
-    /// triangle bands and validation; self-overlap is not regularized. Scalar
-    /// ingress failures throw `invalid_input`. No total work or memory bound is added.
-    #[wasm_bindgen(js_name = extrudeTwisted)]
+    /// Constructs `[0,width] × [0,height]` strictly from finite nonnegative dimensions.
+    /// A zero dimension yields canonical empty only after both inputs are validated.
+    pub fn rectangle(width: f64, height: f64) -> Result<Self, JsValue> {
+        curve::rectangle(
+            geometry_scalar(width, "width")?,
+            geometry_scalar(height, "height")?,
+        )
+        .map(Into::into)
+        .map_err(geometry_error)
+    }
+
+    /// Constructs an origin-corner square from a finite nonnegative width; zero yields canonical empty.
+    pub fn square(width: f64) -> Result<Self, JsValue> {
+        curve::square(geometry_scalar(width, "width")?)
+            .map(Into::into)
+            .map_err(geometry_error)
+    }
+
+    /// Constructs the triangle `(0,0),(width,0),(0,height)` from finite nonnegative dimensions.
+    /// Zero dimensions yield empty only after both inputs are validated strictly.
+    #[wasm_bindgen(js_name = rightTriangle)]
+    pub fn right_triangle(width: f64, height: f64) -> Result<Self, JsValue> {
+        curve::right_triangle(
+            geometry_scalar(width, "width")?,
+            geometry_scalar(height, "height")?,
+        )
+        .map(Into::into)
+        .map_err(geometry_error)
+    }
+}
+
+counted_bindings! { CurveRegionJs;
+    #[doc = "Builds [`curve::revolve`]'s segmented swept boundary about Y from finite signed degrees."]
+    #[doc = "X is signed radius. Requires at least two segments for a partial turn or"]
+    #[doc = "three for full coverage; zero and oversized noninteger turns fail before"]
+    #[doc = "empty handling. Partial loops crossing the axis fail. The sampled result"]
+    #[doc = "and its receipt do not imply an analytic or embedded solid; use `revolveSolid`"]
+    #[doc = "for regularized partial material. A nonfinite angle throws `invalid_input`."]
+    #[js_export(js_revolve, revolve)]
+    pub fn revolve(
+        &self,
+        angle_degrees: f64,
+        segments: usize,
+        approximate_512: bool,
+    ) -> Result<GeometryMeshResultJs, JsValue> {
+        curve::revolve(
+            &self.inner,
+            geometry_scalar(angle_degrees, "angleDegrees")?,
+            segments,
+            geometry_context(approximate_512),
+        )
+        .map(Into::into)
+        .map_err(geometry_error)
+    }
+
+    #[doc = "Builds [`curve::revolve_solid`]'s regularized material from a segmented Y-axis revolution."]
+    #[doc = "Admits axis-crossing profiles and resolves overlapping pieces through native"]
+    #[doc = "arrangement. Shares `revolve`'s angle/count domain; closed-PWN output can"]
+    #[doc = "have a nonmanifold boundary. A nonfinite angle throws `invalid_input`."]
+    #[js_export(js_revolve_solid, revolveSolid)]
+    pub fn revolve_solid(
+        &self,
+        angle_degrees: f64,
+        segments: usize,
+        approximate_512: bool,
+    ) -> Result<GeometryMeshResultJs, JsValue> {
+        curve::revolve_solid(
+            &self.inner,
+            geometry_scalar(angle_degrees, "angleDegrees")?,
+            segments,
+            geometry_context(approximate_512),
+        )
+        .map(Into::into)
+        .map_err(geometry_error)
+    }
+
+    #[doc = "Connects `slices + 1` sections with linearly varying height, degree twist and XY scale."]
+    #[doc = "Requires nonzero finite height, at least one slice and both end scales"]
+    #[doc = "positive or both zero (an apex). Uses [`curve::extrude_twisted`]'s fixed"]
+    #[doc = "triangle bands and validation; self-overlap is not regularized. Scalar"]
+    #[doc = "ingress failures throw `invalid_input`. No total work or memory bound is added."]
+    #[js_export(js_extrude_twisted, extrudeTwisted)]
     pub fn extrude_twisted(
         &self,
         height: f64,
@@ -661,36 +695,20 @@ impl CurveRegionJs {
         .map_err(geometry_error)
     }
 
-    /// Constructs `[0,width] × [0,height]` strictly from finite nonnegative dimensions.
-    /// A zero dimension yields canonical empty only after both inputs are validated.
-    pub fn rectangle(width: f64, height: f64) -> Result<Self, JsValue> {
-        curve::rectangle(
-            geometry_scalar(width, "width")?,
-            geometry_scalar(height, "height")?,
-        )
-        .map(Into::into)
-        .map_err(geometry_error)
-    }
-
-    /// Constructs an origin-corner square from a finite nonnegative width; zero yields canonical empty.
-    pub fn square(width: f64) -> Result<Self, JsValue> {
-        curve::square(geometry_scalar(width, "width")?)
-            .map(Into::into)
-            .map_err(geometry_error)
-    }
-
-    /// Constructs a regular polygon centered at the origin, starting at `(radius,0)` counterclockwise.
-    /// Requires finite nonnegative radius and at least three segments, even at zero
-    /// radius. Native exact samples are joined by chords, not analytic circular arcs.
+    #[doc = "Constructs a regular polygon centered at the origin, starting at `(radius,0)` counterclockwise."]
+    #[doc = "Requires finite nonnegative radius and at least three segments, even at zero"]
+    #[doc = "radius. Native exact samples are joined by chords, not analytic circular arcs."]
+    #[js_export(js_circle, circle)]
     pub fn circle(radius: f64, segments: usize) -> Result<Self, JsValue> {
         curve::circle(geometry_scalar(radius, "radius")?, segments)
             .map(Into::into)
             .map_err(geometry_error)
     }
 
-    /// Constructs an origin-centered sampled ellipse using full finite nonnegative axis lengths.
-    /// Requires at least three segments even for collapsed input; samples start at
-    /// `(width/2,0)`. Straight chords carry no analytic ellipse error guarantee.
+    #[doc = "Constructs an origin-centered sampled ellipse using full finite nonnegative axis lengths."]
+    #[doc = "Requires at least three segments even for collapsed input; samples start at"]
+    #[doc = "`(width/2,0)`. Straight chords carry no analytic ellipse error guarantee."]
+    #[js_export(js_ellipse, ellipse)]
     pub fn ellipse(width: f64, height: f64, segments: usize) -> Result<Self, JsValue> {
         curve::ellipse(
             geometry_scalar(width, "width")?,
@@ -701,30 +719,19 @@ impl CurveRegionJs {
         .map_err(geometry_error)
     }
 
-    /// Constructs the triangle `(0,0),(width,0),(0,height)` from finite nonnegative dimensions.
-    /// Zero dimensions yield empty only after both inputs are validated strictly.
-    #[wasm_bindgen(js_name = rightTriangle)]
-    pub fn right_triangle(width: f64, height: f64) -> Result<Self, JsValue> {
-        curve::right_triangle(
-            geometry_scalar(width, "width")?,
-            geometry_scalar(height, "height")?,
-        )
-        .map(Into::into)
-        .map_err(geometry_error)
-    }
-
-    /// Constructs an origin-centered regular polygon with finite nonnegative circumradius and at least three sides.
-    /// Starts on positive X and traverses counterclockwise; zero radius yields empty after validation.
-    #[wasm_bindgen(js_name = regularNgon)]
+    #[doc = "Constructs an origin-centered regular polygon with finite nonnegative circumradius and at least three sides."]
+    #[doc = "Starts on positive X and traverses counterclockwise; zero radius yields empty after validation."]
+    #[js_export(js_regular_ngon, regularNgon)]
     pub fn regular_ngon(sides: usize, radius: f64) -> Result<Self, JsValue> {
         curve::regular_ngon(sides, geometry_scalar(radius, "radius")?)
             .map(Into::into)
             .map_err(geometry_error)
     }
 
-    /// Constructs a polygon alternating radii, with `points` outer tips and twice as many vertices.
-    /// Requires at least three tips and finite `outer_radius > inner_radius > 0`;
-    /// starts on positive X. This is a simple alternating-radius boundary, not a crossing star path.
+    #[doc = "Constructs a polygon alternating radii, with `points` outer tips and twice as many vertices."]
+    #[doc = "Requires at least three tips and finite `outer_radius > inner_radius > 0`;"]
+    #[doc = "starts on positive X. This is a simple alternating-radius boundary, not a crossing star path."]
+    #[js_export(js_star, star)]
     pub fn star(points: usize, outer_radius: f64, inner_radius: f64) -> Result<Self, JsValue> {
         curve::star(
             points,
@@ -735,9 +742,10 @@ impl CurveRegionJs {
         .map_err(geometry_error)
     }
 
-    /// Joins an origin tip to a sampled upper semicircle as specified by [`curve::teardrop`].
-    /// Requires positive finite dimensions, `length > width/2` and at least two
-    /// semicircle chords. The top reaches length only when its angular sample is present.
+    #[doc = "Joins an origin tip to a sampled upper semicircle as specified by [`curve::teardrop`]."]
+    #[doc = "Requires positive finite dimensions, `length > width/2` and at least two"]
+    #[doc = "semicircle chords. The top reaches length only when its angular sample is present."]
+    #[js_export(js_teardrop, teardrop)]
     pub fn teardrop(width: f64, length: f64, segments: usize) -> Result<Self, JsValue> {
         curve::teardrop(
             geometry_scalar(width, "width")?,
@@ -748,9 +756,10 @@ impl CurveRegionJs {
         .map_err(geometry_error)
     }
 
-    /// Constructs [`curve::egg`]'s chordal profile, centered by its sampled bounds.
-    /// Requires positive finite dimensions and at least three samples; normalized
-    /// sample extrema, not continuous extrema, establish the requested dimensions.
+    #[doc = "Constructs [`curve::egg`]'s chordal profile, centered by its sampled bounds."]
+    #[doc = "Requires positive finite dimensions and at least three samples; normalized"]
+    #[doc = "sample extrema, not continuous extrema, establish the requested dimensions."]
+    #[js_export(js_egg, egg)]
     pub fn egg(width: f64, length: f64, segments: usize) -> Result<Self, JsValue> {
         curve::egg(
             geometry_scalar(width, "width")?,
@@ -761,10 +770,11 @@ impl CurveRegionJs {
         .map_err(geometry_error)
     }
 
-    /// Subtracts concentric sampled polygons with selected-policy certainty.
-    /// Requires positive finite inner diameter/thickness and at least three segments.
-    /// Thickness adds to circumradius; edge separation is `thickness*cos(pi/segments)`.
-    /// See [`curve::ring`] for the polygonal annulus contract.
+    #[doc = "Subtracts concentric sampled polygons with selected-policy certainty."]
+    #[doc = "Requires positive finite inner diameter/thickness and at least three segments."]
+    #[doc = "Thickness adds to circumradius; edge separation is `thickness*cos(pi/segments)`."]
+    #[doc = "See [`curve::ring`] for the polygonal annulus contract."]
+    #[js_export(js_ring, ring)]
     pub fn ring(
         inner_diameter: f64,
         thickness: f64,
@@ -781,8 +791,9 @@ impl CurveRegionJs {
         .map_err(geometry_error)
     }
 
-    /// Constructs [`curve::heart`]'s sampled polygon normalized to `[0,width] × [0,height]`.
-    /// Requires positive finite dimensions and at least eight samples; no analytic-curve bound is supplied.
+    #[doc = "Constructs [`curve::heart`]'s sampled polygon normalized to `[0,width] × [0,height]`."]
+    #[doc = "Requires positive finite dimensions and at least eight samples; no analytic-curve bound is supplied."]
+    #[js_export(js_heart, heart)]
     pub fn heart(width: f64, height: f64, segments: usize) -> Result<Self, JsValue> {
         curve::heart(
             geometry_scalar(width, "width")?,
@@ -793,10 +804,11 @@ impl CurveRegionJs {
         .map_err(geometry_error)
     }
 
-    /// Subtracts an X-shifted sampled inner circle with selected-policy certainty.
-    /// Requires finite `outer_radius > inner_radius > 0`, finite offset and at least
-    /// six segments. Offset has no overlap/sign restriction, so the result need not
-    /// look crescent-shaped; see [`curve::crescent`].
+    #[doc = "Subtracts an X-shifted sampled inner circle with selected-policy certainty."]
+    #[doc = "Requires finite `outer_radius > inner_radius > 0`, finite offset and at least"]
+    #[doc = "six segments. Offset has no overlap/sign restriction, so the result need not"]
+    #[doc = "look crescent-shaped; see [`curve::crescent`]."]
+    #[js_export(js_crescent, crescent)]
     pub fn crescent(
         outer_radius: f64,
         inner_radius: f64,

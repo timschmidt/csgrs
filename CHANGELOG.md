@@ -6,6 +6,10 @@ Changes since 0.20.1; versions 0.21 and 0.22 were not published. Caller-facing
 migrations, including changed serialized output, are listed in
 [docs/MIGRATIONS.md](docs/MIGRATIONS.md).
 
+- Generated WebAssembly bindings reject invalid geometry counts before
+  integer conversion can truncate or wrap them. Rebuild the module and
+  glue together as described in the
+  [migration](docs/MIGRATIONS.md#javascript-geometry-counts-2026-12-21).
 - JavaScript value, plane and curve modeling failures now share the
   categorized `GeometryError` contract. Plane constructors distinguish
   undecided normals from invalid input. See the

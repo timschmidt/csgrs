@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## JavaScript geometry counts (2026-12-21)
+
+Rebuild the generated JavaScript glue and WebAssembly module together.
+The JavaScript and TypeScript signatures still take numbers, and the
+Rust methods retain their integer parameters. The underlying WebAssembly
+exports now take binary64 counts so the binding can reject fractions,
+negative values, nonfinite values and integers above 4,294,967,295
+before conversion. These inputs throw `GeometryError` with code
+`invalid_input` even when geometry would be empty.
+
+Check subdivision levels, shape sample counts, revolution segments and
+twisted extrusion slices at the caller. For example, replace
+`circle(1, 3.5)` with `circle(1, 3)` only if a triangle was intended.
+See [passing counts](../bindings/js/WASM.md#passing-counts) for operation
+limits and the separate typed-array boundary.
+
 ## JavaScript geometry errors and symbolic directions (2026-12-21)
 
 Catch an ordinary JavaScript `Error` named `GeometryError` for modeling

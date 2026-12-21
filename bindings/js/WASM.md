@@ -15,6 +15,23 @@ should include `ESNext.Disposable` in their `lib` setting.
 Plain JavaScript records and typed arrays returned by export methods are not
 native class wrappers and do not acquire a `free()` method.
 
+## Passing counts
+
+Pass a finite integer from 0 through 4,294,967,295 for subdivision levels,
+segments, stacks, sides, star points, extrusion slices and Minkowski limits.
+The binding checks the JavaScript number before integer conversion, even
+for empty geometry. For example, `mesh.subdivide(1.5)` and
+`mesh.subdivide(2 ** 32 + 1)` both throw `GeometryError` with
+`code === "invalid_input"`. The diagnostic names the argument.
+
+Operation limits still apply. Subdivision requires at least one level,
+and a circle needs at least three segments even at zero radius. Passing
+the integer check gives no allocation or completion guarantee. For
+example, `subdivide(0xffffffff)` preserves an empty mesh and reports
+`resource_exhausted` for a cube because the triangle count overflows.
+For `fromArrays`, validate index values before constructing a `Uint32Array`.
+The binding sees only the integers already stored in the array.
+
 ## Certainty and query status
 
 Completed receipt-bearing results expose `certainty` as `GeometryCertaintyJs`;

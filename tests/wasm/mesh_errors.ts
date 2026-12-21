@@ -1,6 +1,6 @@
 // TypeScript consumer of categorized modeling errors and consuming empty-mesh
 // outcomes. Diagnostics must remain readable after native inputs are freed.
-import { MeshJs, GeometryCertaintyJs, PlaneJs, Vector3Js } from "./csgrs";
+import { CurveRegionJs, MeshJs, GeometryCertaintyJs, PlaneJs, Vector3Js } from "./csgrs";
 import type { GeometryValidationError } from "./csgrs";
 
 /** Throw on a failed witness and narrow the checked condition for TypeScript. */
@@ -31,6 +31,9 @@ try {
   capture(() => empty.intersectionWithContext(bad,false));
   capture(() => bad.convexHullWithContext(true));
   capture(() => empty.subdivide(0));
+  capture(() => empty.subdivide(2 ** 32 + 1));
+  capture(() => MeshJs.cylinder(1, 1, 3.5));
+  capture(() => CurveRegionJs.circle(1, 3.5));
   const result = empty.unionWithContext(empty,false);
   check(result.certainty === GeometryCertaintyJs.Certified,"empty composition lost certainty");
   const mesh = result.intoMesh();

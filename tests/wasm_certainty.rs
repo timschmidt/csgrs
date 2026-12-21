@@ -15,6 +15,23 @@ use csgrs::wasm::{
 use csgrs::{GeometryCertainty, GeometryOutcome, Real, curve, solid};
 use hyperlattice::Point3;
 
+/// Native callers keep integer count types even though JS must validate binary64 first.
+#[test]
+fn native_count_signatures_and_integer_results_are_preserved() {
+    let levels: u32 = 1;
+    let segments: usize = 3;
+    let cube = MeshJs::cube(1.0).unwrap();
+    assert_eq!(cube.subdivide(levels).unwrap().triangle_count(), 48);
+    let cylinder = MeshJs::cylinder(1.0, -1.0, segments).unwrap();
+    assert_eq!(cylinder.triangle_count(), 12);
+    assert!(CurveRegionJs::circle(0.0, segments).unwrap().is_empty());
+    for policy in [false, true] {
+        let result = CurveRegionJs::new().revolve(90.0, segments, policy).unwrap();
+        assert_eq!(result.certainty(), GeometryCertaintyJs::Certified);
+        assert!(result.into_mesh().is_empty());
+    }
+}
+
 /// Hides the sine/cosine identity behind the shared terminal-zero fixture.
 fn unresolved_zero() -> Real {
     let sine = Real::e().sin();

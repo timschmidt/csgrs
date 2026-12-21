@@ -187,6 +187,72 @@ test("insufficient hull geometry keeps its typed failure for every policy", () =
     } finally { mesh.free(); }
   }
 });
+test("generated count documentation preserves operation descriptions without Rust quoting", () => {
+  const declarations = require("node:fs").readFileSync(
+    path.resolve(path.dirname(process.argv[2]), "csgrs.d.ts"), "utf8");
+  assert.doesNotMatch(declarations, /^\s*\* r#*"/m);
+  assert.match(declarations, /Splits every triangle into four/);
+  assert.match(declarations, /Constructs a regular polygon centered at the origin/);
+  assert.match(declarations, /noninteger counts.*invalid_input/);
+});
+test("geometry counts reach validation without integer truncation or wrapping", () => {
+  const cube = MeshJs.cube(1), empty = new MeshJs(), profile = new CurveRegionJs();
+  try {
+    // Each fractional or wrapped count would otherwise select a small, valid integer.
+    const cases = [
+      ["levels", n => cube.subdivide(n), 1],
+      ["levels", n => empty.subdivide(n), 1],
+      ["segments", n => MeshJs.sphere(1, n, 2)],
+      ["stacks", n => MeshJs.sphere(1, 3, n)],
+      ["segments", n => MeshJs.cylinder(1, 1, n), 3],
+      ["segments", n => MeshJs.frustum(1, 0, 1, n)],
+      ["segments", n => MeshJs.ellipsoid(1, 2, 3, n, 2)],
+      ["stacks", n => MeshJs.ellipsoid(1, 2, 3, 3, n)],
+      ["major_segments", n => MeshJs.torus(2, 1, n, 3)],
+      ["minor_segments", n => MeshJs.torus(2, 1, 3, n)],
+      ["segments", n => CurveRegionJs.circle(1, n), 3],
+      ["segments", n => CurveRegionJs.ellipse(1, 2, n)],
+      ["sides", n => CurveRegionJs.regularNgon(n, 1)],
+      ["points", n => CurveRegionJs.star(n, 2, 1)],
+      ["segments", n => CurveRegionJs.teardrop(1, 2, n)],
+      ["segments", n => CurveRegionJs.egg(1, 2, n)],
+      ["segments", n => CurveRegionJs.heart(1, 2, n)],
+    ];
+    for (const policy of [false, true]) {
+      cases.push(
+        ["segments", n => profile.revolve(90, n, policy)],
+        ["segments", n => profile.revolveSolid(90, n, policy)],
+        ["slices", n => profile.extrudeTwisted(1, 0, 1, 1, n, policy)],
+        ["segments", n => CurveRegionJs.ring(1, 1, n, policy)],
+        ["segments", n => CurveRegionJs.crescent(2, 1, 1, n, policy)],
+      );
+    }
+    for (const [field, call, valid = 8] of cases) {
+      for (const count of [valid + 0.5, 2 ** 32 + valid, valid - 2 ** 32,
+                           -0.5, Number.MIN_VALUE, NaN, Infinity, -Infinity]) {
+        const error = capture(() => call(count));
+        invalid(error);
+        assert.ok(error.message.startsWith(field + " "), error.message);
+        assert.equal(Object.hasOwn(error, "approximate512Consumed"), false);
+      }
+    }
+    // The largest representable count reaches the native empty and overflow paths.
+    const unchanged = empty.subdivide(0xffffffff);
+    try { assert.ok(unchanged.isEmpty()); }
+    finally { unchanged.free(); }
+    geometryError(capture(() => cube.subdivide(0xffffffff)), "resource_exhausted");
+    const refined = cube.subdivide(1);
+    try { assert.equal(refined.triangleCount(), 48); }
+    finally { refined.free(); }
+    for (const policy of [false, true]) {
+      const result = profile.revolve(90, 2, policy);
+      assert.equal(result.certainty, GeometryCertaintyJs.Certified);
+      const mesh = result.intoMesh();
+      try { assert.ok(mesh.isEmpty()); }
+      finally { mesh.free(); }
+    }
+  } finally { profile.free(); empty.free(); cube.free(); }
+});
 test("zero subdivision fails visibly even for canonical empty geometry", () => {
   for (const construct of [() => new MeshJs(),() => MeshJs.cube(1)]) {
     const mesh = construct();

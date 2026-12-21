@@ -3,15 +3,17 @@
 //! Modeling retains native coordinates and construction qualifications; finite
 //! display arrays and STL are explicit projection boundaries. Context outcomes
 //! carry local predicate certainty independently of that history. Numeric inputs
-//! are promoted from finite binary64 values exactly. Integer ABI arguments are
-//! checked by native operations after binding conversion; only the explicit
-//! floating-point Minkowski limit arguments receive integer/range checks here.
+//! are promoted from finite binary64 values exactly.
+//! JavaScript counts must be finite integers in `0..=u32::MAX` before native
+//! minimum, capacity and empty-geometry checks. Array indices arrive separately
+//! as already encoded unsigned 32-bit values.
 
 use crate::solid::{self, SolidExt};
 use crate::wasm::{
     context_js::{GeometryBoolResultJs, GeometryBoundsResultJs, GeometryQueryStatusJs},
     curve_js::GeometryMeshResultJs,
-    display_arrays, geometry_context, geometry_error, geometry_exception, geometry_scalar,
+    display_arrays, geometry_context, geometry_count, geometry_error, geometry_exception,
+    geometry_scalar,
     io_error_js::io_error,
     property,
 };
@@ -22,22 +24,6 @@ use hyperlattice::Point3;
 use hypermesh::{Triangle, TriangleMesh};
 use js_sys::{Float64Array, Object, Reflect, Uint32Array};
 use wasm_bindgen::prelude::*;
-
-/// Requires an integral finite count in `0..=u32::MAX`, then converts it to native `usize`.
-/// Rejects fractional, negative and excessive counts before geometry/empty shortcuts.
-fn geometry_count(value: f64, name: &str) -> Result<usize, JsValue> {
-    if value.is_finite()
-        && (0.0..=f64::from(u32::MAX)).contains(&value)
-        && value.fract() == 0.0
-    {
-        Ok(value as usize)
-    } else {
-        Err(geometry_exception(
-            &format!("{name} must be a finite integer between 0 and {}", u32::MAX),
-            crate::errors::ValidationErrorKind::InvalidInput,
-        ))
-    }
-}
 
 /// Computes a checked native unit cross product for one oriented face.
 /// Degenerate, unknown-zero and scalar failures all become absence, causing display
@@ -723,22 +709,6 @@ impl MeshJs {
             .map_err(|error| io_error(error, "STL"))
     }
 
-    /// Splits every triangle into four per positive level using shared indexed-edge midpoints.
-    /// Rejects zero even for empty input; preserves winding/history without smoothing
-    /// or welding coincident distinct indices. Native overflow/index failures remain
-    /// categorized, but no total-work or heap-byte bound is imposed; see [`solid::subdivide`].
-    pub fn subdivide(&self, levels: u32) -> Result<Self, JsValue> {
-        let levels = std::num::NonZeroU32::new(levels).ok_or_else(|| {
-            geometry_exception(
-                "levels must be positive",
-                crate::errors::ValidationErrorKind::InvalidInput,
-            )
-        })?;
-        solid::subdivide(&self.inner, levels)
-            .map(Into::into)
-            .map_err(geometry_error)
-    }
-
     /// Constructs `[0,size]³` from finite nonnegative size; zero yields canonical empty after validation.
     pub fn cube(size: f64) -> Result<Self, JsValue> {
         Ok(solid::cube(geometry_scalar(size, "size")?)
@@ -757,11 +727,31 @@ impl MeshJs {
         .map_err(geometry_error)?
         .into())
     }
+}
 
-    /// Constructs an origin-centered sampled sphere with Y-axis poles.
-    /// Requires finite nonnegative radius, at least three segments and two stacks,
-    /// including at zero radius. Native exact samples define a polyhedron with
-    /// sampling history, not an analytic sphere or a certified surface error bound.
+counted_bindings! { MeshJs;
+    #[doc = "Splits every triangle into four per positive level using shared indexed-edge midpoints."]
+    #[doc = "Rejects zero even for empty input; preserves winding/history without smoothing"]
+    #[doc = "or welding coincident distinct indices. Native overflow/index failures remain"]
+    #[doc = "categorized, but no total-work or heap-byte bound is imposed; see [`solid::subdivide`]."]
+    #[js_export(js_subdivide, subdivide)]
+    pub fn subdivide(&self, levels: u32) -> Result<Self, JsValue> {
+        let levels = std::num::NonZeroU32::new(levels).ok_or_else(|| {
+            geometry_exception(
+                "levels must be positive",
+                crate::errors::ValidationErrorKind::InvalidInput,
+            )
+        })?;
+        solid::subdivide(&self.inner, levels)
+            .map(Into::into)
+            .map_err(geometry_error)
+    }
+
+    #[doc = "Constructs an origin-centered sampled sphere with Y-axis poles."]
+    #[doc = "Requires finite nonnegative radius, at least three segments and two stacks,"]
+    #[doc = "including at zero radius. Native exact samples define a polyhedron with"]
+    #[doc = "sampling history, not an analytic sphere or a certified surface error bound."]
+    #[js_export(js_sphere, sphere)]
     pub fn sphere(radius: f64, segments: usize, stacks: usize) -> Result<Self, JsValue> {
         Ok(
             solid::sphere(geometry_scalar(radius, "radius")?, segments, stacks)
@@ -770,9 +760,10 @@ impl MeshJs {
         )
     }
 
-    /// Constructs a sampled cylinder from the origin to `(0,0,height)` with finite signed height.
-    /// Requires nonnegative radius and at least three segments; zero radius/height
-    /// yields empty after validation. Native history records the polygonal sampling.
+    #[doc = "Constructs a sampled cylinder from the origin to `(0,0,height)` with finite signed height."]
+    #[doc = "Requires nonnegative radius and at least three segments; zero radius/height"]
+    #[doc = "yields empty after validation. Native history records the polygonal sampling."]
+    #[js_export(js_cylinder, cylinder)]
     pub fn cylinder(radius: f64, height: f64, segments: usize) -> Result<Self, JsValue> {
         Ok(solid::cylinder(
             geometry_scalar(radius, "radius")?,
@@ -783,8 +774,9 @@ impl MeshJs {
         .into())
     }
 
-    /// Constructs a sampled conical frustum along signed Z using finite nonnegative end radii.
-    /// Delegates sample phase, cone-tip, minimum-count and empty-collapse rules to [`solid::frustum`].
+    #[doc = "Constructs a sampled conical frustum along signed Z using finite nonnegative end radii."]
+    #[doc = "Delegates sample phase, cone-tip, minimum-count and empty-collapse rules to [`solid::frustum`]."]
+    #[js_export(js_frustum, frustum)]
     pub fn frustum(
         bottom_radius: f64,
         top_radius: f64,
@@ -801,8 +793,9 @@ impl MeshJs {
         .into())
     }
 
-    /// Scales the sampled unit sphere by finite nonnegative XYZ radii, retaining sampling history.
-    /// Uses the sphere's segment/stack minima; validates dimensions/counts before zero-radius emptiness.
+    #[doc = "Scales the sampled unit sphere by finite nonnegative XYZ radii, retaining sampling history."]
+    #[doc = "Uses the sphere's segment/stack minima; validates dimensions/counts before zero-radius emptiness."]
+    #[js_export(js_ellipsoid, ellipsoid)]
     pub fn ellipsoid(
         rx: f64,
         ry: f64,
@@ -821,10 +814,11 @@ impl MeshJs {
         .into())
     }
 
-    /// Constructs a sampled ring torus about Z from finite nonnegative major/minor radii.
-    /// Both sample counts must be at least three. Zero minor radius yields empty
-    /// after validation; otherwise major radius must exceed minor radius, with
-    /// horn/spindle cases unsupported. Retains exact samples and sampling history.
+    #[doc = "Constructs a sampled ring torus about Z from finite nonnegative major/minor radii."]
+    #[doc = "Both sample counts must be at least three. Zero minor radius yields empty"]
+    #[doc = "after validation; otherwise major radius must exceed minor radius, with"]
+    #[doc = "horn/spindle cases unsupported. Retains exact samples and sampling history."]
+    #[js_export(js_torus, torus)]
     pub fn torus(
         major_radius: f64,
         minor_radius: f64,

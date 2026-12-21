@@ -14,6 +14,74 @@ use hyperlattice::{Point3, Real, Vector3};
 use js_sys::{Float64Array, Object, Reflect, Uint32Array};
 use wasm_bindgen::{JsCast, JsValue};
 
+/// Keeps native integer signatures while checking JavaScript numbers before
+/// WebAssembly can truncate fractions or reduce counts modulo 2^32. Each
+/// `js_export` supplies the wasm32 adapter name and the existing JS spelling.
+/// Both entry points share the operation body and its documentation. Use
+/// explicit `#[doc = "..."]` strings here because forwarding a desugared
+/// doc comment through this macro leaks a raw string prefix into JS docs.
+macro_rules! counted_bindings {
+    ($class:ident;
+        $(
+            $(#[doc = $doc:literal])*
+            #[js_export($adapter:ident, $js:ident)]
+            pub fn $name:ident($(&$this:ident,)? $($arg:ident: $ty:ident),* $(,)?)
+                -> $result:ty $body:block
+        )*
+    ) => {
+        impl $class {
+            $(
+                $(#[doc = $doc])*
+                pub fn $name($(&$this,)? $($arg: $ty),*) -> $result $body
+            )*
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        #[wasm_bindgen]
+        impl $class {
+            $(
+                $(#[doc = $doc])*
+                #[doc = "The JS adapter rejects noninteger counts and counts outside 0..=4294967295 with `invalid_input`."]
+                #[wasm_bindgen(js_name = $js)]
+                pub fn $adapter($(&$this,)? $($arg: counted_argument!(@abi $ty)),*) -> $result {
+                    Self::$name($($this,)? $(counted_argument!(@value $arg $ty)),*)
+                }
+            )*
+        }
+    };
+}
+
+/// Passes ordinary scalar and policy arguments through unchanged. Counts cross
+/// as binary64 and narrow only after the shared unsigned 32-bit range check.
+/// List each allowed type so new integer types cannot bypass validation.
+#[cfg(target_arch = "wasm32")]
+macro_rules! counted_argument {
+    (@abi usize) => {
+        f64
+    };
+    (@abi u32) => {
+        f64
+    };
+    (@abi f64) => {
+        f64
+    };
+    (@abi bool) => {
+        bool
+    };
+    (@value $arg:ident usize) => {
+        super::geometry_count($arg, stringify!($arg))?
+    };
+    (@value $arg:ident u32) => {
+        super::geometry_count($arg, stringify!($arg))? as u32
+    };
+    (@value $arg:ident f64) => {
+        $arg
+    };
+    (@value $arg:ident bool) => {
+        $arg
+    };
+}
+
 /// Query statuses, construction qualifications and explicit operation receipts.
 pub mod context_js;
 /// Native filled-region modeling and curve/mesh outcome bindings.
@@ -97,6 +165,22 @@ fn geometry_exception(message: &str, kind: crate::errors::ValidationErrorKind) -
     property(&exception, "name", &"GeometryError".into());
     property(&exception, "code", &kind.as_str().into());
     exception.into()
+}
+
+/// Requires an integral finite count in `0..=u32::MAX`, then converts it to native `usize`.
+/// Rejects fractional, negative and excessive counts before geometry/empty shortcuts.
+fn geometry_count(value: f64, name: &str) -> Result<usize, JsValue> {
+    if value.is_finite()
+        && (0.0..=f64::from(u32::MAX)).contains(&value)
+        && value.fract() == 0.0
+    {
+        Ok(value as usize)
+    } else {
+        Err(geometry_exception(
+            &format!("{name} must be a finite integer between 0 and {}", u32::MAX),
+            crate::errors::ValidationErrorKind::InvalidInput,
+        ))
+    }
 }
 
 /// Promotes a finite binary64 number exactly or throws an axis/field-named `invalid_input` Error.

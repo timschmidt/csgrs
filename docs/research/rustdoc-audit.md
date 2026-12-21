@@ -47229,6 +47229,68 @@ Local evidence branch `rustdoc-symbolic-directions-20261221` at
 `0a61bd3f4c3fcec9d82cb4b93b2389ddf9082471` retains `docs/evidence/2026-12-21-symbolic-directions`
 (60 files, 481,344 bytes, digest `a1a5c09791fe442e5b24752497742600982db08ff54d8de875eed92f7b937bbf`).
 
+## JavaScript geometry counts (21 December 2026)
+
+At `c29ff8c64`, followed each integer input from JavaScript through
+`src/wasm/mod.rs`, `src/wasm/mesh_js.rs` and `src/wasm/curve_js.rs`.
+Reviewed the affected constructors, sweep parameters, limits, error
+categories and subdivision preflight against P6, P8–P9, P19, P28,
+P30 and P35–P37. Checked the generated declarations and the callers
+in `tests/wasm/mesh_errors.cjs`, `tests/wasm/mesh_errors.ts` and
+`tests/wasm_certainty.rs`.
+
+A cube subdivided at 1.5 or 2^32 + 1 returned 48 triangles. A circle
+and cylinder accepted 3.5 segments and produced one and twelve triangles
+respectively. The integer ABI had already truncated or wrapped the
+number by the time native checks ran. The regression failed on that
+revision. The generated bindings now check each count as a finite
+binary64 integer from zero through 4,294,967,295 before conversion.
+They reuse the Minkowski limit check. Fractions, out-of-range values
+and nonfinite inputs throw a field-specific `invalid_input` error before
+the operation, including on empty geometry. Native minima and capacity
+checks still apply. A maximum-level subdivision preserves an empty mesh
+and fails with `resource_exhausted` on a cube. Typed-array indices
+arrive already encoded. This check cannot recover earlier array losses
+or supply a total-work bound.
+
+Compared the original Rust signatures and method bodies for all 18
+operations. The extra `js_*` adapters are compiled on wasm32 and use
+the original JS names. Reflection on both profiles found exactly 21
+integer-to-binary64 parameter changes among 185 exported functions.
+The TypeScript file matched byte for byte after removing the 18 new
+count notes. A second regression caught raw string prefixes leaking
+from forwarded Rust comments into the generated descriptions. Checked
+the migration and `bindings/js/WASM.md` against these results.
+
+All 42 valid-input records matched in each before/after comparison,
+including mesh arrays, STL bytes, profiles, construction history and
+operation receipts where available. These comparisons exercise both
+policies and strict retry. They establish fixture behavior only.
+The optimized raw module grew from 14,751,119 to 14,752,651 bytes,
+the generated Node module from 13,308,026 to 13,308,916 bytes and
+its JavaScript from 116,173 to 118,045 bytes for the added validation
+and documentation. No speed or memory improvement is claimed.
+
+Workspace formatting, all-feature workspace library checking, host
+and wasm32 Clippy, the optimized generated Node and TypeScript suite
+and private Rust 1.95 wasm32 docs passed. The host library and selected
+consumer runs passed 136 tests including overlap across features.
+The full rotation matrix and full-resolution planter stayed ignored.
+The host and wasm32 export checks covered the generated binding members
+and public re-exports. The owner waived full workflow checks.
+
+Nightly public and private HTML checks covered 4,122 pages across
+host wasm-only, host all-feature and wasm32 wasm-only builds. Local
+links and rendered derived members passed. Ordinary and hidden-item
+private JSON inventories found documentation on all 1,846, 2,253
+and 1,865 non-derived items respectively. The expanded library and
+wrapper tests had documentation on all 84 registrations. These
+inventories remain distinct from line-by-line semantic review.
+
+Local evidence branch `rustdoc-wasm-counts-20261221` at
+`c062d5744b068ba4d7f007bf01badedff9fb869c` retains `docs/evidence/2026-12-21-wasm-counts`
+(74 files, 232,880 bytes, digest `ecc48aa3beaec7ada9a4c63cd8fac499bd8cd68dca779e9bc66bd111eaf7aa63`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -47404,12 +47466,9 @@ when three or more source faces contribute coincident constraints.
 Trace propagation of sign uncertainty when a different consecutive support
 triple can certify an authored boundary. Check the remaining arrangement
 lookup tables.
-Validate JavaScript integer counts before the WebAssembly ABI can
-truncate or wrap them. In the generated Node library, subdivision
-accepted both 1.5 and 2^32 + 1 as one level. A circle and cylinder
-accepted 3.5 segments as three. Preserve the Rust signatures, exact
-integer domain, native errors and phase ordering. Check the remaining
-curve, sweep and mesh counts, including calls on empty geometry.
+Review integer transport in the separate native loader facades, including
+counts and face indices in `bindings/js/csgrs.ts`. Account for native
+`size_t` widths and the loader's handling of status and ownership.
 Review infallible allocations outside the checked reservation helpers,
 including the hull candidate, horizon and smoothing tables.
 
