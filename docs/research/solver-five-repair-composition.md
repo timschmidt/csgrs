@@ -1,5 +1,12 @@
 # Five-repair solver composition qualification
 
+> This record covers the isolated candidate and its original dispatch
+> workloads. The [maintained solver test](../../crates/hypersolve/src/solver_contract_tests.rs)
+> uses the checked residual-ball API and still follows the qualified row
+> through diagnosis across both policy changes. The
+> [current dispatch snapshot](../../crates/hypersolve/dispatch_trace.md)
+> includes a later rounded-affine workload.
+
 The isolated candidate `4a04dd9744bfecb578963b42fa3bffef5b7062b5` combines the four pending solver
 repairs with the residual-certainty repair. It passes a new composition witness
 and the affected functional qualification below. It remains unaccepted:

@@ -1,5 +1,14 @@
 # Solver linear adapter ownership review
 
+> The rejected experiment below predates the
+> [dense proposal error migration](../MIGRATIONS.md#dense-linear-proposal-failures-2026-11-20).
+> The [adapter regressions](../../crates/hypersolve/tests/support/linear_adapter_finite.rs)
+> require typed errors on all three inputs. The
+> [solver tests](../../crates/hypersolve/tests/dense_proposal_steps.rs)
+> check failed coordinate updates and both callers of the dogleg step.
+> See the [small-step correction](../MIGRATIONS.md#hypersolve-dogleg-steps-and-domain-reports-2026-12-20)
+> for the current trust-region behavior.
+
 At `15cf09783`, all 445 lines and 25 declarations in
 `crates/hypersolve/src/linalg.rs` were reviewed for plan section 7.1. The file
 contains dense `f64` numerical proposals and their diagnostic receipts. It has

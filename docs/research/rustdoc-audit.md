@@ -63739,6 +63739,66 @@ Local evidence branch `rustdoc-tower-transport-20261220` at
 `266237637071ac456a75727e0875e513449f5fda` retains `docs/evidence/2026-12-20-tower-transport`
 (62 files, 1,446,934 bytes, digest `1fd348022b38a28d54841a093d0043f9152cabdddac6cdb38e4a93857db0d7e0`).
 
+## Solver domain receipts, dogleg scale and cancellation (20 December 2026)
+
+At `779d77963ecfbd3bfa91641dd86630881dae68fb`, five added tests failed
+(P5, P6, P8, P9, P19, P20, P30, P35–P37). On a unit Jacobian and a
+residual of −2⁻³⁰, the solver reported a zero step at radius 2⁻³¹.
+In `crates/hypersolve/src/linalg.rs`, preserve small positive squared
+gradient and segment lengths and positive curvature. Retain the separate
+pivot test, radius floor and lossy receipt. For diag(1,2) the second
+leg from (2/5,2/5) to (1,1/4) lies on x + 4y = 2. The independently
+checked intersection at radius 3/4 survives scaling the displacement
+and the objective. Each old cutoff broke the fixtures in
+`crates/hypersolve/tests/support/linear_adapter_finite.rs`.
+`crates/hypersolve/tests/dense_proposal_steps.rs` requires two updates
+and a zero residual from both Dogleg and Powell hybrid.
+
+The counters alone could certify validity after replacing a row with
+an approximate or unknown status. Reviewed the proof aggregation in
+`crates/hypersolve/src/domain_certification.rs`,
+`crates/hypersolve/src/sketch_domains.rs` and
+`crates/hypersolve/src/sketch_entity_domains.rs`. Validity needs
+agreement between counts and row proofs. A violation requires a current
+invalid row. The queries may now scan the report. Editing a source still
+requires fresh preflight. Checked both empty conventions, stale counts,
+invalid references and policy changes in
+`crates/hypersolve/src/domain_certification/tests.rs` and
+`crates/hypersolve/tests/sketch_preflight_certainty.rs`. Verified the
+additions to `docs/MIGRATIONS.md` and `crates/hypersolve/CHANGELOG.md`
+against these cases before refreshing their two integration digests.
+
+In `crates/hypersolve/src/work_budget/tests.rs` reproduced two aborts on
+deliberate panics and three unsupported worker spawns on single-threaded
+WASI Preview 1. Require unwinding for the panic tests and retain worker
+tests on targets with the requisite support. A new portable callback-error
+test checks cancellation precedence, both charges and a fresh retry.
+All 27 native work-budget tests passed at both feature settings. The
+final focused runs passed 46 tests per feature setting, 44 on Rust 1.95.0
+and 39 on WASI. Eleven Hypercurve work-budget tests passed. Before the
+test portability edits the solver library and selected suites including
+doctests passed 975 and 983 invocations. Clippy, formatting and private
+Rustdoc passed. Checked 954 expanded registrations, 9,352 library items,
+1,503 derived methods in HTML and the three affected integration suites.
+The release dispatch snapshot matched exactly. Ran the three selected
+Criterion cases on both revisions under load. No timing claim or full
+workflow run.
+
+Reviewed `docs/research/solver-linear-adapter-review.md`,
+`docs/research/solver-domain-certainty-review.md`,
+`docs/research/solver-cancellation-publication.md` and
+`docs/research/solver-five-repair-composition.md`. Checked twelve links
+and five archive digests. Recounted three historical NaN escapes, twelve
+domain failures including two incorrect answers, 384 paired linear
+outputs, 128 allocation/cleanup pairs, 32 stack groups and 1,321
+cancellation invocations. The historical composition logs agreed on
+eight control outputs, 32 traces and dispatch reports. Retained the
+original rejected stack results separately from current functionality.
+
+Local evidence branch `rustdoc-solver-proposals-20261220` at
+`48306850e44ece557f8694b591096c4d388fa014` retains `docs/evidence/2026-12-20-solver-proposals`
+(70 files, 1,578,661 bytes, digest `2b1d72310f4fad0193f505a0de9c045254c67fc712b0e3f08baab3f1b264acc6`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

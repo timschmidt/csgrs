@@ -1,4 +1,6 @@
 //! Validate thread-local work ownership, coefficient receipts and cooperative cancellation.
+//! Restoration after a panic requires unwinding. The three worker tests require
+//! thread creation, which single-threaded WASI Preview 1 lacks.
 
 use super::{
     BudgetExceeded, CancellationToken, WorkBudget, WorkKind, WorkUsage, consume, exhaustion,
@@ -102,6 +104,7 @@ fn smaller_inner_budget_can_fail_without_poisoning_outer_work() {
 }
 
 /// Unwind a nested callback and check that the parent keeps its charged work and usable remainder.
+#[cfg(panic = "unwind")]
 #[test]
 fn scopes_restore_after_unwinding_without_refunding_admitted_work() {
     let outer = with_budget(
@@ -133,6 +136,12 @@ fn scopes_restore_after_unwinding_without_refunding_admitted_work() {
 }
 
 /// Check that a spawned worker starts outside the caller’s thread-local stack.
+#[cfg(not(all(
+    target_arch = "wasm32",
+    target_os = "wasi",
+    target_env = "p1",
+    not(target_feature = "atomics")
+)))]
 #[test]
 fn threads_start_without_a_budget() {
     let outcome = with_budget(WorkBudget::ZERO, || {
@@ -325,6 +334,12 @@ fn outer_cancellation_stops_nested_scopes_but_inner_cancellation_does_not_poison
 }
 
 /// Coordinate a worker and cancelling thread with barriers and check the exact number of admitted units.
+#[cfg(not(all(
+    target_arch = "wasm32",
+    target_os = "wasi",
+    target_env = "p1",
+    not(target_feature = "atomics")
+)))]
 #[test]
 fn cancellation_from_another_thread_reaches_a_running_operation() {
     use std::sync::{Arc, Barrier};
@@ -508,6 +523,12 @@ fn cancellation_publication_observes_precancelled_token_after_callback() {
 }
 
 /// Cancel a synchronized worker before its final publication and check destruction of the discarded value.
+#[cfg(not(all(
+    target_arch = "wasm32",
+    target_os = "wasi",
+    target_env = "p1",
+    not(target_feature = "atomics")
+)))]
 #[test]
 fn cancellation_publication_observes_cross_thread_request() {
     use std::sync::{Arc, Barrier};
@@ -597,6 +618,7 @@ fn cancellation_publication_preserves_first_failure() {
 }
 
 /// Unwind a cancelled child and verify accounting and subsequent publication by its parent.
+#[cfg(panic = "unwind")]
 #[test]
 fn cancellation_publication_unwinding_restores_parent() {
     let child = CancellationToken::new();
@@ -753,4 +775,42 @@ fn plain_nested_publication_observes_its_enclosing_token() {
         assert!(!is_active());
         assert_eq!(with_budget(WorkBudget::ZERO, || 9).result, Ok(9));
     }
+}
+
+/// Cancellation at publication supersedes an ordinary callback error.
+/// A fresh attempt can still return that error as a callback result, with
+/// the parent charged for both attempts even on abort-only targets.
+#[test]
+fn cancellation_publication_keeps_callback_errors_inside_the_work_result() {
+    let parent = with_budget(
+        WorkBudget {
+            refinements: 2,
+            promotions: 0,
+        },
+        || {
+            for cancel in [true, false] {
+                let token = CancellationToken::new();
+                let attempt = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+                    consume(WorkKind::RootRefinement, 1).unwrap();
+                    if cancel {
+                        token.cancel();
+                    }
+                    Err::<(), _>("no selection")
+                });
+                assert_eq!(attempt.usage.refinements, 1);
+                if cancel {
+                    assert_eq!(
+                        attempt.result,
+                        Err(BudgetExceeded::new(WorkKind::Cancellation, 0, 0, 0).unwrap())
+                    );
+                } else {
+                    assert_eq!(attempt.result, Ok(Err("no selection")));
+                }
+                assert_eq!(exhaustion(), None);
+            }
+        },
+    );
+    assert_eq!(parent.result, Ok(()));
+    assert_eq!(parent.usage.refinements, 2);
+    assert!(!is_active());
 }

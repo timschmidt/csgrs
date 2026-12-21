@@ -242,3 +242,45 @@ fn a_proved_bound_violation_survives_unresolved_endpoint_order() {
         assert_eq!(report.unknown_checks, 0);
     }
 }
+
+/// Empty preflight passes. A retained unknown, violation or missing
+/// reference cannot inherit a previous row's validity through the counts.
+#[test]
+fn sketch_domain_summaries_require_current_proof_rows() {
+    for policy in POLICIES {
+        let mut sketch = SketchSolveProblem::new();
+        assert!(
+            preflight_sketch_parameter_domains_with_policy(&sketch, policy).all_certified_valid()
+        );
+        assert!(preflight_sketch_entity_domains_with_policy(&sketch, policy).all_certified_valid());
+        let scalar = sketch.add_parameter("scale", Real::one());
+        assert!(sketch.add_parameter_domain(scalar, SketchParameterDomain::Positive));
+        let mut parameters = preflight_sketch_parameter_domains_with_policy(&sketch, policy);
+        assert!(parameters.all_certified_valid());
+        parameters.checks[0].status = SketchParameterDomainStatus::Unknown;
+        assert!(!parameters.all_certified_valid());
+        assert!(!parameters.has_certified_invalid_domain());
+        parameters.checks[0].status = SketchParameterDomainStatus::CertifiedInvalid;
+        assert!(parameters.has_certified_invalid_domain());
+        assert!(!parameters.all_certified_valid());
+        parameters.checks.clear();
+        assert!(!parameters.all_certified_valid());
+        assert!(!parameters.has_certified_invalid_domain());
+
+        let radius = sketch.add_distance("radius", Real::one());
+        let center = sketch.add_point2d("center", Real::zero(), Real::zero());
+        let circle = sketch.add_circle2("circle", center, radius);
+        assert!(sketch.add_entity_domain(circle, SketchEntityDomain::PositiveRadius));
+        let mut entities = preflight_sketch_entity_domains_with_policy(&sketch, policy);
+        assert!(entities.all_certified_valid());
+        entities.checks[0].status = SketchEntityDomainStatus::MissingEntity { handle: circle };
+        assert!(!entities.all_certified_valid());
+        assert!(!entities.has_certified_invalid_domain());
+        entities.checks[0].status = SketchEntityDomainStatus::CertifiedInvalid;
+        assert!(entities.has_certified_invalid_domain());
+        assert!(!entities.all_certified_valid());
+        entities.checks.clear();
+        assert!(!entities.all_certified_valid());
+        assert!(!entities.has_certified_invalid_domain());
+    }
+}

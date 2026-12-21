@@ -1,5 +1,13 @@
 # Cancellation before result publication
 
+> For the adopted publication contract, see the
+> [migration](../MIGRATIONS.md#cancellable-publication-check-2026-11-21)
+> and the [current work-budget tests](../../crates/hypersolve/src/work_budget/tests.rs).
+> The timings, test counts and admission status below describe the isolated
+> candidate. Unwind recovery needs an unwinding target. Worker tests need
+> thread creation. A callback returning an ordinary error still reaches the
+> publication check on single-threaded WASI.
+
 The isolated candidate `9457d39b8b03e58ebabeb7871549b362371f5f7b` extends
 Hypersolve's cancellable work scope with one final exhaustion check after its
 callback returns. It is based on the unadmitted five-repair composition

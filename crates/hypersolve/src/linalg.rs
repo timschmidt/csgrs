@@ -211,7 +211,11 @@ impl LinearBackend for DenseLinearBackend {
         ))
     }
 
-    /// Compute the Gauss–Newton direction and a trust-radius dogleg proposal. A failed dense solve propagates its pivot diagnostic.
+    /// Solve the undamped normal system and follow the dogleg up to the
+    /// supplied radius, floored at binary64 epsilon. The report keeps the
+    /// supplied radius. An unusable pivot or degenerate interpolation gives
+    /// [`LinearSolveError::Singular`]. A nonfinite input or arithmetic
+    /// result has its own diagnostic. The step is a numerical proposal.
     fn solve_dogleg(
         &self,
         jacobian: &[Vec<f64>],
@@ -368,12 +372,15 @@ fn dogleg_step(
         return Ok(gauss_newton.to_vec());
     }
     let gradient_norm_sq = finite_arithmetic(dot(gradient, gradient))?;
-    if gradient_norm_sq <= f64::EPSILON {
-        return Ok(vec![0.0; gradient.len()]);
+    // The Newton point is outside the radius. A small positive squared
+    // length still defines a direction. Epsilon measures spacing at one
+    // and has no relation to the units of this least-squares objective.
+    if gradient_norm_sq == 0.0 {
+        return Err(LinearSolveError::Singular);
     }
     let normal_gradient = mat_vec(normal, gradient);
     let curvature = finite_arithmetic(dot(gradient, &normal_gradient))?;
-    if curvature <= f64::EPSILON {
+    if curvature <= 0.0 {
         return finite_vector(scaled(
             gradient,
             finite_arithmetic(-trust_radius / gradient_norm_sq.sqrt())?,
@@ -394,7 +401,7 @@ fn dogleg_step(
     let b = finite_arithmetic(2.0 * dot(&cauchy, &segment))?;
     let c = finite_arithmetic(dot(&cauchy, &cauchy) - trust_radius * trust_radius)?;
     let discriminant = finite_arithmetic(b * b - 4.0 * a * c)?;
-    if a <= f64::EPSILON || discriminant < 0.0 {
+    if a == 0.0 || discriminant < 0.0 {
         return Err(LinearSolveError::Singular);
     }
     let tau = finite_arithmetic(

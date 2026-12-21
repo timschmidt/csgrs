@@ -113,6 +113,10 @@ pub struct DomainCheck {
 }
 
 /// Report for candidate-domain checks over active residual rows.
+///
+/// Counters summarize the original preflight. Queries inspect the current
+/// statuses in linear time at worst. They cannot validate changed operands
+/// or reconstruct omitted obligations. Rerun preflight after editing the source.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CandidateDomainReport {
     /// Per-node domain checks.
@@ -130,20 +134,31 @@ pub struct CandidateDomainReport {
 }
 
 impl CandidateDomainReport {
-    /// Returns true for a nonempty check list when every entry has a validity proof.
+    /// Require a validity proof in each row and agreement with the preflight
+    /// counts. A candidate needs at least one check.
     pub fn all_checks_certified_valid(&self) -> bool {
-        !self.checks.is_empty() && self.certified_valid_checks == self.checks.len()
+        !self.checks.is_empty()
+            && self.certified_valid_checks == self.checks.len()
+            && self.certified_invalid_checks == 0
+            && self.unknown_checks == 0
+            && self.evaluation_failure_checks == 0
+            && self
+                .checks
+                .iter()
+                .all(|check| check.status.is_certified_valid())
     }
 
-    /// Returns true when at least one check proves a domain violation.
+    /// A violation requires a current row with a certified invalid status.
     pub fn has_certified_invalid_domain(&self) -> bool {
-        self.certified_invalid_checks > 0
+        self.checks
+            .iter()
+            .any(|check| check.status.is_certified_invalid())
     }
 
     /// Count qualified approximate answers, separately from proofs and unknowns.
     ///
-    /// Together with the four stored status counters this accounts for every
-    /// emitted check. Approximate answers never satisfy the certification queries.
+    /// In an unedited report this count and the four stored counters account
+    /// for every check. Approximate answers never satisfy the certification queries.
     pub fn approximate_checks(&self) -> usize {
         self.checks
             .iter()

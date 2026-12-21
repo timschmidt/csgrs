@@ -5,6 +5,24 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypersolve dogleg steps and domain reports (2026-12-20)
+
+Dogleg and Powell hybrid can now take small nonzero steps where a
+squared gradient or segment length previously triggered a zero step or
+a singularity report. The trust radius still has a binary64 epsilon floor
+and the dense solver uses its existing pivot threshold. Use the configured
+step tolerance to decide when to stop. Replay the candidate to check
+exact feasibility.
+
+`CandidateDomainReport`, `SketchParameterDomainReport` and
+`SketchEntityDomainReport` retain the counters computed at preflight.
+Validity queries now require the current row statuses and counters to
+agree on validity. A violation query looks for a current proof of
+invalidity. Both queries may scan the rows. An empty sketch preflight
+passes, while the candidate query needs at least one check. Recompute
+preflight after changing the model or its bindings. Inspecting a report
+cannot replay the original evidence.
+
 ## Complete SVG documents (2026-12-20)
 
 Hypercurve's document import functions, `SvgGeometry2::from_svg` and

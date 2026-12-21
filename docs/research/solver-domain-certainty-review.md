@@ -1,5 +1,12 @@
 # Solver domain-certification ownership and certainty review
 
+> The failure below was reproduced on `425c28eeb`. The
+> [domain certainty migration](../MIGRATIONS.md#hypersolve-domain-certainty-2026-11-20)
+> describes the later qualified status. The
+> [maintained tests](../../crates/hypersolve/src/domain_certification/tests.rs)
+> cover all twelve cases, including both wrong answers below, and changes
+> to a report after preflight.
+
 On `425c28eeb`, the domain preflight adapter can publish a policy-authorized
 approximation as an exact domain certificate. The review reproduces this through
 the public API for all ten domain-check kinds, including two incorrect domain

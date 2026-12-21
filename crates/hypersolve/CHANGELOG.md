@@ -2,6 +2,12 @@
 
 ## [0.4.0] - Unreleased
 
+- Dogleg and Powell hybrid preserve small gradient directions and
+  interpolate short segments inside the trust-region model. Small positive
+  squared lengths could previously trigger a zero step or a singularity.
+- Candidate and sketch domain reports now inspect the current proof rows
+  when querying validity or a violation. These queries can take linear time.
+
 - Bounded ordered-field root isolation requests complete isolation when it
   cannot decide the range order or a required boundary sign. Earlier versions
   could omit an endpoint or repeated subdivision root and report success.

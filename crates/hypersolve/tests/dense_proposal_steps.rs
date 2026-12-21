@@ -381,3 +381,34 @@ fn undecided_dense_bound_stops_before_publishing_the_trial() {
     assert_eq!(report.iterations, 0);
     assert_eq!(report.linear_reports.len(), 1);
 }
+
+/// Both trust-region routes need two small dyadic displacements to reach
+/// the exact zero. A spurious zero first step would stop at the origin.
+#[test]
+fn small_dogleg_steps_reach_the_next_residual_evaluation() {
+    let radius = Real::from(2).powi_i64(-31).unwrap();
+    for engine in [ProposalEngineKind::Dogleg, ProposalEngineKind::PowellHybrid] {
+        let mut problem = Problem::default();
+        problem.add_variable("x", Real::zero());
+        problem.add_constraint(Constraint::equality(
+            "small displacement",
+            Expr::symbol(SymbolId(0), "x") - Expr::real(&radius + &radius),
+        ));
+        let report = solve_damped_least_squares(SolverState {
+            problem,
+            config: SolverConfig {
+                proposal_engine: engine,
+                damping: radius.clone(),
+                max_iterations: 3,
+                residual_tolerance: Real::zero(),
+                step_tolerance: Real::zero(),
+                ..Default::default()
+            },
+        });
+        assert_eq!(report.reason, ConvergenceReason::Converged);
+        assert_eq!(report.iterations, 2);
+        assert_eq!(report.linear_reports.len(), 2);
+        assert!(report.linear_reports.iter().all(|row| row.is_lossy()));
+        assert_eq!(report.residuals[0].value, Real::zero());
+    }
+}

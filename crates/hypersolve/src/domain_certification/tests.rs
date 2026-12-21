@@ -210,3 +210,39 @@ fn nested_domain_reports_keep_source_order_failures_and_qualifications() {
         assert_eq!(context.bindings(), &bindings);
     }
 }
+
+/// A stored count cannot upgrade an approximate, unresolved or failed
+/// row after a caller replaces a check in the public report.
+#[test]
+fn domain_summary_requires_current_proof_rows() {
+    let mut problem = Problem::default();
+    problem.add_constraint(Constraint::equality("sqrt", Expr::int(4).sqrt()));
+    let context = EvaluationContext::default();
+    let mut report = certify_candidate_domains(&problem, &context, PredicatePolicy::STRICT);
+    assert!(report.all_checks_certified_valid());
+    let original = report.checks[0].clone();
+    let mut uncertain = Problem::default();
+    uncertain.add_constraint(Constraint::equality("tiny", boundary(11, false).0));
+    for policy in [PredicatePolicy::APPROXIMATE_512, PredicatePolicy::STRICT] {
+        let fresh = certify_candidate_domains(&uncertain, &context, policy);
+        report.checks[0] = fresh.checks[0].clone();
+        assert_eq!(report.approximate_checks(), fresh.approximate_checks());
+        assert!(!report.all_checks_certified_valid());
+        assert!(!report.has_certified_invalid_domain());
+    }
+    report.checks[0].status = DomainCheckStatus::CertifiedInvalid;
+    assert!(report.has_certified_invalid_domain());
+    assert!(!report.all_checks_certified_valid());
+    report.certified_invalid_checks = 1;
+    report.checks[0].status = DomainCheckStatus::Unknown;
+    assert!(!report.has_certified_invalid_domain());
+    report.checks[0] = original;
+    assert!(!report.has_certified_invalid_domain());
+    assert!(!report.all_checks_certified_valid());
+    report.certified_invalid_checks = 0;
+    assert!(report.all_checks_certified_valid());
+    report.checks.clear();
+    report.certified_valid_checks = 0;
+    assert!(!report.all_checks_certified_valid());
+    assert!(!report.has_certified_invalid_domain());
+}

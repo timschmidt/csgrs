@@ -88,6 +88,10 @@ pub struct SketchParameterDomainCheck {
 }
 
 /// Report for sketch parameter-domain preflight.
+///
+/// Counters summarize the original preflight. Queries inspect the current
+/// statuses in linear time at worst. They cannot validate changed operands
+/// or reconstruct omitted obligations. Rerun preflight after editing the source.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SketchParameterDomainReport {
     /// Per-domain proof rows.
@@ -103,14 +107,23 @@ pub struct SketchParameterDomainReport {
 }
 
 impl SketchParameterDomainReport {
-    /// Returns true when at least one domain check proves invalid retained data.
+    /// A violation requires a current row with a certified invalid status.
     pub fn has_certified_invalid_domain(&self) -> bool {
-        self.certified_invalid_checks > 0
+        self.checks
+            .iter()
+            .any(|check| check.status.is_certified_invalid())
     }
 
-    /// Returns true when every declared domain passed, including when no domains were declared.
+    /// Require a validity proof in each row and agreement with the preflight
+    /// counts. An empty set of declared obligations passes.
     pub fn all_certified_valid(&self) -> bool {
-        self.certified_invalid_checks == 0 && self.unknown_checks == 0
+        self.certified_valid_checks == self.checks.len()
+            && self.certified_invalid_checks == 0
+            && self.unknown_checks == 0
+            && self
+                .checks
+                .iter()
+                .all(|check| check.status.is_certified_valid())
     }
 }
 

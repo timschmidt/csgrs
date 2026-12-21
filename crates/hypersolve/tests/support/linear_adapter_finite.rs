@@ -142,3 +142,55 @@ fn nonlinear_reports_preserve_new_linear_failure_diagnostics() {
         assert_eq!(report.residuals.len(), 1);
     }
 }
+
+/// With a single unit Jacobian entry the two legs coincide. A nonzero
+/// gradient below sqrt(epsilon) still points to the trust boundary.
+#[test]
+fn dogleg_clips_a_small_nonzero_gradient_in_both_directions() {
+    for sign in [-1.0, 1.0] {
+        for radius in [f64::EPSILON, 2.0_f64.powi(-31)] {
+            let (step, report) = DenseLinearBackend
+                .solve_dogleg(&[vec![1.0]], &[-2.0 * sign * radius], radius)
+                .unwrap();
+            assert_eq!(step, [sign * radius]);
+            assert!(report.is_lossy());
+            assert_eq!(report.damping, radius);
+            assert_eq!(report.pivot_count, 1);
+        }
+    }
+    // A small pivot is still subject to the dense solver's independent
+    // numerical rank cutoff. Here JᵀJ equals epsilon exactly.
+    assert_eq!(
+        DenseLinearBackend
+            .solve_dogleg(&[vec![2.0_f64.powi(-26)]], &[1.0], 1.0)
+            .unwrap_err(),
+        LinearSolveError::Singular
+    );
+}
+
+/// After dividing out the displacement scale, J = diag(1, 2) and
+/// r = (-1, -1/2) give the Cauchy point (2/5, 2/5) and the Newton point
+/// (1, 1/4). The second leg lies on x + 4y = 2. Its unique intersection
+/// with the circle of radius 3/4 lies strictly between those points.
+/// Scaling both residual rows and Jacobian rows leaves this model unchanged
+/// up to a positive objective multiplier.
+#[test]
+fn dogleg_interpolates_the_second_leg_across_model_scales() {
+    for (shift, weight) in [(0, 0), (-26, 0), (-30, 0), (-16, -4)] {
+        let s = 2.0_f64.powi(shift);
+        let w = 2.0_f64.powi(weight);
+        let (step, report) = DenseLinearBackend
+            .solve_dogleg(
+                &[vec![w, 0.0], vec![0.0, 2.0 * w]],
+                &[-s * w, -0.5 * s * w],
+                0.75 * s,
+            )
+            .unwrap();
+        assert!(report.is_lossy());
+        assert_eq!(report.pivot_count, 2);
+        let (x, y) = (step[0] / s, step[1] / s);
+        assert!(x > 0.4 && x < 1.0 && y > 0.25 && y < 0.4, "{x}, {y}");
+        assert!((x + 4.0 * y - 2.0).abs() <= 8.0 * f64::EPSILON);
+        assert!((x.hypot(y) - 0.75).abs() <= 8.0 * f64::EPSILON);
+    }
+}

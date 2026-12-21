@@ -101,6 +101,10 @@ pub struct SketchEntityDomainCheck {
 }
 
 /// Report for sketch entity-domain preflight.
+///
+/// Counters summarize the original preflight. Queries inspect the current
+/// statuses in linear time at worst. They cannot validate changed operands
+/// or reconstruct omitted obligations. Rerun preflight after editing the source.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SketchEntityDomainReport {
     /// Per-domain proof rows.
@@ -118,18 +122,24 @@ pub struct SketchEntityDomainReport {
 }
 
 impl SketchEntityDomainReport {
-    /// Returns true when at least one entity-domain check proves invalid
-    /// retained data.
+    /// A violation requires a current row with a certified invalid status.
     pub fn has_certified_invalid_domain(&self) -> bool {
-        self.certified_invalid_checks > 0
+        self.checks
+            .iter()
+            .any(|check| check.status.is_certified_invalid())
     }
 
-    /// Returns true when every retained entity-domain check has a validity
-    /// proof and no stale references were encountered.
+    /// Require a validity proof in each row and agreement with the preflight
+    /// counts. An empty set of declared obligations passes.
     pub fn all_certified_valid(&self) -> bool {
-        self.certified_invalid_checks == 0
+        self.certified_valid_checks == self.checks.len()
+            && self.certified_invalid_checks == 0
             && self.unknown_checks == 0
             && self.invalid_reference_checks == 0
+            && self
+                .checks
+                .iter()
+                .all(|check| check.status.is_certified_valid())
     }
 }
 
