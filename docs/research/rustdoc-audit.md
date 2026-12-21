@@ -165,6 +165,17 @@ python3 -B scripts/check_rustdoc_items.py "$CARGO_TARGET_DIR/doc/hypercurve.json
     --source crates/hypercurve/src/bezier_offset.rs --json
 ```
 
+To check for files missing from the build, pass `--require-source-tree`
+with the directory containing the crate root. For example, run
+`python3 scripts/check_rustdoc_items.py TEST.json --require-source-tree crates/hypercurve/src --json`
+on the private all-feature test inventory. The checker maps relative
+paths onto the directory in the compiler's root span. It expects a local
+item span for each Rust file, including nested files, and still checks
+generated items and items without spans. It does not follow directory
+symlinks. Inspect `absent_sources` alongside feature and target conditions.
+Files confined to other builds need separate evidence. A span alone
+cannot establish complete item coverage or semantic review.
+
 Exit 0 requires nonblank docs on every selected named item, glob and
 underscore re-export, plus a local entry for every requested source.
 Exit 1 reports gaps. Check both `missing` and the `documented` flag on
@@ -48406,6 +48417,94 @@ Local evidence branch `rustdoc-spline-parameter-cancellation-20261221` at
 `c1a805fd894d77ea1e8522a118fbd90bf56720b0` retains `docs/evidence/2026-12-21-spline-parameter-cancellation`
 (113 files, 507,291 bytes, digest `247fbe2d600b68f600b3a8dc735b1ac54b1d6b070d04ad9cc207267fe2e44714`).
 
+## Evaluation on authored restrictions (21 December 2026)
+
+On `8432a0039`, 30 focused subdivision tests and 53 integration cases
+passed. Three new public cases failed with either policy first. A held
+stop on a query at `sin(1)` became undecided ordering on a twice-trimmed
+reversed line or spline. Derivative queries also reported subdivision
+when checking membership, including a strictly exterior rational query
+at order zero. These are evaluation failures under P4–P6, P19, P20
+and P30.
+
+Read `crates/hypercurve/src/curve_subdivision.rs` and
+`crates/hypercurve/tests/parameter_charts.rs` in full. Reviewed the
+extended `crates/hypercurve/tests/spline_cancellation.rs` against the
+affected point, derivative, range and signal paths in `src/curve.rs`,
+`src/curve_evaluation.rs`, `src/spline_periodic.rs`, `src/nurbs.rs`,
+`src/polynomial_spline.rs`, `src/bezier_split.rs`, `src/selected_scalar.rs`
+and `src/bezier_parameter.rs` in Hypercurve. Checked the attached flag
+in `crates/hyperreal/src/real/arithmetic/representation.rs`. Refreshed
+lexical interval candidates for four changed modules. Two former method
+names disappeared when the checks moved to the range itself.
+
+The shared range query validates the stored selection and compares both
+bounds in their existing order. It checks the original query signal
+before and after work, including endpoint hits and failure paths. This
+covers query scalars without rational storage. It does not bound the
+time between polls. Point queries can reuse the stored witness and the
+derivative side faces inward independently of traversal. The rational
+control differentiates `2s` and `6s/(2+s)` twice at both ends of the
+middle span and requests the exterior side. The first line fixture
+used a point-ordered chord and failed during scalar restriction. A
+native `LineSeg2` reaches the intended chart. A new `try_line` doctest
+demonstrates the distinction.
+
+The final all-feature run passed 43 filtered library tests, 80
+integration cases and 12 doctests. The default run passed 48 filtered
+library cases and nine integrations. Default WASI passed four library
+cases and nine integrations. Downstream HyperBREP passed 22 filtered
+library and ten integration cases. Focused Clippy, formatting, zero-work
+refusal and recovery passed. See the [replay and cost comparison](feature-tradeoffs.md#evaluation-on-authored-restrictions-21-december-2026)
+for exact SVG, dispatch, heap, timing and size results.
+
+### Compiler coverage by source tree
+
+The new `scripts/check_rustdoc_items.py` option checks file presence
+without filtering the inventory. `scripts/test-rustdoc-fields.py`
+covers an omitted nested file, a dependency-only match, unlocated and
+generated items and invalid selectors. The prior
+`scripts/test-hypercurve-rustdoc.py` accepted two missing subdivision
+module paths and a missing test registration source. The revised
+checker rejected all three altered artifacts.
+
+Of 293 Hypercurve source files, 186 appeared in default library JSON,
+202 with all features and 293 with all features under `cfg(test)`.
+Field checks covered 3,309, 3,443 and 3,456 fields respectively.
+Default and all-feature HTML passed checks on 641 and 674 public
+derived methods and 2,277 and 2,327 private ones. The hidden test
+library still has 110 compiler equality checks without inline prose.
+All 110 supplemental links resolved. Expansion matched 2,948 library
+and nine integration registrations to executable listings. All had
+descriptions. The repository scan found literal documentation on
+1,248 of 1,248 block-local declarations.
+
+On Linux x86-64, captured all-feature test configurations from Cargo
+for the 26 primary libraries and three binaries. Cargo checks passed.
+The initial Rustdoc wrapper missed the procedural macro crate type
+for `csgrs_wasm_docs`. Replaying with the manifest type passed with
+warnings denied. The private hidden library reports include 63,671
+declarations, 2,190 authored trait members, 4,460 named exports and
+33 unnamed exports with prose. Of 15,042 derived members, 14,946
+lacked attached prose. Separate expansion inventories found descriptions
+on all 8,876 library test registrations. Execution was limited to the
+focused suites listed above.
+
+The library builds reached 1,481 of 1,484 tracked Rust files in the
+primary source trees. The other three appeared in the binary builds.
+Read `crates/hypercircuit/src/bin/hypercircuit.rs`,
+`crates/hyperdrc/src/main.rs` and `crates/hyperreal/src/main.rs`
+through command dispatch, status handling and calculator history.
+The binary inventories covered 25, two and three items respectively.
+This checks file presence and attached prose. It leaves semantic review,
+other configurations and the 1,956 Rust paths outside those trees to
+reconcile with existing evidence. Full workflows were waived for this
+local merge.
+
+Local evidence branch `rustdoc-authored-range-evaluation-20261221` at
+`fed68c13eb9d3dc0c1ec5c27b7edb760ac0a3160` retains `docs/evidence/2026-12-21-authored-range-evaluation`
+(217 files, 1,070,361 bytes, digest `64fd70f4bc884f9a9c6edd26ed0eca343f57f9b6ac45cf55d98ad70ea22b32c7`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -48426,7 +48525,9 @@ Check mixed contact and blocker reports in
 `crates/hyperbrep/src/topology/edit/boundary.rs` against the
 published diagnostic precedence and pair ordering. In Hypercurve,
 trace signals on knots, weights and control coordinates through spline
-evaluation. Check restricted parameter comparisons before native dispatch.
+evaluation. Check interruption during range creation and scalar cuts on
+retained fragments. Compare the parameter contracts of represented
+chords for scalar evaluation, point-ordered restriction and derivatives.
 Measure the cost of repeated factor searches on larger spans.
 Reproduce each diagnostic on the target before changing it.
 Check bounded-face clipping with one unavailable map after a mixed

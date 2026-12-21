@@ -171,6 +171,8 @@ def check_reviewed_sources(report):
         "curve_fillet_centers.rs",
         "curve_region_boolean.rs",
         "curve_region_boolean/certified_successor_tests.rs",
+        "curve_subdivision.rs",
+        "curve_subdivision/tests.rs",
         "curve_vector.rs",
         "native_region_tests.rs",
         "nurbs.rs",
@@ -208,7 +210,7 @@ def check_registered_tests(expanded):
         "bezier_offset/conversion_tests.rs",
         "bezier_offset/conversion_tests/chord_contact_replay.rs",
         "curve_corner_cuts.rs", "curve_fillet.rs",
-        "curve_region_boolean/certified_successor_tests.rs",
+        "curve_region_boolean/certified_successor_tests.rs", "curve_subdivision/tests.rs",
         "native_region_tests.rs", "nurbs/api_tests.rs", "polynomial_curve.rs",
         "polynomial_spline/api_tests.rs", "rational_map/tests.rs", "spline_periodic.rs",
     }

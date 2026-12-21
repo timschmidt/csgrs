@@ -618,7 +618,10 @@ impl CurveParameterLineage2 {
 ///
 /// For scalar point and derivative queries on native splines, including
 /// wrapped queries, the parameter cancellation rules of [`PolynomialSplineCurve2`]
-/// and [`NurbsCurve2`] apply. Inspect the scalar cause of
+/// and [`NurbsCurve2`] apply. On an authored [restriction](Self::restrict_source)
+/// of any family, a held stop on a query scalar without rational storage
+/// also covers range checks and stored endpoint hits. Keep the signal set
+/// through return and clear it before retrying. Inspect the scalar cause of
 /// [`ExactCurveError::Invalid`] for `hyperreal::Problem::Cancelled`.
 #[derive(Clone, Debug)]
 pub struct Curve2 {
@@ -770,6 +773,21 @@ impl Curve2 {
     /// Construct the finite segment traversed from `start` to `end`. The chord
     /// retains both point definitions, including selected intersections and
     /// corner constructions whose coordinates have no standalone representation.
+    ///
+    /// This chord uses point-ordered parameters for restriction, even when
+    /// both endpoints have coordinates. For a native line with an affine
+    /// scalar chart, wrap a [`LineSeg2`] instead.
+    ///
+    /// ```
+    /// use hypercurve::{Curve2, CurveParameterRange2, LineSeg2, Point2, Real};
+    ///
+    /// let line = LineSeg2::try_new(Point2::from_values(0, 0), Point2::from_values(4, 0))?;
+    /// let half = (Real::one() / Real::from(2))?;
+    /// let range = CurveParameterRange2::try_new(half.into(), Real::one().into())?;
+    /// let right = Curve2::from(line).restrict_source(range)?;
+    /// assert_eq!(right.start().coordinates(), Some(&Point2::from_values(2, 0)));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     ///
     /// The active predicate context must establish a strictly ordered coordinate
     /// for the two endpoints. Coincident endpoints are invalid. An unresolved
@@ -2226,8 +2244,8 @@ impl Curve2 {
         if let Some(branch) = self.polynomial_branch() {
             return branch.derivatives_at(parameter, max_order, policy);
         }
-        if self.source_range().is_some() {
-            return self.source_range_derivatives_at(parameter, max_order, side, policy);
+        if let Some(range) = self.source_range() {
+            return range.derivatives_at(parameter, max_order, side, policy);
         }
         if self.geometry().is_none() {
             return self.retained_derivatives_at(parameter, max_order, policy);

@@ -208,7 +208,12 @@ impl Curve2 {
     /// chart. The range must be ascending and lie in the current domain;
     /// traversal follows `self`. All endpoint and containment evidence is
     /// reconstructed under strict predicates. Authored curves retain their
-    /// source range; generated supports reuse their retained restriction authority.
+    /// source range. Generated supports reuse their retained restriction authority.
+    ///
+    /// On an authored restriction, point queries reuse the stored endpoints.
+    /// Derivatives there use the inward side in the ascending chart, even if
+    /// traversal is reversed. Queries outside the range report
+    /// [`CurveError::InvalidCurveParameter`] during [`CurveOperation2::Evaluation`].
     pub fn restrict_source(&self, range: CurveParameterRange2) -> ExactCurveResult<Self> {
         if self.retained_fragment().is_some() || self.polynomial_branch().is_some() {
             return self.subcurve_at_parameters(
@@ -639,62 +644,6 @@ impl Curve2 {
         }))
     }
 
-    /// Evaluate in the original chart after range validation. At a boundary, return the stored endpoint.
-    pub(super) fn source_range_point_at(
-        &self,
-        parameter: &CurveParameter2,
-        side: CurveParameterSide2,
-        policy: &CurveContext,
-    ) -> ExactCurveResult<CurvePoint2> {
-        let range = self.source_range().expect("source range");
-        range.validate(policy)?;
-        let family = self.family();
-        let start_order = compare(parameter, range.range.start(), family, policy)?;
-        let end_order = compare(parameter, range.range.end(), family, policy)?;
-        if start_order.is_lt() || end_order.is_gt() {
-            return Err(subdivision_error(family, CurveError::InvalidCurveParameter));
-        }
-        if start_order.is_eq() {
-            return Ok(range.endpoints[0].clone());
-        }
-        if end_order.is_eq() {
-            return Ok(range.endpoints[1].clone());
-        }
-        range
-            .source
-            .point_at_parameter_with_policy(parameter, side, policy)
-    }
-
-    /// Derivatives of an authored source restricted to a subrange. The public
-    /// parameter is the source chart, so the source derivatives apply
-    /// unchanged; at a range endpoint the side interior to the range is used.
-    pub(super) fn source_range_derivatives_at(
-        &self,
-        parameter: &CurveParameter2,
-        max_order: usize,
-        side: CurveParameterSide2,
-        policy: &CurveContext,
-    ) -> ExactCurveResult<Vec<crate::CurveVector2>> {
-        let range = self.source_range().expect("source range");
-        range.validate(policy)?;
-        let family = self.family();
-        let start_order = compare(parameter, range.range.start(), family, policy)?;
-        let end_order = compare(parameter, range.range.end(), family, policy)?;
-        if start_order.is_lt() || end_order.is_gt() {
-            return Err(subdivision_error(family, CurveError::InvalidCurveParameter));
-        }
-        let side = if start_order.is_eq() {
-            CurveParameterSide2::Right
-        } else if end_order.is_eq() {
-            CurveParameterSide2::Left
-        } else {
-            side
-        };
-        range
-            .source
-            .general_derivatives_at_side(parameter, max_order, side, policy)
-    }
-
     /// Apply a similarity to the authored source and rebuild its restriction with the original traversal.
     pub(super) fn transform_source_range(
         &self,
@@ -754,6 +703,70 @@ impl Curve2 {
 }
 
 impl CurveSourceRange2 {
+    /// Check the original query across validation, both bound comparisons
+    /// and the requested evaluation. At either boundary supply the retained
+    /// point and the side inside the ascending interval, even after reversal.
+    /// Attribute range failures to the evaluation that requested them.
+    fn evaluate_at<T>(
+        &self,
+        parameter: &CurveParameter2,
+        policy: &CurveContext,
+        evaluate: impl FnOnce(Option<(&CurvePoint2, CurveParameterSide2)>) -> ExactCurveResult<T>,
+    ) -> ExactCurveResult<T> {
+        let family = self.source.family();
+        let query = || {
+            self.validate(policy)?;
+            let start = compare(parameter, self.range.start(), family, policy)?;
+            let end = compare(parameter, self.range.end(), family, policy)?;
+            if start.is_lt() || end.is_gt() {
+                return Err(subdivision_error(family, CurveError::InvalidCurveParameter));
+            }
+            evaluate(if start.is_eq() {
+                Some((&self.endpoints[0], CurveParameterSide2::Right))
+            } else if end.is_eq() {
+                Some((&self.endpoints[1], CurveParameterSide2::Left))
+            } else {
+                None
+            })
+        };
+        match parameter.scalar() {
+            Some(t) => curve_evaluation::with_parameter_signal(t, family, query),
+            None => query(),
+        }
+        .map_err(|error| error.with_operation(CurveOperation2::Evaluation))
+    }
+
+    /// Reuse an endpoint witness or evaluate the interior in the source chart.
+    pub(super) fn point_at(
+        &self,
+        parameter: &CurveParameter2,
+        side: CurveParameterSide2,
+        policy: &CurveContext,
+    ) -> ExactCurveResult<CurvePoint2> {
+        self.evaluate_at(parameter, policy, |endpoint| match endpoint {
+            Some((point, _)) => Ok(point.clone()),
+            None => self
+                .source
+                .point_at_parameter_with_policy(parameter, side, policy),
+        })
+    }
+
+    /// Differentiate in the original chart, using the inward side at either
+    /// endpoint. Traversal reversal does not negate the chart derivatives.
+    pub(super) fn derivatives_at(
+        &self,
+        parameter: &CurveParameter2,
+        max_order: usize,
+        side: CurveParameterSide2,
+        policy: &CurveContext,
+    ) -> ExactCurveResult<Vec<crate::CurveVector2>> {
+        self.evaluate_at(parameter, policy, |endpoint| {
+            let side = endpoint.map_or(side, |(_, inward)| inward);
+            self.source
+                .general_derivatives_at_side(parameter, max_order, side, policy)
+        })
+    }
+
     /// Check strict ordering and source-domain containment, then replay both
     /// one-sided endpoint witnesses unless compatible evidence is already cached.
     fn validate(&self, policy: &CurveContext) -> ExactCurveResult<()> {

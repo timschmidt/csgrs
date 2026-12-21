@@ -176,3 +176,160 @@ fn rational_parameter_with_signal_keeps_exact_jets() {
         }
     }
 }
+
+/// A second restriction keeps the original chart after reversal. The
+/// derivative is taken with respect to that chart, including at either end.
+fn reversed_trim(source: &Curve2, end: Real) -> Curve2 {
+    use hypercurve::CurveParameterRange2;
+    let trim = |curve: &Curve2, start: Real, end: Real| {
+        curve
+            .restrict_source(CurveParameterRange2::try_new(start.into(), end.into()).unwrap())
+            .unwrap()
+    };
+    let outer = trim(source, r!(1 / 4), Real::one()).reversed().unwrap();
+    let inner = trim(&outer, r!(1 / 2), end);
+    let (root, _, reversed) = inner.source_restriction().unwrap();
+    assert!(reversed);
+    assert_eq!(root, source);
+    inner
+}
+
+/// Compare point and derivative diagnostics for the same chart position.
+/// Zero-order requests still have to establish domain membership.
+fn range_errors(curve: &Curve2, t: &Real) -> [Option<ExactCurveError>; 4] {
+    let t = t.clone().into();
+    [
+        curve.point_at(&t).err(),
+        curve.derivative_at(&t).err(),
+        curve.derivatives_at(&t, 0).err(),
+        curve
+            .derivatives_at_side(&t, 2, CurveParameterSide2::Left)
+            .err(),
+    ]
+}
+
+/// Preserve the original stop through both range comparisons and any
+/// stored endpoint hit. Clear it and retry the same query twice.
+fn check_restricted_signal(source: &Curve2, at_end: bool) {
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let mut t = Real::one().sin();
+        let curve = reversed_trim(source, if at_end { t.clone() } else { r!(7 / 8) });
+        let stop = Arc::new(AtomicBool::new(false));
+        t.abort(stop.clone());
+        let expected = ExactCurveError::Invalid {
+            operation: CurveOperation2::Evaluation,
+            family: Some(source.family()),
+            cause: CurveError::Scalar(Problem::Cancelled),
+        };
+        evaluate_under(policy, || {
+            for _ in 0..2 {
+                stop.store(true, Ordering::Relaxed);
+                assert_eq!(
+                    range_errors(&curve, &t),
+                    std::array::from_fn(|_| Some(expected.clone()))
+                );
+                stop.store(false, Ordering::Relaxed);
+                assert_eq!(range_errors(&curve, &t), [const { None }; 4]);
+            }
+        })
+        .certified()
+        .unwrap();
+    }
+}
+
+/// A restricted parameter is compared before the native spline can inspect it.
+#[test]
+fn restricted_interior_cancellation() {
+    for curve in splines(false).into_iter().chain(splines(true)) {
+        check_restricted_signal(&curve, false);
+    }
+}
+
+/// An identical upper endpoint can bypass native point evaluation entirely.
+#[test]
+fn restricted_endpoint_cancellation() {
+    let line = Curve2::from(hypercurve::LineSeg2::try_new(pt!(0, 0), pt!(2, 0)).unwrap());
+    check_restricted_signal(&line, true);
+    for curve in splines(false) {
+        check_restricted_signal(&curve, true);
+    }
+}
+
+/// Asking for a derivative outside a retained chart is an evaluation
+/// failure even when the domain was created by a subdivision.
+#[test]
+fn restricted_evaluation_reports_its_own_operation() {
+    for source in splines(false).into_iter().chain(splines(true)) {
+        let curve = reversed_trim(&source, r!(7 / 8));
+        let expected = ExactCurveError::Invalid {
+            operation: CurveOperation2::Evaluation,
+            family: Some(source.family()),
+            cause: CurveError::InvalidCurveParameter,
+        };
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            evaluate_under(policy, || {
+                for t in [r!(1 / 4), Real::one()] {
+                    assert_eq!(
+                        range_errors(&curve, &t),
+                        std::array::from_fn(|_| Some(expected.clone()))
+                    );
+                }
+            })
+            .certified()
+            .unwrap();
+        }
+    }
+}
+
+/// At the corners of a degree-one spline the outside jets are horizontal.
+/// In the trimmed chart s = t - 1 the vertical segment has y = 2s or,
+/// with weights 2 and 3, y = 6s/(2+s). Reversing traversal does not
+/// reverse the source chart. A rational query needs no refinement.
+#[test]
+fn restricted_rational_knots_use_inward_jets() {
+    use hypercurve::CurveParameterRange2;
+    let points = vec![pt!(0, 0), pt!(1, 0), pt!(1, 2), pt!(4, 2)];
+    let knots: Vec<_> = [0, 0, 1, 2, 3, 3].map(Real::from).into();
+    let polynomial = Curve2::try_polynomial_bspline(1, points.clone(), knots.clone()).unwrap();
+    let weighted =
+        Curve2::try_nurbs(1, points, [1, 2, 3, 4].map(Real::from).into(), knots).unwrap();
+    for (source, jets) in [
+        (polynomial, [(r!(2), r!(0)), (r!(2), r!(0))]),
+        (weighted, [(r!(3), r!(-3)), (r!(4 / 3), r!(-8 / 9))]),
+    ] {
+        let range =
+            CurveParameterRange2::try_new(Real::one().into(), Real::from(2).into()).unwrap();
+        let trim = source.restrict_source(range).unwrap();
+        for curve in [&trim, &trim.reversed().unwrap()] {
+            for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+                evaluate_under(policy, || {
+                    for (i, (dy, ddy)) in jets.iter().enumerate() {
+                        let (mut t, point, outside) = if i == 0 {
+                            (Real::one(), pt!(1, 0), CurveParameterSide2::Left)
+                        } else {
+                            (Real::from(2), pt!(1, 2), CurveParameterSide2::Right)
+                        };
+                        t.abort(Arc::new(AtomicBool::new(true)));
+                        let t = t.into();
+                        assert_eq!(
+                            curve.point_at_side(&t, outside).unwrap().coordinates(),
+                            Some(&point)
+                        );
+                        let derivatives = curve.derivatives_at_side(&t, 2, outside).unwrap();
+                        assert_eq!(derivatives.len(), 2);
+                        assert_eq!(
+                            derivatives[0].represented_coordinates(),
+                            Some((&Real::zero(), dy))
+                        );
+                        assert_eq!(
+                            derivatives[1].represented_coordinates(),
+                            Some((&Real::zero(), ddy))
+                        );
+                    }
+                })
+                .certified()
+                .unwrap();
+            }
+        }
+    }
+}

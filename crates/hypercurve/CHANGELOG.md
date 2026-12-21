@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Point and derivative queries on authored restrictions preserve parameter
+  cancellation through the range checks and stored endpoint lookups.
+  Failed derivative range checks now identify evaluation as the operation.
+
 - Polynomial B-spline and NURBS point and derivative queries preserve
   scalar parameter cancellation through seam comparison, span selection
   and periodic wrapping. Clear the signal before retrying.

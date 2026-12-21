@@ -14,6 +14,29 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Evaluation on authored restrictions (21 December 2026)
+
+Keep the [shared range checks](rustdoc-audit.md#evaluation-on-authored-restrictions-21-december-2026).
+They preserve cancellation across stored endpoint hits and identify
+failed derivative range checks as evaluation. Revisit the outer check
+if every comparison and endpoint lookup carries the original signal.
+
+On Linux x86-64 the development probe replayed exact SVG for two cyclic
+splines and their twice-trimmed reversed images. It repeated rational
+point, seam and derivative queries 128 times, then evaluated a symbolic
+interior parameter. Three fresh runs per build and policy matched certified
+outputs, SVG bytes, dispatch and heap counts. `STRICT` used 53,212 allocations,
+1,251 reallocations and a 285,304-byte peak. `APPROXIMATE_512` used 53,297,
+1,257 and 285,704 respectively. Median elapsed time rose from 305.93 to
+315.37 ms under strict evaluation and changed from 314.14 to 313.98 ms
+under the approximate policy. These shared-host timings establish no
+speed improvement.
+
+The probe grew by 9,104 bytes. Four unchanged integration executables
+grew by 3,984 to 9,080 bytes. The 256-control NURBS benchmark grew by
+856 bytes and verified 50 cached midpoints in each build. These sizes
+apply only to development executables.
+
 ### Spline parameter cancellation (21 December 2026)
 
 Keep the [original parameter checks](rustdoc-audit.md#spline-parameter-cancellation-21-december-2026)

@@ -22,6 +22,39 @@ fn evaluation_error(family: CurveFamily2, cause: CurveError) -> ExactCurveError 
     ExactCurveError::invalid(CurveOperation2::Evaluation, family, cause)
 }
 
+/// Poll a parameter without rational storage before work and before returning
+/// either a value or a diagnostic. Range, seam and span comparisons can lose the
+/// scalar cause, and a terminal predicate must not publish an interrupted
+/// decision. Hold the request through return. Rational storage requires
+/// no refinement of the parameter.
+#[inline]
+pub(crate) fn with_parameter_signal<T>(
+    parameter: &Real,
+    family: CurveFamily2,
+    evaluate: impl FnOnce() -> ExactCurveResult<T>,
+) -> ExactCurveResult<T> {
+    let Some(signal) = parameter
+        .abort_signal()
+        .filter(|_| parameter.exact_rational_ref().is_none())
+    else {
+        return evaluate();
+    };
+    let check = || {
+        if signal.load(std::sync::atomic::Ordering::Relaxed) {
+            Err(evaluation_error(
+                family,
+                CurveError::Scalar(hyperreal::Problem::Cancelled),
+            ))
+        } else {
+            Ok(())
+        }
+    };
+    check()?;
+    let result = evaluate();
+    check()?;
+    result
+}
+
 /// Return the directed endpoint difference and a zero tail for a validated
 /// affine line parameter. Report output storage refusal before publication.
 pub(super) fn line_derivatives(
@@ -59,10 +92,8 @@ impl Curve2 {
         if let Some(branch) = self.polynomial_branch() {
             return branch.point_at(parameter, policy);
         }
-        if self.source_range().is_some() {
-            return self
-                .source_range_point_at(parameter, side, policy)
-                .map_err(|error| error.with_operation(CurveOperation2::Evaluation));
+        if let Some(range) = self.source_range() {
+            return range.point_at(parameter, side, policy);
         }
         if self.geometry().is_some() {
             if let Some(BezierParameter2::Exact(parameter)) = parameter.as_bezier_parameter() {

@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercurve evaluation on authored restrictions (2026-12-21)
+
+When a query falls outside an authored restriction, match
+`CurveOperation2::Evaluation` on `InvalidCurveParameter` for derivatives
+as well as points. Derivative range checks previously reported
+`Subdivision`. The operation that creates a restriction still uses
+`Subdivision`.
+
+An interrupted query on a restricted source can now report
+`CurveError::Scalar(Problem::Cancelled)` in place of an ordering blocker.
+The check covers the original query scalar across both comparisons,
+including hits on stored endpoints. Hold the signal through return and
+clear it before retrying. Exact rational storage bypasses this check.
+Reversal changes traversal and preserves the source parameter and the
+inward derivative at each boundary.
+
 ## Hypercurve spline parameter cancellation (2026-12-21)
 
 For a polynomial B-spline or NURBS, check the cause of

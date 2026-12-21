@@ -8,10 +8,11 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 
 use crate::bspline::PolynomialBSplineBezierExtraction2;
+use crate::curve::curve_evaluation::with_parameter_signal;
 use crate::policy::{
     PolicyEvaluationCache, resolve_cached_evaluation, resolve_certified_operation,
 };
-use crate::spline_periodic::{expand_periodic_spline, with_parameter_signal};
+use crate::spline_periodic::expand_periodic_spline;
 use crate::{
     BezierSubcurve2, Classification, CurveContext, CurveDerivative2, CurveError, CurveFamily2,
     CurveOperation2, CurveOutcome, CurveParameterSide2, ExactCurveError, ExactCurveResult,

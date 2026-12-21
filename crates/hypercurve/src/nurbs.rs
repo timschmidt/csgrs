@@ -7,11 +7,12 @@ use crate::bspline::{
 use std::sync::{Arc, OnceLock};
 
 use crate::bspline::{RationalBSplineBezierExtraction2, RationalBezierSpan2};
+use crate::curve::curve_evaluation::with_parameter_signal;
 use crate::policy::{
     BoundedPolicyResultCache, PolicyEvaluationCache, resolve_bounded_cached_result,
     resolve_cached_evaluation, resolve_certified_operation,
 };
-use crate::spline_periodic::{expand_periodic_spline, with_parameter_signal};
+use crate::spline_periodic::expand_periodic_spline;
 use crate::{
     BezierSubcurve2, Classification, CurveContext, CurveDerivative2, CurveError, CurveFamily2,
     CurveOperation2, CurveOutcome, CurveParameterSide2, ExactCurveError, ExactCurveResult, Point2,

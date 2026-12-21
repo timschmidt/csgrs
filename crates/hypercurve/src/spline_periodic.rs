@@ -1,5 +1,6 @@
 //! Exact periodic spline construction and parameter normalization.
 
+use crate::curve::curve_evaluation::with_parameter_signal;
 use crate::{
     CurveContext, CurveError, CurveFamily2, CurveOperation2, CurveParameterSide2, ExactCurveError,
     ExactCurveResult, Point2, Real, UncertaintyReason,
@@ -67,40 +68,6 @@ impl SplinePeriodicity2 {
             evaluate(&wrapped)
         })
     }
-}
-
-/// Poll a non-rational spline parameter before work and before returning
-/// either a value or a diagnostic. Seam and span comparisons can lose the
-/// scalar cause, and a terminal predicate must not publish an interrupted
-/// decision. Hold the request through return. Rational storage requires
-/// no refinement of the parameter.
-#[inline]
-pub(crate) fn with_parameter_signal<T>(
-    parameter: &Real,
-    family: CurveFamily2,
-    evaluate: impl FnOnce() -> ExactCurveResult<T>,
-) -> ExactCurveResult<T> {
-    let Some(signal) = parameter
-        .abort_signal()
-        .filter(|_| parameter.exact_rational_ref().is_none())
-    else {
-        return evaluate();
-    };
-    let check = || {
-        if signal.load(std::sync::atomic::Ordering::Relaxed) {
-            Err(ExactCurveError::invalid(
-                CurveOperation2::Evaluation,
-                family,
-                CurveError::Scalar(hyperreal::Problem::Cancelled),
-            ))
-        } else {
-            Ok(())
-        }
-    };
-    check()?;
-    let result = evaluate();
-    check()?;
-    result
 }
 
 /// Validate a positive degree below the unique control count and one more break than controls.

@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Inventory documentation on local items and re-exports emitted by one private Rustdoc build.
 
-Repeat --source for exact compiler span paths. --json groups counts by source,
+Repeat --source to select exact compiler span paths. Use --require-source-tree
+on a configuration expected to cover every Rust file beneath the crate root.
+This checks file presence without excluding generated or unlocated items.
+--json groups counts by source,
 kind, declared visibility and role. It lists missing docs and identifies the
 crate and Rustdoc format. Exit 1 for missing docs or absent source selectors,
 2 for an invalid inventory. Named re-exports use the binding name from the use
@@ -16,6 +19,7 @@ attached to each emitted item.
 import argparse
 from collections import Counter
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -25,7 +29,27 @@ def automatically_derived(item):
     return any(attr in ("automatically_derived", "#[automatically_derived]") for attr in item["attrs"])
 
 
-def item_coverage(report, sources, *, fields_only=False):
+def source_tree_paths(root, directory):
+    """Map each Rust file to the compiler's crate-root directory, preserving subpaths."""
+    span = root.get("span")
+    if not span or not span.get("filename"):
+        raise ValueError("cannot locate crate root in compiler spans")
+    entry = Path(span["filename"])
+    if not (directory / entry.name).is_file():
+        raise ValueError(f"expected crate root {entry.name} in {directory}")
+
+    def fail(error):
+        """An unreadable subtree cannot count as an empty directory."""
+        raise error
+
+    for folder, _, names in os.walk(directory, onerror=fail):
+        relative = Path(folder).relative_to(directory)
+        for name in names:
+            if name.endswith(".rs"):
+                yield (entry.parent / relative / name).as_posix()
+
+
+def item_coverage(report, sources, *, fields_only=False, source_tree=None):
     """Count local declarations and anonymous records, attributing trait members via impl item IDs."""
     if report["includes_private"] is not True:
         raise ValueError("build this inventory with --document-private-items")
@@ -33,6 +57,9 @@ def item_coverage(report, sources, *, fields_only=False):
     root = index[str(report["root"])]
     if "module" not in root["inner"]:
         raise ValueError("inventory root must be a module")
+    if source_tree is not None and sources:
+        raise ValueError("source-tree checks require the complete inventory")
+    required = sources if source_tree is None else set(source_tree_paths(root, source_tree))
     local = {key: item for key, item in index.items() if item["crate_id"] == root["crate_id"]}
     trait_members = {}
     if not fields_only:
@@ -119,7 +146,7 @@ def item_coverage(report, sources, *, fields_only=False):
             row["source"], row["line"] or 0, row["target_path"], row["role"])),
         "missing": sorted(missing, key=lambda row: (row["source"], row["line"] or 0,
                                                     row["kind"], row["name"] or "", row["role"])),
-        "absent_sources": sorted(sources - seen),
+        "absent_sources": sorted(required - seen),
     }
 
 
@@ -146,12 +173,15 @@ def main():
     """Read one compiler artifact, print its coverage and distinguish gaps from unreadable input."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("inventory", type=Path)
-    parser.add_argument("--source", action="append", default=[], metavar="PATH")
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--source", action="append", default=[], metavar="PATH")
+    scope.add_argument("--require-source-tree", type=Path, metavar="DIR",
+                       help="require a local span for each .rs file under DIR containing the crate root")
     parser.add_argument("--json", action="store_true", help="write a machine-readable inventory")
     args = parser.parse_args()
     try:
         with args.inventory.open(encoding="utf-8") as stream:
-            coverage = item_coverage(json.load(stream), set(args.source))
+            coverage = item_coverage(json.load(stream), set(args.source), source_tree=args.require_source_tree)
     except (OSError, LookupError, TypeError, ValueError, AttributeError) as error:
         parser.exit(2, f"Invalid rustdoc inventory: {error}\n")
     errors = diagnostics(coverage)

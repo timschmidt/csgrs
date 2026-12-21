@@ -1232,6 +1232,41 @@ class FieldCoverageTests(unittest.TestCase):
             self.assertEqual(invalid.returncode, 2)
             self.assertIn("--document-private-items", invalid.stderr)
 
+    def test_source_tree_detects_omitted_files_without_filtering_generated_items(self):
+        """Match nested paths to local compiler spans, even with a relocated source tree."""
+        index = self.report["index"]
+        index["1"]["docs"] = "Geometry operations."
+        index["3"]["docs"] = "Selected root."
+        index["4"]["span"]["filename"] = "src/nested/jet.rs"  # dependency only
+        index["5"]["span"]["filename"] = "src/jet.rs"
+        with tempfile.TemporaryDirectory() as directory:
+            tree = Path(directory) / "relocated"
+            (tree / "nested").mkdir(parents=True)
+            for file in ("lib.rs", "jet.rs", "nested/jet.rs", "nested/notes.md"):
+                (tree / file).touch()
+            path = Path(directory) / "inventory.json"
+            cmd = [sys.executable, str(Path(__file__).with_name("check_rustdoc_items.py")),
+                   str(path), "--json", "--require-source-tree", str(tree)]
+
+            def check(status):
+                """Run the CLI with a fresh inventory and assert the outcome before reading JSON."""
+                path.write_text(json.dumps(self.report), encoding="utf-8")
+                result = subprocess.run(cmd, capture_output=True, text=True)
+                self.assertEqual(result.returncode, status, result.stderr)
+                return json.loads(result.stdout) if status != 2 else None
+
+            self.assertEqual(check(1)["absent_sources"], ["src/nested/jet.rs"])
+            index["2"]["span"]["filename"] = "src/nested/jet.rs"
+            self.assertEqual(check(0)["absent_sources"], [])
+            for span in (None, {"filename": "out/generated.rs", "begin": [2, 1]}):
+                index["3"].update(span=span, docs=None)
+                self.assertEqual([row["name"] for row in check(1)["missing"]], ["0"])
+            (tree / "lib.rs").unlink()
+            check(2)
+            (tree / "lib.rs").touch()
+            cmd.extend(["--source", "src/lib.rs"])
+            check(2)
+
     def test_unnamed_exports_alone_fail_the_inventory(self):
         """A documented target cannot cover an undocumented glob or underscore binding."""
         index = self.report["index"]
