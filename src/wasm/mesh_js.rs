@@ -11,8 +11,9 @@ use crate::solid::{self, SolidExt};
 use crate::wasm::{
     context_js::{GeometryBoolResultJs, GeometryBoundsResultJs, GeometryQueryStatusJs},
     curve_js::GeometryMeshResultJs,
-    geometry_context,
+    display_arrays, geometry_context,
     io_error_js::io_error,
+    property,
 };
 use crate::wasm::{
     matrix_js::Matrix4Js, plane_js::PlaneJs, point_js::Point3Js, real_from_js, real_to_js,
@@ -34,17 +35,11 @@ pub(super) fn geometry_error(error: crate::errors::ValidationError) -> JsValue {
 }
 
 /// Creates a `GeometryError` with its category in `code` and owned diagnostic text.
-/// Assumes an ordinary fresh Error accepts properties: reflection exceptions panic,
-/// while a false assignment result is not checked. The result has no native handle.
+/// The name and code are own data properties. The result has no native handle.
 fn geometry_exception(message: &str, kind: crate::errors::ValidationErrorKind) -> JsValue {
     let exception = js_sys::Error::new(message);
-    exception.set_name("GeometryError");
-    Reflect::set(
-        &exception,
-        &JsValue::from_str("code"),
-        &JsValue::from_str(kind.as_str()),
-    )
-    .expect("new Error object accepts a code property");
+    property(&exception, "name", &"GeometryError".into());
+    property(&exception, "code", &kind.as_str().into());
     exception.into()
 }
 
@@ -213,7 +208,7 @@ impl MeshJs {
     /// failed face normalization is skipped and zero sums remain zero. Summation
     /// and final normalization are binary64. Index casts are unchecked on a wider host.
     /// No topology validation, post-projection collapse check or evidence receipt
-    /// is supplied. Invalid indices can panic, as can JS property-setting exceptions.
+    /// is supplied. Invalid indices can panic. All three arrays are own data properties.
     #[wasm_bindgen(js_name = toArrays)]
     pub fn to_arrays(&self) -> Object {
         let positions = self
@@ -257,26 +252,7 @@ impl MeshJs {
                 }
             }
         }
-        let object = Object::new();
-        Reflect::set(
-            &object,
-            &"positions".into(),
-            &Float64Array::from(positions.as_slice()),
-        )
-        .expect("plain object accepts positions");
-        Reflect::set(
-            &object,
-            &"normals".into(),
-            &Float64Array::from(normals.as_slice()),
-        )
-        .expect("plain object accepts normals");
-        Reflect::set(
-            &object,
-            &"indices".into(),
-            &Uint32Array::from(indices.as_slice()),
-        )
-        .expect("plain object accepts indices");
-        object
+        display_arrays(&positions, &normals, &indices)
     }
 
     /// Builds the complete display-array object and returns its copied position array.
@@ -730,25 +706,15 @@ impl MeshJs {
 
     /// Returns strict native corner handles as `{min,max}`, or JS undefined when there are no positions.
     /// Includes unused rows and validates indices. The caller owns both point
-    /// handles; their numeric getters project separately. Property-setting exceptions panic.
+    /// handles as own fields of the result. Their numeric getters project separately.
     #[wasm_bindgen(js_name = boundingBox)]
     pub fn bounding_box(&self) -> Result<JsValue, JsValue> {
         let Some(bounds) = solid::bounding_box(&self.inner).map_err(geometry_error)? else {
             return Ok(JsValue::UNDEFINED);
         };
         let object = Object::new();
-        Reflect::set(
-            &object,
-            &"min".into(),
-            &JsValue::from(Point3Js::from(bounds.mins.clone())),
-        )
-        .expect("plain object accepts minimum");
-        Reflect::set(
-            &object,
-            &"max".into(),
-            &JsValue::from(Point3Js::from(bounds.maxs.clone())),
-        )
-        .expect("plain object accepts maximum");
+        property(&object, "min", &Point3Js::from(bounds.mins.clone()).into());
+        property(&object, "max", &Point3Js::from(bounds.maxs.clone()).into());
         Ok(object.into())
     }
 

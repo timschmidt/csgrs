@@ -14,7 +14,7 @@ use crate::wasm::{
         GeometryBoolResultJs, GeometryBoundsResultJs, GeometryCertaintyJs,
         GeometryQueryStatusJs,
     },
-    geometry_context,
+    display_arrays, geometry_context, property,
 };
 use crate::wasm::{
     matrix_js::Matrix4Js, mesh_js::MeshJs, point_js::Point3Js, real_from_js,
@@ -24,14 +24,28 @@ use crate::{GeometryCertainty, GeometryOutcome, TriangleMesh};
 use hypercurve::{Contour2, CurveCertainty, CurveRegion2};
 use hyperlattice::Real;
 use hyperlimit::PredicatePolicy;
-use js_sys::{Float64Array, Object, Reflect, Uint32Array};
-use serde::{Deserialize, Serialize};
+use js_sys::{Array, Object};
+use serde::Deserialize;
 use serde_wasm_bindgen::{from_value, to_value};
 use wasm_bindgen::prelude::*;
 
-/// Serialized finite polygon-with-holes record used by profile ingress and egress.
+/// Attaches the local decision receipt to a fresh display record, independently of policy choice.
+fn display_certainty(object: &Object, certainty: GeometryCertainty) {
+    property(
+        object,
+        "approximate512Consumed",
+        &(certainty == GeometryCertainty::Approximate512Consumed).into(),
+    );
+    property(
+        object,
+        "certainty",
+        &GeometryCertaintyJs::from(certainty).into(),
+    );
+}
+
+/// Finite polygon-with-holes record accepted by profile import.
 /// No exact curve definition, root selection, chord-error metadata or receipt is stored here.
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RegionProfileJs {
     /// Finite XY ring declared as material; native admission owns topology validation.
@@ -235,43 +249,32 @@ impl CurveRegionJs {
     /// every coordinate, including exact line vertices. Record conversion omits
     /// chord-error metadata and source history; the receipt covers native decisions,
     /// not post-projection topology/fidelity. Empty geometry yields no profiles.
-    /// Native/serialization failures become strings; property-setting exceptions panic.
+    /// Native and serialization failures become strings. Each record owns its named
+    /// fields, including the material and hole rings of each profile.
     #[wasm_bindgen(js_name = toRegionProfiles)]
     pub fn to_region_profiles(&self, approximate_512: bool) -> Result<JsValue, JsValue> {
         let outcome =
             curve::try_finite_profiles(&self.inner, geometry_context(approximate_512))
                 .map_err(js_error)?;
-        let profiles = outcome
-            .value
-            .into_iter()
-            .map(|profile| RegionProfileJs {
-                material: profile.material().points().to_vec(),
-                holes: profile
-                    .holes()
-                    .iter()
-                    .map(|hole| hole.points().to_vec())
-                    .collect(),
-            })
-            .collect::<Vec<_>>();
+        let profiles = Array::new();
+        for profile in outcome.value {
+            let record = Object::new();
+            let holes = profile
+                .holes()
+                .iter()
+                .map(|hole| hole.points())
+                .collect::<Vec<_>>();
+            property(
+                &record,
+                "material",
+                &to_value(profile.material().points()).map_err(js_error)?,
+            );
+            property(&record, "holes", &to_value(&holes).map_err(js_error)?);
+            profiles.push(&record);
+        }
         let result = Object::new();
-        Reflect::set(
-            &result,
-            &"profiles".into(),
-            &to_value(&profiles).map_err(js_error)?,
-        )
-        .expect("plain object accepts profiles");
-        Reflect::set(
-            &result,
-            &"approximate512Consumed".into(),
-            &(outcome.certainty == GeometryCertainty::Approximate512Consumed).into(),
-        )
-        .expect("plain object accepts certainty");
-        Reflect::set(
-            &result,
-            &"certainty".into(),
-            &GeometryCertaintyJs::from(outcome.certainty).into(),
-        )
-        .expect("plain object accepts certainty");
+        property(&result, "profiles", &profiles);
+        display_certainty(&result, outcome.certainty);
         Ok(result.into())
     }
 
@@ -287,7 +290,7 @@ impl CurveRegionJs {
     /// [`curve::try_triangulate`]'s mixed exact/sampled boundary contract.
     /// Position views can round or become NaN; index casts are unchecked on a
     /// wider host. Mesh construction history is not exported in this object, and
-    /// no post-projection topology check occurs. Property-setting exceptions panic.
+    /// no post-projection topology check occurs. Arrays and receipt are own fields.
     #[wasm_bindgen(js_name = toArrays)]
     pub fn to_arrays(&self, approximate_512: bool) -> Result<Object, JsValue> {
         let outcome = curve::try_triangulate(&self.inner, geometry_context(approximate_512))
@@ -306,37 +309,8 @@ impl CurveRegionJs {
             .iter()
             .flat_map(|triangle| triangle.indices().map(|index| index as u32))
             .collect::<Vec<_>>();
-        let object = Object::new();
-        Reflect::set(
-            &object,
-            &"positions".into(),
-            &Float64Array::from(positions.as_slice()),
-        )
-        .expect("plain object accepts positions");
-        Reflect::set(
-            &object,
-            &"normals".into(),
-            &Float64Array::from(normals.as_slice()),
-        )
-        .expect("plain object accepts normals");
-        Reflect::set(
-            &object,
-            &"indices".into(),
-            &Uint32Array::from(indices.as_slice()),
-        )
-        .expect("plain object accepts indices");
-        Reflect::set(
-            &object,
-            &"approximate512Consumed".into(),
-            &(outcome.certainty == GeometryCertainty::Approximate512Consumed).into(),
-        )
-        .expect("plain object accepts certainty");
-        Reflect::set(
-            &object,
-            &"certainty".into(),
-            &GeometryCertaintyJs::from(outcome.certainty).into(),
-        )
-        .expect("plain object accepts certainty");
+        let object = display_arrays(&positions, &normals, &indices);
+        display_certainty(&object, outcome.certainty);
         Ok(object)
     }
 

@@ -6,7 +6,7 @@
 
 #[cfg(test)]
 use crate::wasm::tolerance;
-use crate::wasm::{real_from_js, real_from_js_named, real_to_js, vector3_from_js};
+use crate::wasm::{property, real_from_js, real_from_js_named, real_to_js, vector3_from_js};
 use hyperlattice::{Real, Vector3};
 use wasm_bindgen::prelude::*;
 
@@ -292,8 +292,8 @@ impl Vector3Js {
     }
 
     /// Returns a JS object `{w,x,y,z}` of lossy views of the selected unit quaternion.
-    /// Native construction failures share one string; property-setting exceptions
-    /// propagate. Unavailable finite component projections become NaN, with no
+    /// Native construction failures share one string. Components are own data
+    /// properties. Unavailable finite projections become NaN, with no
     /// renormalization or error guarantee for the exported quaternion.
     #[wasm_bindgen(js_name = rotationBetween)]
     pub fn rotation_between(&self, other: &Vector3Js) -> Result<JsValue, JsValue> {
@@ -306,26 +306,9 @@ impl Vector3Js {
         };
 
         let obj = js_sys::Object::new();
-        js_sys::Reflect::set(
-            &obj,
-            &JsValue::from_str("w"),
-            &JsValue::from_f64(real_to_js(&w)),
-        )?;
-        js_sys::Reflect::set(
-            &obj,
-            &JsValue::from_str("x"),
-            &JsValue::from_f64(real_to_js(&x)),
-        )?;
-        js_sys::Reflect::set(
-            &obj,
-            &JsValue::from_str("y"),
-            &JsValue::from_f64(real_to_js(&y)),
-        )?;
-        js_sys::Reflect::set(
-            &obj,
-            &JsValue::from_str("z"),
-            &JsValue::from_f64(real_to_js(&z)),
-        )?;
+        for (name, component) in [("w", &w), ("x", &x), ("y", &y), ("z", &z)] {
+            property(&obj, name, &JsValue::from_f64(real_to_js(component)));
+        }
         Ok(obj.into())
     }
 

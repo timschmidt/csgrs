@@ -1,7 +1,8 @@
 //! Typed JavaScript descriptions of native format failures.
 
 use crate::io::IoError;
-use js_sys::{Error, Reflect};
+use crate::wasm::property;
+use js_sys::Error;
 use wasm_bindgen::prelude::*;
 
 /// TypeScript unions for host-owned modeling/interchange Error objects.
@@ -40,14 +41,7 @@ export type GeometryIoError = Error & {
 );
 "#;
 
-/// Assigns a diagnostic property, expecting a freshly created ordinary Error object.
-/// Panics on a thrown reflection exception; a returned false assignment result is not checked.
-fn property(exception: &Error, name: &str, value: &JsValue) {
-    Reflect::set(exception, &JsValue::from_str(name), value)
-        .expect("new Error object accepts diagnostic properties");
-}
-
-/// Copies text to a JS diagnostic property through the shared reflection helper.
+/// Copies diagnostic text into an own data property of a host Error.
 fn text_property(exception: &Error, name: &str, value: &str) {
     property(exception, name, &JsValue::from_str(value));
 }
@@ -55,7 +49,7 @@ fn text_property(exception: &Error, name: &str, value: &str) {
 /// Creates a named host Error from native display text, without retaining typed payload/source chains.
 fn native_cause(error: impl std::fmt::Display, name: &str) -> JsValue {
     let cause = Error::new(&error.to_string());
-    cause.set_name(name);
+    text_property(&cause, "name", name);
     cause.into()
 }
 
@@ -67,7 +61,7 @@ fn native_cause(error: impl std::fmt::Display, name: &str) -> JsValue {
 /// other native causes retain their name/message rather than native source objects.
 pub(super) fn io_error(error: IoError, format: &'static str) -> JsValue {
     let exception = Error::new(&error.to_string());
-    exception.set_name("GeometryIoError");
+    text_property(&exception, "name", "GeometryIoError");
     text_property(&exception, "format", format);
     let code = match error {
         IoError::StdIo(source) => {

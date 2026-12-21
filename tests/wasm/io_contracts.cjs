@@ -4,7 +4,7 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const path = require("node:path");
-const { MeshJs, GeometryCertaintyJs } = require(path.resolve(process.argv[2]));
+const { MeshJs, CurveRegionJs, Vector3Js, GeometryCertaintyJs } = require(path.resolve(process.argv[2]));
 const encoder = new TextEncoder();
 
 /** Run a synchronous test with cleanup of registered handles, including assertion/exception paths. */
@@ -54,6 +54,108 @@ function ioError(error, code) {
   assert.ok(error.message.length > 0);
   assert.equal(typeof error.free, "undefined");
 }
+
+/** Run one synchronous export with inherited fields, restoring even on throw. */
+function inherited(prototype, names, operation, field = { value: "inherited", writable: false }) {
+  const saved = names.map((name) => [name, Object.getOwnPropertyDescriptor(prototype, name)]);
+  try {
+    for (const name of names) {
+      Object.defineProperty(prototype, name, { ...field, configurable: true });
+    }
+    return operation();
+  } finally {
+    for (const [name, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(prototype, name, descriptor);
+      else delete prototype[name];
+    }
+  }
+}
+
+/** Check the same own, enumerable data fields that ordinary assignment would create. */
+function ownFields(object, names) {
+  for (const name of names) {
+    assert.deepEqual(Object.getOwnPropertyDescriptor(object, name),
+      { value: object[name], writable: true, enumerable: true, configurable: true }, name);
+  }
+}
+
+scoped("mesh display arrays and native corners survive inherited fields", ({ keep }) => {
+  const cube = keep(MeshJs.cube(1));
+  const fields = ["positions", "normals", "indices"];
+  const arrays = inherited(Object.prototype, fields, () => cube.toArrays());
+  ownFields(arrays, fields);
+  assert.deepEqual(arrays.positions, inherited(Object.prototype, fields, () => cube.positions()));
+  assert.equal(arrays.positions.length, 24);
+  assert.equal(arrays.normals.length, 24);
+  assert.equal(arrays.indices.length, 36);
+  const bounds = inherited(Object.prototype, ["min", "max"], () => cube.boundingBox());
+  for (const point of [bounds.min, bounds.max]) if (point) keep(point);
+  ownFields(bounds, ["min", "max"]);
+  assert.deepEqual([bounds.min.x, bounds.min.y, bounds.min.z], [0, 0, 0]);
+  assert.deepEqual([bounds.max.x, bounds.max.y, bounds.max.z], [1, 1, 1]);
+});
+
+scoped("display records keep local receipts under both policies", ({ keep }) => {
+  const square = keep(CurveRegionJs.square(1));
+  for (const policy of [false, true]) {
+    const fields = ["certainty", "approximate512Consumed"];
+    for (const result of inherited(Object.prototype, fields,
+      () => [square.toArrays(policy), square.toRegionProfiles(policy)])) {
+      ownFields(result, fields);
+      assert.equal(result.certainty, GeometryCertaintyJs.Certified);
+      assert.equal(result.approximate512Consumed, false);
+    }
+  }
+});
+
+scoped("inherited accessors cannot intercept a receipt", ({ keep }) => {
+  const square = keep(CurveRegionJs.square(1));
+  let calls = 0;
+  const result = inherited(Object.prototype, ["certainty"], () => square.toArrays(false),
+    { get() { calls++; }, set() { calls++; } });
+  assert.equal(calls, 0);
+  ownFields(result, ["certainty"]);
+  assert.equal(result.certainty, GeometryCertaintyJs.Certified);
+});
+
+scoped("nested profile fields survive reimport with a hole", ({ keep }) => {
+  const material = [[0, 0], [3, 0], [3, 3], [0, 3], [0, 0]];
+  const holes = [[[1, 1], [1, 2], [2, 2], [2, 1], [1, 1]]];
+  const region = keep(CurveRegionJs.fromRegionProfiles([{ material, holes }], false).intoRegion());
+  const result = inherited(Object.prototype, ["profiles", "material", "holes"],
+    () => region.toRegionProfiles(false));
+  ownFields(result, ["profiles"]);
+  ownFields(result.profiles[0], ["material", "holes"]);
+  assert.deepEqual(result.profiles, [{ material, holes }]);
+  const restored = keep(CurveRegionJs.fromRegionProfiles(result.profiles, false).intoRegion());
+  assert.equal(restored.containsXY(0.5, 0.5), true);
+  assert.equal(restored.containsXY(1.5, 1.5), false);
+});
+
+scoped("exported quaternion components remain usable with inherited names", ({ keep }) => {
+  const axis = keep(new Vector3Js(1, 0, 0));
+  const fields = ["w", "x", "y", "z"];
+  const q = inherited(Object.prototype, fields, () => axis.rotationBetween(axis));
+  ownFields(q, fields);
+  assert.deepEqual(q, { w: 1, x: 0, y: 0, z: 0 });
+  const rotated = keep(axis.rotateQuaternion(q.w, q.x, q.y, q.z));
+  assert.deepEqual([rotated.x, rotated.y, rotated.z], [1, 0, 0]);
+});
+
+scoped("typed failures retain their own codes and nested cause", () => {
+  const fields = ["name", "code", "format", "cause", "ioKind"];
+  const invalid = capture(() => inherited(Error.prototype, fields,
+    () => MeshJs.fromArrays(new Float64Array(2), new Uint32Array())));
+  geometryError(invalid);
+  ownFields(invalid, ["name", "code"]);
+  const error = capture(() => inherited(Error.prototype, fields,
+    () => MeshJs.fromSTL(encoder.encode("not an STL"))));
+  ioError(error, "std_io");
+  ownFields(error, fields);
+  assert.ok(error.cause instanceof Error);
+  ownFields(error.cause, ["name"]);
+  assert.equal(error.cause.name, "IoError");
+});
 
 /** Admit one raw indexed triangle without requiring closed-solid topology. */
 function triangle(points) {

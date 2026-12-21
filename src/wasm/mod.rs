@@ -9,6 +9,8 @@
 
 use crate::hyper_math::{hreal_from_f64, hreal_to_f64};
 use hyperlattice::{Matrix4, Point3, Real, Vector3};
+use js_sys::{Float64Array, Object, Reflect, Uint32Array};
+use wasm_bindgen::{JsCast, JsValue};
 
 /// Query statuses, construction qualifications and explicit operation receipts.
 pub mod context_js;
@@ -26,6 +28,44 @@ pub mod plane_js;
 pub mod point_js;
 /// Native vector arithmetic, strict predicates and finite scalar views.
 pub mod vector_js;
+
+/// Defines an ordinary writable, enumerable, configurable field on a fresh JS object or Error.
+/// With ordinary prototypes, checking for an absent key invokes no getters. Only then
+/// can assignment create the field without calling an inherited setter. For existing
+/// names, define the field directly with a descriptor that cannot inherit any keys.
+fn property(target: &Object, name: &str, value: &JsValue) {
+    let name = JsValue::from_str(name);
+    if !Reflect::has(target, &name).expect("ordinary property lookup cannot throw")
+        && Reflect::set(target, &name, value).expect("fresh object accepts an absent key")
+    {
+        return;
+    }
+
+    // Object.create accepts null for an absent prototype, typed as &Object by js-sys.
+    let descriptor: Object = Object::create(JsValue::NULL.unchecked_ref());
+    for (key, entry) in [
+        ("value", value),
+        ("writable", &JsValue::TRUE),
+        ("enumerable", &JsValue::TRUE),
+        ("configurable", &JsValue::TRUE),
+    ] {
+        assert!(
+            Reflect::set(&descriptor, &key.into(), entry)
+                .expect("setting a fresh descriptor field cannot throw"),
+            "a fresh null-prototype descriptor accepts each field"
+        );
+    }
+    Object::define_property(target, &name, &descriptor);
+}
+
+/// Copies already projected mesh buffers into owned JS typed arrays without validating them.
+fn display_arrays(positions: &[f64], normals: &[f64], indices: &[u32]) -> Object {
+    let object = Object::new();
+    property(&object, "positions", &Float64Array::from(positions));
+    property(&object, "normals", &Float64Array::from(normals));
+    property(&object, "indices", &Uint32Array::from(indices));
+    object
+}
 
 /// Maps the JS policy flag to strict or terminal-authorizing context; selection is not consumption.
 pub(crate) const fn geometry_context(approximate_512: bool) -> crate::GeometryContext {
