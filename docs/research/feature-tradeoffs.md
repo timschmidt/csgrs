@@ -14,6 +14,34 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hyperpath repeated corner visits (21 December 2026)
+
+Keep the repeated corner evidence. At `b84d01ac1` two closed cubics
+yielded only the first of four endpoint turns. Reversing a cubic
+could also make a schedule fail when the first turn became undecidable.
+The mixed scheduler now retains both the undecided turn and the
+certified witness on the other ray. It still refuses the pair if no
+turn is certified.
+
+The initial implementation added eight bytes per temporary fragment.
+Deriving the input family from the fragment tag removed that growth.
+The public pair stayed at 72 bytes on this host. The linked development
+probe shrank by 2,720 bytes. Dispatch matched for all 22 unaffected
+cases across both policies. The two-loop schedule used 13 additional
+rational comparisons and the same 15 point comparisons. On the
+near-antiparallel forward case, recording the second turn raised
+allocation calls from 5,102 to 6,269 with peak live requests still
+at 42,289 bytes.
+
+An initial strict timing for 32 separated fragments rose from 605 to
+667 µs. Eight further alternating runs yielded medians of 519 and
+516 µs over 56 repeat samples per revision. The two loops took 2.756
+and 2.750 ms. For the reversed near-antiparallel pair, a 0.832 ms
+refusal became a 1.357 ms schedule with two faces. The
+`2026-12-21-repeated-corners` records include the initial layout,
+cold observations and repeat runs. Recheck turn costs in longer
+schedules with many symbolic endpoints.
+
 ### Hyperpath quadratic boundary separation (21 December 2026)
 
 Keep the endpoint test for quadratic fragments on opposite sides

@@ -47497,6 +47497,58 @@ Local evidence branch `rustdoc-quadratic-boundary-20261221` at
 `aef0b29af822ba216e14a4916e856a78d5ad5ec9` retains `docs/evidence/2026-12-21-quadratic-boundary`
 (99 files, 367,658 bytes, digest `cc6893de7a3ff33098cb9da7381151f610da700947d18df30a233dbcf8a1ead8`).
 
+## Hyperpath repeated corner visits (21 December 2026)
+
+At `b84d01ac1` two closed cubic loops at one vertex produced only
+a start/start turn. A quadratic and a returning cubic could yield
+both faces in one direction and `UndecidablePointEquality` in the
+other. Rechecked the extrema, identity and admission paths in
+`crates/hyperpath/src/mixed_curve_arrangement.rs`, the re-export in
+`crates/hyperpath/src/lib.rs` and vertex and direction consumers in
+`crates/hyperpath/src/curve_cell.rs`. Reviewed the regular, stationary
+and cusp order comparisons in
+`crates/hyperpath/src/curve_cell/departure.rs`. Local graph comparison
+applies to departures on the same ray. Nearly antiparallel rays can be
+ordered by half-plane even when their exact determinant sign is
+unavailable (P1, P6, P8, P10, P19, P35–P37).
+
+Opposing bounds in both coordinates isolate one shared point.
+The original endpoint comparisons, before adding stationary values,
+identify which start and end visits reach it. Retain one certified
+turn for admission, record every other pair as distinct, certified
+contact or contact with undecided turn, and still require graph
+order separately. The new accessor also reads single corners, strict
+gaps and quadratic boundaries. Siblings have no incidence claim.
+See `docs/MIGRATIONS.md` and `crates/hyperpath/CHANGELOG.md` for the
+new match arm and [cost record](feature-tradeoffs.md#hyperpath-repeated-corner-visits-21-december-2026)
+for the rejected layout and retained measurements.
+
+`crates/hyperpath/tests/bezier_cells.rs` checks the loops, reversal,
+missing turn witness, stationary conic direction, retraced visits,
+dispatch, ordinary evidence and all 66 pairs after bisecting one of
+two inputs in each family. A release probe checked 288 loop pairs
+against integer determinants, exact areas and successor cycles.
+The stationary three-ray schedules already agreed at both scales.
+Reviewed midpoint restriction in
+`crates/hyperpath/src/mixed_conic_arrangement.rs`. With weights
+1 and 1 ± 2⁻²⁰⁴⁸, three cap profiles retained the Bernstein midpoint
+and the correct peak displacement on both revisions. Structurally
+different midpoint expressions could still lack an equality proof.
+
+Passed 668 default and 676 all-feature tests including the new
+example, strict all-target Clippy, formatting, private docs, public
+exports, downstream HyperDRC and Hypercircuit layout checks, detached
+fuzz Clippy and build, 20 fixed seed runs and 115 integration digests.
+Each library inventory counted 5,213 items. All 1,241 without direct
+prose were derived members, including 143 hidden equality markers.
+Verified 1,098 rendered methods per configuration, 68 default and
+70 all-feature cell tests, 445 primitive tests in each and one
+separate trace test. Full CI waived.
+
+Local evidence branch `rustdoc-repeated-corners-20261221` at
+`8f6ca8d8cf1352e9bf2d25f8454c679b5adcb325` retains `docs/evidence/2026-12-21-repeated-corners`
+(88 files, 327,392 bytes, digest `7c5e5843f1e662b135682025e4474a464ded0241c375c8b8d2b9cd482f733a62`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -47519,12 +47571,12 @@ native span validation on larger profiles.
 
 In Hyperpath check repeated order comparisons in the larger schedulers
 and transport of represented visits into later operations. Examine
-partially split coincident supports. Check repeated endpoint visits
-at isolated box corners and shared tangents on retraced spans.
-Keep the explicit cubic edge-contact refusal fixture. Check
-positive-ratio extrema on restricted nonunit endpoint weights with
-undecidable leading coefficients and propagation into represented
-inverse spans.
+partially split coincident supports and shared tangents on retraced
+spans. Check cubics that revisit an isolated box corner in the
+interior as well as at an endpoint. Keep the explicit cubic
+edge-contact refusal fixture. Follow positive-ratio extrema beyond
+midpoint splits into represented inverse spans with undecidable
+leading coefficients.
 
 Continue Hypercircuit with cumulative candidate storage, cancellation
 inside clearance checks and diagnostic detail for polygon containment

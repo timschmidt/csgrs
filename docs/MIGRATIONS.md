@@ -5,6 +5,23 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperpath repeated corner visits (2026-12-21)
+
+Add `MixedCurveFragmentSeparationClass::RepeatedCorner { relations }`
+to exhaustive matches. It applies when the boxes meet at a single
+corner and at least one fragment starts and ends there. The three
+optional corner fields identify the first certified turn in traversal
+order. An isolated corner can have as many as four endpoint pairs.
+
+Use `MixedCurveFragmentSeparation::endpoint_relations()` to read all
+four entries for any distinct-source pair. Index first by left endpoint
+and then by right endpoint, with 0 for start and 1 for end. The method
+returns `None` for siblings. A `MixedCurveEndpointRelation::UndecidableTurn`
+confirms a shared point while leaving its turn open. Reversing a
+closed fragment can now recover a schedule when a later pair supplies
+the required turn. Recompute cached refusals and check graph successors
+and unresolved walks separately.
+
 ## Hyperpath quadratic boundary separation (2026-12-21)
 
 Add an arm for `MixedCurveFragmentSeparationClass::QuadraticBoundary

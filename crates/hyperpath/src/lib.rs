@@ -202,9 +202,9 @@ pub use mixed_cubic_arrangement::{
 pub use mixed_curve_arrangement::{
     LineMixedBezierArrangementError, LineMixedBezierArrangementFacts,
     LineMixedBezierArrangementReport, LineMixedCubicAlgebraicEvidence,
-    LineMixedRationalQuadraticAlgebraicEvidence, MixedCurveEndpointTangentClass,
-    MixedCurveFragmentEndpoint, MixedCurveFragmentRef, MixedCurveFragmentSeparation,
-    MixedCurveFragmentSeparationClass, MixedCurveSourceRef,
+    LineMixedRationalQuadraticAlgebraicEvidence, MixedCurveEndpointRelation,
+    MixedCurveEndpointTangentClass, MixedCurveFragmentEndpoint, MixedCurveFragmentRef,
+    MixedCurveFragmentSeparation, MixedCurveFragmentSeparationClass, MixedCurveSourceRef,
     arrange_line_segments_with_mixed_beziers, arrange_line_segments_with_mixed_curves,
 };
 /// A line or arc offset describes one support. A Bézier sample describes only one

@@ -2,6 +2,10 @@
 
 ## [0.3.0] - Unreleased
 
+Mixed schedules retain repeated endpoint visits at a shared corner.
+Handle `RepeatedCorner` in exhaustive separation matches and use
+`endpoint_relations()` to read every turn, including unresolved ones.
+
 Mixed schedules now accept quadratic pairs whose shared box boundary
 can only be reached at endpoints. The new `QuadraticBoundary` variant
 records every matching pair and its outgoing turn. Update exhaustive

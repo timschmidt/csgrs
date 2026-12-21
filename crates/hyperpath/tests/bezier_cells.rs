@@ -2330,3 +2330,316 @@ fn mixed_quadratic_boundary_preserves_early_exits() {
         }
     }
 }
+
+/// Two cubic loops touch only at the origin. Their outgoing rays
+/// are west and south versus east and north. The two cross-axis
+/// pairs have opposite turns. Each bounded walk encloses 27/20.
+#[test]
+fn mixed_closed_corners_retain_all_four_turns() {
+    use hyperpath::{
+        MixedCurveEndpointRelation::Contact,
+        MixedCurveEndpointTangentClass::{Clockwise, Collinear, CounterClockwise},
+        MixedCurveFragmentSeparationClass::RepeatedCorner,
+        arrange_line_segments_with_mixed_beziers as mixed,
+    };
+    for policy in POLICIES {
+        let loops = [
+            CubicBezier::new(p(0, 0), p(-3, 0), p(0, -3), p(0, 0)),
+            CubicBezier::new(p(0, 0), p(3, 0), p(0, 3), p(0, 0)),
+        ];
+        let report = mixed(&[], &[], &loops, &[], policy).unwrap();
+        assert_eq!(report.fragment_separations.len(), 1);
+        let graph = &report.cell_graph;
+        assert_eq!(graph.vertices.len(), 1);
+        assert_eq!(graph.vertices[0].outgoing_half_edges.len(), 4);
+        assert_eq!(graph.faces.len(), 3);
+        for face in &graph.faces {
+            let (count, area) = if face.class == Face::Bounded {
+                (1, rq(27, 10))
+            } else {
+                (2, rq(-27, 5))
+            };
+            assert_eq!(face.half_edges.len(), count);
+            assert_eq!(face.signed_area_twice, area);
+        }
+        let pair = &report.fragment_separations[0];
+        let relations = [
+            [Contact(Collinear), Contact(Clockwise)],
+            [Contact(CounterClockwise), Contact(Collinear)],
+        ];
+        assert_eq!(pair.class, RepeatedCorner { relations });
+        assert_eq!(pair.endpoint_relations(), Some(relations));
+        assert_eq!(pair.endpoint_tangent_class, Some(Collinear));
+    }
+}
+
+/// One cubic ray is nearly antiparallel to the quadratic. The
+/// other is horizontal and has a certified positive turn. The graph
+/// orders the rays by half-plane and retains both walks in either order.
+#[test]
+fn mixed_closed_corners_preserve_uncertainty_on_reversal() {
+    use hyperpath::{
+        MixedCurveEndpointRelation::{Contact, Distinct, UndecidableTurn},
+        MixedCurveEndpointTangentClass::CounterClockwise,
+        MixedCurveFragmentEndpoint::{End, Start},
+        arrange_line_segments_with_mixed_beziers as mixed,
+    };
+    for policy in POLICIES {
+        for reverse in [false, true] {
+            let q = QuadraticBezier::new(
+                p(0, 0),
+                Point2::new(r(-1), -r(1) - hidden_positive()),
+                p(-2, -3),
+            );
+            let (a, b) = if reverse {
+                (p(1, 1), p(1, 0))
+            } else {
+                (p(1, 0), p(1, 1))
+            };
+            let c = CubicBezier::new(p(0, 0), a, b, p(0, 0));
+            let report = mixed(&[], &[q], &[c], &[], policy).unwrap();
+            check_faces(&report.cell_graph, rq(3, 10));
+            let pair = &report.fragment_separations[0];
+            let mut first = [Contact(CounterClockwise), UndecidableTurn];
+            if reverse {
+                first.reverse();
+            }
+            assert_eq!(pair.endpoint_relations(), Some([first, [Distinct; 2]]));
+            assert_eq!(pair.left_endpoint, Some(Start));
+            assert_eq!(pair.right_endpoint, Some(if reverse { End } else { Start }));
+            assert_eq!(pair.endpoint_tangent_class, Some(CounterClockwise));
+        }
+    }
+}
+
+/// A retraced diagonal has two parameter visits but no graph edge.
+/// Its two turns against the north and east departures of a cubic
+/// remain available for replay at the common vertex.
+#[test]
+fn mixed_closed_corners_keep_retraced_visits_outside_the_cell_graph() {
+    use hyperpath::{
+        MixedCurveEndpointRelation::Contact,
+        MixedCurveEndpointTangentClass::{Clockwise, CounterClockwise},
+        arrange_line_segments_with_mixed_beziers as mixed,
+    };
+    for policy in POLICIES {
+        let q = QuadraticBezier::new(p(0, 0), p(-1, -1), p(0, 0));
+        let c = CubicBezier::new(p(0, 0), p(3, 0), p(0, 3), p(0, 0));
+        let report = mixed(&[], &[q], &[c], &[], policy).unwrap();
+        let expected = [Contact(CounterClockwise), Contact(Clockwise)];
+        assert_eq!(
+            report.fragment_separations[0].endpoint_relations(),
+            Some([expected; 2])
+        );
+        assert_eq!(report.cell_graph.edges.len(), 1);
+        check_faces(&report.cell_graph, rq(27, 10));
+    }
+}
+
+/// Both departures along the returning diagonal have the same
+/// unresolved determinant. Position alone cannot supply a turn.
+#[test]
+fn mixed_closed_corners_require_a_certified_turn() {
+    use hyperpath::{
+        LineMixedBezierArrangementError::UndecidablePointEquality,
+        arrange_line_segments_with_mixed_beziers as mixed,
+    };
+    for policy in POLICIES {
+        let q = QuadraticBezier::new(
+            p(0, 0),
+            Point2::new(r(-1), -r(1) - hidden_positive()),
+            p(-2, -3),
+        );
+        let c = CubicBezier::new(p(0, 0), p(1, 1), p(1, 1), p(0, 0));
+        assert_eq!(
+            mixed(&[], &[q], &[c], &[], policy).unwrap_err(),
+            UndecidablePointEquality
+        );
+    }
+}
+
+/// A single contact at end/start, an axis gap, two chord endpoints
+/// and same-source fragments have distinct evidence. Only the last
+/// case makes no assertion about endpoint incidence.
+#[test]
+fn mixed_endpoint_relations_cover_ordinary_separations() {
+    use hyperpath::{
+        MixedCurveEndpointRelation::{Contact, Distinct},
+        MixedCurveEndpointTangentClass::{Clockwise, Collinear, CounterClockwise},
+        arrange_line_segments_with_mixed_beziers as mixed,
+    };
+    for policy in POLICIES {
+        let q = QuadraticBezier::new(p(0, 0), p(2, 2), p(4, 0));
+        let pair = [q.clone(), QuadraticBezier::new(p(4, 0), p(6, -2), p(8, 0))];
+        let report = mixed(&[], &pair, &[], &[], policy).unwrap();
+        let mut corner = report.fragment_separations[0].clone();
+        assert_eq!(
+            corner.endpoint_relations(),
+            Some([[Distinct; 2], [Contact(Collinear), Distinct]])
+        );
+        corner.left_endpoint = None;
+        assert_eq!(corner.endpoint_relations(), None);
+        let gap = [q.clone(), QuadraticBezier::new(p(5, 0), p(6, 2), p(8, 0))];
+        let report = mixed(&[], &gap, &[], &[], policy).unwrap();
+        assert_eq!(
+            report.fragment_separations[0].endpoint_relations(),
+            Some([[Distinct; 2]; 2])
+        );
+        let caps = [lens_cap(1, r(1), policy), lens_cap(-1, r(1), policy)];
+        let report = mixed(&[], &[], &[], &caps, policy).unwrap();
+        assert_eq!(
+            report.fragment_separations[0].endpoint_relations(),
+            Some([
+                [Distinct, Contact(Clockwise)],
+                [Contact(CounterClockwise), Distinct]
+            ])
+        );
+        let cut = LinePathSegment::new(p(2, -1), p(2, 2), policy).unwrap();
+        let report = mixed(&[cut], &[q], &[], &[], policy).unwrap();
+        assert_eq!(report.fragment_separations[0].endpoint_relations(), None);
+    }
+}
+
+/// A conic ending at the origin has a stationary endpoint when its
+/// middle weight vanishes. Its outgoing chord points southwest.
+/// The returning cubic supplies two separate left visits.
+#[test]
+fn mixed_closed_corners_use_stationary_conic_direction_at_end() {
+    use hyperpath::{
+        MixedCurveEndpointRelation::{Contact, Distinct},
+        MixedCurveEndpointTangentClass::{Clockwise, CounterClockwise},
+        MixedCurveFragmentEndpoint::{End, Start},
+        arrange_line_segments_with_mixed_beziers as mixed,
+    };
+    for policy in POLICIES {
+        let c = CubicBezier::new(p(0, 0), p(3, 0), p(0, 3), p(0, 0));
+        let w = RationalQuadraticBezier::new(p(-2, -2), p(17, 23), p(0, 0), r(0), policy).unwrap();
+        let report = mixed(&[], &[], &[c], &[w], policy).unwrap();
+        let pair = &report.fragment_separations[0];
+        assert_eq!(
+            pair.endpoint_relations(),
+            Some([
+                [Distinct, Contact(Clockwise)],
+                [Distinct, Contact(CounterClockwise)]
+            ])
+        );
+        assert_eq!(
+            (pair.left_endpoint, pair.right_endpoint),
+            (Some(Start), Some(End))
+        );
+        check_faces(&report.cell_graph, rq(27, 10));
+    }
+}
+
+/// Bisect the first of two arches in every family. Fragment 1
+/// belongs to input 0 and fragment 2 belongs to input 1. Identical
+/// numeric indices in different families never establish siblings.
+#[test]
+fn mixed_endpoint_relations_keep_source_indices_after_splitting() {
+    use hyperpath::{
+        ArcDirection, ExplicitCircularArc, MixedCurveEndpointRelation::Distinct,
+        MixedCurveFragmentRef as F, MixedCurveFragmentSeparationClass as Class,
+        MixedCurveSourceRef as S, arrange_line_segments_with_mixed_curves as mixed,
+    };
+    for policy in POLICIES {
+        let cuts =
+            [0, 20, 40, 60].map(|x| LinePathSegment::new(p(x, -1), p(x, 5), policy).unwrap());
+        let arcs = [0, 10].map(|x| {
+            ExplicitCircularArc::new(
+                p(x, 0),
+                r(3),
+                p(x - 3, 0),
+                p(x + 3, 0),
+                ArcDirection::Cw,
+                policy,
+            )
+            .unwrap()
+        });
+        let qs = [20, 30].map(|x| QuadraticBezier::new(p(x - 3, 0), p(x, 4), p(x + 3, 0)));
+        let cs =
+            [40, 50].map(|x| CubicBezier::new(p(x - 3, 0), p(x - 1, 4), p(x + 1, 4), p(x + 3, 0)));
+        let ws = [60, 70].map(|x| {
+            RationalQuadraticBezier::new(p(x - 3, 0), p(x, 4), p(x + 3, 0), r(1), policy).unwrap()
+        });
+        let report = mixed(&cuts, &arcs, &qs, &cs, &ws, policy).unwrap();
+        let mut expected = Vec::new();
+        for (fragment, source) in [
+            (
+                F::ExplicitArc as fn(usize) -> F,
+                S::ExplicitArc as fn(usize) -> S,
+            ),
+            (F::Quadratic, S::Quadratic),
+            (F::Cubic, S::Cubic),
+            (F::RationalQuadratic, S::RationalQuadratic),
+        ] {
+            expected.extend([
+                (fragment(0), source(0)),
+                (fragment(1), source(0)),
+                (fragment(2), source(1)),
+            ]);
+        }
+        assert_eq!(
+            report
+                .fragment_envelopes
+                .iter()
+                .map(|e| (e.fragment, e.source))
+                .collect::<Vec<_>>(),
+            expected
+        );
+        let mut pairs = report.fragment_separations.iter();
+        for (i, &left) in expected.iter().enumerate() {
+            for &right in &expected[i + 1..] {
+                let pair = pairs.next().unwrap();
+                assert_eq!((pair.left, pair.left_source), left);
+                assert_eq!((pair.right, pair.right_source), right);
+                if left.1 == right.1 {
+                    assert_eq!(pair.class, Class::SameSourceSibling);
+                    assert_eq!(pair.endpoint_relations(), None);
+                } else {
+                    assert_eq!(pair.class, Class::LeftBeforeRightX);
+                    assert_eq!(pair.endpoint_relations(), Some([[Distinct; 2]; 2]));
+                }
+            }
+        }
+        assert!(pairs.next().is_none());
+    }
+}
+
+/// The four corner turns require three more determinants than the
+/// single witness. Endpoint identity comes from the box construction,
+/// so point equality still has the original four x and eleven xy calls.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn mixed_closed_corners_reuse_endpoint_identity() {
+    use hyperpath::arrange_line_segments_with_mixed_beziers as mixed;
+    use hyperreal::dispatch_trace;
+    let loops = [
+        CubicBezier::new(p(0, 0), p(-3, 0), p(0, -3), p(0, 0)),
+        CubicBezier::new(p(0, 0), p(3, 0), p(0, 3), p(0, 0)),
+    ];
+    for policy in POLICIES {
+        dispatch_trace::reset();
+        let report =
+            dispatch_trace::with_recording(|| mixed(&[], &[], &loops, &[], policy)).unwrap();
+        assert_eq!(report.cell_graph.faces.len(), 3);
+        let trace = dispatch_trace::take_trace();
+        let comparisons: Vec<_> = trace
+            .dispatch
+            .iter()
+            .filter(|row| {
+                row.layer == "hyperlimit"
+                    && matches!(row.operation, "compare_reals" | "point2_equal")
+            })
+            .map(|row| (row.operation, row.path, row.count))
+            .collect();
+        assert_eq!(
+            comparisons,
+            [
+                ("compare_reals", "exact-rational", 2754),
+                ("point2_equal", "exact-rational-x", 4),
+                ("point2_equal", "exact-rational-xy", 11)
+            ]
+        );
+        assert_eq!(trace.correlation_summary().approximation_events, 0);
+    }
+}

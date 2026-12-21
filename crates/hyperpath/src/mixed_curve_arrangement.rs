@@ -166,8 +166,17 @@ pub enum MixedCurveSourceRef {
 pub enum MixedCurveFragmentSeparationClass {
     /// Both fragments are exact sub-fragments of the same original curve.
     SameSourceSibling,
-    /// Distinct-source boxes meet at one exact shared fragment endpoint.
+    /// Distinct-source boxes meet at a corner shared by just one pair
+    /// of fragment endpoints.
     EndpointContact,
+    /// At least one fragment starts and ends at the shared box corner.
+    /// The boxes exclude any other shared point. At least one pair
+    /// has a certified turn. The graph separately checks angular order.
+    RepeatedCorner {
+        /// Left endpoint by right endpoint, each in start, end order.
+        /// Equal coordinates can have distinct outgoing directions.
+        relations: [[MixedCurveEndpointRelation; 2]; 2],
+    },
     /// Two polynomial or rational quadratic fragments lie on opposite
     /// sides of a common box boundary. Only endpoints reach it on either
     /// fragment. All endpoint pairs were checked, even if none coincide.
@@ -213,11 +222,27 @@ pub enum MixedCurveEndpointTangentClass {
     Collinear,
 }
 
-/// Admission record for a pair of non-line fragments. Inspect `class`
-/// before interpreting the optional endpoint fields. A corner contact
-/// uses those fields. [Quadratic boundary](MixedCurveFragmentSeparationClass::QuadraticBoundary)
-/// evidence stores all turns in the class itself. Siblings record only
-/// common provenance, with no disjointness or self-intersection claim.
+/// Certified incidence of two fragment endpoints, with the outgoing
+/// direction comparison kept separate from equality of position.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MixedCurveEndpointRelation {
+    /// The endpoint positions differ.
+    Distinct,
+    /// The endpoints coincide and their outgoing turn is certified.
+    Contact(
+        /// Orientation from the left departure to the right departure.
+        MixedCurveEndpointTangentClass,
+    ),
+    /// The endpoints coincide but the outgoing turn could not be
+    /// certified. This supplies no evidence of collinearity.
+    UndecidableTurn,
+}
+
+/// Admission record for a pair of non-line fragments. Use
+/// [`Self::endpoint_relations`] to inspect all endpoint pairs. The
+/// three optional fields retain one witness for an isolated corner.
+/// Siblings record only common provenance, with no disjointness or
+/// self-intersection claim.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MixedCurveFragmentSeparation {
     /// Left non-line fragment in report fragment-index space.
@@ -228,14 +253,63 @@ pub struct MixedCurveFragmentSeparation {
     pub left_source: MixedCurveSourceRef,
     /// Original curve source of `right`.
     pub right_source: MixedCurveSourceRef,
-    /// Endpoint on `left` when `class == EndpointContact`.
+    /// Left endpoint of the first certified corner turn in traversal order.
     pub left_endpoint: Option<MixedCurveFragmentEndpoint>,
-    /// Endpoint on `right` when `class == EndpointContact`.
+    /// Right endpoint of that corner turn.
     pub right_endpoint: Option<MixedCurveFragmentEndpoint>,
-    /// Outgoing tangent orientation when `class == EndpointContact`.
+    /// First certified corner turn. Quadratic boundary turns reside in the class.
     pub endpoint_tangent_class: Option<MixedCurveEndpointTangentClass>,
     /// Certified reason this pair was accepted.
     pub class: MixedCurveFragmentSeparationClass,
+}
+
+impl MixedCurveFragmentSeparation {
+    /// Read the four endpoint relations without rerunning predicates.
+    /// Index by left then right fragment, using 0 for start and 1 for
+    /// end. Sibling evidence and incomplete single-corner records give
+    /// `None`. This does not enumerate interior parameter visits or
+    /// validate edits to public fields.
+    ///
+    /// Two loops can share a vertex with four different pairs of rays.
+    ///
+    /// ```
+    /// use hyperlimit::{Point2, PredicatePolicy};
+    /// use hyperpath::{
+    ///     CubicBezier, MixedCurveEndpointRelation::Contact,
+    ///     MixedCurveEndpointTangentClass::{Clockwise, Collinear, CounterClockwise},
+    ///     arrange_line_segments_with_mixed_beziers,
+    /// };
+    /// let p = |x: i64, y: i64| Point2::new(x.into(), y.into());
+    /// let loops = [
+    ///     CubicBezier::new(p(0, 0), p(-3, 0), p(0, -3), p(0, 0)),
+    ///     CubicBezier::new(p(0, 0), p(3, 0), p(0, 3), p(0, 0)),
+    /// ];
+    /// let report = arrange_line_segments_with_mixed_beziers(
+    ///     &[], &[], &loops, &[], PredicatePolicy::STRICT,
+    /// ).unwrap();
+    /// let visits = report.fragment_separations[0].endpoint_relations().unwrap();
+    /// assert_eq!(visits[0], [Contact(Collinear), Contact(Clockwise)]);
+    /// assert_eq!(visits[1], [Contact(CounterClockwise), Contact(Collinear)]);
+    /// ```
+    pub fn endpoint_relations(&self) -> Option<[[MixedCurveEndpointRelation; 2]; 2]> {
+        use MixedCurveEndpointRelation::{Contact, Distinct};
+        use MixedCurveFragmentSeparationClass::*;
+        let mut pairs = [[Distinct; 2]; 2];
+        match self.class {
+            SameSourceSibling => return None,
+            EndpointContact => {
+                let index = |end| usize::from(end == MixedCurveFragmentEndpoint::End);
+                pairs[index(self.left_endpoint?)][index(self.right_endpoint?)] =
+                    Contact(self.endpoint_tangent_class?);
+            }
+            RepeatedCorner { relations } => return Some(relations),
+            QuadraticBoundary { turns, .. } => {
+                return Some(turns.map(|row| row.map(|turn| turn.map_or(Distinct, Contact))));
+            }
+            LeftBeforeRightX | RightBeforeLeftX | LeftBelowRightY | RightBelowLeftY => {}
+        }
+        Some(pairs)
+    }
 }
 
 /// Exact coordinate extrema used for cross-source separation. Arcs include cardinal points
@@ -439,8 +513,10 @@ pub fn arrange_line_segments_with_mixed_beziers(
 /// quadratic space in the fragment count on success. A
 /// [quadratic boundary](MixedCurveFragmentSeparationClass::QuadraticBoundary)
 /// record can describe zero, one or multiple endpoint contacts.
-/// The directions must have a certified turn even when a face
-/// integral or its sign remains unresolved.
+/// At a shared box corner one certified turn suffices for pair
+/// admission. Check the other endpoint relations for unresolved
+/// turns on returning fragments. Ordering the graph and deciding
+/// face areas are separate steps.
 pub fn arrange_line_segments_with_mixed_curves(
     lines: &[LinePathSegment],
     arcs: &[ExplicitCircularArc],
@@ -821,12 +897,14 @@ fn build_line_fragments(
 struct FragmentBox {
     /// Family and index in the emitted fragment array.
     source: MixedCurveFragmentRef,
-    /// Family and index in the original input array.
-    owner: MixedCurveSourceRef,
+    /// Position in the input array of the same family as `source`.
+    owner_index: usize,
     /// Affine image at the beginning of the fragment.
     start: Point2,
     /// Affine image at the end of the fragment.
     end: Point2,
+    /// Both endpoint coordinates compared equal before adding extrema.
+    equal_endpoints: bool,
     /// Forward initial tangent up to positive scale, possibly zero.
     start_tangent: Point2,
     /// Forward terminal tangent before reversal for contact tests.
@@ -842,6 +920,21 @@ struct FragmentBox {
 }
 
 impl FragmentBox {
+    /// Splitting preserves the input family. Only the index changes
+    /// between the fragment array and the authored curve array.
+    fn owner(&self) -> MixedCurveSourceRef {
+        match self.source {
+            MixedCurveFragmentRef::ExplicitArc(_) => {
+                MixedCurveSourceRef::ExplicitArc(self.owner_index)
+            }
+            MixedCurveFragmentRef::Quadratic(_) => MixedCurveSourceRef::Quadratic(self.owner_index),
+            MixedCurveFragmentRef::Cubic(_) => MixedCurveSourceRef::Cubic(self.owner_index),
+            MixedCurveFragmentRef::RationalQuadratic(_) => {
+                MixedCurveSourceRef::RationalQuadratic(self.owner_index)
+            }
+        }
+    }
+
     /// Attach both forward derivatives without disturbing the extrema or endpoints.
     fn with_tangents(mut self, start_tangent: Point2, end_tangent: Point2) -> Self {
         self.start_tangent = start_tangent;
@@ -856,7 +949,7 @@ impl MixedCurveFragmentEnvelope {
     fn from_box(fragment_box: &FragmentBox) -> Self {
         Self {
             fragment: fragment_box.source,
-            source: fragment_box.owner,
+            source: fragment_box.owner(),
             start: fragment_box.start.clone(),
             end: fragment_box.end.clone(),
             x_min: fragment_box.x_min.clone(),
@@ -867,8 +960,8 @@ impl MixedCurveFragmentEnvelope {
     }
 }
 
-/// Compute bounds in arc, quadratic, cubic and conic order. Replace temporary indices with
-/// the report and input indices before any pair check.
+/// Compute bounds in arc, quadratic, cubic and conic order. Indices
+/// restart at zero in each family of emitted fragments.
 fn build_curve_fragment_boxes(
     arcs: &[ExplicitArcArrangementFragment],
     quadratics: &[QuadraticBezierRealFragment],
@@ -878,32 +971,16 @@ fn build_curve_fragment_boxes(
 ) -> Result<Vec<FragmentBox>, LineMixedBezierArrangementError> {
     let mut boxes = Vec::new();
     for (index, fragment) in arcs.iter().enumerate() {
-        boxes.push(FragmentBox {
-            source: MixedCurveFragmentRef::ExplicitArc(index),
-            owner: MixedCurveSourceRef::ExplicitArc(fragment.source_arc),
-            ..box_from_explicit_arc(fragment, policy)?
-        });
+        boxes.push(box_from_explicit_arc(index, fragment, policy)?);
     }
     for (index, fragment) in quadratics.iter().enumerate() {
-        boxes.push(FragmentBox {
-            source: MixedCurveFragmentRef::Quadratic(index),
-            owner: MixedCurveSourceRef::Quadratic(fragment.source_curve),
-            ..box_from_quadratic_fragment(fragment, policy)?
-        });
+        boxes.push(box_from_quadratic_fragment(index, fragment, policy)?);
     }
     for (index, fragment) in cubics.iter().enumerate() {
-        boxes.push(FragmentBox {
-            source: MixedCurveFragmentRef::Cubic(index),
-            owner: MixedCurveSourceRef::Cubic(fragment.source_curve),
-            ..box_from_cubic_fragment(fragment, policy)?
-        });
+        boxes.push(box_from_cubic_fragment(index, fragment, policy)?);
     }
     for (index, fragment) in conics.iter().enumerate() {
-        boxes.push(FragmentBox {
-            source: MixedCurveFragmentRef::RationalQuadratic(index),
-            owner: MixedCurveSourceRef::RationalQuadratic(fragment.source_curve),
-            ..box_from_conic_fragment(fragment, policy)?
-        });
+        boxes.push(box_from_conic_fragment(index, fragment, policy)?);
     }
     Ok(boxes)
 }
@@ -928,7 +1005,7 @@ fn validate_curve_fragment_separation(
             // isolated roots can split a conic or cubic into multiple native
             // fragments whose convex hull boxes still overlap at certified
             // same-source boundaries.
-            if boxes[left].owner == boxes[right].owner {
+            if boxes[left].owner() == boxes[right].owner() {
                 separations.push(fragment_separation(
                     &boxes[left],
                     &boxes[right],
@@ -978,8 +1055,8 @@ fn fragment_separation(
     MixedCurveFragmentSeparation {
         left: left.source,
         right: right.source,
-        left_source: left.owner,
-        right_source: right.owner,
+        left_source: left.owner(),
+        right_source: right.owner(),
         left_endpoint,
         right_endpoint,
         endpoint_tangent_class,
@@ -998,11 +1075,17 @@ fn fragment_separation(
 /// `Arrangement_on_surface_2`; no sampled angle or approximate tessellation is
 /// allowed to shrink the box.
 fn box_from_explicit_arc(
+    index: usize,
     fragment: &ExplicitArcArrangementFragment,
     policy: PredicatePolicy,
 ) -> Result<FragmentBox, LineMixedBezierArrangementError> {
     let arc = &fragment.arc;
-    let mut hull = box_from_points([arc.start(), arc.end()], policy)?;
+    let mut hull = box_from_endpoints(
+        MixedCurveFragmentRef::ExplicitArc(index),
+        fragment.source_arc,
+        [arc.start(), arc.end()],
+        policy,
+    )?;
     let center = arc.center();
     let radius = arc.radius();
     let cardinal_points = [
@@ -1025,23 +1108,23 @@ fn box_from_explicit_arc(
             }
         }
     }
-    hull.source = MixedCurveFragmentRef::ExplicitArc(usize::MAX);
-    hull.owner = MixedCurveSourceRef::ExplicitArc(usize::MAX);
-    hull.start = arc.start().clone();
-    hull.end = arc.end().clone();
-    hull.start_tangent = arc.start_tangent();
-    hull.end_tangent = arc.end_tangent();
-    Ok(hull)
+    Ok(hull.with_tangents(arc.start_tangent(), arc.end_tangent()))
 }
 
 /// Extend the endpoint box by the in-domain stationary points of each coordinate. Reject
 /// unresolved derivative degree, membership or ordering.
 fn box_from_quadratic_fragment(
+    index: usize,
     fragment: &QuadraticBezierRealFragment,
     policy: PredicatePolicy,
 ) -> Result<FragmentBox, LineMixedBezierArrangementError> {
     let curve = &fragment.curve;
-    let mut hull = box_from_points([curve.start(), curve.end()], policy)?;
+    let mut hull = box_from_endpoints(
+        MixedCurveFragmentRef::Quadratic(index),
+        fragment.source_curve,
+        [curve.start(), curve.end()],
+        policy,
+    )?;
     for root in quadratic_coordinate_extrema_parameters(curve, Coordinate::X, policy)? {
         update_box_with_point(&mut hull, &eval_quadratic_at_real(curve, &root), policy)?;
     }
@@ -1064,11 +1147,17 @@ fn box_from_quadratic_fragment(
 /// object/predicate split and the Bernstein hodograph construction described
 /// by Farouki, *Pythagorean Hodograph Curves* (2008).
 fn box_from_cubic_fragment(
+    index: usize,
     fragment: &CubicBezierRealFragment,
     policy: PredicatePolicy,
 ) -> Result<FragmentBox, LineMixedBezierArrangementError> {
     let curve = &fragment.curve;
-    let mut hull = box_from_points([curve.start(), curve.end()], policy)?;
+    let mut hull = box_from_endpoints(
+        MixedCurveFragmentRef::Cubic(index),
+        fragment.source_curve,
+        [curve.start(), curve.end()],
+        policy,
+    )?;
     for root in cubic_coordinate_extrema_parameters(curve, Coordinate::X, policy)? {
         update_box_with_point(&mut hull, &eval_cubic_real(curve, &root), policy)?;
     }
@@ -1089,12 +1178,18 @@ fn box_from_cubic_fragment(
 /// form is the standard rational Bezier hodograph relation described by
 /// Farouki, *Pythagorean Hodograph Curves* (2008).
 fn box_from_conic_fragment(
+    index: usize,
     fragment: &RationalQuadraticBezierRealFragment,
     policy: PredicatePolicy,
 ) -> Result<FragmentBox, LineMixedBezierArrangementError> {
     let start = affine_homogeneous_point(&fragment.start_control, policy)?;
     let end = affine_homogeneous_point(&fragment.end_control, policy)?;
-    let mut hull = box_from_points([&start, &end], policy)?;
+    let mut hull = box_from_endpoints(
+        MixedCurveFragmentRef::RationalQuadratic(index),
+        fragment.source_curve,
+        [&start, &end],
+        policy,
+    )?;
     for root in conic_coordinate_extrema_parameters(fragment, Coordinate::X, policy)? {
         update_box_with_point(
             &mut hull,
@@ -1115,25 +1210,26 @@ fn box_from_conic_fragment(
     ))
 }
 
-/// Seed bounds from a nonempty list in traversal order. Callers replace the placeholder
-/// indices and zero derivatives before pair checks.
-fn box_from_points<const N: usize>(
-    points: [&Point2; N],
+/// Seed the box from the two endpoint images. Keep the equality
+/// proof before interior extrema can widen either interval.
+fn box_from_endpoints(
+    source: MixedCurveFragmentRef,
+    owner_index: usize,
+    [start, end]: [&Point2; 2],
     policy: PredicatePolicy,
 ) -> Result<FragmentBox, LineMixedBezierArrangementError> {
-    let mut x_min = points[0].x.clone();
-    let mut x_max = points[0].x.clone();
-    let mut y_min = points[0].y.clone();
-    let mut y_max = points[0].y.clone();
-    for point in points.iter().skip(1) {
-        update_min_max(&mut x_min, &mut x_max, &point.x, policy)?;
-        update_min_max(&mut y_min, &mut y_max, &point.y, policy)?;
-    }
+    let mut x_min = start.x.clone();
+    let mut x_max = start.x.clone();
+    let mut y_min = start.y.clone();
+    let mut y_max = start.y.clone();
+    let x = update_min_max(&mut x_min, &mut x_max, &end.x, policy)?;
+    let y = update_min_max(&mut y_min, &mut y_max, &end.y, policy)?;
     Ok(FragmentBox {
-        source: MixedCurveFragmentRef::Quadratic(usize::MAX),
-        owner: MixedCurveSourceRef::Quadratic(usize::MAX),
-        start: points[0].clone(),
-        end: points[N - 1].clone(),
+        source,
+        owner_index,
+        start: start.clone(),
+        end: end.clone(),
+        equal_endpoints: x == Ordering::Equal && y == Ordering::Equal,
         start_tangent: Point2::new(Real::zero(), Real::zero()),
         end_tangent: Point2::new(Real::zero(), Real::zero()),
         x_min,
@@ -1150,7 +1246,8 @@ fn update_box_with_point(
     policy: PredicatePolicy,
 ) -> Result<(), LineMixedBezierArrangementError> {
     update_min_max(&mut hull.x_min, &mut hull.x_max, &point.x, policy)?;
-    update_min_max(&mut hull.y_min, &mut hull.y_max, &point.y, policy)
+    update_min_max(&mut hull.y_min, &mut hull.y_max, &point.y, policy)?;
+    Ok(())
 }
 
 /// Select a scalar coordinate for an independent extrema calculation.
@@ -1454,25 +1551,26 @@ fn eval_cubic_real(curve: &CubicBezier, parameter: &Real) -> Point2 {
     )
 }
 
-/// Widen both ends of an axis range with a new scalar. Propagate either undecided
-/// comparison.
+/// Widen a coordinate range and return the new value's order
+/// relative to the original minimum. Propagate either undecided comparison.
 fn update_min_max(
     min: &mut Real,
     max: &mut Real,
     value: &Real,
     policy: PredicatePolicy,
-) -> Result<(), LineMixedBezierArrangementError> {
-    match compare_reals(value, min, policy).value() {
-        Some(Ordering::Less) => *min = value.clone(),
-        Some(Ordering::Equal | Ordering::Greater) => {}
-        None => return Err(LineMixedBezierArrangementError::UndecidablePointEquality),
+) -> Result<Ordering, LineMixedBezierArrangementError> {
+    let order = compare_reals(value, min, policy)
+        .value()
+        .ok_or(LineMixedBezierArrangementError::UndecidablePointEquality)?;
+    if order == Ordering::Less {
+        *min = value.clone();
     }
     match compare_reals(value, max, policy).value() {
         Some(Ordering::Greater) => *max = value.clone(),
         Some(Ordering::Equal | Ordering::Less) => {}
         None => return Err(LineMixedBezierArrangementError::UndecidablePointEquality),
     }
-    Ok(())
+    Ok(order)
 }
 
 /// Return the first certified strict gap in x then y order. Touching bounds need a corner
@@ -1514,6 +1612,9 @@ fn endpoint_separation(
                 .ok_or(LineMixedBezierArrangementError::UndecidablePointEquality)?
             {
                 if boxes_touch_only_at_corner(left, right, a, policy)? {
+                    if left.equal_endpoints || right.equal_endpoints {
+                        return repeated_corner(left, right, i, j, cubics, policy).map(Some);
+                    }
                     let turn = endpoint_tangent_class(
                         left,
                         endpoints[i],
@@ -1554,6 +1655,51 @@ fn endpoint_separation(
         None,
         None,
     )))
+}
+
+/// A common corner fixes the position. Endpoint equality on each
+/// fragment identifies every endpoint visit without more point comparisons.
+/// Keep the first certified turn as the corner witness. Other turns
+/// may be unresolved even when the rays lie in opposite half-planes.
+fn repeated_corner(
+    left: &FragmentBox,
+    right: &FragmentBox,
+    row: usize,
+    column: usize,
+    cubics: &[CubicBezierRealFragment],
+    policy: PredicatePolicy,
+) -> Result<MixedCurveFragmentSeparation, LineMixedBezierArrangementError> {
+    use MixedCurveEndpointRelation::{Contact, Distinct, UndecidableTurn};
+    use MixedCurveFragmentEndpoint::{End, Start};
+    let mut relations = [[Distinct; 2]; 2];
+    let mut witness = None;
+    for (i, a) in [Start, End].into_iter().enumerate() {
+        if i != row && !left.equal_endpoints {
+            continue;
+        }
+        for (j, b) in [Start, End].into_iter().enumerate() {
+            if j != column && !right.equal_endpoints {
+                continue;
+            }
+            relations[i][j] = match endpoint_tangent_class(left, a, right, b, cubics, policy) {
+                Ok(turn) => {
+                    witness.get_or_insert((a, b, turn));
+                    Contact(turn)
+                }
+                Err(LineMixedBezierArrangementError::UndecidablePointEquality) => UndecidableTurn,
+                Err(error) => return Err(error),
+            };
+        }
+    }
+    let (a, b, turn) = witness.ok_or(LineMixedBezierArrangementError::UndecidablePointEquality)?;
+    Ok(fragment_separation(
+        left,
+        right,
+        MixedCurveFragmentSeparationClass::RepeatedCorner { relations },
+        Some(a),
+        Some(b),
+        Some(turn),
+    ))
 }
 
 /// Find a common extremal coordinate attained only at endpoints on
@@ -1605,8 +1751,8 @@ fn quadratic_boundary_axis(
     Ok(None)
 }
 
-/// Classify the determinant of the two outgoing directions. A constant piece or unresolved
-/// sign prevents admission.
+/// Classify the determinant of the two outgoing directions. A constant
+/// piece or unresolved sign cannot supply a turn witness.
 fn endpoint_tangent_class(
     left: &FragmentBox,
     left_endpoint: MixedCurveFragmentEndpoint,
