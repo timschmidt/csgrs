@@ -48163,6 +48163,55 @@ Local evidence branch `rustdoc-constant-spans-tensor-overlaps-20261221` at
 `1f1f0c213d0f06ef90796593ea5a4d86c7c97a1c` retains `docs/evidence/2026-12-21-constant-spans-tensor-overlaps`
 (82 files, 363,986 bytes, digest `f7d21aeefe7b123d782d787d863587a06f0a6c8602ff6ba45d547bd1bc8877a4`).
 
+## Local key documentation and jerk ramp replay (21 December 2026)
+
+At `cc956e42d` the tracked-source check failed on the local `ROWS`
+constant in `crates/hyperpath/src/routing/jerk_schedule.rs`. Reviewed
+that file and `crates/hyperpath/tests/jerk_schedule_certainty.rs`
+throughout. Documented the replay order and corrected the whole-phase
+claim. Both midpoint bounds remain. When either endpoint acceleration
+has a zero rational scale, affine acceleration has one sign and the
+endpoint checks suffice. The integer stationary-point test now checks
+the nine or eleven rows and the names and positions of the retained
+feed bounds. No geometric decisions changed.
+
+Reviewed `scripts/coverage-lines/src/rustdoc_locals.rs` and
+`scripts/coverage-lines/README.md` throughout (P35–P37). Private Rustdoc
+omitted a compiled fixture's local keys and nested helper. The source
+checker also missed those declarations, even when comments were removed
+from copies of `HELD` in `crates/hyperreal/src/dispatch_trace.rs` and
+`CACHE` in `crates/perf-atlas/tests/resources.rs`. Parse the standard
+`thread_local!` spellings as statics, visiting initializer blocks at
+any scope. Tests retain the local replay case, key attributes, disabled
+declarations, optional final separator and an unreadable second key.
+The new checker found all five negative controls. An unreadable list
+returned 2 without a total.
+
+Across 3,438 tracked Rust paths the block check moved from 1,245/1,246
+to 1,248/1,248. A separate temporary pass starting at file scope found
+98,029 of 99,761 visited declarations with direct literal prose.
+For 1,729 out-of-line declarations, traced conventional and explicit
+paths to 1,425 distinct files with nonblank inner docs. Checked the
+17 sibling collisions against their parents and two nested HyperBREP
+test modules against the inline module. Three Voxelis doctest modules
+expanded to their respective package READMEs. These are source and
+attachment checks only. Alias resolution, other macro bodies, crate
+roots, configuration coverage and semantic review remain separate.
+
+Passed host package tests, the LLVM fixture, strict Clippy, formatting,
+private docs and all seven expanded checker tests. Hyperpath passed
+eight jerk tests with all features and without defaults, 22 filtered
+primitive cases, doctests, strict focused Clippy, formatting and eight
+expanded test checks. Both library builds had 63/63 authored items
+documented in the ramp file. All 1,241 library items without direct
+text were derived members. Rendered checks covered 1,235 private and
+1,068 public methods per build. Three Voxelis package doctest suites
+passed. Full workflows waived.
+
+Local evidence branch `rustdoc-local-keys-jerk-replay-20261221` at
+`4328859c19160acae1c3580ffc2c3945c8b89e1b` retains `docs/evidence/2026-12-21-local-keys-jerk-replay`
+(53 files, 204,978 bytes, digest `421721dae489c37736b3eaca45707401242c7e6c06345d943ef3f8327d20b2fb`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

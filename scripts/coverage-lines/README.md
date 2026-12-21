@@ -67,8 +67,15 @@ indicates an input or parse error.
 
 The scan includes disabled branches, local functions, constants, statics,
 types, fields, variants, modules, associated items, foreign declarations
-and macro definitions. It skips local variable bindings, imports and macro
-token bodies. It cannot evaluate conditional or computed documentation.
-Check those cases and generated items in the relevant compiler expansions
-and private Rustdoc builds. A literal comment still needs semantic review.
+and macro definitions. It reads each static inside `thread_local!`,
+`std::thread_local!` and `::std::thread_local!` as a separate declaration.
+Place the key's documentation inside the invocation, directly above the
+static. The scan also visits blocks inside module-level key initializers.
+An unreadable key list invalidates the scan.
+
+The checker matches these paths by spelling. It cannot resolve aliases or
+shadowing. It skips local variable bindings, imports and other macro token
+bodies, and cannot evaluate conditional or computed documentation. Check
+those cases and generated items in the relevant compiler expansions and
+private Rustdoc builds. A literal comment still needs semantic review.
 The default executable remains the LLVM line reporter.

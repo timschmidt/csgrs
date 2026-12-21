@@ -2,9 +2,11 @@
 //!
 //! Private Rustdoc omits function-local items. Parse the original files so
 //! disabled branches and nested declarations remain visible. This pass
-//! cannot expand macros or evaluate attribute expressions. Review those
-//! separately alongside the compiler's output.
+//! reads the declaration syntax of `thread_local!` but cannot expand macros
+//! or evaluate attribute expressions. Review those separately alongside the
+//! compiler's output.
 
+use proc_macro2::{Punct, Spacing, TokenTree};
 use std::{
     fs,
     io::{self, Read},
@@ -24,6 +26,8 @@ struct Audit {
     total: usize,
     /// One-based source line, column and name for each gap.
     missing: Vec<(usize, usize, String)>,
+    /// First unreadable key declaration, which invalidates the file's counts.
+    error: Option<syn::Error>,
 }
 
 /// Accept nonblank doc comments or unconditional literal doc attributes.
@@ -48,6 +52,7 @@ impl Audit {
             in_block: false,
             total: 0,
             missing: Vec::new(),
+            error: None,
         }
     }
 
@@ -111,10 +116,43 @@ impl<'ast> Visit<'ast> for Audit {
         visit_foreign_item_type: ForeignItemType,
     }
 
-    /// Inspect macro definitions. Invocations require a separate expansion pass.
+    /// Count the definition itself without treating its template as Rust items.
     fn visit_item_macro(&mut self, node: &'ast syn::ItemMacro) {
         if let Some(id) = &node.ident {
             self.check(id, id.span(), &node.attrs);
+        } else {
+            self.visit_macro(&node.mac);
+        }
+    }
+
+    /// Visit each key at the invocation's scope, including blocks inside
+    /// module-level initializers. Match source paths without resolving imports.
+    fn visit_macro(&mut self, node: &'ast syn::Macro) {
+        let mut path = node.path.segments.iter();
+        let keys = match (path.next(), path.next(), path.next()) {
+            (Some(name), None, None) => name.ident == "thread_local",
+            (Some(ns), Some(name), None) => ns.ident == "std" && name.ident == "thread_local",
+            _ => false,
+        };
+        if !keys || self.error.is_some() {
+            return;
+        }
+
+        // The macro accepts a final key without the semicolon required by ItemStatic.
+        let mut tokens = node.tokens.clone();
+        if !tokens.is_empty()
+            && !matches!(tokens.clone().into_iter().last(), Some(TokenTree::Punct(p)) if p.as_char() == ';')
+        {
+            tokens.extend([TokenTree::Punct(Punct::new(';', Spacing::Alone))]);
+        }
+        let parse = |input: syn::parse::ParseStream<'_>| {
+            while !input.is_empty() {
+                self.visit_item_static(&input.parse::<syn::ItemStatic>()?);
+            }
+            Ok(())
+        };
+        if let Err(error) = syn::parse::Parser::parse2(parse, tokens) {
+            self.error.get_or_insert(error);
         }
     }
 
@@ -146,6 +184,12 @@ fn scan(paths: &str) -> Result<bool, String> {
             .map_err(|e| format!("{path:?}:{}: {e}", e.span().start().line))?;
         let mut audit = Audit::new();
         audit.visit_file(&file);
+        if let Some(error) = audit.error {
+            return Err(format!(
+                "{path:?}:{}: thread_local!: {error}",
+                error.span().start().line
+            ));
+        }
         total += audit.total;
         missing += audit.missing.len();
         for (line, column, name) in audit.missing {
@@ -186,6 +230,7 @@ mod tests {
     fn inspect(source: &str) -> (usize, Vec<String>) {
         let mut audit = Audit::new();
         audit.visit_file(&syn::parse_file(source).unwrap());
+        assert!(audit.error.is_none());
         (
             audit.total,
             audit.missing.into_iter().map(|(_, _, name)| name).collect(),
@@ -247,6 +292,61 @@ mod tests {
             gaps,
             ["S", "T", "E", "get", "E", "get", "read", "flag", "make"]
         );
+    }
+
+    /// Each key owns its attributes. The final semicolon is optional.
+    /// A documented key still needs prose on functions in its initializer.
+    #[test]
+    fn thread_local_keys_and_initializers() {
+        let (count, gaps) = inspect(
+            r#"
+            std::thread_local! {
+                static OUTER: u8 = { const INNER: u8 = 1; INNER };
+            }
+            fn run() {
+                thread_local! {
+                    /// Initializer calls a local function.
+                    static A: u8 = { fn first() -> u8 { 1 } first() };
+                    static B: u8 = const { 2 }
+                }
+                ::std::thread_local!(static C: u8 = 3;);
+                #[cfg(any())]
+                std::thread_local! { #[doc(hidden)] pub(crate) static D: u8 = 4; }
+                another::thread_local! { unknown syntax }
+                macro_rules! outer { () => { thread_local! { static E: u8 = 5; } } }
+            }
+        "#,
+        );
+        assert_eq!(count, 7);
+        assert_eq!(gaps, ["INNER", "first", "B", "C", "D", "outer"]);
+    }
+
+    /// A readable prefix cannot establish coverage of an unreadable key list.
+    #[test]
+    fn unreadable_thread_local_invalidates_counts() {
+        let mut audit = Audit::new();
+        audit.visit_file(&syn::parse_quote! {
+            fn run() { thread_local! { static A: u8 = 1; static B: u8 = ; } }
+        });
+        assert!(audit.error.is_some());
+    }
+
+    /// A block-local replay schema needs its own description even inside
+    /// a documented function. Keep both uses of the same name distinct.
+    #[test]
+    fn local_replay_rows_require_attached_prose() {
+        let (count, gaps) = inspect(
+            r#"
+            /// Check the replay.
+            fn satisfied() { const ROWS: [Kind; 2] = [Bound, Equality]; }
+            fn other() {
+                /// This replay starts with an equality.
+                const ROWS: [Kind; 2] = [Equality, Bound];
+            }
+        "#,
+        );
+        assert_eq!(count, 2);
+        assert_eq!(gaps, ["ROWS"]);
     }
 
     /// Metadata, conditional text and unevaluated expressions cannot close gaps.

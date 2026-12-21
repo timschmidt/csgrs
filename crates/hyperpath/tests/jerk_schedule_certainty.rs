@@ -112,6 +112,7 @@ fn jerk_ramp_replay_certifies_the_entire_quadratic_feed_range() {
 
 /// Checks the public verdict against an independent stationary-point calculation
 /// for constant, monotone and reversing accelerations on integer-length lines.
+/// Only an exact zero endpoint in this integer grid omits the two interior rows.
 #[test]
 fn quadratic_feed_replay_agrees_with_the_exact_stationary_point() {
     for a0 in -2_i64..=2 {
@@ -151,6 +152,14 @@ fn quadratic_feed_replay_agrees_with_the_exact_stationary_point() {
                         PredicatePolicy::STRICT,
                     )
                     .unwrap();
+                    let rows = &report.spans[0].certification.rows;
+                    assert_eq!(rows.len(), if a0 == 0 || a1 == 0 { 9 } else { 11 });
+                    assert_eq!(rows[7].name, "jerk ramp midpoint feed nonnegative");
+                    assert_eq!(rows[8].name, "jerk ramp midpoint feed cap");
+                    if rows.len() == 11 {
+                        assert_eq!(rows[9].name, "jerk ramp interior feed nonnegative");
+                        assert_eq!(rows[10].name, "jerk ramp interior feed cap");
+                    }
                     assert_eq!(
                         report.all_satisfied(),
                         safe,

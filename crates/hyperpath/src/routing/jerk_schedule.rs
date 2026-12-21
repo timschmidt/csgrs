@@ -61,7 +61,9 @@ pub struct JerkRampSpanReport {
     pub max_acceleration: Real,
     /// Exact maximum absolute jerk cap.
     pub max_jerk: Real,
-    /// Exact solver report for feed, acceleration, jerk, velocity, and length rows.
+    /// Endpoint and jerk bounds, integral identities and midpoint feed
+    /// bounds, plus two whole-phase bounds unless an endpoint acceleration
+    /// has a zero rational scale.
     pub certification: CandidateCertificationReport,
 }
 
@@ -168,6 +170,10 @@ impl PlannedMonotonicJerkTransition {
 /// omitting them, as in the original constant-jerk model.
 fn ramp_satisfied(report: &CandidateCertificationReport, ramp: &JerkRampSpanProposal) -> bool {
     use ConstraintKind::{Equality, GreaterOrEqual as Bound};
+    /// Row kinds in the order built by `certify_jerk_ramp_span_candidate`.
+    /// The first nine include both midpoint checks. Only the final two
+    /// whole-phase bounds can be omitted when acceleration has one sign
+    /// because its affine profile starts or ends at a structural zero.
     const ROWS: [ConstraintKind; 11] = [
         Bound, Bound, Bound, Bound, Bound, Equality, Equality, Bound, Bound, Bound, Bound,
     ];
@@ -349,9 +355,12 @@ pub fn plan_monotonic_jerk_transition(
 /// acceleration caps, jerk cap `(j*T)^2 - (a1-a0)^2 >= 0`, the velocity
 /// identity `2*(v1-v0) - (a0+a1)*T = 0`, and the denominator-free length
 /// identity `6*L - 6*v0*T - (2*a0+a1)*T^2 = 0`. A midpoint feed cap is also
-/// replayed from `v(T/2) = v0 + T*(3*a0+a1)/8`. The quadratic Bernstein
-/// coefficients of both `v(t)` and `max_feed_rate − v(t)` establish the bounds
-/// over the entire closed time interval, including extrema away from the midpoint.
+/// replayed from `v(T/2) = v0 + T*(3*a0+a1)/8`. If either endpoint
+/// acceleration has a zero rational scale, affine acceleration cannot
+/// change sign inside the span. The endpoint bounds then cover the
+/// entire interval. Otherwise two additional rows use the quadratic
+/// Bernstein coefficients of `v(t)` and `max_feed_rate − v(t)` to check
+/// both bounds, including extrema away from the midpoint.
 ///
 /// Input signs require certified decisions under either policy. For valid inputs,
 /// inspect [`JerkRampFeedScheduleReport::all_satisfied`] for the replay verdict.
