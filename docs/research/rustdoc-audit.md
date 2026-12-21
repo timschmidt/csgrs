@@ -45471,6 +45471,69 @@ Local evidence branch `rustdoc-wasm-properties-20261221` at
 `711096795b1a24dde1b86aaf0f60bdf38a8257c1` retains `docs/evidence/2026-12-21-wasm-properties`
 (69 files, 455,329 bytes, digest `327bb126d3e83c25b0284bdc134d8c0444de6dd890cb33af16db398ab10705a8`).
 
+## Current solver diagnostics and removal probes (21 December 2026)
+
+At `2447c152d`, all eight public tests in
+`crates/hypersolve/tests/failed_constraint_evidence.rs` failed. Public
+diagnostic fields can change independently. Replacing a redundant row
+with a proved contradiction left the blocking query false. A reduced
+cardinality bound could still report success for a larger clearing set.
+Under P6, P9, P19, P30 and P35–P37, distinguish a current diagnostic
+from a count recorded by the earlier evaluation.
+
+Reviewed `crates/hypersolve/src/failed_constraints.rs` and
+`crates/hypersolve/src/sketch_failed_constraints.rs` through source
+mapping, rank checks, all four searches and the report builders. Checked
+`crates/hypersolve/src/certification.rs` and
+`crates/hypersolve/tests/residual_certainty.rs` against the ball filter
+and failed-row consumers. Blocking follows retained statuses. Redundancy
+alone requires nonempty rank-redundant rows and consistent category totals.
+Search answers require a retained clearing probe of the appropriate size.
+Pairs need distinct indices and sets retain strictly increasing source
+order. These scans cannot authenticate arbitrary edits, prove minimality
+from discarded failed probes or recover a lost source row. They do not
+rerun the solver or change predicate order.
+
+The two native feature configurations each passed 34 selected tests
+including the solver composition witness, smoke and generated properties.
+All 18 doctests passed. Node WASI Preview 1 ran the 18 diagnostic and
+residual tests on wasm32. Formatting and strict library and new test Clippy
+passed. All-feature nightly Rustdoc passed with warnings denied. Checked
+2,273 fields, eight expanded test registrations, 1,634 private and 1,330
+public derived method appearances and rendered query descriptions.
+
+The standalone release consumer retained identical 24,510-byte report
+and trace output. Queries added no dispatch. The twelve-workload dispatch
+snapshot matched after passing the required `--bench` option. The observer
+file shrank 5,688 bytes and its text shrank 3,056. Whole-process peak RSS
+reached 8,596 KiB for both. With 24 samples per revision, median time per
+100,000 groups of eight retained-report queries rose from 0.637 to
+3.963 ms. These queries can now scan all relevant entries. Producing,
+checking and dropping 1,000 full groups took 347.94 and 341.93 ms
+respectively. These measurements are specific to the small fixture.
+
+Extended the solver module fixture in `scripts/test-interval-inventory.py`.
+It first missed both modules. Updated `scripts/interval_inventory.py`
+and only their candidate rows in `interval-inventory.tsv`. Two fresh
+scans agreed on 34 generic and eleven sketch declarations. All 439
+historical review records and unrelated rows remained intact.
+
+Read `docs/research/failed-constraint-ownership-review.md`,
+`docs/research/solver-five-repair-portable-and-packaged.md`,
+`docs/research/solver-five-repair-resource-controls.md` and
+`docs/research/solver-five-repair-reused-lifetime.md`. Checked twenty
+links and six archive digests. Rechecked 16,096 direct controls, 2,064
+successful combined source controls, 32 expected failures, 528 package
+controls and all fourteen size accounts. The six package archives matched
+452 recorded source hashes. The historical candidate Git object was
+unavailable here. Recomputed ten rebuilt-lifetime, 52 separate-epoch
+and thirteen reused-lifetime failed growth metrics from archived boundary
+data. No historical executable rerun, new cost admission or full workflows.
+
+Local evidence branch `rustdoc-solver-diagnostics-20261221` at
+`ef1b7da9c414b22286ed0074b0dab7e185f1c040` retains `docs/evidence/2026-12-21-solver-diagnostics`
+(49 files, 240,106 bytes, digest `7a11d905d400473d711b1ef6cbdc41ad2d06281f4f8b9234344f3c54c95c425f`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

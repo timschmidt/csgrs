@@ -5,6 +5,10 @@ passes the additional consumer's functional controls and initial native image
 budgets. Ten lifetime growth metrics in four configurations exceed their
 initial caps. Neither source nor a memory exception is admitted.
 
+These measurements describe the 17 November 2026 build. The
+[current diagnostic queries](failed-constraint-ownership-review.md#current-diagnostic-queries)
+can scan retained rows and probes. Their cost is outside this campaign.
+
 ## Contract and controls
 
 Hypersolve owns P6/P8/P9/P19/P30 certainty transport through the numerical
@@ -40,7 +44,7 @@ not quiet performance measurements.
 ## Initial budgets and observed charges
 
 The prospective protocol precedes builds. It uses fixed program baseline
-`c9f1f9ac55216b762e9eb97672de1e66f3b8a3fb`, current `ee4932b4`, each of the four
+`c9f1f9ac55216b762e9eb97672de1e66f3b8a3fb`, then-current `ee4932b4`, each of the four
 repair boundaries, four-repair `f65589b44` and final `4a04dd974`. Each positive
 boundary is charged; savings never cancel charges. Earlier consumer accounts,
 failures and proposed allowances remain separate and unchanged.
@@ -92,27 +96,29 @@ lowercase ELF flag; correcting that parser includes the original 16-byte init
 array. Original measurements and caps are unchanged; both parser versions and
 the correction record remain available.
 
-These are one fresh 32-cycle control history per source/configuration, with
-rebuilt inputs. The subsequent repeated-process and stack campaign is recorded
-below. The later [reused-input lifetime review](solver-five-repair-reused-lifetime.md)
+Each source/configuration used one fresh 32-cycle history with rebuilt
+inputs. The next section covers the repeated-process and stack campaign.
+The later [reused-input lifetime review](solver-five-repair-reused-lifetime.md)
 measures held-input payload and final teardown. This control
 stage does not itself measure stack or establish worker headroom. The protocol
 counts the full 2 MiB stack mapping in worker capacity, separately from heap
-measurements. Debug serialization is
-outside measured epochs. Requested/usable payload is not allocator-arena or RSS
-occupancy. Quiet runtime, successive-operation, package/WASM, cancellation,
-resource-contract and complete applicable release validation remain required.
+measurements. Debug serialization ran outside measured epochs. Requested
+and usable payload counts cannot establish allocator arena occupancy or
+process RSS. This stage left quiet runtime, successive operations, package
+and WASM checks, cancellation, resource contracts and release validation open.
 
 Thirty-five old residual-owner executables were moved to RAM after their bytes
-and modes were checked against immutable archived images. Original paths remain
-symlinks; no queued artifact changed. Archived relocation records and a recovery
-script identify durable Git copies if RAM contents disappear. Missing-copy
-recovery is not itself tested. The development-volume 20 GiB guard is preserved.
+and modes were checked against immutable archived images. The original
+paths became symlinks. No queued artifact changed. Archived relocation
+records and a recovery script identify durable Git copies if RAM contents
+disappear. Recovery was untested. The move preserved the development
+volume's 20 GiB guard. The archived hashes identify the executables
+independently of those temporary paths.
 
-Primary production source, the partial 1,644-row inventory and accepted accounts
-remain unchanged: 57 size accounts and zero memory exceptions. The frozen quiet
-queue, earlier failures and finite watcher horizon are preserved. The full
-fifteen-phase goal remains active. No push.
+The campaign left the primary source, partial 1,644-row inventory and
+accepted accounts unchanged. At that point the ledger held 57 size accounts
+and no memory exceptions. The queue, earlier failures and original watcher
+horizon were preserved. No push was part of the campaign.
 
 Frozen evidence: `docs/evidence/2026-11-17-interval-five-repair-resource-controls`, local commit
 `cb522a2bb64a67e72b041ed99b2c05a4cecd0835`; 843 files / 73,745,748 bytes, SHA-256
@@ -123,7 +129,7 @@ Previous archive paths and index rows are unchanged.
 
 ## Repeated-process and guarded-stack campaign
 
-The subsequent campaign completes all 12,600 planned processes using 18 sealed
+The subsequent campaign completed all 12,600 planned processes using 18 sealed
 resource images, with six independent process workers. Ordinary inputs cover
 all eight source boundaries, both policies, reused/rebuilt input, cold/warm
 state, three trace configurations and three repetitions. Added cases use only
@@ -175,9 +181,10 @@ The 2,032,006,901 raw output bytes remain losslessly represented by 85,156,317
 bytes of individual compressed logs, themselves bundled losslessly for archival.
 
 Reused-input lifetime costs are measured in the [subsequent review](solver-five-repair-reused-lifetime.md).
-Quiet runtime, successive-operation, package/WASM, resource/cancellation and
-complete applicable release validation remain open. There is no source or account admission. The original watcher,
-queue, candidate revisions and earlier charges are preserved.
+At this stage quiet runtime, successive operations, package and WASM checks,
+resource and cancellation handling and complete release validation remained
+open. This campaign admitted no source or accounts. It preserved the original
+watcher, queue, candidate revisions and earlier charges.
 
 Frozen repeated-measurement evidence: `docs/evidence/2026-11-17-interval-five-repair-resource-measurements`, local commit
 `233143681e2077596ce4423730ac5323e4c8cacd`; 31 files / 33,237,852 bytes, SHA-256
@@ -189,6 +196,7 @@ A separate [complete-chain trace diagnostic](solver-five-trace-attribution.md)
 attributes requested allocation variation in case zero with warm reused input.
 It preserves all earlier charges and does not explain every failed metric.
 
-The complete consumer subsequently passes [native/WASM source and extracted-package qualification](solver-five-repair-portable-and-packaged.md).
+The complete consumer subsequently passed
+[native/WASM source and extracted-package qualification](solver-five-repair-portable-and-packaged.md).
 This closes that finite distribution check while preserving every resource
 failure and the remaining broader release requirements.

@@ -1,10 +1,35 @@
 # Failed-constraint diagnostic ownership
 
+## Current diagnostic queries
+
+[Hypersolve diagnostics](../../crates/hypersolve/src/failed_constraints.rs)
+keep the source row and its certification receipt. A certified zero at a
+point or on a residual ball can trigger a redundancy check for an affine
+equality or soft constraint. An approximate ball decision stays unresolved.
+The [residual tests](../../crates/hypersolve/tests/residual_certainty.rs)
+cover both cases, including the ranks after removal.
+
+The generic and [sketch](../../crates/hypersolve/src/sketch_failed_constraints.rs)
+reports expose mutable rows and counts. A blocking query looks for a
+current blocking status. A redundancy-only answer also requires a nonempty
+list and consistent category counts. Removal queries inspect the retained
+clearing probes. Pairs require distinct source indices. Sets must be
+nonempty, within the current bound and in the increasing source order
+produced by the search. A minimal search must retain a clearing set of
+the reported size. It discards smaller unsuccessful trials on success.
+
+These queries can scan all retained rows or probes. They neither rerun
+the solver nor authenticate edited evidence. A clearing removal can leave
+zero active constraints. See the
+[public regression tests](../../crates/hypersolve/tests/failed_constraint_evidence.rs).
+Recompute the reports after changing the problem or candidate bindings.
+
+## Historical ownership review
+
 At `21aa18c88`, all 826 lines and 33 declarations in
 `crates/hypersolve/src/failed_constraints.rs` were reviewed. The module had no
-inventory rows; all 33 are now mapped, preserving the previous 1,611 rows.
-The resulting 1,644-row inventory remains partial. This closes a mapping gap,
-not the outstanding implementation or resource gaps.
+inventory rows. The review mapped all 33 and preserved the previous 1,611
+rows. The table describes that historical revision and its partial inventory.
 
 Hypersolve owns these category-5 reports, certificates and provenance under
 plan section 7.1 and P6/P8/P9/P19/P20. There is no independent interval endpoint
@@ -52,10 +77,11 @@ not qualification of every removal search on every target.
 
 Declaration coverage, source hashes, unchanged unrelated inventory rows and
 accepted ledgers, spelling, whitespace, archive identity and repository-budget
-checks qualify this documentation change. No production source, public API,
-predicate sequence or resource account changes. All plan phases remain open.
+checks qualified that documentation change. It left production source, public
+APIs, predicate order and resource accounts unchanged. All plan phases
+remained open at that stage.
 
-## Native and WebAssembly report consumers
+## Historical native and WebAssembly report consumers
 
 The residual-certainty consumer campaign completed fourteen final artifacts
 and 16,096 checks across fixed `c9f1f9ac`, current `4192d8c726` and candidate
@@ -92,16 +118,16 @@ within the declared 256 MiB capacity/64 MiB reserve. Linear-memory pages do not
 measure live allocator payload or imply pages return to the host. Native memory
 cap failures from the earlier campaign remain open.
 
-Strict Clippy passes for both feature sets on both targets, and formatting
-passes. The isolated worktree is restored to the candidate branch. The original
-quiet queue and its finite watcher are resumed unchanged after the build hold;
-these under-load builds and controls provide no runtime evidence. Owner artifacts,
-public package replay, complete consumer capacity, cancellation/retry, runtime
-and combination with the four earlier repairs remain required. No source or
-resource account is admitted.
+Strict Clippy passed for both feature sets on both targets. Formatting passed.
+The isolated worktree returned to the candidate branch. The quiet queue and
+its watcher resumed after the build hold. These builds and controls ran under
+load. The campaign did not qualify runtime or admit source or resource accounts.
+Later records cover the [combined repairs](solver-five-repair-composition.md),
+[extracted packages](solver-five-repair-portable-and-packaged.md) and
+[cancellation behavior](cancellation-finish-borrow.md#current-publication-behavior).
 
 Frozen evidence: `docs/evidence/2026-11-17-interval-failed-constraint-ownership`, local commit
 `3c96ebcb416878a0696f36f4f451d43ac44354f6`; 139 files / 55,660,343 bytes, SHA-256
 `ef3852c2547fec0b9019c3f552951d36f88d9819ff6b8244ee49eea74e7b8568`. All prior archive paths and manifest rows are
-preserved. The ownership review is frozen; the separate live residual admission
-stage remains mutable beyond this finite snapshot. No push.
+preserved. The ownership review was frozen separately from the subsequent
+residual admission work. No push was part of this qualification.

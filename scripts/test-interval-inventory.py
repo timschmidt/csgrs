@@ -187,6 +187,7 @@ class InventoryRefresh(unittest.TestCase):
         paths = {
             "src/jacobian.rs", "src/linalg.rs", "src/alpha.rs", "src/root_isolation.rs",
             "src/certification.rs", "src/residual_replay.rs", "src/algebraic.rs",
+            "src/failed_constraints.rs", "src/sketch_failed_constraints.rs",
             "src/algebraic_new_image.rs", "src/algebraic_fiber/refinement.rs",
             "src/algebraic_fiber/tests/projection_budget.rs",
             "src/jacobian_tests.rs", "src/root_isolation_monic_tests.rs", "src/interval_migration/root_isolation.rs",

@@ -1,8 +1,9 @@
 # Five-repair reused-input lifetime qualification
 
-The isolated candidate `4a04dd9744bfecb578963b42fa3bffef5b7062b5` now has an
-additional observer that owns one input from construction through 32 operations
-and final destruction. This extends the [complete-consumer resource review](solver-five-repair-resource-controls.md).
+On 17 November 2026 an observer on the isolated candidate
+`4a04dd9744bfecb578963b42fa3bffef5b7062b5` held one input from construction
+through 32 operations and final destruction. This extends the
+[complete-consumer resource review](solver-five-repair-resource-controls.md).
 It does not admit the source or revise any allowance.
 
 Hypersolve owns P6/P8/P9/P19/P30 certainty transport through the numerical
@@ -19,7 +20,7 @@ its destruction. Startup retention is preserved. Evidence-only validation,
 formatting and stdout remain outside measured epochs; these are tracked geometry
 payload observations, not allocator-arena or process RSS measurements.
 
-The prospective protocol retains the fixed `c9f1f9ac` program baseline, current
+The prospective protocol retains the fixed `c9f1f9ac` program baseline, then-current
 `ee4932b4`, each repair boundary, four-repair `f65589b44` and final `4a04dd974`.
 Ordinary cases use both policies, no trace/compiled-passive/active trace and
 three fresh processes per configuration. Added cases use final images and
@@ -100,23 +101,22 @@ image bytes. These observations do not require an executable code change; they
 do not identify every cause or explain other boundaries. No original charge,
 failed cap, measurement or denominator is removed.
 
-## Remaining admission work
+## Admission at the time of the measurements
 
-The original quiet watcher reaches its fixed six-hour horizon and exits with
-36 commands pending, its workflow parent held and no queued child running.
-Its terminal observation records one external routing process. The watcher is
-not restarted, no horizon or command budget is reset, and earlier DRC failures
-remain. Fresh evidence and review are needed before resuming that queue.
+The original quiet watcher reached its six-hour horizon and exited with
+36 commands pending. The workflow parent was held and no queued child was
+running. Its terminal observation recorded one external routing process.
+The campaign preserved that horizon, command budgets, candidate revisions,
+queued artifacts and the earlier DRC failures.
 
-All old candidate revisions and queued artifacts remain unchanged. Primary
-production source, the partial 1,644-row inventory and accepted accounts remain
-unchanged: 57 size accounts and zero memory exceptions. Failed growth limits,
-quiet runtime, successive-operation, resource/cancellation, broader distribution
-and complete applicable validation still prevent admission. The complete
-consumer's [native/WASM source and extracted-package checks](solver-five-repair-portable-and-packaged.md)
-subsequently pass without revising these memory accounts. Finite measured
-retention does not establish a universal bound for arbitrary inputs or depth.
-The full fifteen-phase goal remains active. No push.
+The campaign left the primary source, partial 1,644-row inventory, 57 accepted
+size accounts and zero memory exceptions unchanged. Failed growth limits,
+quiet runtime, successive operations, resource and cancellation handling,
+broader distribution and complete applicable validation still prevented
+admission. The [native/WASM source and extracted-package checks](solver-five-repair-portable-and-packaged.md)
+subsequently passed without revising these memory accounts. The historical
+measurements do not bound arbitrary inputs or the cost of
+[current diagnostic queries](failed-constraint-ownership-review.md#current-diagnostic-queries).
 
 Frozen evidence: `docs/evidence/2026-11-17-interval-five-repair-reused-lifetime`, local commit
 `63b14d987fa55e260784f6ace67b193a823e864f`; 54 files / 125,109,846 bytes, SHA-256

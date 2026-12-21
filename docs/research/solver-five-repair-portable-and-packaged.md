@@ -1,10 +1,11 @@
 # Complete solver consumer: native, WebAssembly and extracted packages
 
-The isolated five-repair candidate `4a04dd9744bfecb578963b42fa3bffef5b7062b5`
-completes this consumer's source and extracted-package qualification. All full
-output/trace comparisons, initial image caps and headroom checks pass. This
-extends the [complete-consumer resource review](solver-five-repair-resource-controls.md);
-it does not admit the candidate or clear its earlier memory-growth failures.
+On 17 November 2026 the isolated five-repair candidate
+`4a04dd9744bfecb578963b42fa3bffef5b7062b5` completed this consumer's
+source and extracted-package qualification. All full output/trace
+comparisons, initial image caps and headroom checks passed. This
+extends the [complete-consumer resource review](solver-five-repair-resource-controls.md).
+The candidate remained unadmitted and its earlier memory-growth failures stand.
 
 Hypersolve owns P6/P8/P9/P19/P30 transport through proposal, alpha/domain reports,
 residual-ball certification and consuming diagnostics. P36/P37 require the same
@@ -13,16 +14,24 @@ fixture and original operation/input/validation body remain byte-identical.
 The portable shell changes only imports, report formatting and export names
 from the established shell. Every warmup and final output is validated.
 
+The package archives pin the historical API. The current
+[residual-ball selector](../../crates/hypersolve/src/certification.rs)
+returns an error for a missing active row. The
+[diagnostic queries](failed-constraint-ownership-review.md#current-diagnostic-queries)
+also inspect retained evidence. The archived controls cannot establish that
+a fresh package built from the current checkout has those behaviors.
+
 ## Source qualification
 
-Thirty-eight images cover the fixed `c9f1f9ac` program baseline, current
+Thirty-eight images cover the fixed `c9f1f9ac` program baseline, then-current
 `ee4932b4`, each repair boundary and final `4a04dd974`. Ordinary cases retain
 1/4/16/64 variables, both policies, rebuilt/reused inputs, cold/eight-call-warm
 state and no trace/compiled-passive/active trace. Final added cases retain rebound
 input, invalid-adapter retry and STRICT → APPROXIMATE_512 → STRICT qualification.
 
-The original four-repair source reproduces 32 expected failures: native cases
-fail the original qualified-ball assertion, and corresponding WASM cases trap.
+The original four-repair source reproduced 32 expected failures.
+Sixteen native cases failed the original qualified-ball assertion and
+the sixteen corresponding WASM cases trapped.
 The traps are not typed solver exhaustion and do not replace the native
 explanation. Other reproduction cases succeed. Incorrect results never provide
 successful cost baselines.
@@ -95,10 +104,10 @@ Independent verification checks raw full strings, all original fixture and
 operation bytes, image hashes, ELF sections/symbols and WASM section structure.
 Package verification additionally rechecks every source/archive relation,
 metadata graph and the additive packaging charges. Numerical passes do not
-admit any account: accepted totals remain 57 size accounts and zero memory
-exceptions. Quiet runtime, earlier memory failures, resource/cancellation,
-broader distribution and complete applicable validation remain open. The full
-fifteen-phase goal remains active. No push.
+admit any account. At this stage the ledger held 57 size accounts and no
+memory exceptions. Quiet runtime, earlier memory failures, resource and
+cancellation handling, broader distribution and complete applicable
+validation remained open. The campaign included no push.
 
 ## Frozen evidence
 
@@ -113,5 +122,5 @@ Both records preserve all final images, full controls, commands, protocols,
 accounts and verifiers with source/stored hashes, lengths and modes. The package
 record includes six verified repository-owned archives as `.crate.gz`; no
 downloaded third-party package archives are included. Earlier archive paths
-and index rows remain unchanged. The original quiet watcher stays terminal,
-its workflow parent held and queued commands untouched.
+and index rows remain unchanged. At the snapshot the quiet watcher had stopped. Its
+workflow parent was held and the queued commands were untouched.

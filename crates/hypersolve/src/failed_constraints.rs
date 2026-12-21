@@ -5,6 +5,11 @@
 //! Removal searches keep the candidate bindings fixed and rerun diagnostics
 //! on copies of the problem with selected constraints deactivated. Search
 //! cardinality and scalar precision impose no total work or memory bound.
+//!
+//! Counts describe the original replay. Queries inspect current diagnostic
+//! statuses or clearing probes and can take linear time in the retained data.
+//! They cannot authenticate edited receipts or recover omitted constraints.
+//! Repeat the analysis and search after changing the model or bindings.
 
 use crate::analysis::ProblemAnalysis;
 use crate::certification::{
@@ -71,7 +76,10 @@ pub struct FailedConstraintRow {
     pub rank_without_row: Option<ExactAffineRankReport>,
 }
 
-/// Report for exact failed-constraint diagnostics.
+/// Failed-constraint diagnostics with counts from the original replay.
+///
+/// Queries summarize the retained diagnostic statuses. They do not recheck the
+/// attached candidate or rank proofs. An empty list alone cannot prove acceptance.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FailedConstraintReport {
     /// Rows that are failed, unresolved, proposal-only, or rank-redundant.
@@ -164,13 +172,26 @@ pub struct FailedConstraintPairRemovalSearchReport {
 /// One bounded set-removal probe for failed-constraint diagnostics.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FailedConstraintSetRemovalProbe {
-    /// Source constraint indices deactivated for this probe.
+    /// Source constraint indices deactivated for this probe, in strictly increasing order.
     pub constraint_indices: Vec<usize>,
     /// Constraint names copied for diagnostics in the same order as
     /// [`Self::constraint_indices`].
     pub names: Vec<String>,
     /// Result after deactivating this set.
     pub removal_status: FailedConstraintRemovalStatus,
+}
+
+impl FailedConstraintSetRemovalProbe {
+    /// Require a clearing outcome and a nonempty set in the source order used by the search.
+    /// This checks the stored selection shape without replaying it against the problem.
+    fn is_clearing_set(&self) -> bool {
+        self.removal_status == FailedConstraintRemovalStatus::ClearsAllBlockingRows
+            && !self.constraint_indices.is_empty()
+            && self
+                .constraint_indices
+                .windows(2)
+                .all(|pair| pair[0] < pair[1])
+    }
 }
 
 /// Deterministic bounded-cardinality removal-search report.
@@ -216,42 +237,70 @@ pub struct FailedConstraintMinimalRemovalSearchReport {
 }
 
 impl FailedConstraintReport {
-    /// Returns true when any diagnostic row blocks accepting the candidate.
+    /// Check for a current blocking status, independently of the original count.
     pub fn has_blocking_rows(&self) -> bool {
-        self.blocking_rows > 0
+        self.rows
+            .iter()
+            .any(|row| row.status.blocks_candidate_acceptance())
     }
 
-    /// Returns true when the report found only exact rank redundancy.
+    /// Require nonempty, exclusively rank-redundant diagnostics and consistent category counts.
     pub fn only_rank_redundancy(&self) -> bool {
-        !self.rows.is_empty() && self.blocking_rows == 0
+        !self.rows.is_empty()
+            && self.blocking_rows == 0
+            && self.certified_contradictions == 0
+            && self.certified_candidate_violations == 0
+            && self.rank_redundant_rows == self.rows.len()
+            && self.did_not_converge_only_rows == 0
+            && self.domain_failure_rows == 0
+            && self.bounded_unknown_rows == 0
+            && self
+                .rows
+                .iter()
+                .all(|row| row.status == FailedConstraintStatus::RankRedundant)
     }
 }
 
 impl FailedConstraintRemovalSearchReport {
-    /// Return whether any single-row removal clears the current blocking set.
+    /// Check for a retained probe that cleared all blockers, even if it removed the last row.
     pub fn has_single_removal_resolution(&self) -> bool {
-        self.clearing_single_removals > 0
+        self.probes.iter().any(|probe| {
+            probe.removal_status == FailedConstraintRemovalStatus::ClearsAllBlockingRows
+        })
     }
 }
 
 impl FailedConstraintPairRemovalSearchReport {
-    /// Return whether any pair removal clears the current blocking set.
+    /// Check for a retained clearing probe with two distinct source indices.
     pub fn has_pair_removal_resolution(&self) -> bool {
-        self.clearing_pair_removals > 0
+        self.probes.iter().any(|probe| {
+            probe.first_constraint_index != probe.second_constraint_index
+                && probe.removal_status == FailedConstraintRemovalStatus::ClearsAllBlockingRows
+        })
     }
 }
 
 impl FailedConstraintSetRemovalSearchReport {
-    /// Return whether any bounded set removal clears the current blocking set.
+    /// Check for a retained clearing set in increasing source order within the current bound.
     pub fn has_removal_resolution(&self) -> bool {
-        self.clearing_removals > 0
+        self.probes.iter().any(|probe| {
+            probe.constraint_indices.len() <= self.max_cardinality && probe.is_clearing_set()
+        })
     }
 }
 
 impl FailedConstraintMinimalRemovalSearchReport {
-    /// Return whether a bounded minimal clearing set was found.
+    /// Require a retained clearing set in increasing source order at the recorded minimum
+    /// within the current bound. Smaller failed trials are discarded on success, so the
+    /// retained probes alone cannot independently establish minimality.
     pub fn has_minimal_removal_resolution(&self) -> bool {
-        self.minimal_cardinality.is_some()
+        self.minimal_cardinality.is_some_and(|size| {
+            size <= self.max_cardinality
+                && self
+                    .probes
+                    .iter()
+                    .any(|probe| probe.constraint_indices.len() == size && probe.is_clearing_set())
+        })
     }
 }
 

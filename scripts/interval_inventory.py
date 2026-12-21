@@ -43,6 +43,8 @@ SEED_FILES = {
     "hypersolve": {
         "src/interval.rs", "src/real_interval.rs", "src/jacobian.rs", "src/linalg.rs",
         "src/alpha.rs", "src/root_isolation.rs", "src/certification.rs", "src/residual_replay.rs",
+        # Consumers of certification receipts, including probes without interval keywords.
+        "src/failed_constraints.rs", "src/sketch_failed_constraints.rs",
         # Test modules included by these owners with an explicit #[path].
         "src/jacobian_tests.rs", "src/root_isolation_monic_tests.rs", "src/interval_migration/root_isolation.rs",
         "src/interval_migration/algebraic.rs",

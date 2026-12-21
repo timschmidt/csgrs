@@ -61,6 +61,10 @@ impl SketchFailedConstraintStatus {
 }
 
 /// Report joining exact failed-row diagnostics to retained sketch constraints.
+///
+/// Counts describe the original join. Queries scan current sketch statuses in
+/// linear time at worst. They do not repeat lowering or validate edited evidence
+/// against the attached generic report. Diagnose the sketch again after changes.
 #[derive(Clone, Debug)]
 pub struct SketchFailedConstraintReport {
     /// Lowered problem and row provenance.
@@ -81,16 +85,24 @@ pub struct SketchFailedConstraintReport {
 }
 
 impl SketchFailedConstraintReport {
-    /// Returns true when at least one sketch-source row blocks acceptance.
+    /// Check for a current blocking sketch status, including lowering failures.
     pub fn has_blocking_rows(&self) -> bool {
-        self.blocking_rows > 0
+        self.rows
+            .iter()
+            .any(|row| row.status.blocks_candidate_acceptance())
     }
 
-    /// Returns true when the report found only exact rank redundancy.
+    /// Require nonempty, exclusively rank-redundant sketch diagnostics and consistent counts.
     pub fn only_rank_redundancy(&self) -> bool {
         !self.rows.is_empty()
             && self.blocking_rows == 0
+            && self.lowering_failure_rows == 0
+            && self.exact_failure_rows == 0
             && self.rank_redundant_rows == self.rows.len()
+            && self
+                .rows
+                .iter()
+                .all(|row| row.status == SketchFailedConstraintStatus::RankRedundant)
     }
 }
 
