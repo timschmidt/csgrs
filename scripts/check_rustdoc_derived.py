@@ -5,11 +5,10 @@ Pass the JSON file and its crate's HTML directory. Check the defining type
 page, including private modules, for each automatically derived method
 and associated type. A link inside a type expression cannot document the
 associated type being defined.
-With --exports private also check named local re-exports. With --exports
-public check the public HTML instead, including public definitions and
-named local re-exports in directly public modules. Count each rendered
-copy separately. Globs, module aliases and foreign types are outside
-this export inventory.
+With --exports private also check local re-exports. With --exports
+public check the public HTML instead. Follow named types, local module
+aliases and module globs through the rendered listings. Count each
+inlined copy separately. Foreign exports are outside this inventory.
 For From<Local> on an external type, check the local argument's page
 and require both type paths in the enclosing implementation header.
 For wasm-bindgen's two hidden descriptor traits, a fragment must refer
@@ -30,6 +29,7 @@ that map to the same rendered filename within a member kind.
 
 import argparse
 from collections import Counter, defaultdict
+from functools import cache
 from html.parser import HTMLParser
 import json
 import os
@@ -308,6 +308,7 @@ class TypeListing(HTMLParser):
         super().__init__()
         self.pages = defaultdict(list)
         self.links = defaultdict(list)
+        self.globs = defaultdict(list)
         self.in_term = False
         self.kind = None
 
@@ -316,8 +317,10 @@ class TypeListing(HTMLParser):
         attrs = dict(attrs)
         if tag == "dt":
             self.in_term = True
+            self.term = []
+            self.module_link = None
             self.alias = attrs.get("id", "").removeprefix("reexport.")
-        if self.in_term and tag == "a" and attrs.get("class") in TYPE_KINDS:
+        if self.in_term and tag == "a" and attrs.get("class") in (*TYPE_KINDS, "mod"):
             if self.alias:
                 self.links[self.alias].append(attrs.get("href"))
             else:
@@ -326,20 +329,33 @@ class TypeListing(HTMLParser):
                 self.label = []
 
     def handle_data(self, data):
-        """Join the visible type name across Rustdoc's word breaks."""
+        """Join names and glob sources across Rustdoc's word breaks."""
+        if self.in_term:
+            self.term.append(data)
         if self.kind:
             self.label.append(data)
 
     def handle_endtag(self, tag):
         """Keep the destination paired with its label even for sibling aliases."""
         if tag == "a" and self.kind:
-            self.pages[item_filename(self.kind, "".join(self.label))].append(self.href)
+            name = "".join(self.label)
+            if self.kind == "mod":
+                self.module_link = (name, self.href)
+            else:
+                self.pages[item_filename(self.kind, name)].append(self.href)
             self.kind = None
         if tag == "dt":
+            if self.module_link:
+                name, href = self.module_link
+                text = "".join(self.term).strip()
+                if text.startswith("pub use ") and text.endswith("::*;"):
+                    self.globs[text.removeprefix("pub use ").removesuffix("::*;")].append(href)
+                else:
+                    self.pages[name + "/index.html"].append(href)
             self.in_term = False
 
 
-def export_pages(report, directory, mode, methods, types):
+def export_targets(report, directory, mode, owners):
     """Map each rendered local type to its definition using compiler IDs.
 
     Module indexes decide whether a use is inlined. A linked name must
@@ -348,6 +364,100 @@ def export_pages(report, directory, mode, methods, types):
     """
     index = report["index"]
     root = index[str(report["root"])]
+    pages = {}
+    modules = {}
+    links = []
+    errors = []
+
+    @cache
+    def listing(folder):
+        """Read each module page only when needed, including inlined globs."""
+        parsed = TypeListing()
+        parsed.feed((directory / folder / "index.html").read_text(encoding="utf-8"))
+        parsed.close()
+        return parsed
+
+    def entries(folder, module_id, public_only, ancestors):
+        """Expand only inlined globs. Explicit names take precedence over imports."""
+        if module_id in ancestors:
+            raise ValueError(f"cyclic module export {module_id}")
+        ancestors = ancestors | {module_id}
+        direct = {}
+        globs = []
+        for key in index[module_id]["inner"]["module"]["items"]:
+            item = index[str(key)]
+            if public_only and item["visibility"] != "public":
+                continue
+            inner = item["inner"]
+            binding = inner.get("use") if isinstance(inner, dict) else None
+            if binding and (item["visibility"] != "public" or binding["name"] == "_"):
+                continue
+            owner = str(binding["id"] if binding else key)
+            module = "module" in index.get(owner, {}).get("inner", {})
+            if module and index[owner]["crate_id"] != root["crate_id"]:
+                continue
+            if not module and owner not in owners:
+                continue
+            if binding and binding["is_glob"]:
+                if module:
+                    globs.append(binding)
+                continue
+            name = binding["name"] if binding else item["name"]
+            if name in direct:
+                raise ValueError(f"repeated export {name} in module {module_id}")
+            direct[name] = (owner, module, bool(binding))
+        yield from direct.items()
+        imported = {}
+        for binding in globs:
+            source = binding["source"]
+            target = str(binding["id"])
+            if source in listing(folder).globs:
+                links.append((folder, source + "::*", target, listing(folder).globs[source], True))
+                continue
+            for name, (owner, module, _) in entries(folder, target, True, ancestors):
+                if name in direct:
+                    continue
+                if name in imported and imported[name][0] != owner:
+                    raise ValueError(f"ambiguous glob export {name} in module {module_id}")
+                imported[name] = (owner, module, True)
+        yield from imported.items()
+
+    pending = [(Path(), str(report["root"]), mode == "public", frozenset())]
+    while pending:
+        folder, module_id, public_only, ancestors = pending.pop()
+        if folder / "index.html" in modules:
+            raise ValueError(f"repeated module page {folder}")
+        modules[folder / "index.html"] = module_id
+        for name, (owner, module, exported) in entries(folder, module_id, public_only, ancestors):
+            file = name + "/index.html" if module else item_filename(report["paths"][owner]["kind"], name)
+            page = folder / file
+            if exported and name in listing(folder).links:
+                links.append((folder, name, owner, listing(folder).links[name], module))
+                if listing(folder).pages[file]:
+                    errors.append(f"{page} both linked and inlined")
+                continue
+            if (exported or not module) and listing(folder).pages[file] != [file]:
+                errors.append(f"{page} expected one matching module link")
+            if module:
+                pending.append((folder / name, owner, public_only or exported, ancestors | {module_id}))
+            else:
+                pages[page] = owner
+
+    for folder, name, owner, targets, module in links:
+        page = folder / name
+        if len(targets) != 1 or not targets[0]:
+            errors.append(f"{page} expected one re-export link")
+            continue
+        target = Path(os.path.normpath(folder / targets[0]))
+        if (modules if module else pages).get(target) != owner:
+            errors.append(f"{page} re-export does not resolve to {owners.get(owner, owner)} via {target}")
+
+    return pages, errors
+
+
+def export_pages(report, directory, mode, methods, types):
+    """Select derived member inventories by their rendered paths in this view."""
+    root = report["index"][str(report["root"])]
     owners = {}
     for key, info in report["paths"].items():
         if info["crate_id"] != root["crate_id"] or info["kind"] not in TYPE_KINDS:
@@ -357,54 +467,7 @@ def export_pages(report, directory, mode, methods, types):
         if page in methods or page in types:
             owners[key] = page
 
-    pages = {}
-    links = []
-    errors = []
-    visited = set()
-    pending = [(Path(), str(report["root"]))]
-    while pending:
-        folder, module_id = pending.pop()
-        if module_id in visited:
-            raise ValueError(f"repeated module {module_id}")
-        visited.add(module_id)
-        listing = None
-        for key in index[module_id]["inner"]["module"]["items"]:
-            item = index[str(key)]
-            if mode == "public" and item["visibility"] != "public":
-                continue
-            inner = item["inner"]
-            if "module" in inner:
-                pending.append((folder / item["name"], str(key)))
-                continue
-            binding = inner.get("use") if isinstance(inner, dict) else None
-            if binding and (binding["is_glob"] or binding["name"] == "_" or item["visibility"] != "public"):
-                continue
-            owner = str(binding["id"] if binding else key)
-            if owner not in owners:
-                continue
-            if listing is None:
-                listing = TypeListing()
-                listing.feed((directory / folder / "index.html").read_text(encoding="utf-8"))
-                listing.close()
-            name = binding["name"] if binding else item["name"]
-            file = item_filename(report["paths"][owner]["kind"], name)
-            page = folder / file
-            if binding and name in listing.links:
-                links.append((page, owner, listing.links[name]))
-                if listing.pages[file]:
-                    errors.append(f"{page} both linked and inlined")
-            else:
-                if listing.pages[file] != [file] or page in pages:
-                    errors.append(f"{page} expected one matching module link")
-                pages[page] = owner
-
-    for page, owner, targets in links:
-        if len(targets) != 1 or not targets[0]:
-            errors.append(f"{page} expected one re-export link")
-            continue
-        target = Path(os.path.normpath(page.parent / targets[0]))
-        if pages.get(target) != owner:
-            errors.append(f"{page} re-export does not resolve to {owners[owner]} via {target}")
+    pages, errors = export_targets(report, directory, mode, owners)
 
     def selected(groups):
         """Preserve the defining member's original source span for each copy."""
@@ -452,7 +515,7 @@ def main():
     parser.add_argument("inventory", type=Path)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--exports", choices=("private", "public"),
-                        help="Check named local type exports in this HTML view.")
+                        help="Check local type exports, including module copies, in this HTML view.")
     args = parser.parse_args()
     try:
         report = json.loads(args.inventory.read_text(encoding="utf-8"))

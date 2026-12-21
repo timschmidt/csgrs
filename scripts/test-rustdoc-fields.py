@@ -9,7 +9,7 @@ import sys
 import tempfile
 import unittest
 
-from check_rustdoc_derived import check_pages, derived_methods
+from check_rustdoc_derived import check_pages, derived_methods, export_pages
 from document_rustdoc_generated import DESCRIBE, VECTOR, binding_note, check_binding, eq_fields, reference
 from check_rustdoc_fields import field_coverage
 from check_rustdoc_html import check_introduction
@@ -210,6 +210,78 @@ class DerivedMethodTests(unittest.TestCase):
                 with self.subTest(broken=broken):
                     module.write_text(broken)
                     self.assertEqual(run("--exports", "public").returncode, 1)
+
+    def test_module_aliases_and_globs_retain_each_derived_signature(self):
+        """Check a type on its own page, through an inlined module and through a glob."""
+        index = self.report["index"]
+        index["1"]["inner"] = {"module": {"items": [4, 5, 6]}}
+        index["4"] = dict(index["1"], name="root", visibility="crate",
+                          inner={"module": {"items": [8]}})
+        index["8"] = dict(index["1"], name="Root", visibility="public", inner={"enum": {}})
+        for key, name, glob in (("5", "boolean", False), ("6", "root", True)):
+            binding = {"id": 4, "name": name, "is_glob": glob, "source": "root"}
+            index[key] = dict(index["1"], name=None, visibility="public", inner={"use": binding})
+        self.report["paths"]["4"] = {"kind": "module", "crate_id": 0, "path": ["geometry", "root"]}
+        entry = '<dt><a class="enum" href="enum.Root.html">Root</a></dt>'
+        inline = '<dt><a class="mod" href="boolean/index.html">bool<wbr>ean</a></dt>'
+        linked = '<dt><code>pub use <a class="mod" href="root/index.html">root</a>::*;</code></dt>'
+        heading = '<h1>Enum <span class="enum">Root</span></h1>'
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for owner in (root, root / "root", root / "boolean"):
+                owner.mkdir(exist_ok=True)
+                (owner / "index.html").write_text(entry)
+                (owner / "enum.Root.html").write_text(heading + self.method)
+            module = root / "index.html"
+            module.write_text(inline + entry)
+            for mode, count in (("public", 2), ("private", 3)):
+                pages, _, errors = export_pages(self.report, root, mode, derived_methods(self.report), {})
+                self.assertEqual(errors, [])
+                self.assertEqual(len(pages), count)
+                self.assertEqual(check_pages(pages, root, check_titles=True), [])
+                for path in ("boolean/enum.Root.html", "enum.Root.html"):
+                    page = root / path
+                    page.write_text(heading + self.method.replace("tymethod.eq", "tymethod.ne"))
+                    error, = check_pages(pages, root, check_titles=True)
+                    self.assertIn(path, error)
+                    page.write_text(heading + self.method)
+            module.write_text(inline + linked)
+            pages, _, errors = export_pages(self.report, root, "private", derived_methods(self.report), {})
+            self.assertEqual(errors, [])
+            self.assertEqual(set(pages), {Path("root/enum.Root.html"), Path("boolean/enum.Root.html")})
+            for broken in (inline + inline + linked, inline + linked + linked, inline,
+                           inline + linked.replace("root/index", "other/index"),
+                           inline.replace("boolean/index", "root/index") + linked):
+                with self.subTest(broken=broken):
+                    module.write_text(broken)
+                    self.assertTrue(export_pages(self.report, root, "private", derived_methods(self.report), {})[2])
+
+    def test_glob_through_an_exported_module_keeps_private_items_local(self):
+        """Resolve a nested glob at the alias and reject recursive expansion."""
+        index = self.report["index"]
+        index["1"]["inner"] = {"module": {"items": [4, 5, 6]}}
+        index["4"] = dict(index["1"], name="root", visibility="crate",
+                          inner={"module": {"items": [8]}})
+        index["5"] = dict(index["1"], name="hidden", visibility="crate",
+                          inner={"module": {"items": [9]}})
+        index["8"] = dict(index["1"], name="Root", visibility="public", inner={"enum": {}})
+        for key, target, name, glob in (("6", 5, "alias", False), ("9", 4, "root", True)):
+            binding = {"id": target, "name": name, "is_glob": glob, "source": index[str(target)]["name"]}
+            index[key] = dict(index["1"], name=None, visibility="public", inner={"use": binding})
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder)
+            (directory / "index.html").write_text('<dt><a class="mod" href="alias/index.html">alias</a></dt>')
+            (directory / "alias").mkdir()
+            (directory / "alias/index.html").write_text('<dt><a class="enum" href="enum.Root.html">Root</a></dt>')
+            methods = derived_methods(self.report)
+            pages, _, errors = export_pages(self.report, directory, "public", methods, {})
+            self.assertEqual(errors, [])
+            self.assertEqual(pages, {Path("alias/enum.Root.html"): methods[Path("root/enum.Root.html")]})
+            index["8"]["visibility"] = "crate"
+            self.assertEqual(export_pages(self.report, directory, "public", methods, {}), ({}, {}, []))
+            index["9"]["inner"]["use"].update(id=5, name="hidden", source="hidden")
+            with self.assertRaisesRegex(ValueError, "cyclic module"):
+                export_pages(self.report, directory, "public", methods, {})
 
     def test_path_modules_retain_the_rendered_source_directory(self):
         """Rustdoc flattens excess parents while preserving the remaining directory path."""
@@ -581,6 +653,41 @@ class DerivedMethodTests(unittest.TestCase):
                     else:
                         with self.assertRaisesRegex(ValueError, "field"):
                             reference([inventory], root)
+
+    def test_eq_notes_cover_inlined_export_independently(self):
+        """A defining page cannot supply the field list or anchor for a second copy."""
+        html = self.eq_reference_fixture()
+        index = self.report["index"]
+        index["1"]["inner"] = {"module": {"items": [4, 5]}}
+        index["4"] = dict(index["1"], name="root", visibility="crate",
+                          inner={"module": {"items": [8]}})
+        index["8"].update(name="Root", visibility="public")
+        alias = {"id": 8, "name": "Heap", "is_glob": False, "source": "root::Root"}
+        index["5"] = dict(index["1"], name=None, visibility="public", inner={"use": alias})
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / "html"
+            crate = root / "geometry"
+            (crate / "root").mkdir(parents=True)
+            inventory = root.parent / "private.json"
+            inventory.write_text(json.dumps(self.report))
+            for path, name in ((crate, "Heap"), (crate / "root", "Root")):
+                (path / "index.html").write_text(f'<dt><a class="enum" href="enum.{name}.html">{name}</a></dt>')
+                (path / f"enum.{name}.html").write_text(f'<h1><span class="enum">{name}</span></h1>' + html)
+            output = root.parent / "annotated"
+            self.assertNotIn("geometry::Heap", reference([inventory], root))
+            notes = reference([inventory], root, exports=True, annotated_root=output)
+            self.assertIn("geometry::Heap::assert_fields_are_eq", notes)
+            self.assertIn("geometry::root::Root::assert_fields_are_eq", notes)
+            for path in ("geometry/enum.Heap.html", "geometry/root/enum.Root.html"):
+                self.assertEqual((output / path).read_text().count("generated-member-note"), 1)
+                self.assertNotIn("generated-member-note", (root / path).read_text())
+            page = crate / "enum.Heap.html"
+            good = page.read_text()
+            for broken in (good.replace("Heap", "Other"), good.replace("Known.field.0", "Known.field.1"),
+                           good.replace("trait.Eq", "trait.Other")):
+                with self.subTest(broken=broken), self.assertRaises(ValueError):
+                    page.write_text(broken)
+                    reference([inventory], root, exports=True)
 
     def test_annotated_copy_preserves_original_and_raw_counts(self):
         """Show field checks beside their signatures without crediting them as Rustdoc."""

@@ -80,13 +80,17 @@ The [manifest](../evidence-archive.tsv) and [archive index](../evidence-archive.
 identify its immutable commit, file count and digest. Earlier records remain
 unchanged. Evidence integrity and finite-corpus correctness are separate claims.
 
-All BRep work packages remain incomplete or in progress. Proper continuous/mixed
-spatial inverse loci and punctured selected implicit branches remain typed
-blockers, reproduced verbatim from their original public-API probes on the final
-code and the qualified dependency lock; general algebraic Boolean/offset/shelling/fillet/chamfer closure,
-whole-operation work/heap/cancellation, release delivery and runtime fuzz/coverage
-remain open. D03 still needs its complete 524-file native comparison; the
-verified Manifold tool and two holed probes do not establish it. The existing
+At this checkpoint all BRep work packages remained incomplete or in progress.
+The original public probes reproduced typed blockers for proper continuous
+and mixed spatial inverse loci and punctured selected implicit branches.
+General algebraic Boolean, offset, shelling, fillet and chamfer closure,
+whole-operation resource limits, release delivery and runtime fuzzing
+and coverage remained open.
+
+On 7 November, the [spatial component](spatial-parameter-components-2026-11-07.md)
+and [native NURBS](native-nurbs-components-2026-11-07.md) increments
+extended inverse queries on specified curve families. The [D03 collector](openscad-corpus-2026-11-09.md)
+later recorded all 524 attempts, including failures and timeouts. The existing
 [support matrix](../../crates/hyperbrep/docs/SUPPORT_MATRIX.md) and
 [implementation ledger](../../crates/hyperbrep/docs/IMPLEMENTATION_STATUS.json)
 remain the authoritative capability records.

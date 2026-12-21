@@ -230,7 +230,9 @@ def check_test_only_docs(report, library):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("artifact", type=Path, help="Hypercurve HTML directory or private test JSON")
+    parser.add_argument("artifact", type=Path,
+                        help="Hypercurve HTML built with --document-private-items, "
+                             "or private test JSON with --test-helpers")
     parser.add_argument("--test-helpers", action="store_true", help="check JSON built with --cfg test")
     parser.add_argument("--library", type=Path,
                         help="also check all test-only helpers against matching private library JSON")

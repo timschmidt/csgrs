@@ -9,13 +9,16 @@ and the governing ladder. No remote push or publication is included.
 ## Branch dispositions
 
 The [86-branch register](local-branch-dispositions-2026-11-04.tsv) records every
-local branch observed before cleanup, its full tip and disposition. Of these,
+local branch observed before cleanup, its full tip and disposition. The
+mapping mentioned in its superseded rows appears in the table below.
+The register describes the original checkout on 4 November. A clone
+need not contain its local tags or unmerged tips. Of the 86 branches,
 74 unused branch references were retired atomically after creating local tags
 `research-archive/2026-11-04/<original-branch>`. All their commits remain
 reachable. `main`, the integration branch and ten checked-out worktree branches
 remain. The archive tags are local and have not been pushed.
 
-The ancestry check alone was insufficient: ten apparent divergent tips map
+The ancestry check alone was insufficient. Ten branch entries map
 through `docs/history-rewrite-2026-10-20.tsv` to ancestors of the integrated
 revision. Their original evidence and decisions remain in
 `docs/properties-status.json`: flat aggregation and rational equality facts

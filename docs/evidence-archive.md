@@ -1551,8 +1551,10 @@ attribution controls, all 280 qualified local workflow/Clippy commands with
 actual revisions and complete source-scope proofs, stable/MSRV package and
 site inventories, native capability outputs, final ordinary cost samples,
 and reciprocal native/WASM replay of the original nonlinear recut fixture.
-Fresh public probes still reproduce the proper mixed spatial and punctured
-selected implicit-branch blockers. Those are open capabilities, not completions.
+At that checkpoint public probes reproduced blockers for mixed spatial
+preimages and punctured selected implicit branches. See the subsequent
+[spatial component admission](research/spatial-parameter-components-2026-11-07.md)
+for the later scope of mixed preimage support.
 Compiled binaries and third-party package bytes are excluded; source, locks,
 full logs, selected native models and digests remain. Hosted deployment and
 secret-dependent publication were inspected rather than executed locally.

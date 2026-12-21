@@ -75,10 +75,12 @@ not evidence of typed exhaustion. The maintained collector now adds a default
 Descendants inherit it independently. Aggregate RSS, heap and total work remain
 unbounded by this mechanism. Signals alone do not prove that a limit was hit.
 
-Twenty-six Python protocol/inventory tests pass, including native and reference
-workers that observe the imposed limit and fail a larger allocation. Nine Rust
-worker tests, strict all-target Clippy and formatting passed for the maintained
-worker. Eight geometry controls pass under the address-space limit, including
+The November qualification ran 26 Python protocol and inventory tests,
+including native and reference workers that observed the imposed limit
+and failed a larger allocation. The [collector guide](../../scripts/openscad-corpus/README.md)
+lists the current prerequisites and test commands. Nine Rust worker tests,
+strict all-target Clippy and formatting passed for the maintained
+worker. Eight geometry controls passed under the address-space limit, including
 holes, empty results, different tessellation, invalid input, and an unequal set.
 Paired real-engine cube, square and producer-empty controls also agree under that limit.
 These controls qualify the maintained adapter; the original full-corpus counts

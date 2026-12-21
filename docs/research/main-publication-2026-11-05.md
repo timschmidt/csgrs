@@ -92,5 +92,7 @@ deployments and secret-dependent publication were inspected, not executed.
 No geometry-wide completeness or uniform performance claim follows.
 
 The later [BRep continuation admission](brep-continuation-2026-11-05.md)
-qualifies the subsequent integration. The separate/unqualified BRep findings
-above describe this earlier publication checkpoint and remain historical evidence.
+qualifies the subsequent integration. The [9 November corpus report](openscad-corpus-2026-11-09.md)
+records all 524 D03 attempts and separates comparison outcomes from
+source fidelity. The earlier BRep and D03 findings above describe the
+5 November publication checkpoint.

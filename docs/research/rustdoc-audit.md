@@ -182,17 +182,22 @@ Run this example from the workspace root.
 )
 ```
 
-The private view includes defining pages and named local type exports.
-The public view starts from public declarations and named exports in
-the crate root and directly public modules. A private module can supply
-the type behind a public export. The checker uses compiler IDs to match
-each listed copy or linked destination to its definition. It checks the
-displayed type name and requires each copy to carry its own descriptions.
-Count signatures per page. Neither view measures distinct operations.
+The private view includes defining pages and local type exports. The
+public view starts at the crate root and follows public names. A private
+module can supply the type behind a public export. The checker follows
+inlined modules, renamed modules and local module globs. For example,
+HyperBRep renders `BooleanError` both at the crate root and in `boolean`.
+Each page needs its own heading, signatures and descriptions. A linked
+re-export must lead to a listed page with the same compiler ID. It adds
+no extra copy. Count signatures per page. Neither view measures distinct
+operations.
 
-Use fresh directories and matching features. The checker cannot infer all
-compiler settings from HTML. Glob imports, re-exported module trees,
-foreign types and the semantics of inherited prose need separate review.
+Use fresh directories and matching features. Copy the JSON files before
+rebuilding with other flags. Moving Cargo's output directory can leave
+hard links to files that a later build overwrites. The checker cannot
+infer all compiler settings from HTML. It rejects ambiguous inlined
+type names and cyclic expansion. Foreign exports, enum variant globs
+and the semantics of inherited prose need separate review.
 For HyperDRC, build the locked Clap dependency in each HTML target
 directory first with `cargo +nightly doc --frozen -p clap_builder --lib
 --no-deps --document-private-items` so the generated CLI methods have
@@ -241,7 +246,10 @@ from ordinary Rustdoc coverage.
 ### Reading compiler and WebAssembly members
 
 Use [the companion generator](../../scripts/document_rustdoc_generated.py)
-to build a searchable member index. With `--annotated-root` it also
+to build a searchable member index. By default it covers defining pages.
+Use `--exports` with matching private HTML to include inlined copies.
+For example, both `perf_atlas::Heap` and `perf_atlas::memory::Heap`
+then have a note beside the field check. With `--annotated-root` it also
 copies the HTML tree and places a labelled note beside each matching
 signature in that copy. The original pages stay unchanged. Omit the
 option to produce Markdown alone. Both modes require Python 3.11 or
@@ -268,7 +276,7 @@ For a smaller build substitute `-p hyperbrep` for `--workspace`.
     cp "$CARGO_TARGET_DIR"/doc/*.json "$work/json/"
     cargo +nightly doc --frozen --workspace --all-features \
         --lib --no-deps --document-private-items
-    python3 -B scripts/document_rustdoc_generated.py \
+    python3 -B scripts/document_rustdoc_generated.py --exports \
         --annotated-root "$work/annotated" "$CARGO_TARGET_DIR/doc" "$work"/json/*.json > "$work/generated-members.md"
     rustdoc +nightly --edition=2024 -Dwarnings "$work/generated-members.md" \
         -o "$work/annotated"
@@ -46065,6 +46073,79 @@ workflow checks. These results cover only the recorded configurations.
 Local evidence branch `rustdoc-signed-quarter-turns-20261221` at
 `7b7096830bf6c7c7d2182e7d0453dfe85de53b44` retains `docs/evidence/2026-12-21-signed-quarter-turns`
 (74 files, 365,269 bytes, digest `aa080eb005a0714d4d8c0a2f71baa8716d1c1ec0ff7dd2ccc4eeb9cbb2c9b4a5`).
+
+## Re-exported module pages and integration history (21 December 2026)
+
+**Reproduction.** At `19093eb20`, changing only the trait link on
+`hyperbrep/boolean/enum.BooleanError.html` left the public and private
+derived member checks green. A compiled fixture with module aliases,
+linked and inlined globs and nested re-exports checked one of sixteen
+public type pages. The private check rejected a valid link to an
+inlined glob member. The companion missed the exported copy of the
+compiler field check on `perf_atlas::Heap`.
+
+Reviewed `scripts/check_rustdoc_derived.py` and
+`scripts/document_rustdoc_generated.py` throughout and the affected
+fixtures in `scripts/test-rustdoc-fields.py` (P35–P37). Follow each
+rendered local module by its path and compiler identity. Check linked
+destinations after finding all copies. The compiler fixture now passes
+32 methods on 16 public pages and 36 on 18 private pages. HyperBRep
+adds 49 method appearances on 22 pages per view. Both damaged copies
+fail and both unmodified views pass. The tests also reject mismatched
+export headings, duplicate listings, cyclic expansions and incorrect
+field lists. Clarified the private HTML input for the Hypercurve
+diameter check after trying the public view.
+
+**Workspace.** Nightly `8006091eb` on x86-64 Linux, all features, all
+26 primary workspace library targets. Built ordinary private and public
+HTML, hidden private HTML and both private JSON inventories with warnings
+denied. Rebuilt ordinary JSON after discovering hard links to files
+overwritten by the hidden build. Used independent copies and supplied
+Clap dependency docs for HyperDRC. The procedural macro library had no
+derived methods or associated types. Both inventories found attached
+prose for all 60,894 declarations, 4,457 named and 33 unnamed exports
+and 2,152 non-derived trait members. Only 96 derived members carry
+direct JSON prose. The rendered checks also recognize inherited prose.
+
+| View | Method appearances | Pages with methods | Associated type appearances | Missing method descriptions |
+| --- | ---: | ---: | ---: | ---: |
+| Public | 10,781 | 3,334 | 148 | 0 |
+| Private | 15,918 | 5,555 | 148 | 0 |
+| Private including hidden items | 14,221 | 4,569 | 148 | 995 |
+
+Hidden HTML links some modules that ordinary pages inline. It still
+fails for compiler `Eq::assert_fields_are_eq` on 994 definitions and
+one extra copy. Matched all 995 findings to unique anchored notes and
+verified the other 96 binding notes separately. The annotated tree
+preserves raw failures. These counts leave other configurations,
+nested workspaces and semantic coverage open. All eight crate checks
+and all 41 field and derivation tests passed, the latter also under
+optimized Python. Formatting and 115 integration digests passed.
+
+**Whole-file history review.** Read
+`docs/research/consolidation-2026-11-04.md`,
+`docs/research/local-branch-dispositions-2026-11-04.tsv`,
+`docs/research/main-publication-2026-11-05.md`,
+`docs/research/brep-continuation-2026-11-05.md` and
+`docs/research/openscad-corpus-2026-11-09.md`. Distinguished historical
+blockers from later spatial component and corpus admissions. Confirmed
+63 direct and ten rewritten ancestor entries among 86 branches, the
+publication ancestry, local links and two archive tree counts. The
+original local tags, 13 superseded or inapplicable tips and BRep
+evidence commit were unavailable here. No blanket digest or historical
+execution claim follows.
+
+Rust 1.95 passed eight native NURBS and five spatial component tests
+including cold replay, and 15 solid expression cases including empty
+ancestry. One timing case remained ignored. Checked the pin, 524 unique
+manifest paths and outcome totals. All 39 Python collector tests passed
+with a temporary checksum-verified GNU timer after the initial missing
+dependency. The sibling engine checkouts were absent. No fresh engine
+campaign or full workflow qualification. The owner waived full checks.
+
+Local evidence branch `rustdoc-module-exports-20261221` at
+`1539960b6f261d60f02d7de445ec98fecf2ace3b` retains `docs/evidence/2026-12-21-module-exports`
+(59 files, 579,059 bytes, digest `da9924d09e25c4e6f2c952cfa70cb9943259c547c3d1f0bec76db0eccd8e7e0c`).
 
 ## Next work
 

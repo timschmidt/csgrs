@@ -3,7 +3,8 @@
 
 Supply the Rustdoc HTML root and matching private JSON files. Render stdout
 with rustdoc in the HTML root so each entry links to its actual signature.
-Optionally publish a separate HTML copy with the same notes at the definitions.
+Use --exports to include the corresponding inlined copies in the private view.
+Optionally publish a separate HTML copy with the same notes at each signature.
 The input pages stay unchanged. Supplementary notes supply no coverage to
 check_rustdoc_derived.py. Run that checker separately for all raw gaps.
 """
@@ -21,7 +22,9 @@ import tempfile
 import tomllib
 from urllib.parse import quote
 
-from check_rustdoc_derived import DESCRIBE, DESCRIPTORS, EQ_CHECKS, MemberDocs, derived_definitions
+from check_rustdoc_derived import (
+    DESCRIBE, DESCRIPTORS, EQ_CHECKS, MemberDocs, derived_definitions, export_targets,
+)
 
 
 VECTOR = "wasm_bindgen::convert::traits::Vector"
@@ -310,7 +313,7 @@ def binding_version():
     return next(p["checksum"] for p in packages if p["name"] == "wasm-bindgen-macro-support")
 
 
-def crate_notes(report, root, annotations):
+def crate_notes(report, root, annotations, *, exports):
     """Bind each supported definition to one unique, source-matched section."""
     index = report["index"]
     crate = index[str(report["root"])]["name"]
@@ -321,11 +324,20 @@ def crate_notes(report, root, annotations):
             pair = key[1:3]
             if pair in EQ_CHECKS or (crate == "csgrs" and pair in MEMBERS):
                 pages[page].append((key, owner, member))
+        if exports and pages:
+            owners = {owner: page for page, entries in pages.items() for _, owner, _ in entries}
+            copies, errors = export_targets(report, root / crate, "private", owners)
+            if errors:
+                raise ValueError(f"{crate} invalid export listing: {errors[0]}")
+            for page, owner in copies.items():
+                pages[page] = pages[owners[owner]]
         for page, entries in pages.items():
             path = root / crate / page
             if not path.resolve().is_relative_to(root.resolve()):
                 raise ValueError(f"owner outside documentation tree {page}")
             parser = NoteLocations.read(path, associated_types=kind == "assoc_type")
+            if exports and parser.titles != [page.name]:
+                raise ValueError(f"{page} missing or mismatched type heading")
             for key, owner, member in entries:
                 source, trait, name, _ = key
                 matches = list(parser.matches(*key))
@@ -335,7 +347,7 @@ def crate_notes(report, root, annotations):
                 if not anchor or parser.ids[anchor] != 1:
                     raise ValueError(f"{page} missing or ambiguous section for {trait}::{name}")
                 info = report["paths"][owner]
-                title = "::".join(info["path"])
+                title = "::".join([crate, *page.parent.parts, page.stem.split(".", 1)[1]])
                 if (trait, name) in rows[title]:
                     raise ValueError(f"{title} duplicate {trait}::{name}")
                 if (trait, name) in EQ_CHECKS:
@@ -368,7 +380,7 @@ def crate_notes(report, root, annotations):
     return rows
 
 
-def reference(inventories, root, *, annotated_root=None):
+def reference(inventories, root, *, annotated_root=None, exports=False):
     """Build a deterministic standalone Rustdoc page without crediting raw prose."""
     annotations = defaultdict(list) if annotated_root is not None else None
     rows = {}
@@ -379,7 +391,7 @@ def reference(inventories, root, *, annotated_root=None):
         if crate in seen:
             raise ValueError(f"duplicate crate {crate}")
         seen.add(crate)
-        rows.update(crate_notes(report, root, annotations))
+        rows.update(crate_notes(report, root, annotations, exports=exports))
         del report
     if not rows:
         raise ValueError("no matching generated members")
@@ -424,11 +436,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
     parser.add_argument("inventories", type=Path, nargs="+")
+    parser.add_argument("--exports", action="store_true",
+                        help="Also check and document inlined copies in the private HTML tree.")
     parser.add_argument("--annotated-root", type=Path, metavar="NEW_DIRECTORY",
                         help="Copy the HTML tree and add labelled notes beside generated members.")
     args = parser.parse_args()
     try:
-        print(reference(args.inventories, args.root, annotated_root=args.annotated_root))
+        print(reference(args.inventories, args.root, annotated_root=args.annotated_root, exports=args.exports))
     except (OSError, KeyError, IndexError, TypeError, ValueError) as error:
         print(f"cannot document generated members ({error})", file=sys.stderr)
         return 2
