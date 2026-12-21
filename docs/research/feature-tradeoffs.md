@@ -14,6 +14,31 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperBREP radial turns (21 December 2026)
+
+Keep [selected turn recovery](rustdoc-audit.md#hyperbrep-radial-turns-21-december-2026)
+for coplanar revolution faces. Only a missing scalar cut triggers the
+factor search. Reconsider sharing the factorization across several
+selected roots of one span as larger profiles are measured.
+
+The Linux development probe intersected a replayed quarter turn with
+a perforated plane. Each strict sample used a fresh process and includes
+the returned contact. Heap values are peak live bytes above entry.
+
+| Profile | `c869914ba` (ms) | After (ms) | Peak bytes after | Refinements after |
+| --- | ---: | ---: | ---: | ---: |
+| Line | 55.80 | 55.74 | 136,346 | 0 |
+| Linear NURBS | 79.44 | 78.84 | 139,962 | 0 |
+| Cubic with rational turns | 116.24 | 117.20 | 208,154 | 30 |
+| Cubic with quadratic turns | refused | 408.69 | 402,408 | 70 |
+| Weighted cubic with quadratic turns | refused | 463.31 | 429,296 | 148 |
+
+The two refusals reported
+`UnrepresentableParameter`. The other three retained their allocation,
+solver work and dispatch counts. The probe executable grew from
+67,990,048 to 68,009,384 bytes. Single samples on a shared host cannot
+establish a speed trend, a memory bound or shipped size.
+
 ### Hypercircuit exchange deadline (21 December 2026)
 
 Keep a common deadline for request, reply, diagnostics and child exit.

@@ -154,8 +154,24 @@ fn selected_revolution_axis_contact_keeps_profile_evidence() {
 /// their common center. Neither half has a nonzero inner latitude.
 #[test]
 fn planar_sweep_across_the_axis_omits_collapsed_latitudes() {
+    assert_opposite_sectors(Curve3::line(p(-1, 0, 0), p(1, 0, 0)).unwrap());
+}
+
+/// x = t² + t − 1 crosses the axis at (√5 − 1)/2. This root belongs
+/// to the common factor of x² and its derivative.
+#[test]
+fn selected_axis_turn_omits_collapsed_latitudes() {
+    let middle = Point3::new((r(-1) / r(2)).unwrap(), r(0), r(0));
+    assert_opposite_sectors(
+        Curve3::rational_bezier(vec![p(-1, 0, 0), middle, p(1, 0, 0)], vec![r(1); 3]).unwrap(),
+    );
+}
+
+/// Check the combined area and the two occupied and two empty quadrants
+/// of the sweep from π/2 to π for a signed radius growing from −1 to 1.
+fn assert_opposite_sectors(profile: Curve3) {
     let (plane, sheet) = square();
-    let (model, face) = chart(Curve3::line(p(-1, 0, 0), p(1, 0, 0)).unwrap(), r(0), r(1));
+    let (model, face) = chart(profile, r(0), r(1));
     let pair = intersect_faces(&model, face, &plane, sheet)
         .unwrap()
         .unwrap();

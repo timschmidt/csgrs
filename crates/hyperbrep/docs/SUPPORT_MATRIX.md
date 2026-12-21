@@ -967,6 +967,18 @@ projections can leave `FacePairTrim::NotAvailable`. A required radial
 cut without a scalar view can block subdivision with
 `UnrepresentableParameter`.
 
+For a rational span with squared radius `N/D`, an isolated turn can
+have a high-degree equation even when its parameter is quadratic.
+After direct reconstruction declines, common factors with `D` and
+`N` can expose a linear or quadratic equation. A factor shared with
+`N` can itself give an axis crossing. Each proposed scalar must match
+the original selected root before transport into the profile chart.
+On these newly admitted charts a projected meridian can use a proved
+oriented segment image for planar union. The spatial edge keeps its
+native parameterization. The [radial turn tests](../../../docs/research/rustdoc-audit.md#hyperbrep-radial-turns-21-december-2026)
+cover an axis crossing and repeated sheets clipped by a perforated
+plane, including weighted cubic profiles and reversed traversal.
+
 Coaxial revolution/revolution intersections project each supported meridian
 into a common exact `(radius, axial-height)` frame after proving every affine
 control lies in one strictly positive radial half-plane. Hypercurve then owns

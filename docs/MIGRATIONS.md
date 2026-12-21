@@ -5,6 +5,16 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperBREP planar revolution turns (2026-12-21)
+
+`boolean::intersect_faces` can now return a `FacePairTrim::SurfaceRegion`
+for coplanar revolutions whose radial turns previously stopped at
+`UnrepresentableParameter`. Read the overlap in the plane identified by
+`parameterized_on`. A projected straight meridian can use a segment
+parameter even when its spatial edge has nonuniform speed. Use the
+original face for profile parameters. The native archive is unchanged.
+Keep handling the error for cuts without a proved scalar representation.
+
 ## Hypercircuit exchange deadline (2026-12-21)
 
 `SubprocessIntelligentPcbExchangeAdapter::with_timeout` sets one

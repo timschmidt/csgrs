@@ -316,7 +316,7 @@ pub(super) fn planar_image(
     let Some(cuts) = surface.planar_revolution_cuts(&range)? else {
         return Ok(None);
     };
-    for cut in cuts {
+    for cut in cuts.parameters {
         insert_sorted_parameter(&mut levels, cut)?;
     }
     let mut result: Option<CurveRegion2> = None;
@@ -342,7 +342,15 @@ pub(super) fn planar_image(
                 vec![start.clone(), start + Real::pi(), start + Real::tau()]
             };
             for interval in turns.windows(2) {
-                let Some(piece) = planar_sheet(surface, plane, &interval[0], &interval[1], lo, hi)?
+                let Some(piece) = planar_sheet(
+                    surface,
+                    plane,
+                    &interval[0],
+                    &interval[1],
+                    lo,
+                    hi,
+                    cuts.recovered_turn,
+                )?
                 else {
                     return Ok(None);
                 };
@@ -367,6 +375,7 @@ fn planar_sheet(
     end: &Real,
     lo: &Real,
     hi: &Real,
+    recovered_turn: bool,
 ) -> Result<Option<CurveRegion2>, GeometryError> {
     let origin = plane.plane_origin().expect("plane section");
     let (x, y) = plane.plane_directions().expect("plane section");
@@ -390,6 +399,19 @@ fn planar_sheet(
         else {
             return Ok(None);
         };
+        // For newly recovered turns, coincident meridians can have
+        // incompatible speeds. Only the oriented image enters this filled
+        // region. Keep the original face chart and its edge uses intact.
+        if recovered_turn && let Some(CurveGeometry2::RationalBezier(bezier)) = curve.geometry() {
+            match bezier.fit_exact_line_image().map_err(GeometryError::from) {
+                Ok(BezierLineImageFitRelation::Fit(fit)) => {
+                    projected.push(Curve2::from(fit.line().clone()));
+                    continue;
+                }
+                Err(error) if !error.allows_alternative_proof() => return Err(error),
+                _ => {}
+            }
+        }
         projected.push(curve);
     }
     let path = CurvePath2::try_new(projected)?;

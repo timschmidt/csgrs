@@ -355,12 +355,18 @@ def crate_notes(report, root, annotations, *, exports):
                                for attr in member["attrs"]):
                         raise ValueError(f"{title} changed Eq field assertion")
                     names = eq_fields(index, index[owner])
-                    if not names and name == "assert_fields_are_eq":
-                        raise ValueError(f"{title} field assertion without fields")
                     check_field_anchors(title, names, parser)
                     if names:
                         note = "Requires `Eq` for the types of " + ", ".join(f"`{n}`" for n in names) + "."
                     else:
+                        # Rust 1.95 emits assert_fields_are_eq even for fieldless
+                        # types. Check variant identities when no payload anchors
+                        # distinguish two builds of the same enum.
+                        variants = index[owner]["inner"].get("enum", {}).get("variants", [])
+                        expected = Counter("variant." + index[str(v)]["name"] for v in variants)
+                        actual = {k: n for k, n in parser.ids.items() if re.fullmatch(r"variant\.[^.]+", k)}
+                        if actual != expected or any(n != 1 for n in expected.values()):
+                            raise ValueError(f"{title} variant anchors disagree with the inventory")
                         note = "This type has no fields. The derived method has an empty body."
                 else:
                     if info["path"][1] != "wasm":

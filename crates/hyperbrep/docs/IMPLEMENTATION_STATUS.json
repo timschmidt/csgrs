@@ -6459,6 +6459,21 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#hyperbrep-translation-inverses-21-december-2026",
       "limits": "No general subtraction of independent selected values or evaluation at independently selected sweep parameters. A failed proposal alone cannot exclude a point."
+    },
+    {
+      "id": "planar-revolution-radial-turns",
+      "source_base_revision": "c869914ba",
+      "properties": ["P6", "P17", "P18", "P19", "P20", "P30", "P35", "P36", "P37"],
+      "change": "Recover selected radial turns from verified linear or quadratic factors, including axis crossings. Use proved meridian segment images in the union of newly recovered planar sheets.",
+      "source": "../src/geometry/curve_revolution.rs",
+      "regressions": [
+        "selected_axis_turn_omits_collapsed_latitudes",
+        "repeated_radial_sheets_keep_the_algebraic_minimum",
+        "repeated_radial_sheets_keep_one_hole",
+        "discard_excluded_derivative_root_before_subdivision"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#hyperbrep-radial-turns-21-december-2026",
+      "limits": "A cut inside the trim still needs an exact scalar and a proof of the original selection. The factor search is incomplete. A planar segment parameter need not express the original meridian speed."
     }
   ],
   "work_packages": [

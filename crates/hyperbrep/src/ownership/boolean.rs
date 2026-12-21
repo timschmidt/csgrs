@@ -208,9 +208,15 @@ impl<'a> FacePairIntersectionRef<'a> {
 ///
 /// A coplanar revolution with meridian and latitude edges can fold
 /// over itself. Its planar region combines the sheets separated at
-/// radial turns, counting multiply covered material once. This requires
-/// represented cuts and projectable sides. Constant-radius spans, missing
-/// charts or unsupported projections can prevent a region result.
+/// radial turns, counting multiply covered material once. For a rational
+/// span, a linear or quadratic factor of the stationary equation can
+/// supply a cut if its root provably equals the selected parameter.
+/// A required cut without a scalar representation can still return
+/// [`GeometryError::UnrepresentableParameter`].
+/// In the plane chart a straight meridian may use its proved segment
+/// image. Its segment parameter need not be the original profile
+/// parameter. Constant-radius spans, missing charts or unsupported
+/// projections can prevent a region result.
 ///
 /// The point test does not recover isolated contacts omitted
 /// by curve clipping. Strict predicate and geometry failures propagate

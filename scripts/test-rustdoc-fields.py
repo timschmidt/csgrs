@@ -638,6 +638,28 @@ class DerivedMethodTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "changed Eq"):
                 reference([inventory], root)
 
+    def test_rust_195_fieldless_eq_check(self):
+        """Rust 1.95 emits an empty assert_fields_are_eq for a fieldless enum."""
+        html = self.eq_reference_fixture()
+        self.report["index"]["9"]["inner"]["variant"]["kind"] = "plain"
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            page = root / "geometry/root/enum.Root.html"
+            page.parent.mkdir(parents=True)
+            inventory = root / "private.json"
+            inventory.write_text(json.dumps(self.report))
+            plain = html.replace('<span id="variant.Known.field.0" class="section-header"></span>', "")
+            page.write_text(plain)
+            notes = reference([inventory], root)
+            self.assertIn("#method.assert_fields_are_eq-2", notes)
+            self.assertIn("no fields", notes)
+            self.assertEqual(len(check_pages(derived_methods(self.report), root / "geometry")), 1)
+            for stale in (html, plain.replace("variant.Other", "variant.Unknown")):
+                with self.subTest(stale=stale):
+                    page.write_text(stale)
+                    with self.assertRaises(ValueError):
+                        reference([inventory], root)
+
     def test_eq_reference_requires_the_actual_unique_signature(self):
         """Link a compiler check to the right owner, source, payload and section."""
         html = self.eq_reference_fixture()

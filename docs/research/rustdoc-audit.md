@@ -47658,6 +47658,81 @@ Local evidence branch `rustdoc-exchange-deadline-20261221` at
 `483061afb4028ceae3b2465e80156024dc10d436` retains `docs/evidence/2026-12-21-exchange-deadline`
 (80 files, 334,560 bytes, digest `f410ae79c5ccb677c987952e3b496f57a0d4a77801993734660ff8835989db71`).
 
+## HyperBREP radial turns (21 December 2026)
+
+P6, P17–P20, P30 and P35–P37. At `c869914ba`, reviewed the span
+maps, homogeneous quotient, stationary cuts and contact assembly in
+`crates/hyperbrep/src/geometry/curve_revolution.rs`. Followed the coaxial
+frame maps, axis visits and coplanar sheet union in
+`crates/hyperbrep/src/boolean_kernel/revolution.rs`. Checked the public
+face intersection contract in `crates/hyperbrep/src/ownership/boolean.rs`,
+the revolution patch builder, rectangular edge uses and embedded
+`revolution_patch_retains_native_meridians_and_rejects_invalid_single_patches`
+in `crates/hyperbrep/src/construction.rs`. Read the trim fixtures in
+`crates/hyperbrep/src/construction/tests/revolution_trim.rs` and the
+fold, replay and clipping checks in `crates/hyperbrep/tests/face_charts.rs`.
+
+A quarter turn of the cubic with radial controls 8, 14, 2, 10 stopped
+at `UnrepresentableParameter`. The derivative of its squared radius
+has degree five. Weights 1, 2, 4, 8 preserve the image and give a
+degree-ten equation. Exact common factors with the squared-radius
+denominator and numerator expose quadratic candidates. A cut must
+match the original isolated root and lie in the retained chart. Keep
+candidates from the common numerator factor too. The axis crossing
+of `t² + t − 1` failed without it. The earlier quartic control with
+an unrepresented cubic turn still fails on the full interval and
+succeeds when trimmed before that turn.
+
+The first recovered cuts exposed a second blocker in the union of
+coincident Bézier images. On newly recovered charts, Hypercurve can
+prove a segment image for a projected meridian before union. The
+spatial edge still owns its original parameters. Compared the result
+against two independently authored circular arcs and rays with the
+square [6,7]² removed. Required empty symmetric difference, two loops,
+partial coverage and the correct plane operand after byte-stable native
+replay, in both orders and traversals. The algebraic minimum is
+`(3050 − 192√6)/361`. Controls 8, 14, 4, 10 and a linear spline with
+nonuniform knots separately cover the full radial interval three times.
+The cubic fixtures require typed denial and retry. The linear spans
+can finish without charged solver work.
+
+Updated `crates/hyperbrep/docs/SUPPORT_MATRIX.md`,
+`crates/hyperbrep/docs/IMPLEMENTATION_STATUS.json`, `docs/MIGRATIONS.md`
+and the [cost entry](feature-tradeoffs.md#hyperbrep-radial-turns-21-december-2026).
+The probe compared strict operations under both caller policies. All
+three previously completing controls kept archive bytes, dispatch,
+solver counts and heap observations. The new successes have no prior
+completion time. The factor search is partial. Solver counters leave
+polynomial work and temporary allocation unbounded.
+
+Rust 1.95 passed ten selected library cases, 69 integration cases across
+eight targets and nine doctests with all features. Rechecked the edited
+face tests, 13 default cases, 13 WASI cases under Node 24.22.2 and one
+downstream STEP revolution round trip. Package formatting, all-feature
+library and test Clippy, WASI library checking, default and all-feature
+public and private Rustdoc and root binding checks passed. The expanded
+inventory matched 446 library tests and 11 face chart tests. The
+all-feature private library inventory found attached prose on 4,871
+declarations, 170 authored trait members and 191 named exports. Ordinary
+derived checks passed for 804 defining and 404 public renderings.
+
+### Compiler equality checks
+
+With hidden items included, 60 of 864 generated methods still lack
+inline prose. Rust 1.95 emitted 23 empty `Eq::assert_fields_are_eq`
+bodies. `scripts/document_rustdoc_generated.py` rejected the first
+fieldless enum. The generator now checks the complete variant anchors
+when no field list distinguishes the builds. Added the fieldless case,
+stale payload and wrong variant in `scripts/test-rustdoc-fields.py`.
+All 45 cases passed in ordinary and optimized Python. Verified 60
+unique supplementary links in both original and annotated HTML. The
+raw failures remained byte-identical. Full workflows were waived.
+Semantic coverage of other consumers and configurations remains open.
+
+Local evidence branch `rustdoc-radial-turns-20261221` at
+`245f23583f6f01bf51066e524ac09a896f5769db` retains `docs/evidence/2026-12-21-radial-turns`
+(156 files, 540,292 bytes, digest `669f5bd117e5c1031c31b89e5f1a6a46d49c49e227ad4a379a4610a9b76c830c`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -47669,8 +47744,9 @@ check the cost of Sturm fallback as frame degree increases.
 Review fallback orientation diagnostics outside the certified ring
 torus grid. Check longer spherical band chains and measure repeated
 cap validation for distinct spheres sharing a rim.
-Check repeated folds and holes in planar
-revolution charts beyond the rectangular regression cases.
+Check inner wires on the revolution chart itself, including holes
+covered again by another fold, and nonrectangular outer wires.
+Measure the cost of repeated factor searches on larger spans.
 Reproduce each diagnostic on the target before changing it.
 Check bounded-face clipping with one unavailable map after a mixed
 section and follow the contact records through periodic lifts.

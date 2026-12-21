@@ -193,16 +193,11 @@ fn reversed_cap_keeps_the_pole_inside_the_minuend() {
     }
 }
 
-/// The line (1, t, 0), −1 ≤ t ≤ 1, sweeps a quarter turn. Both halves
-/// contain (3/4, 3/4), at t = ±sqrt(1/8). Reversal and an interior knot
-/// must preserve this overlap, even after native reconstruction.
-#[test]
-fn folded_quarter_turn_survives_native_replay() {
-    use hyperbrep::WorkBudget;
-    use hypercurve::{Curve2, CurvePath2, LineSeg2, Point2, RegionPointLocation};
-    use hypersolve::work_budget::{CancellationToken, WorkKind, with_cancellable_budget};
-    let square = [(-4, -4), (4, -4), (4, 4), (-4, 4)].map(|(x, y)| Point2::from_values(x, y));
-    let path = CurvePath2::try_new(
+/// A counterclockwise square for plane containment and hole trimming.
+fn chart_square(lo: i32, hi: i32) -> hypercurve::CurvePath2 {
+    use hypercurve::{Curve2, CurvePath2, LineSeg2, Point2};
+    let square = [(lo, lo), (hi, lo), (hi, hi), (lo, hi)].map(|(x, y)| Point2::from_values(x, y));
+    CurvePath2::try_new(
         (0..4)
             .map(|i| {
                 Curve2::from(
@@ -211,7 +206,145 @@ fn folded_quarter_turn_survives_native_replay() {
             })
             .collect(),
     )
+    .unwrap()
+}
+
+/// Build the expected first-quadrant annulus directly from two rays and
+/// two concentric quarter circles. The square lies at 72 ≤ r² ≤ 98.
+fn clipped_quarter_annulus(inner: Real) -> hypercurve::CurveRegion2 {
+    use hypercurve::{
+        CircularArc2, CurvePath2, CurveRegion2, CurveRegionLoopRole, FillRule, LineSeg2, Point2,
+    };
+    let a = Point2::new(inner.clone(), Real::zero());
+    let b = Point2::from_values(10, 0);
+    let c = Point2::from_values(0, 10);
+    let d = Point2::new(Real::zero(), inner);
+    let origin = Point2::from_values(0, 0);
+    let perimeter = CurvePath2::try_new(vec![
+        LineSeg2::try_new(a.clone(), b.clone()).unwrap().into(),
+        CircularArc2::try_from_center(b, c.clone(), origin.clone(), false)
+            .unwrap()
+            .into(),
+        LineSeg2::try_new(c, d.clone()).unwrap().into(),
+        CircularArc2::try_from_center(d, a, origin, true)
+            .unwrap()
+            .into(),
+    ])
     .unwrap();
+    CurveRegion2::try_from_boundary_paths_with_loop_semantics(
+        &[perimeter, chart_square(6, 7)],
+        &[CurveRegionLoopRole::Material, CurveRegionLoopRole::Hole],
+        &[FillRule::NonZero; 2],
+    )
+    .unwrap()
+}
+
+/// Require the same regularized image from either operand order after
+/// native replay. Compare with an independently authored region by
+/// symmetric difference to check every retained piece and the hole.
+fn check_radial_turns(profile: Curve3, inner: Real) {
+    use hyperbrep::SurfaceIntersectionOperand::{First, Second};
+
+    let expected = clipped_quarter_annulus(inner);
+    let plane = builder::planar_face(
+        &chart_square(-12, 12),
+        &[chart_square(6, 7)],
+        Point3::origin(),
+        Vector3::x(),
+        Vector3::y(),
+    )
+    .unwrap();
+    let plane = plane.faces().next().unwrap();
+    // The cubic turns need solver work. Linear spline spans can finish
+    // with no charged refinements or promotions.
+    let cubic = profile.rational_bezier_geometry().is_some();
+    for profile in [profile.reversed().unwrap(), profile] {
+        let patch = builder::revolution_patch(
+            profile,
+            Point3::origin(),
+            Vector3::z(),
+            Real::zero(),
+            (Real::pi() / Real::from(2)).unwrap(),
+        )
+        .unwrap();
+        let json = patch.model().to_json().unwrap();
+        let replay = RawModel::from_json(&json, &ArchiveLimits::default())
+            .unwrap()
+            .validate()
+            .unwrap();
+        assert_eq!(replay.to_json().unwrap(), json);
+        let face = replay.faces().next().unwrap();
+        if cubic {
+            let denied = hyperbrep::OperationContext::strict(hyperbrep::WorkBudget::ZERO)
+                .evaluate(|| boolean::intersect_faces(face, plane));
+            assert_eq!(denied.result.unwrap_err().limit(), 0);
+        }
+        for (a, b, plane_side) in [(face, plane, Second), (plane, face, First)] {
+            let pair = boolean::intersect_faces(a, b).unwrap().unwrap();
+            let FacePairTrim::SurfaceRegion {
+                parameterized_on,
+                region,
+                covers_contained_face: false,
+            } = pair.details().trim()
+            else {
+                panic!("expected the perforated quarter annulus")
+            };
+            assert_eq!(*parameterized_on, plane_side);
+            assert_eq!(region.boundary_loops().len(), 2);
+            assert!(
+                region
+                    .boolean_region(&expected, hypercurve::BooleanOp::Xor)
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+    }
+}
+
+/// The radius 8 + 2t(4t−3)² covers [8,10] three times, turning at
+/// 1/4 and 3/4. A spline with nonuniform knot spacing has the same image.
+#[test]
+fn repeated_radial_sheets_keep_one_hole() {
+    let point = |x: i32| Point3::new(x.into(), 0.into(), 0.into());
+    let cubic =
+        Curve3::rational_bezier([8, 14, 4, 10].map(point).to_vec(), vec![Real::one(); 4]).unwrap();
+    let spline = Curve3::nurbs(
+        1,
+        [8, 10, 8, 10].map(point).to_vec(),
+        vec![Real::one(); 4],
+        [2, 2, 3, 5, 9, 9].map(Real::from).to_vec(),
+    )
+    .unwrap();
+    for profile in [cubic, spline] {
+        check_radial_turns(profile, Real::from(8));
+    }
+}
+
+/// The radius 8 + 18t − 54t² + 38t³ turns at (9 ± 2√6)/19.
+/// The minimum is (3050 − 192√6)/361, below both endpoints.
+/// Weights 2^i substitute 2t/(1+t), preserving the image.
+#[test]
+fn repeated_radial_sheets_keep_the_algebraic_minimum() {
+    let points = [8, 14, 2, 10].map(|x| Point3::new(Real::from(x), 0.into(), 0.into()));
+    let inner = ((Real::from(3050) - Real::from(192) * Real::from(6).sqrt().unwrap())
+        / Real::from(361))
+    .unwrap();
+    for weights in [[1, 1, 1, 1], [1, 2, 4, 8]] {
+        let profile =
+            Curve3::rational_bezier(points.to_vec(), weights.map(Real::from).to_vec()).unwrap();
+        check_radial_turns(profile, inner.clone());
+    }
+}
+
+/// The line (1, t, 0), −1 ≤ t ≤ 1, sweeps a quarter turn. Both halves
+/// contain (3/4, 3/4), at t = ±sqrt(1/8). Reversal and an interior knot
+/// must preserve this overlap, even after native reconstruction.
+#[test]
+fn folded_quarter_turn_survives_native_replay() {
+    use hyperbrep::WorkBudget;
+    use hypercurve::{Point2, RegionPointLocation};
+    use hypersolve::work_budget::{CancellationToken, WorkKind, with_cancellable_budget};
+    let path = chart_square(-4, 4);
     let plane =
         builder::planar_face(&path, &[], Point3::origin(), Vector3::x(), Vector3::y()).unwrap();
     let plane = plane.faces().next().unwrap();

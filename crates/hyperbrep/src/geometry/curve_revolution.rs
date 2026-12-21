@@ -173,6 +173,78 @@ fn image(controls: &[HomogeneousPoint3], surface: &RevolutionSurface) -> Geometr
     })
 }
 
+/// Recover a scalar cut for a selected stationary parameter of squared
+/// radius N/D. For instance, on a ray with radius P/W the derivative
+/// numerator contains P and W as well as the actual turn equation.
+/// Exact common factors with N and D can expose a quadratic even for
+/// a high-degree selection. Accept only a proved match to the original
+/// root, including at a possible axis contact. A missing match leaves
+/// the parameter unrepresentable. Solver exhaustion propagates.
+fn recover_radial_turn(
+    radial: &RationalBezier2,
+    root: hypercurve::BezierAlgebraicParameter2,
+) -> GeometryResult<Real> {
+    use hypersolve::curve_resultant::{
+        divide_univariate_polynomial_exact, greatest_common_divisor_univariate_polynomials_exact,
+    };
+    use hypersolve::curve_substitution::bernstein_scalar_power_basis;
+
+    if let Some(receipt) = hypersolve::work_budget::exhaustion() {
+        return Err(GeometryError::WorkBudget(receipt));
+    }
+    let mut candidates = Vec::new();
+    let mut residual = root.polynomial().coefficients().to_vec();
+    if residual.len() > 3 {
+        let numerator: Vec<_> = radial
+            .homogeneous_controls()
+            .iter()
+            .map(|p| p.x().clone())
+            .collect();
+        for (factor, axis) in [(radial.weights(), false), (numerator.as_slice(), true)] {
+            let polynomial = bernstein_scalar_power_basis(factor);
+            let Some(gcd) =
+                greatest_common_divisor_univariate_polynomials_exact(&residual, &polynomial)
+            else {
+                break;
+            };
+            if gcd.len() > 1 {
+                let Some(quotient) = divide_univariate_polynomial_exact(&residual, &gcd) else {
+                    break;
+                };
+                // A zero of the numerator can be an axis crossing.
+                // Denominator zeros are outside the positive-weight chart.
+                if axis && gcd.len() <= 3 {
+                    candidates.extend(tensor_image::exact_root_candidates(gcd)?);
+                }
+                residual = quotient;
+            }
+            if residual.len() <= 3 {
+                break;
+            }
+        }
+    }
+    if let Some(receipt) = hypersolve::work_budget::exhaustion() {
+        return Err(GeometryError::WorkBudget(receipt));
+    }
+    if residual.len() <= 3 {
+        candidates.extend(tensor_image::exact_root_candidates(residual)?);
+    }
+    let selected = Parameter::from_bezier(hypercurve::BezierParameter2::Algebraic(root));
+    tensor_image::first_proved_equal(candidates, |value| {
+        selected.compare(&Parameter::from_real(value.clone()))
+    })?
+    .ok_or(GeometryError::UnrepresentableParameter)
+}
+
+/// Profile levels to add to the chart before projecting monotone sheets.
+pub(crate) struct PlanarRevolutionCuts {
+    /// Retained span starts and stationary parameters in the native profile chart.
+    pub(crate) parameters: Vec<Real>,
+    /// A selected turn required a separate scalar proof. Its projected
+    /// meridians may need segment images to resolve coincident sheets.
+    pub(crate) recovered_turn: bool,
+}
+
 impl Surface {
     /// For a revolution contained in a plane normal to its axis, partition
     /// the profile into pieces of strictly monotone radius. A constant
@@ -183,12 +255,13 @@ impl Surface {
     pub(crate) fn planar_revolution_cuts(
         &self,
         range: &ParameterRange,
-    ) -> GeometryResult<Option<Vec<Real>>> {
+    ) -> GeometryResult<Option<PlanarRevolutionCuts>> {
         let SurfaceGeometry::Revolution(surface) = &self.data.geometry else {
             return Ok(None);
         };
         let curve = &surface.profile;
         let mut cuts = Vec::new();
+        let mut recovered_turn = false;
         match &curve.data.geometry {
             CurveGeometry3::Line(line) => {
                 let direction = &line.end - &line.start;
@@ -254,16 +327,24 @@ impl Surface {
                         }
                         let local = match cut {
                             hypercurve::BezierParameter2::Exact(value) => value,
-                            hypercurve::BezierParameter2::Algebraic(root) => root
-                                .represented_exact_point()?
-                                .ok_or(GeometryError::UnrepresentableParameter)?,
+                            hypercurve::BezierParameter2::Algebraic(root) => {
+                                if let Some(value) = root.represented_exact_point()? {
+                                    value
+                                } else {
+                                    recovered_turn = true;
+                                    recover_radial_turn(radial, root)?
+                                }
+                            }
                         };
                         cuts.push(&span.start + &span.length * local);
                     }
                 }
             }
         }
-        Ok(Some(cuts))
+        Ok(Some(PlanarRevolutionCuts {
+            parameters: cuts,
+            recovered_turn,
+        }))
     }
 }
 
@@ -442,6 +523,6 @@ fn discard_excluded_derivative_root_before_subdivision() {
             .planar_revolution_cuts(&interval(half))
             .unwrap()
             .unwrap();
-        assert!(cuts.iter().all(|v| v == &Real::zero()));
+        assert!(cuts.parameters.iter().all(|v| v == &Real::zero()));
     });
 }
