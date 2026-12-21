@@ -21,6 +21,30 @@ REVIEWED_EXPORTS = {
 }
 
 
+def check_spline_cancellation(root):
+    """Check the scalar diagnostic in public exports and private defining modules.
+
+    Without dependency pages Rustdoc can leave literal link brackets around
+    an external variant even with warnings denied.
+    """
+    errors = []
+    diagnostic = "<code>hyperreal::Problem::Cancelled</code>"
+    for module, filename in (
+        ("curve", "struct.Curve2.html"),
+        ("error", "enum.ExactCurveError.html"),
+        ("nurbs", "struct.NurbsCurve2.html"),
+        ("polynomial_spline", "struct.PolynomialSplineCurve2.html"),
+    ):
+        page = root / filename
+        if not page.exists():
+            page = root / module / filename
+        html = page.read_text()
+        if diagnostic not in html or f"[{diagnostic}]" in html:
+            errors.append(f"{page} lacks a rendered scalar cancellation diagnostic")
+    if errors:
+        raise SystemExit("\n".join(errors))
+
+
 def check_root_introductions(root):
     """Catch repeated summaries on pages inlined through multiple use declarations."""
     required = REVIEWED_EXPORTS.copy()
@@ -149,10 +173,15 @@ def check_reviewed_sources(report):
         "curve_region_boolean/certified_successor_tests.rs",
         "curve_vector.rs",
         "native_region_tests.rs",
+        "nurbs.rs",
+        "nurbs/api_tests.rs",
         "polynomial_curve.rs",
+        "polynomial_spline.rs",
+        "polynomial_spline/api_tests.rs",
         "rational_map.rs",
         "rational_map/tests.rs",
         "rational_bezier_general/circle_incidence_tests.rs",
+        "spline_periodic.rs",
     ):
         paths = {item["span"]["filename"] for item in items
                  if item["crate_id"] == 0 and item["span"] and "module" in item["inner"]
@@ -180,7 +209,8 @@ def check_registered_tests(expanded):
         "bezier_offset/conversion_tests/chord_contact_replay.rs",
         "curve_corner_cuts.rs", "curve_fillet.rs",
         "curve_region_boolean/certified_successor_tests.rs",
-        "native_region_tests.rs", "polynomial_curve.rs", "rational_map/tests.rs",
+        "native_region_tests.rs", "nurbs/api_tests.rs", "polynomial_curve.rs",
+        "polynomial_spline/api_tests.rs", "rational_map/tests.rs", "spline_periodic.rs",
     }
     seen = set()
     errors = []
@@ -239,12 +269,13 @@ if __name__ == "__main__":
     parser.add_argument("--expansion", type=Path,
                         help="also check registered tests in a matching libtest expansion")
     parser.add_argument("--public-html", type=Path,
-                        help="compare public offset introductions with the private library JSON")
+                        help="check public offset introductions and spline cancellation diagnostics")
     args = parser.parse_args()
     if args.public_html:
         if not args.library or not args.test_helpers:
             parser.error("--public-html requires --library and --test-helpers")
         check_offset_introductions(json.loads(args.library.read_text()), args.public_html)
+        check_spline_cancellation(args.public_html)
     if args.expansion:
         if not args.test_helpers:
             parser.error("--expansion requires --test-helpers")
@@ -265,3 +296,4 @@ if __name__ == "__main__":
     else:
         check_diameter_projection(args.artifact)
         check_root_introductions(args.artifact)
+        check_spline_cancellation(args.artifact)

@@ -14,6 +14,30 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Spline parameter cancellation (21 December 2026)
+
+Keep the [original parameter checks](rustdoc-audit.md#spline-parameter-cancellation-21-december-2026)
+around point and derivative evaluation. An interrupted comparison can
+lose its cause and a reduced parameter can lose the original signal.
+Revisit the outer checks if scalar comparisons acquire cancellation
+receipts that survive parameter changes.
+
+The Linux x86-64 development probe replayed cyclic quadratic polynomial
+and weighted splines through exact SVG, checked 128 sets of rational
+points, derivatives and seam visits per curve, then compared ordinary
+and wrapped symbolic points and jets. Three fresh runs per build and
+policy matched exact SVG bytes, dispatch counts and heap requests.
+`STRICT` used 20,829 allocations, 575 reallocations and a 144,176-byte
+peak. `APPROXIMATE_512` used 20,914, 581 and 144,576 respectively.
+Median times changed from 118.48 to 117.74 ms and from 120.77 to
+120.38 ms. Concurrent builds limit timing comparisons.
+
+The 256-control NURBS benchmark verified all 50 cached midpoints
+against homogeneous de Boor evaluation in both builds. Its executable
+grew by 9,704 bytes and the probe by 24,424 bytes. Three unchanged
+integration executables grew by 4,112 to 11,776 bytes. Development
+measurements establish neither shipped size nor a speed improvement.
+
 ### Planar proof refusals (21 December 2026)
 
 Keep the [planar query guard](rustdoc-audit.md#planar-proof-refusals-21-december-2026).

@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Polynomial B-spline and NURBS point and derivative queries preserve
+  scalar parameter cancellation through seam comparison, span selection
+  and periodic wrapping. Clear the signal before retrying.
+
 - A rational span constant at a point of a selected polynomial graph
   can now return its entire parameter range paired with one graph
   visit. The original denominator must stay nonzero on that range.

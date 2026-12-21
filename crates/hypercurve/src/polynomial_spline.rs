@@ -11,7 +11,7 @@ use crate::bspline::PolynomialBSplineBezierExtraction2;
 use crate::policy::{
     PolicyEvaluationCache, resolve_cached_evaluation, resolve_certified_operation,
 };
-use crate::spline_periodic::{expand_periodic_spline, wrap_periodic_parameter};
+use crate::spline_periodic::{expand_periodic_spline, with_parameter_signal};
 use crate::{
     BezierSubcurve2, Classification, CurveContext, CurveDerivative2, CurveError, CurveFamily2,
     CurveOperation2, CurveOutcome, CurveParameterSide2, ExactCurveError, ExactCurveResult,
@@ -53,6 +53,14 @@ enum SplineEndpoints2 {
 /// Clones share the authored control net and lazy Boehm decomposition. One
 /// decided exact decomposition is retained together with any strict blocker,
 /// so approximate-first evaluation cannot certify a later strict request.
+///
+/// Point and derivative queries on the active or wrapped chart poll the
+/// original [`Real::abort`] signal before work and before returning, except
+/// for parameters stored as exact rationals. An observed stop returns
+/// [`ExactCurveError::Invalid`] with [`CurveError::Scalar`] and
+/// `hyperreal::Problem::Cancelled`. Hold the signal until return and clear
+/// it before retrying. These polls do not interrupt every inner operation.
+/// Wrapping an open spline still fails with [`CurveError::CurveIsNotPeriodic`].
 #[derive(Clone, Debug)]
 pub struct PolynomialSplineCurve2 {
     /// Shared control net and caches, reused when the curve is cloned.
@@ -598,6 +606,19 @@ impl PolynomialSplineCurve2 {
         side: CurveParameterSide2,
         policy: &CurveContext,
     ) -> ExactCurveResult<Point2> {
+        with_parameter_signal(parameter, CurveFamily2::PolynomialBSpline, || {
+            self.point_on_domain(parameter, side, policy)
+        })
+    }
+
+    /// Evaluate the position on the active domain after checking the
+    /// original parameter signal. Resolve a seam against both chart ends.
+    fn point_on_domain(
+        &self,
+        parameter: &Real,
+        side: CurveParameterSide2,
+        policy: &CurveContext,
+    ) -> ExactCurveResult<Point2> {
         if self.is_periodic_seam_parameter(parameter, policy)? {
             let (domain_start, domain_end) = self.parameter_domain();
             let left =
@@ -661,17 +682,14 @@ impl PolynomialSplineCurve2 {
         side: CurveParameterSide2,
         policy: &CurveContext,
     ) -> ExactCurveResult<Point2> {
-        let (start, end) = self.parameter_domain();
-        let wrapped = wrap_periodic_parameter(
+        self.periodicity().evaluate_wrapped(
             parameter,
-            start,
-            end,
-            self.periodicity(),
+            self.parameter_domain(),
             side,
             CurveFamily2::PolynomialBSpline,
             policy,
-        )?;
-        self.point_at_side_raw(&wrapped, side, policy)
+            |wrapped| self.point_on_domain(wrapped, side, policy),
+        )
     }
 
     /// Find the containing spans on the active chart. At their common knot return the
@@ -880,6 +898,20 @@ impl PolynomialSplineCurve2 {
         side: CurveParameterSide2,
         policy: &CurveContext,
     ) -> ExactCurveResult<Vec<CurveDerivative2>> {
+        with_parameter_signal(parameter, CurveFamily2::PolynomialBSpline, || {
+            self.derivatives_on_domain(parameter, max_order, side, policy)
+        })
+    }
+
+    /// Evaluate the derivatives on the active domain after checking the
+    /// original parameter signal. Resolve a seam against both chart ends.
+    fn derivatives_on_domain(
+        &self,
+        parameter: &Real,
+        max_order: usize,
+        side: CurveParameterSide2,
+        policy: &CurveContext,
+    ) -> ExactCurveResult<Vec<CurveDerivative2>> {
         if self.is_periodic_seam_parameter(parameter, policy)? {
             let (domain_start, domain_end) = self.parameter_domain();
             let left = self.derivatives_at_canonical_side(
@@ -980,17 +1012,14 @@ impl PolynomialSplineCurve2 {
         side: CurveParameterSide2,
         policy: &CurveContext,
     ) -> ExactCurveResult<Vec<CurveDerivative2>> {
-        let (start, end) = self.parameter_domain();
-        let wrapped = wrap_periodic_parameter(
+        self.periodicity().evaluate_wrapped(
             parameter,
-            start,
-            end,
-            self.periodicity(),
+            self.parameter_domain(),
             side,
             CurveFamily2::PolynomialBSpline,
             policy,
-        )?;
-        self.derivatives_at_side_raw(&wrapped, max_order, side, policy)
+            |wrapped| self.derivatives_on_domain(wrapped, max_order, side, policy),
+        )
     }
 
     /// Select the incident knot spans, return the requested one-sided jet, or verify that the

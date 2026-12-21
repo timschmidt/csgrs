@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercurve spline parameter cancellation (2026-12-21)
+
+For a polynomial B-spline or NURBS, check the cause of
+`ExactCurveError::Invalid` before rejecting the parameter. A
+`CurveError::Scalar(Problem::Cancelled)` during point or derivative
+evaluation means the calculation stopped. Earlier versions could
+report an ordering blocker during seam or span selection.
+
+The spline and native `Curve2` APIs check the original scalar
+parameter before work and before returning, including across periodic
+reduction. Keep its `Real::abort` flag set through return and clear it
+before retrying the same query. Parameters stored as exact rationals
+bypass these checks. Asking to wrap an open spline still reports
+`CurveIsNotPeriodic`.
+
 ## HyperBREP planar query failures (2026-12-21)
 
 Handle `GeometryError::PlanarCurve(ExactCurveError::Blocked(blocker))`

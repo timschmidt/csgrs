@@ -615,6 +615,11 @@ impl CurveParameterLineage2 {
 /// borrow this value directly, preserving the same caches and certificates.
 /// Native curves and validated generated fragments convert directly into
 /// this value, retaining their source domains and selected endpoint evidence.
+///
+/// For scalar point and derivative queries on native splines, including
+/// wrapped queries, the parameter cancellation rules of [`PolynomialSplineCurve2`]
+/// and [`NurbsCurve2`] apply. Inspect the scalar cause of
+/// [`ExactCurveError::Invalid`] for `hyperreal::Problem::Cancelled`.
 #[derive(Clone, Debug)]
 pub struct Curve2 {
     /// Shared carrier, parameter lineage and reusable calculations for this immutable

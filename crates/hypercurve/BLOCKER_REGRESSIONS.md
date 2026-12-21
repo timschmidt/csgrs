@@ -15,6 +15,7 @@ overlap correspondences and regularized sets exercised by their current consumer
 
 | Resolved blocker | Regression |
 | --- | --- |
+| Interrupted spline parameter evaluation could report undecided ordering. Preserve scalar cancellation and retry on the same carrier. | `polynomial_seam_cancellation`, `nurbs_seam_cancellation`, `open_span_cancellation`, `wrapped_parameter_cancellation`, `spline_stop_before_publication`, `rational_parameter_with_signal_keeps_exact_jets` |
 | Selected circle overlap returned a degenerate projection when the rational and radical terms both vanished | `circle_parallel_overlap_retains_selected_boundaries_and_policy` |
 | Qualified boundaries or candidate roots blocked exact finite clipping | `selected_projection_replays_selected_boundaries_under_the_original_policy`, `selected_projection_charges_fresh_observations_and_rejects_strict_replay`, `selected_projection_keeps_qualified_bounds_on_a_nonconstant_fiber`, `selected_endpoint_charges_are_scoped_to_the_owning_projection` |
 | The numeric guide missed a second circle contact near tangency | `parallel_chord_keeps_both_near_tangent_circle_contacts` |

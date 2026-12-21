@@ -48347,6 +48347,65 @@ Local evidence branch `rustdoc-planar-proof-refusals-20261221` at
 `b9c75c477e4efb9ec49b24697b8177fa7c72f3a1` retains `docs/evidence/2026-12-21-planar-proof-refusals`
 (116 files, 393,092 bytes, digest `c76a1aed9bea67951df2580d90417edec29741208bb3a0f2ce88e00215ba521f`).
 
+## Spline parameter cancellation (21 December 2026)
+
+At `626118869`, the 14 periodic cases and 37 interpolation, chart and
+SVG cases passed. A stopped `sin(1)` in the first span exposed a missing
+P4–P6 and P30 witness. Open span lookup and both periodic seam checks
+returned an ordering blocker through the native and generic point and
+derivative paths. Running each policy first reproduced the three
+failures. Wrapped evaluation already reported the scalar stop.
+
+Reviewed all of `crates/hypercurve/src/spline_periodic.rs` and
+`crates/hypercurve/tests/spline_cancellation.rs`. Followed the affected
+routes through `src/polynomial_spline.rs`, `src/nurbs.rs`, `src/bspline.rs`,
+`src/curve.rs`, `src/curve_evaluation.rs`, `src/classify.rs`,
+`src/error.rs` and `src/policy.rs` in Hypercurve and the storage and
+signal accessors in `crates/hyperreal/src/real/arithmetic/representation.rs`.
+The latter reviews cover those paths only. Checked the diagnostic,
+migration, regression and cost records against the tests and probes.
+
+Native spline evaluation checks the original scalar signal before work
+and before returning either a value or an error, including across period
+reduction. A held stop on a parameter without rational storage preserves
+the evaluation operation, family and `CurveError::Scalar(Problem::Cancelled)`.
+Wrapping an open spline still fails first. The tests cover cold and warm
+calls, same-input retry, a stop before either outcome is published and
+independent rational point and tangent values for four charts. A separate
+zero-work probe retained exhaustion and allowed retry. No polling bound
+inside evaluation or guarantee for transient signals follows from this.
+
+The all-feature native run passed 115 filtered library tests, 65 integration
+tests and 11 doctests. The default native run passed 115 library and five
+integration cases. Default WASI passed 15 library and five integration
+cases. HyperBREP passed 24 filtered library cases and ten spline, replay
+and pcurve integrations. Focused Clippy with warnings denied and workspace
+formatting passed. See the [cost and replay comparison](feature-tradeoffs.md#spline-parameter-cancellation-21-december-2026)
+for the matched SVG bytes, dispatch and heap measurements. The last four
+markup edits were followed by the all-feature native and downstream runs.
+
+`scripts/test-hypercurve-rustdoc.py` now rejects five missing module
+paths, three missing test registration sets and literal link brackets
+around the scalar cause on four pages. Reproduced those HTML defects
+even with warnings denied. Default and all-feature public and private
+builds passed after correction. Derived HTML checks covered 641 public
+and 2,277 private methods by default, 674 and 2,327 with all features.
+Field checks covered 3,309 and 3,443 fields respectively and 3,456 under
+all-feature `cfg(test)`. Expansion matched 2,948 documented library tests
+and five documented integration tests to registration. The repository
+scan found literal documentation on 1,248 of 1,248 block-local declarations.
+
+Hidden JSON gaps were derived members only, 1,741 by default, 1,783 with
+all features and 1,786 in the test library. For the latter, 110 hidden
+`Eq::assert_fields_are_eq` methods still lack inline prose. Verified each
+supplemental link against both rendered trees. These inventories cannot
+establish repository-wide semantic review. Full workflow checks remain
+waived for this session. The merge is local.
+
+Local evidence branch `rustdoc-spline-parameter-cancellation-20261221` at
+`c1a805fd894d77ea1e8522a118fbd90bf56720b0` retains `docs/evidence/2026-12-21-spline-parameter-cancellation`
+(113 files, 507,291 bytes, digest `247fbe2d600b68f600b3a8dc735b1ac54b1d6b070d04ad9cc207267fe2e44714`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -48366,8 +48425,8 @@ Check mixed contact and blocker reports in
 `crates/hyperbrep/src/topology/validation/wire.rs` and
 `crates/hyperbrep/src/topology/edit/boundary.rs` against the
 published diagnostic precedence and pair ordering. In Hypercurve,
-compare interrupted seam ordering in ordinary spline evaluation with
-interrupted reduction during wrapped evaluation.
+trace signals on knots, weights and control coordinates through spline
+evaluation. Check restricted parameter comparisons before native dispatch.
 Measure the cost of repeated factor searches on larger spans.
 Reproduce each diagnostic on the target before changing it.
 Check bounded-face clipping with one unavailable map after a mixed

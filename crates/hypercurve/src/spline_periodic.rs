@@ -40,6 +40,67 @@ impl SplinePeriodicity2 {
             Self::Periodic { period } => Some(period),
         }
     }
+
+    /// Reject an open chart before consulting the parameter. Keep polling the
+    /// original value across reduction and evaluation since the reduced
+    /// expression need not retain its signal.
+    pub(crate) fn evaluate_wrapped<T>(
+        &self,
+        parameter: &Real,
+        domain: (&Real, &Real),
+        side: CurveParameterSide2,
+        family: CurveFamily2,
+        policy: &CurveContext,
+        evaluate: impl FnOnce(&Real) -> ExactCurveResult<T>,
+    ) -> ExactCurveResult<T> {
+        let Some(period) = self.period() else {
+            return Err(ExactCurveError::invalid(
+                CurveOperation2::Evaluation,
+                family,
+                CurveError::CurveIsNotPeriodic,
+            ));
+        };
+        with_parameter_signal(parameter, family, || {
+            let wrapped = wrap_periodic_parameter(
+                parameter, domain.0, domain.1, period, side, family, policy,
+            )?;
+            evaluate(&wrapped)
+        })
+    }
+}
+
+/// Poll a non-rational spline parameter before work and before returning
+/// either a value or a diagnostic. Seam and span comparisons can lose the
+/// scalar cause, and a terminal predicate must not publish an interrupted
+/// decision. Hold the request through return. Rational storage requires
+/// no refinement of the parameter.
+#[inline]
+pub(crate) fn with_parameter_signal<T>(
+    parameter: &Real,
+    family: CurveFamily2,
+    evaluate: impl FnOnce() -> ExactCurveResult<T>,
+) -> ExactCurveResult<T> {
+    let Some(signal) = parameter
+        .abort_signal()
+        .filter(|_| parameter.exact_rational_ref().is_none())
+    else {
+        return evaluate();
+    };
+    let check = || {
+        if signal.load(std::sync::atomic::Ordering::Relaxed) {
+            Err(ExactCurveError::invalid(
+                CurveOperation2::Evaluation,
+                family,
+                CurveError::Scalar(hyperreal::Problem::Cancelled),
+            ))
+        } else {
+            Ok(())
+        }
+    };
+    check()?;
+    let result = evaluate();
+    check()?;
+    result
 }
 
 /// Validate a positive degree below the unique control count and one more break than controls.
@@ -117,25 +178,18 @@ pub(crate) fn expand_periodic_spline(
 }
 
 /// Reduce displacement from the active start modulo the period. At a seam, return the end
-/// for a left-sided query and the start otherwise. An open curve rejects wrapping.
+/// for a left-sided query and the start otherwise. The caller supplies the validated positive period.
 /// Preserve scalar cancellation as an evaluation error under both policies.
 /// An interrupted approximation cannot establish the adjacent-integer pair.
-pub(crate) fn wrap_periodic_parameter(
+fn wrap_periodic_parameter(
     parameter: &Real,
     domain_start: &Real,
     domain_end: &Real,
-    periodicity: &SplinePeriodicity2,
+    period: &Real,
     side: CurveParameterSide2,
     family: CurveFamily2,
     policy: &CurveContext,
 ) -> ExactCurveResult<Real> {
-    let Some(period) = periodicity.period() else {
-        return Err(ExactCurveError::invalid(
-            CurveOperation2::Evaluation,
-            family,
-            CurveError::CurveIsNotPeriodic,
-        ));
-    };
     let displacement = parameter - domain_start;
     let remainder = match displacement.rem_euclid_certified(period) {
         Ok(remainder) => remainder,
@@ -230,6 +284,39 @@ mod tests {
         }
     }
 
+    /// A stop during evaluation overrides both a proposed value and
+    /// an ordering failure, even when the candidate has already been computed.
+    #[test]
+    fn spline_stop_before_publication() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        let mut parameter = Real::one().sin();
+        let stop = Arc::new(AtomicBool::new(false));
+        parameter.abort(stop.clone());
+        let family = CurveFamily2::Nurbs;
+        for result in [Ok(()), Err(periodic_evaluation_blocker(family))] {
+            let stopped = with_parameter_signal(&parameter, family, || {
+                stop.store(true, Ordering::Relaxed);
+                result.clone()
+            });
+            assert_eq!(
+                stopped,
+                Err(ExactCurveError::Invalid {
+                    operation: CurveOperation2::Evaluation,
+                    family: Some(family),
+                    cause: CurveError::Scalar(hyperreal::Problem::Cancelled),
+                })
+            );
+            stop.store(false, Ordering::Relaxed);
+            assert_eq!(
+                with_parameter_signal(&parameter, family, || result.clone()),
+                result
+            );
+        }
+    }
+
     /// An interrupted quotient cannot authorize a terminal integer choice.
     /// Retry the same interior parameter after clearing its signal.
     #[test]
@@ -252,7 +339,7 @@ mod tests {
                     &parameter,
                     &Real::zero(),
                     &Real::one(),
-                    &period,
+                    period.period().unwrap(),
                     CurveParameterSide2::Automatic,
                     family,
                     &policy,

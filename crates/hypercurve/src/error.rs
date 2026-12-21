@@ -124,7 +124,7 @@ impl ExactCurveBlocker {
 pub enum ExactCurveError {
     /// A curve invariant failed or a native operation returned a diagnostic.
     /// Inspect the cause before rejecting geometry. For example, periodic
-    /// evaluation preserves [`CurveError::Scalar`] with [`hyperreal::Problem::Cancelled`]
+    /// evaluation preserves [`CurveError::Scalar`] with `hyperreal::Problem::Cancelled`
     /// here so the caller can clear the signal and retry.
     Invalid {
         /// Operation that detected the invalid state.
