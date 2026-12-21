@@ -26,7 +26,7 @@ pub struct ExactSearchLimit3 {
 pub enum ExactSearchStatus3 {
     /// A feasible placement set was found and replayed exactly.
     Feasible,
-    /// The bounded exhaustive search proved no placement in this model.
+    /// A capacity violation or exhaustive separation search ruled out a complete layout.
     Infeasible,
     /// An item or node limit, or an undecided exact predicate, prevented a proof.
     Unknown,
@@ -57,7 +57,14 @@ pub struct ExactSearchReport3 {
     pub candidate_points: usize,
     /// Exact capacity-bound status checked before branching.
     pub lower_bound_status: CapacityBoundStatus,
-    /// Exact replay for the first feasible incumbent, when found.
+    /// Exact lower corners of the first complete packing, in search order.
+    /// Match by item id. A feasible empty inventory gives `Some(vec![])`.
+    /// Infeasible and unknown results have no placements or incumbent.
+    pub placements: Option<Vec<Placement3>>,
+    /// Replay of [the returned placements](Self::placements) at search time.
+    /// The volume sum follows search order. Replay in a different inventory
+    /// order can yield structurally distinct expressions for the same value.
+    /// After editing the model or layout, call [`verify_packing_3d`] again.
     pub incumbent: Option<PackingVerification3>,
 }
 
@@ -70,6 +77,10 @@ pub struct ExactSearchReport3 {
 /// in that branch. An earliest far face outside the bin rules out the branch.
 /// Every feasible packing separates each overlapping pair in at least one
 /// of the six ways. Boundary contact is allowed and rotations are excluded.
+///
+/// A feasible result retains one [`Placement3`] per input item, including
+/// the exact coordinate expressions and owned ids. The vector moves out
+/// of the successful branch. No partial layout escapes a stopped search.
 ///
 /// Both searches share the node limit. A limit or undecided predicate can
 /// leave the result unknown. The node count bounds neither elapsed time nor
@@ -88,6 +99,7 @@ pub fn branch_and_bound_one_bin_3d(
             nodes: 0,
             candidate_points: 0,
             lower_bound_status: lower_bound.status,
+            placements: None,
             incumbent: None,
         });
     }
@@ -98,6 +110,7 @@ pub fn branch_and_bound_one_bin_3d(
             nodes: 0,
             candidate_points: 0,
             lower_bound_status: lower_bound.status,
+            placements: None,
             incumbent: None,
         });
     }
@@ -154,13 +167,15 @@ pub fn branch_and_bound_one_bin_3d(
     } else {
         (ExactSearchStatus3::Infeasible, None)
     };
+    let (placements, incumbent) = state.incumbent.unzip();
     Ok(ExactSearchReport3 {
         status,
         blocker,
         nodes: state.nodes,
         candidate_points: state.candidate_points,
         lower_bound_status: lower_bound.status,
-        incumbent: state.incumbent,
+        placements,
+        incumbent,
     })
 }
 
@@ -174,8 +189,8 @@ struct SearchState3 {
     hit_limit: bool,
     /// At least one branch could not be decided under the active policy.
     hit_uncertainty: bool,
-    /// Exact replay of the first complete packing.
-    incumbent: Option<PackingVerification3>,
+    /// Keep the accepted layout and its replay together until publication.
+    incumbent: Option<(Vec<Placement3>, PackingVerification3)>,
 }
 
 impl SearchState3 {
@@ -310,7 +325,7 @@ fn separation_search(
             Ok((placements, None)) => {
                 let replay = verify_packing_3d(bin, items, &placements)?;
                 if replay.feasibility.status == crate::FeasibilityStatus::Feasible {
-                    state.incumbent = Some(replay);
+                    state.incumbent = Some((placements, replay));
                     return Ok(());
                 }
                 state.hit_uncertainty = true;
@@ -353,7 +368,7 @@ fn dfs(
             && replay.objective.unplaced_items == 0
             && replay.objective.duplicate_placements == 0
         {
-            state.incumbent = Some(replay);
+            state.incumbent = Some((std::mem::take(placements), replay));
         }
         return Ok(());
     }
@@ -392,8 +407,11 @@ fn dfs(
             z: point.z,
         });
         dfs(bin, items, index + 1, max_nodes, placements, state)?;
+        if state.incumbent.is_some() {
+            return Ok(());
+        }
         placements.pop();
-        if state.incumbent.is_some() || state.hit_limit {
+        if state.hit_limit {
             return Ok(());
         }
     }

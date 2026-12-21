@@ -1,20 +1,43 @@
 # Performance Record
 
-This record ties the retained implementation changes to reproducible release
-benchmarks. Measurements are medians of five runs of:
+## Current workloads
+
+Run these commands from the workspace root. Each release run prints
+one elapsed interval and its mean per iteration for each workload.
+Debug builds execute one iteration per workload for validation.
 
 ```sh
-cargo bench --bench replay_micro
+cargo bench --locked -p hyperpack --bench replay_micro
+cargo bench --locked -p hyperpack --bench feasibility
+cargo test --locked -p hyperpack --all-features --test dispatch_trace --test separation_dispatch
 ```
 
-The benchmark fixes the item count at 100 and uses exact integer `Real` values.
-Absolute timings vary by host; the before/after comparison was collected on the
-same machine and checkout. Release builds use the documented measurement
-counts. Custom benchmark binaries also execute under `cargo test --all-targets`,
-so debug builds use one smoke iteration. The aggregate `feasibility` benchmark
-uses 10 release iterations and one debug iteration.
+| `replay_micro` workload | Inventory and expected result | Release iterations |
+| --- | --- | ---: |
+| Stock and rectangular sheet | 100 touching items, 4,950 pairs per full verification | 100 each |
+| Cuboid geometry | 100 placements, 4,950 pairs without quantity accounting | 100 |
+| Zero clearance | 100 cuboids, 4,950 pairs satisfying the axis gap | 100 |
+| Construct and verify irregular polygons | Three rectangles, three ready obstacles and three pair checks | 1,000 each |
+| Bottom-left proposal | Three irregular items placed and replayed | 100 |
+| Analyze distinct and repeated sizes | 100 items, 100 classes with a capacity violation or one class within capacity | 1,000 each |
+| One-bin search | 12 cuboids, at most 100,000 nodes, complete layout and replay | 1,000 |
 
-## Retained Changes
+The microbenchmark checks the expected results inside the timed loops.
+Its running XOR can cancel repeated counters, including every identical
+pair of iterations. Use the assertions and integration tests to establish
+completion. The separate `feasibility` benchmark times ten passes over
+a mixture of operations in release mode. Its aggregate counters cannot
+establish the correctness of each result.
+
+## Historical comparisons
+
+The following tables preserve earlier measurements. The first table
+reports medians of five runs on the same host. Its percentages describe
+elapsed-time changes. Later tables record separate API changes.
+The current solver also returns the exact placement vector. Use a
+matched build and output contract for any new comparison.
+
+### Retained Changes
 
 | Workload | Baseline median | Retained median | Change |
 | --- | ---: | ---: | ---: |
@@ -39,7 +62,7 @@ Item-map construction also checks map cardinality and returns
 `PackError::DuplicateItem` for conflicting declarations. The normal unique-ID
 path still performs the same collection followed by one length comparison.
 
-## Immediate 3D API Gate
+### Immediate 3D API Gate
 
 The 2026-07-27 replacement of the prepared problem/replay protocol keeps
 structural summaries in `PackingAnalysis3`, reports deterministic placement
@@ -52,10 +75,10 @@ placements through the same immediate `verify_packing_3d` query.
 | Analyze 100 repeated-size items | 366.984 us | 369.500 us | 0.7% slower |
 | 3D replay, 100 placements | 612.221 us | 593.794 us | 3.0% faster |
 
-The small repeated-size movement is within normal run-to-run noise; the affected
-analysis and replay workloads did not materially regress.
+The recorded repeated-size median increased by 0.7%. The table lacks
+per-run samples to estimate dispersion.
 
-## Immediate Irregular 2D API Gate
+### Immediate Irregular 2D API Gate
 
 The irregular no-fit cache is reusable domain state rather than a separate
 preparation phase. The 2026-07-27 API change therefore retains it as
@@ -67,11 +90,10 @@ preparation phase. The 2026-07-27 API change therefore retains it as
 | Verify three retained irregular items | 5.209 us | 5.272 us | 1.2% slower |
 | Propose three-item bottom-left layout | 99.161 us | 99.304 us | 0.1% slower |
 
-All movements are within run-to-run noise. The immediate entry points are
-explicitly inlined across the crate boundary, while the retained cache and
-exact replay implementation are unchanged.
+These differences are small. The table alone cannot distinguish noise
+from a systematic change. The immediate entry points use inline hints.
 
-## Derived Analysis Summary Gate
+### Derived Analysis Summary Gate
 
 The 2026-07-28 analysis normalization removes `PackingAnalysisMetadata3`.
 Scalar counts, demand-class reduction, and expected replay pairs are immediate
@@ -91,8 +113,11 @@ every item volume.
 With `dispatch-trace` enabled, `tests/dispatch_trace.rs` exercises exact
 rational 3D replay and pair-incompatibility bounds. It requires nonzero exact
 dispatch/reduction activity and zero approximation or unknown-fact events.
-This guards the optimization boundary: less lookup and predicate work must not
-be achieved by lowering exact decisions to primitive floating point.
+The same target checks the two-box face search. The three-box
+separation fixture runs in its own process in `tests/separation_dispatch.rs`
+to isolate the shared rational cache. Both have fixed node, candidate,
+arithmetic and predicate counts. The separation fixture also replays
+the returned coordinates after recording stops.
 
 ## Rejected Experiments
 

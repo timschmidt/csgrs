@@ -14,6 +14,35 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hyperpack exact search placements (20 December 2026)
+
+Keep the [complete layout](rustdoc-audit.md#hyperpack-exact-search-placements-and-replay-20-december-2026)
+for subsequent verification and snapshot export. On x86-64 Linux
+with Rust 1.100.0, the report occupies 312 bytes, up from 288 at
+`b3c742c2c`. The solver transfers the existing placement vector to
+the caller. The previous report dropped it on success. The two
+library files grew by 939 source bytes including documentation.
+
+| Fixed fixture | Additional bytes held with report | Peak live requests on first call, both revisions |
+| --- | ---: | ---: |
+| Empty inventory | 0 | 120 |
+| Two adjacent unit cubes | 678 | 2,672 |
+| Twelve unit cubes in a row | 3,806 | 50,264 |
+| Three boxes requiring axis separation | 513 | 4,375 |
+| Same three boxes with a three-node limit | 0 | 4,375 |
+| Two 2 × 2 × 1 boxes in a 3 × 3 × 1 bin | 0 | 2,644 |
+
+The all-feature development probe kept the inputs alive, measured
+one cold call and two repeats per process, and sampled again after
+dropping each report. Allocation and resize counts, bytes requested,
+peaks and post-drop balances matched at each step. The extra live
+bytes in the table are the retained output, including spare capacity,
+ids and coordinate storage. The matched probe’s text section grew
+by 1,576 bytes and data by 32 bytes. These are development measurements.
+Stack, instruction counts and deployment capacity remain unmeasured.
+No uniform memory or timing bound follows. Revisit storage at the
+next release if consumers hold many successful reports concurrently.
+
 ### Hypercircuit Shockley current replay (20 December 2026)
 
 Keep the [stable current calculation](rustdoc-audit.md#hypercircuit-shockley-current-replay-20-december-2026).

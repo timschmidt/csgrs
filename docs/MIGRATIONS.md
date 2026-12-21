@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperpack exact search placements (2026-12-20)
+
+Include `placements` in `ExactSearchReport3` literals or match with
+`..`. The existing `incumbent` remains the verification report.
+The solver now returns both fields on success, including an empty
+vector for a feasible empty inventory. Use `None` for both fields
+on infeasible or unknown outcomes. Rerun search to obtain coordinates
+for an older result. The objective alone cannot reconstruct a layout.
+
+Borrow `report.placements.as_deref()` for replay or snapshot export.
+Match placements by id and preserve search order to reproduce the
+solver’s sum structurally. Replay with the original declarations can
+add exact symbolic volumes in a different order. After any edit, run
+`verify_packing_3d` again and check the unplaced count.
+
 ## Hypercircuit terminal tree length (2026-12-20)
 
 In Hypercircuit 0.3.0 replace reads of

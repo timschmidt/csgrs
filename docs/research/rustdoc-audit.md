@@ -63056,6 +63056,72 @@ Local evidence branch `rustdoc-circuit-capabilities-20261220` at
 `9cb217e80e41a1474add878748915b6a2ac82a16` retains `docs/evidence/2026-12-20-circuit-capabilities`
 (80 files, 4,320,452 bytes, digest `319a1b0618f03967c9d2c6ea9d42c082e24a06d15f2c6b8a748f25aafc716405`).
 
+## Hyperpack exact search placements and replay (20 December 2026)
+
+At `b3c742c2c5fcadb1e30d2b832f2a07ecc3a11436` reviewed the whole of
+`crates/hyperpack/README.md`, `crates/hyperpack/CHANGELOG.md`,
+`crates/hyperpack/PERFORMANCE.md`, `crates/hyperpack/src/solver.rs`,
+`crates/hyperpack/src/replay.rs`, `crates/hyperpack/tests/readme.rs`,
+`crates/hyperpack/tests/dispatch_trace.rs` and
+`crates/hyperpack/benches/replay_micro.rs`. Checked the affected
+definitions and consumers for the other changes. This batch concerns
+exact fixed-orientation cuboid search, replay and the scope of the
+published packing claims (P1, P5, P6, P8, P19, P30, P37).
+
+Both search paths discarded the coordinates after verification. The
+new consumer tests failed to compile against the original report.
+The solver now moves the complete vector out of a successful branch
+alongside its replay. `Some` with no placements represents empty
+success. No partial layout escapes a limit, undecided search or
+infeasibility proof. See `docs/MIGRATIONS.md` for the new field in
+literals and exhaustive patterns. The node allowance is shared by
+both phases and supplies no general scalar, memory or time bound.
+
+- In `crates/hyperpack/tests/feasibility.rs` checked returned origins
+  against cell occupancy for all feasible members of the 125-case
+  integer grid. Also exercised a later face, fractional depths,
+  empty success, node denial, retry, absent results and a √2 origin.
+  Preserved structural replay in search order and certified equality
+  of volume sums in declaration order. Checked both snapshot formats.
+  A separate local Cargo consumer reloaded the binary fixture in a
+  fresh process, reproduced its bytes, checked two clearance requests
+  and detected overlap after an edit.
+- Compared every dispatch row on six cases with the parent. The
+  existing face-search fixture retained 243 events and 75 predicates.
+  Grouping the new fixture with it changed cache state and gave 242
+  events in 40 runs. The separate
+  `crates/hyperpack/tests/separation_dispatch.rs` checks 1,093 events
+  and 351 predicates. Both executables passed 100 fresh processes
+  each. The [tradeoff record](feature-tradeoffs.md#hyperpack-exact-search-placements-20-december-2026)
+  separates required live output from peak and post-drop charges.
+- Corrected the guide and release notes for feasible subsets,
+  duplicate placements, axis clearance, sign admission, blocked
+  obstacle pairs, partial support area and solver limits. The initial
+  release-note regression failed on the parent. Checked both package
+  additions and rejected each omission. Verified that a zero-node
+  search fails the microbenchmark before it prints a timing. Ran
+  both release benchmarks. Historical medians were not remeasured.
+- Native default and all-feature suites passed 231 and 236 tests
+  including doctests, excluding the nested fresh-process invocation.
+  Exercised the new `.github/workflows/workspace.yml` step with the
+  installed WASI target. Its 225 tests passed after selecting the
+  in-process property runner for WASI in `crates/hyperpack/Cargo.toml`.
+  Native backends remain enabled. Passed the Rust 1.95 all-target
+  check, strict all-feature Clippy, workspace formatting, metadata
+  and ledger checks. Offline zizmor reported no findings.
+- Default and all-feature public and private Rustdoc passed with
+  warnings denied. Each inventory covered 1,832 items, including
+  456 derived members resolved on 150 defining pages. Checked 204
+  root exports, 24 associated names in the guide, private helper
+  inventories and expanded registration of 155 feasibility, three
+  README and three dispatch tests. These local checks establish
+  neither publication nor a full workspace audit. Full checks were
+  waived.
+
+Local evidence branch `rustdoc-packing-replay-20261220` at
+`6c4c4ad19abdd3d8c3ae66eee09a495b0d722aef` retains `docs/evidence/2026-12-20-packing-replay`
+(85 files, 1,268,842 bytes, digest `7dfb3f24b8b8f0ac44835838dc87acac8fbc037d57ab6c27d9cb8c8a7afd036b`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

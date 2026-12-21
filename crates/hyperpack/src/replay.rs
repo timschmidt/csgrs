@@ -155,8 +155,7 @@ impl FeasibilityReplay3 {
 /// Verifies one-bin 3D packing geometry and item accounting.
 ///
 /// Existing [`FeasibilityReplay3::replay`] checks geometry. This wrapper also
-/// enforces the current core model's implicit quantity-one item semantics:
-/// every declared item should appear exactly once. Duplicate placements are
+/// checks that each declared item appears at most once. Duplicate placements are
 /// infeasible even if their boxes do not overlap, because they claim the same
 /// source item twice. Missing items are reported in source order and do not
 /// invalidate a feasible subset. Used volume counts every placement, including

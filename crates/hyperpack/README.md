@@ -1,6 +1,6 @@
 <h1>
   Hyperpack
-  <img src="./doc/hyperpack.png" alt="Hyperpack logo" width="144" align="right">
+  <img src="https://raw.githubusercontent.com/timschmidt/csgrs/main/crates/hyperpack/doc/hyperpack.png" alt="Hyperpack logo" width="144" align="right">
 </h1>
 
 Exact-aware packing models, heuristic proposals, bounded search, and
@@ -9,8 +9,8 @@ authoritative feasibility replay for the Hyper ecosystem.
 Hyperpack covers one-dimensional stock cutting, rectangular and convex
 irregular sheet packing, cuboid packing, cardinal orientations, multi-bin
 assignment, clearances, support/load policies, local search, and bounded exact
-search. The governing rule is simple: an algorithm proposes coordinates;
-replay decides whether those coordinates satisfy the modeled constraints.
+search. Algorithms propose coordinates. Replay checks the supplied placements
+against the constraints you request. **A feasible subset can omit items.**
 
 This README describes crate version `0.3.0`.
 
@@ -30,21 +30,22 @@ This README describes crate version `0.3.0`.
 
 ## Install
 
-Add hyperpack 0.3.0 to a project with `cargo add hyperpack`; it requires Rust
-1.95 or newer. The examples below are checked in; from the root of a
-[CSGRS source checkout](../../readme.md), run:
+Use Rust 1.95 or newer. For the unreleased 0.3.0 API, run the
+example from the root of a [CSGRS source checkout](https://github.com/timschmidt/csgrs).
+To use this checkout from another project, run
+`cargo add hyperpack --path /path/to/csgrs/crates/hyperpack` in that project.
 
 ```sh
 cargo run -p hyperpack --example basic
 ```
 
-There are no default features. `dispatch-trace` forwards Hyperreal’s
-exact-dispatch instrumentation.
+There are no default features. `dispatch-trace` enables Hyperreal arithmetic
+and Hyperlimit predicate instrumentation.
 
 ## Quick start
 
-Every heuristic report contains exact replay. This checked example packs two
-fixed-orientation rectangles with MaxRects and verifies the result.
+MaxRects places two fixed-orientation rectangles. Check both the
+replay status and the list of rejected rectangles.
 
 <!-- quickstart:start -->
 ```rust
@@ -70,15 +71,13 @@ fn main() -> hyperpack::PackResult<()> {
 ```
 <!-- quickstart:end -->
 
-Run it with:
-
-```sh
-cargo run -p hyperpack --example basic
-```
-
 For placements supplied by another optimizer, construct `StockPlacement1`,
 `SheetPlacement2`, or `Placement3` values and call the corresponding
-`verify_packing_*` function directly.
+`verify_packing_*` function directly. For stock and sheet replay read
+`report.status`. For fixed cuboids read `report.feasibility.status`.
+To require the whole inventory, also check that
+`report.objective.unplaced_items` and
+`report.objective.duplicate_placements` are both zero.
 
 ## Proposal and replay model
 
@@ -94,9 +93,17 @@ bin + items + policy
  feasible / infeasible / unknown
 ```
 
-`FeasibilityStatus::Unknown` preserves an uncertified comparison, unsupported
-constraint, or exhausted proof budget. Objective scores and lower bounds never
-turn an unverified proposal into a feasible packing.
+Check admission before interpreting a status. Packing predicates use
+Hyperlimit’s strict policy. A proved zero or negative extent gives
+`PackError::NonPositiveDimension`. If strict input classification
+cannot establish its sign, `PackError::UndecidedSign` preserves the
+required refinement and last predicate stage.
+
+After admission, an unresolved comparison can leave a placement
+`Unknown`. Bounds and objective scores cannot establish feasibility.
+For irregular sheets an unavailable pair obstacle can also leave
+overlap unknown. Obstacle resource failures propagate separately
+through `IrregularPackError2::ExactCurve`.
 
 ## API guide
 
@@ -111,16 +118,17 @@ turn an unverified proposal into a feasible packing.
 - `OrientedSheetItem2::new`, `Orientation2::apply`, and
   `verify_oriented_packing_2d` cover cardinal sheet rotations.
 - `Bin3`, `Item3`, `Placement3`, and `verify_packing_3d` cover fixed-orientation
-  cuboids; `FeasibilityReplay3::replay` is the containment/no-overlap replay
-  without accounting.
+  cuboids. `FeasibilityReplay3::replay` checks containment and pairwise
+  interior disjointness alone. It can accept two disjoint copies of the
+  same item. `verify_packing_3d` marks that assignment infeasible.
 - `OrientedItem3::new`, `Orientation3::apply`, and
   `verify_oriented_packing_3d` cover six dimension permutations.
 - `BinId::new`, `BinInstance3::new`, and
   `verify_multi_bin_packing_3d` check named-bin assignment, uniqueness, capacity,
   and exact cost.
 
-All replay paths reject duplicate item or bin identifiers rather than choosing
-one conflicting definition.
+Declare each inventory id once. Repeating a declaration is an input
+error even when its item has no placement.
 
 ### Bounds, objectives, clearance, support, and handoffs
 
@@ -132,11 +140,17 @@ one conflicting definition.
   free space, and lower bounds; `order_placements_3d` records deterministic
   order evidence.
 - `height_objective_3d` and `compare_objectives_3d` provide exact objective
-  values and lexicographic comparisons.
-- `verify_clearance_2d` and `verify_clearance_3d` enforce positive exact
-  kerf/clearance separation.
+  values and lexicographic comparisons. An empty or unresolved height scan
+  can leave `used_height` absent. An undecidable policy term stops the
+  ranking with `ordering: None`.
+- `verify_clearance_2d` and `verify_clearance_3d` require a gap at least as
+  large as the nonnegative threshold on one axis. Zero permits contact.
+  For example, gaps of 3 and 4 along x and y fail a threshold of 5
+  even though the diagonal distance is 5. Verify containment separately.
 - `verify_support_3d` supports full-base, area-ratio, and footprint-center
-  policies. `verify_direct_stack_load_3d` uses caller-supplied `ItemWeight3`
+  policies. Check `area_complete` before treating `supported_area` as a
+  total. An incomplete lower bound can already prove enough support.
+  `verify_direct_stack_load_3d` uses caller-supplied `ItemWeight3`
   and `LoadLimit3` evidence.
 - `import_domain_items_3d`, `import_domain_bin_3d`, and
   `summarize_domain_handoffs` keep geometry/manufacturing/physics constraints
@@ -188,15 +202,28 @@ placement and may overlap the final layout.
   after the entire resulting assignment replays as feasible.
 - `branch_and_bound_one_bin_3d` is a limit-bearing fixed-orientation solver for
   small one-bin instances. It first tries face-induced origins, then branches
-  on axis separations when those proposals run out. A feasible result carries
-  exact replay. An impossible capacity bound or exhaustive separation search
-  can prove infeasibility. Item and node limits and undecided comparisons can
-  leave the result `Unknown`; the report’s `blocker` identifies the cause.
+  on axis separations when those proposals run out. Both phases share
+  `max_nodes`. The capacity check precedes the item limit and can prove
+  infeasibility without visiting a node. The limits do not bound scalar
+  work, elapsed time or memory.
+
+A feasible result gives `ExactSearchReport3::placements` and its
+`incumbent` replay. Use `report.placements.as_deref()` to borrow the
+complete layout for `verify_packing_3d`, clearance or a snapshot.
+Match by item id. Search order can differ from declaration order.
+Reordering the inventory can change the expression tree for a volume
+sum. Compare exact values with a certified comparison when needed.
+
+Empty success returns `Some` with an empty vector. Both fields are
+absent on proved infeasibility and on `Unknown`. In the latter case
+inspect `blocker` for an item limit, node limit or undecided predicate.
 
 ### Irregular convex sheets
 
-- `IrregularPacking2::new` owns a stable inventory and caches one exact
-  Hypercurve translation obstacle (no-fit region) per unordered item pair.
+- `IrregularPacking2::new` owns a stable inventory. Each unordered pair
+  retains either an exact Hypercurve translation obstacle (no-fit region)
+  or a geometric blocker. Inspect `ready_pair_count()`,
+  `blocked_pair_count()` and `pairs()`. A single item has no pair to check.
 - `IrregularPacking2::verify` replays sheet containment, pair contact/overlap,
   and accounting.
 - `IrregularPacking2::bottom_left` proposes translations from the sheet corner
@@ -225,10 +252,11 @@ Hyperreal for certificate validation. Scalar work has no total budget.
 - Dimensions, positions, lengths, areas, volumes, costs, weights, and bounds
   use `hyperreal::Real`.
 - Containment, non-overlap, support, load, and objective decisions use
-  certified signs or return `Unknown`; no epsilon is introduced.
+  strict comparisons. Reports distinguish absent measurements, undecided
+  comparisons and proved violations without an epsilon.
 - A heuristic replay can prove feasibility, but a good objective does not prove
   global optimality.
-- Orientations are cardinal permutations, not arbitrary rotations.
+- Orientations are limited to cardinal permutations.
 - Footprint-center support is geometric and does not infer a physical mass
   distribution.
 - Support/load reports omit friction, deformation, dynamics, and transitive
@@ -240,21 +268,21 @@ Hyperreal for certificate validation. Scalar work has no total budget.
 
 | Feature | Default | Purpose |
 | --- | --- | --- |
-| `dispatch-trace` | no | Hyperreal exact-dispatch instrumentation |
+| `dispatch-trace` | no | Hyperreal arithmetic and Hyperlimit predicate instrumentation |
 
 ## Validation and performance
 
 ```sh
 cargo fmt --all -- --check
-cargo test --all-features --locked
-cargo clippy --all-targets --all-features --locked -- -D warnings
-RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --locked
-cargo check --benches --all-features
+cargo test --locked -p hyperpack --all-features
+cargo clippy --locked -p hyperpack --all-targets --all-features -- -D warnings
+RUSTDOCFLAGS="-D warnings" cargo doc --locked -p hyperpack --no-deps --all-features --document-private-items
+cargo check --locked -p hyperpack --benches --all-features
 ```
 
-Benchmark definitions, baselines, retained optimizations, and rejected
-experiments are in [PERFORMANCE.md](PERFORMANCE.md). Fuzz ownership and replay
-instructions live in [fuzz/README.md](fuzz/README.md).
+See [PERFORMANCE.md](PERFORMANCE.md) for the benchmark workloads
+and historical measurements. The [fuzz guide](https://github.com/timschmidt/csgrs/blob/main/crates/hyperpack/fuzz/README.md)
+describes the separate source-checkout target.
 
 ## References
 
@@ -316,6 +344,6 @@ focused regression, all-feature tests, and strict Clippy.
 
 ## Extension protocol
 
-Extensions follow the stack-wide [admission protocol](../../docs/admission.md).
+Extensions follow the stack-wide [admission protocol](https://github.com/timschmidt/csgrs/blob/main/docs/admission.md).
 It defines the exactness, certainty, boundary, cache, validation, and evidence
 requirements shared by the Hyper crates.

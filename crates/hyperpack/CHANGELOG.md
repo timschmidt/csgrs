@@ -4,6 +4,16 @@
 
 ### Breaking
 
+- `ExactSearchReport3::placements` retains the first complete layout
+  alongside `incumbent`. Update struct literals and exhaustive patterns.
+  Match origins to inventory by id. Empty success has an empty layout.
+  Unfinished or infeasible searches have no layout.
+- Handle `PackError::UndecidedSign` for uncertified input signs and
+  `SnapshotFrameLimit`, `InvalidSnapshot` and `SnapshotScalar` for snapshot
+  failures. Binary writers now return `PackResult<Vec<u8>>`.
+- Match `IrregularPackError2::ExactCurve` when obstacle construction
+  or classification stops on a resource limit.
+
 - `FeasibilityReplay3::replay` returns `PackError::DuplicateItem` when two
   declared items share an id. It previously kept one of the conflicting
   definitions.
@@ -20,8 +30,9 @@
   `ExactSearchReport3::blocker` identifies which limit or undecided predicate
   outcome prevented a decision.
 - One-bin cuboid search and geometric replay validate public bin and item
-  extents even for empty proposals. Nonpositive or uncertified dimensions
-  return `PackError::NonPositiveDimension`.
+  extents even for empty proposals. Only a proved nonpositive extent
+  returns `PackError::NonPositiveDimension`. An undecided sign preserves
+  the predicate stage and refinement request.
 
 ### Added
 
@@ -40,7 +51,8 @@
   limit-bearing `branch_and_bound_one_bin_3d` for small one-bin instances.
 - `IrregularPacking2` for convex line-contour sheet items, with cached
   Hypercurve no-fit regions, exact verification, and a bottom-left proposal.
-  Concave input reports that decomposition is required.
+  Concave pairs retain a decomposition blocker. Inspect the cache before
+  relying on a no-fit region.
 - Necessary infeasibility and analysis evidence (`capacity_bounds_2d`,
   `capacity_bounds_3d`, `pair_incompatibilities_2d`,
   `pair_incompatibilities_3d`, `analyze_packing_3d`, `order_placements_3d`),

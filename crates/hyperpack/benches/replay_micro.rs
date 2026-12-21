@@ -5,7 +5,8 @@ use std::time::Instant;
 
 use hypercurve::{Contour2, LineSeg2, Point2, Segment2};
 use hyperpack::{
-    AxisBox3, Bin3, ExactSearchLimit3, FeasibilityReplay3, IrregularPacking2, IrregularSheetItem2,
+    AxisBox3, Bin3, CapacityBoundStatus, ClearanceStatus3, ExactSearchLimit3, ExactSearchStatus3,
+    FeasibilityReplay3, FeasibilityStatus, IrregularPacking2, IrregularSheetItem2,
     IrregularSheetPlacement2, Item3, ItemId, Placement3, Real, Rect2, SheetBin2, SheetItem2,
     SheetPlacement2, StockBin1, StockItem1, StockPlacement1, analyze_packing_3d,
     branch_and_bound_one_bin_3d, verify_clearance_3d, verify_packing_1d, verify_packing_2d,
@@ -39,7 +40,9 @@ fn irregular_rectangle(name: &str, width: i32, height: i32) -> IrregularSheetIte
     }
 }
 
-/// Measure each fixture with one debug iteration or its release repetition count and fold report fields into a checksum.
+/// Check each timed result before folding a counter into the running XOR.
+/// Debug builds exercise each workload once. A zero checksum can arise
+/// from any even number of equal counters, including failed replays.
 fn main() {
     let bin = Bin3 {
         size: AxisBox3::new(r(200), r(200), r(2)).unwrap(),
@@ -101,6 +104,9 @@ fn main() {
         let report =
             FeasibilityReplay3::replay(black_box(&bin), black_box(&items), black_box(&placements))
                 .unwrap();
+        assert_eq!(report.status, FeasibilityStatus::Feasible);
+        assert_eq!(report.containment_checks, 100);
+        assert_eq!(report.no_overlap_checks, 4950);
         checksum ^= report.no_overlap_checks;
     }
     let elapsed = started.elapsed();
@@ -117,6 +123,9 @@ fn main() {
             black_box(&sheet_placements),
         )
         .unwrap();
+        assert_eq!(report.status, FeasibilityStatus::Feasible);
+        assert_eq!(report.containment_checks, 100);
+        assert_eq!(report.no_overlap_checks, 4950);
         checksum ^= report.no_overlap_checks;
     }
     let elapsed = started.elapsed();
@@ -133,6 +142,9 @@ fn main() {
             black_box(&stock_placements),
         )
         .unwrap();
+        assert_eq!(report.status, FeasibilityStatus::Feasible);
+        assert_eq!(report.containment_checks, 100);
+        assert_eq!(report.no_overlap_checks, 4950);
         checksum ^= report.no_overlap_checks;
     }
     let elapsed = started.elapsed();
@@ -145,6 +157,8 @@ fn main() {
     for _ in 0..iterations {
         let report =
             verify_clearance_3d(black_box(&items), black_box(&placements), Real::zero()).unwrap();
+        assert_eq!(report.status, ClearanceStatus3::Satisfied);
+        assert_eq!(report.pairs.len(), 4950);
         checksum ^= report.pairs.len();
     }
     let elapsed = started.elapsed();
@@ -182,6 +196,7 @@ fn main() {
     for _ in 0..irregular_iterations {
         let packing =
             IrregularPacking2::new(black_box(&irregular_items)).expect("irregular fixture");
+        assert_eq!(packing.ready_pair_count(), 3);
         checksum ^= packing.ready_pair_count();
     }
     let elapsed = started.elapsed();
@@ -195,6 +210,8 @@ fn main() {
         let report = black_box(&irregular)
             .verify(black_box(&irregular_bin), black_box(&irregular_placements))
             .expect("irregular replay");
+        assert_eq!(report.status, FeasibilityStatus::Feasible);
+        assert_eq!(report.no_overlap_checks, 3);
         checksum ^= report.no_overlap_checks;
     }
     let elapsed = started.elapsed();
@@ -209,6 +226,8 @@ fn main() {
         let report = black_box(&irregular)
             .bottom_left(black_box(&irregular_bin))
             .expect("irregular proposal");
+        assert_eq!(report.replay.status, FeasibilityStatus::Feasible);
+        assert_eq!(report.replay.objective.placed_items, 3);
         checksum ^= report.candidates_tested;
     }
     let elapsed = started.elapsed();
@@ -227,6 +246,12 @@ fn main() {
     let started = Instant::now();
     for _ in 0..analysis_iterations {
         let analysis = analyze_packing_3d(black_box(&bin), black_box(&unique_items)).unwrap();
+        assert_eq!(analysis.demand_classes.len(), 100);
+        assert_eq!(
+            analysis.capacity_bound.status,
+            CapacityBoundStatus::Violated
+        );
+        assert_eq!(analysis.pair_bound.checked_pairs, 4950);
         checksum ^= analysis.demand_classes.len();
     }
     let elapsed = started.elapsed();
@@ -238,6 +263,12 @@ fn main() {
     let started = Instant::now();
     for _ in 0..analysis_iterations {
         let analysis = analyze_packing_3d(black_box(&bin), black_box(&items)).unwrap();
+        assert_eq!(analysis.demand_classes.len(), 1);
+        assert_eq!(
+            analysis.capacity_bound.status,
+            CapacityBoundStatus::Satisfied
+        );
+        assert_eq!(analysis.pair_bound.checked_pairs, 4950);
         checksum ^= analysis.demand_classes.len();
     }
     let elapsed = started.elapsed();
@@ -262,6 +293,12 @@ fn main() {
             },
         )
         .unwrap();
+        assert_eq!(report.status, ExactSearchStatus3::Feasible);
+        assert_eq!(report.placements.as_ref().unwrap().len(), 12);
+        assert_eq!(
+            report.incumbent.as_ref().unwrap().feasibility.status,
+            FeasibilityStatus::Feasible
+        );
         checksum ^= report.candidate_points;
     }
     let elapsed = started.elapsed();

@@ -152,7 +152,7 @@ jobs:
             grep -Fxq "$guide" "$RUNNER_TEMP/hypercircuit-package.list" || { echo "Missing $guide"; exit 1; }
           done
       - name: Install Node for WASI tests
-        if: matrix.crate == 'hyperbrep' || matrix.crate == 'hypersdf' || matrix.crate == 'hyperevolution'
+        if: matrix.crate == 'hyperbrep' || matrix.crate == 'hypersdf' || matrix.crate == 'hyperevolution' || matrix.crate == 'hyperpack'
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: "24.22.3"
@@ -183,6 +183,19 @@ jobs:
           rustup target add wasm32-wasip1
           cargo test --locked -p hyperevolution --target wasm32-wasip1 --all-features \
             --lib --test fitness --test dispatch_trace -- --test-threads=1
+      - name: Replay Hyperpack layouts on WASI and check package contents
+        if: matrix.crate == 'hyperpack'
+        env:
+          CARGO_TARGET_WASM32_WASIP1_RUNNER: node ../hyperlattice-interval/conformance/run-wasi-test.mjs
+        run: |
+          rustup target add wasm32-wasip1
+          cargo test --locked -p hyperpack --target wasm32-wasip1 --all-features \
+            --lib --test dispatch_trace --test separation_dispatch --test feasibility --test model_admission --test snapshot_replay -- --test-threads=1
+          cargo package --locked -p hyperpack --list > "$RUNNER_TEMP/hyperpack.list"
+          for file in PERFORMANCE.md examples/basic.rs
+          do
+            grep -Fxq "$file" "$RUNNER_TEMP/hyperpack.list" || { echo "Missing $file"; exit 1; }
+          done
       - name: Check the range benchmarks’ sample schedule
         if: matrix.crate == 'hyperbrep'
         run: cargo test --locked -p perf-atlas --doc sample_indices

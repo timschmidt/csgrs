@@ -430,6 +430,32 @@ fn exact_2d_clearance_distinguishes_edge_contact_from_kerf_gap() {
     assert_eq!(satisfied.pairs[0].separating_gap, Some(r(1)));
 }
 
+/// Two unit boxes have directed gaps of three and four. The diagonal
+/// measures five, but an axis must supply the entire requested gap.
+#[test]
+fn clearance_requires_one_separating_axis() {
+    let sheets = [sheet_item("a", 1, 1), sheet_item("b", 1, 1)];
+    let corners = [sheet_placement("a", 0, 0), sheet_placement("b", 4, 5)];
+    let boxes = [item("a", 1, 1, 1), item("b", 1, 1, 1)];
+    let origins = [placement("a", 0, 0, 0), placement("b", 4, 5, 0)];
+    assert_eq!(
+        verify_clearance_2d(&sheets, &corners, r(5)).unwrap().status,
+        ClearanceStatus2::Violated
+    );
+    assert_eq!(
+        verify_clearance_3d(&boxes, &origins, r(5)).unwrap().status,
+        ClearanceStatus3::Violated
+    );
+    assert_eq!(
+        verify_clearance_2d(&sheets, &corners, r(4)).unwrap().pairs[0].separating_gap,
+        Some(r(4))
+    );
+    assert_eq!(
+        verify_clearance_3d(&boxes, &origins, r(4)).unwrap().pairs[0].separating_gap,
+        Some(r(4))
+    );
+}
+
 /// Reject a negative requested clearance even when a single rectangle generates no pairs.
 #[test]
 fn exact_2d_clearance_rejects_negative_kerf() {
@@ -1906,6 +1932,8 @@ fn verification_reports_unplaced_duplicates_and_exact_waste() {
         placement("b", 5, 0, 0),
     ];
 
+    let geometry = FeasibilityReplay3::replay(&bin, &items, &placements).unwrap();
+    assert_eq!(geometry.status, FeasibilityStatus::Feasible);
     let report = verify_packing_3d(&bin, &items, &placements).unwrap();
 
     assert_eq!(report.feasibility.status, FeasibilityStatus::Infeasible);
@@ -2486,6 +2514,117 @@ fn domain_handoff_summary_keeps_violations_and_lossy_status_visible() {
     assert!(report.facts[2].contains("Violated"));
 }
 
+/// The solver must return the actual layout it checked, in search order.
+/// Check both wire formats against the original bin and inventory.
+fn check_search_layout(bin: &Bin3, items: &[Item3], report: &hyperpack::ExactSearchReport3) {
+    use hyperpack::PackingSnapshot;
+    let placements = report.placements.as_deref().expect("certified layout");
+    assert_eq!(placements.len(), items.len());
+    let replay = report.incumbent.as_ref().unwrap();
+    // Rebuild the solver's summation order for structural equality.
+    let ordered: Vec<_> = placements
+        .iter()
+        .map(|p| items.iter().find(|item| item.id == p.item).unwrap().clone())
+        .collect();
+    assert_eq!(
+        &verify_packing_3d(bin, &ordered, placements).unwrap(),
+        replay
+    );
+    let original = verify_packing_3d(bin, items, placements).unwrap();
+    assert_eq!(original.feasibility, replay.feasibility);
+    assert_eq!(original.unplaced, replay.unplaced);
+    assert_eq!(original.duplicates, replay.duplicates);
+    assert_eq!(original.objective.placed_items, items.len());
+    assert_eq!(original.objective.unplaced_items, 0);
+    assert_eq!(original.objective.duplicate_placements, 0);
+    for (a, b) in [
+        (&original.objective.bin_volume, &replay.objective.bin_volume),
+        (
+            &original.objective.used_volume,
+            &replay.objective.used_volume,
+        ),
+        (
+            &original.objective.waste_volume,
+            &replay.objective.waste_volume,
+        ),
+    ] {
+        assert_eq!(
+            hyperlimit::compare_reals(a, b, hyperlimit::PredicatePolicy::STRICT).value(),
+            Some(std::cmp::Ordering::Equal)
+        );
+    }
+    for snapshot in [
+        PackingSnapshot::from_binary(&snapshot_packing_3d_binary(bin, items, placements).unwrap()),
+        PackingSnapshot::from_text(&snapshot_packing_3d_text(bin, items, placements)),
+    ] {
+        let PackingSnapshot::Cuboid {
+            bin: stored,
+            items: inventory,
+            placements: layout,
+        } = snapshot.unwrap()
+        else {
+            panic!("expected cuboid snapshot")
+        };
+        assert_eq!(&stored, bin);
+        assert_eq!(inventory, items);
+        assert_eq!(layout, placements);
+        assert_eq!(
+            verify_packing_3d(&stored, &inventory, &layout).unwrap(),
+            original
+        );
+    }
+}
+
+/// Empty success has a replayable empty layout. Denial at the root has no layout.
+#[test]
+fn bounded_exact_search_distinguishes_empty_from_denied() {
+    let bin = Bin3 {
+        size: AxisBox3::new(r(1), r(1), r(1)).unwrap(),
+    };
+    let mut limit = ExactSearchLimit3 {
+        max_items: 0,
+        max_nodes: 0,
+    };
+    let denied = branch_and_bound_one_bin_3d(&bin, &[], limit).unwrap();
+    assert_eq!(denied.status, ExactSearchStatus3::Unknown);
+    assert_eq!(denied.blocker, Some(ExactSearchBlocker3::NodeLimit));
+    assert!(denied.incumbent.is_none());
+    assert!(denied.placements.is_none());
+    limit.max_nodes = 1;
+    let complete = branch_and_bound_one_bin_3d(&bin, &[], limit).unwrap();
+    assert_eq!(complete.status, ExactSearchStatus3::Feasible);
+    check_search_layout(&bin, &[], &complete);
+}
+
+/// Search order differs from inventory order. The returned face must
+/// retain its exact symbolic width when the narrow item follows.
+#[test]
+fn bounded_exact_search_preserves_symbolic_origins_and_ids() {
+    let width = Real::from(2).sqrt().unwrap();
+    let bin = Bin3 {
+        size: AxisBox3::new(r(3), r(1), r(1)).unwrap(),
+    };
+    let mut items = [item("narrow", 1, 1, 1), item("wide", 1, 1, 1)];
+    items[1].size.x = width.clone();
+    let report = branch_and_bound_one_bin_3d(
+        &bin,
+        &items,
+        ExactSearchLimit3 {
+            max_items: 2,
+            max_nodes: 3,
+        },
+    )
+    .unwrap();
+    assert_eq!(report.status, ExactSearchStatus3::Feasible);
+    check_search_layout(&bin, &items, &report);
+    let mut narrow = placement("narrow", 0, 0, 0);
+    narrow.x = width;
+    assert_eq!(
+        report.placements.unwrap(),
+        [placement("wide", 0, 0, 0), narrow]
+    );
+}
+
 /// Search within 32 nodes finds placements for both squares and returns the feasible incumbent
 /// replay.
 #[test]
@@ -2508,6 +2647,11 @@ fn bounded_exact_search_finds_small_feasible_packing() {
     assert_eq!(report.status, ExactSearchStatus3::Feasible);
     assert!(report.nodes > 0);
     assert!(report.candidate_points >= 2);
+    check_search_layout(&bin, &items, &report);
+    assert_eq!(
+        report.placements.as_ref().unwrap(),
+        &[placement("left", 0, 0, 0), placement("right", 2, 0, 0)]
+    );
     let incumbent = report.incumbent.unwrap();
     assert_eq!(incumbent.feasibility.status, FeasibilityStatus::Feasible);
     assert_eq!(incumbent.objective.unplaced_items, 0);
@@ -2550,8 +2694,10 @@ fn bounded_exact_search_accepts_a_face_of_a_later_item() {
     assert_eq!(small.nodes, 3);
     assert_eq!(small.blocker, Some(ExactSearchBlocker3::NodeLimit));
     assert!(small.incumbent.is_none());
+    assert!(small.placements.is_none());
     let report = branch_and_bound_one_bin_3d(&bin, &items, limit).unwrap();
     assert_eq!(report.status, ExactSearchStatus3::Feasible);
+    check_search_layout(&bin, &items, &report);
     assert_eq!(report.incumbent.unwrap().objective.placed_items, 3);
 }
 
@@ -2575,6 +2721,7 @@ fn bounded_exact_search_separates_fractional_depths_and_heights() {
     )
     .unwrap();
     assert_eq!(report.status, ExactSearchStatus3::Feasible);
+    check_search_layout(&bin, &items, &report);
     let replay = report.incumbent.unwrap();
     assert_eq!(replay.feasibility.status, FeasibilityStatus::Feasible);
     assert_eq!(replay.objective.used_volume, q(10, 8));
@@ -2606,6 +2753,7 @@ fn bounded_exact_search_distinguishes_an_undecided_face() {
     );
     assert!(report.nodes < 32);
     assert!(report.incumbent.is_none());
+    assert!(report.placements.is_none());
 }
 
 /// Exhaust a grid-cell oracle for all triples of the five given rectangle shapes.
@@ -2664,6 +2812,21 @@ fn bounded_exact_search_matches_grid_occupancy() {
                     "{items:?}"
                 );
                 assert_eq!(report.incumbent.is_some(), feasible);
+                assert_eq!(report.placements.is_some(), feasible);
+                if let Some(layout) = report.placements {
+                    assert_eq!(layout.len(), 3);
+                    let mut occupied = 0_u16;
+                    for (item, index) in items.iter().zip([a, b, c]) {
+                        let p = layout.iter().find(|p| p.item == item.id).unwrap();
+                        assert_eq!(p.z, r(0));
+                        let (width, height) = sizes[index];
+                        let x = (0..=4 - width).find(|&x| r(x) == p.x).unwrap();
+                        let y = (0..=3 - height).find(|&y| r(y) == p.y).unwrap();
+                        let mask = positions[index][(y * (5 - width) + x) as usize];
+                        assert_eq!(occupied & mask, 0);
+                        occupied |= mask;
+                    }
+                }
             }
         }
     }
@@ -2743,6 +2906,8 @@ fn bounded_exact_search_reports_bound_violation_and_limits() {
     assert_eq!(unknown.status, ExactSearchStatus3::Unknown);
     assert_eq!(unknown.blocker, Some(ExactSearchBlocker3::ItemLimit));
     assert!(unknown.incumbent.is_none());
+    assert!(unknown.placements.is_none());
+    assert!(infeasible.placements.is_none());
 }
 
 /// Local search explores neighbors and retains a feasible incumbent with no increase in
