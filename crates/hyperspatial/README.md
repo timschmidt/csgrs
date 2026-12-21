@@ -1,29 +1,36 @@
-# hyperspatial
+# Hyperspatial
 
-`hyperspatial` is the native geospatial and astronomical coordinate
-transformation layer of the Hyper geometry workspace. Its first development
-target is Earth geodesy, map projections, and local reference frames. Later
-work connects terrestrial positions to celestial frames, observers, and
-ephemerides.
+Hyperspatial converts geodetic positions to Earth-centred, Earth-fixed (ECEF)
+coordinates, prepares anchored local frames and projects points onto maps.
+The crate is unpublished. Use Rust 1.95 or newer and a path dependency on a
+CSGRS checkout.
 
-The first implementation provides exact angular/length units, validated
-spherical/oblate/prolate ellipsoids, geodetic/ECEF conversion, and anchored
-ENU/NED position/vector transforms, plus spherical/pseudo-Mercator and
-ellipsoidal Mercator projections, the spherical transverse chart, and UTM
-zone/hemisphere selection.
-Reference identity, coordinate epoch,
-source construction and predicate evidence survive supported compositions.
-`Receipt::ancestry()` visits each reachable evidence node once, including
-qualified inputs on intermediate nodes. `Receipt::parents()` exposes the
-ordered links from one operation to its immediate inputs.
-The package is unpublished; the development plan is still in progress.
+```sh
+cargo add hyperspatial --path /path/to/csgrs/crates/hyperspatial
+```
 
-Native implementations will reuse `hyperreal`, `hyperlattice`, and `hyperlimit`.
-All production numerical quantities, including coordinate epochs, use
-`hyperreal::Real` or types backed by it. External crates are development-only
-test/benchmark oracles and algorithmic inspiration.
-Results must preserve exact input meaning and distinguish numerical certainty
-from model approximation, measurement uncertainty, and dataset provenance.
+| Operation | Contract |
+| --- | --- |
+| Geodetic ↔ ECEF | Positive spherical, oblate or prolate axes. The inverse selects the closest surface point. |
+| Local ENU and NED | East–north–up or north–east–down in one prepared frame. Vectors rotate without translation. |
+| Spherical and ellipsoidal Mercator | Explicit longitude policy and unchanged ellipsoidal height. Both poles are singular. |
+| Spherical transverse Mercator | A spherical chart with explicit pole conventions and two singular equatorial edges. |
+| UTM selection | Angular zone and hemisphere only. Ellipsoidal UTM projection remains open. |
+
+Hyperreal supplies the `Real` scalars, Hyperlattice stores points and vectors,
+and Hyperlimit decides comparisons under the policy chosen in `Context`.
+Spatial results retain their frame or chart and a `Receipt`. Arithmetic certainty
+applies to the represented model. Inspect `InputProvenance` separately for
+measurement accuracy. Datum changes, epoch propagation,
+geodesics, spatial serialization and astronomical transformations remain
+planned. Raw Cartesian input needs an explicit `InputProvenance`.
+
+## From a station to a local frame
+
+The equator at Greenwich on the WGS84 reference ellipsoid gives a simple
+check of the forward and inverse equations. `Receipt::parents()` returns
+ordered immediate inputs. `Receipt::ancestry()` visits a shared observation
+once even when both the station and its local frame retain it.
 
 ```rust
 use std::sync::Arc;
@@ -98,23 +105,77 @@ assert_eq!(recovered_frame.to_local_position(&recovered_ecef, &mut context)?
 # Ok::<(), hyperspatial::Error>(())
 ```
 
-Latitude validation has explicit policy and typed failure. Longitude wrapping
-is opt-in; an unrolled pole longitude determines the local meridian. Local
+## Coordinate domains and identity
+
+`ReferenceFrame::fixed` supplies a caller-defined name for a static model.
+`ReferenceFrame::at_julian_year` adds an epoch in TT Julian years.
+Names and epoch presence must match. A supplied epoch must compare equal
+under the current policy. A frame name does not select a registry operation.
+
+Latitude validation uses the context policy. Longitude wrapping is opt-in.
+An unrolled pole longitude determines the local meridian. Local
 coordinates belong to a particular prepared anchor; cloning a frame preserves
 that identity. Moving to a different anchor requires conversion through ECEF.
 Vector transforms rotate without the position origin translation.
-The inverse selects the closest point on the ellipsoid, including ordinary
+
+The ECEF inverse selects the closest surface point, including ordinary
 negative heights. It reports ambiguity at the centre, on the oblate equatorial
 medial disk and on the prolate axial medial segment. Their unique cusp endpoints
 remain supported. At a pole, `PoleMeridian::Use(longitude)` explicitly chooses
 the meridian for subsequent local frames; `Reject` returns a typed ambiguity.
 Forward and inverse batch APIs return complete output or an error.
+
+## Mercator longitude and the seam
+
 `SphericalMercator` uses the source ellipsoid's equatorial radius and preserves
 ellipsoidal height. Its parameters include scale, central meridian and false
 origin. Longitude policy explicitly preserves turns, rejects outside the
 principal strip, or wraps relative to the central meridian. Poles return a
-typed singularity; Web tile clipping is not implicit. Prepared projections
-retain their identity, model, source coordinates and certainty through inversion.
+typed singularity. Web tile clipping is a separate operation.
+Prepared projections retain their identity, model, source coordinates and
+certainty through inversion.
+
+Let `E0` be the false easting, `a` the equatorial radius and `k` the positive
+scale. Both strip policies accept projected eastings in
+`[E0 − akπ, E0 + akπ)`. `WrapSigned` wraps the forward longitude relative
+to the central meridian. It never wraps a freshly imported easting.
+`RejectOutsidePrincipal` checks the forward longitude in the same relative
+strip. `Unrolled` preserves turns. The inverse returns the longitude in the
+chosen chart, so a shifted chart can return a longitude outside `[-π, π)`.
+
+An exact seam can be hard to recognize after subtracting an offset and
+dividing by a symbolic scale. The inverse checks the angular bound first,
+then tries the equivalent physical bound if needed. Only a certified equality
+can replace the computed quotient with the exact western endpoint. If both
+comparisons remain unresolved, the strict policy returns `Error::Unknown`.
+The approximate policy permits a terminal estimate on the angular comparison.
+The receipt retains any estimate consumed. No estimate replaces the quotient.
+
+```rust
+use hyperspatial::*;
+use std::sync::Arc;
+
+let mut ctx = Context::new(PredicatePolicy::STRICT, Limits::default());
+let surface = Arc::new(Ellipsoid::wgs84(&mut ctx)?);
+let frame = ReferenceFrame::fixed("example:static-earth")?;
+let mut params = MercatorParameters::greenwich(LongitudePolicy::WrapSigned);
+params.scale = Real::pi() * Real::pi() * Real::e();
+params.false_easting = Length::metres(100.into());
+let chart = EllipsoidalMercator::new(surface.clone(), frame.clone(), params, &mut ctx)?;
+let station = GeodeticPosition::new(
+    Latitude::new(Angle::degrees(0.into()), &mut ctx)?,
+    Longitude::unrolled(Angle::degrees(180.into())),
+    Length::metres(0.into()), surface, frame,
+    InputProvenance::new("east seam", InputAccuracy::ExactModel), &mut ctx,
+)?;
+let point = chart.project(&station, &mut ctx)?;
+let inverse = chart.unproject(&point, &mut ctx)?;
+assert_eq!(inverse.longitude().angle().as_radians(), &(-Real::pi()));
+assert_eq!(inverse.receipt().certainty(), Certainty::Exact);
+assert_eq!(chart.project(&inverse, &mut ctx)?.coordinates(), point.coordinates());
+# Ok::<(), hyperspatial::Error>(())
+```
+
 `EllipsoidalMercator` uses both axes and supports oblate, spherical and prolate
 surfaces. Its inverse retains an exact refinable equation and an open-latitude
 proof, including for very large finite northings. Cloning the `Latitude` retains
@@ -124,11 +185,14 @@ validation. A relation is reused only for the same represented axis ratio.
 certified scalar comparisons when mathematical equality of different expressions
 is required.
 
+## Spherical transverse chart and UTM selection
+
 `SphericalTransverseMercator` prepares a genuine sphere. Its chart includes
-both poles and longitude differences up to ±90°; the two equatorial edges
-are singular. Inversion at a geographic pole requires `PoleMeridian::Use`.
-Finite eastings may be arbitrarily large: the inverse uses scaled exponential
-forms and retains a joint latitude/longitude relation for exact reprojection.
+both poles for any explicitly supplied longitude. Away from the poles,
+longitude differences up to ±90° are allowed except at the two singular
+equatorial edges. Inversion at a geographic pole requires `PoleMeridian::Use`.
+For large finite eastings the inverse uses scaled exponential forms. It
+retains a joint latitude and longitude relation for exact reprojection.
 Changing the latitude or central meridian invalidates reuse of that relation.
 Longitudes from the ECEF and Mercator inverses carry their source qualification
 and numerical certainty in `Longitude::receipt`. Cloning the longitude into
@@ -137,7 +201,8 @@ a new position, projection definition or pole convention preserves that history.
 `UtmSelection` classifies canonical angles in longitude [-180°,180°), latitude
 [-80°,84°), including Norway/Svalbard exceptions. It retains the original
 position and decisions. Its parameter set and the central meridian taken from
-that set both carry the selection receipt. Selection does not perform ellipsoidal UTM projection.
+that set both carry the selection receipt. Use the selection to
+inspect grid parameters. Ellipsoidal UTM coordinates remain planned.
 
 ```rust
 use hyperspatial::*;
@@ -165,9 +230,18 @@ assert!(zone.parameters()?.receipt().is_some());
 # Ok::<(), hyperspatial::Error>(())
 ```
 
-`Limits` bounds work checkpoints, batch length and evidence depth. These are
-not scalar heap-byte or wall-clock bounds. Cancellation is cooperative between
-native calls and cannot change the meaning of an already returned coordinate.
+## Failure and resource limits
+
+An operation can return `Error::Unknown` with its claim and predicate stage,
+a scalar failure, a domain or identity error, or a specific ambiguity or
+singularity. `Limits` caps checkpoints, batch length and receipt depth.
+A comparison charges a checkpoint before and after the predicate, including
+each additional seam proof. `steps_used()` includes work before failure.
+A batch publishes only after its last checkpoint. Cancellation is cooperative.
+These limits do not bound scalar heap bytes or wall time. Existing results
+can be used with a fresh context.
+
+## Scalar building blocks for rectification
 
 The native elliptic primitives also support scalar calculations on an
 ellipsoid. For example, its meridian quadrant length is
@@ -222,7 +296,11 @@ exact unit and elliptic norm relations. Mathematical equality uses certificates;
 They do not yet supply the ellipsoidal transverse coordinate operation.
 
 Complex continuation is available from the workspace's `hyperlattice` crate.
-Add that native crate as a direct dependency when using `Complex`:
+The examples using `Complex` also need the Hyperlattice path dependency.
+
+```sh
+cargo add hyperlattice --path /path/to/csgrs/crates/hyperlattice
+```
 
 ```rust
 use hyperlattice::Complex;
@@ -263,59 +341,12 @@ assert!(epsilon.im.certified_rational_interval(-128).is_some());
 # Ok::<(), hyperspatial::Error>(())
 ```
 
-The [epsilon contract](../hyperlattice/docs/admission-jacobi-epsilon.md) and
-[spatial consumer admission](docs/admission/e2-jacobi-epsilon.md) describe
+The [epsilon contract](https://github.com/timschmidt/csgrs/blob/main/crates/hyperlattice/docs/admission-jacobi-epsilon.md) and
+[spatial consumer admission](https://github.com/timschmidt/csgrs/blob/main/crates/hyperspatial/docs/admission/e2-jacobi-epsilon.md) describe
 its parameter domain, independent oracle and downstream composition.
 
-Ellipsoidal Transverse Mercator/UTM, geodesics, datum operations,
-serialization, celestial/observer transformations
-and ephemerides remain under development.
-No physical accuracy is inferred from exact evaluation of a model. Raw Cartesian
-ingress requires an explicit `InputProvenance`; missing uncertainty stays unknown.
-
-- [Development plan](DEVELOPMENT.md): scope, ownership, proposed API, stages,
-  and acceptance criteria.
-- [Transverse chart admission](docs/admission/e2-transverse.md): spherical
-  equations, UTM selection, inverse relations and validation evidence.
-- [Rust ecosystem comparison](docs/ecosystem.md): available crates and their
-  relationship to the existing workspace.
-- [Earth and sky research](docs/astronomy.md): celestial frames, time scales,
-  observers, ephemerides, and reference workflows.
-- [Scaffold admission record](docs/admission/2026-10-18-scaffold.md): the initial
-  change contract and executed validation.
-- [Native E1 admission record](docs/admission/e1-native.md): current forward/local
-  contracts, validation evidence and remaining work.
-- [Testing integration](docs/admission/testing.md): compiler/target gates,
-  production coverage, source-consumer and fuzz checks.
-- [Closest-point inverse admission](docs/admission/e1-inverse.md): inverse
-  selection, exact equations, independent fixtures and qualified oracle results.
-- [Representation and directed-testing admission](docs/admission/e1-directed-testing.md):
-  22 scalar recipes, 484 ordered pairs, cache configurations, dispatch traces
-  and sanitized campaigns.
-- [Spherical Mercator admission](docs/admission/e2-mercator.md): projection
-  domains, source identities, independent fixtures and development evidence.
-- [Inverse-isometric scalar admission](../hyperreal/docs/admission-inverse-isometric-latitude.md):
-  native oblate/prolate inversion, independent MPFR checks and Earth/local composition.
-- [Legendre scalar admission](../hyperreal/docs/admission-legendre-integrals.md):
-  native complete/incomplete elliptic integrals, unwrapped amplitudes, independent
-  MPFR oracles and downstream representation gates.
-- [Inverse Legendre admission](../hyperreal/docs/admission-inverse-legendre.md):
-  Jacobi amplitude, inverse E, retained relations and certified root enclosures.
-- [Jacobi admission](../hyperreal/docs/admission-jacobi.md): shared sn/cn/dn,
-  positive branch, certified period reduction and exact norm relations.
-- [Complex Jacobi admission](../hyperlattice/docs/admission-complex-jacobi.md):
-  continuation, finite quarter-period points, poles and independent ODE checks.
-- [Rational relation admission](../hyperreal/docs/admission-jacobi-rational-relations.md):
-  bounded exact proofs and consumption of their retained certificates.
-- [Complex spatial testing](docs/admission/e2-complex-jacobi.md): all 484 ordered
-  scalar pairs at each parameter sign, regime/cache cases, separate coverage
-  floors and retained directed/sanitizer regressions.
-- [Ellipsoidal Mercator admission](docs/admission/e2-ellipsoidal.md): exact inverse
-  relations, open latitude evidence, shared projection rules and validation.
-
-The next transverse-rectification prerequisite is native principal complex
-`atanh`, with explicit cut and pole behavior. Its outputs can be consumed by
-the same Real-backed geometry layer:
+The principal complex `atanh` excludes the real cuts at and beyond ±1.
+The spatial layer can consume its real component as part of an axis length.
 
 ```rust
 use hyperlattice::Complex;
@@ -336,7 +367,6 @@ assert_eq!(ellipsoid.receipt().certainty(), Certainty::Exact);
 # Ok::<(), hyperspatial::Error>(())
 ```
 
-
 Bounded parameter encodings also preserve exact native values through their
 algebraic inverses. The scalar normalizer can replay the principal-root domain
 proofs without a floating-point round trip. For example:
@@ -354,9 +384,15 @@ This scalar prerequisite does not yet implement Thompson/Lee inversion or
 ellipsoidal Transverse Mercator. Unknown domain signs or exhausted proof budgets
 remain unresolved; exact identities are never accepted by numerical closeness.
 
-From the repository root:
+## Build and test
+
+From the workspace root, run the crate checks or the broader development
+drivers. The representation and coverage suites exercise the scalar owners
+as well as their spatial consumers.
 
 ```sh
+cargo test --locked -p hyperspatial --doc --all-features
+RUSTDOCFLAGS="-D warnings" cargo doc --locked -p hyperspatial --no-deps --all-features --document-private-items
 bash crates/hyperspatial/scripts/checks.sh
 bash crates/hyperspatial/scripts/representation-checks.sh
 python3 crates/hyperspatial/scripts/coverage.py
@@ -366,17 +402,58 @@ bash scripts/bench-reports.sh hyperspatial
 CI runs the checks on stable Rust and the declared 1.95 MSRV, and compiles the
 native library for `wasm32-unknown-unknown`. Coverage requires the rustup
 `llvm-tools-preview` component and measures production lines/regions/functions
-from library and integration tests. It enforces a 95% line floor; branch
+from library and integration tests. It enforces a 95% line floor. Branch
 coverage and the 100% target remain open. The WASM build does not establish a
 JavaScript binding or runtime consumer. Fuzz instructions are in
-[fuzz/README.md](fuzz/README.md).
-The optional `dispatch-trace` feature enables native Hyper-stack diagnostics;
-it introduces no alternate numerical implementation. JSON and representation
-serialization support used by the development probes are dev dependencies.
+[fuzz/README.md](https://github.com/timschmidt/csgrs/blob/main/crates/hyperspatial/fuzz/README.md).
+The optional `dispatch-trace` feature records scalar and predicate dispatch.
+Development probes enable scalar serialization and use JSON separately.
 
-All changes follow the workspace [properties](../../properties.md) and
-[admission protocol](../../docs/admission.md). The package uses the repository's
-MIT license; see [LICENSE](./LICENSE).
-The inverse algebra adapts GeographicLib's MIT-licensed equations; its
-[upstream notice](LICENSE-GEOGRAPHICLIB) is retained. `map_3d` is a pinned
-development-only oracle; it is absent from the normal dependency graph.
+## Development and admission records
+
+- [Development plan](https://github.com/timschmidt/csgrs/blob/main/crates/hyperspatial/DEVELOPMENT.md): scope, ownership, proposed API, stages,
+  and acceptance criteria.
+- [Transverse chart admission](https://github.com/timschmidt/csgrs/blob/main/crates/hyperspatial/docs/admission/e2-transverse.md): spherical
+  equations, UTM selection, inverse relations and validation evidence.
+- [Rust ecosystem comparison](https://github.com/timschmidt/csgrs/blob/main/crates/hyperspatial/docs/ecosystem.md): available crates and their
+  relationship to the existing workspace.
+- [Earth and sky research](https://github.com/timschmidt/csgrs/blob/main/crates/hyperspatial/docs/astronomy.md): celestial frames, time scales,
+  observers, ephemerides, and reference workflows.
+- [Scaffold admission record](https://github.com/timschmidt/csgrs/blob/main/crates/hyperspatial/docs/admission/2026-10-18-scaffold.md): the initial
+  change contract and executed validation.
+- [Native E1 admission record](https://github.com/timschmidt/csgrs/blob/main/crates/hyperspatial/docs/admission/e1-native.md): current forward/local
+  contracts, validation evidence and remaining work.
+- [Testing integration](https://github.com/timschmidt/csgrs/blob/main/crates/hyperspatial/docs/admission/testing.md): compiler/target gates,
+  production coverage, source-consumer and fuzz checks.
+- [Closest-point inverse admission](https://github.com/timschmidt/csgrs/blob/main/crates/hyperspatial/docs/admission/e1-inverse.md): inverse
+  selection, exact equations, independent fixtures and qualified oracle results.
+- [Representation and directed-testing admission](https://github.com/timschmidt/csgrs/blob/main/crates/hyperspatial/docs/admission/e1-directed-testing.md):
+  22 scalar recipes, 484 ordered pairs, cache configurations, dispatch traces
+  and sanitized campaigns.
+- [Spherical Mercator admission](https://github.com/timschmidt/csgrs/blob/main/crates/hyperspatial/docs/admission/e2-mercator.md): projection
+  domains, source identities, independent fixtures and development evidence.
+- [Inverse-isometric scalar admission](https://github.com/timschmidt/csgrs/blob/main/crates/hyperreal/docs/admission-inverse-isometric-latitude.md):
+  native oblate/prolate inversion, independent MPFR checks and Earth/local composition.
+- [Legendre scalar admission](https://github.com/timschmidt/csgrs/blob/main/crates/hyperreal/docs/admission-legendre-integrals.md):
+  native complete/incomplete elliptic integrals, unwrapped amplitudes, independent
+  MPFR oracles and downstream representation gates.
+- [Inverse Legendre admission](https://github.com/timschmidt/csgrs/blob/main/crates/hyperreal/docs/admission-inverse-legendre.md):
+  Jacobi amplitude, inverse E, retained relations and certified root enclosures.
+- [Jacobi admission](https://github.com/timschmidt/csgrs/blob/main/crates/hyperreal/docs/admission-jacobi.md): shared sn/cn/dn,
+  positive branch, certified period reduction and exact norm relations.
+- [Complex Jacobi admission](https://github.com/timschmidt/csgrs/blob/main/crates/hyperlattice/docs/admission-complex-jacobi.md):
+  continuation, finite quarter-period points, poles and independent ODE checks.
+- [Rational relation admission](https://github.com/timschmidt/csgrs/blob/main/crates/hyperreal/docs/admission-jacobi-rational-relations.md):
+  bounded exact proofs and consumption of their retained certificates.
+- [Complex spatial testing](https://github.com/timschmidt/csgrs/blob/main/crates/hyperspatial/docs/admission/e2-complex-jacobi.md): all 484 ordered
+  scalar pairs at each parameter sign, regime/cache cases, separate coverage
+  floors and retained directed/sanitizer regressions.
+- [Ellipsoidal Mercator admission](https://github.com/timschmidt/csgrs/blob/main/crates/hyperspatial/docs/admission/e2-ellipsoidal.md): exact inverse
+  relations, open latitude evidence, shared projection rules and validation.
+
+All changes follow the workspace [properties](https://github.com/timschmidt/csgrs/blob/main/properties.md) and
+[admission protocol](https://github.com/timschmidt/csgrs/blob/main/docs/admission.md). The package is distributed under the
+MIT license. See [LICENSE](https://github.com/timschmidt/csgrs/blob/main/crates/hyperspatial/LICENSE).
+The inverse adapts GeographicLib’s MIT-licensed equations and retains the
+[upstream notice](https://github.com/timschmidt/csgrs/blob/main/crates/hyperspatial/LICENSE-GEOGRAPHICLIB). `map_3d` and `proj4rs` are pinned
+development dependencies for comparisons.

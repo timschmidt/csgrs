@@ -79,25 +79,65 @@ impl Definition {
             receipt,
         }))
     }
-    /// Require relative longitude in the half-open interval from minus pi inclusive to pi
-    /// exclusive.
+    /// Check the western then eastern limit of the relative strip. Projected
+    /// ingress can also prove a bound in metres if normalization obscures it.
+    /// Only a certified physical equality recovers the western endpoint.
     fn principal_domain(
         &self,
-        delta: &Real,
+        mut delta: Real,
+        easting: Option<&Real>,
         context: &mut Context,
         decisions: &mut Vec<Decision>,
-    ) -> Result<()> {
+    ) -> Result<Real> {
         let pi = Real::pi();
-        if context.compare("Mercator delta longitude >= -pi", delta, &(-&pi), decisions)?
-            == Ordering::Less
-            || context.compare("Mercator delta longitude < pi", delta, &pi, decisions)?
-                != Ordering::Less
-        {
-            return Err(Error::InvalidInput(
-                "outside Mercator principal longitude strip",
-            ));
+        let policy = if easting.is_some() {
+            context.policy().certified_only()
+        } else {
+            context.policy()
+        };
+        for (bound, claim, physical_claim, inclusive) in [
+            (
+                -&pi,
+                "Mercator delta longitude >= -pi",
+                "Mercator easting >= western limit",
+                true,
+            ),
+            (
+                pi,
+                "Mercator delta longitude < pi",
+                "Mercator easting < eastern limit",
+                false,
+            ),
+        ] {
+            let mut result = context.compare_with_policy(claim, &delta, &bound, policy, decisions);
+            if let Some(x) = easting
+                && matches!(result, Err(Error::Unknown { .. }))
+            {
+                // The positive factor a*k preserves ordering in metres.
+                let limit = self.parameters.false_easting.as_metres() + &self.scale_radius * &bound;
+                result = context.compare_with_policy(physical_claim, x, &limit, policy, decisions);
+                if inclusive && matches!(result, Ok(Ordering::Equal)) {
+                    delta = bound;
+                } else if matches!(result, Err(Error::Unknown { .. })) && policy != context.policy()
+                {
+                    // Only the original angular comparison may use the
+                    // terminal. Its estimate cannot replace the quotient.
+                    result = context.compare(claim, &delta, &bound, decisions);
+                }
+            }
+            let order = result?;
+            let outside = if inclusive {
+                order == Ordering::Less
+            } else {
+                order != Ordering::Less
+            };
+            if outside {
+                return Err(Error::InvalidInput(
+                    "outside Mercator principal longitude strip",
+                ));
+            }
         }
-        Ok(())
+        Ok(delta)
     }
 
     /// Remove false easting and scale, enforce the selected strip and restore the central
@@ -108,9 +148,10 @@ impl Definition {
         context: &mut Context,
         decisions: &mut Vec<Decision>,
     ) -> Result<Real> {
-        let delta = ((easting - self.parameters.false_easting.as_metres()) / &self.scale_radius)?;
+        let mut delta =
+            ((easting - self.parameters.false_easting.as_metres()) / &self.scale_radius)?;
         if self.parameters.longitude_policy != LongitudePolicy::Unrolled {
-            self.principal_domain(&delta, context, decisions)?;
+            delta = self.principal_domain(delta, Some(easting), context, decisions)?;
         }
         Ok(self.parameters.central_meridian.angle().as_radians() + delta)
     }
@@ -158,7 +199,7 @@ pub(crate) fn project<P: Mercator>(
     match definition.parameters.longitude_policy {
         LongitudePolicy::Unrolled => {}
         LongitudePolicy::RejectOutsidePrincipal => {
-            definition.principal_domain(&delta, context, &mut decisions)?
+            delta = definition.principal_domain(delta, None, context, &mut decisions)?;
         }
         LongitudePolicy::WrapSigned => {
             delta = Longitude::wrap_signed(Angle::radians(delta), context)?

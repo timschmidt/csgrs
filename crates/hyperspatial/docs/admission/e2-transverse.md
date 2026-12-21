@@ -12,14 +12,14 @@ the represented northing against the prepared physical strip endpoints first;
 strict equality justifies reusing the exact normalized endpoint. Approximate
 equality retains its qualification and must not replace the represented value.
 The original failing six-byte case is retained in
-`verification/2026-10-18-e2-transverse/transverse-representations-baseline.log`.
+[the representation log](https://github.com/timschmidt/csgrs-evidence/blob/b20000e377626a41b6ff8e6f87aee2b20ebd7865/crates/hyperspatial/verification/2026-10-18-e2-transverse/transverse-representations-baseline.log).
 
 A later boundary regression reproduced an avoidable Unknown for an opaque
 representation of |η|=1 at the internal hyperbolic-form switch. The equivalent
 formulas overlap: after an unresolved comparison at 1, a separate certified
 comparison with 1/2 can select a valid formula. This does not reinterpret
 Unknown as an ordering, or suppress cancellation/resource errors. The failing
-fixture remains in `internal-switch-baseline.log`. Retained transverse relations
+fixture remains in [the internal switch log](https://github.com/timschmidt/csgrs-evidence/blob/b20000e377626a41b6ff8e6f87aee2b20ebd7865/crates/hyperspatial/verification/2026-10-18-e2-transverse/internal-switch-baseline.log). Retained transverse relations
 use shared immutable storage, avoiding the enlarged `PoleMeridian` variant
 reported by all-feature Clippy without changing its public convention API.
 

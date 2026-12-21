@@ -63172,6 +63172,70 @@ Local evidence branch `rustdoc-physics-evidence-20261220` at
 `699c4d5b1d2e271d57dd5431016bf4b0648c1036` retains `docs/evidence/2026-12-20-physics-evidence`
 (77 files, 1,027,834 bytes, digest `433b4ec2fa9bdcfa2020753f436e662ed0db94050ccfdf1d9e7783aee39981cc`).
 
+## Hyperspatial Mercator endpoints and embedded documentation (20 December 2026)
+
+At `dc904893c6e71894f8aeffead947115bb7400622`, projecting −π with WGS84,
+scale π²e and false easting 100 m succeeded. Strict inversion and fresh
+projected ingress lost the western endpoint. Permitting a terminal yielded
+approximate evidence. Reviewed the shared strip checks and their callers in
+`crates/hyperspatial/src/context.rs`, `crates/hyperspatial/src/mercator_common.rs`,
+`crates/hyperspatial/src/mercator.rs` and
+`crates/hyperspatial/src/ellipsoidal_mercator.rs`. The chart owns the positive
+affine scale. It can compare physical eastings before authorizing an angular
+terminal. Only a certified equality restores the western endpoint. The
+ordinary path keeps its original predicate order (P6, P8–P11, P18–P20).
+
+Reviewed `crates/hyperspatial/tests/mercator_strip.rs` and
+`crates/hyperspatial/tests/mercator_strip_dispatch.rs` including the shared
+family macro. Covered both strip policies, both predicate policies, the 22
+scale recipes, exact ECEF and height, input qualification, unresolved offsets,
+budget refusal, cancellation and retry. The 300 probe rows retained the west
+edge and rejected the east edge. The centre kept 20 dispatch events and six
+checkpoints. The symbolic seam used eight checkpoints and 332 dispatch events
+cold or 268 in the second pass, with zero approximation events. The two
+published dispatch counts apply to the recorded fixture and cache order.
+
+Read `crates/hyperspatial/README.md`, `crates/hyperspatial/DEVELOPMENT.md`,
+`crates/hyperspatial/docs/ecosystem.md` and `crates/hyperspatial/docs/astronomy.md`
+against the actual coordinate types, optional diagnostics, pinned dev
+dependencies and planned stages. Reviewed the scope and historical results in
+`crates/hyperspatial/docs/admission/2026-10-18-scaffold.md`,
+`crates/hyperspatial/docs/admission/testing.md`,
+`crates/hyperspatial/docs/admission/e1-native.md`,
+`crates/hyperspatial/docs/admission/e1-inverse.md`,
+`crates/hyperspatial/docs/admission/e2-ellipsoidal.md` and
+`crates/hyperspatial/docs/admission/e2-transverse.md`. Checked the distinct
+complex and scalar consumer obligations in
+`crates/hyperspatial/docs/admission/e2-complex-jacobi.md`,
+`crates/hyperspatial/docs/admission/e2-jacobi-epsilon.md`,
+`crates/hyperspatial/docs/admission/e2-complex-atanh.md` and
+`crates/hyperspatial/docs/admission/e2-parameter-encodings.md`.
+These records cover prerequisites for ellipsoidal transverse projection.
+UTM selection computes no ellipsoidal projected coordinates. No external
+standards, historical measurements or sanitizer runs were requalified.
+
+The embedded guide had 25 broken relative links in Rustdoc.
+`crates/hyperspatial/scripts/source-consumer.py` now checks repository links
+and gives the complex examples their additional dependency. Verified 102
+project references and 30 pinned evidence references locally. Nine standalone
+consumers passed. Both public and private builds under both configurations
+rendered all 25 links. Checked 40 root re-exports and 83 derived methods on
+39 defining pages per configuration and all five expanded new tests.
+
+Passed 84 default and 85 all-feature focused executions including doctests,
+85 optimized executions including both 484-pair projection matrices, three
+additional cache layouts, Rust 1.95 checks, WASM library Clippy, native
+all-target Clippy, formatting, driver tests, scope and integration hashes.
+The ellipsoidal benchmark accepted 20/20 native and 0/10,000 comparator
+results in each of five trials at the existing bound. No speed claim.
+The broad debug run on an earlier implementation stopped during complex
+Jacobi testing. Full checks were waived. These results cover the specified
+paths only (P36, P37).
+
+Local evidence branch `rustdoc-spatial-audit-20261220` at
+`16f1f3ac6796992ca501a46f5e549acbb2e664c3` retains `docs/evidence/2026-12-20-spatial-audit`
+(108 files, 1,094,297 bytes, digest `510cd00213403e5420b96b9aa5e50e132ea5f5378b8cdc04006c12c57964d6c3`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

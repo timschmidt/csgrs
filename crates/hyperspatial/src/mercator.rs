@@ -128,7 +128,10 @@ impl SphericalMercator {
         mercator_common::project(self, source, context)
     }
     /// Imports easting, northing and unchanged ellipsoidal height, all in metres.
-    /// Strip policies reject out-of-domain eastings before publication.
+    /// Strip policies require a relative longitude in `[-π, π)`. If the
+    /// normalized comparison lacks a proof, the chart also compares the
+    /// physical easting to the corresponding limit in metres. Only a
+    /// certified equality can recover the western endpoint exactly.
     pub fn position(
         &self,
         coordinates: Point3,

@@ -15,9 +15,9 @@ Record both algorithm and data versions. See
 [IERS conventions](https://www.iers.org/iers/en/dataproducts/conventions/conventions)
 and [updated material](https://iers-conventions.obspm.fr/conventions_material.php).
 
-SOFA supplies standard astronomical algorithms and worked examples. Its
-current software page identifies the 2023-10-11 release; use a pinned release
-for fixtures. In particular, distinguish IAU 2006 precession from the compatible
+SOFA supplies standard astronomical algorithms and worked examples. The
+initial research referenced the 2023-10-11 release. Pin the release used
+for each fixture. In particular, distinguish IAU 2006 precession from the compatible
 IAU 2000A nutation model. See
 [SOFA software](https://www.iausofa.org/current-software) and
 [cookbooks](https://www.iausofa.org/cookbooks).
@@ -261,7 +261,10 @@ without expanding the initial Earth/local-frame deliverable.
 
 ## Missing acceptance fixtures and development order
 
-All rows are future work. The scaffold has no numerical transformation tests.
+All five astronomy stages remain planned. The existing [terrestrial frame
+tests](../tests/geodesy.rs) cover fixed coordinates and local bases. A TT
+Julian year attached to a terrestrial reference identifies a coordinate epoch.
+It supplies neither time-scale conversion nor an Earth orientation model.
 
 | Stage | Required evidence before admission |
 | --- | --- |

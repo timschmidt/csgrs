@@ -25,7 +25,21 @@ its comment from three kinds to any two. It must preserve every point/direction/
 unknown classification and is checked by the existing batch tests and the
 downstream Hyperspatial suite. No policy or numeric operation changes.
 
-## Validation
+## Current guide checks
+
+Hyperspatial embeds the README as its crate documentation. The
+[source consumer](../../scripts/source-consumer.py) checks repository links
+against local files and rejects relative links that would break in Rustdoc.
+It compiles and runs each Rust example, adding Hyperlattice as a direct
+dependency only for examples that import it. Run from the workspace root.
+
+```sh
+python3 -B crates/hyperspatial/scripts/source-consumer.py
+cargo test --locked -p hyperspatial --all-features --doc
+RUSTDOCFLAGS="-D warnings" cargo doc --locked -p hyperspatial --no-deps --all-features --document-private-items
+```
+
+## Validation of the initial E1 suite
 
 All final checks below passed on x86_64-unknown-linux-gnu. No push was made.
 The Hyperspatial production API is unchanged; the additional assertions extend

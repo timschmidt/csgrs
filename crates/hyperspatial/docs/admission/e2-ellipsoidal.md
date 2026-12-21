@@ -169,3 +169,31 @@ scalar work, heap bytes or elapsed time. The package remains unpublished;
 WASM compilation does not establish a JS binding, and hosted artifact upload
 is not tested here. Transverse Mercator/UTM, geodesics, E3–E4 and A1–A5 remain
 active plan work.
+
+## Physical easting at the Mercator seam
+
+At `dc904893c` the common longitude check for spherical and ellipsoidal
+Mercator could lose the western endpoint after a forward projection.
+With equatorial radius 6,378,137 m, scale π²e, false easting 100 m and
+Greenwich origin, longitude −π projected successfully. Strict inversion
+and fresh projected input returned `Unknown` after division. With the
+approximate terminal enabled, the same point acquired approximate evidence.
+
+Hyperspatial owns the affine chart and Hyperlimit owns ordering (P6, P8–P11,
+P18–P20). For `s = ak > 0` the comparison of `(E − E0)/s` with a bound `b`
+has the same order as that of `E` with `E0 + sb`. Try the original angular
+proof first, then the physical proof when the former is unresolved. Charge
+both checkpoints for each comparison. Physical equality at −π establishes
+the exact inverse longitude relative to the central meridian. Equality at
++π is outside the strip. Only if both proofs fail may the caller's policy
+authorize an angular estimate. That estimate cannot replace the quotient.
+Receipts identify the operands actually used and retain inherited uncertainty.
+The unrolled convention has no strip checks.
+
+The [strip tests](../../tests/mercator_strip.rs) cover both chart families,
+both strip policies, independent physical endpoints, near-seam offsets, exact
+equatorial ECEF coordinates, qualified input, unknown and approximate paths,
+atomic retry and the 22 scale recipes. The [dispatch test](../../tests/mercator_strip_dispatch.rs)
+checks the original interior path and the extra certified comparison.
+This change does not guarantee that every equivalent expression admits a
+bounded proof. The execution figures above apply to the original increment.

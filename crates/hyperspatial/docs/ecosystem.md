@@ -11,6 +11,15 @@ test/benchmark oracles and algorithmic inspiration**. Production algorithms and
 all numerical domain quantities use `hyperreal::Real` or `Real`-backed types.
 External libraries are not runtime dependencies or public API carriers.
 
+## Implemented comparison boundary
+
+The [manifest](../Cargo.toml) pins `map_3d` for Cartesian and local
+comparisons and `proj4rs` for projection comparisons. The
+[closest-point](admission/e1-inverse.md), [ellipsoidal Mercator](admission/e2-ellipsoidal.md)
+and [transverse](admission/e2-transverse.md) records identify inputs where
+the external results missed the comparison bounds. The tables below retain
+the original planning snapshot.
+
 ## What the workspace already supplies
 
 | Existing API | Reuse in Hyperspatial | Missing domain semantics |
@@ -55,7 +64,7 @@ assumed to accept `Real` or preserve its meaning.
 
 ### Conventions that development harnesses must preserve
 
-`proj::new_known_crs` normalizes geographic coordinate ordering to longitude,
+`proj::Proj::new_known_crs` normalizes geographic coordinate ordering to longitude,
 latitude in degrees, while lower-level projection/pipeline interfaces have
 their own unit conventions. `proj4rs` uses geographic radians. Geodesy's
 `Coor2D::geo` constructor accepts latitude then longitude in degrees and adapts

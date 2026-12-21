@@ -105,7 +105,10 @@ impl EllipsoidalMercator {
         mercator_common::project(self, source, context)
     }
     /// Imports easting, northing and unchanged ellipsoidal height, all in metres.
-    /// Strip policies reject out-of-domain eastings before publication.
+    /// Strip policies require a relative longitude in `[-π, π)`. If the
+    /// normalized comparison lacks a proof, the chart also compares the
+    /// physical easting to the corresponding limit in metres. Only a
+    /// certified equality can recover the western endpoint exactly.
     pub fn position(
         &self,
         coordinates: Point3,
@@ -178,7 +181,7 @@ impl Mercator for EllipsoidalMercator {
     ) -> Result<Latitude> {
         Latitude::inverse_isometric(psi, self.axis_ratio.clone(), parent, context)
     }
-    /// Extract the projected source for a ellipsoidal inverse, when present.
+    /// Extract the projected source for an ellipsoidal inverse, when present.
     fn original(source: &GeodeticPosition) -> Option<&ProjectedPosition<Self>> {
         if let GeodeticSource::EllipsoidalMercator(original) = source.source() {
             Some(original)

@@ -45,7 +45,7 @@ independent ODE oracle and scalar endpoint/quotient fixes. The
 records passing stable/MSRV checks, four cache configurations, nine independent
 coverage gates and actual sanitizer mutation after seed replay. Thompson/Lee mapping and its selected
 inverse maps, and a complete ellipsoidal transverse projection, remain open.
-The following increment adds native principal `Complex::atanh` for isometric
+Hyperlattice provides native principal `Complex::atanh` for isometric
 coordinate reconstruction. Its [native admission](../hyperlattice/docs/admission-complex-atanh.md),
 [checked atan2 contract](../hyperreal/docs/admission-atan2-right-half-plane.md)
 and [spatial consumer contract](docs/admission/e2-complex-atanh.md) record cut
@@ -54,7 +54,7 @@ cancellation fixes. Its [verification record](https://github.com/timschmidt/csgr
 records passing stable/MSRV checks, four cache configurations, twelve independent
 coverage floors and actual sanitizer mutation. Thompson/Lee inversion remains
 open after this prerequisite.
-The next prerequisite preserves exact bounded parameter encodings through
+Hyperreal preserves the admitted bounded parameter encodings through
 cold JSON/CBOR replay across all 22 scalar families. Hyperreal's optional
 root-completion proof follows its original native strategy within the same
 remaining proof budget. The [scalar admission](../hyperreal/docs/admission-bounded-parameter-encodings.md),
@@ -92,7 +92,7 @@ The workspace [properties](../../properties.md) and
 
 | Layer | Existing capability | Hyperspatial relationship |
 | --- | --- | --- |
-| [Hyperreal](../hyperreal/README.md) | Exact rational and decimal input, symbolic constants, computable reals, trig, `atan2`, `hypot3`, stable arithmetic, typed scalar failure | Reuse scalars and reducers. Add generally useful scalar identities here, with scalar acceptance evidence. |
+| [Hyperreal](../hyperreal/README.md) | Exact rational and decimal input, symbolic constants, computable reals, trig, `atan2`, `hypot2`, `hypot3`, stable arithmetic, typed scalar failure | Reuse scalars and reducers. Add generally useful scalar identities here, with scalar acceptance evidence. |
 | [Hyperlattice](../hyperlattice/README.md) | `Point3`, `Vector3`, `Matrix3`, `Matrix4`, affine/projective transforms, checked inverses, batch operations | Reuse Cartesian carriers and linear algebra. Generic rotation/state algebra belongs at the earliest sufficient layer. |
 | [Hyperlimit](../hyperlimit/README.md) | Explicit policies, certified decisions, unresolved outcomes, evidence | Reuse domain and branch decisions; do not introduce geodetic epsilon predicates. |
 | Hyperspatial | Native units, ellipsoids, forward/inverse geodetic and local Cartesian operations | Own coordinate semantics, frame realizations, reference epochs, coordinate operations, model selection, and data-provider contracts. |
@@ -190,6 +190,12 @@ longitude policy, then ellipsoidal Mercator and Transverse Mercator/UTM.
 Record each projection's parameters, area of use, inverse domain and model.
 Handle zone/hemisphere selection, antimeridian seams, and Norway/Svalbard rules
 explicitly. Web display clipping is a separate boundary operation.
+
+For ordinary spherical and ellipsoidal Mercator the projected strip includes
+the west edge and excludes the east edge. A symbolic scale can obscure an
+exact seam during normalization. Projected ingress and inversion try the
+equivalent physical bound when the angular comparison lacks a proof.
+See the [seam regression](docs/admission/e2-ellipsoidal.md#physical-easting-at-the-mercator-seam).
 
 Implemented prerequisites: exact spherical transverse forward/inverse on its
 closed longitude chart, scaled inverse for huge finite eastings, and exact UTM
@@ -355,6 +361,6 @@ experiment resolves them:
   first. No Hyperspatial source or dependency changed in those campaigns.
   Slower runners need faster paths for such inputs or reviewed timeouts.
 
-Scaffold validation is recorded in the
-[initial admission record](docs/admission/2026-10-18-scaffold.md). It establishes
-package integration only; all transformation acceptance remains open.
+The [initial admission record](docs/admission/2026-10-18-scaffold.md)
+covers the 2026-10-18 scaffold. See the E1 and E2 records above for the
+subsequent coordinate operations and their qualification limits.

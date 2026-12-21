@@ -101,8 +101,23 @@ impl Context {
         right: &Real,
         decisions: &mut Vec<Decision>,
     ) -> Result<Ordering> {
+        self.compare_with_policy(claim, left, right, self.policy, decisions)
+    }
+
+    /// Evaluate a comparison under this context's policy or its certified
+    /// subpolicy. Each attempted proof pays both checkpoints. An unknown
+    /// ordering adds no decision to the receipt.
+    pub(crate) fn compare_with_policy(
+        &mut self,
+        claim: &'static str,
+        left: &Real,
+        right: &Real,
+        policy: PredicatePolicy,
+        decisions: &mut Vec<Decision>,
+    ) -> Result<Ordering> {
+        debug_assert!(policy == self.policy || policy == self.policy.certified_only());
         self.checkpoint()?;
-        let outcome = compare_reals(left, right, self.policy);
+        let outcome = compare_reals(left, right, policy);
         self.checkpoint()?;
         match outcome {
             PredicateOutcome::Decided { value, .. } => {

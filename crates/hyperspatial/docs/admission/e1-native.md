@@ -4,6 +4,9 @@ Baseline: `1bbddf42f`, branch `hyperspatial`. The baseline exposes no numerical
 API. This extension is owned by Hyperspatial; scalar operations, predicates and
 Cartesian carriers remain owned by Hyperreal, Hyperlimit and Hyperlattice.
 
+This record describes the forward and local operations at their introduction.
+The [later inverse admission](e1-inverse.md) covers closest-point selection.
+
 ## Contract before implementation
 
 Relevant requirements: P1–P11, P18–P20, P26 and P35–P39. First missing acceptance
