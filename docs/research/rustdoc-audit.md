@@ -47291,6 +47291,66 @@ Local evidence branch `rustdoc-wasm-counts-20261221` at
 `c062d5744b068ba4d7f007bf01badedff9fb869c` retains `docs/evidence/2026-12-21-wasm-counts`
 (74 files, 232,880 bytes, digest `ecc48aa3beaec7ada9a4c63cd8fac499bd8cd68dca779e9bc66bd111eaf7aa63`).
 
+## Native integer transport and Go diagnostics (21 December 2026)
+
+At `3879a38fe`, reviewed count, index and scalar admission in
+`bindings/python/csgrs.py`, `bindings/cpp/csgrs.hpp`,
+`bindings/go/csgrs.go` and `bindings/js/csgrs.ts` against the macro
+exports, face partitioning, thread-local errors and output slots in
+`crates/csgrs-ffi/src/lib.rs` and `crates/csgrs-ffi/include/csgrs.h`.
+The wrappers own the last opportunity to reject a lossy conversion
+before a typed C argument erases the input (P6, P25, P28, P30,
+P35–P37). Native geometry still owns minimum counts, topology,
+capacity, policy and construction evidence.
+
+On this 64-bit host Python accepted 2^64 + 3 circle segments, 3 − 2^64
+cylinder segments, face index 2^64 and a wrapped empty revolution.
+C++ accepted a fractional sphere count. Go reported resource exhaustion
+for a negative count. A recording TypeScript loader received an invalid
+count. Checked every signed sample-count position, the separate Go
+unsigned index and offset paths, and the native ABI widths. Python
+now passes explicit size_t lengths and reads each face once. Native
+TypeScript accepts an optional 32-bit or 64-bit width declaration.
+The loader must enforce its actual ABI. The facade cannot restore
+integer bits lost before it received a JavaScript number.
+
+Python also accepted width 2^128 as zero and 3.5 as three. Checked
+the signed endpoints, exact translated geometry above 2^53 and
+independent high/low matrix word limits. Direct raw ctypes field
+writes and already-converted C or C++ integers can still lose data.
+The migration describes the checked entry points and taking typed
+addresses of the overloaded C++ functions.
+
+A Go constructor returned status 4 with empty text. Concurrent callers
+also reproduced corrupted diagnostic text. All 70 wrappers that read
+a status now pin through the copy and defer a balanced unlock.
+Compared the remaining formatted Go code with the base after accounting
+for the new checks and helpers. The native status and handle ABI did
+not change. The C ABI still lacks separate operation-local receipts.
+
+Read the regressions in `tests/ffi/native_counts.cpp`,
+`tests/ffi/native_counts.py`, `tests/ffi/native_counts.ts`,
+`tests/ffi/exact_linear_modeling.py`, `bindings/go/native_counts_test.go`
+and `bindings/go/curve_constructor_failures_test.go`. All 38 C, C++
+and Python programs passed against the release library. Both bore
+consumers passed. GCC and Clang accepted the C++ client and GCC's
+undefined-behavior and float-cast checks passed. The Go tests, vet,
+race detector and 100 concurrent diagnostic repetitions passed.
+The Python, Go and TypeScript section of `scripts/release-check.sh`
+passed with the local debug library. The TypeScript test checks
+logical calls only. The two release tooling fixture suites passed.
+The owner waived full workflow checks. No full package run was made.
+
+Fourteen C ABI Rust tests, Clippy and private Rustdoc passed.
+The Python inventory found attached prose on all 121 module, class
+and function entries in the wrapper. These are focused checks.
+See [the tradeoff ledger](feature-tradeoffs.md#native-integer-inputs-and-go-diagnostics-21-december-2026)
+for the measured costs and scope.
+
+Local evidence branch `rustdoc-native-integers-20261221` at
+`981a7d5b39586b90487f13b2f3695c5f18b4e85a` retains `docs/evidence/2026-12-21-native-integers`
+(62 files, 210,027 bytes, digest `db12310a97f3dae3fa100df47462f8dbccecb16378b867f67abe3daac5f98da1`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -47466,9 +47526,10 @@ when three or more source faces contribute coincident constraints.
 Trace propagation of sign uncertainty when a different consecutive support
 triple can certify an authored boundary. Check the remaining arrangement
 lookup tables.
-Review integer transport in the separate native loader facades, including
-counts and face indices in `bindings/js/csgrs.ts`. Account for native
-`size_t` widths and the loader's handling of status and ownership.
+Check the remaining native binding lifetime issues, especially caller
+ownership of Go real bounds and replacement of a TypeScript loader
+while opaque handles remain live. Review Python library initialization
+and raw matrix and scalar ownership through failure and cleanup.
 Review infallible allocations outside the checked reservation helpers,
 including the hull candidate, horizon and smoothing tables.
 

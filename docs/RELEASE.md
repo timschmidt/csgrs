@@ -118,9 +118,10 @@ Run these after the last change, in addition to the
      `bindings_smoke.cpp`) linked against the packaged `csgrs-ffi` static
      library and its shipped header, a Python program through
      `bindings/python`, the Go binding tests in `bindings/go`, and a strict
-     `tsc` check of `bindings/js/csgrs.ts`. Go and the TypeScript compiler
-     must be on `PATH`; without `tsc`, the script runs TypeScript 5.7.3
-     through `npx`.
+     `tsc` check of `bindings/js/csgrs.ts`. Node.js runs the compiled
+     `tests/ffi/native_counts.ts` client with a recording loader to check
+     count validation and argument transport. Supply Go and Node.js on
+     `PATH`. Without `tsc`, the script runs TypeScript 5.7.3 through `npx`.
      The C, C++ and Python clients drill a centered 4 × 4 through-bore in a
      12-unit cube. They check projected bounds, opposite edge uses and oriented
      patch areas. Each bore wall has area 48 and each perforated cap has area

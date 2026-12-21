@@ -280,4 +280,7 @@ run go_bindings env -C "${go_module}" C_INCLUDE_PATH="${ffi}/include${C_INCLUDE_
 tsc=(tsc)
 command -v tsc > /dev/null || tsc=(npx --yes --package=typescript@5.7.3 tsc)
 run typescript_bindings "${tsc[@]}" --noEmit --target ES2020 --strict "${root}/bindings/js/csgrs.ts"
+run typescript_counts "${tsc[@]}" --target ES2020 --module commonjs --strict \
+  --outDir "${work}/typescript" "${root}/tests/ffi/native_counts.ts"
+run typescript_count_calls node "${work}/typescript/tests/ffi/native_counts.js"
 echo "release check passed"

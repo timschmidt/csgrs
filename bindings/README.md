@@ -32,7 +32,7 @@ native-loader surface.
 | Native wrapper | Current lifetime and conversion limits |
 | --- | --- |
 | C++ | Geometry/scalars use RAII. Exported buffers and real-valued bounds require manual native frees; copying their records does not duplicate ownership. |
-| Python | Handles/buffers use best-effort finalizers, with no explicit close protocol. Real bounds are raw owning records. Integer-family coercion can truncate via `int` and wraps modulo 2^128; matrix packing bypasses that coercion. |
+| Python | Handles/buffers use best-effort finalizers, with no explicit close protocol. Real bounds are raw owning records. Integer-family scalars and matrix words are checked before packing. Direct ctypes field writes can still wrap. |
 | Go | Owners require explicit `Free`; copying owning structs is unsafe. Real bounds have no Go free wrapper, and aliased C fields remain unexported. Several declared graphics/profile types have no matching operation wrappers. |
 | Native TypeScript | Only a typed facade is provided. The consumer supplies marshalling, output slots, status/error translation and raw-buffer cleanup. `free()` neither clears handles nor prevents repeated calls; replacing the global loader does not migrate live handles. |
 
@@ -86,6 +86,36 @@ behavior, metadata rules, and topology stay in the Rust layers.
 
 ## Compatibility
 
+### Counts and integer inputs
+
+Pass nonnegative integers that fit the target C `size_t` for sample counts
+and face indices. An invalid count representation fails with validation
+category 4, including on empty input. The native operation still checks
+minima, index bounds, capacity and topology. For example, a negative
+segment count fails validation while a sphere with `SIZE_MAX` segments
+and two stacks reports resource exhaustion (6).
+
+- Python accepts the integer index protocol for counts and indices.
+  Use `I128.from_int` for a checked signed 128-bit record or
+  `Real.from_i128` for an exact scalar. Integer geometry and
+  `I128Family.matrix4` reject lost fractions and overflow with
+  `CsgrsError.status == 3`. Matrix word pairs use signed high and
+  unsigned low 64-bit integers.
+- C++ checks arithmetic arguments to the mesh and region count methods.
+  The raw C functions, trait methods and index vectors receive values
+  already converted to `std::size_t`. Check the source before such casts.
+- Go checks signed counts before cgo conversion and returns a nil owner
+  with `*StatusError` for invalid input.
+- Native TypeScript loaders targeting 32-bit `size_t` should declare
+  `readonly sizeTBits = 32 as const`. The default check admits integral
+  JavaScript numbers below 2^64. The loader must enforce its actual width.
+  A local count or index conversion failure throws a `RangeError` with
+  `status === 4`. The check sees the number already stored in JavaScript.
+  Stay within `Number.MAX_SAFE_INTEGER` when consecutive integers must
+  remain distinct.
+
+### Geometry and diagnostics
+
 Planar transforms share the native matrix contract. A matrix must act as a
 nonsingular affine map on the XY plane, preserve that plane, and have constant
 nonzero homogeneous weight; the weight is divided out. Perspective and
@@ -95,8 +125,8 @@ homogeneous image return `VALIDATION_FAILED` (4).
 Unresolved predicates remain `PREDICATE_UNDECIDED` (5), with native diagnostic text.
 These checks also apply to empty regions. C++/Python exceptions and Go errors
 retain the C status. Scalar conversion still has its own failure category.
-Go fetches thread-local text in a separate cgo call without OS-thread pinning;
-without caller thread affinity, its copied message need not belong to the status.
+Go pins the goroutine to one OS thread until it has copied the native
+error text. The returned `StatusError` owns that copy.
 
 Three-component planar transform methods validate every component and
 preserve its meaning. Nonzero Z translation and rotations leaving the XY plane
@@ -118,8 +148,8 @@ Bounds are optional. The C ABI returns `CSGRS_STATUS_NO_BOUNDS` (10) for a
 completed empty query and leaves the output record untouched. C++ returns
 `std::optional`, Python returns `None`, and Go returns a nil bounds pointer with
 a nil error. Nonempty results use the selected family coordinates. Invalid
-input and unresolved predicates remain errors; Go's `StatusError` retains the
-numeric status with the diagnostic limitation above. Check the bounds pointer
+input and unresolved predicates remain errors. Go's `StatusError` retains the
+numeric status and message. Check the bounds pointer
 before dereferencing it. Native JavaScript loaders must map `NO_BOUNDS`
 to absence and preserve all other status categories; the loader implementation
 is supplied by the consumer and is not included here.

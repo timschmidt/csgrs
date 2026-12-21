@@ -24,9 +24,12 @@
 
 #include "../../crates/csgrs-ffi/include/csgrs.h"
 
+#include <cmath>
 #include <cstddef>
+#include <limits>
 #include <optional>
 #include <stdexcept>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -56,6 +59,30 @@ inline void check(csgrs_status_t status) {
     throw error(csgrs_last_error_message(), status);
   }
 }
+
+/// Conversions used before the typed C ABI entry points.
+namespace detail {
+/// Admit only whole arithmetic counts in the range of size_t.
+/// The floating upper bound is exclusive. Casting SIZE_MAX to double can
+/// round it up to 2^64, where conversion to a 64-bit size_t is undefined.
+/// Native operations remain responsible for count minima and capacity.
+template<class T>
+std::size_t count(T value, const char *message = "segments must be an integer in size_t range") {
+  using Limit = std::numeric_limits<std::size_t>;
+  if constexpr (std::is_enum_v<T>) {
+    return count(static_cast<std::underlying_type_t<T>>(value), message);
+  } else if constexpr (std::is_floating_point_v<T>) {
+    if (!(value >= 0 && value < std::ldexp(T{1}, Limit::digits)) || std::trunc(value) != value)
+      throw error(message);
+  } else if constexpr (std::numeric_limits<T>::is_integer) {
+    if constexpr (std::numeric_limits<T>::is_signed)
+      if (value < 0) throw error(message);
+    if constexpr (std::numeric_limits<T>::digits > Limit::digits)
+      if (value > static_cast<T>((Limit::max)())) throw error(message);
+  }
+  return static_cast<std::size_t>(value);
+}
+} // namespace detail
 
 /// Owned opaque native scalar, with cloning copy semantics and transferring moves.
 ///
@@ -309,9 +336,20 @@ public:
   /// Construct the sampled triangle sphere centered at the origin, with Y-axis poles.
   /// Native failure throws error; success returns a new geometry owner.
   static TriangleMesh sphere(scalar_type radius, std::size_t segments, std::size_t stacks) { csgrs_triangle_mesh_t *out = nullptr; check(Traits::mesh_sphere(radius, segments, stacks, &out)); return TriangleMesh(out); }
+  /// Check both arithmetic counts before implicit conversion, including for zero radius.
+  template<class S, class K>
+  static TriangleMesh sphere(scalar_type radius, S segments, K stacks) {
+    const auto n = detail::count(segments);
+    return sphere(radius, n, detail::count(stacks, "stacks must be an integer in size_t range"));
+  }
   /// Construct a sampled capped cylinder from Z zero to `height`.
   /// Native failure throws error; success returns a new geometry owner.
   static TriangleMesh cylinder(scalar_type radius, scalar_type height, std::size_t segments) { csgrs_triangle_mesh_t *out = nullptr; check(Traits::mesh_cylinder(radius, height, segments, &out)); return TriangleMesh(out); }
+  /// Reject negative, fractional and out-of-range arithmetic counts before conversion.
+  template<class S>
+  static TriangleMesh cylinder(scalar_type radius, scalar_type height, S segments) {
+    return cylinder(radius, height, detail::count(segments));
+  }
   /// Triangulate indexed planar polygon faces with authored winding under strict predicates.
   /// Native failure throws error; success returns a new geometry owner.
   static TriangleMesh polyhedron(const std::vector<vec3_type> &points, const std::vector<std::size_t> &face_indices, const std::vector<std::size_t> &face_offsets) { csgrs_triangle_mesh_t *out = nullptr; check(Traits::mesh_polyhedron(points.data(), points.size(), face_indices.data(), face_indices.size(), face_offsets.data(), face_offsets.size(), &out)); return TriangleMesh(out); }
@@ -440,6 +478,11 @@ public:
   /// Construct a regular sampled XY polygon centered at the origin.
   /// Native failure throws error; success returns a new geometry owner.
   static CurveRegion circle(scalar_type radius, std::size_t segments) { csgrs_curve_region_t *out = nullptr; check(Traits::region_circle(radius, segments, &out)); return CurveRegion(out); }
+  /// Reject negative, fractional and out-of-range arithmetic counts before conversion.
+  template<class S>
+  static CurveRegion circle(scalar_type radius, S segments) {
+    return circle(radius, detail::count(segments));
+  }
   /// Construct a filled XY polygon from a valid ring of at least three vertices.
   /// Native failure throws error; success returns a new geometry owner.
   static CurveRegion polygon(const std::vector<vec2_type> &points) { csgrs_curve_region_t *out = nullptr; check(Traits::region_polygon(points.data(), points.size(), &out)); return CurveRegion(out); }
@@ -489,9 +532,19 @@ public:
   /// Build a segmented swept boundary about Y, with profile X as signed radius.
   /// Native failure throws error; success returns a new geometry owner.
   TriangleMesh<Traits> revolve(scalar_type angle, std::size_t segments) const { csgrs_triangle_mesh_t *out = nullptr; check(Traits::region_revolve(handle_, angle, segments, &out)); return TriangleMesh<Traits>(out); }
+  /// Reject negative, fractional and out-of-range arithmetic counts before conversion.
+  template<class S>
+  TriangleMesh<Traits> revolve(scalar_type angle, S segments) const {
+    return revolve(angle, detail::count(segments));
+  }
   /// Regularize the union of segmented revolution pieces about Y.
   /// Native failure throws error; success returns a new geometry owner.
   TriangleMesh<Traits> revolve_solid(scalar_type angle, std::size_t segments) const { csgrs_triangle_mesh_t *out = nullptr; check(Traits::region_revolve_solid(handle_, angle, segments, &out)); return TriangleMesh<Traits>(out); }
+  /// Reject negative, fractional and out-of-range arithmetic counts before conversion.
+  template<class S>
+  TriangleMesh<Traits> revolve_solid(scalar_type angle, S segments) const {
+    return revolve_solid(angle, detail::count(segments));
+  }
   /// Export sampled exterior/hole rings with sentinel offsets under strict predicates.
   /// Even RawReal contains projected points. Caller must use Traits::region_profiles_free.
   region_profiles_type region_profiles() const { region_profiles_type out{}; check(Traits::region_profiles(handle_, &out)); return out; }

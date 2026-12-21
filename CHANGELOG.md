@@ -6,6 +6,10 @@ Changes since 0.20.1; versions 0.21 and 0.22 were not published. Caller-facing
 migrations, including changed serialized output, are listed in
 [docs/MIGRATIONS.md](docs/MIGRATIONS.md).
 
+- Native wrappers check geometry counts before unsigned conversion.
+  Python also checks signed integer geometry and Go preserves the matching
+  thread-local diagnostic. See the
+  [migration](docs/MIGRATIONS.md#native-integer-arguments-and-go-diagnostics-2026-12-21).
 - Generated WebAssembly bindings reject invalid geometry counts before
   integer conversion can truncate or wrap them. Rebuild the module and
   glue together as described in the

@@ -5,12 +5,11 @@ Raw adoption/copying is unchecked; do not create multiple owners for one native
 allocation, and retain original Real owners while passing borrowed components.
 Raw real bounds are not finalizer-wrapped and require the native bounds free.
 
-Python integer conversion is not universally exact ingress: I128.from_int wraps
-modulo 2**128 and I128Family.scalar first applies int(). ctypes float conversion
-can round before native ingress. Negative size_t counts wrap. Matrix packing
-bypasses scalar coercion, and functions do not declare argtypes; geometry calls
-therefore require correct family/layout arguments rather than relying on Python
-signature checking. See load() for its cached legacy-path lookup behavior.
+I128.from_int checks signed range. Integer-family geometry rejects fractional
+values. Raw ctypes fields and float layouts can still narrow inputs before
+native ingress. Counts and indices must fit size_t. Functions do not declare
+argtypes, so geometry calls require correct family/layout arguments. See
+load() for its cached legacy-path lookup behavior.
 
 Native kernels remain authoritative for geometry. Mesh construction history is
 queryable, but there is no policy selector or separate local certainty receipt.
@@ -22,6 +21,7 @@ or cancellation bound is added by this wrapper.
 from __future__ import annotations
 
 import ctypes
+import operator
 import os
 from pathlib import Path
 from typing import Iterable, Sequence
@@ -80,21 +80,20 @@ class ConstructionEvidence(ctypes.Structure):
 class I128(ctypes.Structure):
     """Two-word signed integer layout with signed hi and unsigned lo 64-bit fields.
 
-    from_int deliberately retains only the low 128 bits; it is not range validation.
+    Use from_int for checked conversion. Direct ctypes field assignment can wrap.
     """
     _fields_ = [("hi", ctypes.c_int64), ("lo", ctypes.c_uint64)]
 
     @classmethod
     def from_int(cls, value: int) -> "I128":
-        """Wrap a Python integer modulo 2**128 and encode the signed two-word result.
-
-        Out-of-range values do not raise: 2**127 becomes -2**127, and 2**128 becomes zero.
-        """
-        value &= (1 << 128) - 1
-        hi = value >> 64
-        if hi >= (1 << 63):
-            hi -= 1 << 64
-        return cls(hi, value & ((1 << 64) - 1))
+        """Encode an index-protocol integer in [-2**127, 2**127), or raise status 3."""
+        try:
+            value = operator.index(value)
+        except TypeError as error:
+            raise CsgrsError("i128 requires an integer", 3) from error
+        if not -(1 << 127) <= value < (1 << 127):
+            raise CsgrsError("integer outside signed i128 range", 3)
+        return cls(value >> 64, value & ((1 << 64) - 1))
 
     def to_int(self) -> int:
         """Reassemble the signed high word and unsigned low word as a Python integer."""
@@ -351,6 +350,25 @@ def load(path: str | os.PathLike[str] | None = None) -> ctypes.CDLL:
     return _lib
 
 
+def _size(value: int, name: str) -> int:
+    """Return an exact nonnegative integer representable by the native size_t.
+
+    Use the index protocol so no fractional input can be rounded or truncated.
+    Report a local validation failure before ctypes can wrap an integer.
+    """
+    try:
+        value = operator.index(value)
+    except TypeError as error:
+        raise CsgrsError(f"{name} must be an integer", 4) from error
+    if not 0 <= value <= _SIZE_MAX:
+        raise CsgrsError(f"{name} must fit unsigned size_t", 4)
+    return value
+
+
+#: Largest unsigned value of the running interpreter's C size_t.
+_SIZE_MAX = (1 << (8 * ctypes.sizeof(ctypes.c_size_t))) - 1
+
+
 def _check(status: int) -> None:
     """Raise CsgrsError for nonzero status using the current thread's C diagnostic.
 
@@ -412,10 +430,7 @@ class Real:
 
     @classmethod
     def from_i128(cls, value: int) -> "Real":
-        """Wrap the Python integer modulo 2**128, then import the resulting signed value.
-
-        This path does not reject out-of-range Python integers.
-        """
+        """Import a signed 128-bit integer, rejecting conversion loss before allocation."""
         out = RealPtr()
         _call("csgrs_real_from_i128", I128.from_int(value), ctypes.byref(out))
         return cls(out)
@@ -474,12 +489,21 @@ class Family:
     def scalar(cls, value):
         """Build this family's scalar argument using its current Python coercion rules.
 
-        I128Family first calls int(value), which can truncate/coerce, then wraps modulo
-        2**128. RealFamily requires a Real instance and borrows its pointer. Other
+        I128Family admits index-protocol integers, integral numeric values and
+        integer text accepted by int(). RealFamily borrows a Real pointer. Other
         classes call scalar_type directly, with any resulting ctypes rounding/errors.
         """
         if cls is I128Family:
-            return I128.from_int(int(value))
+            try:
+                integer = operator.index(value)
+            except TypeError:
+                try:
+                    integer = int(value)
+                except (TypeError, ValueError, ArithmeticError) as error:
+                    raise CsgrsError("invalid i128 scalar", 3) from error
+                if not isinstance(value, (str, bytes, bytearray)) and value != integer:
+                    raise CsgrsError("i128 conversion would change the value", 3)
+            return I128.from_int(integer)
         if cls is RealFamily:
             if not isinstance(value, Real):
                 raise TypeError("raw-real APIs expect Real values")
@@ -506,16 +530,17 @@ class Family:
 
     @classmethod
     def matrix4(cls, values: Sequence):
-        """Pack exactly sixteen already-compatible coefficients in row-major order.
+        """Pack sixteen row-major coefficients. Length mismatch raises ValueError.
 
-        This bypasses scalar(): I128Family accepts I128 records or (hi, lo)
-        initializers, not ordinary integers. RealFamily accepts RealPtr values
-        or None (null), not Real wrappers. Null coefficients fail native scalar
-        admission if used. Length mismatch raises ValueError and incompatible
-        elements raise ctypes errors. Original Real owners must stay live.
+        I128Family accepts checked scalars, I128 records or checked (hi, lo) pairs.
+        Other families pack ctypes values directly. RealFamily accepts RealPtr or
+        None (null). Null coefficients fail native admission if used. Original Real
+        owners must stay live.
         """
         if len(values) != 16:
             raise ValueError("matrix4 expects 16 row-major values")
+        if cls is I128Family:
+            values = [cls._coefficient(value) for value in values]
         return cls.matrix4_type((cls.scalar_type * 16)(*values))
 
 
@@ -564,7 +589,23 @@ class F64Family(Family):
 
 
 class I128Family(Family):
-    """Signed 128-bit boundary strategy with Python int coercion and modulo wrapping."""
+    """Signed 128-bit boundary strategy with checked scalar and matrix conversion."""
+
+    @classmethod
+    def _coefficient(cls, value) -> I128:
+        """Keep packed records, validate both raw words or encode an exact scalar."""
+        if isinstance(value, I128):
+            return value
+        if not isinstance(value, tuple):
+            return cls.scalar(value)
+        try:
+            hi, lo = map(operator.index, value)
+        except (TypeError, ValueError) as error:
+            raise CsgrsError("expected two integer i128 words", 3) from error
+        if not -(1 << 63) <= hi < (1 << 63) or not 0 <= lo < (1 << 64):
+            raise CsgrsError("i128 matrix word outside its 64-bit range", 3)
+        return I128(hi, lo)
+
     #: Native symbol-family suffix; changing it does not convert handles.
     prefix = "i128"
     #: ctypes scalar argument layout.
@@ -656,15 +697,15 @@ class TriangleMesh:
         """Construct a sampled sphere centered at the origin, with Y-axis poles.
 
         Native minimum counts are three segments and two stacks; radius is nonnegative.
-        Counts are explicitly cast to size_t here, so negative values wrap. Sampling
+        Counts must be integers that fit the native unsigned size_t. Sampling
         history does not certify analytic-sphere fidelity.
         """
         out = MeshPtr()
         _call(
             f"csgrs_triangle_mesh_{cls.family.prefix}_sphere",
             cls.family.scalar(radius),
-            ctypes.c_size_t(segments),
-            ctypes.c_size_t(stacks),
+            ctypes.c_size_t(_size(segments, "segments")),
+            ctypes.c_size_t(_size(stacks, "stacks")),
             ctypes.byref(out),
         )
         return cls(out)
@@ -673,35 +714,36 @@ class TriangleMesh:
     def cylinder(cls, radius, height, segments: int):
         """Construct a sampled capped cylinder from Z zero to signed height.
 
-        Radius must be nonnegative; the native minimum segment count is three. size_t
-        conversion wraps negative counts; validation precedes zero-size empty success.
+        Radius must be nonnegative. At least three segments must be supplied as a
+        size_t integer. Validation precedes zero-size empty success.
         """
         out = MeshPtr()
         _call(
             f"csgrs_triangle_mesh_{cls.family.prefix}_cylinder",
             cls.family.scalar(radius),
             cls.family.scalar(height),
-            ctypes.c_size_t(segments),
+            ctypes.c_size_t(_size(segments, "segments")),
             ctypes.byref(out),
         )
         return cls(out)
 
     @classmethod
-    def polyhedron(cls, points: Iterable[Sequence], faces: Sequence[Sequence[int]]):
+    def polyhedron(cls, points: Iterable[Sequence], faces: Iterable[Iterable[int]]):
         """Flatten polygon faces, convert points and call native strict triangulation.
 
-        Faces must be a repeatable sequence: this method iterates them twice. Offsets
-        cover all flattened indices; native construction validates simple planar faces
-        and preserves authored winding, without requiring a closed solid. Index entries
-        are cast to size_t. Array lengths are plain Python ints with no argtypes, so
-        this wrapper does not establish size_t-correct transport for arbitrary lengths.
+        Read each face once and require indices representable by size_t. Offsets
+        count the indices actually collected. Native construction validates index
+        bounds and simple planar faces and preserves authored winding, without
+        requiring a closed solid.
         Keep original Real point owners live throughout conversion and the native call.
         """
         point_values = [cls.family.vec3(point) for point in points]
-        face_indices = [index for face in faces for index in face]
+        face_indices = []
         offsets = [0]
         for face in faces:
-            offsets.append(offsets[-1] + len(face))
+            for index in face:
+                face_indices.append(_size(index, "face index"))
+            offsets.append(len(face_indices))
         point_array = (cls.family.vec3_type * len(point_values))(*point_values)
         index_array = (ctypes.c_size_t * len(face_indices))(*face_indices)
         offset_array = (ctypes.c_size_t * len(offsets))(*offsets)
@@ -709,11 +751,11 @@ class TriangleMesh:
         _call(
             f"csgrs_triangle_mesh_{cls.family.prefix}_polyhedron",
             point_array,
-            len(point_values),
+            ctypes.c_size_t(len(point_values)),
             index_array,
-            len(face_indices),
+            ctypes.c_size_t(len(face_indices)),
             offset_array,
-            len(offsets),
+            ctypes.c_size_t(len(offsets)),
             ctypes.byref(out),
         )
         return cls(out)
@@ -889,24 +931,26 @@ class CurveRegion:
         """Construct a sampled regular XY polygon, not an analytic circular boundary.
 
         Requires nonnegative radius and at least three native segments, even for zero
-        radius. Negative Python counts wrap when converted to size_t.
+        radius. The count must be an integer representable by size_t.
         """
         out = CurveRegionPtr()
-        _call(f"csgrs_curve_region_{cls.family.prefix}_circle", cls.family.scalar(radius), ctypes.c_size_t(segments), ctypes.byref(out))
+        _call(f"csgrs_curve_region_{cls.family.prefix}_circle", cls.family.scalar(radius),
+              ctypes.c_size_t(_size(segments, "segments")), ctypes.byref(out))
         return cls(out)
 
     @classmethod
     def polygon(cls, points: Iterable[Sequence]):
         """Convert XY points and construct a valid filled polygon under strict predicates.
 
-        Empty/malformed rings fail. The array length is a plain Python int without
-        argtypes, not an explicit size_t argument. Keep original Real owners alive
-        through conversion and the call when using the real family.
+        Empty/malformed rings fail. The array length crosses as a native size_t.
+        Keep original Real owners alive through conversion and the call when
+        using the real family.
         """
         values = [cls.family.vec2(point) for point in points]
         array = (cls.family.vec2_type * len(values))(*values)
         out = CurveRegionPtr()
-        _call(f"csgrs_curve_region_{cls.family.prefix}_polygon", array, len(values), ctypes.byref(out))
+        _call(f"csgrs_curve_region_{cls.family.prefix}_polygon", array,
+              ctypes.c_size_t(len(values)), ctypes.byref(out))
         return cls(out)
 
     def _binary(self, other: "CurveRegion", op: str):
@@ -1010,11 +1054,13 @@ class CurveRegion:
 
         Native angle rules reject zero and oversized noninteger turns; partial/full
         turns require at least two/three segments. Partial axis-crossing loops fail
-        and opposite-side pieces may overlap. size_t counts can wrap; strict decisions
+        and opposite-side pieces may overlap. Counts must fit size_t. Strict decisions
         and retained construction history do not certify analytic-surface fidelity.
         """
         out = MeshPtr()
-        _call(f"csgrs_curve_region_{self.family.prefix}_revolve", self.ptr, self.family.scalar(angle), ctypes.c_size_t(segments), ctypes.byref(out))
+        _call(f"csgrs_curve_region_{self.family.prefix}_revolve", self.ptr,
+              self.family.scalar(angle), ctypes.c_size_t(_size(segments, "segments")),
+              ctypes.byref(out))
         return mesh_class_for(self.family)(out)
 
     def revolve_solid(self, angle, segments: int):
@@ -1025,7 +1071,9 @@ class CurveRegion:
         remain nonmanifold; no separate operation receipt is returned.
         """
         out = MeshPtr()
-        _call(f"csgrs_curve_region_{self.family.prefix}_revolve_solid", self.ptr, self.family.scalar(angle), ctypes.c_size_t(segments), ctypes.byref(out))
+        _call(f"csgrs_curve_region_{self.family.prefix}_revolve_solid", self.ptr,
+              self.family.scalar(angle), ctypes.c_size_t(_size(segments, "segments")),
+              ctypes.byref(out))
         return mesh_class_for(self.family)(out)
 
     def region_profiles(self):
@@ -1055,7 +1103,7 @@ class TriangleMeshF64(TriangleMesh):
     #: Boundary strategy used for native dispatch and matching cleanup.
     family = F64Family
 class TriangleMeshI128(TriangleMesh):
-    """TriangleMesh owner selecting the wrapping signed integer boundary strategy through family."""
+    """TriangleMesh owner using checked signed 128-bit scalar conversion."""
     #: Boundary strategy used for native dispatch and matching cleanup.
     family = I128Family
 class TriangleMeshReal(TriangleMesh):
@@ -1071,7 +1119,7 @@ class CurveRegionF64(CurveRegion):
     #: Boundary strategy used for native dispatch and matching cleanup.
     family = F64Family
 class CurveRegionI128(CurveRegion):
-    """CurveRegion owner selecting the wrapping signed integer boundary strategy through family."""
+    """CurveRegion owner using checked signed 128-bit scalar conversion."""
     #: Boundary strategy used for native dispatch and matching cleanup.
     family = I128Family
 class CurveRegionReal(CurveRegion):

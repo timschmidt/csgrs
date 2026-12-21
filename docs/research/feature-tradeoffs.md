@@ -14,6 +14,32 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Native integer inputs and Go diagnostics (21 December 2026)
+
+Keep the [checked conversions](../../bindings/README.md#counts-and-integer-inputs)
+and same-thread status handling. At `3879a38fe`, unsigned conversion
+could turn an invalid count into a small valid one. Python could publish
+empty geometry for a cube of width 2^128. Go could copy stale error text.
+
+With the same 23,153,432-byte release shared object, median times for
+constructing a zero-radius three-segment circle, querying empty bounds
+and freeing the result changed from 757 to 786.5 ns in C++, 1,649 to
+1,768.5 ns in Go and 18,182 to 18,274 ns in Python. Go retained three
+allocations and 72 bytes per call pair in its own heap. The C++ probe
+stayed at 17,544 bytes and the Go benchmark grew by 560 bytes.
+Python integer round trips took 5,112.5 and 4,838 ns respectively.
+One triangular face with buffer export took 75,741.5 and 79,186.5 ns.
+Median Python-traced peak over ten face calls grew from 1,784 to
+2,369.5 bytes. The checked path passes native-width length arguments.
+
+The TypeScript facade flattened 100 triangle rows into a recording
+loader in 15,656 and 9,358 ns respectively. Emitted JavaScript grew by
+733 bytes. This excludes native work. These are ten-sample timing
+observations per version on one shared host, with two peak samples.
+They give no general latency or total-memory bound. Recheck large face
+lists and the scheduling cost of concurrent calls at release. The
+`2026-12-21-native-integers` evidence includes both measurement rounds.
+
 ### Faceted STEP coordinates with rational proofs (21 December 2026)
 
 Keep the [shared geometric conversion](../../crates/hyperbrep-io/PERFORMANCE.md#certified-coordinates-in-faceted-export-21-december-2026).

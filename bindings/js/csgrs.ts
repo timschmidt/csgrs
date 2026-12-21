@@ -62,6 +62,13 @@ export type Matrix4<S> = [
  */
 export interface NativeLibrary {
   /**
+   * Width of the target ABI's size_t. Set this to 32 for a 32-bit loader.
+   * If omitted the facade checks the 64-bit range and the loader must reject
+   * any count that does not fit its own ABI before marshalling.
+   */
+  readonly sizeTBits?: 32 | 64;
+
+  /**
    * Perform one named logical operation and return its decoded output or throw.
    * T is a compile-time expectation, not runtime validation or a C return-type declaration.
    */
@@ -96,6 +103,20 @@ function lib(): NativeLibrary {
  */
 function call<T>(name: string, ...args: unknown[]): T {
   return lib().call<T>(name, ...args);
+}
+
+/**
+ * Validate the actual JS number before an unsigned native conversion.
+ * Use an exclusive power of two because 2^64 - 1 rounds up in binary64.
+ * Above Number.MAX_SAFE_INTEGER a caller may have already rounded its input.
+ * Native checks still decide minima, array bounds and resource limits.
+ */
+function size(value: number, field: string): number {
+  const bits = lib().sizeTBits ?? 64;
+  if ((bits !== 32 && bits !== 64) || !Number.isInteger(value) || value < 0 || value >= 2 ** bits) {
+    throw Object.assign(new RangeError(`${field} must be an integer in size_t range`), { status: 4 });
+  }
+  return value;
 }
 
 /**
@@ -232,8 +253,8 @@ export class TriangleMesh<F extends Family> {
 
   /**
    * Request a sampled sphere with nonnegative radius and native minimum counts 3 and 2.
-   * Y-axis poles and sampling history come from the native constructor. JS number
-   * counts are forwarded without integer/range checks; the loader must marshal size_t.
+   * Y-axis poles and sampling history come from the native constructor. Counts
+   * outside the declared size_t domain throw RangeError before dispatch.
    */
   static sphere<F extends Family>(
     family: F,
@@ -241,13 +262,14 @@ export class TriangleMesh<F extends Family> {
     segments: number,
     stacks: number,
   ): TriangleMesh<F> {
-    return new TriangleMesh(family, call(`csgrs_triangle_mesh_${family}_sphere`, radius, segments, stacks));
+    return new TriangleMesh(family, call(`csgrs_triangle_mesh_${family}_sphere`, radius,
+      size(segments, "segments"), size(stacks, "stacks")));
   }
 
   /**
    * Request a sampled capped cylinder from Z zero to signed height.
-   * Native validation requires nonnegative radius and at least three segments;
-   * the wrapper does not validate the JS count before loader marshalling.
+   * The count must fit size_t. Native validation requires nonnegative radius
+   * and at least three segments, even when a dimension is zero.
    */
   static cylinder<F extends Family>(
     family: F,
@@ -255,23 +277,26 @@ export class TriangleMesh<F extends Family> {
     height: Scalar<F>,
     segments: number,
   ): TriangleMesh<F> {
-    return new TriangleMesh(family, call(`csgrs_triangle_mesh_${family}_cylinder`, radius, height, segments));
+    return new TriangleMesh(family, call(`csgrs_triangle_mesh_${family}_cylinder`, radius, height,
+      size(segments, "segments")));
   }
 
   /**
    * Flatten face indices and build sentinel offsets before requesting native triangulation.
-   * The loader must marshal arrays/counts and validate integer index transport. Native
-   * validation checks simple planar faces and authored winding, not whole-solid closure.
+   * Require size_t indices, including at sparse positions. Offsets count the entries
+   * actually collected. Native validation checks index bounds, simple planar faces
+   * and authored winding without requiring whole-solid closure.
    */
   static polyhedron<F extends Family>(
     family: F,
     points: Array<Vec3<Scalar<F>>>,
     faces: number[][],
   ): TriangleMesh<F> {
-    const faceIndices = faces.flat();
+    const faceIndices: number[] = [];
     const faceOffsets = [0];
     for (const face of faces) {
-      faceOffsets.push(faceOffsets[faceOffsets.length - 1] + face.length);
+      for (const index of face) faceIndices.push(size(index, "face index"));
+      faceOffsets.push(faceIndices.length);
     }
     return new TriangleMesh(
       family,
@@ -457,11 +482,12 @@ export class CurveRegion<F extends Family> {
 
   /**
    * Request a sampled regular XY polygon, not an analytic circle.
-   * Native validation requires nonnegative radius and at least three segments; the
-   * loader must transport the unchecked JS count correctly.
+   * The count must fit size_t. Native validation requires nonnegative radius
+   * and at least three segments.
    */
   static circle<F extends Family>(family: F, radius: Scalar<F>, segments: number): CurveRegion<F> {
-    return new CurveRegion(family, call(`csgrs_curve_region_${family}_circle`, radius, segments));
+    return new CurveRegion(family, call(`csgrs_curve_region_${family}_circle`, radius,
+      size(segments, "segments")));
   }
 
   /**
@@ -564,13 +590,14 @@ export class CurveRegion<F extends Family> {
    * Request a segmented swept boundary about Y, with X as signed radius.
    * Native angle rules reject zero and oversized noninteger turns; partial/full
    * coverage requires at least two/three segments. Partial axis crossings fail and
-   * opposite-side pieces may overlap. Count conversion and error transport belong
-   * to the loader. This is not an analytic surface of revolution.
+   * opposite-side pieces may overlap. The count must fit size_t. The loader
+   * transports native errors. The surface is sampled.
    */
   revolve(angleDegrees: Scalar<F>, segments: number): TriangleMesh<F> {
     return TriangleMesh.fromNativeHandle(
       this.family,
-      call(`csgrs_curve_region_${this.family}_revolve`, this.handle, angleDegrees, segments),
+      call(`csgrs_curve_region_${this.family}_revolve`, this.handle, angleDegrees,
+        size(segments, "segments")),
     );
   }
 

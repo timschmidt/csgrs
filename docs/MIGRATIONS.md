@@ -5,6 +5,34 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Native integer arguments and Go diagnostics (2026-12-21)
+
+Use nonnegative integers representable by the target `size_t` for sample
+counts and polyhedron indices. Python, Go and C++ report validation
+failure (4) for invalid count conversions in their geometry wrappers.
+The C signatures remain unchanged. In C++, select the desired overload
+when taking a function address, for example
+`Region (*circle)(double, std::size_t) = &Region::circle;` for the
+binary64 region type. Validate any conversion you perform yourself.
+
+Native TypeScript loaders can declare `sizeTBits` as 32 or 64. The facade
+defaults to a 64-bit range and throws `RangeError` with `status === 4`
+on invalid count or index conversion. The loader must still check that
+arguments fit its own ABI. The generated WebAssembly bindings have a
+[separate contract](#javascript-geometry-counts-2026-12-21).
+
+In Python, `I128.from_int`, `Real.from_i128` and integer geometry now
+reject overflow with conversion status 3. Fractional geometry arguments
+also fail conversion. For intentional low-word arithmetic, reduce to a
+signed value explicitly before calling the wrapper. `I128Family.matrix4`
+accepts integers, packed records and checked signed-high/unsigned-low
+word pairs. Direct writes into ctypes records can still narrow values.
+
+Go now copies thread-local diagnostics on the thread that returned the
+status. Callers no longer need to pin their own goroutine to associate
+the message with that call. Handle ownership is unchanged. See the
+[native binding guide](../bindings/README.md#counts-and-integer-inputs).
+
 ## JavaScript geometry counts (2026-12-21)
 
 Rebuild the generated JavaScript glue and WebAssembly module together.
