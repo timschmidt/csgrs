@@ -1,6 +1,111 @@
 //! Spatial trace identity, periodic chart clipping and native replay at analytic face seams.
 use super::*;
 use crate::Vector3;
+use crate::error::refusals::{Query, check};
+
+/// Keep the planar blocker through the Boolean API, including its operation.
+fn geometry_cause(error: BooleanError) -> GeometryError {
+    let BooleanError::Geometry(error) = error else {
+        panic!("{error:?}")
+    };
+    error
+}
+
+/// The square has many valid probes. They may not replace refused work.
+fn check_face_probes(stage: Query) {
+    let (model, _) = crate::construction::cuboid(p(0, 0, 0), p(2, 2, 2)).unwrap();
+    let face = model.faces().next().unwrap().0;
+    let run = || face_interior_parameter_witnesses(&model, face);
+    check(stage, run, geometry_cause);
+    let probes = run().unwrap();
+    assert_eq!(probes.len(), 8);
+    for (point, uv) in probes {
+        assert_eq!(
+            face_surface(&model, face).evaluate_real(&uv).unwrap(),
+            point
+        );
+        assert_eq!(
+            model
+                .classify_surface_parameter_on_face(
+                    face,
+                    &hypercurve::Point2::new(uv.x, uv.y).into()
+                )
+                .unwrap(),
+            Classification::Decided(ContourPointLocation::Inside)
+        );
+    }
+}
+
+/// A failed chart extent cannot be replaced by vertex averages.
+#[test]
+fn planar_refusal_at_witness_bounds() {
+    check_face_probes(Query::Bounds);
+}
+
+/// Even the first failed membership test must stop the witness search.
+#[test]
+fn planar_refusal_at_witness_classification() {
+    check_face_probes(Query::Witness);
+}
+
+/// Two representatives of the cylinder seam lift to the same retained point.
+/// The second affirmative decision cannot erase a resource refusal on the first.
+#[test]
+fn planar_refusal_at_periodic_lift() {
+    let (model, _) = crate::construction::cylinder(2.into(), 4.into()).unwrap();
+    let (face, _) = model
+        .faces()
+        .find(|(id, _)| face_surface(&model, *id).kind() == crate::SurfaceKind::Cylinder)
+        .unwrap();
+    let run = || {
+        parameters_in_face_trim(
+            &model,
+            face,
+            [Real::zero(), Real::tau()]
+                .map(|u| hypercurve::Point2::new(u, 2.into()))
+                .to_vec(),
+        )
+    };
+    check(Query::Lift, run, std::convert::identity);
+    assert_eq!(run().unwrap(), Classification::Decided(true));
+}
+
+/// The inner square has four straight supports on the larger coplanar cap.
+/// Refused span extraction cannot be reported as missing line support.
+#[test]
+fn planar_refusal_at_clipped_spans() {
+    let (small, _) = crate::construction::cuboid(p(1, 1, 0), p(3, 3, 1)).unwrap();
+    let (large, _) = crate::construction::cuboid(p(0, 0, 0), p(4, 4, 1)).unwrap();
+    let run = || {
+        contained_face_boundary_traces_on_plane(
+            &small,
+            small.faces().next().unwrap().0,
+            &large,
+            large.faces().next().unwrap().0,
+        )
+    };
+    check(Query::Spans, run, geometry_cause);
+    assert_eq!(run().unwrap().unwrap().len(), 4);
+}
+
+/// A native line inverse must not hide refusal of the early side test.
+#[test]
+fn planar_refusal_at_pcurve_side() {
+    let line = crate::Pcurve::new(
+        LineSeg2::try_new(
+            hypercurve::Point2::from_values(0, 0),
+            hypercurve::Point2::from_values(2, 0),
+        )
+        .unwrap()
+        .into(),
+    );
+    let run = || line.parameters_at_point(&hypercurve::Point2::from_values(1, 0).into());
+    check(Query::Side, run, std::convert::identity);
+    let visits = run().unwrap();
+    assert_eq!(visits.len(), 1);
+    let half = (Real::one() / Real::from(2)).unwrap();
+    assert!(visits[0].compare(&half.into()).unwrap().is_eq());
+}
 
 /// Create a spatial fixture point with integer coordinates.
 fn p(x: i32, y: i32, z: i32) -> Point3 {

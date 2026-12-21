@@ -484,7 +484,9 @@ impl ArenaModelBuilder {
     /// Check connected, consistently oriented arcs on one circle with total
     /// sweep below one turn and chords in its closed disk. Test angular contacts
     /// and chord intersections against cyclic incidence. A different circle or
-    /// an exterior chord defers to general path validation.
+    /// an exterior chord defers to general path validation. An undecided sweep
+    /// or arc incidence also defers unless the query ran out of work or storage,
+    /// in which case the original planar error stops validation.
     pub(in crate::topology) fn circular_arc_chord_wire_is_simple(
         &self,
         wire: WireId,
@@ -535,9 +537,10 @@ impl ArenaModelBuilder {
                 // sector has both). The complete path validator owns them.
                 return Ok(None);
             }
-            let sweep = match crate::error::classified(arc.directed_sweep_angle())
-                .map_err(GeometryError::from)?
-            {
+            let sweep = arc.directed_sweep_angle();
+            #[cfg(test)]
+            let sweep = crate::error::refusals::Query::Sweep.inject(sweep);
+            let sweep = match crate::error::classified(sweep).map_err(GeometryError::from)? {
                 Classification::Decided(sweep) => sweep,
                 Classification::Uncertain(_) => return Ok(None),
             };
@@ -574,12 +577,14 @@ impl ArenaModelBuilder {
                     continue;
                 }
                 for point in [start, end] {
-                    let on_sweep = match crate::error::classified(arc.contains_point(point))
-                        .map_err(GeometryError::from)?
-                    {
-                        Classification::Decided(value) => value,
-                        Classification::Uncertain(_) => return Ok(None),
-                    };
+                    let contact = arc.contains_point(point);
+                    #[cfg(test)]
+                    let contact = crate::error::refusals::Query::Arc.inject(contact);
+                    let on_sweep =
+                        match crate::error::classified(contact).map_err(GeometryError::from)? {
+                            Classification::Decided(value) => value,
+                            Classification::Uncertain(_) => return Ok(None),
+                        };
                     if on_sweep
                         && (!adjacent(*arc_index, segment_index)
                             || !allowed_shared_endpoint(*arc_index, segment_index, point)?)

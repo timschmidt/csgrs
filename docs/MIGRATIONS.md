@@ -5,6 +5,25 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperBREP planar query failures (2026-12-21)
+
+Handle `GeometryError::PlanarCurve(ExactCurveError::Blocked(blocker))`
+when a planar query reports `BudgetExhausted` or `StorageUnavailable`.
+Inspect `blocker.reason()` and retain its operation and curve family.
+Boolean and wire builders wrap the error in `BooleanError::Geometry`
+and `BuildError::Geometry`, respectively. Continue to handle
+`PlanarClassificationUnresolved` for decisions that supply only a reason.
+
+Earlier versions could accept a later witness, a different periodic lift,
+an inverse or a general wire proof after a refusal. Clipped span extraction
+could report an inapplicable split. Retry from the original input once
+resources are available. Native archive bytes need no migration.
+
+Candidate comparisons also stop on `CurveError::Scalar` carrying
+`Cancelled` or `Exhausted`. Inspect the cause in `PlanarCurveConstruction`
+or in the `ExactCurveError::Invalid` carried by `PlanarCurve`. Clear the
+cancellation signal or replenish the exhausted resource before retrying.
+
 ## HyperBREP cylinder support cuts (2026-12-21)
 
 When partitioning a cylinder, handle `BooleanError::Geometry` carrying

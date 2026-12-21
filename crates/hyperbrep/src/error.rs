@@ -5,6 +5,9 @@ use std::fmt;
 use hyperlimit::{Escalation, RefinementNeed};
 use hyperreal::Problem;
 
+#[cfg(test)]
+pub(crate) mod refusals;
+
 /// A nonzero line generator does not revolve into a right circular cone.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NonConicalGeneratorReason {
@@ -142,16 +145,18 @@ pub enum GeometryError {
     /// A point is not on the requested surface carrier.
     PointNotOnSurface,
     /// Hypercurve rejected or could not certify a planar curve operation.
+    /// Planar queries preserve the operation and family when work or storage runs out.
     PlanarCurve(
         /// The original exact-operation error, including any retained curve family and blocker.
         hypercurve::ExactCurveError,
     ),
-    /// Hypercurve rejected planar curve construction.
+    /// A planar construction failed. Inspect the scalar cause for cancellation
+    /// or exhaustion before treating the input as invalid.
     PlanarCurveConstruction(
         /// The low-level planar invariant or construction failure.
         hypercurve::CurveError,
     ),
-    /// Hypercurve could not certify an exact planar classification.
+    /// An exact planar classification supplied only a reason for uncertainty.
     PlanarClassificationUnresolved(
         /// The predicate, boundary, capability or resource reason that prevented a decision.
         hypercurve::UncertaintyReason,
@@ -184,13 +189,21 @@ impl GeometryError {
     }
 
     /// Whether a scalar, solver or planar construction reported cancellation,
-    /// exhausted work or unavailable storage. Alternate proofs must preserve that stop.
+    /// exhausted work or unavailable storage. Inspect scalar causes inside
+    /// both planar error forms before allowing another proof.
     pub(crate) fn is_resource_failure(&self) -> bool {
         match self {
             GeometryError::WorkBudget(_)
             | GeometryError::Numeric(
                 hyperreal::Problem::Exhausted | hyperreal::Problem::Cancelled,
             )
+            | GeometryError::PlanarCurveConstruction(hypercurve::CurveError::Scalar(
+                Problem::Exhausted | Problem::Cancelled,
+            ))
+            | GeometryError::PlanarCurve(hypercurve::ExactCurveError::Invalid {
+                cause: hypercurve::CurveError::Scalar(Problem::Exhausted | Problem::Cancelled),
+                ..
+            })
             | GeometryError::PolynomialResultant(
                 hypersolve::CurveIntersectionResultantStatus::BudgetExhausted,
             )
@@ -400,18 +413,17 @@ impl From<hypercurve::CurveError> for GeometryError {
 /// Result of an exact geometry operation.
 pub type GeometryResult<T> = Result<T, GeometryError>;
 
-/// Keeps an exact Hypercurve query's undecided predicate as this crate's
-/// `Classification::Uncertain`, rather than a failure.
-///
-/// Principal Hypercurve queries report such predicates as
-/// [`hypercurve::ExactCurveError::Blocked`]; planar classification here treats
-/// them as unresolved data with their reason.
+/// Allow an alternate proof for geometric uncertainty. Work and storage
+/// refusals must stop the consumer with the original operation and family,
+/// even when a later candidate could decide the same predicate.
 pub(crate) fn classified<T>(
     result: hypercurve::ExactCurveResult<T>,
 ) -> Result<hypercurve::Classification<T>, hypercurve::ExactCurveError> {
     match result {
         Ok(value) => Ok(hypercurve::Classification::Decided(value)),
-        Err(hypercurve::ExactCurveError::Blocked(blocker)) => {
+        Err(hypercurve::ExactCurveError::Blocked(blocker))
+            if !blocker.reason().is_resource_failure() =>
+        {
             Ok(hypercurve::Classification::Uncertain(blocker.reason()))
         }
         Err(error) => Err(error),

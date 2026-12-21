@@ -425,7 +425,8 @@ impl Pcurve {
     /// Recovers every incident public parameter without replacing the native
     /// chart or discarding selected-root authority. A certified side test
     /// excludes points off a native supporting line. The finite inverse
-    /// decides on-line visits. An entire preimage or a result requiring
+    /// decides on-line visits and geometrically uncertain sides. Resource
+    /// refusals propagate. An entire preimage or a result requiring
     /// component charts cannot be expressed by this list.
     pub(crate) fn parameters_at_point(
         &self,
@@ -437,15 +438,16 @@ impl Pcurve {
             {
                 // A native strict side proof can exclude unrelated source
                 // uses before constructing their rational incidence equations.
-                // On-line and blocked classifications still use the complete
+                // On-line and geometrically uncertain classifications still use the complete
                 // native inverse, including finite domains and root identity.
-                match line.classify_point(point) {
-                    Ok(hypercurve::LineSide::Left | hypercurve::LineSide::Right) => {
-                        return Ok(Vec::new());
-                    }
-                    Ok(hypercurve::LineSide::On) | Err(hypercurve::ExactCurveError::Blocked(_)) => {
-                    }
-                    Err(error) => return Err(error.into()),
+                let side = line.classify_point(point);
+                #[cfg(test)]
+                let side = crate::error::refusals::Query::Side.inject(side);
+                if let Classification::Decided(
+                    hypercurve::LineSide::Left | hypercurve::LineSide::Right,
+                ) = crate::error::classified(side)?
+                {
+                    return Ok(Vec::new());
                 }
             }
             match self.curve.point_locations(point)? {

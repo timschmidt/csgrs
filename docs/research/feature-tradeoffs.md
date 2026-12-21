@@ -14,6 +14,25 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Planar proof refusals (21 December 2026)
+
+Keep the [planar query guard](rustdoc-audit.md#planar-proof-refusals-21-december-2026).
+Once a query exhausts work or storage, another successful witness must
+not replace its diagnostic. Recheck the guard if Hypercurve changes
+how it represents geometric uncertainty or resource refusals.
+
+The Linux x86-64 development probe selected cylinder faces for
+intersection with a box, partitioned the cylinder in both operand
+positions and replayed both archives. Volume remained `16π`. Three
+fresh runs per revision and ambient policy matched in archive bytes,
+dispatch counts, 914,957 allocations, 7,834 reallocations and 1,975,527
+peak live requested bytes. Median elapsed seconds changed from 2.118
+to 2.113 under `STRICT` and 2.116 to 2.114 under `APPROXIMATE_512`.
+Concurrent tests limit timing comparisons. The probe grew by 5,152
+bytes and the unchanged `periodic_cylinder` and `face_charts` test
+executables by 5,480 and 5,488 bytes. These development measurements
+do not establish shipped size or throughput.
+
 ### Cylinder support refusals (21 December 2026)
 
 Keep the [resource check](rustdoc-audit.md#periodic-chart-holes-and-cylinder-supports-21-december-2026)

@@ -6503,6 +6503,26 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#periodic-chart-holes-and-cylinder-supports-21-december-2026",
       "limits": "The folded chart cases use a linear spline and orthogonal parameter wires. Refusals are injected at the two support decisions after real queries. This does not establish total work or storage bounds."
+    },
+    {
+      "id": "planar-proof-refusals",
+      "source_base_revision": "117eca837",
+      "properties": ["P6", "P17", "P18", "P19", "P20", "P30", "P37"],
+      "change": "Preserve operation and family on exact planar work and storage refusals before alternate witness, lift, decomposition, inverse and wire proofs.",
+      "source": "../src/error.rs",
+      "regressions": [
+        "planar_refusal_at_witness_bounds",
+        "planar_refusal_at_witness_classification",
+        "planar_refusal_at_periodic_lift",
+        "planar_refusal_at_clipped_spans",
+        "planar_refusal_at_pcurve_side",
+        "planar_refusal_at_arc_sweep",
+        "planar_refusal_at_arc_incidence",
+        "cancelled_planar_candidate_stops_before_a_match",
+        "exhausted_candidate_comparison_must_stop_before_a_later_candidate"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#planar-proof-refusals-21-december-2026",
+      "limits": "Seven consumer tests inject real Hypercurve blockers after successful queries under both policies. Candidate tests replay a cancelled spline reduction and explicit exhaustion errors. These checks do not measure the resources needed to exhaust the original queries."
     }
   ],
   "work_packages": [

@@ -1547,7 +1547,8 @@ impl ArenaModel {
 
     /// Assume a point in the support chart. Whole surfaces have no trim
     /// exclusion. For trimmed faces test the exterior and remove open hole
-    /// interiors, retaining boundary and uncertainty classifications.
+    /// interiors, retaining boundary and geometric uncertainty classifications.
+    /// Work and storage refusals propagate as planar operation errors.
     pub(crate) fn classify_surface_parameter_on_face(
         &self,
         face: FaceId,
@@ -1557,12 +1558,12 @@ impl ArenaModel {
         let FaceBoundary::Trimmed { outer, inner } = &face.boundary else {
             return Ok(Classification::Decided(ContourPointLocation::Inside));
         };
-        match crate::error::classified(
-            self.build_model_wire_curve_path(*outer)?
-                .classify_point(point),
-        )
-        .map_err(GeometryError::from)?
-        {
+        let location = self
+            .build_model_wire_curve_path(*outer)?
+            .classify_point(point);
+        #[cfg(test)]
+        let location = crate::error::refusals::Query::Witness.inject(location);
+        match crate::error::classified(location).map_err(GeometryError::from)? {
             Classification::Decided(ContourPointLocation::Outside) => {
                 return Ok(Classification::Decided(ContourPointLocation::Outside));
             }

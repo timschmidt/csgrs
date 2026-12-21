@@ -1,6 +1,37 @@
 //! Exact simplicity, area and archive replay for planar circular wires and chords.
 
+use crate::error::refusals::{Query, check};
 use crate::topology::*;
+
+/// A radius-two semicircle and its chord have area 2π. Preserve
+/// refusals before trying a second simplicity proof, then retry and replay.
+fn check_arc_proof(query: Query) {
+    let build = || {
+        native_sheet(vec![
+            arc(2, 0, 2),
+            Curve3::line(point(-2, 0), point(2, 0)).unwrap(),
+        ])
+    };
+    check(query, build, |error| {
+        let BuildError::Geometry(error) = error else {
+            panic!("{error:?}")
+        };
+        error
+    });
+    replay_area(&build().unwrap(), &(Real::from(2) * Real::pi()));
+}
+
+/// The total sweep test cannot fall back after a resource refusal.
+#[test]
+fn planar_refusal_at_arc_sweep() {
+    check_arc_proof(Query::Sweep);
+}
+
+/// Incidence with a chord endpoint also requires a completed query.
+#[test]
+fn planar_refusal_at_arc_incidence() {
+    check_arc_proof(Query::Arc);
+}
 
 /// Embed an integer point in the xy support plane.
 fn point(x: i32, y: i32) -> Point3 {

@@ -252,6 +252,8 @@ pub fn intersect_faces(
 /// partition the original face and retain its input revision.
 /// `Ok(None)` means the containment or trace construction was inapplicable
 /// or produced no split. A failed predicate or topology edit returns an error.
+/// Work and storage refusals during clipped span extraction propagate
+/// through [`BooleanError::Geometry`].
 pub fn partition_contained_face_by_plane_region(
     contained: FaceRef<'_>,
     plane: FaceRef<'_>,
@@ -513,7 +515,9 @@ impl SolidIntersectionGraph {
     }
     /// Partition and classify first-operand faces against the second solid.
     /// A finite search for an interior witness can fail even for a valid
-    /// face. Inspect [boundary actions](FaceSelectionAction::BoundaryNeedsResolution)
+    /// face. A planar work or storage refusal during the search stops selection
+    /// with [`BooleanError::Geometry`], even if another probe could succeed.
+    /// Inspect [boundary actions](FaceSelectionAction::BoundaryNeedsResolution)
     /// before treating a selection as a resolved result.
     pub fn select_first_faces(
         &self,

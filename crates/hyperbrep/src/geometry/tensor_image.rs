@@ -1429,11 +1429,68 @@ mod quartic_tests {
         );
     }
 
+    /// Require the original error on the first comparison and a clean retry.
+    fn check_stopped_candidate(error: GeometryError) {
+        let calls = std::cell::Cell::new(0);
+        let proved = first_proved_equal(vec![Real::zero(), Real::one()], |_| {
+            calls.set(calls.get() + 1);
+            if calls.get() == 1 {
+                Err(error.clone())
+            } else {
+                Ok(Ordering::Equal)
+            }
+        });
+        assert_eq!(proved, Err(error));
+        assert_eq!(calls.get(), 1);
+        // Failed attempts retain no state that could poison a retry.
+        assert_eq!(
+            first_proved_equal(vec![Real::one()], |_| Ok(Ordering::Equal)),
+            Ok(Some(Real::one()))
+        );
+    }
+
+    /// A cancelled periodic reduction can reach a comparison through either
+    /// the contextual planar error or its underlying construction diagnostic.
+    #[test]
+    fn cancelled_planar_candidate_stops_before_a_match() {
+        use std::sync::{Arc, atomic::AtomicBool};
+        let p = hypercurve::Point2::from_values;
+        let spline = hypercurve::PolynomialSplineCurve2::try_new_periodic(
+            2,
+            vec![p(0, 0), p(2, 0), p(2, 2), p(0, 2)],
+            (0..=4).map(|n| q(n, 4)).collect(),
+        )
+        .unwrap();
+        let mut t = Real::one().sin();
+        let stop = Arc::new(AtomicBool::new(true));
+        t.abort(stop.clone());
+        let cancelled = spline.point_at_wrapped(&t).unwrap_err();
+        let hypercurve::ExactCurveError::Invalid { cause, .. } = &cancelled else {
+            panic!("{cancelled:?}");
+        };
+        assert_eq!(
+            *cause,
+            hypercurve::CurveError::Scalar(hyperreal::Problem::Cancelled)
+        );
+        check_stopped_candidate(GeometryError::from(cause.clone()));
+        check_stopped_candidate(GeometryError::from(cancelled));
+        stop.store(false, std::sync::atomic::Ordering::Relaxed);
+        spline.point_at_wrapped(&t).unwrap();
+    }
+
     #[test]
     /// A denied candidate comparison stops the scan and permits a fresh retry.
     fn exhausted_candidate_comparison_must_stop_before_a_later_candidate() {
         for error in [
             GeometryError::Numeric(hyperreal::Problem::Exhausted),
+            GeometryError::PlanarCurveConstruction(hypercurve::CurveError::Scalar(
+                hyperreal::Problem::Exhausted,
+            )),
+            GeometryError::PlanarCurve(hypercurve::ExactCurveError::Invalid {
+                operation: hypercurve::CurveOperation2::Evaluation,
+                family: Some(hypercurve::CurveFamily2::PolynomialBSpline),
+                cause: hypercurve::CurveError::Scalar(hyperreal::Problem::Exhausted),
+            }),
             GeometryError::Numeric(hyperreal::Problem::Cancelled),
             GeometryError::PolynomialTopology(
                 hypersolve::bivariate_topology::BivariateTopologyError::BudgetExhausted,
@@ -1455,22 +1512,7 @@ mod quartic_tests {
                 },
             ),
         ] {
-            let calls = std::cell::Cell::new(0);
-            let proved = first_proved_equal(vec![Real::zero(), Real::one()], |_| {
-                calls.set(calls.get() + 1);
-                if calls.get() == 1 {
-                    Err(error.clone())
-                } else {
-                    Ok(Ordering::Equal)
-                }
-            });
-            assert_eq!(proved, Err(error));
-            assert_eq!(calls.get(), 1);
-            // Failed attempts retain no state that could poison a retry.
-            assert_eq!(
-                first_proved_equal(vec![Real::one()], |_| Ok(Ordering::Equal)),
-                Ok(Some(Real::one()))
-            );
+            check_stopped_candidate(error);
         }
     }
 

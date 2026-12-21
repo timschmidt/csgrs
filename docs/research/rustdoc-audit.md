@@ -48276,6 +48276,77 @@ Local evidence branch `rustdoc-periodic-chart-holes-cylinder-supports-20261221` 
 `e684bb5ff51932203c4a7a73f89a202521a95a4d` retains `docs/evidence/2026-12-21-periodic-chart-holes-cylinder-supports`
 (90 files, 267,660 bytes, digest `895a587e642eac4d15ea5badba88f21c0761d71d72ea81211aea683aa66d5a3d`).
 
+## Planar proof refusals (21 December 2026)
+
+P6, P17–P20, P30 and P35–P37. Starting at `117eca837`, reviewed
+`crates/hyperbrep/src/error.rs`, its new test support in
+`crates/hyperbrep/src/error/refusals.rs`, and
+`crates/hyperbrep/src/topology/validation/wire.rs` and
+`crates/hyperbrep/src/topology/validation/wire_tests.rs`.
+Traced the affected decisions through
+`crates/hyperbrep/src/boolean_kernel.rs`,
+`crates/hyperbrep/src/boolean_kernel/seam_tests.rs`,
+`crates/hyperbrep/src/ownership/boolean.rs`,
+`crates/hyperbrep/src/topology/query.rs`,
+`crates/hyperbrep/src/geometry.rs` and the candidate scan and tests in
+`crates/hyperbrep/src/geometry/tensor_image.rs`. These larger files
+retain separate review work. Checked the caller advice in
+`docs/MIGRATIONS.md`, `crates/hyperbrep/docs/SUPPORT_MATRIX.md`
+and the regression names in `crates/hyperbrep/docs/IMPLEMENTATION_STATUS.json`.
+
+All seven consumers could publish a successful return after either
+`BudgetExhausted` or `StorageUnavailable`. The tests replay actual
+Hypercurve blockers from a depth-limited quadratic flattening and an
+unaddressable degree elevation after successful queries. They exercise
+the conversion and consumer, independently of any resource limit on
+the small geometry. The shared classification adapter now preserves the
+error with operation and support. The bounds, span and line-side callers
+use the same adapter. A missing native representation still allows an
+alternate proof or inapplicability. Both ambient policies retain certified
+receipts. Retries recover eight interior witnesses and their UV images,
+a retained cylinder seam point, four clipped supports, the exact line
+midpoint and a replayable semicircle of area `2π`.
+
+A separate first-candidate failure allowed a later exact match after a
+scalar stop inside either planar error wrapper. Reproduced with a real
+cancelled reduction on a periodic spline and with explicit exhaustion
+diagnostics. Check one comparison, the original error and a fresh
+successful search. The same wrapped evaluation succeeds after clearing
+its signal. An ordinary unwrapped probe stopped earlier at ordering.
+The candidate tests substitute the comparison result and do not claim
+that a particular tensor generates this spline.
+
+On the combined change, all 457 library tests, 152 cases across 15
+integration binaries, 12 additional coplanar cases and 12 HyperBREP IO
+STEP tests passed. The ownership suite's child process is counted once.
+All nine doctests passed. Default features passed 36 library and four
+chart tests. WASI Preview 1 passed 32 library and seven chart tests.
+Workspace formatting, HyperBREP all-feature library and test Clippy
+with warnings denied, documentation fixtures, regression lookup and
+1,248/1,248 block-local documentation checks passed.
+
+Public and private documentation built with warnings denied. Default
+features checked 1,607 fields and 1,164 private and 383 public rendered
+derived methods. All features checked 1,636 fields and 1,208 private
+and 404 public methods. Expanded harnesses documented 457/457 library
+and 15/15 face chart tests. The hidden JSON inventories report only
+derived member gaps (838 default, 864 all features and 868 in the
+all-feature library test build). The hidden HTML test build still lacks
+attached descriptions for 60 generated `Eq::assert_fields_are_eq`
+methods. Verified all 60 supplemental links against both original and
+annotated pages. The supplement does not change the raw result.
+
+The [development comparison](feature-tradeoffs.md#planar-proof-refusals-21-december-2026)
+matched archive bytes, dispatch counts and heap requests across face
+selection, partitioning and replay. No total work bound, general
+composition guarantee or repository-wide Rustdoc coverage follows.
+The long coplanar similarity test ran before the nested scalar change.
+The owner waived full workflow checks. No push.
+
+Local evidence branch `rustdoc-planar-proof-refusals-20261221` at
+`b9c75c477e4efb9ec49b24697b8177fa7c72f3a1` retains `docs/evidence/2026-12-21-planar-proof-refusals`
+(116 files, 393,092 bytes, digest `c76a1aed9bea67951df2580d90417edec29741208bb3a0f2ce88e00215ba521f`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -48289,11 +48360,14 @@ torus grid. Check longer spherical band chains and measure repeated
 cap validation for distinct spheres sharing a rim.
 Beyond the two-hole revolution tests, check disconnected angular
 spans at a common profile level and shifted seams on curved meridians.
-Trace other optional proof paths for work or storage refusal. In
-`crates/hyperbrep/src/boolean_kernel.rs` check interior witness
-candidates, repeated point lifts and clipped Bézier decomposition.
-Check the circular arc and chord shortcut in
-`crates/hyperbrep/src/topology/validation/wire.rs` independently.
+Follow the remaining direct conversions to unresolved trims in
+`crates/hyperbrep/src/boolean_kernel.rs` through graph aggregation.
+Check mixed contact and blocker reports in
+`crates/hyperbrep/src/topology/validation/wire.rs` and
+`crates/hyperbrep/src/topology/edit/boundary.rs` against the
+published diagnostic precedence and pair ordering. In Hypercurve,
+compare interrupted seam ordering in ordinary spline evaluation with
+interrupted reduction during wrapped evaluation.
 Measure the cost of repeated factor searches on larger spans.
 Reproduce each diagnostic on the target before changing it.
 Check bounded-face clipping with one unavailable map after a mixed

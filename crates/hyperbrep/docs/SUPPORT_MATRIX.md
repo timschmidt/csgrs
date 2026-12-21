@@ -1738,9 +1738,24 @@ Full graph partitioning can extend a cylinder meridian to meet both
 rims before clipping it to the face. If the chart bounds or the clipped
 intervals are geometrically undecided, partitioning can still try the
 original trace. A work or storage refusal at either step stops the
-partition with `BooleanError::Geometry` carrying
-`GeometryError::PlanarClassificationUnresolved`. The graph remains
-available for retry.
+partition with `BooleanError::Geometry`. An exact query preserves the
+original blocker in `GeometryError::PlanarCurve`. A classification that
+supplies only a reason uses `GeometryError::PlanarClassificationUnresolved`.
+The graph remains available for retry.
+
+The [planar proof tests](../../../docs/research/rustdoc-audit.md#planar-proof-refusals-21-december-2026)
+also cover witness bounds and membership, periodic lifts, clipped native
+spans, pcurve side tests, arc sweep and chord endpoint incidence. These
+queries propagate work and storage refusals before trying another proof
+or returning an inapplicable split. Geometric uncertainty can still
+permit a fallback. The tests substitute actual Hypercurve blockers after
+successful queries and retry with the same inputs.
+
+When comparing candidate parameters, a cancelled or exhausted scalar
+operation also stops the scan. Both a direct planar construction failure
+and a contextual planar error preserve the scalar diagnostic. The
+candidate tests replay cancellation from a wrapped periodic spline,
+then clear its signal and evaluate the same parameter again.
 
 `SolidIntersectionGraph::{select_first_faces, select_second_faces}` retains
 both immutable operand snapshots, applies all transferable partitions,

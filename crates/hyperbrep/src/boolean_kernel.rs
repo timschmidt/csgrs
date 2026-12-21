@@ -1893,10 +1893,11 @@ fn face_interior_witnesses(model: &ArenaModel, face: FaceId) -> Result<Vec<Point
 /// Propose spatial points with their source UV parameters. Use domain representatives
 /// for whole surfaces and four longitudes at an interior latitude for spherical caps
 /// or bands. For other trimmed faces classify vertex averages and grids of
-/// denominators 2, 4 and 8. Blocked outer bounds trigger extra boundary probes and
+/// denominators 2, 4 and 8. Geometrically undecided outer bounds trigger extra boundary probes and
 /// finite chart bounds when available. If those probes miss, clip a horizontal
 /// section through the bounds and test its retained intervals. Stop at eight
-/// successes. Missing witnesses do not prove that the face is empty.
+/// successes. Work or storage refusals stop the search immediately.
+/// Missing witnesses do not prove that the face is empty.
 fn face_interior_parameter_witnesses(
     model: &ArenaModel,
     face: FaceId,
@@ -1950,15 +1951,18 @@ fn face_interior_parameter_witnesses(
         }
     }
     let mut last_reason = None;
-    let grid_bounds = match outer.bounds() {
-        Ok(bounds) => Some((
+    let bounds = outer.bounds();
+    #[cfg(test)]
+    let bounds = crate::error::refusals::Query::Bounds.inject(bounds);
+    let grid_bounds = match crate::error::classified(bounds).map_err(GeometryError::from)? {
+        Classification::Decided(bounds) => Some((
             bounds.min_x().clone(),
             bounds.max_x().clone(),
             bounds.min_y().clone(),
             bounds.max_y().clone(),
         )),
-        Err(ExactCurveError::Blocked(blocker)) => {
-            last_reason = Some(blocker.reason());
+        Classification::Uncertain(reason) => {
+            last_reason = Some(reason);
             append_curved_boundary_witness_candidates(
                 model,
                 &outer,
@@ -1975,7 +1979,6 @@ fn face_interior_parameter_witnesses(
                 _ => None,
             }
         }
-        Err(error) => return Err(GeometryError::from(error).into()),
     };
     if let Some((min_x, max_x, min_y, max_y)) = &grid_bounds {
         for denominator_value in [2_u64, 4, 8] {
@@ -4232,9 +4235,9 @@ fn project_face_boundary_paths_to_plane(
 
 /// Prepare splitting lines on the plane containing the source face. Clip projected
 /// boundaries to any plane trim and require an exact straight image for each native
-/// Bézier span. Unsupported projections, blocked clipped decompositions or missing
-/// line certificates give `None`. Propagate other failures and partition along
-/// complete supports.
+/// Bézier span. Unsupported projections, geometric uncertainty about the clipped
+/// decomposition or missing line certificates give `None`. Work and storage
+/// refusals propagate. Partition along complete supports.
 pub(crate) fn contained_face_boundary_traces_on_plane(
     contained_model: &ArenaModel,
     contained_face: FaceId,
@@ -4259,10 +4262,13 @@ pub(crate) fn contained_face_boundary_traces_on_plane(
                 .trim_inside_region(region)
                 .map_err(GeometryError::from)?
             {
-                let spans = match fragment.native_bezier_fragments() {
-                    Ok(spans) => spans,
-                    Err(ExactCurveError::Blocked(_)) => return Ok(None),
-                    Err(error) => return Err(GeometryError::from(error).into()),
+                let spans = fragment.native_bezier_fragments();
+                #[cfg(test)]
+                let spans = crate::error::refusals::Query::Spans.inject(spans);
+                let Classification::Decided(spans) =
+                    crate::error::classified(spans).map_err(GeometryError::from)?
+                else {
+                    return Ok(None);
                 };
                 for span in spans {
                     let Some(line) = lift_planar_line_image(plane, &span.curve())? else {
@@ -6217,8 +6223,9 @@ fn horizontal_fiber_meets_trim(
 
 /// Check whether any supplied parameter lies inside or on the boundary. For periodic
 /// charts materialize the Cartesian product of lifts meeting the region bounds.
-/// Preserve the last unresolved classification if no lift succeeds. An empty
-/// candidate list gives false.
+/// Preserve the last geometric uncertainty if no lift succeeds. A work or
+/// storage refusal stops the search even if another lift could succeed.
+/// An empty candidate list gives false.
 fn parameters_in_face_trim(
     model: &ArenaModel,
     face: FaceId,
@@ -6262,7 +6269,10 @@ fn parameters_in_face_trim(
     };
     let mut unresolved = None;
     for parameter in parameters {
-        match crate::error::classified(region.classify_point(&parameter.clone().into()))? {
+        let location = region.classify_point(&parameter.clone().into());
+        #[cfg(test)]
+        let location = crate::error::refusals::Query::Lift.inject(location);
+        match crate::error::classified(location)? {
             Classification::Decided(RegionPointLocation::Inside)
             | Classification::Decided(RegionPointLocation::Boundary) => {
                 return Ok(Classification::Decided(true));
