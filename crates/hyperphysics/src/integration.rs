@@ -6,8 +6,10 @@
 //! external or lossy integrator can propose a state, but exact quantities must
 //! replay through exact data or remain explicitly unknown.
 //!
-//! Symplectic, variational, and complementarity policies are represented by
-//! name before their corresponding exact kernels and contact solvers exist.
+//! Both Euler entry points use the new velocity in the position update.
+//! Other scheme names describe adapter policies. Only the discrete step
+//! is replayed here. Continuous trajectory verification requires the
+//! optional `certified-flow` feature.
 
 use hyperlattice::Vector3;
 use hyperreal::Real;
@@ -115,7 +117,8 @@ pub struct StepReplayReport3 {
     pub proposed_velocity: Vector3,
     /// Diagnostics at the proposed state.
     pub diagnostics: SystemDiagnostics3,
-    /// True when the proposal was produced by exact replay rather than a lossy adapter.
+    /// Origin flag set by the Euler constructors. Public edits do not
+    /// update the flag or recertify the proposed state.
     pub exact_replay: bool,
 }
 
@@ -148,6 +151,10 @@ impl StepReplayReport3 {
     /// velocity-first symplectic Euler scheme. New callers should prefer
     /// [`Self::symplectic_euler_replay`]; this entry point preserves existing
     /// report identity and numerical behavior.
+    #[deprecated(
+        since = "0.3.0",
+        note = "use symplectic_euler_replay(). Both methods update velocity first"
+    )]
     pub fn explicit_euler_replay(
         mass: Real,
         dt: Real,
@@ -169,7 +176,10 @@ impl StepReplayReport3 {
     ///
     /// The certified kernel is `v_{n+1} = v_n + (F/m)dt` followed by
     /// `x_{n+1} = x_n + v_{n+1}dt`. Diagnostics are evaluated exactly from the
-    /// proposed state.
+    /// proposed state. Both mass and duration must be strictly positive.
+    /// A sign refusal gives [`PhysicsError::UndecidedParameter`]. Checked
+    /// division retains its scalar cause. The result carries the summed
+    /// force. Keep the accumulator for individual source records.
     pub fn symplectic_euler_replay(
         mass: Real,
         dt: Real,

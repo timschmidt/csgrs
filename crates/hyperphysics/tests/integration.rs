@@ -24,6 +24,10 @@ fn v(x: i32, y: i32, z: i32) -> Vector3 {
 
 /// Check the legacy label, total force, updated velocity and position, momentum and energy.
 #[test]
+#[expect(
+    deprecated,
+    reason = "check the legacy update and policy during migration"
+)]
 fn exact_force_accumulation_and_explicit_step_replay_are_certified() {
     let mut forces = ForceAccumulator3::default();
     forces.push(ForceContribution3 {
@@ -72,6 +76,7 @@ fn symplectic_euler_entry_point_names_the_velocity_first_update() {
 
 /// Require distinct errors for zero mass and zero duration before a replay is published.
 #[test]
+#[expect(deprecated, reason = "check legacy input diagnostics during migration")]
 fn invalid_mass_and_step_are_rejected_before_proposal() {
     let forces = ForceAccumulator3::default();
     assert_eq!(
@@ -119,6 +124,10 @@ proptest! {
             force: v(force, 0, 0),
         });
         let dt = q(i64::from(dt_num), 16);
+        #[expect(
+            deprecated,
+            reason = "compare the old update with both the formula and the current method"
+        )]
         let report = StepReplayReport3::explicit_euler_replay(
             r(mass),
             dt.clone(),
@@ -126,6 +135,18 @@ proptest! {
             v(0, 0, 0),
             &forces,
         ).unwrap();
+
+        let current = StepReplayReport3::symplectic_euler_replay(
+            r(mass),
+            dt,
+            v(0, 0, 0),
+            v(0, 0, 0),
+            &forces,
+        ).unwrap();
+        prop_assert_eq!(&report.policy, &IntegrationPolicy::ExplicitEulerReplay);
+        let mut relabeled = report.clone();
+        relabeled.policy = IntegrationPolicy::SymplecticEulerReplay;
+        prop_assert_eq!(current, relabeled);
 
         let expected_velocity = q(i64::from(force * dt_num), u64::from(mass as u32) * 16);
         let expected_position = q(

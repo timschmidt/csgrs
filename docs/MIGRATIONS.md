@@ -5,6 +5,28 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperphysics particle totals, step replay and GJK errors (2026-12-20)
+
+In 0.3.0, replace `FluidFixture3::conservation_report` with `particle_totals`
+and `FluidConservationReport3` with `FluidParticleTotals3`. The fields and
+sums are unchanged. The debug type name changes. Each record contributes once,
+even for a repeated handle. Conservation across time requires a second snapshot
+and accounting for exchanges and forces. Update atlas and benchmark filters to
+`fluid particle totals` and `exact_fluid_particle_totals`.
+
+Use `StepReplayReport3::symplectic_euler_replay` for velocity-first replay.
+The result now identifies `IntegrationPolicy::SymplecticEulerReplay` when
+called by that name. Keep matching `ExplicitEulerReplay` for historical
+reports. The deprecated `explicit_euler_replay` method, fluid method and
+fluid type alias remain available for one release.
+
+Add `PhysicsError::GjkWorkDenied(receipt)` to exhaustive matches. A refusal
+observed by the query itself can prevent publication even after the last
+support call. Projection refusals retain `SimplexProjection(WorkDenied(_))`.
+Inspect the budget receipt through `Error::source` in either case. A failed
+distance square root now retains `ScalarOperation` with operation
+`"GJK distance"`. An iteration limit still returns an incomplete report.
+
 ## Hyperpack exact search placements (2026-12-20)
 
 Include `placements` in `ExactSearchReport3` literals or match with

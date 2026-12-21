@@ -1,4 +1,4 @@
-# HyperPhysics reference and performance audit
+# Hyperphysics reference and performance audit
 
 This audit maps every README reference to the code that owns the corresponding
 physical or numerical idea. A reference is marked as an implemented exact
@@ -6,9 +6,10 @@ kernel, an explicit adapter contract, a delegated responsibility, or a deferred
 solver. Optimization candidates were retained only after release measurements,
 semantic tests, and exact dispatch tracing.
 
-## Retained results
+## Historical measurements
 
-Times are medians from three sequential executions of the same optimized
+These figures describe the original optimization run. They are not current
+performance bounds. Times are medians from three sequential executions of the same optimized
 benchmark binary on the audit machine. The small harness uses fixed exact inputs
 and `black_box`; differential property tests separately cover generated inputs.
 
@@ -25,10 +26,10 @@ same predicates for the coarse classification. It now derives the enum from its
 retained certified signs. Generated integer triangles and query points are
 differentially checked against `hyperlimit::classify_point_triangle3`.
 
-Property resolution now collects provenance, exact agreement/conflict,
-interval, and proposal state in one pass instead of allocating temporary
-matching and exact-value vectors. Elastic derivation moves the owned resolved
-values rather than cloning them.
+The current property resolver collects numeric claims and provenance before
+intersecting comparable closed bands and checking scalar agreement. A strict
+comparison can remain undecided. Checking pairs for a provable contradiction
+in that case can require quadratic work in the number of numeric claims.
 
 The mechanics step shares one exact `dt / mass` quotient across the three force
 components and passes the already-proved positive mass into diagnostics. The
@@ -45,11 +46,11 @@ face-accumulation changes are not judged only on a four-triangle tetrahedron.
 
 The [DFSPH paper](https://animation.rwth-aachen.de/media/papers/2015-SCA-DFSPH.pdf)
 uses separate pressure solves for density and velocity-divergence error. The
-crate records `FluidPolicy::Dfsph`, exact particles/boundaries, and exact
-mass/momentum conservation, but does not pretend that these setup carriers are
-a DFSPH solver. Neighbor search, kernels, pressure iterations, density and
-divergence residuals, and adaptive stopping criteria remain an external solver
-proposal that must return replayable diagnostics.
+crate records `FluidPolicy::Dfsph`, particles and boundaries.
+`FluidFixture3::particle_totals` sums mass and linear momentum once per
+record in stored order. These totals describe a single snapshot. Neighbor
+search, pressure iterations, residuals and the conservation check between
+snapshots belong to the solver.
 
 ### Beer: absorption
 
@@ -70,7 +71,7 @@ domains, and moving interfaces remain FEM/FVM or external adapter work.
 
 [Fick's original paper](https://doi.org/10.1002/andp.18551700105) is represented
 by exact species diffusion coefficients and the explicit-grid diagnostic
-`D dt / h^2`. HyperPhysics deliberately reports this stability quantity without
+`D dt / h^2`. Hyperphysics deliberately reports this stability quantity without
 claiming to advance a reaction-diffusion field; flux discretization, boundary
 conditions, reactions, and nonlinear coupling belong to a certified solver.
 
@@ -83,19 +84,24 @@ because the crate currently owns report carriers, not a spatial heat solver.
 
 ### Gilbert, Johnson, and Keerthi: convex distance
 
-The [GJK paper](https://doi.org/10.1109/56.2083) motivates exact support-map
-reports and the explicit zero-direction witness. Only axis-aligned boxes are
-currently certified convex support shapes; their contact and distance questions
-have simpler specialized interval solutions. A general GJK simplex iteration is
-deferred until more convex shape families expose exact support maps and the
-termination decision can report certified progress or uncertainty.
+The [GJK paper](https://doi.org/10.1109/56.2083) motivates the support-map
+iteration in `gjk_query_3d_with_config`. Each projection uses Hypersolve.
+One paired support request initializes the simplex. An iteration can request
+one more pair before terminating or updating the simplex. `IterationLimit`
+keeps a pending simplex with no global distance. The iteration cap alone
+cannot bound work in a user support map or the size of scalar expressions.
+
+`AxisAlignedBox3` supplies the built-in support map. The atlas also supplies
+convex polytope fixtures. Use `AabbContactReport3::classify` for the
+specialized box relation and axis travel. Its output differs from the
+Euclidean distance and paired witnesses of a completed GJK query.
 
 ### Ihmsen et al.: implicit incompressible SPH
 
 The [IISPH paper](https://cg.informatik.uni-freiburg.de/publications/2013_TVCG_IISPH.pdf)
 derives a pressure system from a symmetric pressure force and discretized
 continuity equation. `FluidPolicy::Iisph` names that adapter boundary. The crate
-retains exact setup and conservation facts; pressure matrices, neighbor caches,
+retains setup and snapshot totals. Pressure matrices, neighbor caches,
 iterations, density-error tolerances, and time integration remain solver-owned.
 
 ### Jacobs: stereolithography working curve
@@ -127,12 +133,11 @@ is not silently imposed on a function that returns only shear modulus.
 ### Marsden and West: variational integrators
 
 The [variational-integrator review](https://doi.org/10.1017/S096249290100006X)
-revealed that the existing mechanics update was mislabeled: it advances
-velocity first and uses `v_(n+1)` for position, so it is symplectic Euler rather
-than explicit Euler. `symplectic_euler_replay` and
-`IntegrationPolicy::SymplecticEulerReplay` now name the actual scheme. The old
-entry point remains behavior- and report-compatible. Higher-order variational
-schemes, discrete constraints, and Noether diagnostics remain deferred.
+provides background for the discrete mechanics update.
+`symplectic_euler_replay` advances velocity first and uses `v_(n+1)` for
+position. The deprecated `explicit_euler_replay` preserves its policy label
+and identical arithmetic. Continuous enclosures require the separate
+`certified-flow` feature and a successful Hyperdynamics certificate.
 
 ### Maxwell: electromagnetic field theory
 
@@ -146,7 +151,7 @@ discretization and remain FDTD/FEM/BEM/MoM adapter responsibilities.
 
 [Mirtich's publication record](https://people.eecs.berkeley.edu/~jfc/mirtich/publications.html)
 motivates exact oriented volume, first moments, second moments, center of mass,
-and inertia. HyperPhysics uses oriented origin-tetrahedron integrals. It already
+and inertia. Hyperphysics uses oriented origin-tetrahedron integrals. It already
 accumulates common-denominator numerators once per mesh and factors the
 second-moment polynomial through the vertex sum, preserving exact orientation
 and parallel-axis certificates.
@@ -155,7 +160,7 @@ and parallel-axis certificates.
 
 [Monaghan's review](https://doi.org/10.1146/annurev.aa.30.090192.002551)
 maps to particle mass, position, velocity, smoothing length, material, boundary,
-and conservation carriers plus `FluidPolicy::Sph`. Kernel choice, consistency,
+and snapshot totals plus `FluidPolicy::Sph`. Kernel choice, consistency,
 artificial viscosity, neighbors, density estimates, and evolution are not
 invented by this adapter layer.
 
@@ -205,19 +210,22 @@ fact event.
 
 ## Validation protocol
 
-Run from the crate root:
+Run these commands from the workspace root.
 
 ```sh
 cargo fmt --all -- --check
-cargo test --all-targets --locked
-cargo test --features dispatch-trace --test dispatch_trace --locked
-cargo clippy --all-targets --locked -- -D warnings
-cargo check --all-targets --locked
-RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --locked
-cargo bench --bench mass_properties --locked
+cargo test --locked -p hyperphysics
+cargo test --locked -p hyperphysics --all-features
+cargo clippy --locked -p hyperphysics --all-targets --all-features -- -D warnings
+RUSTDOCFLAGS="-D warnings" cargo doc --locked -p hyperphysics --no-deps --all-features --document-private-items
+cargo bench --locked -p hyperphysics --bench mass_properties
+cargo bench --locked -p hyperphysics --features certified-flow --bench certified_flow
 ```
 
-The default suite checks exact values, invalid domains, inward orientation,
-zero-volume and zero-extent cases, provenance/conflict semantics, and generated
-geometry. The feature-gated trace test checks that representative optimized
-paths remain on exact/certified dispatch routes.
+The `mass_properties` harness includes particle totals, mechanics, property
+resolution and contact. `PHYSICS_FLOW_ITERATIONS` controls repetitions for
+the separate flow benchmark. Compare timings only for equivalent completed
+outputs and checks. The `dispatch-trace` tests check scalar work for triangle
+queries, velocity-first steps, particle totals and GJK. The fixed sequence in
+`gjk_dispatch` includes a pending simplex after a completed distance query.
+Cache state can change event counts when a case runs in isolation.

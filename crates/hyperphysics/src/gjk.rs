@@ -2,8 +2,8 @@
 //!
 //! Support points remain exact Hyper vectors. Each simplex update delegates
 //! closest-point and barycentric proof to `hypersolve`, then checks the support
-//! optimality condition exactly. Unsupported arithmetic or undecidable signs
-//! produce an explicit unknown report rather than an epsilon-based answer.
+//! optimality condition exactly. Unresolved signs yield partial reports.
+//! Support, scalar and solver work failures propagate as typed errors.
 
 use hyperlattice::Vector3;
 use hyperreal::{Real, RealSign};
@@ -113,7 +113,7 @@ pub struct GjkQueryReport3 {
     pub witness_second: Option<Vector3>,
     /// Exact squared separation distance. Zero for intersection/contact.
     pub squared_distance: Option<Real>,
-    /// Exact/algebraic separation distance. Zero for intersection/contact.
+    /// Principal square root of the certified squared distance. Zero for contact or intersection.
     pub distance: Option<Real>,
 }
 
@@ -131,8 +131,35 @@ pub fn gjk_query_3d<A: ExactSupportMap3, B: ExactSupportMap3>(
 /// barycentric witnesses on both sets. Unresolved predicates and iteration
 /// exhaustion return partial evidence. Support-map errors propagate to the caller.
 /// A refused simplex projection returns [`crate::PhysicsError::SimplexProjection`]
-/// with its solver diagnostic.
+/// with its solver diagnostic. An active Hypersolve denial observed at
+/// query entry, around a subsequent support pair or before publishing a
+/// report gives [`crate::PhysicsError::GjkWorkDenied`]. Support pairs are
+/// cooperative calls. Neither the projection count nor the precision
+/// floor limits work performed by a support provider. Failure to take
+/// the final square root gives [`crate::PhysicsError::ScalarOperation`].
 pub fn gjk_query_3d_with_config<A: ExactSupportMap3, B: ExactSupportMap3>(
+    first: &A,
+    second: &B,
+    config: GjkConfig3,
+) -> PhysicsResult<GjkQueryReport3> {
+    check_query_work()?;
+    let report = query_support_maps(first, second, config)?;
+    check_query_work()?;
+    Ok(report)
+}
+
+/// Poll the enclosing scope without reserving a refinement or promotion.
+fn check_query_work() -> PhysicsResult<()> {
+    match hypersolve::work_budget::exhaustion() {
+        Some(receipt) => Err(crate::PhysicsError::GjkWorkDenied(receipt)),
+        None => Ok(()),
+    }
+}
+
+/// Project and reduce successive support simplices. The first projection
+/// polls its own budget. The last support pair may terminate the query
+/// without another projection.
+fn query_support_maps<A: ExactSupportMap3, B: ExactSupportMap3>(
     first: &A,
     second: &B,
     config: GjkConfig3,
@@ -203,7 +230,9 @@ pub fn gjk_query_3d_with_config<A: ExactSupportMap3, B: ExactSupportMap3>(
             .collect::<Vec<_>>();
         simplex = active_simplex;
         let direction = -&closest;
+        check_query_work()?;
         let next = minkowski_support(first, second, &direction)?;
+        check_query_work()?;
         support_queries += 1;
         if has_certified_repeat(&simplex, &next.difference, config.min_precision) {
             return complete_report(GjkCompletion {
@@ -315,10 +344,7 @@ struct GjkCompletion {
 /// Compute the principal distance from its certified square and publish the paired witnesses.
 fn complete_report(completion: GjkCompletion) -> PhysicsResult<GjkQueryReport3> {
     let squared_distance = completion.projection.squared_distance.clone();
-    let distance = squared_distance
-        .clone()
-        .sqrt()
-        .map_err(|_| crate::PhysicsError::UnknownShapeQuery)?;
+    let distance = crate::error::scalar_result("GJK distance", squared_distance.clone().sqrt())?;
     Ok(GjkQueryReport3 {
         classification: completion.classification,
         termination: completion.termination,
@@ -389,6 +415,43 @@ mod tests {
     /// Construct a closed box from ordered integer endpoint triples.
     fn box3(min: (i64, i64, i64), max: (i64, i64, i64)) -> AxisAlignedBox3 {
         AxisAlignedBox3::new(vector(min.0, min.1, min.2), vector(max.0, max.1, max.2)).unwrap()
+    }
+
+    /// Inject an invalid square at the reporting boundary to check error transport.
+    /// A valid Euclidean projection cannot yield a negative squared distance.
+    #[test]
+    fn failed_distance_retains_the_scalar_source() {
+        let origin = box3((0, 0, 0), (0, 0, 0));
+        let point = box3((3, 4, 0), (3, 4, 0));
+        let report = gjk_query_3d(&origin, &point).unwrap();
+        let mut projection = report.projection.unwrap();
+        assert_eq!(projection.squared_distance, r(25));
+        projection.squared_distance = r(-1);
+        let error = complete_report(GjkCompletion {
+            classification: report.classification,
+            termination: report.termination,
+            iterations: report.iterations,
+            support_queries: report.support_queries,
+            simplex: report.simplex,
+            projection,
+            closest_difference: report.closest_difference.unwrap(),
+            witnesses: (
+                report.witness_first.unwrap(),
+                report.witness_second.unwrap(),
+            ),
+        })
+        .unwrap_err();
+        assert_eq!(
+            error,
+            crate::PhysicsError::ScalarOperation {
+                operation: "GJK distance",
+                source: hyperreal::Problem::SqrtNegative,
+            }
+        );
+        assert_eq!(
+            std::error::Error::source(&error).unwrap().downcast_ref(),
+            Some(&hyperreal::Problem::SqrtNegative)
+        );
     }
 
     /// A support tie along -Y may select either endpoint of the horizontal segment.

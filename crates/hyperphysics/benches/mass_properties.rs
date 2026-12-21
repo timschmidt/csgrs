@@ -359,13 +359,13 @@ fn main() {
     let started = Instant::now();
     let mut fluid_checksum = 0_usize;
     for _ in 0..iterations {
-        let report = black_box(&fluid_fixture).conservation_report();
+        let report = black_box(&fluid_fixture).particle_totals();
         fluid_checksum ^= format!("{:?}", report.total_momentum).len();
         fluid_checksum ^= report.particle_count;
     }
     let elapsed = started.elapsed();
     println!(
-        "exact_fluid_conservation_report: {iterations} iterations in {elapsed:?} ({:?}/iter), checksum={fluid_checksum}",
+        "exact_fluid_particle_totals: {iterations} iterations in {elapsed:?} ({:?}/iter), checksum={fluid_checksum}",
         elapsed / iterations
     );
 

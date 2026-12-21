@@ -214,3 +214,86 @@ fn undecided_bounds_are_distinct_from_proved_reversal() {
         Err(PhysicsError::UnknownShapeQuery)
     );
 }
+
+/// A valid singleton can stop its enclosing solver budget while returning
+/// a support. No complete distance or pending simplex may then escape the query.
+#[test]
+fn gjk_checks_denial_before_support_and_at_publication() {
+    use hyperphysics::{
+        ExactSupportMap3, GjkConfig3, GjkTermination3, PhysicsResult, gjk_query_3d_with_config,
+    };
+    use hypersolve::work_budget::{
+        self, BudgetExceeded, CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+    };
+    use std::{cell::Cell, error::Error};
+
+    /// A singleton at the origin that interrupts one selected support call.
+    struct Origin<'a> {
+        /// Counts requests even if the caller has already cancelled.
+        calls: Cell<usize>,
+        /// One-based request that triggers the stop, or zero for cancelled entry.
+        stop: usize,
+        /// Select resource refusal or cooperative cancellation.
+        limit: bool,
+        /// The token on the active work frame.
+        token: &'a CancellationToken,
+    }
+    impl ExactSupportMap3 for Origin<'_> {
+        /// The origin maximizes every direction on a singleton.
+        fn support_point_exact(&self, _: &Vector3) -> PhysicsResult<Vector3> {
+            self.calls.set(self.calls.get() + 1);
+            if self.calls.get() == self.stop {
+                if self.limit {
+                    work_budget::consume(WorkKind::RootRefinement, 1).unwrap_err();
+                } else {
+                    self.token.cancel();
+                }
+            }
+            Ok(v(0, 0, 0))
+        }
+    }
+
+    let other = AxisAlignedBox3::new(v(3, 4, 0), v(3, 4, 0)).unwrap();
+    for (stop, max_iterations, limit) in [(2, 1, false), (1, 0, false), (0, 1, false), (2, 1, true)]
+    {
+        let token = CancellationToken::new();
+        let point = Origin {
+            calls: Cell::new(0),
+            stop,
+            limit,
+            token: &token,
+        };
+        let config = GjkConfig3 {
+            max_iterations,
+            ..Default::default()
+        };
+        let mut inner = None;
+        let outcome = with_cancellable_budget(WorkBudget::ZERO, &token, || {
+            if stop == 0 {
+                token.cancel();
+            }
+            inner = Some(gjk_query_3d_with_config(&point, &other, config));
+        });
+        let receipt = outcome.result.unwrap_err();
+        assert_eq!(
+            receipt.kind(),
+            if limit {
+                WorkKind::RootRefinement
+            } else {
+                WorkKind::Cancellation
+            }
+        );
+        let error = inner.unwrap().expect_err("denied query published a report");
+        assert_eq!(
+            error
+                .source()
+                .and_then(|e| e.downcast_ref::<BudgetExceeded>()),
+            Some(&receipt)
+        );
+        assert_eq!(error, PhysicsError::GjkWorkDenied(receipt));
+        assert_eq!(point.calls.get(), stop);
+        let retry = hyperphysics::gjk_query_3d(&point, &other).unwrap();
+        assert_eq!(retry.termination, GjkTermination3::RepeatedSupport);
+        assert_eq!(retry.distance, Some(r(5)));
+    }
+}

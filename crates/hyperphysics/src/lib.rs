@@ -91,6 +91,7 @@ pub use fluid::FluidBoundary3;
 pub use fluid::FluidBoundaryKind;
 /// Totals mass and momentum for a single particle snapshot.
 ///
+#[expect(deprecated, reason = "preserve the legacy root alias during migration")]
 pub use fluid::FluidConservationReport3;
 /// Collects a material, solver choice, particles and boundaries for a fluid setup.
 ///
@@ -101,6 +102,9 @@ pub use fluid::FluidMaterial;
 /// Stores position, velocity, mass and smoothing length for one named particle.
 ///
 pub use fluid::FluidParticle3;
+/// Sums mass and momentum over the records of a single particle fixture.
+///
+pub use fluid::FluidParticleTotals3;
 /// Names a particle method or adapter for a proposed fluid computation.
 ///
 pub use fluid::FluidPolicy;

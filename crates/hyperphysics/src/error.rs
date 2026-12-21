@@ -14,6 +14,11 @@ pub(crate) fn scalar_result(
 /// Errors surfaced by exact-aware physics carriers.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PhysicsError {
+    /// The active Hypersolve scope stopped a GJK query outside simplex projection.
+    GjkWorkDenied(
+        /// The first work refusal or cancellation observed in the scope.
+        hypersolve::work_budget::BudgetExceeded,
+    ),
     /// The closest-point search could not complete the simplex projection in GJK.
     SimplexProjection(
         /// Projection failure, including the original solver work denial.
@@ -62,9 +67,9 @@ pub enum PhysicsError {
         /// Requested binary precision floor from the Hyperreal sign query.
         min_precision: i32,
     },
-    /// A time step was not certified strictly positive.
+    /// A time step was proved zero or negative.
     NonPositiveTimeStep,
-    /// A mass value was not certified strictly positive.
+    /// A mass value was proved zero or negative.
     NonPositiveMass,
     /// A replay candidate had an unexpected vector length.
     CandidateLengthMismatch,
@@ -75,17 +80,17 @@ pub enum PhysicsError {
     ),
     /// A diagnostic comparison remained unresolved, such as ordering support candidates.
     UnknownDiagnostic,
-    /// A thermal conductivity was not certified strictly positive.
+    /// A thermal conductivity was proved zero or negative.
     NonPositiveThermalConductivity,
-    /// A slab thickness was not certified strictly positive.
+    /// A slab thickness was proved zero or negative.
     NonPositiveThickness,
-    /// A contact area was not certified strictly positive.
+    /// A contact area was proved zero or negative.
     NonPositiveArea,
-    /// A resistance was not certified non-negative.
+    /// A resistance was proved negative.
     NegativeResistance,
-    /// A thermal denominator was zero or undecidable.
+    /// An equivalent or thermal resistance used as a denominator was proved nonpositive.
     InvalidThermalDenominator,
-    /// A refractive index was not certified strictly positive.
+    /// A refractive index was proved zero or negative.
     NonPositiveRefractiveIndex,
     /// An absorption coefficient was certified negative.
     NegativeAbsorptionCoefficient,
@@ -101,11 +106,11 @@ pub enum PhysicsError {
     InvalidAxisAlignedBox,
     /// A shape query could not certify a sign.
     UnknownShapeQuery,
-    /// An exposure value was not certified strictly positive.
+    /// An exposure value was proved zero or negative.
     NonPositiveExposure,
-    /// A penetration depth was not certified strictly positive.
+    /// A penetration depth was proved zero or negative.
     NonPositivePenetrationDepth,
-    /// A layer thickness was not certified strictly positive.
+    /// A layer thickness was proved zero or negative.
     NonPositiveLayerThickness,
     /// A concentration was certified negative.
     NegativeConcentration,
@@ -132,9 +137,9 @@ pub enum PhysicsError {
     },
     /// Young's modulus or the isotropic shear denominator was proved nonpositive.
     InvalidElasticConstant,
-    /// A permittivity value was not certified strictly positive.
+    /// A permittivity value was proved zero or negative.
     NonPositivePermittivity,
-    /// A permeability value was not certified strictly positive.
+    /// A permeability value was proved zero or negative.
     NonPositivePermeability,
     /// An electrical conductivity value was certified negative.
     NegativeElectricalConductivity,
@@ -142,15 +147,15 @@ pub enum PhysicsError {
     InvalidFraction,
     /// A diffusion coefficient was certified negative.
     NegativeDiffusionCoefficient,
-    /// A grid spacing was not certified strictly positive.
+    /// A grid spacing was proved zero or negative.
     NonPositiveGridSpacing,
-    /// A thermal capacitance/heat capacity was not certified strictly positive.
+    /// A thermal capacitance/heat capacity was proved zero or negative.
     NonPositiveThermalCapacitance,
     /// A viscosity value was certified negative.
     NegativeViscosity,
-    /// A particle mass was not certified strictly positive.
+    /// A particle mass was proved zero or negative.
     NonPositiveParticleMass,
-    /// An SPH smoothing length was not certified strictly positive.
+    /// An SPH smoothing length was proved zero or negative.
     NonPositiveSmoothingLength,
     /// A friction coefficient was certified negative.
     NegativeFrictionCoefficient,
@@ -174,7 +179,8 @@ impl std::error::Error for PhysicsError {
             | Self::ScalarOperation {
                 source: problem, ..
             } => Some(problem),
-            Self::SimplexProjection(hypersolve::SimplexProjectionError::WorkDenied(reason)) => {
+            Self::GjkWorkDenied(reason)
+            | Self::SimplexProjection(hypersolve::SimplexProjectionError::WorkDenied(reason)) => {
                 Some(reason)
             }
             _ => None,

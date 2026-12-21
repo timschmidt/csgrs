@@ -39,7 +39,7 @@ fn fluid_material_and_particles_reject_invalid_domains() {
 
 #[test]
 /// Retain the supplied boundary and policy while summing two prescribed momenta.
-fn fluid_fixture_keeps_boundary_policy_and_exact_conservation() {
+fn fluid_fixture_keeps_boundary_policy_and_exact_totals() {
     let material = FluidMaterial::new("water", r(1000), r(1)).unwrap();
     let particle_a = FluidParticle3::new("a", v(0, 0, 0), v(2, 0, 0), r(3), r(1)).unwrap();
     let particle_b = FluidParticle3::new("b", v(1, 0, 0), v(0, -5, 0), r(4), r(1)).unwrap();
@@ -55,7 +55,7 @@ fn fluid_fixture_keeps_boundary_policy_and_exact_conservation() {
         .with_particle(particle_a)
         .with_particle(particle_b)
         .with_boundary(boundary.clone());
-    let report = fixture.conservation_report();
+    let report = fixture.particle_totals();
 
     assert_eq!(fixture.boundaries, vec![boundary]);
     assert_eq!(report.total_mass, r(7));
@@ -67,7 +67,7 @@ fn fluid_fixture_keeps_boundary_policy_and_exact_conservation() {
 proptest! {
     #[test]
     /// Check generated positive integer masses and signed x velocities against the scalar sum.
-    fn generated_particles_conserve_mass_and_momentum(
+    fn generated_particle_totals_match_mass_and_momentum_sums(
         mass_a in 1_i32..100,
         mass_b in 1_i32..100,
         vx_a in -50_i32..50,
@@ -78,9 +78,41 @@ proptest! {
             .with_particle(FluidParticle3::new("a", v(0, 0, 0), v(vx_a, 0, 0), r(mass_a), r(1)).unwrap())
             .with_particle(FluidParticle3::new("b", v(1, 0, 0), v(vx_b, 0, 0), r(mass_b), r(1)).unwrap());
 
-        let report = fixture.conservation_report();
+        let report = fixture.particle_totals();
 
         prop_assert_eq!(report.total_mass, r(mass_a + mass_b));
         prop_assert_eq!(report.total_momentum, v(vx_a * mass_a + vx_b * mass_b, 0, 0));
     }
+}
+
+/// Snapshot totals include repeated handles and current fields in stored order.
+/// Summing a later state does not certify conservation between the two states.
+#[test]
+fn particle_totals_describe_one_snapshot_and_preserve_legacy_reads() {
+    let material = FluidMaterial::new("water", r(1000), r(1)).unwrap();
+    let mut fluid = FluidFixture3::new("tank", material, FluidPolicy::Sph);
+    let empty: hyperphysics::FluidParticleTotals3 = fluid.particle_totals();
+    assert_eq!(empty.total_mass, r(0));
+    assert_eq!(empty.total_momentum, v(0, 0, 0));
+    assert_eq!(empty.particle_count, 0);
+    let particle = FluidParticle3::new("same", v(0, 0, 0), v(2, 0, 0), r(3), r(1)).unwrap();
+    fluid = fluid
+        .with_particle(particle.clone())
+        .with_particle(particle);
+    let first = fluid.particle_totals();
+    assert_eq!(first.particle_count, 2);
+    assert_eq!(first.total_mass, r(6));
+    assert_eq!(first.total_momentum, v(12, 0, 0));
+    fluid.particles[0].velocity = v(-2, 0, 0);
+    let second = fluid.particle_totals();
+    assert_eq!(second.total_mass, first.total_mass);
+    assert_eq!(second.total_momentum, v(0, 0, 0));
+    assert_eq!(first.status, FluidReportStatus::Exact);
+    assert_eq!(second.status, FluidReportStatus::Exact);
+    #[expect(
+        deprecated,
+        reason = "the former type and method must remain usable for one release"
+    )]
+    let legacy: hyperphysics::FluidConservationReport3 = fluid.conservation_report();
+    assert_eq!(legacy, second);
 }

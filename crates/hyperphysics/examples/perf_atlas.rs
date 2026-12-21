@@ -6,7 +6,7 @@
 //! (with `certified-flow`), all-pairs AABB contact classification, exact GJK
 //! on convex polytopes, near-touching contact and collision gaps, uniform
 //! density mass properties of closed meshes (direct and through Hypermesh),
-//! lumped RC thermal stepping, fluid conservation, vat-photopolymer cure
+//! lumped RC thermal stepping, fluid particle totals, vat-photopolymer cure
 //! margins near the threshold, layered Beer-Lambert transmittance and
 //! material-property resolution.
 //!
@@ -29,8 +29,8 @@
 use hyperlimit::PredicatePolicy;
 use hyperphysics::{
     AabbContactReport3, AxisAlignedBox3, BeerLambertSlabReport, ClosedTriangleMesh3,
-    ContactClassification, CureStatus, ExactSupportMap3, ExposureMode, FluidConservationReport3,
-    FluidFixture3, FluidMaterial, FluidParticle3, FluidPolicy, FluidReportStatus,
+    ContactClassification, CureStatus, ExactSupportMap3, ExposureMode, FluidFixture3,
+    FluidMaterial, FluidParticle3, FluidParticleTotals3, FluidPolicy, FluidReportStatus,
     ForceAccumulator3, ForceContribution3, GjkClassification3, GjkQueryReport3,
     LumpedRcThermalStepReport, LumpedThermalNode, MassPropertyReport3, MaterialAssertion,
     MaterialPropertyGraph, MaterialPropertyKind, MaterialState, OpticalMedium,
@@ -704,22 +704,22 @@ fn fluid(kind: &str, n: usize, rng: &mut Rng) -> FluidFixture3 {
 }
 
 /// Keep the exact mass and momentum report across the heap window and display all four scalars.
-fn conservation(fixture: &FluidFixture3) -> Shaped<Checked<FluidConservationReport3>> {
-    let report = fixture.conservation_report();
+fn particle_totals(fixture: &FluidFixture3) -> Shaped<Checked<FluidParticleTotals3>> {
+    let report = fixture.particle_totals();
     let result = if report.status != FluidReportStatus::Exact {
-        Err(format!("conservation status {:?}", report.status))
-    } else if displayed(conservation_reals(&report)) {
+        Err(format!("particle totals status {:?}", report.status))
+    } else if displayed(particle_total_reals(&report)) {
         Ok(report)
     } else {
-        Err("conservation display failed".into())
+        Err("particle totals display failed".into())
     };
     Shaped::new(result, |r| {
-        reals_shape(conservation_reals(r.as_ref().ok()?))
+        reals_shape(particle_total_reals(r.as_ref().ok()?))
     })
 }
 
 /// Borrow total mass followed by the three components of total linear momentum.
-fn conservation_reals(report: &FluidConservationReport3) -> impl Iterator<Item = &Real> {
+fn particle_total_reals(report: &FluidParticleTotals3) -> impl Iterator<Item = &Real> {
     std::iter::once(&report.total_mass).chain(vector_reals(&report.total_momentum))
 }
 
@@ -1206,7 +1206,7 @@ fn main() {
 
     atlas.operation(
         "fields",
-        "fluid conservation report",
+        "fluid particle totals",
         "particle count",
         "Exact total mass and momentum of a particle fluid fixture.",
     );
@@ -1215,7 +1215,7 @@ fn main() {
             kind,
             &powers_of_two(0, 14),
             |n, rng| fluid(kind, n as usize, rng),
-            conservation,
+            particle_totals,
         );
     }
 
@@ -1359,13 +1359,13 @@ mod tests {
 
     /// Keep all momentum components and every conflicting source through the result measurement.
     #[test]
-    fn conservation_and_density_retain_evidence() {
+    fn particle_totals_and_density_retain_evidence() {
         let mut fixture = fluid("integer", 2, &mut Rng::new(1));
         fixture.particles[0].mass = int(2);
         fixture.particles[0].velocity = v3(int(3), int(-4), int(8));
         fixture.particles[1].mass = int(5);
         fixture.particles[1].velocity = v3(int(1), int(4), int(-1));
-        let output = conservation(&fixture);
+        let output = particle_totals(&fixture);
         let report = output.value.as_ref().unwrap();
         assert_eq!(report.total_mass, int(7));
         assert_eq!(report.total_momentum, v3(int(11), int(12), int(11)));

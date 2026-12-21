@@ -63122,6 +63122,56 @@ Local evidence branch `rustdoc-packing-replay-20261220` at
 `6c4c4ad19abdd3d8c3ae66eee09a495b0d722aef` retains `docs/evidence/2026-12-20-packing-replay`
 (85 files, 1,268,842 bytes, digest `7dfb3f24b8b8f0ac44835838dc87acac8fbc037d57ab6c27d9cb8c8a7afd036b`).
 
+## Hyperphysics support queries, snapshot totals and step replay (20 December 2026)
+
+At `a222f49a4efc8d51c4d1336ac7c4677b5522957a`, a support map cancelling on the
+second paired request let GJK publish separation even though the enclosing
+scope rejected the work. The query owns publication and Hypersolve owns the
+work receipt (P6, P19, P30). Reviewed `crates/hyperphysics/src/gjk.rs`,
+`crates/hyperphysics/src/error.rs` and `crates/hyperphysics/tests/contact.rs`
+against support ties, pending simplices, strict signs, projection refusal and
+the caller's scope. Tests cover stopped entry, zero iterations, cancellation
+and root-work denial at the last support, matching inner and outer receipts
+and exact distance five on retry. A deliberately invalid internal square
+exercises scalar error transport only. Support callbacks are cooperative.
+
+Reviewed the changed API and examples in `crates/hyperphysics/src/lib.rs`,
+`crates/hyperphysics/src/fluid.rs`, `crates/hyperphysics/src/integration.rs`,
+`crates/hyperphysics/tests/fluid.rs`, `crates/hyperphysics/tests/integration.rs`,
+`crates/hyperphysics/examples/basic.rs`, `crates/hyperphysics/examples/perf_atlas.rs`
+and `crates/hyperphysics/benches/mass_properties.rs`. Particle sums describe one
+snapshot, including repeated handles and current public fields. The legacy
+Euler method uses the updated velocity. Checked exact formulas, old labels,
+empty totals and edited velocities. `docs/MIGRATIONS.md` records the one-release
+deprecations and the new exhaustive error case. Five standalone parent and
+child probes matched results and traces after normalizing the totals type
+name. `crates/hyperphysics/tests/gjk_dispatch.rs` checks the counts in a fixed
+order. A pending query reusing both boxes has one more dispatch event than
+the isolated case on both revisions.
+
+Read `crates/hyperphysics/README.md`, `crates/hyperphysics/CHANGELOG.md`
+and `crates/hyperphysics/PERFORMANCE.md` against the implementation, including
+material scope, mesh assumptions, box contact, GJK limits, discrete replay
+and optional continuous enclosures. Checked `crates/hyperphysics/Cargo.toml`,
+`crates/hyperphysics/tests/readme.rs` and the Hyperphysics step in
+`.github/workflows/workspace.yml`. The old quick start required two undeclared
+direct dependencies. Its replacement ran with Hyperphysics alone. Checked
+both package additions and the rejection of each omission.
+
+Default and all-feature tests passed (127 and 141), as did 31 focused WASI
+tests, strict all-feature Clippy, formatting, Rust 1.95 all-target checking,
+two release harnesses, Hypercircuit DRC compilation and the CSGRS mass-error
+test. Public and private warning-denied builds covered both configurations.
+Checked 114 root re-exports in each, 325 and 336 generated methods on their
+defining pages, nine auxiliary inventories and 23 expanded tests in six
+targets. The scope scan and 115 integration hashes passed. Offline Zizmor
+reported no findings. The owner waived full checks. These results give no
+new timing bound or repository-wide completion claim (P36, P37).
+
+Local evidence branch `rustdoc-physics-evidence-20261220` at
+`699c4d5b1d2e271d57dd5431016bf4b0648c1036` retains `docs/evidence/2026-12-20-physics-evidence`
+(77 files, 1,027,834 bytes, digest `433b4ec2fa9bdcfa2020753f436e662ed0db94050ccfdf1d9e7783aee39981cc`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

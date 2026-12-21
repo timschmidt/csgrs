@@ -1,7 +1,7 @@
-//! Exact fluid/SPH setup and coupling diagnostics.
+//! Fluid/SPH setup and single-snapshot particle totals.
 //!
 //! Fluid solvers are usually approximate particle or grid engines, but their
-//! material data, boundary handoff, particle masses, and conservation checks
+//! material data, boundary handoff, particle masses, and momentum totals
 //! can still be represented exactly. Approximate SPH, DFSPH, and IISPH solvers
 //! may propose states, while exact setup and replay diagnostics remain explicit
 //! Hyper-owned facts.
@@ -131,9 +131,11 @@ pub struct FluidFixture3 {
     pub boundaries: Vec<FluidBoundary3>,
 }
 
-/// Exact mass/momentum conservation diagnostic for particles.
+/// Mass and linear momentum for one ordered collection of particle records.
+/// Arithmetic is relative to the supplied scalars. Conservation across
+/// snapshots would also require the intervening fluxes and impulses.
 #[derive(Clone, Debug, PartialEq)]
-pub struct FluidConservationReport3 {
+pub struct FluidParticleTotals3 {
     /// Total particle mass.
     pub total_mass: Real,
     /// Total linear momentum.
@@ -142,9 +144,16 @@ pub struct FluidConservationReport3 {
     pub particle_count: usize,
     /// Policy associated with the setup.
     pub policy: FluidPolicy,
-    /// Diagnostic status.
+    /// Arithmetic status of the sums. Source fidelity and solver behavior are separate.
     pub status: FluidReportStatus,
 }
+
+/// Historical name for the mass and momentum totals of one snapshot.
+#[deprecated(
+    since = "0.3.0",
+    note = "use FluidParticleTotals3 for one particle snapshot"
+)]
+pub type FluidConservationReport3 = FluidParticleTotals3;
 
 impl FluidMaterial {
     /// Require positive rest density, then nonnegative viscosity. An unresolved
@@ -238,18 +247,30 @@ impl FluidFixture3 {
         self
     }
 
+    /// Return the same snapshot totals as [`Self::particle_totals`].
+    #[deprecated(
+        since = "0.3.0",
+        note = "use particle_totals(). This sums one snapshot"
+    )]
+    pub fn conservation_report(&self) -> FluidParticleTotals3 {
+        self.particle_totals()
+    }
+
     /// Sum the current particle masses and mass-weighted velocities in stored
     /// order. An empty fixture yields exact zero totals. The status describes
     /// arithmetic on these fields. This report does not compare two time steps,
     /// validate edits to the public fields or run the selected solver.
-    pub fn conservation_report(&self) -> FluidConservationReport3 {
+    /// Repeated handles contribute once per record. Material and boundary
+    /// qualifications are outside this sum. The scan takes one pass with
+    /// no aggregate bound on the size of exact expressions.
+    pub fn particle_totals(&self) -> FluidParticleTotals3 {
         let mut total_mass = Real::zero();
         let mut total_momentum = Vector3::zero();
         for particle in &self.particles {
             total_mass += particle.mass.clone();
             total_momentum = total_momentum + particle.velocity.clone() * &particle.mass;
         }
-        FluidConservationReport3 {
+        FluidParticleTotals3 {
             total_mass,
             total_momentum,
             particle_count: self.particles.len(),

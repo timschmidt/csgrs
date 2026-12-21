@@ -12,7 +12,22 @@
   horizon reports retain Hyperdynamics certificates and typed rejected attempts.
   Existing discrete Euler replay is unchanged.
 
+### Deprecated
+
+- Use `FluidFixture3::particle_totals` and `FluidParticleTotals3` to sum one
+  particle snapshot. The old `conservation_report` method and
+  `FluidConservationReport3` alias remain available for one release.
+- Use `StepReplayReport3::symplectic_euler_replay` for the velocity-first
+  update. The deprecated `explicit_euler_replay` keeps its original policy
+  label and arithmetic for one release.
+
 ### Breaking
+
+- Handle `PhysicsError::GjkWorkDenied` when the enclosing work scope refuses
+  a query at entry, around a later support pair or before publication.
+  Projection refusals still use `SimplexProjection(WorkDenied(_))`. Both
+  expose the budget receipt as their source. A failed distance square root
+  now returns `ScalarOperation` with the scalar cause.
 
 - Resolved values and derived shear moduli carry their material measurement scope.
   Exhaustive error matches must handle `UnresolvedElasticInputs` and
@@ -58,8 +73,9 @@
 - Exact GJK collision and distance queries: `gjk_query_3d` and
   `gjk_query_3d_with_config` over any pair of `ExactSupportMap3` shapes. A
   `GjkQueryReport3` carries the intersection classification, termination
-  reason, iteration count, final simplex, closest-point witnesses, and the
-  exact squared distance and distance.
+  reason, iteration count and simplex. Only completed queries supply closest
+  points, squared distance and distance. `IterationLimit` retains the
+  pending simplex and reports `Unknown`.
 - `triangle_mesh_uniform_density_mass_properties` computes uniform-density mass
   properties of a `hypermesh::TriangleMesh`. Out-of-range triangle indices
   return `PhysicsError::TriangleIndexOutOfBounds`. Repeated queries on the
@@ -72,11 +88,14 @@
   (symplectic) Euler update that `explicit_euler_replay` has always performed.
   `explicit_euler_replay` keeps its policy label and results.
 - `BeerLambertSlabReport::transmittance` evaluates `exp(-optical_depth)` as an
-  exact real on demand.
+  exact real on demand after checking the current depth is nonnegative.
 - `dispatch-trace` feature, which forwards the exact-dispatch instrumentation
   of `hyperreal`, `hyperlattice`, `hyperlimit`, and `hypermesh`.
 
 ### Changed
+
+- The crate package includes `PERFORMANCE.md` and the runnable `basic`
+  example. The quick start uses only Hyperphysics exports.
 
 - Sign and ordering decisions use `hyperlimit`'s strict predicate policy
   (`PredicatePolicy::STRICT`) instead of `Real::refine_sign_until(-64)` or

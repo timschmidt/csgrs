@@ -1,10 +1,10 @@
 <h1>
   Hyperphysics
-  <img src="./doc/hyperphysics.png" alt="Hyperphysics logo" width="144" align="right">
+  <img src="https://raw.githubusercontent.com/timschmidt/csgrs/main/crates/hyperphysics/doc/hyperphysics.png" alt="Hyperphysics logo" width="144" align="right">
 </h1>
 
-Exact-aware physical setup, mass-property, collision-query, material, and
-multiphysics handoff carriers for the Hyper ecosystem.
+Hyperphysics describes physical inputs and checks mass properties, contact,
+and discrete updates using exact real arithmetic.
 
 Hyperphysics keeps authored physical facts visible before approximate
 simulation or field engines consume them. It owns material provenance, bodies,
@@ -12,8 +12,8 @@ fixtures, physical shape interpretation, exact mass properties, contact and
 support-map reports, force/step replay, and report-bearing thermal, optical,
 electromagnetic, photochemical, diffusion, and fluid interfaces.
 
-It is not a real-time rigid-body engine or a full PDE solver. Runtime proposals
-remain separate from certified setup and replay evidence.
+Real-time rigid-body simulation and general PDE solving belong to downstream
+engines. Their proposals need separate validation.
 
 This README describes crate version `0.3.0`.
 
@@ -28,20 +28,17 @@ This README describes crate version `0.3.0`.
 | `MassPropertyReport3`, `SymmetricInertia3` | Exact uniform-density mass and inertia |
 | `GjkQueryReport3`, `AabbContactReport3` | Convex and box contact/separation evidence |
 | `ForceAccumulator3`, `StepReplayReport3`, `SystemDiagnostics3` | Exact force and integration replay |
+| `FluidFixture3`, `FluidParticleTotals3` | Particle records and totals at one instant |
 | `HypersolveResidualReplayReport` | Exact replay of coupled residual rows |
 
 ## Install
 
-Add hyperphysics 0.3.0 to a project with `cargo add hyperphysics`; it requires Rust
-1.95 or newer. The examples below are checked in; from the root of a
-[CSGRS source checkout](../../readme.md), run:
+Use Rust 1.95 or newer. To use this unreleased version as a dependency,
+point Cargo at the crate in your [CSGRS checkout](https://github.com/timschmidt/csgrs/blob/main/readme.md).
 
 ```sh
-cargo run -p hyperphysics --example basic
+cargo add hyperphysics --path /path/to/csgrs/crates/hyperphysics
 ```
-
-There are no default features. `dispatch-trace` forwards exact-dispatch
-instrumentation through the geometry and scalar stack.
 
 ## Quick start
 
@@ -51,12 +48,10 @@ This checked example creates an exact material, fixture, and dynamic body.
 ```rust
 //! Construct a dynamic body with a unit box and a positive-density material.
 
-use hyperlattice::Vector3;
 use hyperphysics::{
     AxisAlignedBox3, BodyId, BodyKind, ExactBody3, ExactFixture3, ExactMaterial, FixtureId,
-    MaterialId, PhysicsShape3,
+    MaterialId, PhysicsShape3, Real, Vector3,
 };
-use hyperreal::Real;
 
 /// Propagate construction errors and check that the body retained its single fixture.
 fn main() -> hyperphysics::PhysicsResult<()> {
@@ -78,10 +73,10 @@ fn main() -> hyperphysics::PhysicsResult<()> {
 ```
 <!-- quickstart:end -->
 
-Run it with:
+Run the example from the workspace root.
 
 ```sh
-cargo run -p hyperphysics --example basic
+cargo run --locked -p hyperphysics --example basic
 ```
 
 ## Ownership and evidence
@@ -112,12 +107,15 @@ boundaries.
 - `SourceSpec::new` identifies an authority and locator.
 - `PropertyValue::{exact_scalar, interval, external_proposal}` distinguishes
   exact facts, exact intervals, and externally proposed replacements.
-- `MaterialPropertyGraph::{push, assertions, resolve}` retains competing
-  `MaterialAssertion` values and reports agreement, conflict, unknowns, and
-  external replacement status.
-- `derive_isotropic_shear_modulus` combines exact Young's modulus and
-  dimensionless Poisson ratio measured at the same state and condition. The
-  report carries the modulus unit, source list and isotropic assumption.
+- `MaterialPropertyGraph::resolve` retains source evidence and intersects
+  numeric claims only when their trimmed units, states and conditions agree.
+  Two closed intervals that touch give a singleton interval. A proved conflict,
+  incompatible scope and an undecided comparison have distinct statuses.
+  With no numeric claim, the first external proposal can supply a fallback.
+- `derive_isotropic_shear_modulus` uses `E / (2(1 + nu))` for exact values at
+  the same state and condition, with a dimensionless Poisson ratio and a
+  provably positive denominator. The report carries the modulus unit, sources
+  and isotropic assumption. Full constitutive stability needs separate checks.
 - `PhysicalPort` and `PhysicsCertificationReport` define explicit material and
   multiphysics handoff boundaries.
 
@@ -137,6 +135,9 @@ boundaries.
   `triangle_mesh_uniform_density_mass_properties` compute exact
   oriented-triangle volume, center of mass, and symmetric inertia as a
   `MassPropertyReport3` with a `MassPropertyCertificate3`.
+  `ClosedTriangleMesh3::new` only requires a nonempty triangle list. The
+  caller must ensure closure and consistent winding. Even a certified nonzero
+  signed volume cannot establish those mesh properties.
 
 ### Classification and collision
 
@@ -146,20 +147,39 @@ boundaries.
   relations without tolerance inflation.
 - `AxisAlignedBox3::{certified_disjoint, support_map}` exposes broad-phase and
   support evidence.
-- `ExactSupportMap3` is the generic convex support interface.
-  `gjk_query_3d` and `gjk_query_3d_with_config` return intersection,
-  separation, closest simplex, Hypersolve projection evidence, iteration, and
-  termination status.
-- `AabbContactReport3::classify` distinguishes separated, touching, and
-  overlapping boxes exactly.
+- `AxisAlignedBox3` implements `ExactSupportMap3`. Other convex shapes must
+  supply a member maximizing the requested dot product, or return an error.
+  Any maximizer is valid on a tie. The query trusts that contract.
+- `gjk_query_3d` uses the default limits. `gjk_query_3d_with_config` takes one
+  initial support pair even with zero iterations, subject to the work budget.
+  Each iteration projects the origin onto the current difference simplex.
+  Origin membership includes touching. Support optimality or repeated support
+  can certify separation. Completed reports carry paired closest points,
+  squared distance and distance.
+- `GjkTermination3::IterationLimit` leaves a pending simplex.
+  `GjkTermination3::SolverUnknown` and `GjkTermination3::PredicateUnknown`
+  retain the available local evidence. All three give
+  `GjkClassification3::Unknown` and withhold global witnesses and distances.
+  A denied projection returns `PhysicsError::SimplexProjection`. A refusal
+  observed at a query checkpoint returns `PhysicsError::GjkWorkDenied`.
+  Both expose the work receipt through the error chain. A failed final
+  square root retains its scalar cause in `PhysicsError::ScalarOperation`.
+- `AabbContactReport3::classify` distinguishes separation, touching and
+  overlap. Separated boxes store three zeros. For boxes that meet, opposing-face
+  travel can exceed the intersection width under containment. A degenerate
+  box can touch with positive travel. Use `classification` to determine the
+  relation.
 - `ContactMaterial::new` validates restitution and friction properties.
 
 ### Forces, integration, and residual replay
 
 - `ForceAccumulator3::{push, contributions, total_force}` retains individual
   authored force sources and their exact sum.
-- `StepReplayReport3::{explicit_euler_replay, symplectic_euler_replay}`
-  reproduces one exact integration step and records the selected policy.
+- `StepReplayReport3::symplectic_euler_replay` requires provably positive
+  mass and duration. It uses `v_next = v + F * (dt / mass)`, then
+  `x_next = x + v_next * dt`. The report keeps the total force. Keep the
+  accumulator to recover the sources. The deprecated `explicit_euler_replay`
+  performs the same velocity-first step with its original policy label.
 - `SystemDiagnostics3::from_mass_velocity` reports exact momentum and kinetic
   energy where supported.
 - `HypersolveResidualReplayReport::replay` evaluates coupled constraints and
@@ -167,7 +187,7 @@ boundaries.
   inequality at equality has zero residual. Use `hypersolve::certify_candidate`
   to check satisfaction of the original relations.
 
-These are replay and diagnostic APIs, not an open-ended time-stepping runtime.
+Each replay checks one discrete update or one set of residuals.
 
 ### Thermal, optical, electromagnetic, process, and fluid carriers
 
@@ -186,13 +206,49 @@ These are replay and diagnostic APIs, not an open-ended time-stepping runtime.
 - `VatPhotopolymerWorkingCurve::replay`,
   `ReactionDiffusionTransport::diffusive_courant_report`, and related
   concentration/state carriers expose process-model decisions.
-- `FluidMaterial`, `FluidParticle3`, `FluidBoundary3`, and
-  `FluidFixture3::{with_particle, with_boundary, conservation_report}` retain
-  fluid setup and conservation evidence.
+- `FluidFixture3::particle_totals` returns `FluidParticleTotals3` for the
+  current particle records. It sums mass and momentum in stored order,
+  including repeated handles. Empty totals are zero. Material and boundary
+  labels do not enter the sums. Validate any edits to public fields separately.
+  To check conservation, compare snapshots and account for exchanges and
+  external forces.
 
-These modules define validated inputs and small exact replay surfaces. They do
-not claim full FEM, FVM, FDTD, SPH, reaction-diffusion, or optical-field
-evolution.
+These modules cover setup and individual calculations. General field and
+particle evolution requires a solver.
+
+### Certified point-mass motion
+
+The optional `certified-flow` feature adds `dynamics::PointMassDynamics3` for
+`x' = v, v' = F(t,x,v)/m`, with a fixed strictly positive exact mass. A
+`dynamics::ForceFieldDefinition3` supplies three exact force expressions, time and
+position/velocity symbol mappings, and source provenance. The force grammar is
+Hypersolve's existing grammar. Supplied units and frame consistency remain authored
+assumptions. `ForceAccumulator3::dynamics` snapshots constant contributions through
+the existing force accumulator and retains every source/vector.
+
+`certify_step` accepts a Hyperdynamics `PicardProposal<6>`. State lanes are
+`[x,y,z,vx,vy,vz]`, allowing uncertain initial boxes. The returned physical report
+retains the model and native source/proposal/policy/evidence. Only successful native
+statuses expose a certified tube and endpoint. `integrate` retains the full attempt
+history and distinguishes a certified prefix from whole-horizon completion. Only
+certified spans establish continuous trajectory bounds. Derived endpoint
+boxes can feed later operations.
+
+Hypersolve owns expression validation and differentiation, Hyperinterval/Hyperlattice
+own enclosure arithmetic, and Hyperdynamics owns existence/uniqueness and evolution
+verification. The physical adapter introduces no second integrator. Original force
+guards, exact mass and its full strict positivity receipt remain available. Invalid
+or unresolved mass, invalid source/bindings, failed enclosures and exhausted/cancelled
+attempts retain typed outcomes. Empty state sets do not bypass model/time validation.
+
+Pass one `hyperdynamics::field::EnclosureBudget` through construction and
+subsequent calls. Its bounded graph view shares the configured counter.
+Scalar positivity/refinement, payload/source strings, total heap bytes and cancellation
+within scalar operations or constant-force accumulation remain outside a whole-resource
+claim. Replay the mass, full original force graph, symbol mappings, provenance and
+requests through constructors. Serialized flags alone cannot certify success.
+Variable/uncertain mass, rotations, contacts/impulses and coupled bodies need separate
+contracts. This feature does not certify physical correctness of an authored force law.
 
 ## Guarantees and boundaries
 
@@ -217,21 +273,24 @@ current certified API.
 
 | Feature | Default | Purpose |
 | --- | --- | --- |
+| `certified-flow` | no | Continuous point-mass enclosures through Hyperdynamics with field support |
 | `dispatch-trace` | no | Exact-dispatch instrumentation across scalar and geometry dependencies |
 
 ## Validation and performance
 
+From the workspace root, run the default and opt-in suites separately.
+
 ```sh
 cargo fmt --all -- --check
-cargo test --all-features --locked
-cargo clippy --all-targets --all-features --locked -- -D warnings
-RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --locked
-cargo check --benches --all-features
+cargo test --locked -p hyperphysics
+cargo test --locked -p hyperphysics --all-features
+cargo clippy --locked -p hyperphysics --all-targets --all-features -- -D warnings
+RUSTDOCFLAGS="-D warnings" cargo doc --locked -p hyperphysics --no-deps --document-private-items --all-features
 ```
 
 Measured benchmarks, dispatch-trace expectations, and the reference-guided
 performance audit are recorded in [PERFORMANCE.md](PERFORMANCE.md). Fuzz
-ownership and replay instructions live in [fuzz/README.md](fuzz/README.md).
+ownership and replay instructions live in [fuzz/README.md](https://github.com/timschmidt/csgrs/blob/main/crates/hyperphysics/fuzz/README.md).
 
 ## References
 
@@ -298,40 +357,6 @@ the focused regression, all-feature tests, and strict Clippy.
 
 ## Extension protocol
 
-Extensions follow the stack-wide [admission protocol](../../docs/admission.md).
+Extensions follow the stack-wide [admission protocol](https://github.com/timschmidt/csgrs/blob/main/docs/admission.md).
 It defines the exactness, certainty, boundary, cache, validation, and evidence
 requirements shared by the Hyper crates.
-
-## Certified point-mass motion
-
-The optional `certified-flow` feature adds `dynamics::PointMassDynamics3` for
-`x' = v, v' = F(t,x,v)/m`, with a fixed strictly positive exact mass. A
-`ForceFieldDefinition3` supplies three exact force expressions, explicit time and
-position/velocity symbol mappings, and source provenance. The force grammar is
-Hypersolve's existing grammar; supplied units and frame consistency remain authored
-assumptions. `ForceAccumulator3::dynamics` snapshots constant contributions through
-the existing force accumulator and retains every source/vector.
-
-`certify_step` accepts a Hyperdynamics `PicardProposal<6>`. State lanes are
-`[x,y,z,vx,vy,vz]`, allowing uncertain initial boxes. The returned physical report
-retains the model and native source/proposal/policy/evidence. Only successful native
-statuses expose a certified tube and endpoint. `integrate` retains the full attempt
-history and distinguishes a certified prefix from whole-horizon completion. These
-reports certify continuous trajectories; existing Euler methods still replay their
-original discrete updates. Derived endpoint boxes can feed later operations.
-
-Hypersolve owns expression validation and differentiation, Hyperinterval/Hyperlattice
-own enclosure arithmetic, and Hyperdynamics owns existence/uniqueness and evolution
-verification. The physical adapter introduces no second integrator. Original force
-guards, exact mass and its full strict positivity receipt remain available. Invalid
-or unresolved mass, invalid source/bindings, failed enclosures and exhausted/cancelled
-attempts retain typed outcomes. Empty state sets do not bypass model/time validation.
-
-Pass one `EnclosureBudget` through construction and subsequent calls. Its bounded
-graph view shares the configured counter without exposing a reset/replacement path.
-Scalar positivity/refinement, payload/source strings, total heap bytes and cancellation
-within scalar operations or constant-force accumulation remain outside a whole-resource
-claim. Replay the mass, full original force graph, symbol mappings, provenance and
-requests through constructors; serialized success flags are not certificates.
-Variable/uncertain mass, rotations, contacts/impulses and coupled bodies need separate
-contracts. This feature does not certify physical correctness of an authored force law.

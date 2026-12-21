@@ -9,7 +9,7 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/timschmidt/csgrs"
 documentation = "https://docs.rs/hyperphysics"
 readme = "README.md"
-include = ["/src/**", "/README.md", "/CHANGELOG.md", "/LICENSE*"]
+include = ["/src/**", "/README.md", "/CHANGELOG.md", "/PERFORMANCE.md", "/examples/basic.rs", "/LICENSE*"]
 keywords = ["physics", "simulation", "hyperreal", "dynamics"]
 categories = ["science", "simulation", "mathematics"]
 
