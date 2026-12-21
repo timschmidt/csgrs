@@ -1,17 +1,18 @@
 # Changelog
 
+## 0.1.0 (unreleased)
+
 - `RealBall::classify_point` keeps the point's abort flag on the translated
   displacement, so a cancelled symbolic point returns
   `EnclosureUnavailable` instead of refining to completion.
 
-- Add `F32ProposalInterval::radius_estimate` for finite native half-widths,
-  including subnormal intervals and the full binary32 range.
+- Add `radius_estimate` to `F32ProposalInterval` and `F64ProposalInterval`.
+  The native half-width estimate avoids overflowing the full span even
+  between opposite finite extremes.
 
 - Add budgeted, tight outward dyadic-to-F32/F64 enclosure conversion, preserving
   finite overflow and unsupported-environment diagnostics. Qualify exact output
   bits, retry, native rounding-mode independence and actual WASM execution.
-
-## 0.1.0 (unreleased)
 
 - Equal or finer dyadic regridding now charges only for copying the normalized
   endpoints. Importing rational grid bounds charges for the endpoint order check.
@@ -187,7 +188,6 @@
   conversion with explicit size/work reservations, and exact-center Real balls.
 - Validate Real bridges against directed MPFR bounds and rational arithmetic
   against GMP; compare rational product dispatch in isolated fresh processes.
-  Existing solver and domain consumers have not yet migrated.
 - Add budgeted dyadic width, exact midpoint/radius, point containment, square
   and directed reciprocal; normalize representable temporary exponent extremes.
 - Add exact nonnegative dyadic powers with parity-aware bounds and shared

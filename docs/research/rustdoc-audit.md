@@ -44872,6 +44872,56 @@ Local evidence branch `rustdoc-dynamics-proof-20261221` at
 `9d7c84cde4c4650d22ed4e87ec4d1c49732b1029` retains `docs/evidence/2026-12-21-dynamics-proof`
 (48 files, 406,922 bytes, digest `a9a163ee2b1bdf7778977a2343dc0b06d6395149da5f042fe78856c4270c87b0`).
 
+## Wide RK4 candidates and interval contracts (21 December 2026)
+
+Read the complete `crates/hyperinterval/CHANGELOG.md`,
+`docs/research/interval-api-design.md`,
+`docs/research/interval-float-backend.md`,
+`docs/research/interval-dyadic-overlap.md`,
+`docs/research/interval-real-adapter-audit.md` and
+`docs/research/sqrt-endpoint-reconsideration.md`. Reconciled the original
+proposals with current feature dependencies, IEEE target checks, comparison
+budgets and solver ownership. The rejected one-sided root relocation remains
+historical. No performance measurements or target qualifications were
+renewed. Checked all 30 local file link occurrences in the five notes.
+
+At `598267f73`, four zero derivatives on the stationary interval
+`[-5,5] × 2^1021` led to `NonFiniteEndpoint`. The full binary64 span
+overflowed before multiplication by one quarter. Both padded endpoints
+fit exactly. In `crates/hyperdynamics/src/field/proposal.rs` the proposer
+now scales the two endpoints separately when the computed width is
+infinite. Finite spans retain their original rounding sequence. Only the
+exact verifier can certify the candidate (P1, P3, P5, P6, P19).
+The regression in `crates/hyperdynamics/tests/rk_proposal.rs` checks five
+padding cases over two steps each, including signed zero at opposite
+finite extremes. It checks the primitive estimates, dyadic candidate,
+stationary tube and reused endpoint. Padding that really overflows the
+final bounds still fails after four stages.
+
+Shared the half-width implementation between both widths in
+`crates/hyperinterval/src/proposal.rs` and used it for the RK4 initial
+radius. The expanded tests in `crates/hyperinterval/tests/proposal.rs`
+first failed to compile for binary64. Both widths now pass the same
+integer ties-to-even oracle for 2,145 subnormal endpoint pairs per width,
+empty and extreme finite cases. Updated `crates/hyperinterval/README.md`
+and `crates/hyperdynamics/CHANGELOG.md`. Refreshed the two source paths
+in `interval-inventory.tsv` while preserving all 439 historical reviews.
+
+The final Rust 1.95 host runs passed 162 test completions including feature
+repetitions and doctests. The RK4 example ran. Rust 1.88 passed 49 host
+tests and checked bare wasm32 and Thumb builds. WASI passed 16 RK4 tests.
+Formatting, both all-feature all-target Clippy runs and both private HTML
+builds passed with warnings denied. Nightly inventories checked 57 and
+416 local fields and the two expanded test targets covered 17 and 18 tests.
+The only named item diagnostics were inherited members. The HTML checks
+resolved 93 on 37 Hyperinterval pages and 282 on 119 Hyperdynamics pages.
+Anonymous records and configurations outside these checks remain separate
+review work. The owner waived the full workflow matrix.
+
+Local evidence branch `rustdoc-interval-edges-20261221` at
+`6cd2d684d0446b01db07115eab18daa1416b4651` retains `docs/evidence/2026-12-21-interval-edges`
+(35 files, 207,675 bytes, digest `a2bab75ef6c7368a393e46672e6e02d303176a05b4544f74a96e5cca6ab0f781`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

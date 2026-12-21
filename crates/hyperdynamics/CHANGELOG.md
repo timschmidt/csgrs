@@ -2,6 +2,10 @@
 
 ## 0.1.0 (unreleased)
 
+- RK4 proposals can now pad a finite trajectory whose full span overflows
+  binary64. The proposer scales the endpoints separately in this case.
+  Nonfinite padded bounds still fail before exact verification.
+
 - With `serde`, `FlowTaylorCoefficients` supports serialization and
   deserialization so a replay can restore the selected coefficient method.
 

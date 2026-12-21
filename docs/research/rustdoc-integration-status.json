@@ -209,8 +209,8 @@
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "b7ffeb8a7365f3bdb1f02a7d80d183d421d29813dddbf98bed17af03909f768f",
       "review_base_revision": "aced5a61c",
-      "reviewed_sha256": "f1d9fa62f23dc65951eb86de0f6434db2e0ae7565e39acd8463992162df1c084",
-      "generated_scope": "Current release entries reviewed. Cross-checked full-width cutoffs, endpoint policy defaults and QR backoff against source and focused tests. Historical measurements were not rerun. Reconciled the subsequent Serde coefficient-method entry with the derive and replay test, and measured the four Van der Pol derivative-width reductions again at 12%, 26%, 20% and 36% to the nearest percent. Reconciled the four narrow-box cases and wider Van der Pol run with the separate MeanValue long-tier survey and checked source and prefix behavior against the sensitivity tests."
+      "reviewed_sha256": "86e643ef2c1129abcce6e3dcd9b981a2ab68761acbaab22314011894101d8d61",
+      "generated_scope": "Current release entries reviewed. Cross-checked full-width cutoffs, endpoint policy defaults and QR backoff against source and focused tests. Historical measurements were not rerun. Reconciled the subsequent Serde coefficient-method entry with the derive and replay test, and measured the four Van der Pol derivative-width reductions again at 12%, 26%, 20% and 36% to the nearest percent. Reconciled the four narrow-box cases and wider Van der Pol run with the separate MeanValue long-tier survey and checked source and prefix behavior against the sensitivity tests. Verified finite RK4 padding across overflowing spans, consecutive stationary certificates and rejection of nonfinite bounds."
     },
     {
       "path": "crates/hyperdynamics/README.md",

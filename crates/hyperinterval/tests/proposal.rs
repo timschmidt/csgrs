@@ -10,6 +10,42 @@ macro_rules! cases {
         mod $module {
             use super::*;
 
+            /// Check the native half-width against an integer ties-to-even oracle and maximum finite inputs.
+            #[test]
+            fn radius_rounds_the_exact_half_width_once() {
+                let grid = |n: i32| {
+                    let value = <$float>::from_bits(n.unsigned_abs() as $bits);
+                    if n < 0 { -value } else { value }
+                };
+                for lo in -32..=32 {
+                    for hi in lo..=32 {
+                        let width: i32 = hi - lo;
+                        let floor = width / 2;
+                        let expected = grid(floor + i32::from(width % 2 == 1 && floor % 2 == 1));
+                        let span = $interval::new(grid(lo), grid(hi)).unwrap();
+                        assert_eq!(
+                            span.radius_estimate(),
+                            Some(expected),
+                            "subnormal units [{lo}, {hi}]"
+                        );
+                    }
+                }
+                assert_eq!($interval::empty().radius_estimate(), None);
+                let max = <$float>::MAX;
+                let prev = <$float>::from_bits(max.to_bits() - 1);
+                for (lo, hi, radius) in [
+                    (-max, max, max),
+                    (-max, prev, prev),
+                    (prev, max, (max - prev) * 0.5),
+                    (0.0, max, max * 0.5),
+                    (-0.0, 0.0, 0.0),
+                    (max, max, 0.0),
+                ] {
+                    let span = $interval::new(lo, hi).unwrap();
+                    assert_eq!(span.radius_estimate().unwrap().to_bits(), radius.to_bits());
+                }
+            }
+
             /// Compare every small signed subnormal midpoint with exact integer half-to-even rounding.
             #[test]
             fn midpoint_rounds_once_on_the_subnormal_grid() {
@@ -268,40 +304,4 @@ fn proposal_replay_requires_the_original_ieee_width() {
         .unwrap();
     assert_eq!((lo.to_bits(), hi.to_bits()), (0x3f80_0000, 0x3f80_0000));
     assert!(lo.is_subnormal());
-}
-
-/// Check the native binary32 half-width against an integer ties-to-even oracle and maximum finite inputs.
-#[test]
-fn binary32_radius_rounds_the_exact_half_width_once() {
-    let grid = |n: i32| {
-        let value = f32::from_bits(n.unsigned_abs());
-        if n < 0 { -value } else { value }
-    };
-    for lo in -32..=32 {
-        for hi in lo..=32 {
-            let width: i32 = hi - lo;
-            let floor = width / 2;
-            let expected = grid(floor + i32::from(width % 2 == 1 && floor % 2 == 1));
-            let span = F32ProposalInterval::new(grid(lo), grid(hi)).unwrap();
-            assert_eq!(
-                span.radius_estimate(),
-                Some(expected),
-                "subnormal units [{lo}, {hi}]"
-            );
-        }
-    }
-    assert_eq!(F32ProposalInterval::empty().radius_estimate(), None);
-    let max = f32::MAX;
-    let prev = f32::from_bits(max.to_bits() - 1);
-    for (lo, hi, radius) in [
-        (-max, max, max),
-        (-max, prev, prev),
-        (prev, max, (max - prev) * 0.5),
-        (0.0, max, max * 0.5),
-        (-0.0, 0.0, 0.0),
-        (max, max, 0.0),
-    ] {
-        let span = F32ProposalInterval::new(lo, hi).unwrap();
-        assert_eq!(span.radius_estimate().unwrap().to_bits(), radius.to_bits());
-    }
 }

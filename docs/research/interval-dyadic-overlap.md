@@ -11,6 +11,21 @@ strict order. Extended strict order decided which singleton precedes the
 other with one bit and one work unit. The named overlap and disjointness
 queries were missing for finite, unbounded and split dyadic intervals.
 
+## Current comparison and construction costs
+
+Finite strict order and both inclusion queries now use the same
+[point comparator](../../crates/hyperinterval/src/dyadic_order.rs).
+For different exponents it checks signs and leading bit positions first.
+Only equal leading positions require alignment, bounded by the larger
+stored mantissa width.
+
+The [extreme-exponent test](../../crates/hyperinterval/tests/dyadic_overlap.rs)
+uses singleton mantissas of one at the minimum and maximum exponents.
+With one bit available, `tiny.disjoint(huge)` decides on the first comparison
+and consumes one work unit. In reverse order `huge.overlaps(tiny)` needs two.
+Constructing `tiny.intersection(huge)` still requires a common grid and
+returns `SizeExhausted` with 128 bits and 4,096 work units.
+
 ## Retained coverage
 
 Commit `4cd5a9eef` exercises every pair from 27 connected inputs with integer

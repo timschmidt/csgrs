@@ -104,6 +104,16 @@ macro_rules! proposal {
                 self.estimates().map(|(a, b)| a.midpoint(b))
             }
 
+            /// Native estimate of the half-width, or `None` for empty.
+            /// Taking the midpoint of the upper and negated lower endpoints keeps the
+            /// full finite range representable. With gradual underflow and rounding
+            /// to nearest, a subnormal half-width rounds once, with ties to even.
+            /// This estimate supplies no outward rounding guarantee.
+            #[inline]
+            pub fn radius_estimate(&self) -> Option<$float> {
+                self.estimates().map(|(lo, hi)| (-lo).midpoint(hi))
+            }
+
             /// Reject any nonfinite candidate, otherwise select the outermost estimates by bit
             /// order. An empty slice gives an empty proposal.
             fn collect(values: &[$float]) -> Result<Self, IntervalError> {
@@ -219,14 +229,3 @@ macro_rules! proposal {
 
 proposal!(F32ProposalInterval, f32, u32, BINARY32);
 proposal!(F64ProposalInterval, f64, u64, BINARY64);
-
-impl F32ProposalInterval {
-    /// Native estimate of the half-width, or `None` for empty.
-    /// Taking the midpoint of the upper and negated lower endpoints keeps the
-    /// full finite range representable. With gradual underflow and rounding
-    /// to nearest, a subnormal half-width rounds once, with ties to even.
-    #[inline]
-    pub fn radius_estimate(&self) -> Option<f32> {
-        self.estimates().map(|(lo, hi)| (-lo).midpoint(hi))
-    }
-}

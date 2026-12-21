@@ -9,6 +9,26 @@ No production body changes. The inventory records body review separately from
 selected caller review; the broader call graph and inventory remain unfinished.
 The governing properties are P1, P4, P6, P8–P10, P17–P20, P27, P36 and P37.
 
+## Changes since the audited revision
+
+The declaration counts and dispositions below refer to the original review.
+In the [current adapter](../../crates/hypersolve/src/real_interval.rs),
+`divide` checks both endpoint signs. The crate-visible `divide_by_positive`
+requires a strictly positive lower endpoint. Both paths use
+`divide_by_separated` to reverse the reciprocal endpoints once separation
+from zero is proved. The Bernstein sign test now rejects any reversed
+control pair before trying a sign certificate.
+
+For `nonnegative_square_root`, no grid means exact scalar roots for
+positive endpoints. With a grid, nonrational radicands first receive
+outward dyadic bounds. A negative lower radicand bound clips to zero.
+For exponents at most zero, the solver can round a rational endpoint root
+directly by integer arithmetic. Coarser positive exponents use the scalar
+root's certified enclosure, whose lower bound can be negative. Precision
+alone places no limit on the integer work. See the
+[enclosure tests](../../crates/hypersolve/tests/real_interval_enclosures.rs)
+and [relocation decision](sqrt-endpoint-reconsideration.md).
+
 ## Observable boundary
 
 `RealInterval` has two public exact `Real` endpoints. It is a conservative

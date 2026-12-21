@@ -18,20 +18,35 @@ original exact-source operation to validate a proposed computation.
 The backend uses integer operations on IEEE encodings. Native float
 arithmetic is unnecessary for add, subtract, multiply or divide. This avoids
 relying on ambient rounding, FTZ or DAZ for the certified path. Only bit transfer
-through `to_bits`/`from_bits` crosses the primitive float interface. Compiler,
-ABI and integer-operation semantics still require qualification; this is not
-a promise about arbitrary GPU or custom targets. Public nonempty ingress is
-gated to x86_64; ARM/WASM compilation does not qualify their execution.
+through `to_bits`/`from_bits` crosses the primitive float interface.
+The [target gate](../../crates/hyperinterval/src/float.rs)
+applies to nonempty ingress and scalar point checks.
 
-Source-level integer logic alone was insufficient: optimized LLVM code replaced
-an inlined magnitude-zero bit test with `ucomisd`, misclassifying subnormals
-under DAZ. The shared `Format::finite` boundary is therefore `inline(never)`.
+| Cargo feature | Admitted target |
+| --- | --- |
+| `float-enclosure` | x86_64 and wasm32 with target OS `unknown` |
+| `float-enclosure-wasip1` | Also the exact Cargo target `wasm32-wasip1`, excluding threaded Preview 1 |
+| `float-enclosure-aarch64-linux-gnu` | Also little-endian 64-bit AArch64 GNU/Linux |
+
+Elsewhere these checks return `UnqualifiedEnvironment` before endpoint
+validation. Empty construction and empty serde replay need no qualification.
+Even on an empty interval, `contains_point` checks the point and `affine`
+checks the scale and offset. Serde revalidates nonempty endpoints at the
+receiving width. Proposals share the optional unsigned pair encoding, so
+callers must supply both the width and the intended role. Successful decoding
+cannot certify the source calculation. See the [enclosure tests](../../crates/hyperinterval/tests/float.rs),
+[proposal tests](../../crates/hyperinterval/tests/proposal.rs) and
+[WebAssembly qualification harness](../../crates/hyperinterval/conformance/wasm-float/README.md).
+
+An optimized LLVM build replaced an inlined magnitude-zero bit test with
+`ucomisd`, misclassifying subnormals under DAZ. The strict backend uses
+[Format::finite](../../crates/hyperinterval/src/ieee.rs) with `inline(never)`.
+[Proposal constructors](../../crates/hyperinterval/src/proposal.rs) keep
+their own out-of-line `from_bits` boundary around `ordered_finite_pair`.
 Release-mode isolated MXCSR tests and emitted-code inspection are required
-alongside mathematical oracles. This also fixes proposal ingress, whose prior
-normal-environment tests did not establish DAZ independence. The code scanner
-covers emitted strict kernel/client functions and wide-division helpers, not
-unrelated runtime or panic code; compiler qualification is not a universal
-proof for arbitrary build flags or future optimizers.
+alongside mathematical oracles. The code scanner covers strict kernel and
+client functions and wide-division helpers. Its findings exclude unrelated
+runtime and panic code and apply only to the compiler and flags tested.
 
 Use the existing private IEEE validation/ordering helper and `Bounds` storage.
 A private finite-bit wrapper with integer-based `Eq`/`Ord` can let `Bounds`

@@ -627,6 +627,67 @@ fn time_domains_are_validated_even_for_empty_initial_states() {
     }
 }
 
+/// The stationary flow keeps the initial set. Its full width exceeds binary64
+/// even when each padded endpoint is exactly representable. Check the primitive
+/// trace, exact candidate and two consecutive certificates independently.
+#[test]
+fn wide_stationary_proposals_scale_the_span_before_overflow() {
+    let proposer = field::<1>(&[Expr::int(0)]).rk4_proposer(&mut b()).unwrap();
+    let span =
+        |lo: i64, hi: i64, exponent| DyadicInterval::new(lo.into(), hi.into(), exponent).unwrap();
+    let unit = |e: i32| f64::from_bits(((e + 1023) as u64) << 52);
+    // In units of 2^1024, [−5/8,5/8] expands by 5/16 on each side.
+    // [−3/4,1/2] with a one-eighth relative pad expands by 5/32.
+    let max = (1_i64 << 53) - 1;
+    // With nonzero padding the final bounds really do overflow at ±MAX.
+    let extremes = request(d(1, 1), [span(-max, max, 971)]);
+    let failure = proposer
+        .propose(extremes, Rk4Options::default(), &mut b())
+        .unwrap_err();
+    assert!(matches!(
+        failure.error(),
+        Rk4Error::Candidate {
+            coordinate: 0,
+            source: IntervalError::NonFiniteEndpoint,
+        }
+    ));
+    assert_eq!(failure.trace().stages().len(), 4);
+    assert!(failure.trace().bounds().is_empty());
+
+    for (lo, hi, exponent, relative, absolute, left, right, scale) in [
+        (-5, 5, 1021, 0.25, 0.0, -15, 15, 1020),
+        (-3, 2, 1022, 0.125, 0.0, -29, 21, 1019),
+        (-3, 2, 1022, 0.125, unit(1017), -117, 85, 1017),
+        (-max, max, 971, 0.0, 0.0, -max, max, 971),
+        (-max, max, 971, -0.0, 0.0, -max, max, 971),
+    ] {
+        let initial = [span(lo, hi, exponent)];
+        let expected = [span(left, right, scale)];
+        let options = Rk4Options {
+            relative_padding: relative,
+            absolute_padding: absolute,
+        };
+        let mut req = request(d(1, 1), initial.clone());
+        for end in [1, 2] {
+            let proposal = proposer.propose(req, options, &mut b()).unwrap();
+            let (a, z) = proposal.trace().bounds()[0].estimates().unwrap();
+            let unit = unit(scale);
+            assert_eq!((a, z), (left as f64 * unit, right as f64 * unit));
+            assert_eq!(proposal.proposal().candidate.lanes(), Some(&expected));
+            let step = proposal.certify(&mut b());
+            certified(&step);
+            let endpoint = step.proof().end_enclosure().unwrap();
+            assert_eq!(endpoint.lanes(), Some(&initial));
+            assert_eq!(step.proof().tube().unwrap().lanes(), Some(&initial));
+            req = EvolutionRequest {
+                start: d(end, end),
+                end: d(end + 1, end + 1),
+                initial: endpoint.clone(),
+            };
+        }
+    }
+}
+
 /// A finite relative pad can overflow on the second span after four finite stages.
 /// Keep the completed prefix and reuse the original request for exact certification.
 #[test]

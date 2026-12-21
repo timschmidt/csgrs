@@ -241,9 +241,15 @@ most two endpoint products and no translation work.
 no dependencies or allocation. Their native arithmetic produces endpoint
 estimates for scheduling and candidate construction. It makes no containment
 or exclusion guarantee, and these types cannot convert into certified intervals.
-NaN/infinity input and overflowing calculations return typed errors. Optional
-serde encodes the endpoint IEEE bit patterns and validates them on import;
-empty is null and both signed zeros canonicalize to positive zero.
+Both widths provide `midpoint_estimate` and `radius_estimate`. The latter
+takes the midpoint of the negated lower and upper endpoints so even
+`[-MAX, MAX]` has a finite half-width. Both estimates return `None` for empty
+input. Subnormal rounding assumes gradual underflow and nearest-even rounding.
+
+Nonfinite inputs and nonfinite arithmetic candidates return typed errors.
+Optional serde validates the endpoint bit patterns at the receiving width.
+Empty is null and both signed zeros canonicalize to positive zero. Record
+the width and the role of the interval separately when exchanging these bits.
 
 The measurement replay example translates `1/2 ± 1/4` to another origin and
 back. At an offset of 2⁵³ the default floating-point calculation loses the

@@ -18,6 +18,7 @@ use hypersolve::expression_program::{FloatProposalError, FloatProposalProgram};
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Rk4Options {
     /// Add this fraction of the estimated trajectory span to both sides.
+    /// If the span overflows, scale its endpoints before subtracting them.
     pub relative_padding: f64,
     /// Also add this absolute amount in each state coordinate.
     pub absolute_padding: f64,
@@ -329,7 +330,8 @@ impl<const N: usize> Rk4Proposer<N> {
     /// candidate includes the original initial set even when projection loses its width.
     /// Exact time validation and final source verification remain native. An empty
     /// initial set yields an empty candidate after time/options validation, without
-    /// sampling. A failed proposal retains its stages and does not alter the field.
+    /// sampling. Nonfinite padded bounds fail with [`Rk4Error::Candidate`].
+    /// A failed proposal retains its stages and does not alter the field.
     pub fn propose(
         &self,
         request: EvolutionRequest<N>,
@@ -422,9 +424,10 @@ impl<const N: usize> Rk4Proposer<N> {
             .enumerate()
         {
             let projected = project(lane, ProposalInput::State(i), budget)?;
-            let (a, b) = projected.estimates().expect("nonempty initial lane");
-            initial[i] = a.midpoint(b);
-            radius[i] = (-a).midpoint(b);
+            initial[i] = projected
+                .midpoint_estimate()
+                .expect("nonempty initial lane");
+            radius[i] = projected.radius_estimate().expect("nonempty initial lane");
         }
         let k1 = self.stage(start, initial, trace, budget)?;
         budget.graph.charge(N)?;
@@ -472,7 +475,15 @@ impl<const N: usize> Rk4Proposer<N> {
             lower -= radius[i];
             upper += radius[i];
             // These are heuristic coordinates, not error or enclosure bounds.
-            let padding = options.absolute_padding + options.relative_padding * (upper - lower);
+            // Opposite finite extremes can have an infinite difference even
+            // when the padding and both padded endpoints fit in binary64.
+            let width = upper - lower;
+            let relative = if width.is_infinite() {
+                options.relative_padding * upper - options.relative_padding * lower
+            } else {
+                options.relative_padding * width
+            };
+            let padding = options.absolute_padding + relative;
             let bounds =
                 F64ProposalInterval::new(lower - padding, upper + padding).map_err(|source| {
                     Rk4Error::Candidate {

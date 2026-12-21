@@ -2,19 +2,32 @@
 
 This is the pre-implementation API proposal for
 [`INTERVAL_REFACTOR_PLAN.md`](../INTERVAL_REFACTOR_PLAN.md), phases 1–3.
-It is not a completion claim. The root progress record tracks executed gates.
+The manifest and inventory below describe the proposal. See the
+[current features](../../crates/hyperinterval/Cargo.toml) and
+[progress record](../../INTERVAL_REFACTOR_PROGRESS.md) for implementation
+and qualification status.
 
-The phase-4 `float-proposal` extension adds F32ProposalInterval and
-F64ProposalInterval. Their public arithmetic is native, inexact and
-non-authoritative; endpoint access is named `estimates`. They do not expose
+The implemented [scalar crate](../../crates/hyperinterval/README.md) has
+no default features. Integer, fixed and both basic float features work
+without allocation. `dyadic` enables `bigint` and allocation. The
+[linear algebra adapter](../../crates/hyperlattice-interval/Cargo.toml)
+is a separate crate. Hypersolve retains its
+[symbolic interval](interval-real-adapter-audit.md) and the authority
+to certify results.
+
+The phase-4 `float-proposal` extension adds `F32ProposalInterval` and
+`F64ProposalInterval`. They expose native, inexact arithmetic and return
+endpoints through `estimates`. They do not expose
 containment, exclusion, sign sets, or conversion into certified carriers.
 Input must be finite and ordered, using integer bit comparisons even in an
 environment that flushes subnormals. Signed zero canonicalizes as a set endpoint.
-Arithmetic overflow is explicit. Serde uses optional integer IEEE bit pairs,
-revalidated on import. No std, allocator or host dependency is required.
-This is not the strict float enclosure backend.
+Arithmetic rejects nonfinite candidates. Native midpoint and half-width
+estimates depend on the floating-point environment. Serde revalidates
+optional integer IEEE bit pairs at the receiving width. The wire format
+carries no distinction between proposals and
+[strict enclosures](interval-float-backend.md).
 
-## Ownership and missing witnesses
+## Ownership and original acceptance witnesses
 
 Hyperinterval owns scalar sets; Hyperlattice owns their linear algebra;
 Hyperlimit owns decisions; Hypersolve owns certification; Hyperdynamics owns
@@ -23,7 +36,7 @@ P1/P3/P5/P6 govern the new core; P8–P11/P19 govern consumers;
 P31–P33 govern machine boundaries. No existing predicate sequence changes in
 the skeleton phase.
 
-Phase 1 witnesses are currently missing: constructors rejecting reversed
+Phase 1 required witnesses for constructors rejecting reversed
 endpoints, separate empty state, complete sign-set truth table, exact named
 set relations, validated serde ingress, no_std feature closure, layouts and
 Rust 1.88 firmware compatibility. Phase 2 adds independent point-image
@@ -51,11 +64,11 @@ serde = ["dep:serde"]
 serde = { version = "1", default-features = false, features = ["derive"], optional = true }
 ```
 
-Only implemented features ship. Later phases add the optional host features
-specified by the plan. They must not become defaults. Hyperreal's current
-MSRV is 1.95; host features therefore require 1.95 while the default,
-integer/fixed and proposal subsets must remain usable on 1.88. Test both
-configurations explicitly; a package-level rust-version alone is insufficient.
+The Rust 1.88 subset includes the default, integer, fixed, float and
+dyadic features. `rational` pulls in std and Hyperreal, which requires
+Rust 1.95. The `hyperreal` feature combines rational and dyadic support,
+and `real-ball` enables `hyperreal`. Test both compiler configurations
+explicitly because the package-level minimum cannot express this split.
 
 ## Module and API inventory
 
