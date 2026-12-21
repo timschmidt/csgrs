@@ -46478,6 +46478,53 @@ Local evidence branch `rustdoc-body-selections-20261221` at
 `f0caff4492a8c70f8beccec9ab0abe9e64667334` retains `docs/evidence/2026-12-21-body-selections`
 (22 files, 51,328 bytes, digest `367d88a6fdf4d835b503d787929998c401b3f41366cb36c51c0f50d26b5ab3b0`).
 
+## HyperDRC candidate order and drill spacing (21 December 2026)
+
+Reviewed `crates/hyperdrc/PERFORMANCE.md` in full. Checked the July change
+at `317f06f92` against its parent and the current
+`crates/hyperdrc/benches/spatial_index_audit.rs`. The two printed five-run
+medians imply 21.44% less elapsed time. The current target measures one
+implementation. It cannot reproduce the old comparison by itself or support
+a comparison against a k-d tree. Clarified the historical scope. Parsed
+70 pinned evidence records, located all 16 printed digests and recomputed
+986 medians from 14 five-trial manifests. The twelve October drill rows
+match the published values. This checks recorded arithmetic. Historical
+benchmarks and release suites were not rerun.
+
+Reviewed the grid and circle paths in `crates/hyperdrc/src/checks/spatial.rs`,
+`crates/hyperdrc/src/checks/spatial/envelope.rs` and
+`crates/hyperdrc/src/checks/spatial/drill.rs`. Traced signed gap, marker,
+pair failure and shared exhaustion handling for `drill_spacing` in
+`crates/hyperdrc/src/checks/drill.rs`. Documented the source order, equality
+case and scope of uncertainty. No runtime or public signature changed.
+
+For P6, P24, P27 and P35–P37 the old randomized ordering fixture passed
+with sorting removed. Its query exceeded the 256-cell cap and returned
+all positions. Retained it and added distant and oversized sources. A
+coarser grid must now exclude the distant source, merge fallback and bucket
+hits, and return each index once in source order. New boundary cases check
+256 versus 257 cells and the two-axis product. In
+`crates/hyperdrc/src/checks/drill_native_regressions.rs` the new five-drill
+fixture expects seven ordered violations and excludes exact tangency.
+Disposable builds rejected missing sorting, missing deduplication, a strict
+cutoff and reversed pair order. Excluded an initial reused executable.
+Each recorded mutation forced a separate package rebuild.
+
+Rust 1.95 passed 126 focused library tests, 16 integration tests, five
+doctests including the Gerber examples, the debug spacing benchmark with
+zero findings, all-target all-feature package Clippy and workspace formatting.
+Nightly passed 24 selected tests and matched documentation to all 2,403
+expanded library test entries. The first HTML run lacked trait links for 17
+Clap methods. With local locked dependency pages, public and private builds
+passed with warnings denied. The export and inventory checks covered 4,350
+declarations, 192 named exports, 40 implementation members and 589 public
+and 774 private derived method renderings. These host inventories do not
+establish repository-wide semantic review. Full workflows remain waived.
+
+Local evidence branch `rustdoc-spatial-order-20261221` at
+`0460ce0311f44ae3418a71b14fd741aea72dafa9` retains `docs/evidence/2026-12-21-spatial-order`
+(25 files, 293,960 bytes, digest `ce586cce44bbda4831d28de88be724802b34953c0131d84b31b17ce17014ff85`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

@@ -580,6 +580,25 @@ fn native_drill_rule_requires_nearest_order() {
     ));
 }
 
+/// With diameter four and zero clearance, only separations below four
+/// violate. The extra drills at -3 and 1 touch exactly. Spatial order
+/// differs from the required board-then-extra pair order.
+#[test]
+fn drill_spacing_orders_each_overlapping_pair_once_across_both_inputs() {
+    let holes = [0, 3, -3, 1, -2].map(|x| drill(x.into(), 0.into(), 4.into()));
+    let (board, extra) = holes.split_at(2);
+    let findings = drill_spacing(board, extra, &Scalar::zero());
+    let pairs = [(0, 3), (0, -3), (0, 1), (0, -2), (3, 1), (-3, -2), (1, -2)];
+    assert_eq!(findings.len(), pairs.len());
+    for (finding, (left, right)) in findings.iter().zip(pairs) {
+        assert_eq!(finding.check, "drill-spacing");
+        assert_eq!(
+            finding.locations,
+            [[f64::from(left), 0.0], [f64::from(right), 0.0]]
+        );
+    }
+}
+
 /// Two coincident unit drills at each of three separated locations.
 /// The middle pair cannot supply a finite marker, but each ordinary
 /// pair still has signed gap -1.

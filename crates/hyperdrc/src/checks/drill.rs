@@ -299,11 +299,18 @@ pub fn drill_to_copper_clearance_with_grid(
     violations
 }
 
-/// Check each unordered pair of board and extra drills once. Report
-/// a signed edge gap strictly below the clearance. Overlap has a negative
-/// gap. Missing enclosures retain candidates. Invalid diameters, failed
-/// comparisons or unprojectable markers stay uncertain per pair. Shared
-/// budget exhaustion rejects the whole review.
+/// Report circular drill pairs whose signed edge gap is strictly below
+/// `clearance`. The gap is the center distance minus both radii. Overlap
+/// gives a negative gap and equality with the threshold passes.
+///
+/// Number board drills first, then extra drills. Findings follow increasing
+/// index pairs `(i, j)` with `i < j`, including pairs within either input.
+/// The grid can skip separated pairs. Missing enclosures keep candidates
+/// for the native gap check, which runs at most once per pair.
+///
+/// Invalid diameters, failed comparisons and unprojectable finding markers
+/// produce uncertainty for the affected pairs. Shared solver budget
+/// exhaustion replaces the check's results with one uncertainty finding.
 pub fn drill_spacing(
     board_drills: &[DrillFeature],
     extra_drills: &[DrillFeature],

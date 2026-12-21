@@ -425,7 +425,7 @@ mod tests {
         assert!(index.candidates_near(2, 0.10).is_empty());
     }
 
-    /// Rebuild randomized hash grids and require identical source ordering.
+    /// Preserve the original oversized query and check source order on a bounded grid walk too.
     #[test]
     fn hash_bucket_queries_keep_sorted_deterministic_candidate_order() {
         let polygons = vec![
@@ -439,6 +439,28 @@ mod tests {
             assert_eq!(
                 index.candidates_near_polygon(&polygons[1], 2.0),
                 vec![0, 1, 2]
+            );
+        }
+
+        // At a 0.2 nominal stride the expanded query exceeds 256 cells.
+        // A distant fourth polygon distinguishes that fallback from a grid
+        // walk. The fifth polygon spans too many cells to enter a bucket.
+        let mut mixed = polygons;
+        mixed.push(rect_polygon([50.0, 0.0], [0.2, 0.2], 0.0));
+        mixed.push(rect_polygon([0.0, 0.0], [100.0, 100.0], 0.0));
+        let fine = LayerPolygonSpatialIndex::new(&mixed, 0.2);
+        assert_eq!(
+            fine.candidates_near_polygon(&mixed[1], 2.0),
+            vec![0, 1, 2, 3, 4]
+        );
+
+        // With unit cells, source 4 comes from the fallback list first.
+        // The grid then visits 1, 2 and 0, each in multiple buckets.
+        for _ in 0..32 {
+            let index = LayerPolygonSpatialIndex::new(&mixed, 1.0);
+            assert_eq!(
+                index.candidates_near_polygon(&mixed[1], 2.0),
+                vec![0, 1, 2, 4]
             );
         }
     }

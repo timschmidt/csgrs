@@ -1,9 +1,12 @@
 # HyperDRC reference and performance audit
 
-This audit maps every README reference to a current implementation boundary and
-records only measured performance work. HyperDRC remains a conservative release
-reviewer: a spatial index may propose candidates, but exact or explicitly lossy
-narrow-phase geometry still decides findings.
+Each dated entry describes the tested revision, including the gaps known
+at that checkpoint. Later entries can supersede earlier limitations. See
+the [crate guide](README.md) for current public entry points and the
+[benchmark guide](benches/README.md) for runnable workloads.
+
+HyperDRC uses spatial indexes to propose candidates. Exact or explicitly
+lossy narrow-phase geometry decides findings.
 
 ## Exact measurement cache repair, 2026-10-08
 
@@ -1382,35 +1385,41 @@ scope. No push or complete repository pre-push workflow matrix was run.
 
 ## Retained optimization
 
-The regular-grid broad phases in `checks::spatial` previously stored exact cell
-keys in `BTreeMap`s. Bentley establishes the value of multidimensional search
-structures, while Teschner et al. show that a regular spatial grid can be
-compressed efficiently with hashing. HyperDRC already had the conservative grid,
-cell-size inflation, and exact narrow phase; the retained change substitutes
-`HashMap` only for exact bucket-key lookup.
-
-Candidate report order does not depend on hash iteration. Queries probe cells in
-explicit coordinate order, bucket members retain insertion order, and every
-returned candidate vector is sorted and deduplicated before use. A regression test
-rebuilds randomized hash tables and checks the same sorted IDs. Rust's map also
-resolves hash collisions by key equality, so unrelated cells cannot alias at the
-API boundary.
-
-The isolated release benchmark constructs 10,003 drills, including a populated
-nearby cluster, and runs `drill_spacing` 200 times. Five sequential runs were used
-for each median on 2026-07-15:
+The July change recorded in `317f06f92` replaced ordered grid buckets with
+hash tables. The measurements below compare elapsed time for the complete
+`drill_spacing` check on that workload. Each release process constructed
+10,003 drills before timing 200 calls. Each median uses five sequential
+runs from 2026-07-15.
 
 | Storage | Runs (ms) | Median | Change |
 | --- | --- | ---: | ---: |
 | Ordered grid buckets | 1615.162, 1618.816, 1605.697, 1593.236, 1605.558 | 1605.697 ms | baseline |
-| Hashed exact grid buckets | 1268.479, 1261.417, 1260.223, 1257.716, 1272.318 | 1261.417 ms | 21.44% faster |
+| Hashed exact grid buckets | 1268.479, 1261.417, 1260.223, 1257.716, 1272.318 | 1261.417 ms | 21.44% less elapsed time |
 
-Reproduce with `cargo bench --bench spatial_index_audit`. The benchmark is kept
-separate from `parser_geometry_smoke` so parser, CSG, and report costs cannot hide
-the bucket-storage effect. During validation the broad target exposed uncertified
-mask offset-ring difference and intersection cases. Those helpers now retain the
-expanded cover or subject island conservatively instead of aborting; that safety
-hardening is not counted as a speedup.
+Run `cargo bench --locked -p hyperdrc --bench spatial_index_audit` from the
+workspace root to measure the current implementation. The [benchmark](benches/spatial_index_audit.rs)
+copies the drills, builds the index and checks surviving candidates on each
+iteration. Even the closest centers are 1 mm apart. With 0.4 mm diameters
+the minimum edge gap is 0.6 mm, so the 0.2 mm rule must return zero findings.
+The target runs only the current implementation. Reproducing the historical
+comparison would also require the ordered variant and the earlier scheduling
+and measurement paths. The separate mask offset-ring repairs found during
+`parser_geometry_smoke` validation are outside that comparison.
+
+The [shared grid](src/checks/spatial/envelope.rs) uses integer cell keys
+derived from outward enclosures. Hash collisions are resolved by key equality.
+Several different features can occupy the same cell, and one feature can span
+several cells. A query covering at most 256 cells combines bucket hits with
+unindexed entries, sorts by source index and removes repeats. A missing or
+oversized query box returns the full source range before any axis refinement.
+
+The [ordering regression](src/checks/spatial.rs) exercises both paths.
+With a nominal stride of 0.2 the expanded query exceeds the cell limit.
+With unit cells the same query must exclude a distant source while retaining
+an oversized source and returning each nearby source once. The
+[drill regression](src/checks/drill_native_regressions.rs) checks the resulting
+pair order across board and extra drills, including a tangent pair at zero
+clearance that must produce no finding.
 
 ## Reference-by-reference disposition
 
@@ -1431,7 +1440,7 @@ hardening is not counted as a speedup.
 | Lin and Canny, incremental distance | Temporal coherence is not present in a static release-package run. Cached simplex state would need a stable object lifecycle that the current immutable report pipeline does not expose, so it is deferred. |
 | OASIS SARIF 2.1.0 | `sarif` maps stable findings into the standard. It consumes the shared report and does not rerun checks. |
 | Parnas, module decomposition | Parser, policy, check, geometry, and report ownership are kept in separate modules; the spatial implementation remains private so public behavior is PCB-domain behavior. |
-| Teschner et al., spatial hashing | Newly researched and directly tested. Exact tuple-key hashing for the existing regular grid is retained by the 21.44% result above; custom modulo tables and collision chains were unnecessary because `HashMap` already preserves key identity. |
+| Teschner et al., spatial hashing | The regular grid uses tuple keys in `HashMap`. The July comparison above measured the original drill workload. |
 | Toussaint, rotating calipers | Directly implemented after Andrew hull reduction in `checks::spread`, replacing all-pairs point-set diameter work while retaining exact distances. |
 | Yap, exact geometric computation | Exact source decimals, `Scalar` decisions, certified comparisons, and named float projections define the proof boundary. The retained hash change only changes candidate storage. |
 
@@ -1493,8 +1502,8 @@ hardening is not counted as a speedup.
 
 - A second k-d tree alongside the regular grid would duplicate construction for
   checks whose radii and feature spans vary, while all candidates would still
-  need exact replay. The measured hashed grid is simpler and faster on the
-  representative sparse workload.
+  need exact replay. The sparse workload compared two grid storage choices.
+  It provides no timing for a k-d tree.
 - Custom integer hash functions and fixed modulo tables from graphics-oriented
   spatial hashing were not retained. Exact tuple keys in the standard map avoid
   exposing table collisions and already deliver the measured gain.
@@ -1508,8 +1517,8 @@ hardening is not counted as a speedup.
 
 ## Validation protocol
 
-The retained path is covered by all spatial-index unit tests, all drill-spacing
-tests, a hash-randomization ordering regression, the isolated release benchmark,
+The July validation covered spatial-index and drill-spacing unit tests, a
+hash-randomization ordering regression, the isolated release benchmark,
 formatting, Clippy with warnings denied, all targets/features, and rustdoc.
 `cargo test --all-targets --all-features` passed 1,082 library tests, both board
 fixture benchmarks, the full debug parser/geometry smoke target, and the new

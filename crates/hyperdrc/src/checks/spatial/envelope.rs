@@ -1,4 +1,4 @@
-//! Conservative candidate scheduling shared by native polygons and points.
+//! Conservative candidate scheduling shared by native polygons, points and disks.
 
 use std::collections::HashMap;
 
@@ -6,7 +6,7 @@ use crate::geometry::Rect;
 
 use super::{SPATIAL_GRID_EPSILON, bucket_coordinate};
 
-/// Every certified enclosure occupies all cells between its endpoint keys.
+/// Each indexed enclosure occupies all cells between its endpoint keys.
 /// Monotone conversion preserves closed contacts despite rounding/saturation.
 /// Unknown or oversized enclosures remain explicit fallback candidates.
 pub(super) struct EnvelopeSpatialIndex {
@@ -14,9 +14,11 @@ pub(super) struct EnvelopeSpatialIndex {
     buckets: HashMap<(i64, i64), Vec<usize>>,
     /// Outward finite enclosures in original order, with gaps for unknown bounds.
     bounds: Vec<Option<Rect<f64>>>,
-    /// Entries that cannot fit a bounded cell range. Always include these in grid queries.
+    /// Entries without a bounded cell range. Axis refinement can still reject
+    /// an oversized box when its finite bounds prove separation.
     unindexed: Vec<usize>,
-    /// Positive stride derived from the median usable span and nominal search radius.
+    /// Maximum of the upper median positive finite span, finite nominal
+    /// radius and minimum grid stride. Later queries can use a different radius.
     cell_size: f64,
 }
 
@@ -115,8 +117,10 @@ impl EnvelopeSpatialIndex {
         candidates
     }
 
-    /// Return unique ascending candidates, retaining all sources for an
-    /// unknown or oversized query. Cell membership alone cannot prove proximity.
+    /// Return unique ascending source indices. A missing box or a query
+    /// beyond the cell limit returns the full source range. Otherwise merge
+    /// unindexed sources with bucket hits, including repeated hits for boxes
+    /// that cross cells, before sorting and deduplicating.
     pub(super) fn near_enclosure(&self, bounds: Option<Rect<f64>>, radius: f64) -> Vec<usize> {
         let Some((min_x, max_x, min_y, max_y)) =
             bounds.and_then(|bounds| cell_range(&bounds, radius, self.cell_size))
@@ -192,4 +196,20 @@ fn cell_range(bounds: &Rect<f64>, radius: f64, cell_size: f64) -> Option<(i64, i
     // Bound scheduling work without dropping large or unrepresentable boxes.
     (width > 0 && height > 0 && width.saturating_mul(height) <= 256)
         .then_some((min_x, max_x, min_y, max_y))
+}
+
+/// Count both endpoint cells. A single row of 256 cells fits, the next
+/// cell forces fallback, and the same cap applies to the two-dimensional product.
+#[test]
+fn cell_limit_counts_the_closed_grid_rectangle() {
+    use crate::geometry::Coord;
+
+    let range = |x, y| {
+        let bounds = Rect::new(Coord { x: 0.0, y: 0.0 }, Coord { x, y });
+        cell_range(&bounds, 0.0, 1.0)
+    };
+    assert_eq!(range(255.0, 0.0), Some((0, 255, 0, 0)));
+    assert_eq!(range(256.0, 0.0), None);
+    assert_eq!(range(15.0, 15.0), Some((0, 15, 0, 15)));
+    assert_eq!(range(15.0, 16.0), None);
 }
