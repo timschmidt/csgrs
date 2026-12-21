@@ -1,4 +1,4 @@
-//! Test folds using a hole in the revolution's own parameter chart.
+//! Test folds using holes in the revolution's own parameter chart.
 
 use super::{chart_square, sector_boundary};
 use hyperbrep::{
@@ -12,7 +12,7 @@ use hypercurve::{BooleanOp, CurveRegion2, CurveRegionLoopRole, FillRule, LineSeg
 
 /// Coordinates on the positive x ray after u quarter turns about z.
 fn radial_point(u: i32, radius: i32) -> Point3 {
-    let (x, y) = [(1, 0), (0, 1), (-1, 0), (0, -1)][u as usize];
+    let (x, y) = [(1, 0), (0, 1), (-1, 0), (0, -1)][u.rem_euclid(4) as usize];
     Point3::new((x * radius).into(), (y * radius).into(), 0.into())
 }
 
@@ -140,7 +140,12 @@ fn check_fold(width: i32, end: i32, gap_outer: i32) {
         };
         assert_eq!(*parameterized_on, side);
         assert_eq!(region.boundary_loops().len(), paths.len());
-        check_radial_trim(region, gap_outer);
+        let ranges: &[(i32, i32)] = if gap_outer == 2 {
+            &[(1, 5)]
+        } else {
+            &[(1, 2), (gap_outer, 5)]
+        };
+        check_radial_trim(region, (-6, 8), ranges, false);
         assert!(
             region
                 .boolean_region(&expected, BooleanOp::Xor)
@@ -203,22 +208,24 @@ fn check_fold(width: i32, end: i32, gap_outer: i32) {
     }
 }
 
-/// The segment from the origin to (−6,8) has radius 10t. Trace every
-/// retained endpoint back to both the line and its material or hole arc.
-fn check_radial_trim(region: &CurveRegion2, gap_outer: i32) {
+/// The segment from the origin to a point at distance ten has radius 10t.
+/// Trace each endpoint back to the line and its material or hole arc.
+/// The innermost arc bounds a hole only for a complete annulus.
+fn check_radial_trim(
+    region: &CurveRegion2,
+    (x, y): (i32, i32),
+    ranges: &[(i32, i32)],
+    annular: bool,
+) {
     use hypercurve::{
         Curve2,
         CurveRegionBoundaryKind2::{Hole, Material},
     };
+    assert_eq!(x * x + y * y, 100);
     let ray = Curve2::from(
-        LineSeg2::try_new(Point2::from_values(0, 0), Point2::from_values(-6, 8)).unwrap(),
+        LineSeg2::try_new(Point2::from_values(0, 0), Point2::from_values(x, y)).unwrap(),
     );
     let pieces = ray.trim_inside_region_with_parameters(region).unwrap();
-    let ranges: &[(i32, i32)] = if gap_outer == 2 {
-        &[(1, 5)]
-    } else {
-        &[(1, 2), (gap_outer, 5)]
-    };
     assert_eq!(pieces.len(), ranges.len());
     for (piece, &(lo, hi)) in pieces.iter().zip(ranges) {
         let range = piece.parameter_range().unwrap();
@@ -233,7 +240,7 @@ fn check_radial_trim(region: &CurveRegion2, gap_outer: i32) {
             };
             assert_eq!(
                 contact.kind(),
-                if matches!(radius, 1 | 5) {
+                if radius == 5 || (radius == 1 && !annular) {
                     Material
                 } else {
                     Hole
@@ -322,4 +329,105 @@ fn fold_across_half_chart_hole() {
 #[test]
 fn fold_across_whole_chart_hole() {
     check_fold(2, 7, 2);
+}
+
+/// Two disjoint UV holes straddle the positive x ray. Their radial images
+/// are (2,4) and (3,4). Only their intersection is absent from both sheets.
+/// Starting at π, extra quarter turns restore the lower then upper quadrant.
+#[test]
+fn paired_holes_across_the_angular_seam() {
+    use hypercurve::{CircularArc2, CurvePath2};
+    let circle = |radius: i32| {
+        let seam = Point2::from_values(radius, 0);
+        let arc =
+            CircularArc2::try_from_center(seam.clone(), seam, Point2::from_values(0, 0), false)
+                .unwrap();
+        CurvePath2::try_new(vec![arc.into()]).unwrap()
+    };
+    let plane = builder::planar_face(
+        &chart_square(-6, 6),
+        &[],
+        Point3::origin(),
+        Vector3::x(),
+        Vector3::y(),
+    )
+    .unwrap();
+    let plane = plane.faces().next().unwrap();
+    for end in [6, 8, 9] {
+        let mut model = ModelBuilder::new();
+        let surface = model
+            .surface(Surface::revolution(meridian(0), Point3::origin(), Vector3::z()).unwrap())
+            .unwrap();
+        let mid = (2 + end) / 2;
+        let outer = chart_wire(
+            &mut model,
+            &[
+                (2, 0),
+                (mid, 0),
+                (end, 0),
+                (end, 4),
+                (end, 8),
+                (mid, 8),
+                (2, 8),
+                (2, 4),
+            ],
+        );
+        let first = chart_wire(&mut model, &[(3, 1), (3, 3), (5, 3), (5, 1)]);
+        let second = chart_wire(&mut model, &[(3, 5), (3, 6), (5, 6), (5, 5)]);
+        let face = model
+            .face(&surface, Orientation::Forward, &outer, &[first, second])
+            .unwrap();
+        model.shell(&[face]).unwrap();
+        let json = model.finish().unwrap().to_json().unwrap();
+        let replay = RawModel::from_json(&json, &ArchiveLimits::default())
+            .unwrap()
+            .validate()
+            .unwrap();
+        assert_eq!(replay.to_json().unwrap(), json);
+        let face = replay.faces().next().unwrap();
+        assert_eq!(face.inner().len(), 2);
+
+        let mut paths = vec![circle(5), circle(1)];
+        if end < 9 {
+            let start = if end == 6 {
+                [(0, -3), (0, -4)]
+            } else {
+                [(3, 0), (4, 0)]
+            };
+            paths.push(sector_boundary(
+                [start[0], start[1], (0, 4), (0, 3)].map(|(x, y)| Point2::from_values(x, y)),
+            ));
+        }
+        use CurveRegionLoopRole::{Hole, Material};
+        let expected = CurveRegion2::try_from_boundary_paths_with_loop_semantics(
+            &paths,
+            &[Material, Hole, Hole][..paths.len()],
+            &[FillRule::NonZero; 3][..paths.len()],
+        )
+        .unwrap();
+        use SurfaceIntersectionOperand::{First, Second};
+        for (a, b, side) in [(face, plane, Second), (plane, face, First)] {
+            let pair = boolean::intersect_faces(a, b).unwrap().unwrap();
+            let FacePairTrim::SurfaceRegion {
+                parameterized_on,
+                region,
+                covers_contained_face: true,
+            } = pair.details().trim()
+            else {
+                panic!("expected an annulus for end {end}")
+            };
+            assert_eq!(*parameterized_on, side);
+            assert_eq!(region.boundary_loops().len(), paths.len());
+            assert!(
+                region
+                    .boolean_region(&expected, BooleanOp::Xor)
+                    .unwrap()
+                    .is_empty()
+            );
+            for (y, open) in [(-6, end < 8), (6, end < 9)] {
+                let ranges: &[(i32, i32)] = if open { &[(1, 3), (4, 5)] } else { &[(1, 5)] };
+                check_radial_trim(region, (8, y), ranges, true);
+            }
+        }
+    }
 }

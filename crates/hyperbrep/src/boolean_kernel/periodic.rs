@@ -2,10 +2,24 @@
 
 use super::*;
 
+/// Missing or geometrically undecided support data leaves the original
+/// trace usable. Work or storage refusal stops the entire partition.
+fn optional_support<T>(decision: Classification<Option<T>>) -> Result<Option<T>, GeometryError> {
+    match decision {
+        Classification::Decided(value) => Ok(value),
+        Classification::Uncertain(reason) if reason.is_resource_failure() => {
+            Err(GeometryError::PlanarClassificationUnresolved(reason))
+        }
+        Classification::Uncertain(_) => Ok(None),
+    }
+}
+
 /// Additional meridian cuts make every later finite latitude attach to a
 /// boundary even on a single full-period cylinder face. They only partition
 /// the existing material, like planar support cuts; original intersection
 /// incidences remain in the graph and each new boundary is source-face owned.
+/// Keep the original trace if its extension cannot be certified geometrically.
+/// Propagate resource refusals from either chart bounds or clipping.
 pub(super) fn axial_support_traces(
     model: &ArenaModel,
     face: FaceId,
@@ -14,9 +28,11 @@ pub(super) fn axial_support_traces(
 ) -> Result<Vec<SurfaceIntersectionCurve>, GeometryError> {
     let surface = face_surface(model, face);
     let region = planar_face_region(model, face)?;
-    let bounds = match crate::error::classified_present(region.bounds())? {
-        Classification::Decided(bounds) => bounds,
-        Classification::Uncertain(_) => return Ok(curves),
+    let bounds = crate::error::classified(region.bounds())?;
+    #[cfg(test)]
+    let bounds = tests::inject(tests::Stage::Bounds, bounds);
+    let Some(bounds) = optional_support(bounds)? else {
+        return Ok(curves);
     };
     let mut result = Vec::new();
     for trace in curves {
@@ -57,18 +73,18 @@ pub(super) fn axial_support_traces(
             &Real::zero(),
         )?
         .expect("a native constant-u cylinder line");
-        let intervals = match retained_curve_face_intervals(
+        let intervals = retained_curve_face_intervals(
             model,
             face,
             support.pcurve(operand),
             support.curve(),
             None,
-        )? {
-            Classification::Decided(Some(intervals)) => intervals,
-            Classification::Decided(None) | Classification::Uncertain(_) => {
-                result.push(trace);
-                continue;
-            }
+        )?;
+        #[cfg(test)]
+        let intervals = tests::inject(tests::Stage::Clip, intervals);
+        let Some(intervals) = optional_support(intervals)? else {
+            result.push(trace);
+            continue;
         };
         for interval in intervals {
             result.push(
@@ -314,4 +330,165 @@ pub(super) fn periodic_offsets(
         }
     }
     Ok(offsets)
+}
+
+/// Exercise the two fallback decisions on a real cylinder meridian.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Give the requested decision a single synthetic blocker after its query.
+    #[derive(Clone, Copy, PartialEq)]
+    pub(super) enum Stage {
+        /// Extents needed to lengthen the trace.
+        Bounds,
+        /// Closed face intervals on the lengthened trace.
+        Clip,
+    }
+
+    thread_local! {
+        /// One pending result substitution, isolated from parallel tests.
+        static BLOCK: std::cell::Cell<Option<(Stage, UncertaintyReason)>> = const { std::cell::Cell::new(None) };
+    }
+
+    /// Replace only a successful classification at the selected stage.
+    pub(super) fn inject<T>(stage: Stage, result: Classification<T>) -> Classification<T> {
+        if let Some((requested, reason)) = BLOCK.get()
+            && stage == requested
+        {
+            assert!(result.is_decided());
+            BLOCK.set(None);
+            return Classification::Uncertain(reason);
+        }
+        result
+    }
+
+    /// An ordering failure can leave the original z interval `[1,3]`.
+    /// Resource failures must stop. Retrying must reach both rims at 0 and 4.
+    fn check_support(stage: Stage) {
+        use UncertaintyReason::{BudgetExhausted, StorageUnavailable};
+        let (model, _) = crate::construction::cylinder(2.into(), 4.into()).unwrap();
+        let (face, _) = model
+            .faces()
+            .find(|(id, _)| face_surface(&model, *id).kind() == crate::SurfaceKind::Cylinder)
+            .unwrap();
+        let u = (Real::pi() / Real::from(4)).unwrap();
+        let point = |z: i32| {
+            Point3::new(
+                Real::from(2).sqrt().unwrap(),
+                Real::from(2).sqrt().unwrap(),
+                z.into(),
+            )
+        };
+        let line = LineSeg2::try_new(
+            hypercurve::Point2::new(u.clone(), 1.into()),
+            hypercurve::Point2::new(u, 3.into()),
+        )
+        .unwrap();
+        let trace = SurfaceIntersectionCurve::from_certified_iso_boundary(
+            Curve3::line(point(1), point(3)).unwrap(),
+            &crate::Pcurve::new(line.into()),
+            &Real::one(),
+            &Real::zero(),
+        )
+        .unwrap()
+        .unwrap();
+        for operand in [
+            SurfaceIntersectionOperand::First,
+            SurfaceIntersectionOperand::Second,
+        ] {
+            let run = || axial_support_traces(&model, face, vec![trace.clone()], operand);
+            for reason in [
+                UncertaintyReason::Ordering,
+                BudgetExhausted,
+                StorageUnavailable,
+            ] {
+                BLOCK.set(Some((stage, reason)));
+                let attempt = run();
+                assert!(BLOCK.get().is_none());
+                let (result, lo, hi) = if matches!(reason, BudgetExhausted | StorageUnavailable) {
+                    assert!(
+                        matches!(attempt, Err(GeometryError::PlanarClassificationUnresolved(r)) if r == reason),
+                        "{reason:?} must stop support extension"
+                    );
+                    (run().unwrap(), 0, 4)
+                } else {
+                    (attempt.unwrap(), 1, 3)
+                };
+                assert_eq!(result.len(), 1);
+                let curve = result[0].curve();
+                for (end, z) in [(curve.domain().start(), lo), (curve.domain().end(), hi)] {
+                    assert!(
+                        curve
+                            .point_at(end)
+                            .unwrap()
+                            .coincides_with(&point(z).into())
+                            .unwrap()
+                    );
+                }
+                if lo == 0 {
+                    assert_eq!(result[0].start_boundary_contacts(operand).len(), 1);
+                    assert_eq!(result[0].end_boundary_contacts(operand).len(), 1);
+                }
+            }
+        }
+    }
+
+    /// Preserve the reason when the UV bounds cannot be acquired.
+    #[test]
+    fn axial_support_bounds_refusal() {
+        check_support(Stage::Bounds);
+    }
+
+    /// Preserve the reason when the long meridian cannot be clipped.
+    #[test]
+    fn axial_support_clip_refusal() {
+        check_support(Stage::Clip);
+    }
+
+    /// A vertical cut at x = 1 splits two cylinder patches and both caps.
+    /// No partition may escape after a storage refusal, even when the
+    /// original traces already extend from rim to rim.
+    #[test]
+    fn axial_support_partition_retry() {
+        use hypercurve::{CurveCertainty, PredicatePolicy, evaluate_under};
+        let (model, solid) = crate::construction::cylinder(2.into(), 4.into()).unwrap();
+        let (cutter, other) = crate::construction::cuboid(
+            Point3::new(1.into(), (-3).into(), (-1).into()),
+            Point3::new(3.into(), 3.into(), 5.into()),
+        )
+        .unwrap();
+        let graph = intersection_graph(&model, solid, &cutter, other).unwrap();
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let receipt = evaluate_under(policy, || {
+                for stage in [Stage::Bounds, Stage::Clip] {
+                    let reason = UncertaintyReason::StorageUnavailable;
+                    BLOCK.set(Some((stage, reason)));
+                    let result = graph.partition_first_faces();
+                    assert!(BLOCK.get().is_none());
+                    let Err(BooleanError::Geometry(GeometryError::PlanarClassificationUnresolved(
+                        r,
+                    ))) = result
+                    else {
+                        panic!(
+                            "expected a storage refusal, partition published = {}",
+                            result.is_ok()
+                        );
+                    };
+                    assert_eq!(r, reason);
+                    let (partitioned, edits) = graph.partition_first_faces().unwrap();
+                    assert_eq!(edits.len(), 4);
+                    assert_eq!(
+                        exact_order(
+                            &partitioned.solid_volume(solid).unwrap(),
+                            &(Real::from(16) * Real::pi()),
+                        )
+                        .unwrap(),
+                        Ordering::Equal
+                    );
+                }
+            });
+            assert_eq!(receipt.certainty(), CurveCertainty::Certified);
+        }
+    }
 }

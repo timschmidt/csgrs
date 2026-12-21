@@ -48212,6 +48212,70 @@ Local evidence branch `rustdoc-local-keys-jerk-replay-20261221` at
 `4328859c19160acae1c3580ffc2c3945c8b89e1b` retains `docs/evidence/2026-12-21-local-keys-jerk-replay`
 (53 files, 204,978 bytes, digest `421721dae489c37736b3eaca45707401242c7e6c06345d943ef3f8327d20b2fb`).
 
+## Periodic chart holes and cylinder supports (21 December 2026)
+
+P6, P17–P20, P30 and P35–P37. At `8b73c9db2`, reviewed all of
+`crates/hyperbrep/tests/face_charts/folds.rs` and
+`crates/hyperbrep/src/boolean_kernel/periodic.rs`. Traced planar
+projection in `crates/hyperbrep/src/boolean_kernel/revolution.rs`,
+the bounds, clipping, region and partition callers in
+`crates/hyperbrep/src/boolean_kernel.rs`, classification conversions
+in `crates/hyperbrep/src/error.rs` and graph partition entry points in
+`crates/hyperbrep/src/ownership/boolean.rs`.
+
+The two holes on the radial spline project to open radial ranges
+(2,4) and (3,4) in the right half-plane. An angle interval starting
+at π and ending at 3π leaves only the common gap. Extending the end to
+4π fills the fourth quadrant and reaching 9π/2 fills the first as well.
+After native validation and byte-stable replay, checked both operand
+orders by symmetric difference with independently assembled circles
+and sectors, loop counts and the exact cuts and incidence on two
+length-ten rays. The existing sheet union passed.
+
+### Axial supports
+
+After successful queries, substituted budget and storage refusals
+at the private cylinder chart bounds and support clipping decisions.
+Both previously allowed fallback. A storage refusal even let the
+intersection graph return a partition. These are injected consumer
+cases. The fixture does not require a real allocation failure.
+
+Both decisions now preserve the refusal in the geometry error.
+Ordering uncertainty still leaves the original segment at heights
+1 to 3. On retry the meridian reaches both rims at 0 and 4 with
+their boundary contacts in either operand position. After a denied
+partition the same graph again splits two side patches and both
+caps at x = 1, preserving volume 16π under either caller policy.
+Updated `crates/hyperbrep/docs/SUPPORT_MATRIX.md`,
+`crates/hyperbrep/docs/IMPLEMENTATION_STATUS.json` and
+`docs/MIGRATIONS.md`. The [comparison](feature-tradeoffs.md#cylinder-support-refusals-21-december-2026)
+kept native output, dispatch and heap observations on successful
+partitions. No total work or memory bound follows.
+
+### Checks
+
+Passed 26 all-feature library cases, 39 integration cases, nine
+doctests, seven default cases, 20 WASI cases and 12 downstream STEP
+cases including subsequent Booleans. Package formatting, strict
+all-feature library and test Clippy, public and private Rustdoc,
+five README examples and all 115 integration digests passed.
+Full workflows waived.
+
+Verified prose on all 449 expanded library tests, 15 face chart
+tests and 1,248 tracked block-local declarations. The all-feature
+library inventory found attached prose on 4,872 declarations,
+170 authored trait members and 191 named exports. Checked 1,636
+fields in both library views. Ordinary HTML checks covered 1,208
+private and 404 public derived renderings including exports. The
+face chart fixture had no derived methods. The hidden test build
+still has 60 generated equality markers without inline prose.
+Verified their supplementary links on both original and annotated
+pages. Semantic review across other files and builds remains open.
+
+Local evidence branch `rustdoc-periodic-chart-holes-cylinder-supports-20261221` at
+`e684bb5ff51932203c4a7a73f89a202521a95a4d` retains `docs/evidence/2026-12-21-periodic-chart-holes-cylinder-supports`
+(90 files, 267,660 bytes, digest `895a587e642eac4d15ea5badba88f21c0761d71d72ea81211aea683aa66d5a3d`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -48223,8 +48287,13 @@ check the cost of Sturm fallback as frame degree increases.
 Review fallback orientation diagnostics outside the certified ring
 torus grid. Check longer spherical band chains and measure repeated
 cap validation for distinct spheres sharing a rim.
-Check multiple inner wires and angular intervals crossing a full-turn
-seam in the revolution chart.
+Beyond the two-hole revolution tests, check disconnected angular
+spans at a common profile level and shifted seams on curved meridians.
+Trace other optional proof paths for work or storage refusal. In
+`crates/hyperbrep/src/boolean_kernel.rs` check interior witness
+candidates, repeated point lifts and clipped Bézier decomposition.
+Check the circular arc and chord shortcut in
+`crates/hyperbrep/src/topology/validation/wire.rs` independently.
 Measure the cost of repeated factor searches on larger spans.
 Reproduce each diagnostic on the target before changing it.
 Check bounded-face clipping with one unavailable map after a mixed

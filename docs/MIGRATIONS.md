@@ -5,6 +5,15 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperBREP cylinder support cuts (2026-12-21)
+
+When partitioning a cylinder, handle `BooleanError::Geometry` carrying
+`GeometryError::PlanarClassificationUnresolved` with `BudgetExhausted`
+or `StorageUnavailable` during meridian extension. Earlier partitions
+could continue with the original trace after either refusal. Retry on
+the same intersection graph once work or storage is available. The
+native archive format is unchanged.
+
 ## Constant spans and tensor overlaps (2026-12-21)
 
 Recompute cached intersections of constant rational spans with selected

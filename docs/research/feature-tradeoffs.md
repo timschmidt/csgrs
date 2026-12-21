@@ -14,6 +14,32 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Cylinder support refusals (21 December 2026)
+
+Keep the [resource check](rustdoc-audit.md#periodic-chart-holes-and-cylinder-supports-21-december-2026)
+when extending axial traces. A refused UV bound or trim must stop the
+partition even when a shorter trace would complete it. Recheck the
+other optional planar proofs when their failure contracts change.
+
+The Linux x86-64 development probe cut a radius-two, height-four
+cylinder with a box at `x = 1`. Each fresh process built both graphs,
+partitioned the cylinder in each operand position, checked four edits,
+serialized, validated and re-encoded each model, and checked volume
+`16π`. Under both ambient policies the strict partitions retained
+identical archive bytes per operand, dispatch counts, 644,804 allocations,
+5,975 reallocations and a peak of 1,388,003 requested live bytes.
+Residue after releasing the two strings was 113,704 bytes with tracing
+enabled. Three interleaved runs per build gave median elapsed times
+of 1.562 to 1.568 seconds under `STRICT` and 1.548 to 1.547 seconds
+under `APPROXIMATE_512`. Concurrent builds and tracing limit timing
+interpretation.
+
+The unoptimized probe grew from 70,187,568 to 70,190,248 bytes.
+The axial cut, periodic cylinder and face chart test executables grew
+by 2,640, 2,576 and 2,960 bytes respectively with the same fixtures
+in each build. These are development artifacts. No release size or
+throughput conclusion follows.
+
 ### Constant spans and tensor overlaps (21 December 2026)
 
 Keep the [point components and knot checks](rustdoc-audit.md#constant-spans-and-tensor-overlaps-21-december-2026).

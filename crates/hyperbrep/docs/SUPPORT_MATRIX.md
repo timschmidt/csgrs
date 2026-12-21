@@ -987,6 +987,14 @@ through the remaining gap and check boundary contact when the cutter
 exactly fills the opening. Read paired parameters on the reported
 planar carriers in operand order.
 
+The [two-hole test](../tests/face_charts/folds.rs) uses a folded radial
+profile on explicitly assembled faces spanning one, one and a half,
+or one and three-quarter turns. Both holes cross the positive x ray.
+Only the overlap of their radial gaps survives, and an additional
+angular visit can cover part or all of that overlap. This exercises
+coplanar projection. The rectangular `revolution_patch` constructor
+still requires a sweep strictly shorter than one turn.
+
 Coaxial revolution/revolution intersections project each supported meridian
 into a common exact `(radius, axial-height)` frame after proving every affine
 control lies in one strictly positive radial half-plane. Hypercurve then owns
@@ -1725,6 +1733,14 @@ homogeneous side-support restriction then reconstructs the common translated
 subpath/profile directly from the resulting BREP. Exact transverse
 plane-clipped sweep intersections therefore survive selection, stitching,
 reflection, operand reversal, and persistence.
+
+Full graph partitioning can extend a cylinder meridian to meet both
+rims before clipping it to the face. If the chart bounds or the clipped
+intervals are geometrically undecided, partitioning can still try the
+original trace. A work or storage refusal at either step stops the
+partition with `BooleanError::Geometry` carrying
+`GeometryError::PlanarClassificationUnresolved`. The graph remains
+available for retry.
 
 `SolidIntersectionGraph::{select_first_faces, select_second_faces}` retains
 both immutable operand snapshots, applies all transferable partitions,

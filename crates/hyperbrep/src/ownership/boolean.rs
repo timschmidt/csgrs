@@ -496,6 +496,9 @@ impl SolidIntersectionGraph {
     /// charts block the operation. Joined spherical latitudes preserve
     /// the edited face's longitude map. Original fragments and opposite
     /// charts remain available through [the graph](Self::intersections).
+    /// When extending a cylinder meridian, an undecided geometric bound
+    /// or clip can leave the original trace in use. Work exhaustion or
+    /// unavailable storage stops partitioning with [`BooleanError::Geometry`].
     pub fn partition_first_faces(&self) -> Result<PartitionedModel, BooleanError> {
         self.inner
             .partition_first_faces()

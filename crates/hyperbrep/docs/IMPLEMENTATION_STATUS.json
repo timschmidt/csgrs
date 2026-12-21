@@ -6488,6 +6488,21 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#folded-charts-and-region-pair-refusals-21-december-2026",
       "limits": "One stepped meridian and latitude chart with one hole and a piecewise linear profile. No change to planar projection."
+    },
+    {
+      "id": "periodic-chart-holes-and-cylinder-supports",
+      "source_base_revision": "8b73c9db2",
+      "properties": ["P6", "P17", "P18", "P19", "P20", "P30", "P37"],
+      "change": "Check two chart holes on folded and repeated angular sheets. Stop cylinder partitioning on work or storage refusal while extending an axial trace.",
+      "source": "../src/boolean_kernel/periodic.rs",
+      "regressions": [
+        "paired_holes_across_the_angular_seam",
+        "axial_support_bounds_refusal",
+        "axial_support_clip_refusal",
+        "axial_support_partition_retry"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#periodic-chart-holes-and-cylinder-supports-21-december-2026",
+      "limits": "The folded chart cases use a linear spline and orthogonal parameter wires. Refusals are injected at the two support decisions after real queries. This does not establish total work or storage bounds."
     }
   ],
   "work_packages": [
