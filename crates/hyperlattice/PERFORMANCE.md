@@ -907,6 +907,26 @@ replacing the report, run this command from the crate directory.
 HYPERLATTICE_SKIP_BENCHMARK_REPORTS=1 cargo test --locked --bench api_dispatch_trace --features hyperreal-dispatch-trace
 ```
 
+## Product status regressions
+
+The [API tests](tests/api_surface_coverage.rs) check empty product packets
+and vary the final status of a 65-term packet beyond the prefix mask.
+The full-width test repeats the three cases at 2³² terms on optimized
+64-bit builds. It is opt-in because the packet alone occupies 4 GiB on
+the tested host. The by-value call can also copy the packet to the stack.
+The test reserves a worker stack of two packet sizes plus 4 MiB. Allow
+for both allocations and the rest of the process before running it.
+
+```sh
+cargo test --locked --release --test api_surface_coverage -- --ignored --exact all_zero_terms_beyond_u32_count
+```
+
+The symbolic checks in the same suite compare certified enclosures with
+open rational intervals of width 10⁻⁸. The intervals for the complex
+product, quotients and homogeneous conversion follow from the component
+formulas using independent bounds for π, e and √2. Interval containment
+can reject wrong values but cannot establish exact equality.
+
 ## Representation, coverage, and allocation gates
 
 The [representation suite](tests/real_representations.rs), fuzz callback,

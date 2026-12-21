@@ -45248,6 +45248,62 @@ Local evidence branch `rustdoc-api-trace-20261221` at
 `14630268f6b0f60154b211ec04b4693dacc806c4` retains `docs/evidence/2026-12-21-api-trace`
 (26 files, 146,751 bytes, digest `25b7399daa809b2fa0ceed5386c5f38f715d23eae19345ea865a9b0a2f325896`).
 
+## Hyperlattice product status width and API outcomes (21 December 2026)
+
+Reviewed the product facts and determinant consumer in
+`crates/hyperlattice/src/algebra2.rs` and the full integration suite in
+`crates/hyperlattice/tests/api_surface_coverage.rs` (P3, P4, P6, P27,
+P35–P37). The original all-zero query rejected 2³² stored zeros after
+narrowing the count. It now scans the statuses to the first unknown or
+nonzero, accepts empty packets and makes no new factor queries. The
+count accessors still return the low 32 bits. Updated the contract in
+`crates/hyperlattice/README.md`, the fix in
+`crates/hyperlattice/CHANGELOG.md` and stress instructions in
+`crates/hyperlattice/PERFORMANCE.md`.
+
+The same optimized test failed against the original library and passed
+after the change, including late nonzero and unknown cases. The by-value
+receiver can copy even a boxed packet. Early attempts overflowed ordinary
+test stacks on both revisions. The opt-in 64-bit test reserves two packet
+sizes plus 4 MiB of stack alongside the 4 GiB packet. Regular builds check
+empty and 65-term packets. In the direct compiler comparison the test
+executable grew by 272 bytes and text by 320 bytes. These measurements
+establish no shipped size or speed claim.
+
+The suite now checks exact point and vector operations, signed support,
+active sparse masks, shared scales, complex powers, projective conversion,
+typed failures and retry. Independent rational bounds check symbolic
+enclosures without establishing equality. Near-zero inverse trig calls
+succeeded with the signal active. The checks after clearing it establish
+value ranges only. Eight incorrect operations passed the original tests
+and failed the revised ones. The tracked dispatch summary and 98 paths
+matched both revisions.
+
+Both 79-test selections, eight cached tests, two doctests, nine optimized
+tests, the separate stress repeat, README tests and example passed.
+Focused warning-denied Clippy, private library docs and formatting passed.
+Expanded names matched eight ordinary and nine optimized test entries.
+All ten fields and 53 of 65 local items had prose. The other twelve were
+derived. Ordinary private renders passed for 119 and 121 derived methods.
+With hidden items included, both checks reported 14 compiler-generated
+`Eq::assert_fields_are_eq` methods lacking inline prose. Supplemental
+notes are archived separately. These gaps remain open.
+
+Reviewed `docs/research/strict-clippy-matrix-closure.md` and verified the
+historical archive digest, 46 result and log pairs and 42 requirement
+matches. Two unparsed UI invocations remain uncredited. Reviewed
+`docs/research/fuzz-driver-chunk-compatibility.md` and
+`crates/hypercurve/fuzz/fuzz_targets/curve_self_intersection.rs`
+(P17–P19, P36–P37). Verified the iterator change and current callback.
+Original temporary binaries and trace vectors were unavailable. Current
+focused Clippy passed on 1.95 and 1.100. The uninstrumented driver replayed
+84 fixed inputs with missing sanitizer symbol warnings. Skipped cases
+limit the comparisons. Full workflows remain waived.
+
+Local evidence branch `rustdoc-product-status-20261221` at
+`4d93c8ec035ee413e03b42df5f19ee376545f22d` retains `docs/evidence/2026-12-21-product-status`
+(58 files, 237,060 bytes, digest `53ef46e518b8a390515d5b81b54e7c7cb952064cb8f6cb0824a8c75cd24438da`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

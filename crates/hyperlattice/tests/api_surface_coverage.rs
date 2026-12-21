@@ -1,10 +1,9 @@
-//! Selected Hyperlattice API exercises and exact-value/metadata regressions.
+//! Exact arithmetic, support, error and presentation checks across Hyperlattice.
 //!
-//! The fixtures cover coordinate algebra, points, vectors, shared-scale views,
-//! complex arithmetic, and homogeneous conversion. Explicit assertions check only
-//! the stated values or statuses; many other outputs are deliberately discarded.
-//! Invoking an operation is not an independent correctness, dispatch, or coverage
-//! proof. In particular, active abort flags do not imply that an error is asserted.
+//! Integer and fractional fixtures use exact expectations. For several irrational
+//! results we check certified enclosures against independent rational bounds.
+//! These checks can detect discrepancies without proving exact symbolic equality.
+//! Active flags request cooperative cancellation. Exact arithmetic may complete.
 //!
 //! The common near-zero sine expression is mathematically nonzero but initially
 //! has Unknown cheap zero knowledge. Manually fabricated fact packets test accessors,
@@ -19,12 +18,65 @@ use std::sync::atomic::Ordering;
 use common::{abort_signal, frac, r, unknown_zero};
 use hyperlattice::{
     Axis2, Complex, Displacement2Facts, HomogeneousPoint3, Point2, Point3, PointSharedScaleFacts,
-    PointSharedScaleView, Problem, ProductSum2Facts, Real, SharedScaleVec, SignedAxis2, Vector2,
-    Vector3, Vector4, VectorSharedScaleFacts, VectorSharedScaleView, ZeroKnowledge, displacement2,
-    displacement2_facts, dot2, orient2_expr, orient2_expr_facts, positive_product_sum2,
-    product_sum2_facts, product_term2_facts, signed_product_sum2, squared_distance2, squared_norm2,
-    wedge2,
+    PointSharedScaleView, Problem, ProductSum2Facts, Rational, Real, SharedScaleVec, SignedAxis2,
+    Vector2, Vector3, Vector4, VectorSharedScaleFacts, VectorSharedScaleView, ZeroKnowledge,
+    displacement2, displacement2_facts, dot2, orient2_expr, orient2_expr_facts,
+    positive_product_sum2, product_sum2_facts, product_term2_facts, signed_product_sum2,
+    squared_distance2, squared_norm2, wedge2,
 };
+
+/// Check the last status independently of prefix masks and fixed-width counts.
+///
+/// The caller provides a nonempty packet of zeros. Only the final term changes.
+fn check_final_term<const N: usize>(packet: &mut ProductSum2Facts<N>) {
+    for status in [
+        ZeroKnowledge::Zero,
+        ZeroKnowledge::NonZero,
+        ZeroKnowledge::Unknown,
+    ] {
+        packet.term_zero[N - 1] = status;
+        assert_eq!(
+            packet.all_terms_known_zero(),
+            status == ZeroKnowledge::Zero,
+            "{N} terms ending in {status:?}"
+        );
+    }
+}
+
+/// Cover vacuous truth and a term outside the 64-bit support mask on every build.
+#[test]
+fn all_zero_terms_include_the_unmasked_tail() {
+    assert!(product_sum2_facts([]).all_terms_known_zero());
+    let mut packet = ProductSum2Facts::new([ZeroKnowledge::Zero; 65]);
+    check_final_term(&mut packet);
+    assert_eq!(packet.known_zero_mask(), u64::MAX);
+    assert_eq!(packet.unknown_zero_mask(), 0);
+    assert_eq!(packet.unknown_zero_count(), 1);
+}
+
+/// Reproduce the first length at which a u32 zero count wraps to zero.
+///
+/// Run on an optimized 64-bit host. Reserve room for two packet-sized
+/// temporaries and 4 MiB of stack overhead in addition to the boxed input.
+/// Even optimized callers can copy the packet for the by-value receiver.
+#[cfg(all(target_pointer_width = "64", not(debug_assertions)))]
+#[test]
+#[ignore = "requires 4 GiB of heap and over 8 GiB of address space for the stack"]
+fn all_zero_terms_beyond_u32_count() {
+    /// First term count outside the u32 range.
+    const TERMS: usize = u32::MAX as usize + 1;
+    std::thread::Builder::new()
+        .stack_size(2 * size_of::<ProductSum2Facts<TERMS>>() + (4 << 20))
+        .spawn(|| {
+            let mut packet = Box::new(ProductSum2Facts {
+                term_zero: [ZeroKnowledge::Zero; TERMS],
+            });
+            check_final_term(std::hint::black_box(&mut *packet));
+        })
+        .expect("reserve the wide-packet stack")
+        .join()
+        .expect("check the wide packet");
+}
 
 /// Check product/support fact truth tables, truncated masks, and fixed exact 2D expressions.
 ///
@@ -35,7 +87,8 @@ use hyperlattice::{
 ///
 /// For points `(1,2)`, `(4,6)`, `(7,3)`, assert displacement `(3,4)`, dot 16, wedge -2,
 /// squared norm 5, squared distance 25, and orientation -21. Signed and positive
-/// product sums give zero and eight. Two additional fact-query results are discarded.
+/// product sums give zero and eight. Both determinant products are nonzero,
+/// so their difference remains unresolved by the support query.
 #[test]
 fn algebra_fact_packets_cover_zero_nonzero_unknown_and_large_masks() {
     let zero = r(0);
@@ -121,8 +174,18 @@ fn algebra_fact_packets_cover_zero_nonzero_unknown_and_large_masks() {
     let b = [r(4), r(6)];
     let c = [r(7), r(3)];
     assert_eq!(displacement2([&a[0], &a[1]], [&b[0], &b[1]]), [r(3), r(4)]);
-    let _ = displacement2_facts([&a[0], &a[1]], [&b[0], &b[1]]);
-    let _ = orient2_expr_facts([&a[0], &a[1]], [&b[0], &b[1]], [&c[0], &c[1]]);
+    let delta = displacement2_facts([&a[0], &a[1]], [&b[0], &b[1]]);
+    assert_eq!(delta.component_zero, [ZeroKnowledge::NonZero; 2]);
+    assert_eq!(delta.known_axis, None);
+    assert!(!delta.known_zero);
+    let orientation = orient2_expr_facts([&a[0], &a[1]], [&b[0], &b[1]], [&c[0], &c[1]]);
+    assert_eq!(orientation.ab, delta);
+    assert_eq!(orientation.ac, delta);
+    assert_eq!(
+        orientation.determinant_terms.term_zero,
+        [ZeroKnowledge::NonZero; 2]
+    );
+    assert_eq!(orientation.known_zero(), None);
     assert_eq!(dot2([&a[0], &a[1]], [&b[0], &b[1]]), r(16));
     assert_eq!(wedge2([&a[0], &a[1]], [&b[0], &b[1]]), r(-2));
     assert_eq!(squared_norm2([&a[0], &a[1]]), r(5));
@@ -153,8 +216,8 @@ fn algebra_fact_packets_cover_zero_nonzero_unknown_and_large_masks() {
 /// slots fail import; no general float error bound or exact decimal conversion is tested.
 ///
 /// Assert vector conversion, a 2D midpoint, centroid and unnormalized weighted sum,
-/// plus selected empty/mismatched collection failures. Other fact queries and sixteen
-/// point/vector or point/point ownership expressions discard their results.
+/// plus selected empty/mismatched collection failures. Check support counts for
+/// zero, unit-axis and unknown points and all sixteen translation/difference results.
 #[test]
 fn point_views_facts_conversions_collections_and_ownership_forms_are_covered() {
     let one_third = frac(1, 3);
@@ -207,10 +270,22 @@ fn point_views_facts_conversions_collections_and_ownership_forms_are_covered() {
     assert_eq!(p2.to_f64_array_lossy(), Some([1.5, -2.25]));
     let p2_f32 = Point2::try_from_f32_array([1.25, -2.5]).unwrap();
     assert_eq!(p2_f32.to_f32_array_lossy(), Some([1.25, -2.5]));
-    assert!(Point2::try_from_f64_array([f64::NAN, 0.0]).is_err());
-    assert!(Point2::try_from_f64_array([0.0, f64::INFINITY]).is_err());
-    assert!(Point2::try_from_f32_array([f32::NAN, 0.0]).is_err());
-    assert!(Point2::try_from_f32_array([0.0, f32::INFINITY]).is_err());
+    assert_eq!(
+        Point2::try_from_f64_array([f64::NAN, 0.0]),
+        Err(Problem::NotANumber)
+    );
+    assert_eq!(
+        Point2::try_from_f64_array([0.0, f64::INFINITY]),
+        Err(Problem::Infinity)
+    );
+    assert_eq!(
+        Point2::try_from_f32_array([f32::NAN, 0.0]),
+        Err(Problem::NotANumber)
+    );
+    assert_eq!(
+        Point2::try_from_f32_array([0.0, f32::INFINITY]),
+        Err(Problem::Infinity)
+    );
 
     let p3 = Point3::try_from_f64_array([1.0, 2.0, 3.0]).unwrap();
     assert_eq!(p3.to_f64_array_lossy(), Some([1.0, 2.0, 3.0]));
@@ -219,10 +294,16 @@ fn point_views_facts_conversions_collections_and_ownership_forms_are_covered() {
     for index in 0..3 {
         let mut f64_values = [0.0_f64; 3];
         f64_values[index] = f64::NAN;
-        assert!(Point3::try_from_f64_array(f64_values).is_err());
+        assert_eq!(
+            Point3::try_from_f64_array(f64_values),
+            Err(Problem::NotANumber)
+        );
         let mut f32_values = [0.0_f32; 3];
         f32_values[index] = f32::INFINITY;
-        assert!(Point3::try_from_f32_array(f32_values).is_err());
+        assert_eq!(
+            Point3::try_from_f32_array(f32_values),
+            Err(Problem::Infinity)
+        );
     }
 
     assert_eq!(p2.to_vector(), Vector2::new([p2.x.clone(), p2.y.clone()]));
@@ -253,105 +334,131 @@ fn point_views_facts_conversions_collections_and_ownership_forms_are_covered() {
     assert!(Point3::centroid(&[]).is_none());
     assert!(Point3::weighted_sum(&[], &[]).is_none());
     assert!(Point3::weighted_sum(std::slice::from_ref(&p3), &[]).is_none());
-    let _ = p3
+    let view = p3
         .shared_scale_view()
         .expect("integers share a denominator");
+    assert_eq!(view.coordinates(), [&r(1), &r(2), &r(3)]);
+    assert_eq!(view.known_nonzero_count(), 3);
 
-    for point in [
-        Point2::origin(),
-        Point2::new(r(1), r(0)),
-        Point2::new(unknown_zero(), r(0)),
+    for (point, zeros, nonzero, unknown) in [
+        (Point2::origin(), 2, 0, 0),
+        (Point2::new(r(1), r(0)), 1, 1, 0),
+        (Point2::new(unknown_zero(), r(0)), 1, 0, 1),
     ] {
         let facts = point.structural_facts();
-        let _ = facts.known_zero_count();
-        let _ = facts.known_nonzero_count();
-        let _ = facts.unknown_zero_count();
-        let _ = facts.has_unknown_zero();
-        let _ = facts.is_one_hot();
-        let _ = facts.has_sparse_support();
+        assert_eq!(facts.known_zero_count(), zeros);
+        assert_eq!(facts.known_nonzero_count(), nonzero);
+        assert_eq!(facts.unknown_zero_count(), unknown);
+        assert_eq!(facts.has_unknown_zero(), unknown != 0);
+        assert_eq!(facts.is_one_hot(), nonzero == 1);
+        assert_eq!(facts.has_sparse_support(), unknown == 0);
     }
-    for point in [
-        Point3::origin(),
-        Point3::new(r(0), r(1), r(0)),
-        Point3::new(r(0), unknown_zero(), r(0)),
+    for (point, zeros, nonzero, unknown) in [
+        (Point3::origin(), 3, 0, 0),
+        (Point3::new(r(0), r(1), r(0)), 2, 1, 0),
+        (Point3::new(r(0), unknown_zero(), r(0)), 2, 0, 1),
     ] {
         let facts = point.structural_facts();
-        let _ = facts.known_zero_count();
-        let _ = facts.known_nonzero_count();
-        let _ = facts.unknown_zero_count();
-        let _ = facts.has_unknown_zero();
-        let _ = facts.is_one_hot();
-        let _ = facts.has_sparse_support();
+        assert_eq!(facts.known_zero_count(), zeros);
+        assert_eq!(facts.known_nonzero_count(), nonzero);
+        assert_eq!(facts.unknown_zero_count(), unknown);
+        assert_eq!(facts.has_unknown_zero(), unknown != 0);
+        assert_eq!(facts.is_one_hot(), nonzero == 1);
+        assert_eq!(facts.has_sparse_support(), unknown == 0);
     }
 
     let d2 = Vector2::new([r(2), r(3)]);
     let q2 = Point2::new(r(5), r(7));
-    let _ = q2.clone() + d2.clone();
-    let _ = q2.clone() + &d2;
-    let _ = q2.clone() - d2.clone();
-    let _ = q2.clone() - &d2;
-    let _ = q2.clone() - Point2::origin();
-    let _ = q2.clone() - &Point2::origin();
-    let _ = &q2 - Point2::origin();
-    let _ = &q2 - &Point2::origin();
+    assert_eq!(q2.clone() + d2.clone(), Point2::new(r(7), r(10)));
+    assert_eq!(q2.clone() + &d2, Point2::new(r(7), r(10)));
+    assert_eq!(q2.clone() - d2.clone(), Point2::new(r(3), r(4)));
+    assert_eq!(q2.clone() - &d2, Point2::new(r(3), r(4)));
+    assert_eq!(q2.clone() - Point2::origin(), Vector2::new([r(5), r(7)]));
+    assert_eq!(q2.clone() - &Point2::origin(), Vector2::new([r(5), r(7)]));
+    assert_eq!(&q2 - Point2::origin(), Vector2::new([r(5), r(7)]));
+    assert_eq!(&q2 - &Point2::origin(), Vector2::new([r(5), r(7)]));
 
     let d3 = Vector3::new([r(2), r(3), r(4)]);
     let q3 = Point3::new(r(5), r(7), r(11));
-    let _ = q3.clone() + d3.clone();
-    let _ = q3.clone() + &d3;
-    let _ = q3.clone() - d3.clone();
-    let _ = q3.clone() - &d3;
-    let _ = q3.clone() - Point3::origin();
-    let _ = q3.clone() - &Point3::origin();
-    let _ = &q3 - Point3::origin();
-    let _ = &q3 - &Point3::origin();
+    assert_eq!(q3.clone() + d3.clone(), Point3::new(r(7), r(10), r(15)));
+    assert_eq!(q3.clone() + &d3, Point3::new(r(7), r(10), r(15)));
+    assert_eq!(q3.clone() - d3.clone(), Point3::new(r(3), r(4), r(7)));
+    assert_eq!(q3.clone() - &d3, Point3::new(r(3), r(4), r(7)));
+    assert_eq!(
+        q3.clone() - Point3::origin(),
+        Vector3::new([r(5), r(7), r(11)])
+    );
+    assert_eq!(
+        q3.clone() - &Point3::origin(),
+        Vector3::new([r(5), r(7), r(11)])
+    );
+    assert_eq!(&q3 - Point3::origin(), Vector3::new([r(5), r(7), r(11)]));
+    assert_eq!(&q3 - &Point3::origin(), Vector3::new([r(5), r(7), r(11)]));
 }
 
-/// Exercise eighteen owned/borrowed vector operator forms using scalar two.
-///
-/// Evaluate each input expression once, then invoke four forms each of vector addition
-/// and subtraction, two each of scalar addition/subtraction, negation, multiplication,
-/// and division. Only the two divisions are unwrapped; every computed value is
-/// discarded. This checks callable ownership forms and division success, without
-/// asserting agreement among forms, exact results, or dispatch counts.
+/// Compare eighteen operator forms and two checked divisions with integer lane arithmetic.
+/// The small positive integer fixtures fit i32. Division retains exact halves.
 macro_rules! exercise_vector_operators {
-    ($left:expr, $right:expr) => {{
-        let left = $left;
-        let right = $right;
+    ($vector:ident, $input:expr, $a:expr, $b:expr) => {{
+        let left = $input;
+        let a: [i32; _] = $a;
+        let b: [i32; _] = $b;
+        let right = $vector::new(b.map(r));
         let scalar = r(2);
-        let _ = left.clone() + right.clone();
-        let _ = left.clone() + &right;
-        let _ = &left + right.clone();
-        let _ = &left + &right;
-        let _ = left.clone() - right.clone();
-        let _ = left.clone() - &right;
-        let _ = &left - right.clone();
-        let _ = &left - &right;
-        let _ = left.clone() + scalar.clone();
-        let _ = left.clone() + &scalar;
-        let _ = left.clone() - scalar.clone();
-        let _ = left.clone() - &scalar;
-        let _ = -left.clone();
-        let _ = -&left;
-        let _ = left.clone() * scalar.clone();
-        let _ = left.clone() * &scalar;
-        let _ = (left.clone() / scalar.clone()).unwrap();
-        let _ = (left.clone() / &scalar).unwrap();
+        let sum = $vector::new(from_fn(|i| r(a[i] + b[i])));
+        let difference = $vector::new(from_fn(|i| r(a[i] - b[i])));
+        assert_eq!(left.clone() + right.clone(), sum);
+        assert_eq!(left.clone() + &right, sum);
+        assert_eq!(&left + right.clone(), sum);
+        assert_eq!(&left + &right, sum);
+        assert_eq!(left.clone() - right.clone(), difference);
+        assert_eq!(left.clone() - &right, difference);
+        assert_eq!(&left - right.clone(), difference);
+        assert_eq!(&left - &right, difference);
+        let shifted = $vector::new(a.map(|x| r(x + 2)));
+        assert_eq!(left.clone() + scalar.clone(), shifted);
+        assert_eq!(left.clone() + &scalar, shifted);
+        let reduced = $vector::new(a.map(|x| r(x - 2)));
+        assert_eq!(left.clone() - scalar.clone(), reduced);
+        assert_eq!(left.clone() - &scalar, reduced);
+        let negative = $vector::new(a.map(|x| r(-x)));
+        assert_eq!(-left.clone(), negative);
+        assert_eq!(-&left, negative);
+        let double = $vector::new(a.map(|x| r(2 * x)));
+        assert_eq!(left.clone() * scalar.clone(), double);
+        assert_eq!(left.clone() * &scalar, double);
+        let half = $vector::new(a.map(|x| frac(i64::from(x), 2)));
+        assert_eq!((left.clone() / scalar.clone()).unwrap(), half);
+        assert_eq!((left.clone() / &scalar).unwrap(), half);
+        assert_eq!(left.clone().div_scalar_checked(r(2)).unwrap(), half);
+        assert_eq!(
+            left.clone()
+                .div_scalar_checked_with_abort(r(2), &abort_signal())
+                .unwrap(),
+            half
+        );
     }};
+}
+
+/// Compute the integer squared norm of lanes selected by a four-bit mask.
+/// The four possible nonzero coordinates are 2, 3, 4 and 5 in that order.
+fn masked_norm_squared(mask: u8) -> Real {
+    r([4, 9, 16, 25]
+        .into_iter()
+        .enumerate()
+        .filter(|(index, _)| mask & (1 << index) != 0)
+        .map(|(_, square)| square)
+        .sum())
 }
 
 /// Exercise vector constructors, arithmetic, facts, conversions, collections and checked errors.
 ///
 /// Assert selected axis, norm, dot/wedge/cross, interpolation, step, mean, weighted-sum,
-/// index/display and signed-axis results. Finite integer float fixtures roundtrip;
+/// index and display results. Finite integer float fixtures roundtrip;
 /// Vector4 rejects NaN in each coordinate. Unknown scalar division and normalization,
-/// and zero-vector normalization, have explicit error assertions. Other fact-query
-/// outputs and the operator macro's arithmetic values are discarded.
-///
-/// Inactive-flag magnitude/normalization calls must succeed. Active-flag dot calls
-/// visit all 4+8+16 integer support masks in dimensions two, three and four, but discard
-/// the resulting expressions. They do not assert cancellation, work bounds or path counts;
-/// checked division by two likewise asserts success without checking quotient values.
+/// and zero-vector normalization, have explicit error assertions. Check all
+/// 4+8+16 integer self-dot masks with the signal set. These exact results
+/// establish neither a cancellation deadline nor a dispatch count.
 #[test]
 fn vector_public_surface_and_all_abort_sparse_masks_are_covered() {
     let v2 = Vector2::from_xy(r(3), r(4));
@@ -361,7 +468,7 @@ fn vector_public_surface_and_all_abort_sparse_masks_are_covered() {
     assert_eq!(v2.norm_squared(), r(25));
     assert_eq!(v2.squared_distance(&Vector2::zero()), r(25));
     assert_eq!(v2.wedge(&Vector2::x()), r(-4));
-    exercise_vector_operators!(v2.clone(), Vector2::new([r(5), r(6)]));
+    exercise_vector_operators!(Vector2, v2.clone(), [3, 4], [5, 6]);
 
     let v3 = Vector3::from_xyz(r(2), r(3), r(6));
     assert_eq!(Vector3::x(), Vector3::new([r(1), r(0), r(0)]));
@@ -374,23 +481,33 @@ fn vector_public_surface_and_all_abort_sparse_masks_are_covered() {
         Vector3::x().unit_cross_checked(&Vector3::y()).unwrap(),
         Vector3::z()
     );
-    let _ = Vector3::x().orthonormal_basis_checked().unwrap();
+    let (first, second) = Vector3::x().orthonormal_basis_checked().unwrap();
+    assert_eq!(first, Vector3::new([r(0), r(0), r(-1)]));
+    assert_eq!(second, Vector3::new([r(0), r(1), r(0)]));
     assert_eq!(Vector3::x().angle_to(&Vector3::x()).unwrap(), r(0));
-    exercise_vector_operators!(v3.clone(), Vector3::new([r(5), r(7), r(11)]));
+    exercise_vector_operators!(Vector3, v3.clone(), [2, 3, 6], [5, 7, 11]);
 
     let v4 = Vector4::from_xyzw(r(1), r(2), r(3), r(4));
     assert_eq!(v4.dot(&v4), r(30));
-    exercise_vector_operators!(v4.clone(), Vector4::new([r(5), r(7), r(11), r(13)]));
+    exercise_vector_operators!(Vector4, v4.clone(), [1, 2, 3, 4], [5, 7, 11, 13]);
 
     let inactive = abort_signal();
-    for vector in [v2.clone(), Vector2::zero()] {
-        let _ = vector.dot_with_abort(&vector, &inactive);
+    for (vector, expected) in [(v2.clone(), 25), (Vector2::zero(), 0)] {
+        assert_eq!(vector.dot_with_abort(&vector, &inactive), r(expected));
     }
-    let _ = v3.dot_with_abort(&v3, &inactive);
-    let _ = v4.dot_with_abort(&v4, &inactive);
-    let _ = v2.magnitude_with_abort(&inactive).unwrap();
-    let _ = v3.normalize_checked_with_abort(&inactive).unwrap();
-    let _ = v4.normalize_checked_with_abort(&inactive).unwrap();
+    assert_eq!(v3.dot_with_abort(&v3, &inactive), r(49));
+    assert_eq!(v4.dot_with_abort(&v4, &inactive), r(30));
+    assert_eq!(v2.magnitude_with_abort(&inactive).unwrap(), r(5));
+    assert_eq!(
+        v3.normalize_checked_with_abort(&inactive).unwrap().0,
+        [frac(2, 7), frac(3, 7), frac(6, 7)]
+    );
+    let normalized = v4.normalize_checked_with_abort(&inactive).unwrap();
+    let length = Real::sqrt(r(30)).unwrap();
+    assert_eq!(
+        normalized.0.map(|lane| lane * &length),
+        [r(1), r(2), r(3), r(4)]
+    );
 
     let active = abort_signal();
     active.store(true, Ordering::Relaxed);
@@ -402,7 +519,10 @@ fn vector_public_surface_and_all_abort_sparse_masks_are_covered() {
                 r(0)
             }
         }));
-        let _ = vector.dot_with_abort(&vector, &active);
+        assert_eq!(
+            vector.dot_with_abort(&vector, &active),
+            masked_norm_squared(mask)
+        );
     }
     for mask in 0_u8..8 {
         let vector = Vector3::new(from_fn(|index| {
@@ -412,7 +532,10 @@ fn vector_public_surface_and_all_abort_sparse_masks_are_covered() {
                 r(0)
             }
         }));
-        let _ = vector.dot_with_abort(&vector, &active);
+        assert_eq!(
+            vector.dot_with_abort(&vector, &active),
+            masked_norm_squared(mask)
+        );
     }
     for mask in 0_u8..16 {
         let vector = Vector4::new(from_fn(|index| {
@@ -422,7 +545,10 @@ fn vector_public_surface_and_all_abort_sparse_masks_are_covered() {
                 r(0)
             }
         }));
-        let _ = vector.dot_with_abort(&vector, &active);
+        assert_eq!(
+            vector.dot_with_abort(&vector, &active),
+            masked_norm_squared(mask)
+        );
     }
 
     assert_eq!(
@@ -464,73 +590,17 @@ fn vector_public_surface_and_all_abort_sparse_masks_are_covered() {
     for index in 0..4 {
         let mut values = [0.0_f64; 4];
         values[index] = f64::NAN;
-        assert!(Vector4::try_from_f64_array(values).is_err());
+        assert_eq!(
+            Vector4::try_from_f64_array(values),
+            Err(Problem::NotANumber)
+        );
     }
 
     let mut indexed = Vector4::zeros();
     indexed[0] = r(9);
     assert_eq!(indexed[0], r(9));
     assert_eq!(format!("{indexed}"), "[9, 0, 0, 0]");
-    let _ = format!("{indexed:#}");
-
-    for vector in [
-        Vector2::zero(),
-        Vector2::new([r(1), r(0)]),
-        Vector2::new([r(-1), r(0)]),
-        Vector2::new([r(0), r(1)]),
-        Vector2::new([r(0), r(-1)]),
-        Vector2::new([unknown_zero(), r(0)]),
-    ] {
-        let facts = vector.structural_facts();
-        let _ = facts.component_zero(Axis2::X);
-        let _ = facts.component_zero(Axis2::Y);
-        let _ = facts.known_zero_mask();
-        let _ = facts.known_nonzero_mask();
-        let _ = facts.unknown_zero_mask();
-        let _ = facts.has_unknown_zero();
-        let _ = facts.known_zero_count();
-        let _ = facts.known_nonzero_count();
-        let _ = facts.unknown_zero_count();
-        let _ = facts.squared_norm_zero_status();
-        let _ = facts.is_signed_unit_axis();
-    }
-    assert_eq!(
-        Vector2::new([r(-1), r(0)])
-            .structural_facts()
-            .known_signed_axis,
-        Some(SignedAxis2::NegX)
-    );
-    assert_eq!(
-        Vector2::new([r(0), r(1)])
-            .structural_facts()
-            .known_signed_axis,
-        Some(SignedAxis2::PosY)
-    );
-
-    for vector in [
-        Vector3::zero(),
-        Vector3::x(),
-        Vector3::new([unknown_zero(), r(0), r(0)]),
-    ] {
-        let facts = vector.structural_facts();
-        let _ = facts.known_zero_count();
-        let _ = facts.known_nonzero_count();
-        let _ = facts.unknown_zero_count();
-        let _ = facts.squared_norm_zero_status();
-        let _ = vector.exact_facts();
-    }
-    for vector in [
-        Vector4::zero(),
-        v4.clone(),
-        Vector4::new([unknown_zero(), r(0), r(0), r(0)]),
-    ] {
-        let facts = vector.structural_facts();
-        let _ = facts.known_zero_count();
-        let _ = facts.known_nonzero_count();
-        let _ = facts.unknown_zero_count();
-        let _ = facts.squared_norm_zero_status();
-        let _ = vector.exact_facts();
-    }
+    assert_eq!(format!("{indexed:#}"), "[9, 0e0, 0e0, 0e0]");
 
     assert_eq!(
         v2.lerp(&Vector2::new([r(5), r(8)]), &frac(1, 2)),
@@ -552,21 +622,6 @@ fn vector_public_surface_and_all_abort_sparse_masks_are_covered() {
         Some(v4.clone() * r(2))
     );
 
-    let _ = v2.clone().div_scalar_checked(r(2)).unwrap();
-    let _ = v3.clone().div_scalar_checked(r(2)).unwrap();
-    let _ = v4.clone().div_scalar_checked(r(2)).unwrap();
-    let _ = v2
-        .clone()
-        .div_scalar_checked_with_abort(r(2), &inactive)
-        .unwrap();
-    let _ = v3
-        .clone()
-        .div_scalar_checked_with_abort(r(2), &inactive)
-        .unwrap();
-    let _ = v4
-        .clone()
-        .div_scalar_checked_with_abort(r(2), &inactive)
-        .unwrap();
     assert_eq!(
         v2.clone().div_scalar_checked(unknown_zero()),
         Err(Problem::UnknownZero)
@@ -584,16 +639,121 @@ fn vector_public_surface_and_all_abort_sparse_masks_are_covered() {
     assert_eq!(mixed_unknown.unknown_zero_mask(), Axis2::Y.bit());
 }
 
+/// Check signed axis recognition and squared norm knowledge against explicit
+/// support patterns. An unknown lane beside zeros must remain undecided.
+/// In three and four dimensions, compare the exact integer counts separately
+/// before checking consistency between the two exact-set query paths.
+#[test]
+fn vector_support_preserves_unknown_lanes_and_signed_axes() {
+    use ZeroKnowledge::{NonZero, Unknown, Zero};
+    for (vector, components, axis, norm) in [
+        (Vector2::zero(), [Zero, Zero], None, Zero),
+        (
+            Vector2::new([r(1), r(0)]),
+            [NonZero, Zero],
+            Some(SignedAxis2::PosX),
+            NonZero,
+        ),
+        (
+            Vector2::new([r(-1), r(0)]),
+            [NonZero, Zero],
+            Some(SignedAxis2::NegX),
+            NonZero,
+        ),
+        (
+            Vector2::new([r(0), r(1)]),
+            [Zero, NonZero],
+            Some(SignedAxis2::PosY),
+            NonZero,
+        ),
+        (
+            Vector2::new([r(0), r(-1)]),
+            [Zero, NonZero],
+            Some(SignedAxis2::NegY),
+            NonZero,
+        ),
+        (
+            Vector2::new([unknown_zero(), r(0)]),
+            [Unknown, Zero],
+            None,
+            Unknown,
+        ),
+    ] {
+        let facts = vector.structural_facts();
+        let mask =
+            |status| u8::from(components[0] == status) + 2 * u8::from(components[1] == status);
+        assert_eq!(facts.component_zero(Axis2::X), components[0]);
+        assert_eq!(facts.component_zero(Axis2::Y), components[1]);
+        assert_eq!(facts.known_zero_mask(), mask(Zero));
+        assert_eq!(facts.known_nonzero_mask(), mask(NonZero));
+        assert_eq!(facts.unknown_zero_mask(), mask(Unknown));
+        assert_eq!(facts.has_unknown_zero(), norm == Unknown);
+        assert_eq!(facts.known_zero_count(), mask(Zero).count_ones());
+        assert_eq!(facts.known_nonzero_count(), mask(NonZero).count_ones());
+        assert_eq!(facts.unknown_zero_count(), mask(Unknown).count_ones());
+        assert_eq!(facts.squared_norm_zero_status(), norm);
+        assert_eq!(facts.known_signed_axis, axis);
+        assert_eq!(facts.is_signed_unit_axis(), axis.is_some());
+    }
+    assert_eq!(
+        Vector2::new([r(-1), r(0)])
+            .structural_facts()
+            .known_signed_axis,
+        Some(SignedAxis2::NegX)
+    );
+    assert_eq!(
+        Vector2::new([r(0), r(1)])
+            .structural_facts()
+            .known_signed_axis,
+        Some(SignedAxis2::PosY)
+    );
+
+    for (vector, zeros, nonzeros, unknown, norm) in [
+        (Vector3::zero(), 3, 0, 0, Zero),
+        (Vector3::x(), 2, 1, 0, NonZero),
+        (Vector3::new([unknown_zero(), r(0), r(0)]), 2, 0, 1, Unknown),
+    ] {
+        let facts = vector.structural_facts();
+        assert_eq!(facts.known_zero_count(), zeros);
+        assert_eq!(facts.known_nonzero_count(), nonzeros);
+        assert_eq!(facts.unknown_zero_count(), unknown);
+        assert_eq!(facts.squared_norm_zero_status(), norm);
+        let exact = vector.exact_facts();
+        assert_eq!(exact.exact_integer_count, 3 - unknown as usize);
+        assert_eq!(exact, facts.exact);
+    }
+    for (vector, zeros, nonzeros, unknown, norm) in [
+        (Vector4::zero(), 4, 0, 0, Zero),
+        (Vector4::from_xyzw(r(1), r(2), r(3), r(4)), 0, 4, 0, NonZero),
+        (
+            Vector4::new([unknown_zero(), r(0), r(0), r(0)]),
+            3,
+            0,
+            1,
+            Unknown,
+        ),
+    ] {
+        let facts = vector.structural_facts();
+        assert_eq!(facts.known_zero_count(), zeros);
+        assert_eq!(facts.known_nonzero_count(), nonzeros);
+        assert_eq!(facts.unknown_zero_count(), unknown);
+        assert_eq!(facts.squared_norm_zero_status(), norm);
+        let exact = vector.exact_facts();
+        assert_eq!(exact.exact_integer_count, 4 - unknown as usize);
+        assert_eq!(exact, facts.exact);
+    }
+}
+
 /// Check selected shared-scale eligibility, scheduling facts and two-dimensional arithmetic.
 ///
 /// Empty owned/borrowed constructors return None. Thirds give dot and squared norm
 /// 5/9, wedge zero, and an equal-denominator schedule without dyadic/integer/unit
 /// schedules. Manually supplied unknown-mask facts exercise accessors only. A zero
-/// view of dimension 128 uses all mask bits; greater dimensions are not tested here.
+/// view of dimension 128 uses all mask bits. A 129th lane prevents admission.
 ///
 /// The mixed reduced denominators of `(1/2,1/3)` are rejected by this constructor,
 /// although a mathematical common denominator exists. Consuming the owned components
-/// and the three-dimensional self-cross product discard their returned values.
+/// preserves coordinate order. The three-dimensional self-cross product is zero.
 #[test]
 fn generic_shared_scale_surfaces_cover_empty_wide_and_schedule_queries() {
     assert!(SharedScaleVec::<0>::from_components([]).is_none());
@@ -608,10 +768,10 @@ fn generic_shared_scale_surfaces_cover_empty_wide_and_schedule_queries() {
     assert_eq!(thirds.dot(&thirds), frac(5, 9));
     assert_eq!(thirds.squared_norm(), frac(5, 9));
     assert_eq!(thirds.wedge(&thirds), r(0));
-    let _ = thirds.clone().into_components();
+    assert_eq!(thirds.clone().into_components(), [frac(1, 3), frac(2, 3)]);
 
     let vector3 = SharedScaleVec::from_components([frac(1, 5), frac(2, 5), frac(3, 5)]).unwrap();
-    let _ = vector3.cross(&vector3);
+    assert_eq!(vector3.cross(&vector3), Vector3::zero());
 
     let view = thirds.as_view();
     assert_eq!(view.components(), [&frac(1, 3), &frac(2, 3)]);
@@ -651,20 +811,31 @@ fn generic_shared_scale_surfaces_cover_empty_wide_and_schedule_queries() {
     assert_eq!(wide.known_zero_count(), 128);
     assert!(wide.is_known_zero());
     assert_eq!(wide.facts().known_zero_mask, u128::MAX);
+    assert!(VectorSharedScaleView::from_components([&zeros[0]; 129]).is_none());
+    assert!(PointSharedScaleView::from_coordinates([&zeros[0]; 129]).is_none());
+    assert!(SharedScaleVec::from_components(from_fn::<_, 129, _>(|_| r(0))).is_none());
     assert!(VectorSharedScaleView::from_components([&frac(1, 2), &frac(1, 3)]).is_none());
 }
 
-/// Check exponent-zero domain cases and exercise selected complex arithmetic forms.
+/// Require the entire certified enclosure to lie in one open decimal interval.
+/// The fixture supplies the floor of 10^8 times the result, including for negative values. Bounds for
+/// pi, e and sqrt(2) come from Machin's formula, factorial sums and integer
+/// square root, respectively. This checks eight decimal places of the result.
+fn assert_decimal_interval(value: &Real, floor: i64) {
+    let [lower, upper] = value
+        .certified_rational_interval(-128)
+        .expect("fixture has an enclosure");
+    assert!(Rational::fraction(floor, 100_000_000).unwrap() < lower);
+    assert!(lower <= upper);
+    assert!(upper < Rational::fraction(floor + 1, 100_000_000).unwrap());
+}
+
+/// Check zero-power domain errors, exact Gaussian integer powers and ownership forms.
 ///
-/// Zero to exponent zero is NotANumber; a fresh unknown real component with zero
-/// imaginary part yields UnknownZero. Known nonzero rational, imaginary and pi bases,
-/// or an unknown real component paired with imaginary one, yield one. Powers `1..=7` and
-/// -2 of `2+i` must succeed through ordinary and checked methods, without value assertions.
-///
-/// Owned/borrowed sums, differences, negations, conjugation, norms, formatting and a
-/// caret-power result are discarded. Rational and symbolic divisions are unwrapped,
-/// not compared with independent quotients. A one-term signed product explicitly
-/// checks that a negative pi term remains -pi.
+/// The recurrence (x,y) -> (2x-y,x+2y) gives the positive powers of 2+i.
+/// The reciprocal square is (3-4i)/25. Rational operations use exact results.
+/// For (pi+i sqrt(2)) and (e+i(pi+1)), check bounded product and quotient
+/// components separately, including both ordinary and checked division.
 #[test]
 fn complex_power_status_ownership_and_symbolic_fallbacks_are_covered() {
     let zero = Complex::zero();
@@ -673,12 +844,22 @@ fn complex_power_status_ownership_and_symbolic_fallbacks_are_covered() {
     let base = Complex::new(r(2), r(1));
     assert_eq!(base.clone().powi(0).unwrap(), Complex::one());
     assert_eq!(base.clone().powi_checked(0).unwrap(), Complex::one());
-    for exponent in 1..=7 {
-        let _ = base.clone().powi(exponent).unwrap();
-        let _ = base.clone().powi_checked(exponent).unwrap();
+    for (exponent, re, im) in [
+        (1, 2, 1),
+        (2, 3, 4),
+        (3, 2, 11),
+        (4, -7, 24),
+        (5, -38, 41),
+        (6, -117, 44),
+        (7, -278, -29),
+    ] {
+        let expected = Complex::new(r(re), r(im));
+        assert_eq!(base.clone().powi(exponent).unwrap(), expected);
+        assert_eq!(base.clone().powi_checked(exponent).unwrap(), expected);
     }
-    let _ = base.clone().powi(-2).unwrap();
-    let _ = base.clone().powi_checked(-2).unwrap();
+    let reciprocal_square = Complex::new(frac(3, 25), frac(-4, 25));
+    assert_eq!(base.clone().powi(-2).unwrap(), reciprocal_square);
+    assert_eq!(base.clone().powi_checked(-2).unwrap(), reciprocal_square);
 
     let imaginary = Complex::i();
     assert_eq!(imaginary.clone().powi(0).unwrap(), Complex::one());
@@ -693,34 +874,46 @@ fn complex_power_status_ownership_and_symbolic_fallbacks_are_covered() {
     assert_eq!(unknown_complex.powi(0), Err(Problem::UnknownZero));
 
     let rhs = Complex::new(r(3), r(-4));
-    let _ = base.clone() + rhs.clone();
-    let _ = base.clone() + &rhs;
-    let _ = &base + rhs.clone();
-    let _ = &base + &rhs;
-    let _ = base.clone() - rhs.clone();
-    let _ = base.clone() - &rhs;
-    let _ = &base - rhs.clone();
-    let _ = &base - &rhs;
-    let _ = -base.clone();
-    let _ = -&base;
-    let _ = base.clone().conjugate();
-    let _ = base.norm_squared();
-    let _: Complex = r(4).into();
-    let _ = format!("{base}");
-    let _ = format!("{base:#}");
-    let _ = base.clone() ^ 6;
-    let _ = (base.clone() / r(2)).unwrap();
-    let _ = (base.clone() / &r(2)).unwrap();
+    let sum = Complex::new(r(5), r(-3));
+    let difference = Complex::new(r(-1), r(5));
+    assert_eq!(base.clone() + rhs.clone(), sum);
+    assert_eq!(base.clone() + &rhs, sum);
+    assert_eq!(&base + rhs.clone(), sum);
+    assert_eq!(&base + &rhs, sum);
+    assert_eq!(base.clone() - rhs.clone(), difference);
+    assert_eq!(base.clone() - &rhs, difference);
+    assert_eq!(&base - rhs.clone(), difference);
+    assert_eq!(&base - &rhs, difference);
+    assert_eq!(-base.clone(), Complex::new(r(-2), r(-1)));
+    assert_eq!(-&base, Complex::new(r(-2), r(-1)));
+    assert_eq!(base.clone().conjugate(), Complex::new(r(2), r(-1)));
+    assert_eq!(base.norm_squared(), r(5));
+    let real: Complex = r(4).into();
+    assert_eq!(real, Complex::new(r(4), r(0)));
+    assert_eq!(format!("{base}"), "(2 + 1i)");
+    assert_eq!(format!("{base:#}"), "(2 + 1i)");
+    assert_eq!((base.clone() ^ 6).unwrap(), Complex::new(r(-117), r(44)));
+    let half = Complex::new(r(1), frac(1, 2));
+    assert_eq!((base.clone() / r(2)).unwrap(), half);
+    assert_eq!((base.clone() / &r(2)).unwrap(), half);
 
     let symbolic_left = Complex::new(Real::pi(), Real::sqrt(r(2)).unwrap());
     let symbolic_right = Complex::new(Real::e(), Real::pi() + r(1));
-    let _ = &symbolic_left * &symbolic_right;
-    let _ = (&symbolic_left / &symbolic_right).unwrap();
-    let _ = symbolic_left
+    let product = &symbolic_left * &symbolic_right;
+    let quotient = (&symbolic_left / &symbolic_right).unwrap();
+    let checked = symbolic_left
         .clone()
         .div_checked(symbolic_right.clone())
         .unwrap();
-    let _ = symbolic_left.div_real_checked(Real::pi()).unwrap();
+    let scaled = symbolic_left.div_real_checked(Real::pi()).unwrap();
+    assert_decimal_interval(&product.re, 268_263_772);
+    assert_decimal_interval(&product.im, 1_685_542_808);
+    for value in [quotient, checked] {
+        assert_decimal_interval(&value.re, 58_662_379);
+        assert_decimal_interval(&value.im, -37_352_391);
+    }
+    assert_eq!(scaled.re, r(1));
+    assert_decimal_interval(&scaled.im, 45_015_815);
 
     let negative_first = signed_product_sum2([false], [[&Real::pi(), &r(1)]]);
     assert_eq!(negative_first, -Real::pi());
@@ -728,23 +921,28 @@ fn complex_power_status_ownership_and_symbolic_fallbacks_are_covered() {
 
 /// Exercise active-flag scalar calls and selected homogeneous-to-affine conversions.
 ///
-/// The attached near-zero sine expression retains Unknown cheap zero knowledge;
-/// asin, acos and ln results are discarded, so no particular abort or domain error
-/// is asserted. The symbolic tuple `(pi,sqrt(2),e,pi+1)` is compared with three direct
-/// native divisions, sharing the underlying scalar kernel. The rational tuple
-/// `(1/3,2/3,4/3,2/3)` has the independent expected Cartesian point `(1/2,1,2)`.
+/// The near-zero sine difference is negative. Its sign is initially unknown
+/// and the active request prevents the logarithm from deciding it. The two
+/// inverse trigonometric constructions succeed. Check their ranges after
+/// clearing the request, then retry the logarithm for the actual domain error.
+/// Check the symbolic point against direct divisions and independent bounds.
+/// The rational tuple (1/3,2/3,4/3,2/3) must give (1/2,1,2).
 /// No dispatch-count assertion proves which internal conversion path was used.
 #[test]
 fn scalar_unknown_domain_active_abort_and_projective_general_path_are_covered() {
     let mut unknown = unknown_zero();
     let active = abort_signal();
     active.store(true, Ordering::Relaxed);
-    unknown.abort(active);
+    unknown.abort(active.clone());
     assert_eq!(unknown.zero_status(), ZeroKnowledge::Unknown);
 
-    let _ = Real::asin(unknown.clone());
-    let _ = Real::acos(unknown.clone());
-    let _ = Real::ln(unknown);
+    let asin = Real::asin(unknown.clone()).unwrap();
+    let acos = Real::acos(unknown.clone()).unwrap();
+    assert_eq!(Real::ln(unknown.clone()), Err(Problem::Exhausted));
+    active.store(false, Ordering::Relaxed);
+    assert_decimal_interval(&asin, -1);
+    assert_decimal_interval(&acos, 157_079_632);
+    assert_eq!(Real::ln(unknown), Err(Problem::NotANumber));
 
     let homogeneous = HomogeneousPoint3::new(
         Real::pi(),
@@ -756,6 +954,10 @@ fn scalar_unknown_domain_active_abort_and_projective_general_path_are_covered() 
     assert_eq!(affine.x, (&homogeneous.x / &homogeneous.w).unwrap());
     assert_eq!(affine.y, (&homogeneous.y / &homogeneous.w).unwrap());
     assert_eq!(affine.z, (&homogeneous.z / &homogeneous.w).unwrap());
+
+    assert_decimal_interval(&affine.x, 75_854_699);
+    assert_decimal_interval(&affine.y, 34_146_611);
+    assert_decimal_interval(&affine.z, 65_633_732);
 
     let nondyadic = HomogeneousPoint3::new(frac(1, 3), frac(2, 3), frac(4, 3), frac(2, 3));
     assert_eq!(

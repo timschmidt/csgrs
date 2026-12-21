@@ -11,8 +11,8 @@
 //! revalidating consistency. Recompute facts after changing the represented inputs.
 //! Existing scalar cached proofs can strengthen later queries.
 //!
-//! Product-sum masks expose only the first 64 terms. Counts scan every term but cast
-//! to u32; neither mask nor count is an unlimited-size certificate. Fixed array shapes
+//! Product-sum masks expose only the first 64 terms. Counts retain the low 32 bits.
+//! The all-zero query checks the statuses directly. Fixed array shapes
 //! do not bound nested scalar work, coefficient growth, or retained memory. Expression
 //! construction uses the lattice RealKernelExt path, whose definite-zero pruning is
 //! narrower than the zero_status queries used by the fact producers.
@@ -70,8 +70,9 @@ impl ProductTerm2Facts {
 ///
 /// All-zero terms imply a zero sum, but nonzero terms may cancel. Fields and new()
 /// accept caller-provided statuses without binding them to factors or checking proofs.
-/// Masks truncate to the first 64 terms. Counts scan all TERMS statuses and cast to
-/// u32, truncating counts above u32::MAX; all_terms_known_zero inherits that limit.
+/// Masks cover the first 64 terms. Counts scan all terms and truncate above
+/// `u32::MAX`. Use [`Self::all_terms_known_zero`] to test the whole packet, or
+/// iterate over the `term_zero` field for a full-width count.
 /// An empty packet has zero masks/counts and reports all terms known zero.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ProductSum2Facts<const TERMS: usize> {
@@ -153,13 +154,17 @@ impl<const TERMS: usize> ProductSum2Facts<TERMS> {
             .count() as u32
     }
 
-    /// Compare the u32-truncated zero count, converted to usize, with TERMS.
+    /// Return true when every stored status is [`ZeroKnowledge::Zero`].
+    /// This includes the empty packet.
     ///
-    /// True for an empty array. For TERMS<=u32::MAX this tests every status; larger
-    /// all-zero arrays cannot be recognized by this count-based implementation. This
-    /// method does not detect cancellation among terms that are not individually zero.
+    /// Scans in order until a nonzero or unknown status occurs, independent of
+    /// mask and count widths. A false result leaves the sum undecided because
+    /// terms may cancel. No factor is queried again. The by-value receiver
+    /// can require a stack copy of the packet even for a boxed input.
     pub fn all_terms_known_zero(self) -> bool {
-        self.known_zero_count() as usize == TERMS
+        self.term_zero
+            .iter()
+            .all(|status| *status == ZeroKnowledge::Zero)
     }
 }
 

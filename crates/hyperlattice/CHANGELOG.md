@@ -103,6 +103,9 @@
 
 ### Fixed
 
+- `ProductSum2Facts::all_terms_known_zero` now recognizes all-zero packets
+  longer than `u32::MAX`. The count accessors retain their `u32` return type.
+
 - Shared-scale point and vector constructors decline arrays longer than 128
   coordinates. These could panic in checked builds or produce incomplete
   support masks in release builds. Lane 127 remains representable.

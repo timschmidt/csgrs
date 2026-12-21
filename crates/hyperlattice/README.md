@@ -198,6 +198,12 @@ has coincident zero corners and is not a canonical empty-set sentinel.
 These functions construct exact expressions and facts. Hyperlimit owns the
 policy that turns an orientation expression into a certified classification.
 
+`ProductSum2Facts::all_terms_known_zero` checks the whole packet, including
+terms beyond the 64-bit support masks. It returns true for an empty packet.
+A false result alone cannot decide whether the sum vanishes. Nonzero terms
+can cancel and some terms may have unknown status. The count accessors
+return only the low 32 bits. For larger counts, iterate over `term_zero`.
+
 ### Projective construction
 
 | Task | API |

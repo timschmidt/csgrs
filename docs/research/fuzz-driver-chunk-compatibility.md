@@ -1,20 +1,28 @@
 # Self-intersection fuzz-driver compiler compatibility
 
-The fixed-size coordinate iterator in
-`crates/hypercurve/fuzz/fuzz_targets/curve_self_intersection.rs` now passes
-strict Clippy on Rust 1.99 and 1.95. This changes a qualification driver,
-owned by Hypercurve under P36/P37, while preserving its P17–P19 witnesses.
-It does not change a production kernel or establish additional curve support.
+This record covers the November 2026 change to the
+[self-intersection driver](../../crates/hypercurve/fuzz/fuzz_targets/curve_self_intersection.rs)
+in `16ef9cca5995b60cb2844652392641dcf6e0a978`. The compiler versions,
+binary sizes and dispatch counts below describe that experiment.
+Hypercurve owns this qualification driver under P36/P37. The change
+preserves its P17–P19 witnesses and adds no production curve support.
 
 On parent `a1adc106811c8b4f9bb892fabb80f73c870d85d2`, strict full-bin
 Clippy reproduces `chunks_exact_to_as_chunks`. The admitted input remains
 every byte slice: the existing guard returns below nine bytes; the first
 eight bytes supply four ordered coordinate pairs; byte eight selects the
 split. Fixed array chunks are viewed as slices before the existing coordinate
-map. Every conversion, policy, geometry call, uncertainty branch and assertion
-is unchanged. The slice view preserves the previous optimized code generation.
+map. Each coordinate is `(byte % 16) - 8` in signed arithmetic. The split
+parameter is the exact ratio `(1 + (data[8] % 15)) / 16`. Later
+bytes are unused. Every conversion, policy, geometry call, uncertainty
+branch and assertion is unchanged.
 
-## Executed checks
+The callback selects `STRICT`. It skips incomplete queries, overlaps
+and parameter components. Refined and split contact counts are compared
+only when the corresponding constructions and isolated queries succeed.
+Successful replay alone cannot establish that every comparison ran.
+
+## Reported checks
 
 - Full-bin strict Clippy passes on stable Rust 1.99 and Rust 1.95.
 - Workspace formatting and diff checks pass.
@@ -34,10 +42,10 @@ is unchanged. The slice view preserves the previous optimized code generation.
   curve, 59,335 for the loop and 243,885 for retracing; short inputs record zero.
   The harness asserts the complete vector, not just these totals.
 
-The production dependency sources and manifests are unchanged. Identical
-optimized executable bytes establish unchanged executable cost for this native
-driver configuration; no cross-platform speedup, sanitizer-cost or universal
-closure claim follows. Kernel benchmarks and downstream binaries do not consume
+The production dependency sources and manifests are unchanged. The reported
+byte comparison concerns one native build. It provides no timing measurement,
+sanitizer-cost estimate or universal closure claim.
+Kernel benchmarks and downstream binaries do not consume
 this standalone fuzz source. No size exception or cumulative allowance is used.
 
 The initial array-reference candidate passed Clippy but added 128 executable
@@ -49,9 +57,14 @@ positive-event assertion caught the last error. Corrected raw extraction,
 replay and count assertions supply the accepted evidence; no assertion was
 weakened.
 
-Raw evidence is staged under
-`/tmp/interval-refactor/coordinated-ci/fuzz-chunks-*`, including command records,
-source patches, executable and section hashes, both diagnostic harnesses and
-their complete trace vectors. Coordinated stage 92 is still running and has
-not been frozen or archived. The broader workflow qualification remains open,
-including the independently reproduced Hyperdrc 120-second CPU-time failure.
+## Evidence availability
+
+The original report identified the temporary staging path
+`/tmp/interval-refactor/coordinated-ci/fuzz-chunks-*` during Stage 92.
+At that time, broader workflow qualification was open, including
+a reported Hyperdrc failure at the 120-second CPU limit.
+That path was unavailable during the December review. The source delta
+can be verified against the parent in Git. The original executables,
+section comparisons and complete trace vectors could not be independently
+verified from the available archive. Subsequent checks of the driver
+are recorded separately in the [Rustdoc audit](rustdoc-audit.md).
