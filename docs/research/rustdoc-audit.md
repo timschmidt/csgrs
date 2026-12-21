@@ -156,6 +156,39 @@ missing description. Exit 2 indicates unusable inputs or an inventory
 containing neither derived methods nor derived associated types.
 Check inlined aliases, other generated items and semantic coverage separately.
 
+### Building the WebAssembly reference with direct member prose
+
+The locked wasm-bindgen 0.2.126 generator omits descriptions on six
+members per exported type. To read the proposed descriptions directly
+on their signatures, build a local reference from the repository root.
+This uses Python 3.12 or newer, Git, Rustup nightly and a populated
+Cargo cache for the locked dependencies. Choose a new output directory
+under an existing parent.
+
+```sh
+python3 -B scripts/build-binding-docs.py /tmp/csgrs-binding-docs
+python3 -B scripts/check_rustdoc_derived.py /tmp/csgrs-binding-docs/csgrs.json /tmp/csgrs-binding-docs/csgrs
+```
+
+Open `csgrs/index.html` under that directory. The default build covers
+private and public csgrs items on the host with only the `wasm` feature
+selected. Use `--wasm` for the nightly `wasm32-unknown-unknown` target.
+Use `--public` for public csgrs HTML without the private JSON. This view
+resolves fragment-only links for the two hidden descriptor traits to
+their bundled pages. It preserves the ordinary public curve re-exports.
+Both views include internal wasm-bindgen pages for offline navigation.
+They are local audit artifacts. Delete the output after review.
+
+The [builder](../../scripts/build-binding-docs.py) verifies the cached
+crate against the lockfile and applies the [proposed generator
+patch](wasm-bindgen-rustdoc.patch) to an isolated copy. Only Rustdoc
+comment insertions are allowed. The Cargo override and build files
+are temporary. The builder checks all 96 direct descriptions, including
+the inbound safety sections, against the reviewed signatures and verifies
+their rendered trait links before retaining the tree. It leaves the
+registry, dependencies and release builds unchanged. Keep results from
+this build separate from ordinary Rustdoc coverage.
+
 ### Reading compiler and WebAssembly members
 
 Use [the companion generator](../../scripts/document_rustdoc_generated.py)
@@ -44692,6 +44725,60 @@ configurations and full workflows remain outside this focused run.
 Local evidence branch `rustdoc-mesh-evidence-20261221` at
 `461319166de23404c5227d5ed51bc9f94adda17a` retains `docs/evidence/2026-12-21-mesh-evidence`
 (62 files, 646,716 bytes, digest `819fa6fa90d794616af3bbee16269350a7321c330cc430eb8c7f936b4fa4506e`).
+
+## Direct WebAssembly member documentation (21 December 2026)
+
+At `e5427adb7c40af74ed0d418cd44d24a7490f2985`, the ordinary private
+csgrs build with only `wasm` selected still lacked 64 method and 32
+associated type descriptions across 16 exports. Reviewed the descriptor
+and vector expansions, conversion helpers and ownership transfers in
+the locked wasm-bindgen and macro-support 0.2.126 sources against
+`src/wasm/struct_abi.md`, `src/wasm/enum_abi.md` and the signature witness
+in `src/wasm/mod.rs`. This is P30, P35–P37 documentation work. No change
+to generated runtime bindings, the dependency graph or the release build.
+
+Documenting the six external trait definitions alone left direct JSON
+unchanged and sent readers elsewhere for the unsafe preconditions.
+The [local reference](#building-the-webassembly-reference-with-direct-member-prose)
+uses `docs/research/wasm-bindgen-rustdoc.patch` to document the generated
+class and numeric enum implementations. On Rust 1.100.0 the direct count
+rose from 1,845 to 1,941 of 2,479. Apart from the 96 descriptions and
+external artifact paths the two JSON reports matched. Ordinary builds
+retain all 96 gaps until the generator itself supplies the prose.
+
+Read and tested `scripts/build-binding-docs.py` and the complete patch.
+Git silently skipped an edit in a nested checkout. The builder isolates
+patch application and checks for comment-only insertions. Public
+descriptor links lacked their trait paths. Enabling hidden items
+throughout suppressed the inlined curve pages, including circle.
+The builder retains internal dependency pages, rebuilds the requested
+csgrs view, resolves only the affected public links and tests public
+exports. All 482 public csgrs page paths matched the ordinary host set
+on the host and wasm32-unknown-unknown.
+
+Revisited `scripts/document_rustdoc_generated.py` and the affected
+`scripts/test-rustdoc-fields.py` fixtures. Ten altered method signatures
+previously accepted supplemental prose. The checks now verify descriptor
+arguments and results, array element identity, ownership and associated
+type direction. All ten probes were rejected. Added regressions for
+signature changes, nested Git roots, executable edits, fragment links,
+ambiguous references and absent or repeated destination anchors.
+
+Nightly host and wasm32-unknown-unknown public and private builds each
+verified the 96 direct descriptions and local trait destinations,
+including 16 inbound safety sections. Both private runs checked 388
+fields, 486 derived methods and 148 derived associated types with zero
+rendered gaps. Of those members 538 still rely on inherited descriptions.
+The two private item reports and generated references matched. The
+ordinary and separately annotated reports retained identical gaps.
+All 36 field and attribution tests passed in normal and optimized
+Python, along with 16 scope tests, six expansion tests and workspace
+formatting. Other features, hidden compiler checks and full workflows
+are outside this run. No upstream submission or hosted deployment.
+
+Local evidence branch `rustdoc-binding-prose-20261221` at
+`ee293d10cb625297252361231447a72b534f3e67` retains `docs/evidence/2026-12-21-binding-prose`
+(79 files, 639,135 bytes, digest `03b417bbf77f9b64d50f702ae4c370c0684a219aa4173d11214dd4a9be8986ac`).
 
 ## Next work
 

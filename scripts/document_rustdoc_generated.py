@@ -199,22 +199,51 @@ def publish_copy(root, destination, annotations):
         copy.rename(destination)
 
 
-def check_binding(paths, trait, name, body):
-    """Reject changes to conversion safety or the boxed JavaScript value ABI."""
+def boxed_slice_element(paths, ty):
+    """Resolve the element of Box<[T]> by definition, independent of re-export spelling."""
+    box = ty["resolved_path"]
+    args = box["args"]["angle_bracketed"]
+    if paths[str(box["id"])]["path"] != ["alloc", "boxed", "Box"] or args["constraints"]:
+        raise ValueError("expected an owned array")
+    argument, = args["args"]
+    return str(argument["type"]["slice"]["resolved_path"]["id"])
+
+
+def check_binding(paths, trait, name, body, *, owner=None):
+    """Check each descriptor and both directions of the owned-array conversion."""
     if name != "Abi":
-        if body["function"]["header"]["is_unsafe"] != (name == "vector_from_abi"):
+        function = body["function"]
+        header = function["header"]
+        inbound = name == "vector_from_abi"
+        if header["is_unsafe"] != inbound:
             raise ValueError(f"changed binding safety for {name}")
+        try:
+            sig = function["sig"]
+            valid = header["abi"] == "Rust" and not header["is_async"] and not sig["is_c_variadic"]
+            if name in ("describe", "describe_vector"):
+                valid = valid and sig["inputs"] == [] and sig["output"] is None
+            else:
+                (_, source), = sig["inputs"]
+                array, abi = (sig["output"], source) if inbound else (source, sig["output"])
+                projection = abi["qualified_path"]
+                valid = (
+                    valid and boxed_slice_element(paths, array) == owner
+                    and projection["name"] == "Abi"
+                    and projection["self_type"] == {"generic": "Self"}
+                    and paths[str(projection["trait"]["id"])]["path"] == trait.split("::")
+                )
+        except (KeyError, TypeError, ValueError):
+            valid = False
+        if not valid:
+            raise ValueError(f"unexpected binding signature for {trait}::{name}")
         return
     conversion = "FromWasmAbi" if trait == VECTOR + "FromWasmAbi" else "IntoWasmAbi"
     try:
         projection = body["assoc_type"]["type"]["qualified_path"]
-        box = projection["self_type"]["resolved_path"]
-        argument, = box["args"]["angle_bracketed"]["args"]
-        value = argument["type"]["slice"]["resolved_path"]
+        value = boxed_slice_element(paths, projection["self_type"])
         valid = (
             projection["name"] == "Abi"
-            and paths[str(box["id"])]["path"] == ["alloc", "boxed", "Box"]
-            and paths[str(value["id"])]["path"] == ["wasm_bindgen", "JsValue"]
+            and paths[value]["path"] == ["wasm_bindgen", "JsValue"]
             and paths[str(projection["trait"]["id"])]["path"]
             == ["wasm_bindgen", "convert", "traits", conversion]
         )
@@ -256,12 +285,13 @@ def binding_note(kind, trait, name):
 
 
 def binding_version():
-    """Require review before using the conversion notes for a new generator."""
+    """Require the reviewed binding versions and return the locked generator checksum."""
     lock = Path(__file__).resolve().parents[1] / "Cargo.lock"
     packages = tomllib.loads(lock.read_text(encoding="utf-8"))["package"]
     for name in ("wasm-bindgen", "wasm-bindgen-macro-support"):
         if [p["version"] for p in packages if p["name"] == name] != ["0.2.126"]:
             raise ValueError(f"review generated member documentation for {name}")
+    return next(p["checksum"] for p in packages if p["name"] == "wasm-bindgen-macro-support")
 
 
 def crate_notes(report, root, annotations):
@@ -307,7 +337,7 @@ def crate_notes(report, root, annotations):
                 else:
                     if info["path"][1] != "wasm":
                         raise ValueError(f"{title} outside the reviewed bindings")
-                    check_binding(report["paths"], trait, name, member["inner"])
+                    check_binding(report["paths"], trait, name, member["inner"], owner=owner)
                     note = binding_note(info["kind"], trait, name)
                 if annotations is not None:
                     annotations[Path(crate) / page].append((

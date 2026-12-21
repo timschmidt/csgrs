@@ -10,7 +10,7 @@ import tempfile
 import unittest
 
 from check_rustdoc_derived import check_pages, derived_methods
-from document_rustdoc_generated import binding_note, check_binding, eq_fields, reference
+from document_rustdoc_generated import DESCRIBE, VECTOR, binding_note, check_binding, eq_fields, reference
 from check_rustdoc_fields import field_coverage
 from check_rustdoc_html import check_introduction
 from check_rustdoc_items import item_coverage
@@ -584,6 +584,86 @@ class DerivedMethodTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "representation"):
             check_binding({}, trait, "Abi", {"assoc_type": {"type": {"primitive": "u32"}}})
 
+    def test_descriptor_notes_require_no_arguments_or_return_value(self):
+        """Descriptor emission cannot explain an API that returns a value or consumes input."""
+        for trait, name in [(DESCRIBE, "describe"), (DESCRIBE + "Vector", "describe_vector")]:
+            function = {"header": {"is_unsafe": False, "abi": "Rust", "is_async": False},
+                        "sig": {"inputs": [], "output": None, "is_c_variadic": False}}
+            check_binding({}, trait, name, {"function": function})
+            for part, value in [("output", {"primitive": "u32"}), ("inputs", [["x", {}]])]:
+                changed = dict(function, sig={**function["sig"], part: value})
+                with self.subTest(name=name, part=part), self.assertRaisesRegex(ValueError, "signature"):
+                    check_binding({}, trait, name, {"function": changed})
+
+    def test_binding_pages_require_local_trait_destinations(self):
+        """A fragment-only link or missing trait anchor cannot certify a descriptor."""
+        builder = runpy.run_path(str(Path(__file__).with_name("build-binding-docs.py")))
+        verify = builder["verify_bindings"]
+        self.report["paths"]["7"]["path"] = DESCRIBE.split("::")
+        item = self.report["index"]["3"]
+        item.update(name="describe", docs="Emit the type descriptor.")
+        item["inner"]["function"] = {
+            "header": {"is_unsafe": False, "abi": "Rust", "is_async": False},
+            "sig": {"inputs": [], "output": None, "is_c_variadic": False},
+        }
+        trait = "wasm_bindgen/describe/trait.WasmDescribe.html"
+        section = '<section id="impl-WasmDescribe-for-Root"></section>' + (
+            self.method.replace('class="method trait-impl"', 'class="method trait-impl" id="method.describe"')
+            .replace('../core/cmp/trait.PartialEq.html#tymethod.eq', f'../../{trait}#tymethod.describe')
+            .replace('>eq</a>', '>describe</a>'))
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            page = root / "geometry/root/enum.Root.html"
+            page.parent.mkdir(parents=True)
+            target = root / trait
+            target.parent.mkdir(parents=True)
+            fragment = section.replace(f"../../{trait}", "")
+            page.write_text(fragment * 2)
+            with self.assertRaisesRegex(ValueError, "ambiguous descriptor"):
+                builder["link_descriptors"](self.report, root / "geometry")
+            page.write_text(fragment)
+            with self.assertRaisesRegex(ValueError, "expected one documented"):
+                verify(self.report, root / "geometry")
+            builder["link_descriptors"](self.report, root / "geometry")
+            self.assertEqual(page.read_text(), section)
+            for count in [0, 2]:
+                target.write_text('<section id="tymethod.describe"></section>' * count)
+                with self.assertRaisesRegex(ValueError, "trait destination"):
+                    verify(self.report, root / "geometry")
+            target.write_text('<section id="tymethod.describe"></section>')
+            # This single valid definition cannot represent all 16 binding families.
+            with self.assertRaisesRegex(ValueError, "binding exports"):
+                verify(self.report, root / "geometry")
+
+    def test_conversion_notes_require_owned_elements_and_direction(self):
+        """Preserving safety and Abi alone cannot prove the ownership or conversion direction."""
+        paths = {"1": {"path": ["alloc", "boxed", "Box"]},
+                 "2": {"path": (VECTOR + "FromWasmAbi").split("::")},
+                 "3": {"path": (VECTOR + "IntoWasmAbi").split("::")}}
+        element = {"resolved_path": {"id": 4}}
+        args = {"angle_bracketed": {"args": [{"type": {"slice": element}}], "constraints": []}}
+        boxed = {"resolved_path": {"id": 1, "args": args}}
+        for inbound, name in [(True, "vector_from_abi"), (False, "vector_into_abi")]:
+            direction = 2 if inbound else 3
+            trait = "::".join(paths[str(direction)]["path"])
+            projection = {"name": "Abi", "self_type": {"generic": "Self"}, "trait": {"id": direction}}
+            abi = {"qualified_path": projection}
+            source, target = (abi, boxed) if inbound else (boxed, abi)
+            header = {"is_unsafe": inbound, "abi": "Rust", "is_async": False}
+            sig = {"inputs": [["x", source]], "output": target, "is_c_variadic": False}
+            function = {"header": header, "sig": sig}
+            check_binding(paths, trait, name, {"function": function}, owner="4")
+            for change in [dict(inputs=[]), dict(output={"primitive": "bool"}),
+                           dict(inputs=[["x", target]], output=source)]:
+                changed = dict(function, sig={**sig, **change})
+                with self.subTest(name=name, change=change), self.assertRaisesRegex(ValueError, "signature"):
+                    check_binding(paths, trait, name, {"function": changed}, owner="4")
+            with self.assertRaisesRegex(ValueError, "signature"):
+                check_binding(paths, trait, name, {"function": function}, owner="5")
+            projection["trait"]["id"] = 3 if inbound else 2
+            with self.assertRaisesRegex(ValueError, "signature"):
+                check_binding(paths, trait, name, {"function": function}, owner="4")
+
     def test_private_derivations_required(self):
         """An empty selection or public-only report cannot certify private coverage."""
         self.report["includes_private"] = False
@@ -593,6 +673,33 @@ class DerivedMethodTests(unittest.TestCase):
         self.report["index"]["2"]["attrs"] = []
         with self.assertRaisesRegex(ValueError, "no automatically derived"):
             derived_methods(self.report)
+
+
+class BindingBuildTests(unittest.TestCase):
+    """The optional Rustdoc build must change only comments in the disposable source."""
+
+    def test_generator_nested_in_a_checkout(self):
+        """Git must apply the patch inside the copied crate even below a repository root."""
+        builder = runpy.run_path(str(Path(__file__).with_name("build-binding-docs.py")))
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            subprocess.run(["git", "init", "--quiet", root], check=True)
+            generator = root / "work" / "generator"
+            source = generator / "src/codegen.rs"
+            source.parent.mkdir(parents=True)
+            patch = root / "docs.patch"
+            original = "impl Descriptor {\n    fn describe() {}\n}\n"
+            for addition in ["/// Emit the descriptor.", "fn extra() {}"]:
+                source.write_text(original)
+                patch.write_text("--- a/src/codegen.rs\n+++ b/src/codegen.rs\n@@ -1,3 +1,4 @@\n"
+                                 f" impl Descriptor {{\n+                {addition}\n"
+                                 "     fn describe() {}\n }\n")
+                if addition.startswith("///"):
+                    builder["apply_prose"](generator, patch)
+                    self.assertIn(addition, source.read_text())
+                else:
+                    with self.assertRaisesRegex(ValueError, "unexpected change"):
+                        builder["apply_prose"](generator, patch)
 
 
 class FieldCoverageTests(unittest.TestCase):
