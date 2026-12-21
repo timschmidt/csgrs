@@ -1,5 +1,13 @@
 # Exact decimal SVG path ingress — 8 November 2026
 
+**Later qualification.** The [evidence index](../evidence-archive.md)
+records publication of the corrected `29d8b8ce69` in
+`2026-11-08-svg-decimal-final-main-qualification`. The pending gate
+below describes the earlier admission. Subsequent work covered
+[transforms](svg-exact-transforms-2026-11-09.md),
+[paint](svg-exact-paint-2026-11-09.md) and
+[native attributes](svg-exact-native-attributes-2026-11-09.md).
+
 The D03 continuation starts at published main
 `157c29e0601f390eb7bccc787aa6226494e450f6`. Hypercurve owns standard SVG
 path-data ingress; CSGRS and the prospective comparison adapter consume its

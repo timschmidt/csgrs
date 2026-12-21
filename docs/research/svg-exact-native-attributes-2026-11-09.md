@@ -1,5 +1,12 @@
 # Exact native SVG primitive coordinates — 9 November 2026
 
+**Later qualification.** The [archive index](../evidence-archive.md)
+lists `2026-11-09-svg-numeric-ingress` for combined paint and primitive
+validation and `2026-11-09-svg-rectangle-main-qualification` for
+publication of `9490c8bb0d`. The exact rectangle contract applies to
+unrounded corners. The [sampling checks](svg-circle-ellipse-validation-2026-11-10.md)
+describe the separate circle and ellipse boundary.
+
 Hypercurve owns line-attribute and point-list numeric ingress, P1, P6, P12,
 P17–P19, P25, P27 and P39. Three maintained witnesses fail at runtime against
 unchanged production `a8b2392180`: line and polyline endpoints differ from

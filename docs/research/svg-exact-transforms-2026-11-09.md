@@ -1,5 +1,13 @@
 # Exact SVG transform ingress — 9 November 2026
 
+**Later qualification.** The [evidence index](../evidence-archive.md)
+records the publication of `a8b2392180` under
+`2026-11-09-svg-transform-main-qualification`. This preserves the
+scope of the transform results below. The later
+[paint](svg-exact-paint-2026-11-09.md) and
+[primitive](svg-exact-native-attributes-2026-11-09.md) admissions have
+their own controls.
+
 Hypercurve owns SVG numeric ingress and composition; the existing transform,
 incidence and region arrangement kernels own geometry. The affected contracts
 are P1, P2, P6, P12, P17–P20, P25, P27 and P39. This is a correctness extension.

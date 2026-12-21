@@ -6,6 +6,12 @@ without storing independent scalar coordinates. The caller still needs all
 visits on the target curve, including other spans and selected endpoints.
 
 The original hard NURBS pair has one trim-only fillet of radius `1/2`.
+Each clamped cubic span has weights `[1, 2, 2, 1]`. At parameter `1/2`,
+the two spans pass through `(−1/2, 53/14)` and `(6, 48/7)` respectively.
+The [source and replay tests](../../crates/hypercurve/tests/hypercurve_open_path_compositions.rs)
+check the weights before export and the two points after import. The
+[fillet replay](parallel-normal-svg-replay-2026-11-11.md) also checks
+the generated contacts.
 Independent exact certificates bound both contact parameters and prove that
 each original span is injective. On `30ea60023a`, the generated fillet's
 endpoints replay as strict zero-distance evaluations of the original rational

@@ -1774,12 +1774,25 @@ fn path_geometry(
     geometry_from_paths(&paths, &paths, context)
 }
 
-/// Parses a complete SVG document with default projection and sampling options.
+/// Parse a complete document with one `<svg>` root and default sampling and replay limits.
+///
+/// For bare path commands use [`parse_svg_path_data`]. See
+/// [`import_svg_document_with_options`] for document and visibility checks.
 pub fn import_svg_document(document: &str) -> SvgResult<SvgGeometry2> {
     import_svg_document_with_options(document, SvgOptions::default())
 }
 
 /// Imports supported elements in user coordinates with explicit sampling and replay limits.
+///
+/// Require one `<svg>` root and matching element names, including hidden
+/// elements. Missing or extra roots, text outside the root and mismatched
+/// or unfinished tags return [`SvgError::MalformedInput`]. Self-closing
+/// groups and SVG elements undergo the same style and transform checks
+/// as paired tags. No partial geometry is returned. These checks operate
+/// on parser events and do not establish full XML or SVG conformance.
+/// Open names borrow the input and use temporary storage proportional to
+/// nesting depth. Extension limits do not bound document depth or total work.
+///
 /// Visible ordinary filled paths require explicit closure. Nested viewport transforms,
 /// clipping and masks are unsupported. See the module for sampled primitive fidelity.
 pub fn import_svg_document_with_options(
@@ -1787,54 +1800,75 @@ pub fn import_svg_document_with_options(
     options: SvgOptions,
 ) -> SvgResult<SvgGeometry2> {
     use svg::node::element::tag;
-    use svg::node::element::tag::Type::{Empty, End, Start};
+    use svg::node::element::tag::Type::{End, Start};
     use svg::parser::Event;
 
     let options = options.validate()?;
     let mut contexts = vec![StyleContext::default()];
+    // Only groups and SVG viewports own inherited styles. Track every
+    // opening tag separately so an unrelated end tag cannot pop a style.
+    let mut elements = Vec::new();
+    let mut saw_root = false;
     let mut output = SvgGeometry2::empty();
+    let document = document.strip_prefix('\u{feff}').unwrap_or(document);
     for event in svg::read(document)? {
-        let Event::Tag(name, kind, attrs) = event else {
-            if let Event::Error(error) = event {
-                return Err(error.into());
+        let (name, kind, attrs) = match event {
+            Event::Tag(name, kind, attrs) => (name, kind, attrs),
+            Event::Error(error) => return Err(error.into()),
+            Event::Text(_) if elements.is_empty() => {
+                return Err(SvgError::MalformedInput("text outside the SVG root".into()));
             }
-            continue;
+            _ => continue,
         };
-        if matches!(name, tag::Group | tag::SVG) {
-            match kind {
-                Start => {
-                    if name == tag::SVG
-                        && contexts.len() > 1
-                        && ["x", "y", "viewBox", "preserveAspectRatio"]
-                            .iter()
-                            .any(|attribute| attrs.contains_key(*attribute))
-                    {
-                        return Err(SvgError::Unsupported(
-                            "nested SVG viewport transforms".into(),
-                        ));
-                    }
-                    let parent = contexts.last().cloned().ok_or_else(|| {
-                        SvgError::MalformedInput("style context stack is empty".into())
-                    })?;
-                    contexts.push(apply_style(parent, &attrs)?);
-                }
-                End => {
-                    if contexts.len() > 1 {
-                        contexts.pop();
-                    }
-                }
-                Empty => {}
+        let container = matches!(name, tag::Group | tag::SVG);
+        if kind == End {
+            if elements.pop() != Some(name) {
+                return Err(SvgError::MalformedInput(format!(
+                    "unmatched closing tag </{name}>"
+                )));
+            }
+            if container {
+                contexts.pop();
             }
             continue;
         }
-        if matches!(kind, End) || matches!(name, tag::Description | tag::Title) {
+        if elements.is_empty() {
+            if saw_root || name != tag::SVG {
+                return Err(SvgError::MalformedInput(
+                    "expected a single <svg> root".into(),
+                ));
+            }
+            saw_root = true;
+        }
+        if kind == Start {
+            elements.push(name);
+        }
+        if matches!(name, tag::Description | tag::Title) {
             continue;
+        }
+        if name == tag::SVG
+            && contexts.len() > 1
+            && ["x", "y", "viewBox", "preserveAspectRatio"]
+                .iter()
+                .any(|attribute| attrs.contains_key(*attribute))
+        {
+            return Err(SvgError::Unsupported(
+                "nested SVG viewport transforms".into(),
+            ));
         }
         let parent = contexts
             .last()
             .cloned()
             .ok_or_else(|| SvgError::MalformedInput("style context stack is empty".into()))?;
         let context = apply_style(parent, &attrs)?;
+        if container {
+            // Self-closing containers validate the same attributes but have
+            // no children that can inherit the resulting context.
+            if kind == Start {
+                contexts.push(context);
+            }
+            continue;
+        }
         // Validate paths and primitive attributes before selecting empty
         // geometry. The handlers skip transforms and arrangement when hidden.
         if !context.visible()
@@ -1946,6 +1980,14 @@ pub fn import_svg_document_with_options(
                 }
             };
         output.append(shape)?;
+    }
+    if let Some(name) = elements.last() {
+        return Err(SvgError::MalformedInput(format!(
+            "unclosed element <{name}>"
+        )));
+    }
+    if !saw_root {
+        return Err(SvgError::MalformedInput("missing <svg> root".into()));
     }
     Ok(output)
 }

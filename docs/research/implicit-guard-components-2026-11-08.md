@@ -112,8 +112,10 @@ invariance. The original record remains immutable. The
 [common-section follow-up](implicit-shared-sections-2026-11-08.md) provides new,
 nonempty recorded comparisons against published main.
 
-The unchanged nonconstant `(D,D^2)/1` census still completes its first four
-cases and returns `Unsupported` for the unselected shared-component case.
+At this revision the nonconstant `(D,D^2)/1` census completed its first
+four cases and returned `Unsupported` for the unselected common component.
+The [subsequent section proof](implicit-shared-sections-2026-11-08.md)
+completes all five. Its fifth result is an empty set of parameter visits.
 General constancy recognition, nonconstant sections, algebraic guard coefficient
 fields, filled operation closure, total work, coefficient/system growth and
 memory/cancellation bounds remain open. Configured degree and counted-work

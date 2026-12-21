@@ -83,9 +83,12 @@ Its local parent is the unchanged pending BRep evidence payload. The
 availability. Compiled binaries and third-party package bytes are excluded.
 The separate evidence repository still needs explicit publication authorization.
 
-Direct native spatial NURBS mixed inverse queries, punctured selected implicit
-branches, general continuous overlap assembly, arrangements and solid closure
-remain incomplete. All BRep work packages remain open or in progress. The
+At this checkpoint direct native NURBS inverses and punctured implicit
+branches were open. The [native NURBS extension](native-nurbs-components-2026-11-07.md)
+subsequently recovered constant spans and isolated visits on the original
+knot chart. The [guard extension](implicit-guard-components-2026-11-08.md)
+retains excluded parameters for selected constant images. General
+continuous overlap assembly, arrangements and solid closure remain open. The
 [support matrix](../../crates/hyperbrep/docs/SUPPORT_MATRIX.md) and
 [implementation ledger](../../crates/hyperbrep/docs/IMPLEMENTATION_STATUS.json)
 retain the distinction between target coverage and demonstrated completion.

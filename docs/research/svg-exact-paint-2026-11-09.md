@@ -1,5 +1,11 @@
 # Exact SVG paint selection — 9 November 2026
 
+**Evidence location.** The build directories below describe the
+original runs. The [archive index](../evidence-archive.md) now lists
+`2026-11-09-svg-numeric-ingress` for the combined paint and native
+attribute work. For self-closing containers and document structure,
+see the [later import requirements](../MIGRATIONS.md#complete-svg-documents-2026-12-20).
+
 Hypercurve owns numeric SVG paint ingress and geometry selection. The affected
 contracts are P1, P6, P8–P9, P12, P17–P19, P25, P27 and P39. This is a
 correctness extension; the existing curve, arrangement and native replay

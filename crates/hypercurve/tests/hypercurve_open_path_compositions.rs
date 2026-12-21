@@ -1307,6 +1307,45 @@ fn filleted_nurbs_seed() -> Seed {
     }
 }
 
+/// The seed numerator six gives inner weights two. At t = 1/2 the
+/// weighted Bernstein coefficients are proportional to [1, 6, 6, 1],
+/// so each chord midpoint moves vertically by 6/7 of its control bow.
+/// Check both exact images after native SVG replay under each policy.
+#[cfg(feature = "svg")]
+#[test]
+fn nurbs_fillet_sources_replay_their_weighted_midpoints() {
+    use hypercurve::{
+        CurveCertainty, SvgError, SvgGeometry2, export_svg_document, import_svg_document,
+    };
+
+    for policy in [STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let outcome = support::under(&policy, || {
+            let path = seed_path(&filleted_nurbs_seed());
+            let geometry = SvgGeometry2::new(CurveRegion2::empty(), Vec::new(), vec![path]);
+            let document = export_svg_document(&geometry)?;
+            let replay = import_svg_document(&document)?;
+            assert!(replay.region().is_empty() && replay.wires().is_empty());
+            let [path] = replay.paths() else {
+                panic!("expected the authored pair in a single stroke");
+            };
+            let expected = [
+                Point2::new(fraction(-1, 2), fraction(53, 14)),
+                Point2::new(integer(6), fraction(48, 7)),
+            ];
+            assert_eq!(path.curves().len(), expected.len());
+            for (span, midpoint) in path.curves().iter().zip(expected) {
+                assert_eq!(span.family(), hypercurve::CurveFamily2::Nurbs);
+                let image = span.point_at(&fraction(1, 2).into()).unwrap();
+                assert!(image.coincides_with(&midpoint.into()).unwrap());
+            }
+            assert_eq!(export_svg_document(&replay)?, document);
+            Ok::<_, SvgError>(())
+        })
+        .unwrap();
+        assert_eq!(outcome.certainty, CurveCertainty::Certified);
+    }
+}
+
 /// A round stroke of a filleted NURBS/NURBS path (inner weight 2). Regularizing
 /// the stroke bands isolates the round join's selected-fiber intersections
 /// with the neighbouring parallel; the fillet's tangent junction leaves a

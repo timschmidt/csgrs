@@ -56,6 +56,10 @@ fn map_svg_error(error: SvgError) -> IoError {
 /// supported syntax, paint selection, transforms and admission remain Hypercurve's
 /// responsibility. This is geometry import, not preservation of the SVG DOM or styling.
 ///
+/// Supply one complete `<svg>` root. Missing, extra or mismatched elements
+/// return [`IoError::MalformedInput`] even after valid geometry. Hidden and
+/// self-closing groups still undergo style and transform validation.
+///
 /// Versioned `data-hypercurve-path` definitions are decoded and validated before
 /// use, including when hidden or unused. Ordinary hidden paths still require
 /// valid command syntax. Native topology/replay uses strict decisions. Standard

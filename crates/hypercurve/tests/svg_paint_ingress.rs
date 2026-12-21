@@ -350,11 +350,14 @@ fn svg_hidden_native_primitives_validate_before_empty_selection() {
                 "<line x2=\"NaN\"/>",
                 "<line x2=\"1e400\"/>",
                 "<line x1=\".1\" x2=\".1\"/>",
+                "<polygon/>",
+                "<polyline/>",
                 "<polygon points=\".1 .2 .4\"/>",
                 "<polygon points=\"0,0 1,1\"/>",
                 "<polyline points=\"0,0 1e400,0\"/>",
                 "<polyline points=\"0,0 1\"/>",
                 "<polyline points=\"0,0 0,0\"/>",
+                "<polyline points=\"0,0 1,1 0,0\"/>",
             ] {
                 for document in [
                     format!("<svg {hidden}>{primitive}</svg>"),
@@ -394,5 +397,149 @@ fn svg_hidden_native_primitives_validate_before_empty_selection() {
                 assert_eq!(outcome.certainty, CurveCertainty::Certified);
             }
         }
+    }
+}
+
+/// A document needs one complete SVG root. Never return geometry from a
+/// well-formed prefix when another element or unmatched end tag follows it.
+#[test]
+fn svg_document_requires_one_complete_root() {
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for document in [
+            "",
+            "<!-- no drawing -->",
+            "<g/>",
+            r#"<path d="M0 0h1v1h-1z"/>"#,
+            "<svg>",
+            "<svg/><svg/>",
+            "text<svg/>",
+            "<svg/>text",
+            r#"<svg><rect width="1" height="1"/></svg><g/>"#,
+            r#"<svg><rect width="1" height="1"/>"#,
+            r#"<svg><rect width="1" height="1"/></svg"#,
+        ] {
+            assert!(
+                matches!(support::under(&policy, || import_svg_document(document)),
+                    Err(SvgError::MalformedInput(detail)) if !detail.is_empty()),
+                "{document:?}"
+            );
+        }
+    }
+}
+
+/// Closing tags must match the innermost opening even for unpainted
+/// elements, annotations and hidden elements outside the supported subset.
+#[test]
+fn svg_document_pairs_every_element_before_publishing() {
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for document in [
+            "<svg><g></svg></g>",
+            "<svg></g></svg>",
+            "<svg></svg></svg>",
+            "<svg><g/></g></svg>",
+            "<svg><title></desc></svg>",
+            r#"<svg><g opacity="0"><path d="M0 0"></g></path></svg>"#,
+            r#"<svg><g display="none"><other></g></svg>"#,
+            r#"<svg><rect width="1" height="1"></path></svg>"#,
+            r#"<svg><g visibility="hidden"></svg><rect width="1" height="1"/></g>"#,
+        ] {
+            assert!(
+                matches!(support::under(&policy, || import_svg_document(document)),
+                    Err(SvgError::MalformedInput(detail)) if !detail.is_empty()),
+                "{document}"
+            );
+        }
+    }
+}
+
+/// Empty tags and explicit start/end pairs must impose identical paint,
+/// transform and viewport checks even if the parent suppresses all drawing.
+#[test]
+fn svg_document_checks_self_closing_containers() {
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for (name, attribute, unsupported) in [
+            ("g", r#"opacity="-1e-400""#, false),
+            ("g", r#"style="stroke-width:-1e-400""#, false),
+            ("g", r#"style="fill-opacity""#, false),
+            ("svg", r#"fill-rule="unknown""#, false),
+            ("svg", r#"fill-opacity="101%""#, false),
+            ("svg", r#"transform="translate(1 2 3)""#, false),
+            ("g", r#"mask="url(#mask)""#, true),
+            ("svg", r#"viewBox="0 0 1 1""#, true),
+            ("svg", r#"preserveAspectRatio="none""#, true),
+        ] {
+            for tag in [
+                format!("<{name} {attribute}/>"),
+                format!("<{name} {attribute}></{name}>"),
+            ] {
+                let document = format!(r#"<svg opacity="0">{tag}</svg>"#);
+                let error = support::under(&policy, || import_svg_document(&document)).unwrap_err();
+                assert!(
+                    matches!(
+                        (&error, unsupported),
+                        (SvgError::MalformedInput(_), false) | (SvgError::Unsupported(_), true)
+                    ),
+                    "{document}: {error}"
+                );
+            }
+        }
+    }
+}
+
+/// Self-closing siblings cannot change the active paint or transform.
+/// Keep the enclosing transform for the square and restore it after a group.
+#[test]
+fn svg_document_restores_parent_style_after_empty_elements() {
+    let document = concat!(
+        "\u{feff}<?xml version=\"1.0\"?>\n<!-- before -->",
+        r#"<svg transform="translate(2 0)"><title>Square</title>"#,
+        r#"<g transform="translate(7)" opacity="0"/><svg display="none"/>"#,
+        r#"<g visibility="hidden"><path d="M0 0"></path></g>"#,
+        r#"<rect width="1" height="1"></rect></svg><!-- after -->"#,
+    );
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let outcome = support::under(&policy, || {
+            let square = import_svg_document(document)?;
+            let text = export_svg_document(&square)?;
+            let restored = import_svg_document(&text)?;
+            assert_eq!(export_svg_document(&restored)?, text);
+            // A self-closing group must not hide a later open fill.
+            assert!(matches!(
+                import_svg_document(r#"<svg><g display="none"/><path d="M0 0H1V1"/></svg>"#),
+                Err(SvgError::Geometry(detail)) if detail.contains("open subpath")
+            ));
+            let expected = expected_rectangle([2.into(), 0.into(), 3.into(), 1.into()]);
+            for geometry in [square, restored] {
+                assert!(geometry.wires().is_empty() && geometry.paths().is_empty());
+                assert!(
+                    geometry
+                        .region()
+                        .boolean_region(&expected, BooleanOp::Xor)
+                        .unwrap()
+                        .is_empty()
+                );
+            }
+            for empty in [
+                "<svg/>",
+                "<svg></svg>",
+                "<svg><g/><svg/></svg>",
+                r#"<svg><g style="color:black;display:none"><rect width="1" height="1"/></g></svg>"#,
+            ] {
+                let geometry = import_svg_document(empty)?;
+                assert!(geometry.is_empty());
+                assert!(
+                    geometry
+                        .region()
+                        .boolean_region(&expected, BooleanOp::Union)
+                        .unwrap()
+                        .boolean_region(&expected, BooleanOp::Xor)
+                        .unwrap()
+                        .is_empty()
+                );
+            }
+            Ok::<_, SvgError>(())
+        })
+        .unwrap();
+        assert_eq!(outcome.certainty, CurveCertainty::Certified);
     }
 }

@@ -63485,6 +63485,106 @@ Local evidence branch `rustdoc-radix-audit-20261220` at
 `a780c2e52587a92d41a71a1c0a7c811389568549` retains `docs/evidence/2026-12-20-radix-audit`
 (71 files, 1,554,225 bytes, digest `dbdf61578d37f8c44597851d7450e721762471f068ce59cb622e7050e57440cc`).
 
+## SVG document admission, NURBS weights and inverse components (20 December 2026)
+
+Reviewed these records against parent `59a21f677a5ce9330dc8f8db55f4ea2ff525ee71`,
+their historical source revisions and the related implementations and
+tests (P6, P12, P15, P17–P20, P25–P27, P35–P37, P39).
+
+- `docs/research/svg-decimal-ingress-2026-11-08.md`
+- `docs/research/svg-exact-transforms-2026-11-09.md`
+- `docs/research/svg-exact-paint-2026-11-09.md`
+- `docs/research/svg-exact-native-attributes-2026-11-09.md`
+- `docs/research/svg-circle-ellipse-validation-2026-11-10.md`
+- `docs/research/svg-hidden-path-validation-2026-11-10.md`
+- `docs/research/integration-and-dispositions-2026-11-11.md`
+- `docs/research/nurbs-retained-contact-incidence-2026-11-10.md`
+- `docs/research/parallel-normal-svg-replay-2026-11-11.md`
+- `docs/research/selected-rational-svg-replay-2026-11-10.md`
+- `docs/research/spatial-parameter-components-2026-11-07.md`
+- `docs/research/native-nurbs-components-2026-11-07.md`
+- `docs/research/implicit-guard-components-2026-11-08.md`
+- `docs/research/implicit-shared-sections-2026-11-08.md`
+
+**Document admission.** The parent passed the earlier controls but
+accepted all five malformed probe documents, three with nonempty
+output. Three new owner tests failed and the valid nesting test passed.
+The adapter also accepted negative opacity on a hidden self-closing
+group. In `crates/hypercurve/src/svg.rs` track every open name, allowing
+a style pop only for the matching container. Require one complete SVG
+root and reject outside text after accepting a leading byte order mark.
+Empty groups and viewports check the same attributes as paired forms.
+The extra stack borrows names and grows with depth. Neither full XML
+conformance nor a total work bound follows. Documented the adapter in
+`src/io/svg.rs` and the change in `docs/MIGRATIONS.md` and
+`crates/hypercurve/CHANGELOG.md`. Wrap fragments in an SVG root,
+use `parse_svg_path_data` for bare commands and `<svg/>` for empty input.
+
+`crates/hypercurve/tests/svg_paint_ingress.rs` and
+`tests/svg_hidden_path_admission.rs` exercise malformed and unsupported
+outcomes, hidden elements, style isolation and valid empty input. Under
+both policies the nested control and its replay have empty symmetric
+difference with the independently constructed rectangle. Clean processes
+agreed on 18 exports, certainty and dispatch and rational counters.
+Preceding those controls with malformed probes changed one parent trace.
+Four instrumented functions covered 271 of 272 executable lines. The
+defensive check for a missing base style remained unexercised.
+
+**Native replay.** The historical seed in `1c5b507139` divides six by
+three. Corrected two records to give inner weight two. In
+`crates/hypercurve/tests/hypercurve_open_path_compositions.rs`, the
+midpoint coefficients [1,6,6,1]/14 give (−1/2,53/14) and (6,48/7).
+Both policies recover those exact points after replay and re-export the
+same document. Substituting weight six in scratch failed both the seed
+and image tests. Checked tag 40 in
+`crates/hypercurve/src/svg/exact/graph/selected_rational.rs`, tags 41
+and 42 in `crates/hypercurve/src/svg/exact/graph/circles.rs` and the
+source and signed radius checks in
+`crates/hypercurve/src/bezier_offset/cusp_semicircle/replay.rs`.
+The circle reconstruction uses C = Q + (d − s)N with s nonzero and
+checks the squared radius. In `crates/hypercurve/src/curve_rational_location.rs`
+checked eligibility and range restrictions against the repeated, reversed
+and folded cases. Three selected location and 16 related library tests
+passed. The long generated fillet run was not repeated. The ignored
+round stroke remains open.
+
+**Preimages.** Reviewed native chart transport and span identity in
+`crates/hyperbrep/src/geometry/location.rs`,
+`crates/hyperbrep/src/geometry/parameter_components.rs` and
+`crates/hypercurve/src/curve_point_components.rs`. Restored the
+[0,0,1,2,3,3] knots in `crates/hyperbrep/tests/native_nurbs_components.rs`
+alongside the u = 2 + 3t case. Both plain and selected zero queries retain
+the range [0,1] and isolated visit at 3, with separate seam ownership.
+The transformed locus is [2,5] union {11}. Spatial and retained parameter
+checks passed including cold replay, budget exhaustion and retry.
+Checked `crates/hypercurve/src/polynomial_curve.rs`,
+`crates/hypercurve/src/polynomial_curve_mapped_components.rs`,
+`crates/hypercurve/src/polynomial_curve_mapped_chord.rs` and
+`crates/hypercurve/tests/support/implicit_map_components.rs`.
+The five nonlinear queries now complete. The shared y = 2 component
+contributes no visits on the selected square root over [0,1]. Continuous
+assembly still reports `Unsupported`. All 13 selected release cases and
+11 solver checks passed.
+
+**Verification.** The SVG run passed 157 Hypercurve and 22 adapter
+integration tests, 28 library tests and one scalar failure test. The 46
+selected release witnesses passed against stable source inputs before the BRep test and four
+preimage notes were added. All 22 matrix driver tests passed. Checked
+targeted Clippy, Rust 1.95, Hypercurve WASM, formatting, 16 doctests,
+public and private HTML and expanded inventories. The two library
+inventories contained 14,760 and 1,657 items. The 1,653 and 238
+derived methods were checked in HTML. Checked the four changed test
+targets, 115 integration digests, the scope scan and ledger drivers.
+Recomputed two historical source manifests (457 and 468 files), checked
+eight ancestors, 18 evidence index entries and links in all 14 notes.
+The older raw evidence was unavailable locally. Historical timings and
+full workflow checks were not repeated. This review covers the listed
+records and affected implementation paths only.
+
+Local evidence branch `rustdoc-svg-admission-20261220` at
+`a1b878f867007f6003aaba47b838645f6eeac418` retains `docs/evidence/2026-12-20-svg-admission`
+(148 files, 3,938,571 bytes, digest `d278bc7469749349ca0e10c9955288115c236c443074f522f6ba53ca52b29873`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

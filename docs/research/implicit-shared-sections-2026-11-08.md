@@ -13,6 +13,11 @@ There are no preimages on that branch, but the unselected `y=2` component
 makes both ordinary resultants vanish. The parent returns `Unsupported`.
 The original inputs and complete-success assertion are retained. The candidate
 completes all five cases, including the exact empty fifth result.
+The [five-case test](../../crates/hypercurve/tests/support/implicit_map_components.rs)
+checks each parameter against an independently specified value. With
+`dispatch-trace` enabled it also checks reuse of the zero projection.
+The [earlier guard census](implicit-guard-components-2026-11-08.md)
+concerns constant images with excluded parameters.
 
 After a proved zero ordinary resultant, the shared resultant engine computes
 the first nonzero coefficient in formal `z` of `Res_y(F,P+z)`, where `P` is

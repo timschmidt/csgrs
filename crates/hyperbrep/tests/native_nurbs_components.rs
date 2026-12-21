@@ -14,15 +14,20 @@ fn q(n: i64, d: i64) -> Real {
 fn point(x: Real) -> Point3 {
     Point3::new(x, 0.into(), 0.into())
 }
-/// Build three linear knot spans, beginning with a constant span at the given offset.
+/// Use the translated, nonunit chart to expose loss of the authored parameter.
 fn source(offset: i64) -> Curve3 {
+    source_with_knots(offset, [2, 2, 5, 8, 11, 11])
+}
+
+/// Build three linear knot spans, beginning with a constant span at the given offset.
+fn source_with_knots(offset: i64, knots: [i64; 6]) -> Curve3 {
     Curve3::nurbs(
         1,
         [offset, offset, offset + 1, offset]
             .map(|x| point(x.into()))
             .to_vec(),
         vec![Real::one(); 4],
-        [2, 2, 5, 8, 11, 11].map(Real::from).to_vec(),
+        knots.map(Real::from).to_vec(),
     )
     .unwrap()
 }
@@ -114,6 +119,72 @@ fn assert_locus(curve: &Curve3, query: &GeometricPoint3) {
             .unwrap()
     );
 }
+/// Preserve the original native chart alongside the translated regression.
+/// The abscissa is zero, t−1, then 3−t. The seam at one belongs to
+/// both incident spans, while three is an isolated visit.
+#[test]
+fn original_native_zero_locus_retains_the_seam_and_the_last_knot() {
+    let curve = source_with_knots(0, [0, 0, 1, 2, 3, 3]);
+    for query in [Point3::origin().into(), selected_zero()] {
+        let locus = curve.parameters_of(&query).unwrap();
+        let CurveParameterLocation::Components(components) = &locus else {
+            panic!("expected [0, 1] and the isolated visit at 3");
+        };
+        assert_eq!(components.len(), 3);
+        for (index, component) in components.iter().enumerate() {
+            assert_eq!(component.span_index(), index);
+            let (start, end) = component.span_range().endpoints();
+            assert_eq!(start, &Real::from(index as i64));
+            assert_eq!(end, &Real::from(index as i64 + 1));
+            let span = component.parameters().unwrap();
+            match (index, span) {
+                (0, CurveParameterSet2::Range(range)) => {
+                    assert_eq!(
+                        range.start().compare(&Real::zero().into()).unwrap(),
+                        Ordering::Equal
+                    );
+                    assert_eq!(
+                        range.end().compare(&Real::one().into()).unwrap(),
+                        Ordering::Equal
+                    );
+                }
+                (1 | 2, CurveParameterSet2::Single(parameter)) => {
+                    let expected = if index == 1 {
+                        Real::one()
+                    } else {
+                        Real::from(3)
+                    };
+                    assert_eq!(
+                        parameter.compare(&expected.into()).unwrap(),
+                        Ordering::Equal
+                    );
+                }
+                _ => panic!("wrong preimage on span {index}"),
+            }
+        }
+        for (span, t) in [
+            (0, q(0, 1)),
+            (0, q(1, 2)),
+            (0, q(1, 1)),
+            (1, q(1, 1)),
+            (2, q(3, 1)),
+        ] {
+            let t = Parameter::from(t);
+            assert!(locus.contains(&t, curve.domain()).unwrap());
+            assert!(
+                curve
+                    .point_at_component(&components[span], &t)
+                    .unwrap()
+                    .coincides_with(&query)
+                    .unwrap()
+            );
+        }
+        for t in [q(3, 2), q(2, 1), q(5, 2)] {
+            assert!(!locus.contains(&t.into(), curve.domain()).unwrap());
+        }
+    }
+}
+
 /// Compare the inverse query to the explicit piecewise-linear abscissa on all three spans.
 #[test]
 fn native_mixed_inverse_keeps_all_spans_and_selected_parameters() {

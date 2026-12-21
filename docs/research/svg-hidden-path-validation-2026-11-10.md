@@ -1,5 +1,11 @@
 # Hidden SVG path admission (2026-11-10)
 
+The [manifest](../evidence-archive.tsv) indexes this admission as
+`2026-11-10-svg-hidden-path-admission`. The [integration record](integration-and-dispositions-2026-11-11.md)
+covers its subsequent combination with selected rational replay.
+The [document checks](../MIGRATIONS.md#complete-svg-documents-2026-12-20)
+also apply to ancestors of hidden paths.
+
 Hypercurve owns SVG validation and visibility selection under P6, P18 and
 P19. The CSGRS adapter carries the typed outcome under P25. Standard hidden
 paths use the existing finite SVG command grammar. Exact metadata uses the

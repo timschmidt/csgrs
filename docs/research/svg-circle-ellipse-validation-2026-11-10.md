@@ -1,6 +1,11 @@
 # SVG circle and ellipse validation (10 November 2026)
 
-Status: **finite implementation qualified locally; publication pending**.
+**Later qualification.** The [11 November record](integration-and-dispositions-2026-11-11.md)
+reports publication of `30ea60023a`. The [manifest](../evidence-archive.tsv)
+lists `2026-11-11-svg-circle-ellipse-publication` separately from
+the local validation below. The represented geometry remains sampled.
+
+Status on 10 November: **finite implementation qualified locally; publication pending**.
 Findings were reproduced on `9490c8bb0d6044105c4fcd7202c679736c39b526`.
 The shared-validator implementation passes 164 affected native reports, 34
 selected capability records, strict owner/adapter lint, 35 reports and strict

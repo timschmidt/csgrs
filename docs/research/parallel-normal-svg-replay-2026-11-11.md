@@ -7,8 +7,10 @@ angular selection under P6, P8, P9, P15 and P17–P20. The SVG graph transports
 their checked definitions under P26/P27. A circle with a selected algebraic
 center remains a circle; independent center coordinates are not required.
 
-On `29178f85a4`, the unchanged original weight-six NURBS fillet constructs but
-cannot export its retained parallel-normal circle frame. The frame checkpoint
+On `29178f85a4`, the original NURBS pair with inner weights `6/3 = 2`
+admits a radius-`1/2` fillet but cannot export its retained parallel-normal
+circle frame. The [rational trim record](selected-rational-svg-replay-2026-11-10.md)
+describes the same two source spans. The frame checkpoint
 `53f1cce4ad` replays that frame and then exposes a separate unsupported angular
 contact definition. Both original failures remain beside the complete hard
 witness. Selected rational-trim replay does not substitute for the full fillet.

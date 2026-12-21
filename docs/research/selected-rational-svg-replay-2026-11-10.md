@@ -8,8 +8,10 @@ Bezier ranges with portable scalar parameters and exact endpoint definitions.
 The existing rational source carrier and point/parameter codecs retain their
 validation authority.
 
-On the combined SVG/NURBS revision, the original weight-six NURBS fillet
-constructs uniquely. Exporting either generated rational trim returned a typed
+On the combined SVG/NURBS revision, the original pair of cubic NURBS
+admitted a unique trim-only fillet of radius `1/2`. Each span has weights
+`[1, 2, 2, 1]`. The [fixture](../../crates/hypercurve/tests/hypercurve_open_path_compositions.rs)
+divides the seed numerator 6 by 3. Exporting either generated rational trim returned a typed
 unsupported-carrier error. The authored NURBS path exported successfully.
 The original full-fillet witness and its circle-frame blocker are retained in
 the local admission evidence.
@@ -39,6 +41,8 @@ under STRICT and APPROXIMATE_512 with 64 refinements and zero promotions per
 query. Independent rational parameter bounds and exact forward point equality
 verify incidence. A separate assertion checks deterministic serialization.
 Its capability-catalog containment envelope is 900 seconds.
+The [archive index](../evidence-archive.tsv) lists the original record
+under `2026-11-10-selected-rational-svg-replay`.
 
 The preliminary source-matched external witness completed in 385.20 seconds,
 including 355.52 seconds in the fresh child. A read-only backtrace during the

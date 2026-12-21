@@ -2,7 +2,8 @@
 
 ## Published source and local integration
 
-Main and the observed remote main are `30ea60023a58802f4507b01c7d27bdd39e233051`.
+At this checkpoint main and the observed remote main were
+`30ea60023a58802f4507b01c7d27bdd39e233051`.
 Its complete publication qualification passes all 280 required commands:
 131 locally executable workflow combinations and 149 additional strict Clippy
 combinations. The original thirteen-target sanitizer campaign completed its
@@ -17,7 +18,9 @@ replay. All thirteen local stages pass on its 3,850 unchanged source inputs,
 including affected owners, CSGRS and selected BRep/IO consumers, stable/MSRV
 strict lint and eight selected capability witnesses. These are selected finite
 workflows. They do not qualify the entire catalog or the later documentation
-edits, and this integration has not been published to main.
+edits. Publication of this integration was pending at the checkpoint.
+The subsequent source integration `1671894b4` includes `7c881745cb`
+and the selected-circle replay below.
 
 The original full generated NURBS fillet and round-stroke witnesses remain
 distinct from rational-trim replay. The full fillet now completes the named retained normal-circle/contact

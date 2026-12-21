@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Complete SVG documents (2026-12-20)
+
+Hypercurve's document import functions, `SvgGeometry2::from_svg` and
+`csgrs::io::svg::import_svg` require one `<svg>` root with matching
+element tags. Earlier versions could return empty or partial geometry
+from missing, multiple or unfinished roots. Wrap element fragments in
+`<svg>…</svg>`. For a path's `d` string use
+`hypercurve::parse_svg_path_data`. Use `<svg/>` for an empty drawing.
+
+Self-closing `<g/>` and `<svg/>` elements now validate the same paint,
+transform and nested viewport attributes as explicit start/end pairs.
+Fix invalid attributes even on hidden groups. A malformed document
+reports `MalformedInput`. Unsupported nested viewport transforms still
+report `Unsupported`. Native path records and export formats are unchanged.
+
 ## Hyperphysics particle totals, step replay and GJK errors (2026-12-20)
 
 In 0.3.0, replace `FluidFixture3::conservation_report` with `particle_totals`

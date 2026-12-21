@@ -46,3 +46,34 @@ fn svg_adapter_keeps_hidden_path_errors_distinct_from_replayable_empty() {
         outcome.into_unverified().unwrap();
     }
 }
+
+/// The adapter preserves structural errors after a valid prefix, even
+/// when no paint survives. An unsupported viewport stays distinguishable.
+#[test]
+fn svg_document_adapter_rejects_invalid_empty_and_partial_drawings() {
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let outcome = evaluate_under(policy, || {
+            for document in [
+                r#"<svg opacity="-1e-400"/>"#,
+                r#"<svg><g style="opacity:101%"/></svg>"#,
+                r#"<svg><g display="none"></svg></g>"#,
+                r#"<svg><rect width="1" height="1"/></svg><svg/>"#,
+                r#"<svg><rect width="1" height="1"/>"#,
+            ] {
+                assert!(
+                    matches!(import_svg(document), Err(IoError::MalformedInput(detail)) if !detail.is_empty()),
+                    "{document}"
+                );
+            }
+            assert!(matches!(
+                import_svg(r#"<svg><svg x="1"/></svg>"#),
+                Err(IoError::Unsupported { format: "SVG", .. })
+            ));
+            let (empty, wires, paths) = import_svg("<svg/>")?;
+            assert!(empty.is_empty() && wires.is_empty() && paths.is_empty());
+            Ok::<_, IoError>(())
+        });
+        assert_eq!(outcome.certainty(), CurveCertainty::Certified);
+        outcome.into_unverified().unwrap();
+    }
+}

@@ -16,6 +16,12 @@ three-control regression retains its original input and now demands exact
 interval success. Native positive-weight and knot-multiplicity rules remain;
 discontinuous native input still fails with `InvalidKnotMultiplicity`.
 
+The [native component tests](../../crates/hyperbrep/tests/native_nurbs_components.rs)
+check the original knot vector `[0,0,1,2,3,3]` and the affine chart
+`u=2+3t`. The second locus is `[2,5] union {11}`. The interval and
+the adjacent span both own the shared endpoint. A single set of world
+points would lose that distinction.
+
 Native decomposition gives finitely many rational Bézier spans with positive
 denominators. Within the existing complete finite span-inverse authority, each
 span's point preimage is finite or the entire span: a nonzero univariate
@@ -49,6 +55,8 @@ solver-budget/retry behavior. For `q(s)=s(s^5+s-1)`, a degree-six span adds
 the isolated visit `5+3alpha` next to `[2,5]`, where alpha is independently
 selected and has no stored scalar view. Its finite Bézier source first
 completes on both revisions; only the base native mixed query blocks.
+The selector has degree five but its real root has degree three, as
+shown by the [factorization](implicit-guard-components-2026-11-08.md).
 
 Eighteen final commands pass with identical complete input manifests and
 verified log hashes. Hypercurve records 3,180 successful test/doctest harness
@@ -103,9 +111,10 @@ required `[0,1/2) union (1/2,1]` and returned unsupported. The
 constant-image completion. The original exact research probe
 completes four denominator censuses, including y-dependent, endpoint and
 independent algebraic roots. A fifth case, `F=(y^2-x)(y-2)` with `D=y-2` on
-the positive sqrt branch, should have no denominator roots but remains unsupported
-because an unselected component is shared. Resultant zero is not a complete
-selected-branch census. General continuous assembly, operation closure, runtime
+the positive sqrt branch, was unsupported because an unselected component
+is shared. The [common-section follow-up](implicit-shared-sections-2026-11-08.md)
+proves the empty locus for the fifth nonlinear query. Resultant zero alone
+cannot decide membership on the selected branch. General continuous assembly, operation closure, runtime
 fuzz/coverage, resources and BRep delivery remain open. The existing
 [support matrix](../../crates/hyperbrep/docs/SUPPORT_MATRIX.md) and
 [implementation ledger](../../crates/hyperbrep/docs/IMPLEMENTATION_STATUS.json)

@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- SVG import now requires one complete `<svg>` root and matching tags.
+  Self-closing groups and SVG elements validate the same attributes as
+  paired tags. Use `<svg/>` for an empty drawing.
+
 - `RationalBezier2::axis_monotone_parameters` returns exact cuts for
   splitting a rational span into pieces monotone in one coordinate.
   Algebraic cuts keep their root selections.
