@@ -859,6 +859,9 @@ impl TriangleMesh {
     /// [`HypermeshError::PointAtInfinity`] and the null tuple gives
     /// [`HypermeshError::InvalidHomogeneousPoint`]. An unresolved weight
     /// or direction can return [`HypermeshError::PredicateUndecided`].
+    /// The affine batch path retains arithmetic failures as
+    /// [`HypermeshError::Scalar`]. Projective division retains
+    /// [`HypermeshError::ProjectiveScalar`].
     ///
     /// ```
     /// use hyperlattice::Matrix4;
@@ -897,7 +900,10 @@ impl TriangleMesh {
         let positions = if matrix_facts.is_affine {
             matrix
                 .transform_point3_batch(&self.positions)
-                .map_err(|_| HypermeshError::UnknownClassification)?
+                .map_err(|source| HypermeshError::Scalar {
+                    operation: "affine transform",
+                    source,
+                })?
         } else {
             let mut scales = Vec::with_capacity(self.positions.len());
             let positions = self
@@ -1045,32 +1051,37 @@ impl TriangleMesh {
     ///
     /// Each level replaces one triangle with four consistently oriented
     /// triangles. Midpoints are indexed once per undirected edge, so adjacent
-    /// input triangles remain adjacent in the result.
+    /// input triangles remain adjacent in the result. Distinct vertex IDs
+    /// stay distinct even at equal coordinates. The original construction
+    /// qualifications carry through. An empty triangle buffer shares the
+    /// original mesh, including any unreferenced positions.
+    ///
+    /// Every index must name an input position before the first split.
+    /// Check the final triangle count and inline bytes before allocating
+    /// intermediate levels. Temporary row reservations and midpoint division
+    /// retain their failures. Scalar storage and final shared buffers can
+    /// still allocate infallibly. There is no total work or memory budget.
     pub fn subdivide_triangles(&self, levels: NonZeroU32) -> HypermeshResult<Self> {
-        let mut positions = self.positions.to_vec();
-        let mut triangles = self.triangles.to_vec();
+        self.validate_triangle_indices()?;
+        if self.triangles.is_empty() {
+            return Ok(self.clone());
+        }
+        let operation = "triangle subdivision";
+        let count = 4_usize
+            .checked_pow(levels.get())
+            .and_then(|factor| self.triangles.len().checked_mul(factor))
+            .ok_or(HypermeshError::CapacityOverflow { operation })?;
+        add_capacity::<Triangle>(0, count, operation)?;
+        let mut positions = reserved(self.positions.len(), "subdivision positions")?;
+        positions.extend_from_slice(&self.positions);
+        let mut triangles = std::borrow::Cow::Borrowed(self.triangles.as_ref());
         let two = Real::from(2_u8);
         for _ in 0..levels.get() {
             let mut midpoints = HashMap::<(usize, usize), usize>::new();
-            let refined_capacity =
-                triangles
-                    .len()
-                    .checked_mul(4)
-                    .ok_or(HypermeshError::CapacityOverflow {
-                        operation: "triangle subdivision",
-                    })?;
-            let mut refined = Vec::with_capacity(refined_capacity);
-            for triangle in triangles {
+            // Each level fits the final count checked above.
+            let mut refined = reserved(triangles.len() * 4, operation)?;
+            for triangle in triangles.iter() {
                 let [a, b, c] = triangle.indices();
-                if let Some(index) = [a, b, c]
-                    .into_iter()
-                    .find(|index| *index >= positions.len())
-                {
-                    return Err(HypermeshError::VertexIndexOutOfBounds {
-                        index,
-                        vertex_count: positions.len(),
-                    });
-                }
                 let mut midpoint = |left: usize, right: usize| -> HypermeshResult<usize> {
                     let edge = if left < right {
                         (left, right)
@@ -1080,15 +1091,20 @@ impl TriangleMesh {
                     if let Some(index) = midpoints.get(&edge) {
                         return Ok(*index);
                     }
+                    crate::error::reserve_more(&mut positions, 1, "subdivision positions")?;
+                    reserve_entries(&mut midpoints, 1, "subdivision edge midpoints")?;
                     let left = &positions[edge.0];
                     let right = &positions[edge.1];
+                    let coordinate = |a: &Real, b: &Real| {
+                        ((a + b) / &two).map_err(|source| HypermeshError::Scalar {
+                            operation: "subdivision midpoint",
+                            source,
+                        })
+                    };
                     let point = Point3::new(
-                        ((&left.x + &right.x) / &two)
-                            .map_err(|_| HypermeshError::UnknownClassification)?,
-                        ((&left.y + &right.y) / &two)
-                            .map_err(|_| HypermeshError::UnknownClassification)?,
-                        ((&left.z + &right.z) / &two)
-                            .map_err(|_| HypermeshError::UnknownClassification)?,
+                        coordinate(&left.x, &right.x)?,
+                        coordinate(&left.y, &right.y)?,
+                        coordinate(&left.z, &right.z)?,
                     );
                     let index = positions.len();
                     positions.push(point);
@@ -1105,9 +1121,13 @@ impl TriangleMesh {
                     Triangle::new(ab, bc, ca),
                 ]);
             }
-            triangles = refined;
+            triangles = std::borrow::Cow::Owned(refined);
         }
-        let mesh = Self::from_construction(positions, triangles, self.construction_evidence());
+        let mesh = Self::from_construction(
+            positions,
+            triangles.into_owned(),
+            self.construction_evidence(),
+        );
         if let Some(certainty) = self
             .geometry_facts()
             .and_then(|facts| facts.valid_pwn.certainty())
@@ -1402,7 +1422,15 @@ impl TriangleMesh {
         Ok(output)
     }
 
-    /// Returns the angle in radians between two indexed triangle normals.
+    /// Return the unsigned angle in radians between two oriented triangle normals.
+    ///
+    /// Both triangles index the position table. Neither adjacency nor membership
+    /// in the triangle buffer is required. Out-of-range indices fail before
+    /// constructing the affected normal. A certified zero squared norm gives
+    /// [`HypermeshError::DegeneratePointSet`]. A terminal zero cannot establish
+    /// degeneracy and gives [`HypermeshError::PredicateUndecided`].
+    /// The receipt covers the norm decisions. Checked normalization and
+    /// [`Vector3::angle_to`] can still fail with a scalar cause.
     pub fn dihedral_angle(
         &self,
         context: &MeshContext,
@@ -1421,17 +1449,31 @@ impl TriangleMesh {
                     })
             };
             let normal = (point(b)? - point(a)?).cross(&(point(c)? - point(a)?));
-            match crate::predicate::classify_real(&decisions, &normal.dot(&normal))? {
-                Classification::Positive => normal
-                    .normalize_checked()
-                    .map_err(|_| HypermeshError::UnknownClassification),
-                Classification::On => Err(HypermeshError::DegeneratePointSet),
+            let sign = decisions.with_local_receipt(|| {
+                crate::predicate::classify_real(&decisions, &normal.dot(&normal))
+            })?;
+            match sign.value {
+                Classification::Positive => {
+                    normal
+                        .normalize_checked()
+                        .map_err(|source| HypermeshError::Scalar {
+                            operation: "dihedral normal",
+                            source,
+                        })
+                }
+                Classification::On => Err(crate::geometry::zero_normal_error(
+                    sign.certainty,
+                    "dihedral normal nonzero",
+                )),
                 Classification::Negative => Err(HypermeshError::UnknownClassification),
             }
         };
         let angle = normal(first)?
             .angle_to(&normal(second)?)
-            .map_err(|_| HypermeshError::UnknownClassification)?;
+            .map_err(|source| HypermeshError::Scalar {
+                operation: "dihedral angle",
+                source,
+            })?;
         Ok(decisions.finish(angle))
     }
 
@@ -2193,6 +2235,67 @@ mod fact_identity_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Reject unaddressable output before expanding intermediate levels.
+    /// A face-free mesh cannot grow, even at the largest level count.
+    #[test]
+    fn subdivision_checks_final_storage_before_the_first_split() {
+        let mesh = tetrahedron_with_independent_face_indices();
+        for levels in [usize::BITS / 2 - 3, u32::MAX] {
+            assert_eq!(
+                mesh.subdivide_triangles(NonZeroU32::new(levels).unwrap()),
+                Err(HypermeshError::CapacityOverflow {
+                    operation: "triangle subdivision"
+                })
+            );
+        }
+        let empty = TriangleMesh::new(vec![Point3::origin()], vec![]);
+        let result = empty.subdivide_triangles(NonZeroU32::MAX).unwrap();
+        assert_eq!(empty, result);
+        assert_eq!(
+            result.construction_evidence(),
+            empty.construction_evidence()
+        );
+    }
+
+    /// Refusals of input copy and output rows preserve the mesh for a
+    /// retry. Two rounds of refinement must retain the oriented closure.
+    #[test]
+    fn subdivision_storage_failures_leave_the_source_reusable() {
+        use std::alloc::Layout;
+        let mesh = tetrahedron_with_independent_face_indices();
+        for (layout, operation) in [
+            (
+                Layout::array::<Point3>(mesh.positions.len()).unwrap(),
+                "subdivision positions",
+            ),
+            (
+                Layout::array::<Triangle>(4 * mesh.triangles.len()).unwrap(),
+                "triangle subdivision",
+            ),
+        ] {
+            let result = crate::test_allocation::refuse(Some(layout), 0, || {
+                mesh.subdivide_triangles(NonZeroU32::MIN)
+            });
+            crate::test_support::assert_refusal(result, operation);
+        }
+        let levels = NonZeroU32::new(2).unwrap();
+        let refined = mesh.subdivide_triangles(levels).unwrap();
+        assert_eq!(refined.triangles.len(), 16 * mesh.triangles.len());
+        assert_eq!(
+            refined.construction_evidence(),
+            mesh.construction_evidence()
+        );
+        let strict = MeshContext::new(hyperlimit::PredicatePolicy::STRICT);
+        assert!(refined.has_paired_geometric_edges(&strict).unwrap().value);
+        assert_eq!(
+            mesh.subdivide_triangles(NonZeroU32::MIN)
+                .unwrap()
+                .subdivide_triangles(NonZeroU32::MIN)
+                .unwrap(),
+            refined
+        );
+    }
 
     /// A strict caller declines a qualified closure receipt. An approximate
     /// caller consumes it, and a subsequently certified fact works under strict policy.

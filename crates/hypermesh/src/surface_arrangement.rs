@@ -2877,8 +2877,7 @@ fn approximate_positive_axis_distance(bounds: &ApproxBounds, point: &Point3, axi
 }
 
 /// Construct the componentwise mean of three indexed points using scalar division by
-/// three. Propagate missing point IDs and report a failed division as an arrangement
-/// error.
+/// three. Propagate missing point IDs and preserve the scalar cause of a failed division.
 fn surface_facet_centroid(points: &[Point3], triangle: [u32; 3]) -> HypermeshResult<Point3> {
     let [a, b, c] = triangle
         .map(|point| point_by_id(points, point))
@@ -2886,8 +2885,9 @@ fn surface_facet_centroid(points: &[Point3], triangle: [u32; 3]) -> HypermeshRes
     let [a, b, c] = [a?, b?, c?];
     let denominator = Real::from(3_u8);
     let coordinate = |a: Real, b: Real, c: Real| {
-        ((a + b + c) / denominator.clone()).map_err(|_| HypermeshError::SurfaceArrangementFailed {
-            reason: "surface facet centroid denominator is not invertible",
+        ((a + b + c) / denominator.clone()).map_err(|source| HypermeshError::Scalar {
+            operation: "surface facet centroid",
+            source,
         })
     };
     Ok(Point3::new(

@@ -195,14 +195,14 @@ impl Vector3Js {
             .ok_or_else(|| JsValue::from_str("vector equality is indeterminate"))
     }
 
-    /// Returns a lossy radian angle after checked normalization and native acos.
-    /// All native failures share a nonzero-vector string; a successful native angle
-    /// with unavailable finite projection becomes `Ok(NaN)`.
+    /// Return the unsigned radian angle as a lossy number. Checked normalization
+    /// and angle failures throw a `GeometryError` with the scalar category.
+    /// An unavailable finite projection of a successful angle yields NaN.
     pub fn angle(&self, other: &Vector3Js) -> Result<f64, JsValue> {
         self.inner
             .angle_to(&other.inner)
             .map(|angle| real_to_js(&angle))
-            .map_err(|_| JsValue::from_str("angle requires non-zero vectors"))
+            .map_err(|problem| crate::wasm::mesh_js::geometry_error(problem.into()))
     }
 
     /// Multiplies by an exactly promoted finite factor; invalid input or blend failure returns a string.

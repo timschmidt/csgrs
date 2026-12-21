@@ -90,6 +90,13 @@ pub enum PolygonInputError {
 /// Errors reported by exact geometric routines.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum HypermeshError {
+    /// Arithmetic failed while constructing a mesh coordinate, normal or angle.
+    Scalar {
+        /// Construction consuming the failed scalar operation.
+        operation: &'static str,
+        /// Original arithmetic, certification or resource failure.
+        source: hyperreal::Problem,
+    },
     /// A projected triangulation's exact coordinate construction failed.
     TriangulationScalar(
         /// Scalar failure propagated by the projected triangulation.
@@ -197,7 +204,8 @@ pub enum HypermeshError {
     },
     /// Checked winding arithmetic exceeded the `i32` representation.
     WindingOverflow,
-    /// A convex hull requires a three-dimensional point set.
+    /// The points do not span a three-dimensional hull, or the required
+    /// plane or triangle normal has certified zero length.
     DegeneratePointSet,
     /// The selected policy could not settle a required decision.
     PredicateUndecided {
@@ -248,14 +256,10 @@ pub enum HypermeshError {
     /// A mesh presented for convex certification has a vertex outside one of
     /// its outward-oriented supporting half-spaces.
     NonConvexInput,
-    /// A predicate or certified construction could not be decided through the
-    /// strict exact-predicate routes without choosing a precision budget or an
-    /// approximate fallback.
-    ///
-    /// This is the public boundary for arbitrary undecidable computable
-    /// `hyperreal::Real` inputs under bounded refinement: if the implementation
-    /// cannot certify the required sign, incidence, or witness exactly, it
-    /// returns this error instead of silently using an approximate answer.
+    /// A sign cannot justify the required classification, for example a
+    /// negative squared norm. Unresolved named predicates use
+    /// [`Self::PredicateUndecided`]. Inspect [`Self::Scalar`] for arithmetic
+    /// failures and [`Self::SurfaceArrangementFailed`] for inconsistent incidence.
     UnknownClassification,
     /// Certified output extraction found singleton or directionally
     /// unbalanced edges.
@@ -268,7 +272,8 @@ pub enum HypermeshError {
         /// Number of undirected edges used by more than two triangles.
         non_manifold_edges: usize,
     },
-    /// Exact source-face arrangement or bounded-cell triangulation failed.
+    /// Construction of face contacts, section segments or bounded cells
+    /// encountered missing or inconsistent geometry or a triangulation failure.
     SurfaceArrangementFailed {
         /// Arrangement invariant or triangulation stage that failed.
         reason: &'static str,
@@ -293,6 +298,7 @@ impl fmt::Display for HypermeshError {
     /// Describe the failed mesh operation, including the native cause when supplied.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Scalar { operation, source } => write!(f, "{operation} failed: {source}"),
             Self::TriangulationScalar(problem) => {
                 write!(f, "triangulation coordinate construction failed: {problem}")
             }
@@ -365,9 +371,7 @@ impl fmt::Display for HypermeshError {
                 "winding vector has {actual} components; expected {expected}"
             ),
             Self::WindingOverflow => f.write_str("winding arithmetic overflow"),
-            Self::DegeneratePointSet => {
-                f.write_str("convex hull input does not span three dimensions")
-            }
+            Self::DegeneratePointSet => f.write_str("degenerate point set or zero normal"),
             Self::PredicateUndecided {
                 predicate,
                 refinement,
@@ -417,7 +421,9 @@ impl fmt::Display for HypermeshError {
                 "input mesh {mesh_index} has {unbalanced_edges} directed edge imbalances"
             ),
             Self::NonConvexInput => f.write_str("input mesh is not convex"),
-            Self::UnknownClassification => f.write_str("could not certify scalar sign"),
+            Self::UnknownClassification => {
+                f.write_str("could not establish a consistent geometric classification")
+            }
             Self::OpenOutput {
                 boundary_edges,
                 unbalanced_edges,
@@ -447,7 +453,10 @@ impl Error for HypermeshError {
     /// Return the originating scalar, predicate or reservation diagnostic when supplied.
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
-            Self::TriangulationScalar(problem)
+            Self::Scalar {
+                source: problem, ..
+            }
+            | Self::TriangulationScalar(problem)
             | Self::SegmentPlaneScalar(problem)
             | Self::ProjectiveScalar(problem)
             | Self::SectionEdgeScalar {

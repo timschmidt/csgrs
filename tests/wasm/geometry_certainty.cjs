@@ -8,7 +8,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const wasm = require(path.resolve(process.argv[2] || "target/properties-wasm/csgrs.js"));
 const {
-  CurveRegionJs, MeshJs, Point3Js, PlaneJs, Matrix4Js,
+  CurveRegionJs, MeshJs, Point3Js, PlaneJs, Matrix4Js, Vector3Js,
   GeometryCertaintyJs: Certainty, GeometryQueryStatusJs: Status,
 } = wasm;
 
@@ -527,6 +527,13 @@ try {
   owned.pop();
   const plane = keep(planeResult.intoPlane());
   assert.equal(keep(plane.reflectionMatrixWithContext(false)).certainty, Certainty.Certified);
+  const zeroVector = keep(new Vector3Js(0, 0, 0));
+  const direction = keep(new Vector3Js(1, 2, 3));
+  assert.equal(direction.angle(direction), 0);
+  assert.equal(direction.angle(keep(new Vector3Js(-1, -2, -3))), Math.PI);
+  assert.throws(() => zeroVector.angle(zeroVector), error =>
+    error instanceof Error && error.name === "GeometryError"
+      && error.code === "invalid_input" && error.message.length > 0);
   console.log("WASM certainty, query status, geometry, and invalid-input checks passed");
 } finally {
   for (const value of owned.reverse()) value.free();

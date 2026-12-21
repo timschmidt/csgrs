@@ -21,6 +21,12 @@ use crate::predicate::{
 };
 use crate::storage_hash::{StorageHashMap, StorageIdentityHasher, reserve_entries};
 
+/// Report contradictory incidence or missing records separately from an
+/// unresolved predicate. The caller must abandon this arrangement.
+const fn invalid_contact(reason: &'static str) -> HypermeshError {
+    HypermeshError::SurfaceArrangementFailed { reason }
+}
+
 /// Closed contact interval between two polygons. Either endpoint may come
 /// first. The order does not encode an oriented boundary or a material side.
 #[derive(Clone, Debug, PartialEq)]
@@ -866,7 +872,7 @@ impl PairwiseIntersectionGraphBuilder {
         coplanar: bool,
     ) -> HypermeshResult<()> {
         let pair = source_face_pair_key(self.face_id(left)?, self.face_id(right)?)
-            .ok_or(HypermeshError::UnknownClassification)?;
+            .ok_or(invalid_contact("intersection requires two distinct faces"))?;
         let keys = if coplanar {
             &mut self.coplanar_face_pair_keys
         } else {
@@ -885,7 +891,7 @@ impl PairwiseIntersectionGraphBuilder {
         right: usize,
     ) -> HypermeshResult<()> {
         let pair = source_face_pair_key(self.face_id(left)?, self.face_id(right)?)
-            .ok_or(HypermeshError::UnknownClassification)?;
+            .ok_or(invalid_contact("intersection requires two distinct faces"))?;
         reserve_more(
             &mut self.radially_separated_face_pair_keys,
             1,
@@ -895,13 +901,11 @@ impl PairwiseIntersectionGraphBuilder {
         Ok(())
     }
 
-    /// Require an existing face row and a representable ID. Both violations are reported
-    /// as capacity errors.
+    /// Reject a missing face as inconsistent incidence. Only an ID that
+    /// cannot fit in the compact representation exceeds capacity.
     fn face_id(&self, face: usize) -> HypermeshResult<u32> {
         if face >= self.counts.len() {
-            return Err(HypermeshError::CapacityOverflow {
-                operation: "pairwise intersection graph face index",
-            });
+            return Err(invalid_contact("intersection references a missing face"));
         }
         u32::try_from(face).map_err(|_| HypermeshError::CapacityOverflow {
             operation: "pairwise intersection face ID",
@@ -1050,7 +1054,7 @@ impl PairwiseIntersectionGraphBuilder {
             StoredIntersectionKind::NonCoplanarSegment | StoredIntersectionKind::CoplanarSegment
         ));
         if left == right {
-            return Err(HypermeshError::UnknownClassification);
+            return Err(invalid_contact("intersection requires two distinct faces"));
         }
         let left_id = self.face_id(left)?;
         let right_id = self.face_id(right)?;
@@ -1067,7 +1071,9 @@ impl PairwiseIntersectionGraphBuilder {
             })?;
         let endpoints = self.intern_constructed_point_pair([segment.v0, segment.v1])?;
         if endpoints[0] == endpoints[1] {
-            return Err(HypermeshError::UnknownClassification);
+            return Err(invalid_contact(
+                "intersection segment has coincident endpoint IDs",
+            ));
         }
         debug_assert!(
             endpoints
@@ -1138,7 +1144,7 @@ impl PairwiseIntersectionGraphBuilder {
             StoredIntersectionKind::NonCoplanarPoint | StoredIntersectionKind::CoplanarPoint
         ));
         if left == right {
-            return Err(HypermeshError::UnknownClassification);
+            return Err(invalid_contact("intersection requires two distinct faces"));
         }
         let left_id = self.face_id(left)?;
         let right_id = self.face_id(right)?;
@@ -1185,8 +1191,8 @@ impl PairwiseIntersectionGraphBuilder {
     }
 
     /// Follow the fingerprint chain to an equal recipe. Missing recipes or unmatched
-    /// identities give no hit. Broken links and contradictory rational positions fail
-    /// classification.
+    /// identities give no hit. Broken links and conflicting rational coordinates
+    /// are arrangement failures.
     fn structurally_interned_point(
         &self,
         point: &ConstructedIntersectionPoint,
@@ -1200,15 +1206,16 @@ impl PairwiseIntersectionGraphBuilder {
             let entry = self
                 .construction_aliases
                 .get(index)
-                .ok_or(HypermeshError::UnknownClassification)?;
+                .ok_or(invalid_contact("construction alias is missing"))?;
             if &entry.identity == identity {
                 let point_index = entry.point as usize;
-                let existing = self
-                    .points
-                    .get(point_index)
-                    .ok_or(HypermeshError::UnknownClassification)?;
+                let existing = self.points.get(point_index).ok_or(invalid_contact(
+                    "construction alias references a missing point",
+                ))?;
                 if exact_rational_points_contradict(existing, &point.point) {
-                    return Err(HypermeshError::UnknownClassification);
+                    return Err(invalid_contact(
+                        "one construction identity has conflicting rational coordinates",
+                    ));
                 }
                 return Ok(Some(point_index));
             }
@@ -1227,7 +1234,7 @@ impl PairwiseIntersectionGraphBuilder {
     ) -> HypermeshResult<()> {
         if index >= self.point_identities.len() {
             if index != self.point_identities.len() || index >= self.points.len() {
-                return Err(HypermeshError::UnknownClassification);
+                return Err(invalid_contact("point identity rows are out of sequence"));
             }
             self.point_identities.push(identity.clone());
         } else if let Some(identity) = identity.as_ref() {
@@ -1308,7 +1315,9 @@ impl PairwiseIntersectionGraphBuilder {
             let second_materialization = second_point.point;
             let first = self.intern_constructed_point(first_point)?;
             if exact_rational_points_contradict(&self.points[first], &second_materialization) {
-                return Err(HypermeshError::UnknownClassification);
+                return Err(invalid_contact(
+                    "one construction identity has conflicting rational coordinates",
+                ));
             }
             return Ok([first, first]);
         }
@@ -1341,7 +1350,7 @@ impl PairwiseIntersectionGraphBuilder {
         right: usize,
     ) -> HypermeshResult<()> {
         if left == right {
-            return Err(HypermeshError::UnknownClassification);
+            return Err(invalid_contact("intersection requires two distinct faces"));
         }
         let left_id = self.face_id(left)?;
         let right_id = self.face_id(right)?;
@@ -1355,7 +1364,7 @@ impl PairwiseIntersectionGraphBuilder {
 
     /// Consume the builder, sort and deduplicate each fact table, then scatter contacts in
     /// discovery order using checked prefix sums. Inconsistent counts and absent geometry
-    /// fail classification before publication.
+    /// abort the arrangement before publication.
     pub(crate) fn finish(self) -> HypermeshResult<PairwiseIntersectionGraph> {
         let Self {
             mut counts,
@@ -1374,7 +1383,7 @@ impl PairwiseIntersectionGraphBuilder {
         drop(construction_heads);
         drop(construction_aliases);
         if point_identities.len() != points.len() {
-            return Err(HypermeshError::UnknownClassification);
+            return Err(invalid_contact("point and identity counts differ"));
         }
         for keys in [
             &mut radially_separated_face_pair_keys,
@@ -1403,7 +1412,9 @@ impl PairwiseIntersectionGraphBuilder {
             offsets.push(next);
         }
         if offsets.last().copied().unwrap_or(0) as usize != events.len() {
-            return Err(HypermeshError::UnknownClassification);
+            return Err(invalid_contact(
+                "intersection row counts disagree with event count",
+            ));
         }
 
         let mut ordered = reserved(events.len(), "pairwise intersection graph rows")?;
@@ -1423,11 +1434,13 @@ impl PairwiseIntersectionGraphBuilder {
                 || event.other_polygon as usize >= counts.len()
                 || !intersection_geometry_exists(event.geometry, &points, &segments)
             {
-                return Err(HypermeshError::UnknownClassification);
+                return Err(invalid_contact(
+                    "intersection event references a missing face or geometry",
+                ));
             }
             let cursor = &mut counts[face];
             if *cursor >= offsets[face + 1] {
-                return Err(HypermeshError::UnknownClassification);
+                return Err(invalid_contact("intersection row exceeds its event count"));
             }
             ordered[*cursor as usize] = PairwiseIntersectionEvent {
                 other_polygon: event.other_polygon,
@@ -1440,7 +1453,7 @@ impl PairwiseIntersectionGraphBuilder {
             .enumerate()
             .any(|(face, &cursor)| cursor != offsets[face + 1])
         {
-            return Err(HypermeshError::UnknownClassification);
+            return Err(invalid_contact("intersection row is missing events"));
         }
 
         Ok(PairwiseIntersectionGraph {
@@ -1524,7 +1537,7 @@ fn classify_polygon_vertex_decision(
 ) -> HypermeshResult<Classification> {
     let point = vertices
         .get(vertex)
-        .ok_or(HypermeshError::UnknownClassification)?;
+        .ok_or(invalid_contact("polygon vertex is missing from its cycle"))?;
     match polygon.known_vertex_predicate_query(vertex) {
         Some(query) => classify_point_with_rational_query_decision(decisions, point, plane, query),
         None => classify_point_decision(decisions, point, plane),
@@ -1543,7 +1556,7 @@ fn classify_polygon_vertex_with_plane_predicate_decision(
 ) -> HypermeshResult<Classification> {
     let point = vertices
         .get(vertex)
-        .ok_or(HypermeshError::UnknownClassification)?;
+        .ok_or(invalid_contact("polygon vertex is missing from its cycle"))?;
     plane_predicate.classify(
         decisions,
         point,
@@ -1860,25 +1873,25 @@ impl PolygonVertexArena {
         Ok(Self { offsets, points })
     }
 
-    /// Borrow one cycle, possibly empty. A missing or overflowing face index or an invalid
-    /// offset range fails classification.
+    /// Borrow one cycle, possibly empty. A missing row or invalid offset
+    /// range indicates inconsistent arrangement storage.
     fn row(&self, polygon: usize) -> HypermeshResult<&[Point3]> {
         let next = polygon
             .checked_add(1)
-            .ok_or(HypermeshError::UnknownClassification)?;
+            .ok_or(invalid_contact("polygon vertex row is missing"))?;
         let start = self
             .offsets
             .get(polygon)
             .copied()
-            .ok_or(HypermeshError::UnknownClassification)? as usize;
+            .ok_or(invalid_contact("polygon vertex row is missing"))? as usize;
         let end = self
             .offsets
             .get(next)
             .copied()
-            .ok_or(HypermeshError::UnknownClassification)? as usize;
+            .ok_or(invalid_contact("polygon vertex row is missing"))? as usize;
         self.points
             .get(start..end)
-            .ok_or(HypermeshError::UnknownClassification)
+            .ok_or(invalid_contact("polygon vertex range exceeds its arena"))
     }
 }
 
@@ -2228,8 +2241,8 @@ fn pairwise_intersection_is_shared_input_feature(
 }
 
 /// Look for the contact position on both cycles with the same construction identity.
-/// Missing identity tables decline the shortcut. A missing entry in a queried slot fails
-/// classification.
+/// Missing identity tables decline the shortcut. A missing entry in a present table
+/// indicates inconsistent incidence.
 fn shared_vertex_identity_at_point(
     decisions: &DecisionContext,
     left: &ConvexPolygon,
@@ -2249,11 +2262,11 @@ fn shared_vertex_identity_at_point(
             continue;
         }
         let Some(left_identity) = left_identities.get(left_index) else {
-            return Err(HypermeshError::UnknownClassification);
+            return Err(invalid_contact("polygon vertex identity is missing"));
         };
         for (right_index, right_point) in right_vertices.iter().enumerate() {
             let Some(right_identity) = right_identities.get(right_index) else {
-                return Err(HypermeshError::UnknownClassification);
+                return Err(invalid_contact("polygon vertex identity is missing"));
             };
             if left_identity == right_identity
                 && (right_point == point
@@ -2284,11 +2297,11 @@ fn shared_edge_identity_for_segment(
     };
     for left_index in 0..left_identities.len() {
         let Some(left_identity) = left_identities.get(left_index) else {
-            return Err(HypermeshError::UnknownClassification);
+            return Err(invalid_contact("polygon edge identity is missing"));
         };
         for right_index in 0..right_identities.len() {
             let Some(right_identity) = right_identities.get(right_index) else {
-                return Err(HypermeshError::UnknownClassification);
+                return Err(invalid_contact("polygon edge identity is missing"));
             };
             if right_identity != left_identity {
                 continue;
@@ -2313,14 +2326,14 @@ fn segment_matches_polygon_edge(
     v1: &Point3,
 ) -> HypermeshResult<bool> {
     let Some(start) = vertices.get(edge) else {
-        return Err(HypermeshError::UnknownClassification);
+        return Err(invalid_contact("polygon edge endpoint is missing"));
     };
     let Some(end) = edge
         .checked_add(1)
         .map(|next| next % vertices.len())
         .and_then(|next| vertices.get(next))
     else {
-        return Err(HypermeshError::UnknownClassification);
+        return Err(invalid_contact("polygon edge endpoint is missing"));
     };
     Ok(
         (points_match(decisions, start, v0)? && points_match(decisions, end, v1)?)
@@ -2538,26 +2551,26 @@ fn shared_reversed_triangle_edge(
     }
     for left_index in 0..3 {
         let Some(left_edge) = left_edges.get(left_index) else {
-            return Err(HypermeshError::UnknownClassification);
+            return Err(invalid_contact("polygon edge identity is missing"));
         };
         let Some(left_start) = left_vertices.get(left_index) else {
-            return Err(HypermeshError::UnknownClassification);
+            return Err(invalid_contact("polygon edge endpoint is missing"));
         };
         let Some(left_end) = left_vertices.get((left_index + 1) % 3) else {
-            return Err(HypermeshError::UnknownClassification);
+            return Err(invalid_contact("polygon edge endpoint is missing"));
         };
         for right_index in 0..3 {
             let Some(right_edge) = right_edges.get(right_index) else {
-                return Err(HypermeshError::UnknownClassification);
+                return Err(invalid_contact("polygon edge identity is missing"));
             };
             if left_edge != right_edge {
                 continue;
             }
             let Some(right_start) = right_vertices.get(right_index) else {
-                return Err(HypermeshError::UnknownClassification);
+                return Err(invalid_contact("polygon edge endpoint is missing"));
             };
             let Some(right_end) = right_vertices.get((right_index + 1) % 3) else {
-                return Err(HypermeshError::UnknownClassification);
+                return Err(invalid_contact("polygon edge endpoint is missing"));
             };
             if left_start != right_end || left_end != right_start {
                 continue;
@@ -2820,7 +2833,7 @@ impl CoplanarClassificationMatrix<'_, '_, '_> {
         let point = self
             .vertices
             .get(vertex)
-            .ok_or(HypermeshError::UnknownClassification)?;
+            .ok_or(invalid_contact("coplanar vertex is missing"))?;
         if self.container.has_retained_vertex(point) {
             return Ok(true);
         }
@@ -2856,7 +2869,7 @@ impl CoplanarClassificationMatrix<'_, '_, '_> {
     /// stronger original priority.
     fn cached_vertex_containment(&self, vertex: usize) -> HypermeshResult<Option<bool>> {
         if vertex >= self.vertices.len() {
-            return Err(HypermeshError::UnknownClassification);
+            return Err(invalid_contact("coplanar vertex is missing"));
         }
         let mut missing = false;
         for edge in 0..self.edges.len() {
@@ -2875,8 +2888,8 @@ impl CoplanarClassificationMatrix<'_, '_, '_> {
     }
 
     /// Reuse the cached sign or classify with the matching edge schedule and retained or
-    /// local point query. Store only successful decisions. Missing rows or slots fail
-    /// classification.
+    /// local point query. Store only successful decisions. Missing rows or slots
+    /// invalidate the arrangement.
     fn classification(&mut self, edge: usize, vertex: usize) -> HypermeshResult<Classification> {
         let index = self.index(edge, vertex)?;
         if let Some(classification) = self.values.get(index).copied().flatten() {
@@ -2885,15 +2898,15 @@ impl CoplanarClassificationMatrix<'_, '_, '_> {
         let point = self
             .vertices
             .get(vertex)
-            .ok_or(HypermeshError::UnknownClassification)?;
+            .ok_or(invalid_contact("coplanar vertex is missing"))?;
         let plane = self
             .edges
             .get(edge)
-            .ok_or(HypermeshError::UnknownClassification)?;
+            .ok_or(invalid_contact("coplanar edge is missing"))?;
         let plane_predicate = self
             .plane_predicates
             .get_mut(edge)
-            .ok_or(HypermeshError::UnknownClassification)?
+            .ok_or(invalid_contact("coplanar edge predicate slot is missing"))?
             .get_or_insert_with(|| PointPlanePredicate::new(self.decisions, plane));
         let classification = match self.vertex_owner.known_vertex_predicate_query(vertex) {
             Some(query) => plane_predicate.classify(self.decisions, point, Some(query))?,
@@ -2901,7 +2914,7 @@ impl CoplanarClassificationMatrix<'_, '_, '_> {
                 let query = self
                     .queries
                     .get_mut(vertex)
-                    .ok_or(HypermeshError::UnknownClassification)?
+                    .ok_or(invalid_contact("coplanar vertex query slot is missing"))?
                     .get_or_insert_with(|| Point3PredicateQuery::new(point));
                 plane_predicate.classify(
                     self.decisions,
@@ -2913,14 +2926,17 @@ impl CoplanarClassificationMatrix<'_, '_, '_> {
         *self
             .values
             .get_mut(index)
-            .ok_or(HypermeshError::UnknownClassification)? = Some(classification);
+            .ok_or(invalid_contact("coplanar classification slot is missing"))? =
+            Some(classification);
         Ok(classification)
     }
 
     /// Validate the edge and vertex before computing their checked row-major offset.
     fn index(&self, edge: usize, vertex: usize) -> HypermeshResult<usize> {
         if edge >= self.edges.len() || vertex >= self.vertices.len() {
-            return Err(HypermeshError::UnknownClassification);
+            return Err(invalid_contact(
+                "coplanar classification index is out of bounds",
+            ));
         }
         edge.checked_mul(self.vertices.len())
             .and_then(|index| index.checked_add(vertex))
@@ -2933,7 +2949,7 @@ impl CoplanarClassificationMatrix<'_, '_, '_> {
 /// Emit disjoint, point or segment contact from deduplicated candidates.
 /// Two endpoints keep discovery order. With more than two candidates,
 /// select lexicographic extrema under the pair policy and check every
-/// candidate for collinearity. An inconsistent set fails classification.
+/// candidate for collinearity. Noncollinear candidates invalidate the segment.
 fn materialize_coplanar_intersection(
     decisions: &DecisionContext,
     support: &Plane,
@@ -2976,7 +2992,9 @@ fn materialize_coplanar_intersection(
             maximum.point,
             point.point,
         )? {
-            return Err(HypermeshError::UnknownClassification);
+            return Err(invalid_contact(
+                "coplanar segment candidates are not collinear",
+            ));
         }
     }
     Ok(ConstructedPairwiseIntersection::CoplanarSegment(
@@ -5855,8 +5873,14 @@ mod tests {
                 crate::predicate::points_equal(&decisions, actual, &expected).unwrap()
             }
         ));
-        assert!(arena.row(3).is_err());
-        assert!(arena.row(usize::MAX).is_err());
+        for missing in [3, usize::MAX] {
+            assert_eq!(
+                arena.row(missing),
+                Err(HypermeshError::SurfaceArrangementFailed {
+                    reason: "polygon vertex row is missing",
+                })
+            );
+        }
         assert_eq!(arena.offsets.len() * size_of::<u32>(), 16);
         assert!(arena.offsets.len() * size_of::<u32>() < 3 * size_of::<Vec<Point3>>());
 
@@ -5864,7 +5888,12 @@ mod tests {
             offsets: vec![0, 2],
             points: vec![Point3::origin()],
         };
-        assert!(invalid.row(0).is_err());
+        assert_eq!(
+            invalid.row(0),
+            Err(HypermeshError::SurfaceArrangementFailed {
+                reason: "polygon vertex range exceeds its arena",
+            })
+        );
 
         let bvh = ExactBvh::build_decision(&decisions, &[first]).unwrap();
         assert_eq!(
@@ -6717,7 +6746,9 @@ mod tests {
                 point(1),
                 StoredIntersectionKind::CoplanarPoint,
             ),
-            Err(crate::HypermeshError::UnknownClassification)
+            Err(HypermeshError::SurfaceArrangementFailed {
+                reason: "one construction identity has conflicting rational coordinates",
+            })
         ));
         let graph = graph.finish().unwrap();
         assert_eq!(graph.points.len(), 1);
@@ -6793,7 +6824,12 @@ mod tests {
         #[cfg(target_pointer_width = "64")]
         assert!(PairwiseIntersectionGraphBuilder::new(usize::MAX).is_err());
         let mut graph = PairwiseIntersectionGraphBuilder::new(0).unwrap();
-        assert!(graph.append_coplanar_overlap(0, 0).is_err());
+        assert_eq!(
+            graph.append_coplanar_overlap(0, 0),
+            Err(HypermeshError::SurfaceArrangementFailed {
+                reason: "intersection references a missing face",
+            })
+        );
         assert_eq!(graph.finish().unwrap().events.len(), 0);
     }
 
@@ -6834,19 +6870,32 @@ mod tests {
                 .append_coplanar_point_pair(0, 1, Point3::origin())
                 .is_err()
         );
-        assert!(graph.append_coplanar_overlap_pair(0, 1).is_err());
+        assert!(matches!(
+            graph.append_coplanar_overlap_pair(0, 1),
+            Err(HypermeshError::CapacityOverflow { .. })
+        ));
         assert!(graph.events.is_empty());
         assert!(graph.points.is_empty());
         assert!(graph.segments.is_empty());
         assert_eq!(graph.counts[0], 0);
-        assert!(graph.finish().is_err());
+        assert!(matches!(
+            graph.finish(),
+            Err(HypermeshError::SurfaceArrangementFailed {
+                reason: "intersection row counts disagree with event count",
+            })
+        ));
     }
 
     /// Reject all five paired contact kinds on a single face before adding geometry.
     #[test]
     fn self_pair_is_rejected_without_mutation() {
         let mut graph = PairwiseIntersectionGraphBuilder::new(1).unwrap();
-        assert!(graph.append_coplanar_overlap_pair(0, 0).is_err());
+        assert_eq!(
+            graph.append_coplanar_overlap_pair(0, 0),
+            Err(HypermeshError::SurfaceArrangementFailed {
+                reason: "intersection requires two distinct faces",
+            })
+        );
         assert!(
             graph
                 .append_non_coplanar_segment_pair(0, 0, Point3::origin(), Point3::origin(),)

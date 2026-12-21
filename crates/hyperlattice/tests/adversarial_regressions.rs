@@ -137,6 +137,19 @@ fn normalization_checked_rejects_unknown_zero_norm_but_preserves_exact_unit_vect
     assert_eq!(exact.normalize_checked().unwrap(), exact);
 }
 
+/// A repeated direction and its negative give the two endpoints of acos.
+/// Normalization must still reject an absent or structurally undecided direction.
+#[test]
+fn symbolic_vector_angle_endpoints_require_valid_directions() {
+    let zero = Vector3::zero();
+    assert_eq!(zero.angle_to(&zero), Err(Problem::DivideByZero));
+    let unknown = Vector3::new([unknown_zero(), r(0), r(0)]);
+    assert_eq!(unknown.angle_to(&unknown), Err(Problem::UnknownZero));
+    let vector = Vector3::new([r(1), r(1).sin(), r(0)]);
+    assert_eq!(vector.angle_to(&vector.clone()), Ok(r(0)));
+    assert_eq!(vector.angle_to(&-&vector), Ok(Real::pi()));
+}
+
 /// Checks known-zero plane incidence for 36 radical directions through the origin.
 ///
 /// Uses normal (sqrt(2),1,1), offset -1 and direction (sqrt(i),j*sqrt(j),3) for

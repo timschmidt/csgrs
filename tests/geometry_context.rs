@@ -390,37 +390,100 @@ fn explicit_geometry_context_is_independent_of_enclosing_display_preview() {
     }
 }
 
+/// The modeling wrappers retain the input index failure and carry exact
+/// normal angles from a subdivided mesh into a second operation.
+#[test]
+fn subdivision_uses_only_source_indices_and_preserves_planar_angles() {
+    use hypermesh::{HypermeshError, Triangle};
+    use std::num::NonZeroU32;
+    let points = vec![
+        Point3::origin(),
+        Point3::new(2.into(), 0.into(), 0.into()),
+        Point3::new(0.into(), 2.into(), 0.into()),
+    ];
+    let triangle = Triangle::new(0, 1, 2);
+    let malformed = TriangleMesh::new(points.clone(), vec![triangle, Triangle::new(2, 3, 0)]);
+    assert_eq!(
+        solid::subdivide(&malformed, NonZeroU32::MIN).unwrap_err(),
+        HypermeshError::VertexIndexOutOfBounds {
+            index: 3,
+            vertex_count: 3
+        }
+    );
+    let source = TriangleMesh::new(points, vec![triangle]);
+    let mesh = solid::subdivide(&source, NonZeroU32::MIN).unwrap();
+    assert_eq!((mesh.positions.len(), mesh.triangles.len()), (6, 4));
+    for context in [STRICT, APPROXIMATE] {
+        for face in mesh.triangles.iter() {
+            let result =
+                solid::dihedral_angle_with_context(&mesh, triangle, *face, context).unwrap();
+            assert_eq!(result.value, Real::zero());
+            assert_eq!(result.certainty, GeometryCertainty::Certified);
+        }
+    }
+}
+
 #[cfg(feature = "sdf")]
 #[test]
-/// Requires uncertain sampled-plane meshing to fail strictly and retain terminal certainty when allowed.
-/// Nonempty output is asserted without claiming a continuous-field fidelity certificate.
+/// A terminal sign can select a candidate without proving that the raw
+/// zero lies on the edge. Preserve the two different refusal stages, then
+/// require a nonempty qualified mesh for an independent interior crossing.
 fn sdf_meshing_consumes_the_selected_policy() {
+    use csgrs::errors::{ValidationError, ValidationErrorKind};
+    use hypermesh::SurfaceNetsError;
     let point = |v| Point3::new(Real::from(v), Real::from(v), Real::from(v));
     let field = |p: &Point3| p.x.clone() + unresolved_zero();
-    assert!(
+    let sample = |field: &dyn Fn(&Point3) -> Real, context| {
         solid::sdf_with_context(
             field,
             (3, 3, 3),
             point(-1),
             point(1),
             Real::zero(),
-            STRICT,
-            csgrs::solid::SampleOptions::default()
+            context,
+            csgrs::solid::SampleOptions::default(),
         )
-        .is_err()
-    );
-    let result = solid::sdf_with_context(
-        field,
-        (3, 3, 3),
-        point(-1),
-        point(1),
-        Real::zero(),
-        APPROXIMATE,
-        csgrs::solid::SampleOptions::default(),
-    )
-    .unwrap();
+    };
+    for (context, expected) in [
+        (
+            STRICT,
+            SurfaceNetsError::UnknownSampleSign { sample_index: 1 },
+        ),
+        (
+            APPROXIMATE,
+            SurfaceNetsError::PredicateUndecided {
+                operation: "closed edge parameter",
+            },
+        ),
+    ] {
+        let error = sample(&field, context).unwrap_err();
+        assert_eq!(error.kind(), ValidationErrorKind::Undecided);
+        assert!(matches!(error, ValidationError::SurfaceNets(source) if source == expected));
+    }
+
+    // At x = -1 and 0 the exact values straddle zero. The affine zero is
+    // -2^-150, far enough from the grid vertex for a closed-edge proof.
+    let scale = Real::from(2).powi_i64(-450).unwrap();
+    let offset = Real::from(2).powi_i64(-600).unwrap() + unresolved_zero();
+    let interior = |p: &Point3| &p.x * &scale + &offset;
+    assert!(matches!(
+        sample(&interior, STRICT),
+        Err(ValidationError::SurfaceNets(
+            SurfaceNetsError::UnknownSampleSign { sample_index: 1 }
+        ))
+    ));
+    let result = sample(&interior, APPROXIMATE).unwrap();
     assert_eq!(result.certainty, GeometryCertainty::Approximate512Consumed);
     assert!(!result.value.mesh.triangles.is_empty());
+    let mesh = result.value.mesh;
+    assert!(mesh.construction_evidence().source_sampled());
+    assert_eq!((mesh.positions.len(), mesh.triangles.len()), (4, 2));
+    let exact = -Real::from(2).powi_i64(-150).unwrap();
+    let expected = exact.exact_rational_ref().unwrap();
+    for point in mesh.positions.iter() {
+        let [lo, hi] = point.x.certified_rational_interval(-200).unwrap();
+        assert!(lo <= *expected && *expected <= hi && hi < hyperreal::Rational::zero());
+    }
 }
 
 #[test]

@@ -5,6 +5,32 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Mesh construction failures and normal angles (2026-12-21)
+
+Add `HypermeshError::Scalar { operation, source }` to exhaustive matches.
+It carries the original Hyperreal problem for affine batches, midpoint
+and centroid arithmetic, reflection and dihedral angles. The modeling
+category follows the problem. Existing specialized scalar variants
+remain in use. Inconsistent intersection records, including conflicting
+rational positions for one construction identity, now report
+`SurfaceArrangementFailed` and map to `geometry_failure`. A missing
+face index no longer signals storage exhaustion.
+
+For reflection and dihedral angles, handle a terminal zero squared norm
+as `PredicateUndecided` with no refinement request. Only a certified
+zero establishes a degenerate normal. After checked normalization,
+structurally equal or opposite vectors can establish the exact angle
+zero or π even when inverse cosine would exhaust refinement.
+JavaScript callers of `Vector3Js.angle`, `PlaneJs.reflectionMatrix` and
+`PlaneJs.reflectionMatrixWithContext` should catch a `GeometryError`
+and inspect its `code` instead of matching a thrown string.
+
+Subdivision requires every triangle index to refer to an original
+position. A malformed later face can no longer refer to a midpoint
+produced earlier in the same pass. An unaddressable final triangle
+array reports `CapacityOverflow` before refinement. A refused working
+buffer reports `ReservationFailed`.
+
 ## Predicate refinement diagnostics (2026-12-21)
 
 When matching `hypertri::Error::PredicateUndecided` or

@@ -180,7 +180,7 @@ fn native_bounds_do_not_bypass_the_selected_policy() {
 }
 
 #[test]
-/// An unresolved zero normal refuses strict reflection and the terminal rejects the plane.
+/// Neither a strict refusal nor a terminal zero proves the plane degenerate.
 fn reflection_normal_domain_obeys_the_selected_policy() {
     let (left, right) = terminal_equality();
     let plane = Plane::from_coefficients(left - right, Real::zero(), Real::zero(), Real::zero());
@@ -197,7 +197,10 @@ fn reflection_normal_domain_obeys_the_selected_policy() {
     ));
     assert_eq!(
         plane.reflection_matrix(&APPROXIMATE),
-        Err(HypermeshError::DegeneratePointSet)
+        Err(HypermeshError::PredicateUndecided {
+            predicate: "plane normal nonzero",
+            refinement: None,
+        })
     );
 }
 
@@ -272,6 +275,32 @@ fn native_edit_operations_reject_invalid_indices() {
 }
 
 #[test]
+/// An earlier triangle's three new midpoints cannot make a missing source
+/// vertex valid. The reported count belongs to the original position table.
+fn subdivision_rejects_indices_that_would_alias_generated_midpoints() {
+    let points = vec![
+        Point3::origin(),
+        Point3::new(2.into(), 0.into(), 0.into()),
+        Point3::new(0.into(), 2.into(), 0.into()),
+    ];
+    let valid = Triangle::new(0, 1, 2);
+    for index in 3..=6 {
+        let invalid = Triangle::new(0, 2, index);
+        for faces in [[valid, invalid], [invalid, valid]] {
+            let mesh = TriangleMesh::new(points.clone(), faces.to_vec());
+            let result = mesh.subdivide_triangles(NonZeroU32::MIN);
+            assert_eq!(
+                result.err(),
+                Some(HypermeshError::VertexIndexOutOfBounds {
+                    index,
+                    vertex_count: 3
+                })
+            );
+        }
+    }
+}
+
+#[test]
 /// A triangle with a mathematically zero normal cannot supply a dihedral angle.
 fn dihedral_normal_domain_obeys_the_selected_policy() {
     let (left, right) = terminal_equality();
@@ -291,8 +320,29 @@ fn dihedral_normal_domain_obeys_the_selected_policy() {
     ));
     assert_eq!(
         mesh.dihedral_angle(&APPROXIMATE, triangle, triangle),
-        Err(HypermeshError::DegeneratePointSet)
+        Err(HypermeshError::PredicateUndecided {
+            predicate: "dihedral normal nonzero",
+            refinement: None,
+        })
     );
+}
+
+/// A certified zero normal is invalid even when a terminal is allowed.
+#[test]
+fn certified_normal_zero_proves_degeneracy() {
+    let plane = Plane::from_coefficients(Real::zero(), Real::zero(), Real::zero(), Real::one());
+    let mesh = TriangleMesh::new(vec![Point3::origin()], Vec::new());
+    let triangle = Triangle::new(0, 0, 0);
+    for context in [&STRICT, &APPROXIMATE] {
+        assert_eq!(
+            plane.reflection_matrix(context),
+            Err(HypermeshError::DegeneratePointSet)
+        );
+        assert_eq!(
+            mesh.dihedral_angle(context, triangle, triangle),
+            Err(HypermeshError::DegeneratePointSet)
+        );
+    }
 }
 
 /// Closed and relative-interior membership use the affine point represented
@@ -515,6 +565,73 @@ fn zero_weight_requires_a_nonzero_homogeneous_direction() {
         assert_eq!(
             query(hidden.clone(), 0.into(), 1.into()),
             Err(HypermeshError::PointAtInfinity)
+        );
+    }
+}
+
+/// A small positive separation in a monotone interval gives a nonzero
+/// normal even though a structural zero test alone cannot establish it.
+#[test]
+fn dihedral_certified_normal_reaches_angle_construction() {
+    let step = Real::from(2).powi_i64(-60).unwrap();
+    let length = (Real::one() + step).sin() - Real::one().sin();
+    let triangle = Triangle::new(0, 1, 2);
+    let mesh = TriangleMesh::new(
+        vec![
+            Point3::origin(),
+            Point3::new(length, Real::zero(), Real::zero()),
+            Point3::new(Real::zero(), Real::one(), Real::zero()),
+            Point3::new(Real::zero(), Real::zero(), Real::one()),
+        ],
+        vec![triangle],
+    );
+    for context in [&STRICT, &APPROXIMATE] {
+        let angle = mesh
+            .dihedral_angle(context, triangle, Triangle::new(0, 2, 3))
+            .unwrap();
+        assert_eq!(angle.certainty, MeshCertainty::Certified);
+        assert_eq!(angle.value, Real::zero().acos().unwrap());
+        for (other, expected) in [
+            (triangle, Real::zero()),
+            (Triangle::new(0, 2, 1), Real::pi()),
+        ] {
+            let measured = mesh.dihedral_angle(context, triangle, other).unwrap();
+            assert_eq!(measured.certainty, MeshCertainty::Certified);
+            assert_eq!(measured.value, expected);
+        }
+    }
+}
+
+/// The addition formula cancels the symbolic residual. The remaining
+/// component is 2^-1024, so the normal cannot be certified degenerate.
+#[test]
+fn qualified_normal_zero_does_not_prove_degeneracy() {
+    let (left, right) = terminal_equality();
+    let length = left - right + Real::from(2).powi_i64(-1024).unwrap();
+    let plane = Plane::from_coefficients(length.clone(), Real::zero(), Real::zero(), Real::zero());
+    let triangle = Triangle::new(0, 1, 2);
+    let mesh = TriangleMesh::new(
+        vec![
+            Point3::origin(),
+            Point3::new(length, Real::zero(), Real::zero()),
+            Point3::new(Real::zero(), Real::one(), Real::zero()),
+        ],
+        vec![triangle],
+    );
+    for error in [
+        plane.reflection_matrix(&APPROXIMATE).unwrap_err(),
+        mesh.dihedral_angle(&APPROXIMATE, triangle, triangle)
+            .unwrap_err(),
+    ] {
+        assert!(
+            matches!(
+                error,
+                HypermeshError::PredicateUndecided {
+                    refinement: None,
+                    ..
+                }
+            ),
+            "{error:?}"
         );
     }
 }

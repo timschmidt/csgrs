@@ -47081,6 +47081,83 @@ Local evidence branch `rustdoc-predicate-refinement-20261221` at
 `d13955ab30e85f10916961d12f1f5612fc3e8593` retains `docs/evidence/2026-12-21-predicate-refinement`
 (80 files, 774,360 bytes, digest `3b87a8eeedc88a524fb22fe4c5aa74e8d392eb6f9b4d423f9caecd244d576857`).
 
+## Mesh construction diagnostics and source validation (21 December 2026)
+
+Reviewed from `9249ffdf7` under P3–P6, P8–P9, P21, P25, P30 and P35–P37.
+Read `src/wasm/plane_js.rs` and
+`crates/hyperlattice/tests/adversarial_regressions.rs` end to end.
+Rechecked the changed error declarations and mappings in
+`crates/hypermesh/src/error.rs` against their callers. Review elsewhere
+covers the paths below. The integration register retains the prior
+migration review after checking the insertion against the original bytes.
+
+- A later face could index midpoints appended by a previous face.
+  With three source positions, indices 3 through 5 succeeded and index
+  6 reported six available positions. `TriangleMesh::subdivide_triangles`
+  validates the source before refinement. Both face orders now reject
+  each index against three positions. Tests cover an empty face table
+  at maximum depth, final row and byte overflow, refused allocations,
+  retry, repeated subdivision, evidence, edge pairing and subsequent
+  modeling angles. Shared output and scalar allocations remain outside
+  the working buffer checks.
+- Hyperlattice exhausted refinement on the angle of a symbolic vector
+  with itself. Checked normalization still runs left then right. For
+  a symbolic cosine, structural equality or componentwise negation can
+  prove zero or π. The mesh regression uses a positive sine difference
+  and checks parallel, reversed and perpendicular normals under both
+  policies. A separate normal with a nonzero component of 2^-1024
+  exposed a false degeneracy. Reflection and dihedral construction now
+  examine the local squared norm receipt. A terminal zero leaves the
+  predicate undecided without a refinement request.
+- Four failing contact tests covered conflicting rational coordinates,
+  inconsistent rows and invalid faces. Mesh contact and section
+  invariants now report `SurfaceArrangementFailed`. Genuine capacity
+  failures keep their storage diagnostics. Arithmetic in transforms,
+  centroids, subdivision, reflection and normal angles preserves the
+  Hyperreal cause through `HypermeshError::Scalar`. The modeling tests
+  check the problem categories and error sources. The original Node
+  library threw a string on a zero vector. Angle and reflection failures
+  now use the JavaScript geometry error mapping.
+- Reproduced a stale SDF success assertion in an isolated base build.
+  The 11 December qualified Surface Nets migration requires a closed
+  edge proof. Kept the original grid and asserted both refusal stages.
+  A second plane with root −2^-150 exercises the qualified success,
+  sampled provenance, four positions, two triangles and certified
+  coordinate enclosures. Extraction and its policies are unchanged.
+
+Separate optimized builds compared a tetrahedron after one, two and
+four splits under both policies. Counts and indexed pairing passed.
+Debug text for positions, triangles, construction evidence, geometric
+pairing and angles matched byte for byte. One warmed call per depth
+requested one fewer allocation and 96 fewer bytes. Peak and retained
+heap, reallocation counts and the 40-byte error size were unchanged on
+this host. These samples establish neither a speedup nor a memory bound.
+
+The owner runs passed 535 cases across configurations. The optimized
+competitive suite passed 21 including the dense crossing grid. Eleven
+modeling suites passed 135. Counts overlap across runs. Manual, external
+and timing cases remained ignored. Workspace all-feature library checks,
+focused Clippy with warnings denied, formatting, both fuzz bin checks and
+optimized JavaScript and TypeScript clients passed. Hyperlattice fuzz
+needed an offline scratch lock before its frozen repeat. WASI passed
+13 mesh and nine lattice tests. A development dependency blocked Cargo's
+lattice test build, so the same test source ran via rustc against the
+Cargo-built WASI library.
+
+Rust 1.95 built all-feature public and private docs for Hyperlattice,
+Hypermesh and CSGRS plus the private wasm32 binding docs. Nightly
+`8006091eb` checked default and all-feature public and private HTML and
+private JSON with and without hidden items. The 5,653 HTML pages passed
+link checks. The inventories found attached documentation on all 5,260
+default and 5,591 all-feature non-derived entries in these builds.
+Derived members were checked separately on rendered pages. All 378
+registered tests across the five expanded targets had documentation.
+Inventory counts do not establish repository-wide semantic review.
+
+Local evidence branch `rustdoc-mesh-construction-20261221` at
+`3f9c2ccaa26e259e49e50b0acb974b3ad73d7af4` retains `docs/evidence/2026-12-21-mesh-construction`
+(74 files, 427,856 bytes, digest `3ffa0cdb3286b0ec2955d95d2cf80ee53755a826f868d1df55385fc0a55b18fb`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -47256,12 +47333,11 @@ when three or more source faces contribute coincident constraints.
 Trace propagation of sign uncertainty when a different consecutive support
 triple can certify an authored boundary. Check the remaining arrangement
 lookup tables.
-Trace `UnknownClassification` in `crates/hypermesh/src/intersection.rs`
-and `crates/hypermesh/src/mesh.rs`. A contradictory construction recipe,
-a missing internal record and a failed scalar construction can currently
-share a diagnostic. Check the modeling and WebAssembly mappings with
-each failure. Review infallible allocations outside the checked reservation
-helpers, including the hull candidate and horizon tables.
+Check which qualified normal signs are reachable from JavaScript in
+`PlaneJs` constructors and how the string exceptions describe them.
+Exercise proportional normals that do not share a structural identity
+or negation. Review infallible allocations outside the checked reservation
+helpers, including the hull candidate, horizon and smoothing tables.
 
 Continue semantic review of the existing tangent and contact specializations in
 the selected semicircle fragment. The named-item count above establishes

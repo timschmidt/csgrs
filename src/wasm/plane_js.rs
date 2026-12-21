@@ -2,7 +2,8 @@
 //! A plane stores `normal · point + offset = 0` without unit normalization.
 //! Context constructors/reflection expose operation-local certainty; extracting
 //! the bare plane or matrix discards that separate receipt. These value wrappers
-//! do not retain an inherited construction history. Failure paths here use JS strings.
+//! do not retain an inherited construction history. Constructors use string
+//! errors. Reflection throws a classified `GeometryError`.
 
 use crate::context::GeometryDecisions;
 use crate::wasm::{
@@ -190,8 +191,9 @@ impl PlaneJs {
     }
 
     /// Builds the homogeneous reflection `p - 2(n·p + d)n/(n·n)` with local certainty.
-    /// Delegates reciprocal/nonzero decisions to Hypermesh under the selected
-    /// policy; failures become JS strings. Does not recover discarded construction history.
+    /// Delegates nonzero decisions to Hypermesh under the selected policy.
+    /// A terminal zero leaves the normal undecided. Failures throw a
+    /// `GeometryError`. Discarded construction history cannot be recovered.
     #[wasm_bindgen(js_name = reflectionMatrixWithContext)]
     pub fn reflection_matrix_with_context(
         &self,
@@ -201,7 +203,7 @@ impl PlaneJs {
         self.inner
             .reflection_matrix(decisions.mesh_context())
             .map(|outcome| decisions.finish(decisions.consume_mesh(outcome)).into())
-            .map_err(|error| JsValue::from_str(&error.to_string()))
+            .map_err(|error| crate::wasm::mesh_js::geometry_error(error.into()))
     }
 }
 

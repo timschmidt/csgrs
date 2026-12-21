@@ -438,15 +438,20 @@ fn seed_tetrahedron(
 fn tetrahedron_centroid(points: &[Point3], seed: [usize; 4]) -> HypermeshResult<Point3> {
     let four = Real::from(4_u8);
     let average = |coordinate: fn(&Point3) -> &Real| {
-        seed.iter()
+        (seed
+            .iter()
             .map(|&index| coordinate(&points[index]))
             .fold(Real::zero(), |sum, value| sum + value)
-            / &four
+            / &four)
+            .map_err(|source| HypermeshError::Scalar {
+                operation: "hull seed centroid",
+                source,
+            })
     };
     Ok(Point3::new(
-        average(|point| &point.x).map_err(|_| HypermeshError::UnknownClassification)?,
-        average(|point| &point.y).map_err(|_| HypermeshError::UnknownClassification)?,
-        average(|point| &point.z).map_err(|_| HypermeshError::UnknownClassification)?,
+        average(|point| &point.x)?,
+        average(|point| &point.y)?,
+        average(|point| &point.z)?,
     ))
 }
 

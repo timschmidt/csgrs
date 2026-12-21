@@ -39,6 +39,20 @@ fn predicate_refinement_survives_triangulation_curve_and_mesh_wrappers() {
     }
 }
 
+/// An inconsistent contact record is a geometry failure. The reason remains
+/// available on the native error and in the message sent to JavaScript.
+#[test]
+fn inconsistent_contact_preserves_its_geometry_failure() {
+    use std::error::Error;
+    let reason = "intersection references a missing face";
+    let native = hypermesh::HypermeshError::SurfaceArrangementFailed { reason };
+    let error = ValidationError::from(native.clone());
+    assert_eq!(error.kind(), ValidationErrorKind::Geometry);
+    assert_eq!(error.kind().as_str(), "geometry_failure");
+    assert_eq!(error.source().unwrap().downcast_ref(), Some(&native));
+    assert!(error.to_string().contains(reason));
+}
+
 /// The solver's field invariant survives both public curve wrappers and retains its modeling category.
 #[test]
 fn selected_field_invariant_survives_curve_and_modeling_context() {
@@ -127,6 +141,10 @@ fn scalar_sources_and_categories_survive_curve_and_modeling_wrappers() {
             Some(&problem)
         );
         for wrapper in [
+            ValidationError::from(hypermesh::HypermeshError::Scalar {
+                operation: "dihedral angle",
+                source: problem,
+            }),
             ValidationError::from(projective),
             ValidationError::from(hypermesh::HypermeshError::SegmentPlaneScalar(problem)),
             error,

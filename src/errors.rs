@@ -478,7 +478,10 @@ impl ValidationError {
             | Self::Gpu(hypermesh::GpuMeshError::BufferStorage(error))
             | Self::SurfaceNets(hypermesh::SurfaceNetsError::BufferStorage(error)) => {
                 match error {
-                    hypermesh::HypermeshError::TriangulationScalar(problem)
+                    hypermesh::HypermeshError::Scalar {
+                        source: problem, ..
+                    }
+                    | hypermesh::HypermeshError::TriangulationScalar(problem)
                     | hypermesh::HypermeshError::SegmentPlaneScalar(problem)
                     | hypermesh::HypermeshError::ProjectiveScalar(problem)
                     | hypermesh::HypermeshError::SectionEdgeScalar {

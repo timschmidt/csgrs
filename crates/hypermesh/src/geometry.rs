@@ -18,6 +18,21 @@ pub use crate::predicate::classify_projective_point;
 pub use crate::predicate::compare_real;
 pub(crate) use crate::predicate::compare_real_decision;
 
+/// Reject a zero squared norm using only the receipt of that sign test.
+/// A terminal zero cannot justify division or establish degeneracy.
+pub(crate) fn zero_normal_error(
+    certainty: MeshCertainty,
+    predicate: &'static str,
+) -> HypermeshError {
+    match certainty {
+        MeshCertainty::Certified => HypermeshError::DegeneratePointSet,
+        MeshCertainty::Approximate512Consumed => HypermeshError::PredicateUndecided {
+            predicate,
+            refinement: None,
+        },
+    }
+}
+
 /// Distinguish a proved point at infinity from the invalid all-zero tuple.
 /// A terminal zero weight leaves finiteness undecided. At certified zero
 /// weight any certified nonzero spatial component suffices, even if an
@@ -186,8 +201,10 @@ impl Plane {
     /// For `n · x + d = 0`, reflection is
     /// `x' = x - 2 (n · x + d) n / (n · n)`. Keeping this operation beside
     /// Hypermesh's native plane prevents modeling layers from introducing a
-    /// second plane carrier solely to mirror triangle geometry. A refused reciprocal
-    /// gives `DegeneratePointSet`, and an undecided sign gives a predicate error.
+    /// second plane carrier solely to mirror triangle geometry. A certified
+    /// zero squared norm gives [`HypermeshError::DegeneratePointSet`]. An
+    /// unresolved sign or terminal zero gives [`HypermeshError::PredicateUndecided`].
+    /// Reciprocal construction retains the original scalar failure.
     pub fn reflection_matrix(
         &self,
         context: &MeshContext,
@@ -207,9 +224,25 @@ impl Plane {
         let nz = self.normal.z.clone();
         let squared_norm =
             nx.clone() * nx.clone() + ny.clone() * ny.clone() + nz.clone() * nz.clone();
-        let reciprocal = hyperlimit::reciprocal_real(&squared_norm, decisions.policy())
-            .map_err(|_| HypermeshError::DegeneratePointSet)?;
-        let factor = Real::from(2_u8) * decisions.decide(reciprocal, "plane normal nonzero")?;
+        let predicate = "plane normal nonzero";
+        let sign = decisions.with_local_receipt(|| {
+            decisions.decide(
+                hyperlimit::classify_real_sign(&squared_norm, decisions.policy()),
+                predicate,
+            )
+        })?;
+        match sign.value {
+            hyperlimit::Sign::Zero => return Err(zero_normal_error(sign.certainty, predicate)),
+            hyperlimit::Sign::Negative => return Err(HypermeshError::UnknownClassification),
+            hyperlimit::Sign::Positive => {}
+        }
+        let reciprocal = squared_norm
+            .inverse_ref_assuming_nonzero()
+            .map_err(|source| HypermeshError::Scalar {
+                operation: "plane reflection",
+                source,
+            })?;
+        let factor = Real::from(2_u8) * reciprocal;
         let one = Real::one();
         let zero = Real::zero();
         Ok(Matrix4::from_row_major([

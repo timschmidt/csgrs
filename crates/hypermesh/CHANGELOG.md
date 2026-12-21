@@ -2,6 +2,11 @@
 
 ## [0.1.0] - Unreleased
 
+- Validate all source indices before subdivision. Check output size
+  before splitting and preserve working buffer reservation failures.
+- Distinguish inconsistent contacts, scalar failures and unresolved
+  normal signs. See the [mesh error migration](../../docs/MIGRATIONS.md#mesh-construction-failures-and-normal-angles-2026-12-21).
+
 - Keep unresolved predicate requests in mesh decisions, including
   projected triangulations and hull construction. See the
   [error migration](../../docs/MIGRATIONS.md#predicate-refinement-diagnostics-2026-12-21).

@@ -32,6 +32,10 @@ otherwise `Certified`. No internal default changes predicate semantics.
 `ConvexHullPredicate` also identifies the hull stage. Inspect
 `refinement` for the capability and dispatch stage of an unresolved
 predicate when available. The request alone gives no work or memory bound.
+For reflection and dihedral angles, a terminal zero squared norm leaves
+the operation undecided. A certified zero establishes degeneracy.
+Arithmetic failures retain their scalar cause. Inconsistent contact
+records return `SurfaceArrangementFailed`.
 
 ## Boolean pipeline
 

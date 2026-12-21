@@ -103,6 +103,10 @@
 
 ### Fixed
 
+- Resolve exact zero and π angles for structurally equal or opposite
+  vectors when a symbolic cosine would require an endpoint proof.
+  Both checked normalizations still have to succeed.
+
 - `ProductSum2Facts::all_terms_known_zero` now recognizes all-zero packets
   longer than `u32::MAX`. The count accessors retain their `u32` return type.
 

@@ -1628,8 +1628,9 @@ pub fn mirror_with_context(
 /// construction evidence are retained. This refines the existing piecewise
 /// planar surface without smoothing it or validating its embedding.
 ///
-/// Native subdivision reports invalid indices, triangle-count overflow and
-/// arithmetic failures. Allocation is not governed by a total-work or byte budget.
+/// All indices must refer to original positions. Native subdivision checks
+/// final triangle storage before splitting and reports scalar and working
+/// buffer reservation failures. It has no total-work or byte budget.
 pub fn subdivide(
     mesh: &TriangleMesh,
     levels: NonZeroU32,
@@ -2637,7 +2638,8 @@ pub fn dihedral_angle(
 ///
 /// Uses the supplied triangles' positions to form and normalize their cross-product
 /// normals, then computes their angle in radians. Checks indices and policy-selected
-/// nondegeneracy; native normalization and angle arithmetic may still fail. Does
+/// nondegeneracy. A terminal zero leaves the normal undecided. Native
+/// normalization and angle arithmetic retain scalar failures. Does
 /// not validate adjacency, membership in the stored triangle buffer or mesh closure.
 /// The receipt records consumed predicates, without source construction history.
 pub fn dihedral_angle_with_context(

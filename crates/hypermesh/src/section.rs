@@ -221,10 +221,12 @@ impl TriangleMesh {
                         }
                     }
                 }
-                let endpoints =
-                    [start, end].map(|point| point.ok_or(HypermeshError::UnknownClassification));
-                let [start, end] = endpoints;
-                ([start?, end?], SectionSide::Both)
+                let (Some(start), Some(end)) = (start, end) else {
+                    return Err(HypermeshError::SurfaceArrangementFailed {
+                        reason: "transverse section is missing a directed endpoint",
+                    });
+                };
+                ([start, end], SectionSide::Both)
             } else {
                 // No positive-length intersection (disjoint or one vertex contact).
                 continue;
