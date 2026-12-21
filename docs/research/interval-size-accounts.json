@@ -50,10 +50,11 @@
     "canonical-diagonal-planner-digest"
   ],
   "cumulative_rule": "Future exceptions reuse this fixed goal-wide baseline and each artifact account; new artifacts require baseline measurements at this revision or an explicitly documented equivalent completed control. No baseline resets or cross-target offsets.",
+  "subsequent_charge_rule": "Each metric's accepted_positive_growth_bytes and remaining allowance are a checkpoint. It already includes the flow-noise-evolution, 3664c7d08 and ea846698d entries for that metric. For each later row add only max(after minus before, 0) to its previous total. Read the latest cumulative_charged_bytes when present. Never add those three earlier charges to the checkpoint again.",
   "flash": "No firmware flash allowance applies to the recorded host and hosted WebAssembly changes. Embedded image occupancy requires separate deployment measurements.",
   "matrix_size_budget_revision_proposal": "not adopted",
   "evidence": "docs/evidence/2026-11-16-interval-coverage-boundaries",
-  "status": "70 existing-artifact accounts. The dyadic overlap addition records both linked client dependency locks, four existing cost executables and the unchanged split-set test harness. Previous charges remain in their individual accounts. The 22 November 2026 abort-flag entry adds four ball membership client accounts and charges the two abort-flag changes to the four Interface WASM accounts.",
+  "status": "The accounts array records successive measurements by artifact and target. The interval-box kraw.wasm client has two snapshots against one baseline. The dyadic overlap addition records both linked client dependency locks, four existing cost executables and the unchanged split-set test harness. Previous charges remain in their individual accounts. The 22 November 2026 abort-flag entry adds four ball membership client accounts and charges the two abort-flag changes to the four Interface WASM accounts.",
   "accepted_changes": [
     {
       "id": "array-construction-lifecycle-tests",
@@ -3836,7 +3837,7 @@
           "incremental_growth_percent": 0.009335,
           "charged_bytes": 648,
           "passes_incremental_caps": true,
-          "cumulative_charged_bytes": 744,
+          "cumulative_charged_bytes": 696,
           "passes_cumulative_caps": true
         },
         {
@@ -3878,7 +3879,7 @@
           "incremental_growth_percent": -0.001037,
           "charged_bytes": 0,
           "passes_incremental_caps": true,
-          "cumulative_charged_bytes": 744,
+          "cumulative_charged_bytes": 696,
           "passes_cumulative_caps": true
         },
         {
@@ -3920,7 +3921,7 @@
           "incremental_growth_percent": 0.03434,
           "charged_bytes": 2384,
           "passes_incremental_caps": true,
-          "cumulative_charged_bytes": 3128,
+          "cumulative_charged_bytes": 3080,
           "passes_cumulative_caps": true
         },
         {
@@ -4359,7 +4360,7 @@
           "incremental_growth_percent": 0.014139,
           "charged_bytes": 528,
           "passes_incremental_caps": true,
-          "cumulative_charged_bytes": 560,
+          "cumulative_charged_bytes": 544,
           "passes_cumulative_caps": true
         },
         {
@@ -4401,7 +4402,7 @@
           "incremental_growth_percent": 0.0,
           "charged_bytes": 0,
           "passes_incremental_caps": true,
-          "cumulative_charged_bytes": 560,
+          "cumulative_charged_bytes": 544,
           "passes_cumulative_caps": true
         },
         {
@@ -4443,7 +4444,7 @@
           "incremental_growth_percent": 0.035984,
           "charged_bytes": 1344,
           "passes_incremental_caps": true,
-          "cumulative_charged_bytes": 1904,
+          "cumulative_charged_bytes": 1888,
           "passes_cumulative_caps": true
         },
         {
@@ -5074,7 +5075,7 @@
           "incremental_growth_percent": 0.008459,
           "charged_bytes": 584,
           "passes_incremental_caps": true,
-          "cumulative_charged_bytes": 1472,
+          "cumulative_charged_bytes": 1032,
           "passes_cumulative_caps": true
         },
         {
@@ -5088,7 +5089,7 @@
           "incremental_growth_percent": 0.014814,
           "charged_bytes": 544,
           "passes_incremental_caps": true,
-          "cumulative_charged_bytes": 864,
+          "cumulative_charged_bytes": 704,
           "passes_cumulative_caps": true
         },
         {
@@ -5102,7 +5103,7 @@
           "incremental_growth_percent": 0.01523,
           "charged_bytes": 553,
           "passes_incremental_caps": true,
-          "cumulative_charged_bytes": 881,
+          "cumulative_charged_bytes": 717,
           "passes_cumulative_caps": true
         },
         {
@@ -5116,7 +5117,7 @@
           "incremental_growth_percent": -0.001043,
           "charged_bytes": 0,
           "passes_incremental_caps": true,
-          "cumulative_charged_bytes": 1472,
+          "cumulative_charged_bytes": 1032,
           "passes_cumulative_caps": true
         },
         {
@@ -5130,7 +5131,7 @@
           "incremental_growth_percent": 0.0,
           "charged_bytes": 0,
           "passes_incremental_caps": true,
-          "cumulative_charged_bytes": 864,
+          "cumulative_charged_bytes": 704,
           "passes_cumulative_caps": true
         },
         {
@@ -5144,7 +5145,7 @@
           "incremental_growth_percent": 0.0,
           "charged_bytes": 0,
           "passes_incremental_caps": true,
-          "cumulative_charged_bytes": 881,
+          "cumulative_charged_bytes": 717,
           "passes_cumulative_caps": true
         },
         {
@@ -5158,7 +5159,7 @@
           "incremental_growth_percent": 0.035225,
           "charged_bytes": 2432,
           "passes_incremental_caps": true,
-          "cumulative_charged_bytes": 3904,
+          "cumulative_charged_bytes": 3464,
           "passes_cumulative_caps": true
         },
         {
@@ -5172,7 +5173,7 @@
           "incremental_growth_percent": 0.036595,
           "charged_bytes": 1344,
           "passes_incremental_caps": true,
-          "cumulative_charged_bytes": 2208,
+          "cumulative_charged_bytes": 2048,
           "passes_cumulative_caps": true
         },
         {
@@ -5186,7 +5187,7 @@
           "incremental_growth_percent": 0.037173,
           "charged_bytes": 1350,
           "passes_incremental_caps": false,
-          "cumulative_charged_bytes": 2231,
+          "cumulative_charged_bytes": 2067,
           "passes_cumulative_caps": true
         }
       ],

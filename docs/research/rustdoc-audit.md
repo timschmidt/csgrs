@@ -44922,6 +44922,60 @@ Local evidence branch `rustdoc-interval-edges-20261221` at
 `6cd2d684d0446b01db07115eab18daa1416b4651` retains `docs/evidence/2026-12-21-interval-edges`
 (35 files, 207,675 bytes, digest `a2bab75ef6c7368a393e46672e6e02d303176a05b4544f74a96e5cca6ab0f781`).
 
+## Cumulative size and memory charges (21 December 2026)
+
+Reviewed the full `docs/research/interval-memory-accounts.json` and
+`scripts/test-size-artifacts.py`. In
+`docs/research/interval-size-accounts.json` reviewed the baseline and
+charge rules, affected benchmark histories, later charge sources and
+development-artifact policy. Replayed the main accounts array
+programmatically. **Partial size review.** The remaining per-artifact
+narratives, independent qualification sections and their individual
+evidence still need manual review. The ledger reference records that
+boundary. This is an evidence correction under P35–P37. No geometry,
+production build, benchmark result or admission decision changed.
+
+At `71f374cc0`, the adaptive order calculation had counted earlier controller
+growth twice. The checkpoint introduced in `4dc6b168c` already included the
+controller rows. Replaying the five affected measurements against the
+archived sizes corrected the following byte totals. Each receipt change
+added zero to these measurements, so its total equals the order total.
+
+| Hyperdynamics benchmark and metric | Checkpoint | Orders and receipt | Positive integer power |
+| --- | ---: | ---: | ---: |
+| Taylor orders file | 48 | 696 | 3,080 |
+| Taylor evolution text | 16 | 544 | 1,888 |
+| Taylor flow file | 448 | 1,032 | 3,464 |
+| Taylor flow text | 160 | 704 | 2,048 |
+| Taylor flow named text | 164 | 717 | 2,067 |
+
+The Rust 1.95 warmed scalar job had lost a positive charge when a peak
+fell and rose again. The first three readings were 197,312,512,
+197,091,328 and 201,060,352 bytes. The third job added 3,969,024 bytes
+to the first charge. The fourth job peaked at 199,544,832 bytes. Both
+later jobs retain the cumulative 201,281,536 bytes and have 604,024,832
+bytes left above the required reserve. Replayed the four original cgroup
+logs per compiler for Rust 1.88, 1.95 and the recorded stable compiler.
+
+Verified 15,596 member hashes in 13 evidence records at
+`f706cf45b4ed0e24deff33ac5bfdafe92e603991` and added the six missing
+November size receipts to `docs/evidence-archive.tsv`. All 291 native
+and 18 hosted WebAssembly later measurement pairs matched their archives.
+Checked 264 solver stack rows, 580 overlap metrics and 4,608 periodic
+ingress measurements against the stored summaries. Historical experiments
+were not rerun.
+
+The new tests reproduced both arithmetic errors on the original ledgers.
+The workspace size suite now checks 366 metrics across 77 snapshots, all
+309 later rows and the scalar job history. Both existing Cargo fixture
+tests and all three regressions passed, as did the archive, repository
+budget, interval coverage, properties and Rustdoc scope, field and test
+scanner suites. The owner waived the full workflow matrix.
+
+Local evidence branch `rustdoc-resource-review-20261221` at
+`3f5ce29f7d7fd57aad486a868a18f776a205616d` retains `docs/evidence/2026-12-21-resource-review`
+(23 files, 97,220 bytes, digest `40e57b9d218f2aacb34a206dc725b49ec6a83aa7606323265aa4f6d41d3edcf5`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

@@ -5,6 +5,7 @@
   "status": "Admitted native stack growth is accounted separately for each target, workload and temperature.",
   "scope": "Temporary heap bytes, retained heap bytes and whole-call stack, separately by target, feature configuration and completed workload. Existing binary-size accounts remain independent.",
   "cumulative_rule": "Before the first admission for a workload, measure the fixed baseline, current baseline and candidate. Preserve any prior positive growth and every subsequent positive charge. Do not net decreases against increases or transfer headroom between targets, metrics or workloads. Missing historical or equivalent completed controls require explicit evidence and a documented baseline decision, not an assumed zero charge.",
+  "warmed_scalar_job_rule": "Start with the full observed peak for each compiler. At each subsequent revision, add the positive difference between adjacent measured peaks to the previous cumulative charge. A decrease cannot offset later growth. Subtract the cumulative charge and required reserve from the job capacity to obtain the remaining allowance.",
   "default_allowance": null,
   "accounts": [
     {
@@ -1486,6 +1487,7 @@
           "wasm32-wasip1": 21254144
         },
         "whole_warmed_peak": 223449088,
+        "previous_warmed_peak": 226770944,
         "previous_cumulative_positive": 226770944,
         "incremental_positive": 0,
         "cumulative_positive": 226770944,
@@ -1500,10 +1502,11 @@
           "wasm32-wasip1": 24793088
         },
         "whole_warmed_peak": 201060352,
+        "previous_warmed_peak": 197091328,
         "previous_cumulative_positive": 197312512,
-        "incremental_positive": 3747840,
-        "cumulative_positive": 201060352,
-        "remaining_above_required_reserve": 604246016,
+        "incremental_positive": 3969024,
+        "cumulative_positive": 201281536,
+        "remaining_above_required_reserve": 604024832,
         "direct_guest_passes": 238,
         "native_required": 9,
         "fresh_guest_replays": 5
@@ -1514,6 +1517,7 @@
           "wasm32-wasip1": 22749184
         },
         "whole_warmed_peak": 185024512,
+        "previous_warmed_peak": 187109376,
         "previous_cumulative_positive": 187351040,
         "incremental_positive": 0,
         "cumulative_positive": 187351040,
@@ -1612,10 +1616,10 @@
         "whole_warmed_job": {
           "peak_bytes": 199544832,
           "previous_warmed_peak": 201060352,
-          "previous_cumulative_positive": 201060352,
+          "previous_cumulative_positive": 201281536,
           "incremental_positive": 0,
-          "cumulative_positive": 201060352,
-          "remaining_above_reserve": 604246016,
+          "cumulative_positive": 201281536,
+          "remaining_above_reserve": 604024832,
           "direct_guest_passes": 241,
           "native_required": 9,
           "fresh_guest_replays": 5
