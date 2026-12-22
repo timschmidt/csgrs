@@ -153,6 +153,11 @@ impl Real {
     /// A subsequent attempt with the same limits may identify sine or
     /// cosine values whose arguments have equal admitted quotient forms. Nested
     /// argument proofs share the remaining budgets and enforce inverse domains.
+    /// At the 32-atom limit, a new sine or cosine can reuse a signed
+    /// coordinate for the same or opposite one-term argument. The term
+    /// must have an implicit denominator of one and cannot be a lone π
+    /// multiple. Rational arguments use the constant monomial. This
+    /// recovery spends the remaining work and adds no new atom.
     /// When direct projection declines, an integer multiple of π/2
     /// proved for the sum or difference of two admitted arguments can identify
     /// their sine or cosine coordinates up to sign. This uses the same work

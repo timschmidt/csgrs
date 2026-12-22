@@ -380,6 +380,8 @@ impl<'a> RingRecognition<'a> {
     /// Rational-only mode declines; native mode delegates relation admission with
     /// the supplied depth. Otherwise compare existing recipes structurally in ID
     /// order, charging each comparison, then append if fewer than 32 atoms exist.
+    /// At capacity the congruence strategy may still reuse a signed rational
+    /// sine or cosine coordinate without adding a new atom.
     /// The ordinary insertion has no additional charge, depth check or stop poll;
     /// its expansion caller accounts for entry. Structural matching is not a complete
     /// value-equality test, and opaque admission does not check descendant domains.
@@ -399,7 +401,7 @@ impl<'a> RingRecognition<'a> {
             }
         }
         if self.atoms.len() == Self::MAX_ATOMS {
-            return None;
+            return self.reuse_full_trig_atom(value, None);
         }
         let index = self.atoms.len() as u8;
         self.atoms.push(std::borrow::Cow::Borrowed(value));

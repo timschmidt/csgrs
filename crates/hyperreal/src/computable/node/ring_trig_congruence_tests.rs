@@ -388,4 +388,110 @@ mod ring_trig_congruence_tests {
         );
         assert!(value.cached().is_none());
     }
+
+    /// Interleaved opposite pairs exercise the remaining work at the end
+    /// of expansion. Every angle lies strictly between −1 and 1 radians.
+    #[test]
+    fn mixed_reflections_fit_the_original_work_and_atom_limits() {
+        let root = raw(Approximation::Constant(SharedConstant::Sqrt2));
+        for n in [14, 15, 16] {
+            for symbolic in 0..=n {
+                let mut value = number(7);
+                for i in 1..=n {
+                    for sign in [1, -1] {
+                        let r = Rational::fraction(i * sign, 64).unwrap();
+                        let coordinate = if i <= symbolic {
+                            function(false, multiply(root.clone(), raw(Approximation::Ratio(r))))
+                        } else {
+                            Computable::sin_rational(r)
+                        };
+                        value = add(value, coordinate);
+                    }
+                }
+                assert_eq!(
+                    value.bounded_trig_congruence_rational(),
+                    Some(Rational::from(7)),
+                    "{symbolic} of {n}"
+                );
+                assert!(value.cached().is_none());
+            }
+        }
+    }
+
+    /// For q just below 1/4, q√2 fits the small-angle kernel. The
+    /// stored coefficient fits exactly but the difference q − (−q)
+    /// needs one more bit. The reflection identity needs no difference.
+    #[test]
+    fn symbolic_reflection_at_the_coefficient_limit() {
+        let q = Rational::from_bigint_fraction(
+            BigInt::one() << 2046_usize,
+            (BigUint::one() << 2048_usize) + 1_u32,
+        )
+        .unwrap();
+        assert!(RingRecognition::coefficient_fits(&q));
+        assert!(!RingRecognition::coefficient_fits(&(&q + &q)));
+        let root = raw(Approximation::Constant(SharedConstant::Sqrt2));
+        let coordinate =
+            |cosine, r| function(cosine, multiply(root.clone(), raw(Approximation::Ratio(r))));
+        for cosine in [false, true] {
+            let a = coordinate(cosine, q.clone());
+            let b = coordinate(cosine, -&q);
+            let value = add(a, if cosine { negate(b) } else { b });
+            assert_eq!(
+                value.bounded_trig_congruence_rational(),
+                Some(Rational::zero())
+            );
+            assert!(value.cached().is_none());
+        }
+    }
+
+    /// At capacity, a nearby angle or the other coordinate cannot use
+    /// the last ID. A stopped or underfunded search leaves the table
+    /// intact. A fresh request can prove the exact reflection.
+    #[test]
+    fn full_trig_table_requires_a_proved_signed_coordinate() {
+        let n = RingRecognition::MAX_ATOMS;
+        assert_eq!(n, 32);
+        let angles: Vec<_> = (1..=n)
+            .map(|i| Computable::sin_rational(Rational::fraction(i as i64, 128).unwrap()))
+            .collect();
+        let last = Rational::fraction(-1, 4).unwrap();
+        let near =
+            Computable::sin_rational(&last + Rational::fraction(1, 1_000_000_000_000_u64).unwrap());
+        let other = Computable::cos_rational(last.clone());
+        let mut reflected = Computable::sin_rational(last);
+        let signal = Arc::new(AtomicBool::new(false));
+        reflected.abort(signal.clone());
+        let mut recognition = RingRecognition::new(&reflected);
+        recognition.trig_arguments = Some(Vec::new());
+        for angle in &angles {
+            recognition
+                .expand_quotient(angle, RingRecognition::MAX_DEPTH)
+                .unwrap();
+        }
+        for unmatched in [&near, &other] {
+            assert!(
+                recognition
+                    .expand_quotient(unmatched, RingRecognition::MAX_DEPTH)
+                    .is_none()
+            );
+        }
+        signal.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(recognition.reuse_full_trig_atom(&reflected, None).is_none());
+        signal.store(false, std::sync::atomic::Ordering::Relaxed);
+        recognition.operations_left = n - 1;
+        assert!(recognition.reuse_full_trig_atom(&reflected, None).is_none());
+        assert_eq!(recognition.operations_left, 0);
+        assert!(!recognition.trig_congruence_used);
+        // Supply exactly one charge per candidate for this isolated retry.
+        recognition.operations_left = n;
+        let result = recognition.reuse_full_trig_atom(&reflected, None).unwrap();
+        assert_eq!(
+            result.terms,
+            vec![(vec![(n - 1) as u8], Rational::from(-1))]
+        );
+        assert_eq!(recognition.operations_left, 0);
+        assert!(recognition.trig_congruence_used);
+        assert_eq!(recognition.atoms.len(), n);
+    }
 }

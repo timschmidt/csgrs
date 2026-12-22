@@ -53284,6 +53284,96 @@ Local evidence branch `rustdoc-rational-angle-reflections-20261222` at
 `27157384dea81d04691f67a230b99c9219cdc44b` retains `docs/evidence/2026-12-22-rational-angle-reflections`
 (126 files, 3,284,302 bytes, digest `c0151f4bac06905b2d51afc0755955be09cbfd537570cc477212b5e172e9efa6`).
 
+## Mixed angle projection (22 December 2026)
+
+**Reproduction and scope.** Hyperreal owns the exact quotient proof
+(P1–P6). Hyperlimit consumes its result under both policies (P8–P11).
+Reviewed the complete projection and regression files
+`crates/hyperreal/src/computable/node/ring_trig_congruence.rs`,
+`crates/hyperreal/src/computable/node/ring_trig_congruence_tests.rs`,
+`crates/hyperreal/tests/periodic_endpoint_congruence.rs` and
+`crates/hyperlimit/tests/extended_normal_form_predicates.rs`.
+Followed atom admission, normalized equality, reduction and public
+normal-form documentation in the corresponding parts of
+`ring_polynomial.rs`, `ring_quotient.rs`, `ring_native_reduction.rs` and
+`crates/hyperreal/src/real/arithmetic/facts.rs`.
+
+For n from 1 to 16 use tᵢ = i/64 radians, multiplying the first s
+angles by √2 for every s from 0 through n. Add paired sines to seven.
+Odd symmetry and periodicity fix the answer independently of the
+recognizer. On `cbd5d16b3` the public API proved 592 of 608 sums.
+All 16 declines used grouped tᵢ and τ − tᵢ with n = 16 and s > 0.
+Expansion reached 32 atoms with 4,029 to 7,418 work steps left.
+
+A second grid exercised the internal proof with explicit opposite
+angles in three orders and a fourth order using additive inverses
+for the first n − 1 pairs. It proved 552 of 608. Of the remaining
+cases, 48 filled the atom table and eight exhausted work during
+projection. Both interleaved groups reproduced the latter failure
+(n = 14 with s ≥ 12 and n = 15 with s ≥ 11).
+
+**Proof and limits.** Compare normalized, denominator-free arguments
+directly during ordinary congruence. For two single terms without
+a lone π monomial, a formal sum or difference can leave a pure
+quarter turn only by cancelling to zero. Match the same coordinate,
+monomial and exact coefficient magnitude. Opposite arguments negate
+sine and preserve cosine. This avoids forming 2q when only q fits.
+Use the same proof before refusing a new atom at capacity. Charge
+each candidate and preserve the earlier atom ID. The general
+quarter-turn proof still handles π multiples, explicit denominators
+and sums. Inverse guards precede matching. Failure supplies no
+inequality proof. There is no new precision, work or atom allowance,
+and the work counter does not measure total memory or bit complexity.
+
+Both grids now prove all 608 results each. The internal grid left
+at least 4,363 of 8,192 steps. Permanent tests cover the interleaved
+families, full-table refusal for a nearby angle or a different
+coordinate, cancellation, insufficient work, exact retry, sine and
+cosine at the coefficient limit, serialization, dispatch and exact
+comparisons to zero and ±10⁻²⁰⁰. A separate two-process JSON probe
+proved all 17 grouped full-turn sums at n = 16. See the
+[allocation and size measurements](feature-tradeoffs.md#mixed-angle-projection-22-december-2026).
+
+**Checks.** All features passed 1,170 Hyperreal, 277 Hyperlimit
+and 664 HyperBREP unit tests with three existing multi-billion-bit
+allocation tests ignored. Passed 68 integration tests across eight
+harnesses, 57 doctests, 26 focused release tests and six replay
+tests with only the serde feature. WASI passed 13 geometry, five
+policy and seven replay tests. Used the direct WASI replay harness
+because of the previously recorded dev-dependency blockers for
+Hyperreal. The scalar unit suite ran natively. Formatting, diff
+checks and Clippy for the three libraries and tests passed. Full
+workflows were waived.
+
+All-feature public and private Rustdoc built with warnings denied
+for Hyperreal and Hyperlimit. Checked 781 fields, links on 773
+public pages and prose for 481 public and 1,094 private derived
+methods. Hidden builds still lack inline prose for the 51 and 78
+generated `Eq::assert_fields_are_eq` methods. Verified each
+supplementary note against its target. The four expanded
+test harnesses matched 1,462 documented tests.
+The six edited files have literal documentation on all 173 parsed
+declarations. Across the repository 99,259 of 101,010 parsed
+declarations and all 1,247 block locals have literal prose. Of the
+remaining 1,751, 1,748 resolve to module files with inner prose and
+three include their package README for doctests. The names without
+direct literal prose are unchanged.
+Of 51 sources absent from the two library inventories, compiler
+dependencies place 49 Hyperreal files and Hyperlimit's
+`crates/hyperlimit/src/test_support.rs` in the unit builds. Reviewed
+the three shared exact fixture definitions there. Rechecked all of
+`crates/hyperreal/src/main.rs` including the history and display paths.
+Cargo warns that binary and library HTML destinations coincide.
+Isolated Rustdoc reproduced the calculator inventory and passed all
+four page link checks. An initial infix probe failed to parse.
+The prefix probe confirmed exact reuse of a third through both
+history names, error recovery and blank-line termination. These
+inventories leave other configurations and file reviews open.
+
+Local evidence branch `rustdoc-mixed-angle-projection-20261222` at
+`971afe5ec7b21f60f3305ee8b178f9d5d2573406` retains `docs/evidence/2026-12-22-mixed-angle-projection`
+(107 files, 1,920,501 bytes, digest `a4e1977a5b7df10186c7bb52dcd94a3ab2ffa67798a59d169155dbb0649e6a07`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -53302,8 +53392,8 @@ reflected spheres and spline patches across linked clients.
 Separate construction
 from measurement and classification for the cylinder, frustum
 and torus timings.
-Measure the remaining work used by the signed projection when many
-unrelated rational and symbolic angles share a query.
+Check temporary quotient copies and repeated scans for multi-term
+and explicit-denominator angles during signed projection.
 Check the cost of Sturm fallback as frame degree increases.
 Review fallback orientation diagnostics outside the certified ring
 torus grid. Check longer spherical band chains and measure repeated

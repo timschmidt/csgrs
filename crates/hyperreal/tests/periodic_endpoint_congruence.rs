@@ -142,3 +142,46 @@ fn complementary_rational_kernels_replay_odd_quarter_turns() {
         }
     }
 }
+
+/// Sixteen reflected pairs can fill the projection table even though the
+/// last coordinate has a signed representative. Replay both a rational
+/// and a symbolic last pair and preserve the nonzero residual.
+#[test]
+fn mixed_reflections_reuse_the_last_coordinate_after_replay() {
+    let root = Real::from(2).sqrt().unwrap();
+    for symbolic in [1, 8, 15, 16] {
+        let mut sum = Real::from(7);
+        let mut reflected = Vec::new();
+        for i in 1..=16 {
+            let q = Real::new(Rational::fraction(i, 64).unwrap());
+            let angle = if i <= symbolic { q * &root } else { q };
+            reflected.push((Real::tau() - &angle).sin());
+            sum += angle.sin();
+        }
+        for value in reflected {
+            sum += value;
+        }
+        let bytes = serde_json::to_vec(&sum).unwrap();
+        let decoded: Real = serde_json::from_slice(&bytes).unwrap();
+        for value in [sum, decoded] {
+            #[cfg(feature = "dispatch-trace")]
+            let result = {
+                use hyperreal::dispatch_trace::{reset, take_trace, with_recording};
+                reset();
+                let result = with_recording(|| value.exact_rational_normal_form());
+                assert_eq!(
+                    take_trace().path_count(
+                        "computable",
+                        "normal_form",
+                        "trig-congruence-quotient"
+                    ),
+                    1
+                );
+                result
+            };
+            #[cfg(not(feature = "dispatch-trace"))]
+            let result = value.exact_rational_normal_form();
+            assert_eq!(result, Some(Rational::from(7)), "{symbolic} symbolic pairs");
+        }
+    }
+}

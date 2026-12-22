@@ -2,6 +2,17 @@
 /// Equality is proved algebraically, never inferred from sampled closeness. This
 /// stage shares the quotient authority and preserves the original expression.
 impl<'a> RingRecognition<'a> {
+    /// Find a previously admitted angle by its strictly increasing atom ID.
+    /// The caller charges the enclosing atom lookup. Specialized rational
+    /// coordinates have no entry during expansion.
+    fn trig_argument(&self, id: u8) -> Option<&RingQuotient> {
+        let arguments = self.trig_arguments.as_ref()?;
+        let index = arguments
+            .binary_search_by_key(&id, |(atom, _)| *atom)
+            .ok()?;
+        Some(&arguments[index].1)
+    }
+
     /// Represent a sine/cosine using an admitted argument quotient and local exact proofs.
     /// Require positive depth and value's matching PrescaledSin/PrescaledCos argument.
     /// First scan successful rational function projections by structural recipe equality,
@@ -12,11 +23,14 @@ impl<'a> RingRecognition<'a> {
     /// positive cache; a failed optional projection can spend work before falling through.
     ///
     /// For remaining atoms, compare only the same function kind, in atom order, by
-    /// subtracting its stored argument quotient and proving zero. A match sets
+    /// comparing normalized polynomials directly when no denominator or
+    /// additional relation is involved. Otherwise subtract the stored
+    /// argument quotient and try to prove zero. A match sets
     /// trig_congruence_used and reuses that ID. Different functions or merely nearby
     /// arguments are not merged. Otherwise append an atom and argument record, then
-    /// optionally register a unit-circle pair. Positive-cache capacity does not reject
-    /// an uncached rational success; opaque atom capacity does reject new admission.
+    /// optionally register a unit-circle pair. At capacity the ordinary
+    /// congruence attempt may still reuse a proved signed coordinate.
+    /// Positive-cache capacity does not reject an uncached rational success.
     ///
     /// The strategy requires a complete compatible trig_arguments table for existing
     /// trig atoms; a missing record declines immediately. Failure may leave atoms,
@@ -73,19 +87,22 @@ impl<'a> RingRecognition<'a> {
             ) {
                 continue;
             }
-            let previous = self
-                .trig_arguments
-                .as_ref()?
-                .iter()
-                .find(|(atom, _)| usize::from(*atom) == index)?
-                .1
-                .clone();
-            let opposite = self.quotient_scale(previous, Rational::from(-1))?;
-            let difference = self.quotient_add(argument.clone(), opposite)?;
-            if self
-                .project_quotient(&difference)
-                .is_some_and(|r| r.is_zero())
+            let previous = self.trig_argument(index as u8)?.clone();
+            let matches = if self.rational_squares.is_none()
+                && argument.denominator.is_none()
+                && previous.denominator.is_none()
             {
+                // Subtraction can exceed the coefficient cap even when
+                // the two arguments are exact negatives. Keep both for
+                // the later signed projection in that case.
+                self.same_polynomial(&argument.numerator, &previous.numerator)?
+            } else {
+                let opposite = self.quotient_scale(previous, Rational::from(-1))?;
+                let difference = self.quotient_add(argument.clone(), opposite)?;
+                self.project_quotient(&difference)
+                    .is_some_and(|r| r.is_zero())
+            };
+            if matches {
                 self.trig_congruence_used = true;
                 return Some(RingPolynomial {
                     terms: vec![(vec![index as u8], Rational::one())],
@@ -93,7 +110,7 @@ impl<'a> RingRecognition<'a> {
             }
         }
         if self.atoms.len() == Self::MAX_ATOMS {
-            return None;
+            return self.reuse_full_trig_atom(value, Some(&argument));
         }
         let index = self.atoms.len() as u8;
         self.atoms.push(std::borrow::Cow::Borrowed(value));
@@ -106,6 +123,81 @@ impl<'a> RingRecognition<'a> {
         })
     }
 
+    /// Read a sine or cosine of a single formal term. Rational angles
+    /// use the empty monomial. An explicit denominator or a lone π term
+    /// requires the general quarter-turn proof. The argument, if present,
+    /// must already have passed domain and coefficient admission.
+    fn trig_term<'b>(
+        &self,
+        value: &'b Computable,
+        argument: Option<&'b RingQuotient>,
+    ) -> Option<(bool, &'b [u8], &'b Rational)> {
+        if let Some((sine, angle)) = Self::rational_trig_coordinate(value) {
+            // A supplied constant quotient already passed admission.
+            return (argument.is_some() || Self::coefficient_fits(angle)).then_some((
+                sine,
+                &[],
+                angle,
+            ));
+        }
+        let argument = argument?;
+        let [(term, coefficient)] = argument.numerator.terms.as_slice() else {
+            return None;
+        };
+        if argument.denominator.is_some() || self.pi_multiple(&argument.numerator).is_some() {
+            return None;
+        }
+        let sine = matches!(value.internal.approximation, Approximation::PrescaledSin(_));
+        Some((sine, term, coefficient))
+    }
+
+    /// Match a zero-turn identity by formal monomial and coefficient
+    /// magnitude. No independence of the atoms is required. A mismatch
+    /// leaves value equality open. The caller charges the comparison.
+    fn trig_term_scale(
+        (sine, x, a): (bool, &[u8], &Rational),
+        (other, y, b): (bool, &[u8], &Rational),
+    ) -> Option<Rational> {
+        if sine != other || x != y || !a.compare_magnitude(b).is_eq() {
+            return None;
+        }
+        Some(if sine && a.sign() != b.sign() {
+            Rational::from(-1)
+        } else {
+            Rational::one()
+        })
+    }
+
+    /// Before declining a new coordinate at the atom limit, look for a
+    /// signed copy among the existing atoms. Only the ordinary congruence
+    /// strategy enables this recovery. Keep its remaining work and the
+    /// original IDs. Never insert an out-of-range ID or assume that a
+    /// new, unrelated coordinate is equal to a stored one.
+    fn reuse_full_trig_atom(
+        &mut self,
+        value: &Computable,
+        argument: Option<&RingQuotient>,
+    ) -> Option<RingPolynomial> {
+        if self.rational_squares.is_some() || self.trig_arguments.is_none() {
+            return None;
+        }
+        let term = self.trig_term(value, argument)?;
+        for index in 0..self.atoms.len() {
+            self.charge()?;
+            let id = index as u8;
+            let previous = self.trig_argument(id);
+            if let Some(candidate) = self.trig_term(&self.atoms[index], previous)
+                && let Some(scale) = Self::trig_term_scale(term, candidate)
+            {
+                self.trig_congruence_used = true;
+                return Some(RingPolynomial {
+                    terms: vec![(vec![id], scale)],
+                });
+            }
+        }
+        None
+    }
+
     /// Try to prove that one admitted sine or cosine equals ± another.
     /// A difference or sum equal to kπ/2 for integer k specifies a rotation
     /// or a reflected rotation. Exact division is required for explicit
@@ -116,30 +208,25 @@ impl<'a> RingRecognition<'a> {
         &(id, ref angle): &(u8, RingQuotient),
         &(previous, ref base): &(u8, RingQuotient),
     ) -> Option<Rational> {
+        if let (Some(a), Some(b)) = (
+            self.trig_term(&self.atoms[usize::from(id)], Some(angle)),
+            self.trig_term(&self.atoms[usize::from(previous)], Some(base)),
+        ) {
+            // With no π term, only formal cancellation can leave a pure
+            // quarter turn. Compare without doubling a boundary coefficient.
+            return Self::trig_term_scale(a, b);
+        }
         let is_sine = |id: u8| {
             matches!(
                 self.atoms[usize::from(id)].internal.approximation,
                 Approximation::PrescaledSin(_)
-            ) || matches!(self.rational_trig_coordinate(id), Some((true, _)))
+            ) || matches!(
+                Self::rational_trig_coordinate(&self.atoms[usize::from(id)]),
+                Some((true, _))
+            )
         };
         let sine = is_sine(id);
         let exchanged = sine != is_sine(previous);
-        if let (Some((_, a)), Some((_, b))) = (
-            self.rational_trig_coordinate(id),
-            self.rational_trig_coordinate(previous),
-        ) {
-            // Two rational angles can differ or sum to kπ/2 only at k = 0.
-            // Compare magnitudes directly so an unsuccessful subtraction
-            // cannot exceed the coefficient cap before a matching sum.
-            if exchanged || !a.compare_magnitude(b).is_eq() {
-                return None;
-            }
-            return Some(if sine && a.sign() != b.sign() {
-                Rational::from(-1)
-            } else {
-                Rational::one()
-            });
-        }
         for reflected in [false, true] {
             self.charge()?;
             let offset = if reflected {
@@ -187,8 +274,8 @@ impl<'a> RingRecognition<'a> {
     /// in radians. Complement kernels store r, so cos(π/2 − r) belongs
     /// with sin(r) and sin(π/2 − r) with cos(r). Any outer sign remains
     /// in the polynomial. The caller checks coefficient size before use.
-    fn rational_trig_coordinate(&self, index: u8) -> Option<(bool, &Rational)> {
-        match &self.atoms[usize::from(index)].internal.approximation {
+    fn rational_trig_coordinate(value: &Computable) -> Option<(bool, &Rational)> {
+        match &value.internal.approximation {
             Approximation::PrescaledSinRational(r)
             | Approximation::SinLargeRational(r)
             | Approximation::PrescaledCosHalfPiMinusRational(r) => Some((true, r)),
@@ -218,7 +305,7 @@ impl<'a> RingRecognition<'a> {
                 for index in 0..self.atoms.len() {
                     self.charge()?;
                     let id = index as u8;
-                    if let Some((_, angle)) = self.rational_trig_coordinate(id)
+                    if let Some((_, angle)) = Self::rational_trig_coordinate(&self.atoms[index])
                         && Self::coefficient_fits(angle)
                     {
                         let constant = Self::constant(angle.clone())?;
@@ -235,8 +322,10 @@ impl<'a> RingRecognition<'a> {
                 for previous in &arguments[..i] {
                     self.charge()?;
                     if include_rationals
-                        && self.rational_trig_coordinate(current.0).is_none()
-                        && self.rational_trig_coordinate(previous.0).is_none()
+                        && Self::rational_trig_coordinate(&self.atoms[usize::from(current.0)])
+                            .is_none()
+                        && Self::rational_trig_coordinate(&self.atoms[usize::from(previous.0)])
+                            .is_none()
                     {
                         continue;
                     }

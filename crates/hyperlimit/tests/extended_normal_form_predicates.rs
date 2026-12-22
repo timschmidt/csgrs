@@ -1,6 +1,6 @@
-//! Strict decisions for a degree-ten unit-circle identity and policy boundaries.
+//! Strict decisions for unit-circle identities, reflected angles and policy boundaries.
 //!
-//! The ordinary rational normal form declines the constructed zero; the strict
+//! The ordinary rational normal form declines the degree-ten zero. The strict
 //! predicate must nevertheless prove it exactly. The assertions leave the
 //! successful dispatch stage unconstrained. A separate angle-addition identity
 //! exercises an unresolved strict result and an approximate-policy receipt.
@@ -37,7 +37,7 @@ fn decided<T: std::fmt::Debug>(outcome: PredicateOutcome<T>) -> T {
             assert_eq!(certainty, Certainty::Exact);
             value
         }
-        PredicateOutcome::Unknown { .. } => panic!("strict predicate must decide"),
+        PredicateOutcome::Unknown { .. } => panic!("predicate must decide"),
     }
 }
 
@@ -131,6 +131,40 @@ fn minimum_pi_exponent_policy_reciprocals_remain_exact_operands() {
             assert_eq!(
                 decided(compare_reals(&(&value * inverse), &Real::one(), policy)),
                 Ordering::Equal
+            );
+        }
+    }
+}
+
+/// A full table of mixed reflected longitudes has zero total sine.
+/// Perturb the sum beyond the finite terminal's precision and require
+/// exact signs in both policy orders, including after a warm comparison.
+#[test]
+fn mixed_reflections_distinguish_tiny_offsets() {
+    let root = Real::from(2).sqrt().unwrap();
+    let gap: Real = "1e-200".parse().unwrap();
+    for first in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let mut sum = Real::zero();
+        let mut reflected = Vec::new();
+        for i in 1..=16 {
+            let q = Real::new(Rational::fraction(i, 64).unwrap());
+            let t = if i <= 8 { q * &root } else { q };
+            reflected.push((Real::tau() - &t).sin());
+            sum += t.sin();
+        }
+        for sine in reflected {
+            sum += sine;
+        }
+        for policy in [
+            first,
+            PredicatePolicy::APPROXIMATE_512,
+            PredicatePolicy::STRICT,
+        ] {
+            assert_eq!(decided(classify_real_sign(&sum, policy)), Sign::Zero);
+            assert_eq!(decided(compare_reals(&sum, &gap, policy)), Ordering::Less);
+            assert_eq!(
+                decided(compare_reals(&sum, &-&gap, policy)),
+                Ordering::Greater
             );
         }
     }

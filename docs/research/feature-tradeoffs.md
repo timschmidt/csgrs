@@ -14,6 +14,37 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Mixed angle projection (22 December 2026)
+
+Keep [signed coordinate reuse](rustdoc-audit.md#mixed-angle-projection-22-december-2026).
+It proves additional exact reflected sums at the existing atom,
+work and coefficient limits. Relative to `cbd5d16b3`, GNU size
+reported 5,984 more text bytes in the Linux x86-64 development
+heap probe (2,694,311 to 2,700,295). Shipped sizes and completion
+times were unmeasured.
+
+Each query projects seven plus n sines and their full-turn
+reflections. The first s angles have a √2 factor. Both revisions
+certified the following cases on each of three calls after startup.
+Allocation counts exclude reallocations. Requested bytes include
+reallocation growth.
+
+| n | s | Allocations before → after | Requested bytes | Peak live growth in bytes |
+| --- | --- | --- | --- | --- |
+| 8 | 8 | 2,829 → 1,589 | 129,621 → 86,373 | 24,048 → 22,160 |
+| 15 | 8 | 6,033 → 3,337 | 293,584 → 169,248 | 35,102 → 33,214 |
+| 15 | 15 | 8,651 → 4,261 | 351,094 → 201,131 | 48,912 → 47,024 |
+| 16 | 0 | 3,415 → 3,415 | 175,100 → 175,100 | 29,560 → 29,560 |
+
+At n = 16 and s = 1, 8 and 16, only the new proof completed.
+The three queries requested 173,282, 182,569 and 218,257 bytes
+respectively. Peaks were 29,794, 35,357 and 48,034 bytes. Each
+repeat returned to its starting heap usage after dropping the
+result. Initial calls were measured separately and can retain
+state. Inputs stayed alive throughout each group of four calls.
+Revisit multi-term scans and temporary quotient copies at the
+next release or change to the recognition limits.
+
 ### Rational angle reflections (22 December 2026)
 
 Keep the [signed projection](rustdoc-audit.md#rational-angle-reflections-22-december-2026).
