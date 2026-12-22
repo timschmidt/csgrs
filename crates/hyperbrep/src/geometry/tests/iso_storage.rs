@@ -7,19 +7,25 @@ use SurfaceIsoAxis::{U, V};
 /// Product weights `(i+1)` times `[1, 2, 1]` make the image z = xy.
 /// The spline has two quadratic spans meeting at the middle column.
 fn product_patch(spline: bool) -> Surface {
+    product_patch_with_break(spline.then_some(4))
+}
+
+/// Choose a double interior u knot between 2 and 6, or a single
+/// quartic Bézier span when there is no knot vector.
+fn product_patch_with_break(interior: Option<i32>) -> Surface {
     let points = (0..3)
         .map(|j| (0..5).map(|i| p(i, j, i * j)).collect())
         .collect();
     let weights = [1, 2, 1]
         .map(|w| (1..=5).map(|n| r(w * n)).collect())
         .into();
-    if spline {
+    if let Some(k) = interior {
         Surface::nurbs(
             2,
             2,
             points,
             weights,
-            [2, 2, 2, 4, 4, 6, 6, 6].map(r).into(),
+            [2, 2, 2, k, k, 6, 6, 6].map(r).into(),
             [-3, -3, -3, 5, 5, 5].map(r).into(),
         )
         .unwrap()
@@ -146,6 +152,45 @@ fn iso_storage_contraction() {
     }
 }
 
+/// Reflect x and reverse the u chart. The double knot moves from 3 to
+/// 5 and v is unchanged. Refuse both outer nets, every weight row and
+/// each knot copy, then consume the recovered surface as an iso-curve.
+#[test]
+fn iso_storage_reflected_net() {
+    let reflection = Matrix4::affine_nonuniform_scale([r(-1), r(1), r(1)]);
+    let metric = TransformMetric::new(&reflection);
+    for spline in [false, true] {
+        let surface = product_patch_with_break(spline.then_some(3));
+        let run = || surface.transformed(&metric, true);
+        exhausted::<Vec<Point3>, _>(0, run);
+        exhausted::<Vec<Real>, _>(0, run);
+        for index in 0..if spline { 5 } else { 3 } {
+            exhausted::<Real, _>(index, run);
+        }
+        let reflected = run().unwrap();
+        let (controls, weights) = match &reflected.data.geometry {
+            SurfaceGeometry::Nurbs(net) if spline => {
+                assert_eq!(net.u_knots, [2, 2, 2, 5, 5, 6, 6, 6].map(r));
+                assert_eq!(net.v_knots, [-3, -3, -3, 5, 5, 5].map(r));
+                (&net.control_points, &net.weights)
+            }
+            SurfaceGeometry::RationalBezier(net) if !spline => (&net.control_points, &net.weights),
+            _ => panic!("unexpected surface family"),
+        };
+        for (j, factor) in [1, 2, 1].into_iter().enumerate() {
+            assert_eq!(
+                controls[j],
+                [4, 3, 2, 1, 0].map(|i| p(-i, j as i32, i * j as i32))
+            );
+            assert_eq!(weights[j], [5, 4, 3, 2, 1].map(|w| r(w * factor)));
+        }
+        let mid = if spline { r(1) } else { q(1, 2) };
+        let curve = reflected.iso_curve(U, &mid).unwrap();
+        assert_points_equal(&curve.start().unwrap(), &p(-4, 1, 4));
+        assert_points_equal(&curve.end().unwrap(), &p(0, 1, 0));
+    }
+}
+
 /// Translate a three-control profile across the plane z = 0. Swapping
 /// the two net axes exercises each ruling recognizer independently.
 fn ruled(spline: bool, columns: bool) -> (Surface, Surface) {
@@ -200,6 +245,12 @@ fn iso_storage_profiles() {
                     // The general graph path needs residuals and two orders per control.
                     exhausted::<Real, _>(1 + usize::from(spline), run);
                     exhausted::<(Ordering, Ordering), _>(0, run);
+                }
+                // The translated curve owns a second copy of its weights and knots.
+                let projected = 1 + usize::from(spline) + usize::from(columns);
+                exhausted::<Real, _>(projected, run);
+                if spline {
+                    exhausted::<Real, _>(projected + 1, run);
                 }
                 let SurfaceSurfaceIntersection::Curve(section) = run().unwrap() else {
                     panic!()

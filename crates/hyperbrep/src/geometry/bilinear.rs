@@ -624,16 +624,6 @@ fn factorized_bilinear_sections(
     Ok(SurfaceSurfaceIntersection::Curve(Box::new(ruling)))
 }
 
-/// Copy one two-by-two net for the owned iso-curve constructor.
-/// Check row storage and the outer list before publishing the carrier.
-fn copy_net<T: Clone>(rows: &[Vec<T>]) -> GeometryResult<Vec<Vec<T>>> {
-    let mut net = reserved_geometry_buffer(rows.len())?;
-    for row in rows {
-        net.push(tensor::copy_slice(row)?);
-    }
-    Ok(net)
-}
-
 /// Extract the exact spatial iso-curve and record its plane projection
 /// and straight unit-square pcurve. The named axis varies along the ruling.
 fn rational_bilinear_iso_section(
@@ -643,8 +633,8 @@ fn rational_bilinear_iso_section(
     constant: &Real,
 ) -> GeometryResult<SurfaceIntersectionCurve> {
     let carrier = Surface::rational_bezier(
-        copy_net(surface.control_points)?,
-        copy_net(surface.weights)?,
+        tensor::copy_net(surface.control_points)?,
+        tensor::copy_net(surface.weights)?,
     )?;
     let spatial = carrier.iso_curve(axis, constant)?;
     let pcurve = match axis {

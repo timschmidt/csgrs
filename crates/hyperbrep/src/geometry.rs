@@ -2147,7 +2147,8 @@ impl Curve3 {
     /// and planar or tensor frames accept affine transport. A rotation can
     /// retain its entire orbit as an affine image if similarity fails.
     /// Native conic arcs require a similarity or an isometry on their own
-    /// plane. Propagate frame, arithmetic and reconstruction errors.
+    /// plane. Check the transformed control batch and each copied weight
+    /// or knot array. Propagate numeric, frame and reconstruction errors.
     pub(crate) fn transformed_with_metric(
         &self,
         metric: &TransformMetric<'_>,
@@ -2173,13 +2174,13 @@ impl Curve3 {
             ),
             CurveGeometry3::RationalBezier(curve) => Self::rational_bezier(
                 transform_points(transform, &curve.control_points)?,
-                curve.weights.clone(),
+                tensor::copy_slice(&curve.weights)?,
             ),
             CurveGeometry3::Nurbs(curve) => Self::nurbs(
                 curve.degree,
                 transform_points(transform, &curve.control_points)?,
-                curve.weights.clone(),
-                curve.knots.clone(),
+                tensor::copy_slice(&curve.weights)?,
+                tensor::copy_slice(&curve.knots)?,
             ),
             CurveGeometry3::CircleArc(arc) | CurveGeometry3::EllipseArc(arc) => {
                 let (x, y, scale) = metric.arc_frame(&arc.x, &arc.y)?;
@@ -5354,7 +5355,8 @@ impl Surface {
     /// increasing along the free coordinate. Whole boundary rulings are
     /// separate cases and can meet a second transverse ruling.
     /// A clamped 2×2 degree-one NURBS keeps its native knot coordinates.
-    /// Translated profiles check their control, weight and knot buffers.
+    /// Translated profiles check control, weight and knot storage during
+    /// extraction and affine transport, including the homogeneous workspace.
     /// The bilinear solver checks storage for cuts, graph controls and
     /// component arrays. A refused reservation returns numeric exhaustion
     /// without publishing a partial section. Scalar operations, boxed
@@ -5605,6 +5607,9 @@ impl Surface {
     /// Analytic radii and unit axes require a certified similarity. A reflected
     /// chart reverses the first coordinate, by reversing profile traversal or
     /// control columns where appropriate. The caller transports the edge uses.
+    /// Check both levels of the transformed control and weight nets and each
+    /// copied knot vector. A refused buffer returns numeric exhaustion before
+    /// publication. Scalar operations and carrier construction can allocate separately.
     pub(crate) fn transformed(
         &self,
         metric: &TransformMetric<'_>,
@@ -5700,7 +5705,7 @@ impl Surface {
             SurfaceGeometry::RationalBezier(surface) => {
                 let mut control_points =
                     transform_surface_control_points(transform, &surface.control_points)?;
-                let mut weights = surface.weights.clone();
+                let mut weights = tensor::copy_net(&surface.weights)?;
                 if reflect_parameters {
                     reverse_surface_u(&mut control_points);
                     reverse_surface_u(&mut weights);
@@ -5710,8 +5715,8 @@ impl Surface {
             SurfaceGeometry::Nurbs(surface) => {
                 let mut control_points =
                     transform_surface_control_points(transform, &surface.control_points)?;
-                let mut weights = surface.weights.clone();
-                let mut u_knots = surface.u_knots.clone();
+                let mut weights = tensor::copy_net(&surface.weights)?;
+                let mut u_knots = tensor::copy_slice(&surface.u_knots)?;
                 if reflect_parameters {
                     reverse_surface_u(&mut control_points);
                     reverse_surface_u(&mut weights);
@@ -5723,7 +5728,7 @@ impl Surface {
                     control_points,
                     weights,
                     u_knots,
-                    surface.v_knots.clone(),
+                    tensor::copy_slice(&surface.v_knots)?,
                 )
             }
         }
@@ -6449,10 +6454,11 @@ fn transform_surface_control_points(
     transform: &Matrix4,
     control_points: &[Vec<Point3>],
 ) -> GeometryResult<Vec<Vec<Point3>>> {
-    control_points
-        .iter()
-        .map(|row| transform_points(transform, row))
-        .collect()
+    crate::reservation::collect_geometry(
+        control_points
+            .iter()
+            .map(|row| transform_points(transform, row)),
+    )
 }
 
 /// Reverse columns within every row. Apply to controls and weights together.

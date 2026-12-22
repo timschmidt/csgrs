@@ -8,6 +8,7 @@
 //! - public Matrix3/Matrix4 methods and operator impls
 
 use std::array::from_fn;
+use std::borrow::Cow;
 use std::fmt;
 use std::mem;
 use std::ops::{Add, BitXor, Div, Index, IndexMut, Mul, Neg, Sub};
@@ -8297,6 +8298,45 @@ fn point3_from_homogeneous(transformed: Vector4) -> BlasResult<Point3> {
     ))
 }
 
+/// Reserve the entire Cartesian batch or its four-coordinate workspace.
+/// Distinguish an impossible layout from allocator refusal before writing any lane.
+fn point_batch_buffer<T>(count: usize) -> BlasResult<Vec<T>> {
+    std::alloc::Layout::array::<T>(count).map_err(|_| Problem::OutOfRange)?;
+    let mut values = Vec::new();
+    values
+        .try_reserve_exact(count)
+        .map_err(|_| Problem::Exhausted)?;
+    Ok(values)
+}
+
+/// Reject an impossible homogeneous workspace without consulting the allocator.
+#[cfg(test)]
+#[test]
+fn point_batch_layout_overflow() {
+    assert_eq!(
+        point_batch_buffer::<Vector4>(usize::MAX),
+        Err(Problem::OutOfRange)
+    );
+}
+
+/// Apply the chosen schedule in input order. Cartesian callers own the
+/// embedding and can overwrite each lane once all four results are known.
+/// Borrowed homogeneous input stays intact and needs a separate result.
+fn map_point_batch(
+    rhs: Cow<'_, [Vector4]>,
+    transform: impl Fn(&Vector4) -> Vector4,
+) -> Vec<Vector4> {
+    match rhs {
+        Cow::Borrowed(points) => points.iter().map(transform).collect(),
+        Cow::Owned(mut points) => {
+            for point in &mut points {
+                *point = transform(point);
+            }
+            points
+        }
+    }
+}
+
 /// Borrowed matrix and minimal shape facts for one immediate 3D vector batch.
 ///
 /// The shared reference prevents ordinary mutation of the matrix while this handle
@@ -8729,36 +8769,33 @@ impl<'a> BatchTransform4<'a> {
 
     /// Transforms a batch whose inputs are assumed to have w=1, without classifying them.
     ///
-    /// Identity clones the inputs. Affine diagonal-linear matrices use three scales
+    /// Identity retains the inputs. Affine diagonal-linear matrices use three scales
     /// plus offsets and construct fresh output ones. Otherwise chooses all-retained
     /// column, all-zero column, then per-row offset handling. All-retained includes
     /// unknown coefficients and supplies no nonzero proof. The precondition is not
     /// validated, and invalid weights can behave differently across these shortcuts.
-    /// Allocates output in input order; empty input remains empty.
-    fn transform_point_batch(&self, rhs: &[Vector4]) -> Vec<Vector4> {
+    /// Reuse owned storage or allocate for borrowed inputs. Empty input stays empty.
+    fn transform_point_batch(&self, rhs: Cow<'_, [Vector4]>) -> Vec<Vector4> {
         trace_matrix!("method", "transform-vector4-point-batch-assumed");
         if self.facts.is_identity {
             trace_matrix!("helper", "transform-vector4-point-batch-identity-assumed");
-            // Identity preserves the supplied scalar representations by cloning.
-            return rhs.to_vec();
+            return rhs.into_owned();
         }
-        let mut transformed = Vec::with_capacity(rhs.len());
         if self.facts.is_affine && self.facts.linear_is_diagonal {
             trace_matrix!(
                 "helper",
                 "transform-vector4-point-batch-affine-linear-diagonal-assumed"
             );
             // Apply the caller-established point fact uniformly across this batch.
-            for vector in rhs {
-                transformed.push(Vector4([
+            return map_point_batch(rhs, |vector| {
+                Vector4([
                     vector.0[0].clone().mul_cached(&self.matrix.0[0][0]) + &self.matrix.0[0][3],
                     vector.0[1].clone().mul_cached(&self.matrix.0[1][1]) + &self.matrix.0[1][3],
                     vector.0[2].clone().mul_cached(&self.matrix.0[2][2]) + &self.matrix.0[2][3],
                     // This batch kernel constructs a fresh canonical point lane.
                     Real::one(),
-                ]));
-            }
-            return transformed;
+                ])
+            });
         }
 
         if self.all_translation_nonzero {
@@ -8766,13 +8803,12 @@ impl<'a> BatchTransform4<'a> {
                 "helper",
                 "transform-vector4-point-batch-all-nonzero-assumed"
             );
-            for vector in rhs {
-                transformed.push(Vector4(transform_vector4_rhs_point_all_nonzero_ref_cached(
+            return map_point_batch(rhs, |vector| {
+                Vector4(transform_vector4_rhs_point_all_nonzero_ref_cached(
                     &self.matrix.0,
                     &vector.0,
-                )));
-            }
-            return transformed;
+                ))
+            });
         }
 
         if self.all_translation_zero {
@@ -8780,26 +8816,25 @@ impl<'a> BatchTransform4<'a> {
                 "helper",
                 "transform-vector4-point-batch-no-translation-assumed"
             );
-            for vector in rhs {
-                transformed.push(Vector4(
-                    transform_vector4_rhs_full_no_translation_ref_cached(&self.matrix.0, &vector.0),
-                ));
-            }
-            return transformed;
+            return map_point_batch(rhs, |vector| {
+                Vector4(transform_vector4_rhs_full_no_translation_ref_cached(
+                    &self.matrix.0,
+                    &vector.0,
+                ))
+            });
         }
 
         trace_matrix!(
             "helper",
             "transform-vector4-point-batch-partial-translation-assumed"
         );
-        for vector in rhs {
-            transformed.push(Vector4(transform_vector4_rhs_point_ref_cached(
+        map_point_batch(rhs, |vector| {
+            Vector4(transform_vector4_rhs_point_ref_cached(
                 &self.matrix.0,
                 &vector.0,
                 &self.translation_is_zero,
-            )));
-        }
-        transformed
+            ))
+        })
     }
 }
 
@@ -12524,31 +12559,31 @@ impl Matrix4 {
 
     /// Transforms Cartesian points in input order and normalizes their homogeneous weights.
     ///
-    /// Materializes all `(x,y,z,1)` inputs and their transformed four-coordinate outputs
-    /// before normalizing points in order as in [`Self::transform_point3`]. Matrix
-    /// facts are collected once for the homogeneous batch. The first normalization
-    /// error returns `Err` without a partial point vector; later points' homogeneous
-    /// transforms have already been constructed. Empty input succeeds with empty output.
+    /// Embeds all inputs as `(x,y,z,1)`, collects matrix facts once and transforms
+    /// the entire workspace in place. Normalization follows [`Self::transform_point3`]
+    /// and stops at the first error. No partial output escapes. Empty input returns
+    /// an empty vector.
     ///
-    /// Temporary input/output vectors and final point storage are owned by the call.
-    /// There is no separate typed allocation limit, total scalar-work budget or
-    /// cancellation input; a fixed four-coordinate kernel does not bound those costs.
+    /// The workspace and Cartesian result each require one reservation for nonempty
+    /// input. An impossible layout returns [`Problem::OutOfRange`] and a refused
+    /// reservation returns [`Problem::Exhausted`]. These checks do not bound scalar
+    /// allocations, total work or cancellation latency.
     pub fn transform_point3_batch(&self, points: &[Point3]) -> BlasResult<Vec<Point3>> {
-        let homogeneous = points
-            .iter()
-            .map(|point| {
-                Vector4::new([
-                    point.x.clone(),
-                    point.y.clone(),
-                    point.z.clone(),
-                    Real::one(),
-                ])
-            })
-            .collect::<Vec<_>>();
-        self.transform_vec4_point_batch(&homogeneous)
-            .into_iter()
-            .map(point3_from_homogeneous)
-            .collect()
+        let mut homogeneous = point_batch_buffer(points.len())?;
+        for point in points {
+            homogeneous.push(Vector4::new([
+                point.x.clone(),
+                point.y.clone(),
+                point.z.clone(),
+                Real::one(),
+            ]));
+        }
+        let transformed = self.transform_vec4_points(Cow::Owned(homogeneous));
+        let mut output = point_batch_buffer(points.len())?;
+        for vector in transformed {
+            output.push(point3_from_homogeneous(vector)?);
+        }
+        Ok(output)
     }
 
     /// Applies the upper-left 3×3 linear block to a spatial direction.
@@ -12659,6 +12694,12 @@ impl Matrix4 {
     /// Empty input returns empty output. The method allocates owned output but supplies
     /// no separate typed allocation limit or bound on scalar-expression work.
     pub fn transform_vec4_point_batch(&self, rhs: &[Vector4]) -> Vec<Vector4> {
+        self.transform_vec4_points(Cow::Borrowed(rhs))
+    }
+
+    /// Select the same w=1 schedule for borrowed vectors and owned Cartesian
+    /// embeddings. Both callers defer any projective normalization until later.
+    fn transform_vec4_points(&self, rhs: Cow<'_, [Vector4]>) -> Vec<Vector4> {
         trace_matrix!("method", "transform-vector-vec4-point-batch");
         // Unlike direction batches, point batches did not benefit from a
         // thinner one-shot public route: the public affine-diagonal helper was

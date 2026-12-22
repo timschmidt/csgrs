@@ -14,6 +14,33 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Cartesian batch storage (22 December 2026)
+
+Keep [checked point batches and tensor copies](rustdoc-audit.md#cartesian-batch-storage-22-december-2026)
+to make refused workspaces and output buffers recoverable. Overwrite
+the owned embedding in input order. Borrowed homogeneous inputs still
+require a separate result. Across five matrix schedules and seven
+nonempty lengths the Cartesian calls requested 144 to 61,584 fewer
+bytes. Empty calls made no requests. For 64 points under identity,
+peak tracked growth fell from 36,816 to 21,504 bytes. Each of the
+32 translated profile observations saved 144 bytes at peak and on
+return. The 16 direct iso-curve observations were unchanged.
+
+In six pinned release samples per revision, median times for 3,000
+batches of 64 Cartesian points fell 27.31% under identity and rose
+0.61% under affine diagonal scaling with offsets. The other three
+Cartesian schedules and all five borrowed schedules fell 0.95% to
+3.03%. Across 18 samples per case, translated profile medians fell
+0.61% to 3.70%. Direct iso-curve medians ranged from 1.10% lower
+to 1.56% higher. Other builds ran concurrently. Repeat the mixed
+timings when changing these schedules.
+
+The release kernel benchmark grew by 20,936 bytes, the plane test
+by 20,728 and the batch and section probes by 19,560 and 20,968.
+These are development artifacts. Shipped sizes remain unmeasured.
+Revisit the two storage modes if a smaller implementation preserves
+the typed refusals, trace counts and allocation savings.
+
 ### Opposite unit differences (22 December 2026)
 
 Keep [signed integer reuse and fallible arithmetic cache publication](rustdoc-audit.md#opposite-unit-differences-22-december-2026)

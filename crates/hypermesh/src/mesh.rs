@@ -859,9 +859,12 @@ impl TriangleMesh {
     /// [`HypermeshError::PointAtInfinity`] and the null tuple gives
     /// [`HypermeshError::InvalidHomogeneousPoint`]. An unresolved weight
     /// or direction can return [`HypermeshError::PredicateUndecided`].
-    /// The affine batch path retains arithmetic failures as
-    /// [`HypermeshError::Scalar`]. Projective division retains
-    /// [`HypermeshError::ProjectiveScalar`].
+    /// The affine batch path reports arithmetic and position buffer
+    /// failures as [`HypermeshError::Scalar`]. Refusal of the homogeneous
+    /// workspace or Cartesian result preserves [`hyperreal::Problem::Exhausted`].
+    /// Projective division retains [`HypermeshError::ProjectiveScalar`].
+    /// Scalar expressions, projective scratch space and mesh construction
+    /// can allocate separately.
     ///
     /// ```
     /// use hyperlattice::Matrix4;

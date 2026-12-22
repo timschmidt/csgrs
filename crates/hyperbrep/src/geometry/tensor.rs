@@ -165,6 +165,16 @@ pub(super) fn copy_slice<T: Clone>(source: &[T]) -> GeometryResult<Vec<T>> {
     Ok(copy)
 }
 
+/// Preserve row order and lengths in an owned net. Check both the outer
+/// list and every row, discarding the entire copy if a reservation fails.
+pub(super) fn copy_net<T: Clone>(rows: &[Vec<T>]) -> GeometryResult<Vec<Vec<T>>> {
+    let mut net = reserved_geometry_buffer(rows.len())?;
+    for row in rows {
+        net.push(copy_slice(row)?);
+    }
+    Ok(net)
+}
+
 /// Take the first row or column of a validated translation net.
 /// The varying axis supplies the degree and full knot vector for a
 /// spline. Propagate storage and curve validation errors before clipping.

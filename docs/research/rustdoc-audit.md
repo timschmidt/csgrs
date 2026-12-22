@@ -51445,6 +51445,75 @@ Local evidence branch `rustdoc-property-test-source-inventory-20261222` at
 `b4fa2c8935691568c0c6f54ad5d6fb8bcd130186` retains `docs/evidence/2026-12-22-property-test-source-inventory`
 (50 files, 1,067,429 bytes, digest `6a722968f9bc9bf3e6e0d48ac97348cfbd1437bd94917f93a8a1a8ad2b09fafc`).
 
+## Cartesian batch storage (22 December 2026)
+
+At `628c26bbb`, followed affine controls through
+`Matrix4::transform_point3_batch`, the shared w=1 kernel,
+`Curve3::transformed_with_metric`, tensor surface transforms,
+plane sections and `TriangleMesh::try_transformed` under P1,
+P4, P6, P8–P10, P19–P20 and P35–P37. Reviewed the changes and
+their callers in `crates/hyperlattice/src/matrix/core.rs`,
+`crates/hyperbrep/src/geometry.rs`, its `bilinear.rs` and
+`tensor.rs` children and `crates/hypermesh/src/mesh.rs`.
+Reviewed the full new `crates/hyperlattice/tests/point_batch_storage.rs`
+and rechecked `crates/hyperbrep/src/geometry/tests/iso_storage.rs`.
+
+Refusing either 576-byte allocation for three Cartesian points under
+identity aborted the parent process. A translated NURBS section also
+aborted on refusal of either buffer, its copied weights or its knots.
+The new profile test first failed on a missing checked reservation.
+Cartesian batches now reserve the embedding and result independently.
+Impossible layouts return `OutOfRange` and refused storage returns
+`Exhausted`. All lanes are transformed before normalization. A failed
+inverse discards the result. Borrowed vector batches retain their w=1
+precondition and infallible allocation interface. Tensor transforms
+check both outer nets, every row and the knot copies. Scalar payloads,
+projective mesh storage and carrier construction can allocate separately.
+
+The two identity refusals, 56 public section refusals and four affine
+mesh refusals now preserve the typed diagnosis and permit immediate
+retry. Sections covered both policies, axes, profile families and
+operand orders. Both mesh policies recovered certified positions.
+The reflected surface regression checks the entire oriented net, a
+double u knot moving from 3 to 5, unchanged v knots and the endpoints
+of an extracted iso-curve. A zero middle weight still rejects the
+projective batch. Empty input consumes neither reservation.
+
+Compared full debug results and traces for five point schedules at
+eight lengths in both storage modes and 24 section or iso-curve cases.
+All matched the parent. Independent rational formulas also verified all
+11,760 Cartesian and homogeneous coordinates on each revision.
+Thirty plane-section files matched byte for
+byte and 66 completed kernel checksums agreed. See the
+[allocation and timing record](feature-tradeoffs.md#cartesian-batch-storage-22-december-2026)
+for development sizes, paired observations and limits.
+
+Passed 110 all-feature Hyperlattice tests across the library and four
+integration targets, two minimal batch tests, 94 selected HyperBREP
+library tests, 12 plane-section tests, the Hypermesh projective policy
+test and its transform doctest. The mesh filter selected no library
+tests. Checked formatting and focused Clippy with warnings denied.
+The owner waived the full workflow run.
+
+Private and public documentation built with warnings denied for all
+three crates with all features and for minimal HyperBREP. Expanded
+test inventories matched all 551 HyperBREP library tests, 21 Hyperlattice
+library tests and three new integration tests. Ordinary derived pages
+passed. Raw hidden inventories still lack local prose on generated
+members. The hidden HTML checks identified 61 HyperBREP and 23
+Hyperlattice `Eq::assert_fields_are_eq` methods without prose. Verified
+their linked companions and annotated pages separately.
+
+Across 3,454 Rust files the block scan passed 1,252/1,252. The wider
+literal scan reported 98,998/100,742 and exited 1. Its 1,744 entries
+matched the parent by path, identifier and multiplicity. All 42 in
+the touched files have inner module prose at the referenced source.
+This inventory leaves semantic review and configuration coverage open.
+
+Local evidence branch `rustdoc-cartesian-batch-storage-20261222` at
+`add010e7301da36bfc33e7c6e110065db9b3b74f` retains `docs/evidence/2026-12-22-cartesian-batch-storage`
+(95 files, 5,658,359 bytes, digest `2ceca5b243fecc83949e7d25bda4da7a37da84624336dc0789a4ff08bd544485`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -51470,9 +51539,10 @@ the cap area fallbacks in `crates/hyperbrep/src/topology/measure.rs`
 and verify how resource blockers reach nonnative line cuts.
 Check required scalar storage on cold signed integer misses and
 other arithmetic results with fresh owner or limb allocations.
-Trace the projected control and knot copies through curve
-transforms, de Boor derivatives and split nets. Check the
-remaining allocations in tensor coefficient conversion.
+Follow cold homogeneous curve controls into de Boor derivatives,
+split nets and projected plane curves. Check the remaining allocations
+in tensor coefficient conversion. Trace projective mesh scratch buffers
+and position transfer into the mesh owner.
 Check interior networks without rim anchors, coincident spatial
 points on different charts, and cuts combining interior crossings
 with endpoint branches. Review the cyclic paths and chain arrays in
