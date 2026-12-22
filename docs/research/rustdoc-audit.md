@@ -48570,6 +48570,73 @@ Local evidence branch `rustdoc-cargo-target-roots-20261221` at
 `6d59c6836c4a62bce35c8d05265e3ef3b71ec4e4` retains `docs/evidence/2026-12-21-cargo-target-roots`
 (243 files, 1,864,537 bytes, digest `343ef29e4e6e8172d7e7f0be04914ee9cf0fd11535822a17673045256beff38a`).
 
+## Parallel and circle contacts (21 December 2026)
+
+Reviewed Hypercurve's analytic parallel against a finite rational
+circular arc under P6, P14, P17–P20 and P35–P37. In
+`crates/hypercurve/src/bezier_offset/parallel.rs` followed circle
+incidence, multiplicity, normal selection and the two inverse charts.
+In `crates/hypercurve/src/bezier_offset/parallel/rational_kernel.rs`
+followed the quadratic shortcut through correlated images, endpoint
+replay and return to the authored parameter. Read
+`crates/hypercurve/src/bezier_offset/parallel/circular_incidence_tests.rs`.
+In `crates/hypercurve/src/curve_region_boolean/pair_kernels.rs` checked
+the parallel and rational dispatch, arc sweep, scalar replay, shared
+line caller and pair error mapping. Reviewed the corresponding contact
+cases in `crates/hypercurve/src/curve_region_boolean/certified_successor_tests.rs`.
+
+At `df34acd1d`, denied refinement and refused root storage each returned
+`Decided(None)` from the circle shortcut. After the kernel repair, Boolean
+discovery still produced a contact after a one-time refusal during root
+ordering. Refusing the multiplicity buffer instead lost the second family.
+Both layers now propagate resource failures before trying another proof.
+The Boolean caller has both operand indices when it reports the failure.
+
+Two regressions cover both policies. The unit left parallel of
+`(80t−40,14)` has height 15. Squaring adds the opposite sheet at height
+13. Of the two radius-25 crossings at height 15 only `(20,15)` lies
+on the arc from `(25,0)` to `(7,24)`. Fresh work certifies the same
+source parameter `3/4` with arc parameter `1/2` in the authored chart
+and `4/9` in the sector decomposition. The tests check cancellation
+during inverse selection, work denial, storage refusal at five stages,
+retry and the reversed cross sign and family order on operand exchange.
+
+The concentric tangent transfer in
+`crates/hypercurve/src/rational_bezier.rs` and its two callers still
+collect optional evidence in ordinary vectors. Three additional
+`crates/hypercurve/src/bezier_region/tests.rs` cases passed, covering
+direction versus incidence, filled face order and collapsed centers.
+They do not test allocation failure during that transfer.
+
+Rechecked the existing point snapshot repair in
+`crates/hypermesh/src/bvh/point.rs` and `crates/hypermesh/tests/point_bvh.rs`.
+All three tests passed. No additional Hypermesh repair was needed.
+
+Formatting and warnings-denied all-feature Hypercurve Clippy passed
+for the library and tests. The focused Linux runs passed 22 all-feature
+cases and 11 default-feature cases. The 11 default cases also passed
+on WASI with Node 24.22.2. All 67 Hypercurve integration cases passed
+across analytic parallel regions, parabola offsets, fidelity, qualified
+queries, SVG replay and work budgets. All 19 downstream HyperBREP
+cases passed across parallel pcurve archives and profile extrusions.
+The scope check caught three stale documentation digests. Verified
+the prior hashes and reviewed the additions before updating the
+register. The scope and evidence checks then passed.
+
+Warnings-denied public and private Hypercurve HTML passed. Checked
+674 derived methods on 240 public pages and 2,327 on 995 private pages.
+The raw library and test inventories still lack direct text on 1,783
+and 1,786 derived members respectively. All other named items in these
+builds had documentation. Checked 3,443 library fields, 3,456 test
+fields and all 2,950 expanded test registrations. These results leave
+the wider semantic and configuration audit open. See the
+[development measurements](feature-tradeoffs.md#parallel-and-circle-contacts-21-december-2026).
+Full workflows waived. No push.
+
+Local evidence branch `rustdoc-parallel-circle-contacts-20261221` at
+`fd40a677f4de40a2ea4b1efe059151950e105994` retains `docs/evidence/2026-12-21-parallel-circle-contacts`
+(80 files, 405,068 bytes, digest `21342f8924091a4e0378eb67c8c8839e25544cd78b39709ab60905b725e45b45`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -48841,8 +48908,10 @@ Check failures inside specialized carrier restriction after event ordering.
 In `crates/hypercurve/src/bezier_arrangement.rs`, audit storage growth
 in endpoint, adjacency and traversal index collections.
 In `crates/hypercurve/src/bezier_offset/parallel/rational_kernel.rs`,
-reproduce work and storage refusals during optional circle recognition,
-inverse chart replay, component projection and residual branch selection.
+trace resource refusals during component projection and residual branch
+selection. Check the concentric tangent transfer in
+`crates/hypercurve/src/rational_bezier.rs` and allocation of selected
+image polynomials in `crates/hypercurve/src/bezier_offset/parallel_construction.rs`.
 Check component replay for nonprojective correspondences and retraced
 line images. Trace optional endpoint
 tangency evidence after circle–parallel discovery in

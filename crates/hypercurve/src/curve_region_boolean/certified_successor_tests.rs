@@ -9954,3 +9954,117 @@ fn boolean_walk_preserves_traversal_storage_refusal() {
         }
     }
 }
+
+/// The lower edge y=15 crosses the circular boundary at (20,15).
+/// Four roots occur before selecting the unit left normal and the arc.
+/// Refusing their order must stop the pair before generic replay.
+#[test]
+fn parallel_arc_root_refusal_precedes_fallback() {
+    use crate::test_support::assert_same_point;
+    let line = |start, end| BezierSplitFragment2::Materialized {
+        start: BezierParameter2::Exact(Real::zero()),
+        end: BezierParameter2::Exact(Real::one()),
+        curve: BezierSubcurve2::Quadratic(QuadraticBezier2::from_line_segment(
+            LineSeg2::try_new(start, end).unwrap(),
+        )),
+    };
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let region = |fragments| {
+            CurveRegion2::try_new_with_loop_topology(
+                vec![CurveRegionBoundaryLoop2::new(fragments, &policy).unwrap()],
+                vec![CurveRegionLoopRole::Material],
+                vec![FillRule::NonZero],
+                vec![crate::bezier_region::CurveBoundaryInteriorSide2::Left],
+            )
+            .unwrap()
+        };
+        let parallel = QuadraticBezier2::new(pt!(-40, 14), pt!(0, 14), pt!(40, 14))
+            .parallel_left(Real::one())
+            .unwrap();
+        let triangle = region(vec![
+            BezierSplitFragment2::AnalyticParallel(BezierParallelFragment2::from_certified_range(
+                parallel,
+                BezierParameterRange2::from_exact(Real::zero(), Real::one()),
+                false,
+            )),
+            line(pt!(40, 15), pt!(0, 55)),
+            line(pt!(0, 55), pt!(-40, 15)),
+        ]);
+        let arc =
+            crate::CircularArc2::try_from_center(pt!(25, 0), pt!(7, 24), pt!(0, 0), false).unwrap();
+        let sector = region(vec![
+            BezierSplitFragment2::Materialized {
+                start: BezierParameter2::Exact(Real::zero()),
+                end: BezierParameter2::Exact(Real::one()),
+                curve: BezierSubcurve2::RationalQuadratic(
+                    arc.rational_bezier_decomposition().unwrap().spans()[0]
+                        .curve()
+                        .clone(),
+                ),
+            },
+            line(pt!(7, 24), pt!(0, 0)),
+            line(pt!(0, 0), pt!(25, 0)),
+        ]);
+        for (a, b, forward) in [(&triangle, &sector, true), (&sector, &triangle, false)] {
+            let context = CurveRegionBooleanContext::try_new(a, b, &policy).unwrap();
+            let pair = context
+                .data
+                .pairs
+                .iter()
+                .find(|pair| {
+                    matches!(
+                        pair.context,
+                        RegionCarrierPairContext::ParallelRational { .. }
+                    ) && context.data.carriers[pair.first_carrier_index].fragment_index == 0
+                        && context.data.carriers[pair.second_carrier_index].fragment_index == 0
+                })
+                .unwrap();
+            let discover = || context.pair_result(pair);
+            // Root ordering, simplicity tests and retained roots each need
+            // four slots. Only two contacts survive normal-side selection.
+            for (slots, skip) in [(4, 0), (4, 1), (4, 2), (2, 0), (2, 1)] {
+                let attempt = crate::storage::with_refused_workspace(slots, skip, discover);
+                assert_eq!(
+                    attempt.unwrap_err(),
+                    context.blocked_pair(pair, UncertaintyReason::StorageUnavailable)
+                );
+            }
+            let result = crate::evaluate_under(policy.predicate_policy(), discover)
+                .certified()
+                .unwrap()
+                .unwrap();
+            assert!(result.blockers.is_empty() && result.overlaps.is_empty());
+            let [contact] = result.contacts.as_slice() else {
+                panic!("one crossing")
+            };
+            assert!(contact.certified_transverse);
+            // The arc chart has weights 1, 1, 25/16. Its tangent
+            // half-angle is 3u/4, which equals 15/(25+20) here.
+            let (t, u, sign) = if forward {
+                (
+                    &contact.first_parameter,
+                    &contact.second_parameter,
+                    RealSign::Positive,
+                )
+            } else {
+                (
+                    &contact.second_parameter,
+                    &contact.first_parameter,
+                    RealSign::Negative,
+                )
+            };
+            for (actual, expected) in [(t, r!(3 / 4)), (u, r!(4 / 9))] {
+                assert_eq!(
+                    actual.cmp_by_refinement(&expected.into(), &policy).unwrap(),
+                    Classification::Decided(Ordering::Equal)
+                );
+            }
+            assert_eq!(contact.tangent_cross_sign, Some(sign));
+            assert_same_point(
+                contact.point.as_ref().unwrap(),
+                &pt!(20, 15).into(),
+                &policy,
+            );
+        }
+    }
+}

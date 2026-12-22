@@ -717,12 +717,13 @@ impl<'a> CurveRegionBooleanContext<'a> {
             }
             retained_parameters.push(contact.parameter().clone());
         }
-        let mut result = match self.parallel_exact_parameter_pair_result(
+        let replay = self.parallel_exact_parameter_pair_result(
             parallel,
             curve,
             retained_parameters,
             parallel_is_first,
-        )? {
+        );
+        let mut result = match replay.map_err(|cause| self.invalid(parallel_index, cause))? {
             Classification::Decided(Some(result)) => result,
             Classification::Decided(None) => return Ok(Classification::Decided(None)),
             Classification::Uncertain(reason) => {
@@ -758,19 +759,18 @@ impl<'a> CurveRegionBooleanContext<'a> {
     /// Reuse certified tangent multiplicities, then restrict the candidates to the arc's
     /// sweep or invert its rational conic chart. A missing chart or parameter can decline
     /// this path. A decided empty contact list excludes every candidate on the arc.
+    /// Preserve resource refusals on either channel for the owning pair to report.
     pub(super) fn parallel_arc_pair_result(
         &self,
         parallel: &BezierParallel2,
         range: &CurveParameterRange2,
         curve: &BezierSubcurve2,
         parallel_is_first: bool,
-    ) -> ExactCurveResult<Classification<Option<RegionPairResult>>> {
+    ) -> CurveResult<Classification<Option<RegionPairResult>>> {
         let segment = match crate::bezier_region::materialized_native_subcurve_segment(
             curve,
             &self.data.policy,
-        )
-        .map_err(|cause| self.invalid(0, cause))?
-        {
+        )? {
             Classification::Decided(segment) => segment,
             Classification::Uncertain(UncertaintyReason::Unsupported) => {
                 return Ok(Classification::Decided(None));
@@ -799,27 +799,28 @@ impl<'a> CurveRegionBooleanContext<'a> {
             })
             .collect::<Vec<_>>();
         let incidence = decided!(
-            parallel
-                .circle_incidence_with_point_evidence(
-                    arc.center(),
-                    arc.radius_squared_ref(),
-                    range,
-                    &certified_tangent_parameters,
-                    &self.data.policy,
-                )
-                .map_err(|cause| self.invalid(0, cause))?,
+            parallel.circle_incidence_with_point_evidence(
+                arc.center(),
+                arc.radius_squared_ref(),
+                range,
+                &certified_tangent_parameters,
+                &self.data.policy,
+            )?,
             Ok
         );
-        let mut parameters = Vec::with_capacity(incidence.len());
+        let mut parameters = decided!(crate::storage::workspace(incidence.len()), Ok);
+        let in_sweep = |point: &crate::Point2| {
+            crate::policy::optional_predicate(self.data.policy.bounded_exact_predicate_pass(|| {
+                arc.contains_sweep_point_with_policy(point, &self.data.policy)
+            }))
+        };
         for incidence in incidence {
             let parameter = &incidence.parameter;
             if let Some(contact) = parameter.scalar().and_then(|parameter| {
                 certified_tangent_contacts
                     .iter()
                     .find(|contact| contact.parameter == *parameter)
-            }) && self.data.policy.bounded_exact_predicate_pass(|| {
-                arc.contains_sweep_point_with_policy(&contact.point, &self.data.policy)
-            }) == Classification::Decided(false)
+            }) && decided!(in_sweep(&contact.point), Ok) == Some(false)
             {
                 // Circle incidence is already certified. A finite-sweep
                 // exclusion needs neither another radius proof nor a conic
@@ -831,15 +832,10 @@ impl<'a> CurveRegionBooleanContext<'a> {
         // The incidence result already owns radial crossing evidence, including
         // tangency. Use the same conic inverse for represented and selected
         // parameters instead of rebuilding scalar point/tangent intersections.
-        let rational =
-            RationalBezier2::try_from_subcurve(curve).map_err(|cause| self.invalid(0, cause))?;
-        if matches!(
-            rational
-                .quadratic_homogeneous_controls(&self.data.policy)
-                .map_err(|cause| self.invalid(0, cause))?,
-            Classification::Decided(Some(_))
-        ) {
-            let mut contacts = Vec::with_capacity(parameters.len());
+        let rational = RationalBezier2::try_from_subcurve(curve)?;
+        let controls = rational.quadratic_homogeneous_controls(&self.data.policy)?;
+        if decided!(crate::policy::optional_specialization(controls), Ok).is_some() {
+            let mut contacts = decided!(crate::storage::workspace(parameters.len()), Ok);
             for incidence in &parameters {
                 let parallel_parameter = &incidence.parameter;
                 let radial_crossing_sign = incidence.radial_crossing_sign;
@@ -855,15 +851,11 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 if certified_point.is_none()
                     && let Some(exact) = parallel_parameter.scalar()
                 {
-                    let point = parallel
-                        .point_at_with_policy(exact, &self.data.policy)
-                        .map_err(|cause| self.invalid(0, cause))?;
+                    let point = parallel.point_at_with_policy(exact, &self.data.policy)?;
                     // A finite-arc rejection is optional. Unresolved scalar
                     // coordinates retain the selected point's exact field.
-                    if let Classification::Decided(point) = point
-                        && self.data.policy.bounded_exact_predicate_pass(|| {
-                            arc.contains_sweep_point_with_policy(&point, &self.data.policy)
-                        }) == Classification::Decided(false)
+                    if let Some(point) = decided!(crate::policy::optional_predicate(point), Ok)
+                        && decided!(in_sweep(&point), Ok) == Some(false)
                     {
                         continue;
                     }
@@ -891,18 +883,16 @@ impl<'a> CurveRegionBooleanContext<'a> {
                     // the conic. Its homogeneous inverse stays in the retained
                     // point field and decides the original closed unit chart;
                     // no independent image polynomial is needed for the cut.
-                    match crate::bezier_offset::quadratic_conic_parameter_at_incident_point(
-                        &point,
-                        &rational,
-                        &self.data.policy,
-                    )
-                    .map_err(|cause| self.invalid(0, cause))?
-                    {
-                        Classification::Decided(Some(parameter)) => parameter,
-                        Classification::Decided(None) => continue,
-                        Classification::Uncertain(_) => {
-                            return Ok(Classification::Decided(None));
-                        }
+                    let inverse =
+                        crate::bezier_offset::quadratic_conic_parameter_at_incident_point(
+                            &point,
+                            &rational,
+                            &self.data.policy,
+                        )?;
+                    match decided!(crate::policy::optional_predicate(inverse), Ok) {
+                        Some(Some(parameter)) => parameter,
+                        Some(None) => continue,
+                        None => return Ok(Classification::Decided(None)),
                     }
                 };
                 let parallel_parameter = CurveParameter2::from(parallel_parameter.clone());
@@ -939,7 +929,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 blockers: Vec::new(),
             })));
         }
-        let mut retained_parameters = Vec::with_capacity(parameters.len());
+        let mut retained_parameters = decided!(crate::storage::workspace(parameters.len()), Ok);
         for incidence in parameters {
             let parameter = incidence.parameter;
             if let Some(contact) = parameter.scalar().and_then(|parameter| {
@@ -959,12 +949,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
             let Some(exact) = parameter.scalar() else {
                 return Ok(Classification::Decided(None));
             };
-            let point = decided!(
-                parallel
-                    .point_at_with_policy(exact, &self.data.policy)
-                    .map_err(|cause| self.invalid(0, cause))?,
-                Ok
-            );
+            let point = decided!(parallel.point_at_with_policy(exact, &self.data.policy)?, Ok);
             match arc.contains_point_with_policy(&point, &self.data.policy) {
                 Classification::Decided(true) => retained_parameters.push(parameter),
                 Classification::Decided(false) => {}
@@ -991,30 +976,23 @@ impl<'a> CurveRegionBooleanContext<'a> {
         curve: &BezierSubcurve2,
         parallel_parameters: Vec<BezierParameter2>,
         parallel_is_first: bool,
-    ) -> ExactCurveResult<Classification<Option<RegionPairResult>>> {
-        let rational =
-            RationalBezier2::try_from_subcurve(curve).map_err(|cause| self.invalid(0, cause))?;
-        let mut result_contacts = Vec::with_capacity(parallel_parameters.len());
+    ) -> CurveResult<Classification<Option<RegionPairResult>>> {
+        let rational = RationalBezier2::try_from_subcurve(curve)?;
+        let mut result_contacts =
+            decided!(crate::storage::workspace(parallel_parameters.len()), Ok);
         for parallel_parameter in parallel_parameters {
             let Some(parallel_parameter_exact) = parallel_parameter.scalar() else {
                 return Ok(Classification::Decided(None));
             };
-            let point =
-                match parallel.point_at_with_policy(parallel_parameter_exact, &self.data.policy) {
-                    Ok(Classification::Decided(point)) => point,
-                    Ok(Classification::Uncertain(reason)) => {
-                        return Ok(Classification::Uncertain(reason));
-                    }
-                    Err(cause) => return Err(self.invalid(0, cause)),
-                };
-            let other_parameters = match rational
-                .point_incidence_on_range(
-                    &point,
-                    &crate::CurveParameterRange2::unit(),
-                    &self.data.policy,
-                )
-                .map_err(|cause| self.invalid(0, cause))?
-            {
+            let point = decided!(
+                parallel.point_at_with_policy(parallel_parameter_exact, &self.data.policy)?,
+                Ok
+            );
+            let other_parameters = match rational.point_incidence_on_range(
+                &point,
+                &crate::CurveParameterRange2::unit(),
+                &self.data.policy,
+            )? {
                 Classification::Decided(RationalBezierPointIncidence2::Parameters(parameters)) => {
                     parameters
                 }
@@ -1026,9 +1004,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 }
             };
             let parallel_derivative = decided!(
-                parallel
-                    .derivative_at_with_policy(parallel_parameter_exact, &self.data.policy)
-                    .map_err(|cause| self.invalid(0, cause))?,
+                parallel.derivative_at_with_policy(parallel_parameter_exact, &self.data.policy)?,
                 Ok
             );
             for other_parameter in other_parameters {
@@ -1065,13 +1041,19 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 } else {
                     (other_parameter, parallel_parameter.clone())
                 };
-                result_contacts.push(RegionPairContactEvidence::direct_bezier(
-                    first_parameter,
-                    second_parameter,
-                    Some(CurvePoint2::from(point.clone())),
-                    tangent_cross_sign.is_some(),
-                    tangent_cross_sign,
-                ));
+                decided!(
+                    crate::storage::push(
+                        &mut result_contacts,
+                        RegionPairContactEvidence::direct_bezier(
+                            first_parameter,
+                            second_parameter,
+                            Some(CurvePoint2::from(point.clone())),
+                            tangent_cross_sign.is_some(),
+                            tangent_cross_sign,
+                        )
+                    ),
+                    Ok
+                );
             }
         }
         Ok(Classification::Decided(Some(RegionPairResult {
@@ -3411,14 +3393,22 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                 // Retained endpoint storage is not a singularity certificate:
                 // ordinary selected cuts use the same conic inverse, while
                 // source-cusp limits continue through the regularized kernel.
-                match self.parallel_arc_pair_result(
+                let arc_index = if *parallel_is_first {
+                    pair.second_carrier_index
+                } else {
+                    pair.first_carrier_index
+                };
+                let arc = self.parallel_arc_pair_result(
                     parallel,
                     &regular_range,
                     curve,
                     *parallel_is_first,
-                )? {
-                    Classification::Decided(Some(result)) => return Ok(result),
-                    Classification::Decided(None) | Classification::Uncertain(_) => {}
+                );
+                if let Some(result) = self
+                    .optional_carrier_predicate(pair, arc_index, arc)?
+                    .flatten()
+                {
+                    return Ok(result);
                 }
                 let line = self.parallel_line_pair_result(
                     pair,
@@ -3428,9 +3418,8 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                     *parallel_is_first,
                     Some(&regular_range),
                 )?;
-                match line {
-                    Classification::Decided(Some(result)) => return Ok(result),
-                    Classification::Decided(None) | Classification::Uncertain(_) => {}
+                if let Some(result) = self.optional_pair_decision(pair, line)?.flatten() {
+                    return Ok(result);
                 }
                 let rational = RationalBezier2::try_from_subcurve(curve)
                     .map_err(|cause| self.invalid(pair.first_carrier_index, cause))?;

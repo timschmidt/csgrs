@@ -1,7 +1,9 @@
 //! Exact analytic parallel carrier: construction, evaluation, singularity analysis, incidence and pair intersections.
 
 use super::*;
-use crate::policy::{classification_after_work, optional_specialization};
+use crate::policy::{
+    classification_after_work, decided_after_work, optional_predicate, optional_specialization,
+};
 use hypersolve::exact_factor::divide_by_linear_root;
 use hypersolve::exact_factor::polynomial_restrict_to_interval;
 
@@ -12,6 +14,10 @@ mod pair_kernel;
 mod point;
 mod pythagorean_hodograph;
 mod rational_kernel;
+
+/// Start- and end-anchored inverses, each a numerator and denominator
+/// in ascending powers of the parallel's source parameter.
+type CircleParameterCharts = [(Vec<Real>, Vec<Real>); 2];
 
 /// A circle incidence may already own a represented exact point. Keep that
 /// witness with its source parameter so consumers need not reconstruct it by
@@ -3302,6 +3308,7 @@ impl BezierParallel2 {
     /// Isolate finite circle contacts using the supplied tangent field or source
     /// hodograph. Check the weight and speed, select the signed normal sheet and retain
     /// available radial derivative signs. Preserve certified tangencies after deflation.
+    /// Denied work or storage stops even an optional multiplicity or derivative test.
     pub(super) fn circle_incidence_with_tangent_field(
         &self,
         center: &Point2,
@@ -3311,6 +3318,7 @@ impl BezierParallel2 {
         tangent_field: Option<&BezierAnalyticParallelTangentField2>,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Vec<(BezierParameter2, Option<RealSign>)>>> {
+        decided!(decided_after_work(()), Ok);
         let source = self.source_power_basis()?;
         let regularized_differential = tangent_field.map(|field| BezierParallelDifferential2 {
             tangent_derivative_x: polynomial_derivative(&field.x),
@@ -3376,8 +3384,10 @@ impl BezierParallel2 {
                 &polynomial_multiply(&normal, &normal),
             )
         };
-        let mut certified_parameters: Vec<(&Real, u8)> =
-            Vec::with_capacity(certified_tangent_parameters.len());
+        let mut certified_parameters: Vec<(&Real, u8)> = decided!(
+            crate::storage::workspace(certified_tangent_parameters.len()),
+            Ok
+        );
         for (parameter, multiplicity) in certified_tangent_parameters {
             if *multiplicity == 0 {
                 return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
@@ -3426,8 +3436,12 @@ impl BezierParallel2 {
         let candidates = decided!(domain.finite_roots(&candidate_polynomial, policy)?, Ok);
         let simple_roots = candidate_polynomial.simple_root_classifications(&candidates, policy)?;
         let candidate_derivative = polynomial_derivative(candidate_polynomial.coefficients());
-        let mut retained = Vec::with_capacity(candidates.len() + certified_parameters.len());
+        let mut retained = decided!(
+            crate::storage::workspace(candidates.len().saturating_add(certified_parameters.len())),
+            Ok
+        );
         for (candidate, simple_root) in candidates.into_iter().zip(simple_roots) {
+            let simple_root = decided!(optional_predicate(simple_root), Ok);
             let radial_sign = decided!(
                 signed_coefficients_at_parameter(&radial, &candidate, policy)?,
                 Ok
@@ -3443,13 +3457,13 @@ impl BezierParallel2 {
                     let radial_crossing_sign = if let Some(derivative) = &radial_derivative {
                         // At incidence, d(|P-C|^2-R^2)/dt = radial'/weight^2.
                         // The denominator is positive even for a negative gauge.
-                        match signed_coefficients_at_parameter(derivative, &candidate, policy)? {
-                            Classification::Decided(sign) => Some(sign),
-                            Classification::Uncertain(_) => None,
-                        }
-                    } else if matches!(simple_root, Classification::Decided(true))
-                        && radial_sign != RealSign::Zero
-                    {
+                        decided!(
+                            optional_predicate(signed_coefficients_at_parameter(
+                                derivative, &candidate, policy
+                            )?),
+                            Ok
+                        )
+                    } else if simple_root == Some(true) && radial_sign != RealSign::Zero {
                         let derivative_sign = match signed_coefficients_at_parameter(
                             &candidate_derivative,
                             &candidate,
@@ -3503,23 +3517,19 @@ impl BezierParallel2 {
                         } else {
                             RealSign::Negative
                         })
-                    } else if matches!(simple_root, Classification::Decided(false))
-                        && radial_sign != RealSign::Zero
-                        && matches!(
-                            policy.strict_predicate_pass(|| self
-                                .parallel_derivative_scale_sign(
-                                    &candidate.clone().into(),
-                                    policy
-                                ))?,
-                            Classification::Decided(RealSign::Positive | RealSign::Negative)
-                        )
-                    {
+                    } else if simple_root == Some(false) && radial_sign != RealSign::Zero {
                         // The other speed sheet is nonzero when radial != 0.
                         // A repeated norm root therefore proves zero radial
                         // derivative on the selected sheet. Retain this as a
                         // tangent certificate only on a regular target branch;
                         // a zero offset derivative needs its one-sided frame.
-                        Some(RealSign::Zero)
+                        let scale = policy.strict_predicate_pass(|| {
+                            self.parallel_derivative_scale_sign(&candidate.clone().into(), policy)
+                        })?;
+                        match decided!(optional_predicate(scale), Ok) {
+                            Some(RealSign::Positive | RealSign::Negative) => Some(RealSign::Zero),
+                            Some(RealSign::Zero) | None => None,
+                        }
                     } else {
                         None
                     };
@@ -3569,7 +3579,7 @@ impl BezierParallel2 {
                 retained.insert(insert_at, (candidate, Some(RealSign::Zero)));
             }
         }
-        Ok(Classification::Decided(retained))
+        Ok(decided_after_work(retained))
     }
 
     /// Replays an ordinary center parameter over a finite candidate range
@@ -3988,6 +3998,8 @@ impl BezierParallel2 {
     /// Radical elimination requires a nonzero divisor at every queried root.
     /// Otherwise a certified rational parallel can supply the coordinates
     /// directly, without cancelling an exceptional incidence fiber.
+    /// No parameters or no certified chart gives `None`. Resource failures
+    /// prevent both the exceptional-fiber fallback and chart publication.
     pub(super) fn circle_rational_quadratic_parameter_maps<'a>(
         &self,
         center: &Point2,
@@ -3996,10 +4008,11 @@ impl BezierParallel2 {
         tangent_field: Option<&BezierAnalyticParallelTangentField2>,
         parameters: impl IntoIterator<Item = &'a BezierParameter2>,
         policy: &CurveContext,
-    ) -> CurveResult<Option<[(Vec<Real>, Vec<Real>); 2]>> {
+    ) -> CurveResult<Classification<Option<CircleParameterCharts>>> {
+        decided!(decided_after_work(()), Ok);
         let mut parameters = parameters.into_iter().peekable();
         if parameters.peek().is_none() {
-            return Ok(None);
+            return Ok(Classification::Decided(None));
         }
         let source = self.source_power_basis()?;
         let differential = self.differential()?;
@@ -4030,22 +4043,27 @@ impl BezierParallel2 {
         let strict = policy.strict_counterpart();
         let mut rational_parallel = None;
         for parameter in parameters {
+            let divisor = signed_coefficients_at_parameter(&normal, parameter, &strict)?;
             if !matches!(
-                signed_coefficients_at_parameter(&normal, parameter, &strict)?,
-                Classification::Decided(RealSign::Positive | RealSign::Negative)
+                decided!(optional_predicate(divisor), Ok),
+                Some(RealSign::Positive | RealSign::Negative)
             ) {
                 // At radial = normal = 0 the incidence equation cannot
                 // eliminate the speed radical. A certified rational parallel
                 // supplies the original coordinates instead; otherwise keep
                 // the exceptional fiber for the general contact authority.
                 if tangent_field.is_none()
-                    && let Classification::Decided(Some(curve)) =
-                        self.exact_rational_parallel_component(&CurveContext::STRICT)?
+                    && let Some(curve) = decided!(
+                        optional_specialization(
+                            self.exact_rational_parallel_component(&CurveContext::STRICT)?
+                        ),
+                        Ok
+                    )
                 {
                     rational_parallel = Some(curve);
                     break;
                 }
-                return Ok(None);
+                return Ok(Classification::Decided(None));
             }
         }
         let rational_parallel = rational_parallel
@@ -4111,10 +4129,10 @@ impl BezierParallel2 {
                     (direct_numerator, denominator)
                 }
             };
-        Ok(Some([
+        Ok(decided_after_work(Some([
             chart(conic.start(), conic.end(), conic.end_weight(), false),
             chart(conic.end(), conic.start(), conic.start_weight(), true),
-        ]))
+        ])))
     }
 
     /// Uses a caller-certified nonzero direction and retained tangencies for

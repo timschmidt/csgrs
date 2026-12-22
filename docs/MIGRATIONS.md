@@ -5,6 +5,17 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercurve parallel and circle contacts (2026-12-21)
+
+When intersecting an analytic parallel with a rational circular arc,
+handle `BudgetExhausted` or `StorageUnavailable` before using the contact
+list. The solver used to fall through to another method after a refused
+circle calculation. It now stops that attempt. Retry with a fresh work
+budget or cancellation token, or after restoring storage. A geometric
+decline can still use an alternative exact method. During Boolean pair
+discovery the refusal identifies both families in operand order, including
+when the root multiplicity check reports a projection error.
+
 ## Hypercurve evaluation on authored restrictions (2026-12-21)
 
 When a query falls outside an authored restriction, match

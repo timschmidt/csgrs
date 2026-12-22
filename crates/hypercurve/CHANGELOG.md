@@ -2,6 +2,12 @@
 
 ## [0.4.0] - Unreleased
 
+- Intersections between analytic parallels and rational circle arcs
+  preserve denied work and storage through circle recognition, root
+  selection and inverse parameter mapping. Boolean discovery reports
+  both families on these pair failures. Retry with fresh resources
+  before consuming contacts.
+
 - Point and derivative queries on authored restrictions preserve parameter
   cancellation through the range checks and stored endpoint lookups.
   Failed derivative range checks now identify evaluation as the operation.

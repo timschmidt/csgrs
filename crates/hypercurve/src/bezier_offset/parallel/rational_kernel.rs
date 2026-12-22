@@ -1,7 +1,7 @@
 //! Parallel/rational-Bezier intersections and rational components.
 
 use super::*;
-use crate::policy::optional_predicate;
+use crate::policy::{decided_after_work, optional_predicate};
 
 impl BezierParallel2 {
     #[cfg(test)]
@@ -313,8 +313,9 @@ impl BezierParallel2 {
     /// circle through the shared univariate circle-incidence authority.
     /// Maps accepted points back to the authored conic parameters. A certified
     /// empty support intersection needs no inverse chart. An unresolved chart
-    /// can decline the shortcut. Disagreement between two tangent orientation
-    /// certificates is a topology error.
+    /// can decline the shortcut. A work or storage refusal stops the query
+    /// even if a second chart, correlated image or generic solve is available.
+    /// Disagreement between tangent orientation certificates is a topology error.
     pub(in crate::bezier_offset) fn rational_quadratic_circle_intersections_fast_path_with_tangent_field(
         &self,
         other: &RationalBezier2,
@@ -322,7 +323,8 @@ impl BezierParallel2 {
         retained_parallel_range: Option<&CurveParameterRange2>,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<BezierParallelIntersectionSet2>>> {
-        let no_fast_path = || Classification::Decided(None);
+        decided!(decided_after_work(()), Ok);
+        let no_fast_path = || decided_after_work(None);
         if policy.permits_approximate_512() {
             let strict_policy = policy.strict_counterpart();
             match self.rational_quadratic_circle_intersections_fast_path_with_tangent_field(
@@ -343,17 +345,19 @@ impl BezierParallel2 {
         if real_sign(self.distance(), policy) == Some(RealSign::Zero) {
             return Ok(no_fast_path());
         }
-        let conic = match other.materialized_quadratic_representative(policy)? {
-            Classification::Decided(Some(conic)) => conic,
-            Classification::Decided(None) | Classification::Uncertain(_) => {
-                return Ok(no_fast_path());
-            }
+        let Some(conic) = decided!(
+            optional_specialization(other.materialized_quadratic_representative(policy)?),
+            Ok
+        ) else {
+            return Ok(no_fast_path());
         };
-        let support = match crate::arc_bezier::rational_quadratic_circular_arc(&conic, policy)? {
-            Classification::Decided(Some(support)) => support,
-            Classification::Decided(None) | Classification::Uncertain(_) => {
-                return Ok(no_fast_path());
-            }
+        let Some(support) = decided!(
+            optional_specialization(crate::arc_bezier::rational_quadratic_circular_arc(
+                &conic, policy
+            )?),
+            Ok
+        ) else {
+            return Ok(no_fast_path());
         };
         let certified_tangent_parameters = other
             .retained_circular_conic()
@@ -362,20 +366,18 @@ impl BezierParallel2 {
             .into_iter()
             .map(|contact| (contact.parameter, contact.eliminant_root_multiplicity))
             .collect::<Vec<_>>();
-        let parameters = match self.circle_incidence_with_tangent_field(
+        let incidence = self.circle_incidence_with_tangent_field(
             support.center(),
             support.radius_squared_ref(),
             retained_parallel_range.unwrap_or(&CurveParameterRange2::unit()),
             &certified_tangent_parameters,
             tangent_field,
             policy,
-        )? {
-            Classification::Decided(parameters) => parameters,
-            // A coincident circle or an unsupported coefficient tower must
-            // continue through the component-aware generic authority.
-            Classification::Uncertain(_) => {
-                return Ok(no_fast_path());
-            }
+        )?;
+        let Some(parameters) = decided!(optional_predicate(incidence), Ok) else {
+            // Coincident circles and unsupported coefficient towers still
+            // need the component-aware generic authority.
+            return Ok(no_fast_path());
         };
         if parameters.is_empty() {
             // A certified empty supporting-circle intersection needs no
@@ -384,24 +386,28 @@ impl BezierParallel2 {
                 BezierParallelIntersectionSet2::complete(Arc::from([]), Arc::from([])),
             )));
         }
-        let Ok(Classification::Decided(decomposition)) =
-            support.rational_bezier_decomposition_raw(policy)
-        else {
+        let charts = match crate::ExactCurveError::classify_result(
+            support.rational_bezier_decomposition_raw(policy),
+        )? {
+            Classification::Decided(charts) => charts,
+            Classification::Uncertain(reason) => Classification::Uncertain(reason),
+        };
+        let Some(decomposition) = decided!(optional_predicate(charts), Ok) else {
             return Ok(no_fast_path());
         };
         let [canonical_span] = decomposition.spans() else {
             return Ok(no_fast_path());
         };
         let canonical_conic = canonical_span.curve().clone();
-        let Some(parameter_map_coefficients) = self.circle_rational_quadratic_parameter_maps(
+        let maps = self.circle_rational_quadratic_parameter_maps(
             support.center(),
             support.radius_squared_ref(),
             &canonical_conic,
             tangent_field,
             parameters.iter().map(|(parameter, _)| parameter),
             policy,
-        )?
-        else {
+        )?;
+        let Some(parameter_map_coefficients) = decided!(maps, Ok) else {
             return Ok(no_fast_path());
         };
         let parameter_map_coefficients =
@@ -452,17 +458,15 @@ impl BezierParallel2 {
             min_precision: PARALLEL_INTERSECTION_RESULTANT_PRECISION,
             max_resultant_degree: MAX_PARALLEL_INTERSECTION_RESULTANT_DEGREE,
         };
-        let mut contacts = Vec::with_capacity(parameters.len());
+        let mut contacts = decided!(crate::storage::workspace(parameters.len()), Ok);
         for (parallel_parameter, radial_crossing_sign) in parameters {
             if let Some(range) = retained_parallel_range {
-                match CurveParameterDomain2::new(range, None)
-                    .contains_finite_parameter(&parallel_parameter.clone().into(), policy)?
-                {
-                    Classification::Decided(true) => {}
-                    Classification::Decided(false) => continue,
-                    Classification::Uncertain(_) => {
-                        return Ok(no_fast_path());
-                    }
+                let contains = CurveParameterDomain2::new(range, None)
+                    .contains_finite_parameter(&parallel_parameter.clone().into(), policy)?;
+                match decided!(optional_predicate(contains), Ok) {
+                    Some(true) => {}
+                    Some(false) => continue,
+                    None => return Ok(no_fast_path()),
                 }
             }
             let mut mapped = None;
@@ -480,40 +484,45 @@ impl BezierParallel2 {
                     Some(image) => image,
                     None => parameter_map.image(&parallel_parameter)?,
                 };
-                match image {
-                    Classification::Decided(Some(parameter)) => {
-                        match replay_parallel_rational_contact_pair(
-                            &orthogonality,
-                            &distance_relation,
-                            &selected_branch,
-                            &parallel_parameter,
-                            &parameter,
-                            lift_config,
-                            &mut parameter_lifts,
-                            policy,
-                        )? {
-                            Classification::Decided(Some(replay)) => {
-                                mapped = Some((parameter, Some(replay)));
-                                break;
-                            }
-                            Classification::Decided(None) => {}
-                            Classification::Uncertain(_) if image_is_correlated => {
-                                // `selected_rational_parameter_image` retains
-                                // the exact fiber relation `u D(t)-N(t)=0` at
-                                // this isolated circle-incidence root.  The
-                                // chart was derived after substituting the
-                                // already branch-filtered circle equation, so
-                                // this correlation proves the same affine
-                                // contact even when independent-root replay
-                                // cannot rebuild a common coefficient field.
-                                mapped = Some((parameter, None));
-                                break;
-                            }
-                            Classification::Uncertain(_) => unresolved = true,
-                        }
+                // A rejected chart excludes this parameter. An undecided
+                // chart still needs another proof before excluding it.
+                let parameter = match decided!(optional_predicate(image), Ok) {
+                    Some(Some(parameter)) => parameter,
+                    Some(None) => continue,
+                    None => {
+                        unresolved = true;
+                        continue;
                     }
-                    Classification::Decided(None) => {}
-                    Classification::Uncertain(_) => unresolved = true,
+                };
+                let replay = replay_parallel_rational_contact_pair(
+                    &orthogonality,
+                    &distance_relation,
+                    &selected_branch,
+                    &parallel_parameter,
+                    &parameter,
+                    lift_config,
+                    &mut parameter_lifts,
+                    policy,
+                )?;
+                match decided!(optional_predicate(replay), Ok) {
+                    Some(Some(replay)) => {
+                        mapped = Some((parameter, Some(replay)));
+                        break;
+                    }
+                    Some(None) => {}
+                    None if image_is_correlated => {
+                        // `selected_rational_parameter_image` retains
+                        // the exact fiber relation `u D(t)-N(t)=0` at
+                        // this isolated circle-incidence root.  The
+                        // chart was derived after substituting the
+                        // already branch-filtered circle equation, so
+                        // this correlation proves the same affine
+                        // contact even when independent-root replay
+                        // cannot rebuild a common coefficient field.
+                        mapped = Some((parameter, None));
+                        break;
+                    }
+                    None => unresolved = true,
                 }
             }
             if mapped.is_none() {
@@ -521,7 +530,7 @@ impl BezierParallel2 {
                     BezierParameter2::Exact(Real::zero()),
                     BezierParameter2::Exact(Real::one()),
                 ] {
-                    match replay_parallel_rational_contact_pair(
+                    let replay = replay_parallel_rational_contact_pair(
                         &orthogonality,
                         &distance_relation,
                         &selected_branch,
@@ -530,13 +539,14 @@ impl BezierParallel2 {
                         lift_config,
                         &mut parameter_lifts,
                         policy,
-                    )? {
-                        Classification::Decided(Some(replay)) => {
+                    )?;
+                    match decided!(optional_predicate(replay), Ok) {
+                        Some(Some(replay)) => {
                             mapped = Some((canonical_parameter, Some(replay)));
                             break;
                         }
-                        Classification::Decided(None) => {}
-                        Classification::Uncertain(_) => unresolved = true,
+                        Some(None) => {}
+                        None => unresolved = true,
                     }
                 }
             }
@@ -550,23 +560,21 @@ impl BezierParallel2 {
                 }
                 continue;
             };
-            let Classification::Decided(point) =
-                exact_contact_point_evidence(&rational_conic, &canonical_parameter, policy)?
-            else {
+            let point =
+                exact_contact_point_evidence(&rational_conic, &canonical_parameter, policy)?;
+            let Some(point) = decided!(optional_predicate(point), Ok) else {
                 return Ok(no_fast_path());
             };
-            let other_parameter =
-                match RationalBezierOverlapParameterCorrespondence2::map_parameter_between_curves(
+            let authored =
+                RationalBezierOverlapParameterCorrespondence2::map_parameter_between_curves(
                     &rational_conic,
                     &authored_conic,
                     &canonical_parameter,
                     policy,
-                )? {
-                    Classification::Decided(Some(parameter)) => parameter,
-                    Classification::Decided(None) | Classification::Uncertain(_) => {
-                        return Ok(no_fast_path());
-                    }
-                };
+                )?;
+            let Some(other_parameter) = decided!(optional_specialization(authored), Ok) else {
+                return Ok(no_fast_path());
+            };
             let derivative_scale_sign = match retained_parallel_range {
                 Some(range) => decided!(
                     crate::policy::optional_predicate(
@@ -650,7 +658,7 @@ impl BezierParallel2 {
                 tangent_dot_sign,
             });
         }
-        Ok(Classification::Decided(Some(
+        Ok(decided_after_work(Some(
             BezierParallelIntersectionSet2::complete(contacts.into(), Arc::from([])),
         )))
     }

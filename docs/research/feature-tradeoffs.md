@@ -14,6 +14,24 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Parallel and circle contacts (21 December 2026)
+
+Keep the [resource checks in circle incidence and inverse replay](rustdoc-audit.md#parallel-and-circle-contacts-21-december-2026).
+They distinguish an unavailable geometric proof from a refused calculation
+before trying the next chart. Revisit them if the lower solvers separate
+these outcomes in their return types. The contact buffers use fallible
+reservations with the same initial slot counts.
+
+Three fresh Linux processes per revision ran nine existing tests in
+sequence, including exceptional inverse fibers, tangency, finite arc
+selection and Boolean pair replay. Median elapsed time was 893 ms at
+`df34acd1d` and 878 ms after the change. Maximum process RSS was 42,292
+and 41,168 KiB respectively. These samples include the test harness and
+concurrent validation and do not establish a trend.
+The all-feature development test executable grew by 95,648 bytes on disk
+and 72,644 text bytes, including both new regressions. Shipped size and
+heap allocations per query were not measured.
+
 ### Evaluation on authored restrictions (21 December 2026)
 
 Keep the [shared range checks](rustdoc-audit.md#evaluation-on-authored-restrictions-21-december-2026).

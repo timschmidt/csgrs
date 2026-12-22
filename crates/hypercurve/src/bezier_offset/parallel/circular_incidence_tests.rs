@@ -33,6 +33,106 @@ fn circular_source(center: &Point2, weight: i32) -> RationalBezier2 {
     .with_implicit_quadratic_conic(implicit, Some(circle))
 }
 
+/// The unit left parallel of (80t−40,14) crosses the radius-25 circle
+/// at (±20,15). Only (20,15) belongs to the arc from (25,0) to (7,24).
+/// The rational chart reaches it at its midpoint, with increasing y.
+#[test]
+fn circle_inverse_chart_preserves_refusal_and_retries() {
+    use crate::test_support::{after_denial, assert_same_point, decided_ok};
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let source = crate::QuadraticBezier2::new(pt!(-40, 14), pt!(0, 14), pt!(40, 14));
+        let parallel = source.parallel_left(Real::one()).unwrap();
+        let circle = RationalBezier2::try_new(
+            vec![pt!(25, 0), Point2::new(25.into(), q(75, 4)), pt!(7, 24)],
+            vec![Real::one(), q(4, 5), Real::one()],
+        )
+        .unwrap();
+        let solve = || {
+            parallel.rational_quadratic_circle_intersections_fast_path_with_tangent_field(
+                &circle, None, None, &policy,
+            )
+        };
+        // Cancel as the inverse reads its first source root. A second
+        // chart must not mask cancellation during divisor selection.
+        let conic = decided_ok(circle.materialized_quadratic_representative(&policy)).unwrap();
+        let root = BezierParameter2::Exact(q(3, 4));
+        let cancellation = hypersolve::work_budget::CancellationToken::new();
+        let cancelled = hypersolve::work_budget::with_cancellable_budget(
+            crate::WorkBudget::UNLIMITED,
+            &cancellation,
+            || {
+                let roots = std::iter::once_with(|| {
+                    cancellation.cancel();
+                    &root
+                });
+                assert_eq!(
+                    parallel
+                        .circle_rational_quadratic_parameter_maps(
+                            &pt!(0, 0),
+                            &625.into(),
+                            &conic,
+                            None,
+                            roots,
+                            &policy,
+                        )
+                        .unwrap(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                );
+            },
+        );
+        assert_eq!(
+            cancelled.result.unwrap_err().kind(),
+            crate::WorkKind::Cancellation
+        );
+        // Squaring admits both y=15 and y=13. The first four slots
+        // order the two crossings of each sheet before side selection.
+        assert_eq!(
+            crate::storage::with_refused_workspace(4, 0, solve).unwrap(),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        // Deny the retained root list, then the two-contact staging
+        // buffer. Neither refusal may start a second solve.
+        let intersect = || parallel.intersections(&circle, &policy);
+        for (slots, skip) in [(4, 2), (2, 0)] {
+            assert_eq!(
+                crate::storage::with_refused_workspace(slots, skip, intersect).unwrap(),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+        }
+        after_denial(|| {
+            assert_eq!(
+                solve().unwrap(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+            assert_eq!(
+                intersect().unwrap(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+        });
+        let result = decided_ok(
+            crate::evaluate_under(policy.predicate_policy(), solve)
+                .certified()
+                .unwrap(),
+        )
+        .expect("single circular chart");
+        assert!(result.is_complete());
+        assert!(result.overlaps().is_empty() && result.parameter_components().is_empty());
+        let [contact] = result.contacts() else {
+            panic!("one transverse contact on the retained arc")
+        };
+        assert_eq!(
+            contact.parallel_parameter(),
+            &BezierParameter2::Exact(q(3, 4))
+        );
+        assert_eq!(contact.other_parameter(), &BezierParameter2::Exact(q(1, 2)));
+        assert_same_point(contact.point(), &pt!(20, 15).into(), &policy);
+        assert_eq!(contact.tangent_cross_sign(), Some(RealSign::Positive));
+        assert!(contact.is_certified_transverse());
+        let retry = crate::evaluate_under(policy.predicate_policy(), intersect);
+        assert_eq!(decided_ok(retry.certified().unwrap()), result);
+    }
+}
+
 /// An injective degree-six circle chart loses its tangent at the midpoint. Both
 /// traversals must preserve the undefined normal there.
 #[test]
