@@ -51,7 +51,7 @@ use crate::construction::{
 };
 use crate::geometry::{
     AngleChart, Curve3ExactData, EllipseArcExactData, SurfaceExactData,
-    SurfaceIntersectionBoundaryContact,
+    SurfaceIntersectionBoundaryContact, insert_sorted_real_unique as insert_sorted_parameter,
 };
 use crate::topology::{
     CertifiedConeFrustumProfile, CertifiedCylinderProfile, CertifiedSpherePairKind,
@@ -5240,7 +5240,8 @@ fn spanning_segment_on_planar_face(
 /// straight overlaps, then lift intervals with interior midpoints. Exclude isolated
 /// points and boundary runs. For nonnative paths reject blocked, overlapping curved
 /// or nonscalar cuts so the caller can try retained charts. Propagate undecided
-/// intersections and membership.
+/// intersections and membership. Refused cut or fragment storage discards
+/// the entire section, including any already lifted intervals.
 fn trim_segment_to_planar_face(
     model: &ArenaModel,
     face: FaceId,
@@ -5252,7 +5253,7 @@ fn trim_segment_to_planar_face(
     let start = project_to_plane(surface, start)?;
     let end = project_to_plane(surface, end)?;
     let source = LineSeg2::try_new(start, end)?;
-    let mut cuts = vec![Real::zero(), Real::one()];
+    let mut cuts = geometry_vec([Real::zero(), Real::one()])?;
     let contours = match model.face_contours(face) {
         Ok(contours) => contours,
         Err(GeometryError::UnsupportedPcurveContour) => {
@@ -5346,7 +5347,7 @@ fn trim_segment_to_planar_face(
                     .evaluate_real(&crate::Point2::new(start.x().clone(), start.y().clone()))?;
                 let end =
                     surface.evaluate_real(&crate::Point2::new(end.x().clone(), end.y().clone()))?;
-                curves.push(Curve3::line(start, end)?);
+                push_geometry(&mut curves, Curve3::line(start, end)?)?;
             }
             Classification::Decided(
                 RegionPointLocation::Outside | RegionPointLocation::Boundary,
@@ -5359,30 +5360,12 @@ fn trim_segment_to_planar_face(
     Ok(Classification::Decided(curves))
 }
 
-/// Insert a represented parameter in increasing order. Keep the existing
-/// representative on equality and leave the vector intact if ordering fails.
-fn insert_sorted_parameter(
-    parameters: &mut Vec<Real>,
-    parameter: Real,
-) -> Result<(), GeometryError> {
-    for (index, current) in parameters.iter().enumerate() {
-        match exact_order(&parameter, current)? {
-            Ordering::Less => {
-                parameters.insert(index, parameter);
-                return Ok(());
-            }
-            Ordering::Equal => return Ok(()),
-            Ordering::Greater => {}
-        }
-    }
-    parameters.push(parameter);
-    Ok(())
-}
-
 /// Build the filled region in the face chart, preserving the outer loop and holes.
 /// Prefer native contours. For unsupported contour families use exact boundary paths
 /// and their opposing nonzero windings. Propagate other extraction and admission
-/// errors.
+/// errors. A whole surface has no exterior in this chart. Check both
+/// contour arrays before copying loops. Nested clone allocations are
+/// outside these reservations.
 fn planar_face_region(model: &ArenaModel, face: FaceId) -> Result<CurveRegion2, GeometryError> {
     let contours = match model.face_contours(face) {
         Ok(contours) => contours,
@@ -5397,10 +5380,14 @@ fn planar_face_region(model: &ArenaModel, face: FaceId) -> Result<CurveRegion2, 
         }
         Err(error) => return Err(error),
     };
-    Ok(CurveRegion2::try_from_native_contours(
-        vec![contours[0].clone()],
-        contours[1..].to_vec(),
-    )?)
+    let Some((outer, inner)) = contours.split_first() else {
+        return Err(GeometryError::UnsupportedIntersection);
+    };
+    let mut exterior = reserved_geometry_buffer(1)?;
+    let mut holes = reserved_geometry_buffer(inner.len())?;
+    exterior.push(outer.clone());
+    holes.extend_from_slice(inner);
+    Ok(CurveRegion2::try_from_native_contours(exterior, holes)?)
 }
 
 /// One material component of a native planar result, grouped by Hypercurve loop

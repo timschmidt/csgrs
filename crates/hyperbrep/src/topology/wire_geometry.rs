@@ -51,6 +51,16 @@ pub(super) fn planar_wire_six_volume(
         * curve_path_signed_area(path)?)
 }
 
+/// Require every reassembled image to be a native line or circular
+/// arc, then validate closure. Preserve storage failures separately
+/// from the absence of a native segment.
+pub(super) fn reassembled_contour(curves: Vec<Curve2>) -> Result<Contour2, GeometryError> {
+    let segments = crate::reservation::collect_geometry(
+        curves.into_iter().map(|curve| Pcurve::new(curve).segment()),
+    )?;
+    Ok(Contour2::try_new(segments)?)
+}
+
 /// Join compatible consecutive restrictions in traversal order, including
 /// across the last-to-first seam. The returned sequence is for validation or
 /// measurement. The model keeps its original edge uses and their identities.

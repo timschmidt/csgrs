@@ -6581,6 +6581,24 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#planar-vertex-witnesses-22-december-2026",
       "limits": "Hash traversal can change the work or the first undecided diagnostic. The section checks do not cover topology sets, contour internals or exact scalar allocations."
+    },
+    {
+      "id": "planar-query-storage",
+      "source_base_revision": "7d98f26e7",
+      "properties": ["P4", "P6", "P8", "P9", "P10", "P19", "P20", "P30", "P35", "P36", "P37"],
+      "change": "Check directed images, wire contours, path lists, region loops, ordered cuts and spatial fragments. Reject a missing planar exterior before indexing.",
+      "source": "../src/topology/query.rs",
+      "regressions": [
+        "planar_face_contour_storage_retry",
+        "planar_face_query_storage_retry",
+        "planar_face_region_requires_exterior",
+        "planar_face_trim_storage_retry",
+        "planar_line_cut_growth",
+        "contour_reassembly_storage_retry",
+        "planar_face_union_query_retry"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#planar-query-storage-22-december-2026",
+      "limits": "The missing exterior was reproduced on the private helper. Nested geometry, scalar storage and other solid certificates remain separate."
     }
   ],
   "work_packages": [

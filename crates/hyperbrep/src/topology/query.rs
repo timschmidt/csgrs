@@ -36,7 +36,8 @@ impl ArenaModel {
     /// in that same chart. Other unsupported faces return an error. Ray
     /// directions that hit an edge or vertex are discarded and retried; if
     /// every deterministic direction is degenerate, the result stays an
-    /// explicit unresolved error.
+    /// explicit unresolved error. A refused trim buffer stops the query
+    /// before any partial path can contribute a crossing.
     pub fn classify_point(
         &self,
         solid: SolidId,
@@ -1321,13 +1322,15 @@ impl ArenaModel {
         self.classify_surface_parameter_on_face(face, &point.into())
     }
 
-    /// Exact boundary paths of a face's wires in its surface chart, for faces
-    /// whose boundaries have no line/arc contour.
+    /// Rebuild the exterior path followed by its holes in the face chart.
+    /// Whole surfaces have no paths. Discard partial output on a refused
+    /// reservation, invalid join or failed projection.
     pub(crate) fn face_curve_paths(&self, face: FaceId) -> Result<Vec<CurvePath2>, GeometryError> {
         let face = self.face(face).expect("validated face ID");
-        face.boundary_wires()
-            .map(|wire| self.build_model_wire_curve_path(*wire))
-            .collect()
+        crate::reservation::collect_geometry(
+            face.boundary_wires()
+                .map(|wire| self.build_model_wire_curve_path(*wire)),
+        )
     }
 
     /// Check that all stored pcurves are line segments at one constant chart
@@ -1416,7 +1419,9 @@ impl ArenaModel {
     }
 
     /// Cache the first successful contour list for this immutable face.
-    /// A failed reconstruction leaves the slot available for retry.
+    /// A whole surface caches an empty list. Failure never fills the slot.
+    /// A concurrent success can supply the result, otherwise a later
+    /// query can retry the complete reconstruction.
     pub(crate) fn face_contours(&self, face: FaceId) -> Result<&[Contour2], GeometryError> {
         crate::cache::get_or_try_init(&self.data.face_contours[face.index()], || {
             self.build_face_contours(face)
@@ -1425,46 +1430,43 @@ impl ArenaModel {
     }
 
     /// Collect the face's contour-compatible wires in boundary order,
-    /// stopping on the first unsupported or invalid loop.
+    /// stopping on the first unsupported or invalid loop or storage refusal.
     pub(in crate::topology) fn build_face_contours(
         &self,
         face: FaceId,
     ) -> Result<Vec<Contour2>, GeometryError> {
         let face = self.face(face).expect("validated face ID");
-        face.boundary_wires()
-            .map(|wire| self.build_model_wire_contour(*wire))
-            .collect()
+        crate::reservation::collect_geometry(
+            face.boundary_wires()
+                .map(|wire| self.build_model_wire_contour(*wire)),
+        )
     }
 
     /// Build a line and circle contour from the stored pcurves. Retry an
     /// unsupported segment after reassembling compatible restrictions.
+    /// A refused segment array stops either attempt.
     pub(in crate::topology) fn build_model_wire_contour(
         &self,
         wire: WireId,
     ) -> Result<Contour2, GeometryError> {
-        let native = self
-            .wire(wire)
-            .expect("validated wire ID")
-            .edge_uses
-            .iter()
-            .map(|edge_use| {
-                let edge_use = self.edge_use(*edge_use).expect("validated edge-use ID");
-                self.pcurve(edge_use.pcurve)
-                    .expect("validated pcurve ID")
-                    .segment()
-            })
-            .collect::<Result<Vec<_>, _>>();
+        let native = crate::reservation::collect_geometry(
+            self.wire(wire)
+                .expect("validated wire ID")
+                .edge_uses
+                .iter()
+                .map(|edge_use| {
+                    let edge_use = self.edge_use(*edge_use).expect("validated edge-use ID");
+                    self.pcurve(edge_use.pcurve)
+                        .expect("validated pcurve ID")
+                        .segment()
+                }),
+        );
         match native {
             Ok(segments) => return Contour2::try_new(segments).map_err(GeometryError::from),
             Err(GeometryError::UnsupportedPcurveContour) => {}
             Err(error) => return Err(error),
         }
-        let segments = self
-            .model_wire_curves(wire)?
-            .into_iter()
-            .map(|curve| Pcurve::new(curve).segment())
-            .collect::<Result<Vec<_>, _>>()?;
-        Contour2::try_new(segments).map_err(GeometryError::from)
+        wire_geometry::reassembled_contour(self.model_wire_curves(wire)?)
     }
 
     /// Construct a closed boundary path from the ordered query images
@@ -1483,7 +1485,10 @@ impl ArenaModel {
     }
 
     /// One exact query image per directed use, preserving every boundary
-    /// vertex. Authored parameterizations remain on the immutable model.
+    /// vertex. For a validated spatial line on a plane with represented
+    /// endpoints, the directed projected segment can replace a nonlinear
+    /// chart for image queries. Keep the original parameterization on the
+    /// model. Projection and image buffer failures discard the whole list.
     pub(crate) fn model_wire_curve_images(
         &self,
         wire: WireId,
@@ -1493,56 +1498,50 @@ impl ArenaModel {
             .and_then(|face| self.face(face))
             .and_then(|face| self.surface(face.surface));
         let wire = self.wire(wire).expect("validated wire ID");
-        let curves = wire
-            .edge_uses
-            .iter()
-            .map(|edge_use| {
-                let edge_use = self.edge_use(*edge_use).expect("validated edge-use ID");
-                let pcurve = self
-                    .pcurve(edge_use.pcurve)
-                    .expect("validated pcurve ID")
-                    .curve()
-                    .clone();
-                if pcurve.family() != CurveFamily2::Line
-                    && let Some(surface) = surface
-                    && let Some(origin) = surface.plane_origin()
-                {
-                    let edge = self.edge(edge_use.edge).expect("validated edge");
-                    if self.curve(edge.curve).expect("validated curve").kind() == Curve3Kind::Line {
-                        let (u, v) = surface.plane_directions().expect("plane frame");
-                        let (start, end) = match edge_use.direction {
-                            Direction::Forward => (edge.start, edge.end),
-                            Direction::Reversed => (edge.end, edge.start),
-                        };
-                        if let (Some(start), Some(end)) = (
-                            self.vertex(start)
-                                .expect("validated endpoint")
-                                .point
-                                .try_coordinates(),
-                            self.vertex(end)
-                                .expect("validated endpoint")
-                                .point
-                                .try_coordinates(),
-                        ) {
-                            // A validated plane use of a canonical spatial line
-                            // proves the complete affine projected image. Keep
-                            // its nonlinear source chart on the model; queries
-                            // need not invert it to rediscover this line.
-                            let start =
-                                crate::geometry::project_point_to_plane_frame(origin, u, v, start)?;
-                            let end =
-                                crate::geometry::project_point_to_plane_frame(origin, u, v, end)?;
-                            return Ok(Curve2::from(LineSeg2::try_new(
-                                CurvePoint2::new(start.x, start.y),
-                                CurvePoint2::new(end.x, end.y),
-                            )?));
-                        }
+        crate::reservation::collect_geometry(wire.edge_uses.iter().map(|edge_use| {
+            let edge_use = self.edge_use(*edge_use).expect("validated edge-use ID");
+            let pcurve = self
+                .pcurve(edge_use.pcurve)
+                .expect("validated pcurve ID")
+                .curve()
+                .clone();
+            if pcurve.family() != CurveFamily2::Line
+                && let Some(surface) = surface
+                && let Some(origin) = surface.plane_origin()
+            {
+                let edge = self.edge(edge_use.edge).expect("validated edge");
+                if self.curve(edge.curve).expect("validated curve").kind() == Curve3Kind::Line {
+                    let (u, v) = surface.plane_directions().expect("plane frame");
+                    let (start, end) = match edge_use.direction {
+                        Direction::Forward => (edge.start, edge.end),
+                        Direction::Reversed => (edge.end, edge.start),
+                    };
+                    if let (Some(start), Some(end)) = (
+                        self.vertex(start)
+                            .expect("validated endpoint")
+                            .point
+                            .try_coordinates(),
+                        self.vertex(end)
+                            .expect("validated endpoint")
+                            .point
+                            .try_coordinates(),
+                    ) {
+                        // A validated plane use of a canonical spatial line
+                        // proves the complete affine projected image. Keep
+                        // its nonlinear source chart on the model; queries
+                        // need not invert it to rediscover this line.
+                        let start =
+                            crate::geometry::project_point_to_plane_frame(origin, u, v, start)?;
+                        let end = crate::geometry::project_point_to_plane_frame(origin, u, v, end)?;
+                        return Ok(Curve2::from(LineSeg2::try_new(
+                            CurvePoint2::new(start.x, start.y),
+                            CurvePoint2::new(end.x, end.y),
+                        )?));
                     }
                 }
-                Ok(pcurve)
-            })
-            .collect::<Result<Vec<_>, GeometryError>>()?;
-        Ok(curves)
+            }
+            Ok(pcurve)
+        }))
     }
 
     /// Assume a point in the support chart. Whole surfaces have no trim

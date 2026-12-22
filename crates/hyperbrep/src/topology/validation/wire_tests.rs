@@ -888,3 +888,37 @@ fn boundary_mixed_evidence() {
         );
     }
 }
+
+/// A line followed by a spline needs a second segment attempt after
+/// coalescing. Only the geometric refusal permits the exact path fallback.
+#[test]
+fn contour_reassembly_storage_retry() {
+    use crate::reservation::with_refused_reservation;
+    let mut builder = ArenaModelBuilder::new();
+    let plane = Surface::plane(point(0, 0), Vector3::x(), Vector3::y()).unwrap();
+    let wire = native_wire(&mut builder, &plane, &mixed_spline_loop(false, Real::one())).unwrap();
+    let run = || builder.build_wire_contour(wire);
+    let error = GeometryError::Numeric(hyperreal::Problem::Exhausted);
+    assert_eq!(
+        with_refused_reservation::<Segment2, _>(1, run).unwrap_err(),
+        BuildError::Geometry(error.clone())
+    );
+    assert_eq!(
+        run().unwrap_err(),
+        BuildError::Geometry(GeometryError::UnsupportedPcurveContour)
+    );
+    let surface = builder.surface(plane).unwrap();
+    let face = builder
+        .face(surface, Orientation::Forward, wire, vec![])
+        .unwrap();
+    builder.shell(vec![face]).unwrap();
+    let model = builder.finish().unwrap();
+    let run = || model.face_contours(face);
+    assert_eq!(
+        with_refused_reservation::<Segment2, _>(1, run).unwrap_err(),
+        error
+    );
+    assert_eq!(run().unwrap_err(), GeometryError::UnsupportedPcurveContour);
+    assert_eq!(model.face_curve_paths(face).unwrap()[0].curves().len(), 3);
+    replay_area(&model, &(Real::from(8) / Real::from(3)).unwrap());
+}

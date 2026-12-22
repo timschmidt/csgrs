@@ -404,7 +404,8 @@ impl<'a> SolidRef<'a> {
     /// Recognized families use their retained proofs. The planar fallback
     /// tests the trims before counting crossings. It retries rays through
     /// edges or vertices with a finite sequence sized to the shell. A failed
-    /// predicate or unresolved crossing remains an error.
+    /// predicate, unresolved crossing or refused boundary buffer returns
+    /// an error. A later call can retry after a storage failure.
     pub fn classify_point(self, point: &Point3) -> Result<SolidPointLocation, QueryError> {
         self.model.inner.classify_point(self.id, point)
     }

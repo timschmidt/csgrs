@@ -50956,6 +50956,141 @@ Local evidence branch `rustdoc-planar-vertex-witnesses-20261222` at
 `44a74a9381db72aa83faf3b500638086124406a3` retains `docs/evidence/2026-12-22-planar-vertex-witnesses`
 (176 files, 1,622,511 bytes, digest `e032c3359e88a54c1b6787fa99de0bc5f9582d2be4553d339b1b6cda1b15bd59`).
 
+## Planar query storage (22 December 2026)
+
+At `7d98f26e7` followed P4, P6, P8–P10, P19, P20, P30 and
+P35–P37 from a borrowed solid through planar classification,
+wire validation and Boolean trimming. Read these files in full
+on this pass.
+
+- `crates/hyperbrep/src/ownership/references.rs`
+- `crates/hyperbrep/src/topology/model.rs`
+- `crates/hyperbrep/src/topology/wire_geometry.rs`
+- `crates/hyperbrep/src/topology/tests/planar.rs`
+- `crates/hyperbrep/src/reservation.rs`
+
+A borrowed entity is identified by revision and arena slot.
+Keys retain a weak reference to the allocation. A clone shares
+the revision. A validated replay gets its own allocation.
+Checked the owner tables and the single entry for a closed
+edge in `crates/hyperbrep/src/topology/builder.rs`, changes to
+chart ownership in `crates/hyperbrep/src/topology/edit/transaction.rs`
+and identity across edits in `crates/hyperbrep/tests/ownership.rs`.
+The two reference macros supply ten bound entity types and
+three direct geometry views. Compared 132 descriptions from
+their source file across both library configurations and the
+expanded test configuration, including fields, equality, hashing,
+the twenty model accessors and the handwritten methods. Checked
+the storage diagnostic on the rendered solid reference.
+
+In `crates/hyperbrep/src/topology/query.rs`, the generic planar
+query checks outer and cavity boundaries before ray parity.
+Only a boundary hit or boundary ambiguity requests another
+direction. An available prism certificate can instead answer
+in its retained profile. Face queries may replace a nonlinear
+chart with the directed projected line when the validated
+spatial carrier is a line on a plane and both endpoints supply
+coordinates. The stored per-use maps remain unchanged.
+
+The builder in `crates/hyperbrep/src/topology/validation/wire.rs`
+and the immutable model each tried native segments before
+reassembling compatible restrictions. Both now use checked
+collection and the same final contour constructor. An
+immediately unsupported segment needs no result array.
+Further records use the iterator's lower bound and checked
+growth. Only a geometric refusal of the native representation
+permits reassembly. Checked the area consumer in
+`crates/hyperbrep/src/topology/measure.rs` and publication
+in `crates/hyperbrep/src/cache.rs`. A failed loop cannot publish
+an exterior prefix. A successful racing initializer can still
+supply the complete list.
+
+The private region helper in `crates/hyperbrep/src/boolean_kernel.rs`
+indexed an empty contour list on a whole sphere. Reproduced
+the panic directly. No public path to that panic was established.
+A whole surface still has zero wires. Asking for a planar
+exterior now returns `UnsupportedIntersection`. Both native
+loop arrays are checked before cloning. The scalar cut list
+shares strict ordered insertion with the bilinear graph in
+`crates/hyperbrep/src/geometry.rs`. Both previously compared
+incoming versus stored from the beginning and returned the
+same refinement and stage on failure. Kept that order and the
+existing representative on equality. A refused insertion
+leaves the previous list intact. A refused spatial fragment
+fails the whole section.
+
+All seven regressions failed against the parent. Six missed
+reservations and one missing exterior are now covered.
+`crates/hyperbrep/src/boolean_kernel/seam_tests.rs` checks
+the sphere, ordered growth, a clipped line with both spatial
+endpoints and public boundary and interior queries on a
+stepped union. The square with a hole checks both directed
+images, cache retry, opposite signed areas, excluded interior
+and retained rims. `crates/hyperbrep/src/topology/validation/wire_tests.rs`
+also tests the second segment attempt on a mixed spline wire,
+exact path fallback and replayed area. Both policy runs retain
+ten ordered box tests for the center and eight strict rational
+comparisons for the section.
+
+A subprocess denied the 32-byte buffer for four directed
+curves on an admitted wire. The parent aborted. The revision
+reported numeric exhaustion, rebuilt all four images and
+classified the hole on retry under both ambient policies.
+This probes one real allocation. The checked arrays do not
+bound nested clones, scalar arithmetic or all profile families.
+
+Six public graph workloads and a coplanar union matched
+outputs across revisions and both ambient policies. The
+clients checked certification and replay where applicable.
+All six deterministic traces matched. Five sibling process
+pairs also matched for the hash-sensitive union, whose counts
+varied between initializations. Peak and retained bytes
+matched. Selection saved 33 requests and stitching saved 66.
+See the [tradeoffs](feature-tradeoffs.md#planar-query-storage-22-december-2026)
+for sizes and slower cases. In 24 five-call batches per
+workload pooled across policies, median selection time went
+from 12.66 to 12.61 ms, stitching from 27.07 to 26.95 ms
+and coplanar union from 107.10 to 108.61 ms. Center queries
+used the same allocations. Their two median comparisons
+were 123.16 to 125.01 and 129.21 to 122.57 microseconds.
+
+Both CPU assignments matched all 66 kernel checksums. The
+native bilinear NURBS section and complete containment were
+slower on both. A separate repeat on CPU 16 used sixteen
+500-call batches per workload and revision. Median times
+in microseconds went from 96.66 to 97.82 for the rational
+quartic section, 103.63 to 104.96 for the native NURBS
+section, 189.90 to 191.38 for two pole branches and 1.286
+to 1.352 for complete containment. Builds overlapped some
+initial comparisons. These timings do not establish parity.
+
+Formatting and HyperBREP library and test Clippy passed with
+all features and without defaults. Passed 71 debug and 71
+WASI unit cases, two WASI integration cases, 536 all-feature
+and 521 minimal release unit cases, 401 release integration
+cases across 36 targets, six HyperBREP IO cases and nine
+doctests. Counted each parent integration result once.
+Full workspace workflows remain outside this session's checks.
+
+Checked public and private library Rustdoc in both configurations,
+including 1,634 local fields with all features and 1,605 without
+defaults. Matched 536 expanded unit tests and 17 ownership
+tests to descriptions. The test inventory included all 18
+files absent from the library inventory. Only derived members
+lacked local JSON prose (865 of 6,136 library items and 869
+of 6,356 test items). Checked 1,208 derived methods on 502
+private pages and 404 on 159 public pages. The test build
+needed a verified supplement for 61 hidden equality checks.
+Verified links across 1,646 private test pages and 427
+all-feature and 399 minimal public pages. The five flagged
+introductions among 1,444 private item pages were redirects
+to documented macros. The tracked inventory contained 5,166
+paths including 3,449 Rust files. Semantic review continues.
+
+Local evidence branch `rustdoc-planar-query-storage-20261222` at
+`7962447c05afedb87916d6a45de008ada63e407d` retains `docs/evidence/2026-12-22-planar-query-storage`
+(152 files, 1,754,680 bytes, digest `1a8b0aa3bfab71a806597b3fdf75ad82390ffe534456633f86c48e38003df5b4`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -50975,8 +51110,12 @@ spline decomposition storage and the shell assembly buffers.
 Follow traversal dependence through projected scalar extrema
 and overlapping shared edges. Check hash set storage in planar
 validation, convex group arrays and the vertex and bounds buffers
-in planar cavity admission. Trace storage in the immutable model's
-classification path separately from the builder.
+in planar cavity admission. Follow storage in tensor graph
+orders, sweep sections and prism profile reconstruction. Check
+the cap area fallbacks in `crates/hyperbrep/src/topology/measure.rs`
+and verify how resource blockers reach nonnative line cuts.
+Recheck the four plane residual orders and the pole-branch
+buffers in the bilinear solver alongside containment timings.
 Check interior networks without rim anchors, coincident spatial
 points on different charts, and cuts combining interior crossings
 with endpoint branches. Review the cyclic paths and chain arrays in

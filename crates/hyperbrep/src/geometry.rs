@@ -7922,8 +7922,9 @@ fn linear_value(first: &Real, second: &Real, parameter: &Real) -> Real {
 }
 
 /// Insert one graph event into ascending order, coalescing only proved
-/// equal parameters. Leave the list unchanged on an undecided comparison.
-fn insert_sorted_real_unique(values: &mut Vec<Real>, value: Real) -> GeometryResult<()> {
+/// equal parameters. Keep the first representative. An undecided
+/// comparison or refused growth leaves the entire list unchanged.
+pub(crate) fn insert_sorted_real_unique(values: &mut Vec<Real>, value: Real) -> GeometryResult<()> {
     let mut insertion = 0;
     while insertion < values.len() {
         match decided_order(compare_reals(
@@ -7936,6 +7937,7 @@ fn insert_sorted_real_unique(values: &mut Vec<Real>, value: Real) -> GeometryRes
             Ordering::Greater => insertion += 1,
         }
     }
+    crate::reservation::reserve_geometry_slot(values)?;
     values.insert(insertion, value);
     Ok(())
 }

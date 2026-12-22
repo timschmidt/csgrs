@@ -14,6 +14,26 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Planar query storage (22 December 2026)
+
+Keep the [checked planar buffers](rustdoc-audit.md#planar-query-storage-22-december-2026)
+for recovery from an allocator refusal and for the explicit
+error on an absent planar exterior. Against `7d98f26e7` the
+two-cube selection saved 33 requests and 1,584 requested bytes.
+Stitching the intersection saved 66 and 3,168. Measured peak
+and retained bytes matched across six graph cases and the
+coplanar union. Two release clients and the kernel benchmark
+shrank by 8,304, 8,296 and 8,288 bytes respectively. The debug
+test binary grew by 52,880 bytes. These are development builds.
+
+Timing was mixed. In the single-CPU repeat of four bilinear
+workloads, containment rose from 1.286 to 1.352 microseconds
+per call and native NURBS section evaluation rose from 103.63
+to 104.96. Containment exits before the changed cut insertion.
+The measurements do not isolate a cause. Recheck with a fixed
+four-entry sign array in the plane test and compare both the
+full kernel and the individual queries. No speedup claim.
+
 ### Planar vertex witnesses (22 December 2026)
 
 Keep the [vertex search and planar section checks](rustdoc-audit.md#planar-vertex-witnesses-22-december-2026).

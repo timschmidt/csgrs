@@ -13,6 +13,25 @@ pub(crate) fn reserved_geometry_buffer<T>(count: usize) -> GeometryResult<Vec<T>
     Ok(values)
 }
 
+/// Collect in traversal order, dropping the partial array on failure.
+/// Read the first result before reserving so an immediately unsupported
+/// representation needs no buffer. Reserve the iterator's lower bound
+/// and check any growth beyond it.
+pub(crate) fn collect_geometry<T, E: From<GeometryError>>(
+    mut records: impl Iterator<Item = Result<T, E>>,
+) -> Result<Vec<T>, E> {
+    let count = records.size_hint().0;
+    let Some(first) = records.next().transpose()? else {
+        return Ok(Vec::new());
+    };
+    let mut values = reserved_geometry_buffer(count)?;
+    push_geometry(&mut values, first)?;
+    for record in records {
+        push_geometry(&mut values, record?)?;
+    }
+    Ok(values)
+}
+
 /// Move a fixed group of records into a result vector. Check the full
 /// layout and reservation before moving any element into the buffer.
 pub(crate) fn geometry_vec<T, const N: usize>(records: [T; N]) -> GeometryResult<Vec<T>> {

@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperBREP planar query storage (2026-12-22)
+
+When `SolidRef::classify_point` tests planar trims, a refused
+boundary image array now returns
+`QueryError::Geometry(GeometryError::Numeric(Problem::Exhausted))`.
+Retry on the same solid when storage is available. The refusal
+does not decide which side contains the point.
+
+Wire validation and Boolean clipping also propagate refused
+segment, loop, cut and fragment arrays through their geometry
+errors. A missing native contour can still select an exact
+curve path. Only successful contour lists enter the cache.
+These checks cover the listed buffers. Cloning geometry and
+calculating exact scalar values can still allocate separately.
+
 ## HyperBREP planar vertex witnesses (2026-12-22)
 
 When testing a candidate supporting plane, one vertex proved to

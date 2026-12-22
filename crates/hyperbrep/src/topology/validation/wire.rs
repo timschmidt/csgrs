@@ -954,32 +954,28 @@ impl ArenaModelBuilder {
     }
 
     /// Use native contour segments if all pcurves supply them. On an unsupported
-    /// segment, retry after coalescing restrictions. Propagate other failures.
+    /// segment, retry after coalescing restrictions. A refused segment
+    /// array or invalid join fails the build without another attempt.
     pub(in crate::topology) fn build_wire_contour(
         &self,
         wire: WireId,
     ) -> Result<Contour2, BuildError> {
-        let native = self
-            .wire_ref(wire)?
-            .edge_uses
-            .iter()
-            .map(|edge_use| {
-                Ok(self
-                    .pcurve_ref(self.edge_use_ref(*edge_use)?.pcurve)?
-                    .segment()?)
-            })
-            .collect::<Result<Vec<_>, BuildError>>();
+        let native = crate::reservation::collect_geometry(
+            self.wire_ref(wire)?.edge_uses.iter().map(|edge_use| {
+                Ok::<_, BuildError>(
+                    self.pcurve_ref(self.edge_use_ref(*edge_use)?.pcurve)?
+                        .segment()?,
+                )
+            }),
+        );
         match native {
             Ok(segments) => return Ok(Contour2::try_new(segments).map_err(GeometryError::from)?),
             Err(BuildError::Geometry(GeometryError::UnsupportedPcurveContour)) => {}
             Err(error) => return Err(error),
         }
-        let segments = self
-            .wire_validation_curves(wire)?
-            .into_iter()
-            .map(|curve| Pcurve::new(curve).segment())
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(Contour2::try_new(segments).map_err(GeometryError::from)?)
+        Ok(wire_geometry::reassembled_contour(
+            self.wire_validation_curves(wire)?,
+        )?)
     }
 
     /// Sum the shoelace determinants for an all-line wire. Otherwise request

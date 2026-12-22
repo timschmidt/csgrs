@@ -1247,3 +1247,148 @@ fn ordered_cut_storage_retry() {
         assert_eq!(cuts[0].compare(&cuts[1]).unwrap(), Ordering::Greater);
     }
 }
+
+/// A complete sphere has no chart boundary. It supplies neither an
+/// exterior contour nor an empty planar region.
+#[test]
+fn planar_face_region_requires_exterior() {
+    let (model, _) = crate::construction::sphere(2.into()).unwrap();
+    let face = model.faces().next().unwrap().0;
+    assert!(model.face_contours(face).unwrap().is_empty());
+    assert!(model.face_curve_paths(face).unwrap().is_empty());
+    assert!(matches!(
+        planar_face_region(&model, face),
+        Err(GeometryError::UnsupportedIntersection)
+    ));
+}
+
+/// Refuse native region storage, either cut reservation or the lifted
+/// result. Retry the lower square and check the ordered spatial endpoints.
+#[test]
+fn planar_face_trim_storage_retry() {
+    use crate::reservation::with_refused_reservation;
+    let (model, _) = crate::construction::cuboid(p(0, 0, 0), p(2, 2, 2)).unwrap();
+    let (face, _) = model
+        .faces()
+        .find(|(id, _)| {
+            let surface = face_surface(&model, *id);
+            let (u, v) = surface.plane_directions().unwrap();
+            [
+                &surface.plane_origin().unwrap().z,
+                &u.dot(&Vector3::z()),
+                &v.dot(&Vector3::z()),
+            ]
+            .into_iter()
+            .all(|z| *z == Real::zero())
+        })
+        .unwrap();
+    model.face_contours(face).unwrap();
+    let run = || trim_segment_to_planar_face(&model, face, &p(-1, 1, 0), &p(3, 1, 0));
+    #[cfg(feature = "dispatch-trace")]
+    for policy in [
+        hypercurve::PredicatePolicy::STRICT,
+        hypercurve::PredicatePolicy::APPROXIMATE_512,
+    ] {
+        use hyperreal::dispatch_trace;
+        hypercurve::evaluate_under(policy, || {
+            run().unwrap();
+            dispatch_trace::reset();
+            dispatch_trace::with_recording(run).unwrap();
+            assert_eq!(
+                dispatch_trace::take_trace().path_count(
+                    "hyperlimit",
+                    "compare_reals",
+                    "exact-rational"
+                ),
+                8
+            );
+        })
+        .certified()
+        .unwrap();
+    }
+
+    let error = GeometryError::Numeric(hyperreal::Problem::Exhausted);
+    assert_eq!(
+        with_refused_reservation::<hypercurve::Contour2, _>(0, run).unwrap_err(),
+        error
+    );
+    for skip in 0..2 {
+        assert_eq!(
+            with_refused_reservation::<Real, _>(skip, run).unwrap_err(),
+            error
+        );
+    }
+    assert_eq!(
+        with_refused_reservation::<Curve3, _>(0, run).unwrap_err(),
+        error
+    );
+    let Classification::Decided(lines) = run().unwrap() else {
+        panic!()
+    };
+    assert_eq!(lines.len(), 1);
+    let line = &lines[0];
+    assert_eq!(
+        line.evaluate_real(line.domain().represented_start().unwrap())
+            .unwrap(),
+        p(0, 1, 0)
+    );
+    assert_eq!(
+        line.evaluate_real(line.domain().represented_end().unwrap())
+            .unwrap(),
+        p(2, 1, 0)
+    );
+}
+
+/// Equality needs no capacity. Refused growth at either end leaves
+/// all previously ordered cuts in place.
+#[test]
+fn planar_line_cut_growth() {
+    for x in [0, 2, 4] {
+        let mut cuts = vec![Real::one(), Real::from(3)];
+        let result = crate::reservation::with_refused_reservation::<Real, _>(0, || {
+            insert_sorted_parameter(&mut cuts, Real::one()).unwrap();
+            insert_sorted_parameter(&mut cuts, Real::from(x))
+        });
+        assert_eq!(
+            result,
+            Err(GeometryError::Numeric(hyperreal::Problem::Exhausted))
+        );
+        assert_eq!(cuts, [Real::one(), Real::from(3)]);
+        insert_sorted_parameter(&mut cuts, Real::from(x)).unwrap();
+        assert_eq!(cuts.len(), 3);
+        assert!(
+            cuts.windows(2)
+                .all(|pair| exact_order(&pair[0], &pair[1]).unwrap() == Ordering::Less)
+        );
+    }
+}
+
+/// A stepped union requires planar trim queries. Exercise both a point
+/// on a face and an interior ray through the revision-bound public API.
+#[test]
+fn planar_face_union_query_retry() {
+    use crate::SolidPointLocation::{Boundary, Inside, Outside};
+    let left = crate::builder::cuboid(p(0, 0, 0), p(4, 4, 4)).unwrap();
+    let right = crate::builder::cuboid(p(2, 2, 2), p(6, 6, 6)).unwrap();
+    let graph = crate::boolean::intersection_graph(
+        left.bodies().next().unwrap(),
+        right.bodies().next().unwrap(),
+    )
+    .unwrap();
+    let result = graph
+        .stitch_selected_faces(BooleanOperation::Union)
+        .unwrap();
+    assert_eq!(result.bodies().len(), 1);
+    let solid = result.bodies().next().unwrap();
+    for (point, expected) in [(p(1, 1, 0), Boundary), (p(3, 3, 3), Inside)] {
+        let query = || solid.classify_point(&point);
+        assert_eq!(
+            crate::reservation::with_refused_reservation::<Curve2, _>(0, query),
+            Err(QueryError::Geometry(GeometryError::Numeric(
+                hyperreal::Problem::Exhausted
+            )))
+        );
+        assert_eq!(query().unwrap(), expected);
+    }
+    assert_eq!(solid.classify_point(&p(1, 1, 5)).unwrap(), Outside);
+}

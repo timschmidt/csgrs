@@ -244,3 +244,95 @@ fn planar_shell_shared_edge_storage() {
         SolidPointLocation::Outside
     );
 }
+
+/// Neither the builder nor the model can use a different chart to mask
+/// refused segment storage. A failed hole leaves no cached outer prefix.
+#[test]
+fn planar_face_contour_storage_retry() {
+    let (mut builder, face) = square_with_hole();
+    let outer = builder.face_ref(face).unwrap().outer().unwrap();
+    exhausted(with_refused_reservation::<Segment2, _>(0, || {
+        builder.build_wire_contour(outer)
+    }));
+    assert_eq!(
+        builder.build_wire_contour(outer).unwrap().segments().len(),
+        4
+    );
+    builder.shell(vec![face]).unwrap();
+    let model = builder.finish().unwrap();
+    let run = || model.face_contours(face);
+    let error = GeometryError::Numeric(hyperreal::Problem::Exhausted);
+    assert_eq!(
+        with_refused_reservation::<Contour2, _>(0, run).unwrap_err(),
+        error
+    );
+    for skip in 0..2 {
+        assert_eq!(
+            with_refused_reservation::<Segment2, _>(skip, run).unwrap_err(),
+            error
+        );
+        assert!(model.data.face_contours[face.index()].get().is_none());
+    }
+    let loops = run().unwrap();
+    assert_eq!(loops.len(), 2);
+    assert_eq!(loops[0].signed_area().unwrap(), Some(r(100)));
+    assert_eq!(loops[1].signed_area().unwrap(), Some(r(-16)));
+    assert!(std::ptr::eq(loops, run().unwrap()));
+}
+
+/// Exercise the outer and inner directed images independently. Only the
+/// open hole is excluded, and a refused path list cannot publish a prefix.
+#[test]
+fn planar_face_query_storage_retry() {
+    let (mut builder, face) = square_with_hole();
+    builder.shell(vec![face]).unwrap();
+    let model = builder.finish().unwrap();
+    let classify = |x| model.classify_point_on_face(face, &p(x, 5, 0));
+    #[cfg(feature = "dispatch-trace")]
+    for policy in [
+        hypercurve::PredicatePolicy::STRICT,
+        hypercurve::PredicatePolicy::APPROXIMATE_512,
+    ] {
+        use hyperreal::dispatch_trace;
+        hypercurve::evaluate_under(policy, || {
+            classify(5).unwrap();
+            dispatch_trace::reset();
+            dispatch_trace::with_recording(|| classify(5)).unwrap();
+            assert_eq!(
+                dispatch_trace::take_trace().path_count(
+                    "hyperlimit",
+                    "point_in_ordered_aabb2_coordinates",
+                    "exact-rational"
+                ),
+                10
+            );
+        })
+        .certified()
+        .unwrap();
+    }
+
+    let error = GeometryError::Numeric(hyperreal::Problem::Exhausted);
+    assert_eq!(
+        with_refused_reservation::<CurvePath2, _>(0, || model.face_curve_paths(face)).unwrap_err(),
+        error
+    );
+    assert_eq!(model.face_curve_paths(face).unwrap().len(), 2);
+    for skip in 0..2 {
+        assert_eq!(
+            with_refused_reservation::<Curve2, _>(skip, || classify(5)).unwrap_err(),
+            error
+        );
+    }
+    use ContourPointLocation::{Boundary, Inside, Outside};
+    for (x, expected) in [
+        (-1, Outside),
+        (0, Boundary),
+        (1, Inside),
+        (3, Boundary),
+        (5, Outside),
+        (7, Boundary),
+        (9, Inside),
+    ] {
+        assert_eq!(classify(x).unwrap(), Classification::Decided(expected));
+    }
+}
