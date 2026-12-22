@@ -16,66 +16,7 @@ use super::curve_plane::{assemble, classify_derivative};
 use super::*;
 use hypercurve::{CurveIntersectionPairBlockerKind2, CurveParameterSet2, CurvePointLocations2};
 
-/// One positive-weight rational Bézier span and its map into the curve chart.
-struct Span {
-    /// Weighted spatial numerator coordinates and denominator in Bernstein form.
-    controls: Vec<HomogeneousPoint3>,
-    /// Parameter of the first control endpoint in the authored curve chart.
-    start: Real,
-    /// Width of the authored interval corresponding to this unit span.
-    length: Real,
-}
-
-impl Span {
-    /// Use the identity parameter map for a native line or rational Bézier.
-    fn unit(controls: Vec<HomogeneousPoint3>) -> Self {
-        Self {
-            controls,
-            start: Real::zero(),
-            length: Real::one(),
-        }
-    }
-
-    /// Lift a local contact using the exact affine map into the authored chart.
-    fn global(&self, local: Parameter) -> GeometryResult<Parameter> {
-        local.affine_image(&self.length, &self.start)
-    }
-}
-
-/// Native rational spans of a line, rational Bézier or NURBS curve, or `None`
-/// for families without an exact rational span decomposition here.
-fn spans(curve: &Curve3) -> GeometryResult<Option<Vec<Span>>> {
-    Ok(Some(match &curve.data.geometry {
-        CurveGeometry3::Line(line) => vec![Span::unit(vec![
-            HomogeneousPoint3::from_affine(&line.start, &Real::one()),
-            HomogeneousPoint3::from_affine(&line.end, &Real::one()),
-        ])],
-        CurveGeometry3::RationalBezier(bezier) => {
-            vec![Span::unit(bezier.homogeneous_controls().to_vec())]
-        }
-        CurveGeometry3::Nurbs(nurbs) => {
-            let mut spans = Vec::new();
-            for (segment, domain) in decompose_nurbs_into_bezier_segments(nurbs)? {
-                let CurveGeometry3::RationalBezier(bezier) = &segment.data.geometry else {
-                    unreachable!("NURBS decomposition produces rational Bézier segments");
-                };
-                spans.push(Span {
-                    controls: bezier.homogeneous_controls().to_vec(),
-                    start: domain.start().clone(),
-                    length: domain.end() - domain.start(),
-                });
-            }
-            spans
-        }
-        CurveGeometry3::AffineImage(_)
-        | CurveGeometry3::Rotation(_)
-        | CurveGeometry3::Translation(_)
-        | CurveGeometry3::TensorImage(_)
-        | CurveGeometry3::PlanarImage(_)
-        | CurveGeometry3::CircleArc(_)
-        | CurveGeometry3::EllipseArc(_) => return Ok(None),
-    }))
-}
+use super::rational_span::{Span, spans};
 
 /// Exact quotient image of one span.
 enum Image {

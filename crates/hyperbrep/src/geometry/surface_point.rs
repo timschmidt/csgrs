@@ -20,6 +20,9 @@ impl Surface {
     /// Closed and lower-bounded domains are checked before evaluation; periodic
     /// axes accept every real parameter. Selected angular images and other
     /// unavailable fields return a typed blocker.
+    /// A refused grid or evaluation buffer for a represented rational
+    /// tensor returns numeric exhaustion. Scalar operations and selected
+    /// coefficient construction can allocate independently.
     ///
     /// ```
     /// use hyperbrep::{Surface, Point3, Vector3};
@@ -64,7 +67,8 @@ impl Surface {
     /// analytic family remains supported. At a nonsmooth NURBS knot the result
     /// is the derivative of the span to the right, except at the final closed
     /// endpoint where the last span supplies the left derivative. Selected
-    /// angular fields remain typed blockers.
+    /// angular fields remain typed blockers. Represented rational tensor
+    /// partials propagate grid and derivative buffer failures as numeric errors.
     pub fn partials_at(
         &self,
         parameter: &hypercurve::CurvePoint2,

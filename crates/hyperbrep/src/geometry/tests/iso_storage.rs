@@ -1,7 +1,6 @@
 //! Exercise cold, warm and refused tensor contractions in both parameter directions.
 
 use super::*;
-use crate::reservation::with_refused_reservation;
 use SurfaceIsoAxis::{U, V};
 
 /// Product weights `(i+1)` times `[1, 2, 1]` make the image z = xy.
@@ -32,14 +31,6 @@ fn product_patch_with_break(interior: Option<i32>) -> Surface {
     } else {
         Surface::rational_bezier(points, weights).unwrap()
     }
-}
-
-/// Deny a specific reservation and require the original numeric diagnosis.
-fn exhausted<T, R>(skip: usize, run: impl FnOnce() -> GeometryResult<R>) {
-    assert_eq!(
-        with_refused_reservation::<T, _>(skip, run).err(),
-        Some(GeometryError::Numeric(hyperreal::Problem::Exhausted))
-    );
 }
 
 /// Refusing the grid or any row must leave the cache empty. Once the

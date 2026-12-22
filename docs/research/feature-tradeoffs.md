@@ -14,6 +14,31 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Homogeneous control storage (22 December 2026)
+
+Keep [checked rational control storage](rustdoc-audit.md#homogeneous-control-storage-22-december-2026)
+for retryable evaluation and subdivision. Across 56 calls, allocation
+requests fell from 3,186 to 3,038 and traffic from 566,208 to 504,000
+bytes. Maximum tracked live growth stayed at 9,224 bytes. The first
+trial kept two full scratch rows during quotient projection, raising
+the cold Bézier third derivative peak from 9,096 to 10,056 bytes.
+Returning only the homogeneous derivatives reduced it to 8,904.
+No final case increased requested bytes or peak growth.
+
+Initial timings overlapped compilation. The median relative change
+across 28 cases was 26.57% slower. Repeated after the builds on the
+same CPU with alternating starting order and 36 samples per revision
+per case. Each sample completed 1,000 warm calls. The median change
+was then 1.33% faster. Bézier tensor partials took 6.61% to 6.62%
+less time. Bézier curve splits took 2.45% to 2.97% more time and
+curve point evaluations took 0.89% to 1.53% more across both families.
+Keep the recoverable failure behavior and remeasure these small
+cases alongside larger degrees at the next curve workspace change.
+
+The release kernel benchmark shrank by 9,776 bytes, the plane test
+by 10,288 and the control probe by 12,680. These are development
+artifacts. Shipped size and total scalar memory remain unmeasured.
+
 ### Cartesian batch storage (22 December 2026)
 
 Keep [checked point batches and tensor copies](rustdoc-audit.md#cartesian-batch-storage-22-december-2026)

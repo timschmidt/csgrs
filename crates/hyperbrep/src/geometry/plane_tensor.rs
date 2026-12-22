@@ -107,9 +107,10 @@ pub(super) fn intersect(
             let CurveGeometry3::RationalBezier(bezier) = &iso_curve.data.geometry else {
                 return Err(GeometryError::UnsupportedIntersection);
             };
-            let mut projected_points = Vec::new();
-            let mut weights = Vec::new();
-            for control in bezier.homogeneous_controls() {
+            let controls = bezier.homogeneous_controls()?;
+            let mut projected_points = reserved_geometry_buffer(controls.len())?;
+            let mut weights = reserved_geometry_buffer(controls.len())?;
+            for control in controls {
                 let w = control.w.clone();
                 let point = Point3::new(
                     (&control.x / &w).map_err(GeometryError::Numeric)?,

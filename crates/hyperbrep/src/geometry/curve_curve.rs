@@ -1248,32 +1248,15 @@ fn intersect_conic_rational(
     // a selected contact can be certified as an exact radical parameter.
     let mut contacts: Vec<(Parameter, Option<SpanNumerator>)> = Vec::new();
     if coplanar {
-        let spans: Vec<(Vec<HomogeneousPoint3>, Real, Real)> = match &curve.data.geometry {
-            CurveGeometry3::RationalBezier(bezier) => {
-                vec![(
-                    bezier.homogeneous_controls().to_vec(),
-                    Real::zero(),
-                    Real::one(),
-                )]
-            }
-            CurveGeometry3::Nurbs(nurbs) => decompose_nurbs_into_bezier_segments(nurbs)?
-                .into_iter()
-                .map(|(segment, domain)| {
-                    let CurveGeometry3::RationalBezier(bezier) = &segment.data.geometry else {
-                        unreachable!("NURBS decomposition produces rational Bézier segments");
-                    };
-                    (
-                        bezier.homogeneous_controls().to_vec(),
-                        domain.start().clone(),
-                        domain.end() - domain.start(),
-                    )
-                })
-                .collect(),
-            _ => unreachable!("rational nets are Bézier or NURBS"),
-        };
+        let spans = rational_span::spans(curve)?.expect("caller checked a rational net");
         let rx2 = &arc.x_radius * &arc.x_radius;
         let ry2 = &arc.y_radius * &arc.y_radius;
-        for (controls, start, length) in spans {
+        for rational_span::Span {
+            controls,
+            start,
+            length,
+        } in spans
+        {
             let coordinate = |axis: &Vector3| -> Vec<Real> {
                 controls
                     .iter()

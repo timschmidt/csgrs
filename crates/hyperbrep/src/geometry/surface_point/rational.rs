@@ -260,15 +260,19 @@ fn profile_coefficients(
             vec![line.start.z.clone(), &line.end.z - &line.start.z],
             vec![Real::one()],
         ]),
-        CurveGeometry3::RationalBezier(curve) => Ok(std::array::from_fn(|component| {
-            bernstein_scalar_power_basis(
-                &curve
-                    .homogeneous_controls()
-                    .iter()
-                    .map(|point| homogeneous_component(point, component))
-                    .collect::<Vec<_>>(),
-            )
-        })),
+        CurveGeometry3::RationalBezier(curve) => {
+            let controls = curve.homogeneous_controls()?;
+            let mut coefficients = reserved_geometry_buffer(controls.len())?;
+            Ok(std::array::from_fn(|component| {
+                coefficients.clear();
+                coefficients.extend(
+                    controls
+                        .iter()
+                        .map(|point| homogeneous_component(point, component)),
+                );
+                bernstein_scalar_power_basis(&coefficients)
+            }))
+        }
         CurveGeometry3::Nurbs(curve) => {
             let span = selected_span(
                 uv,
@@ -278,6 +282,7 @@ fn profile_coefficients(
                 curve.control_points.len(),
             )?;
             let basis = span_basis(&curve.knots, curve.degree, span)?;
+            let controls = curve.homogeneous_controls()?;
             Ok(std::array::from_fn(|component| {
                 basis
                     .iter()
@@ -289,7 +294,7 @@ fn profile_coefficients(
                             &polynomial_scale(
                                 polynomial,
                                 &homogeneous_component(
-                                    &curve.homogeneous_controls()[span - curve.degree + i],
+                                    &controls[span - curve.degree + i],
                                     component,
                                 ),
                             ),

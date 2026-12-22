@@ -14,9 +14,7 @@ pub(super) fn weighted_grid(
 ) -> GeometryResult<Vec<Vec<HomogeneousPoint3>>> {
     let mut grid = reserved_geometry_buffer(points.len())?;
     for (points, weights) in points.iter().zip(weights) {
-        let mut row = reserved_geometry_buffer(points.len())?;
-        row.extend(weighted_controls(points, weights));
-        grid.push(row);
+        grid.push(weighted_controls(points, weights)?);
     }
     Ok(grid)
 }

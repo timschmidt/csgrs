@@ -353,11 +353,11 @@ pub(super) fn intersect_rational_curve_implicit(
             ],
             carrier,
         )),
-        CurveGeometry3::RationalBezier(bezier) => Some(intersect_single_span(
-            curve,
-            bezier.homogeneous_controls(),
-            carrier,
-        )),
+        CurveGeometry3::RationalBezier(bezier) => Some(
+            bezier
+                .homogeneous_controls()
+                .and_then(|controls| intersect_single_span(curve, controls, carrier)),
+        ),
         CurveGeometry3::Nurbs(nurbs) => Some(intersect_nurbs(curve, nurbs, carrier)),
         CurveGeometry3::AffineImage(_)
         | CurveGeometry3::Rotation(_)
@@ -403,7 +403,7 @@ fn intersect_nurbs(
         // the authored source rather than a decomposition segment.
         match intersect_span(
             curve,
-            bezier.homogeneous_controls(),
+            bezier.homogeneous_controls()?,
             carrier,
             &transport,
             &mut points,

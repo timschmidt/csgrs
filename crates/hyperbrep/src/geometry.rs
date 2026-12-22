@@ -11,6 +11,7 @@ use hyperlattice::{Aabb, Matrix4, Point2, Point3, Real, Vector2, Vector3};
 use hyperlimit::{PredicateOutcome, compare_reals, point3_equal};
 
 use crate::error::{GeometryError, GeometryResult};
+use crate::reservation::reserved_geometry_buffer;
 use crate::{Parameter, ParameterRange};
 
 mod affine_image;
@@ -54,6 +55,7 @@ pub(crate) use sweep_progress::positive_loft_turn;
 mod plane_tensor;
 mod planes;
 mod point;
+mod rational_span;
 mod rotation;
 #[cfg(test)]
 mod selected_pcurves;
@@ -1380,7 +1382,7 @@ impl Curve3 {
                             .clone());
                     }
                     let mut point =
-                        evaluate_homogeneous_bezier(curve.homogeneous_controls(), parameter)?;
+                        evaluate_homogeneous_bezier(curve.homogeneous_controls()?, parameter)?;
                     restore_constant_coordinates(&mut point, &curve.constant_coordinates);
                     Ok(point)
                 }
@@ -1393,7 +1395,7 @@ impl Curve3 {
                         &curve.knots,
                     )?;
                     evaluate_homogeneous_de_boor(
-                        curve.homogeneous_controls(),
+                        curve.homogeneous_controls()?,
                         &curve.knots,
                         curve.degree,
                         span,
@@ -1413,9 +1415,10 @@ impl Curve3 {
     /// source. The optional represented-vector view never rounds coordinates.
     /// Regular implicit graphs support arbitrary finite orders; singular-chart
     /// limits and general selected angular evaluations remain typed blockers.
-    /// Native spline address-space overflow is `Numeric(OutOfRange)` and a
-    /// refused jet allocation is `Numeric(Exhausted)`. Owner controls for
-    /// retained jets remain distinct from total work or coefficient-size bounds.
+    /// For represented Bézier and NURBS derivatives, an impossible control
+    /// or jet buffer layout gives `Numeric(OutOfRange)` and a refused reservation
+    /// gives `Numeric(Exhausted)`. Scalar storage, coefficient growth and total
+    /// work across derivative orders are separate costs.
     pub fn derivative_at(
         &self,
         parameter: &Parameter,
@@ -1477,7 +1480,7 @@ impl Curve3 {
                         &curve.knots,
                     )?;
                     evaluate_homogeneous_de_boor_derivative(
-                        curve.homogeneous_controls(),
+                        curve.homogeneous_controls()?,
                         &curve.knots,
                         curve.degree,
                         span,
@@ -1813,6 +1816,9 @@ impl Curve3 {
     /// have stored scalars. Otherwise both halves retain the source chart
     /// and the selected outer bounds. NURBS and conics keep native intervals.
     /// An exterior or boundary cut fails, as does an undecided comparison.
+    /// Refused Bézier or spline control, weight and knot buffers return
+    /// `Numeric(Exhausted)` without publishing either half. Scalar arithmetic
+    /// and curve construction can allocate separately.
     pub fn split_at(&self, parameter: &Real) -> GeometryResult<(Self, Self)> {
         crate::context::strict(|| {
             if let CurveGeometry3::AffineImage(image) = &self.data.geometry {
@@ -1882,7 +1888,7 @@ impl Curve3 {
                 }
                 CurveGeometry3::RationalBezier(curve) => {
                     let (left, right) =
-                        split_homogeneous_bezier(curve.homogeneous_controls(), parameter);
+                        split_homogeneous_bezier(curve.homogeneous_controls()?, parameter)?;
                     Ok((
                         rational_bezier_from_homogeneous(left, Some(&curve.constant_coordinates))?,
                         rational_bezier_from_homogeneous(right, Some(&curve.constant_coordinates))?,
@@ -1973,13 +1979,13 @@ impl Curve3 {
                         crate::STRICT_PREDICATES,
                     ))? == Ordering::Equal
                     {
-                        split_homogeneous_bezier(curve.homogeneous_controls(), end).0
+                        split_homogeneous_bezier(curve.homogeneous_controls()?, end)?.0
                     } else {
                         let (_, right) =
-                            split_homogeneous_bezier(curve.homogeneous_controls(), start);
+                            split_homogeneous_bezier(curve.homogeneous_controls()?, start)?;
                         let relative_end = ((end - start) / (Real::one() - start))
                             .map_err(GeometryError::Numeric)?;
-                        split_homogeneous_bezier(&right, &relative_end).0
+                        split_homogeneous_bezier(&right, &relative_end)?.0
                     };
                     rational_bezier_from_homogeneous(controls, Some(&curve.constant_coordinates))
                 }
@@ -2202,19 +2208,38 @@ impl Curve3 {
     }
 }
 
+/// Publish only a complete row of homogeneous coefficients. Cold readers
+/// may compute concurrently. A failed reader can borrow a row published
+/// in the meantime, otherwise its error leaves the cache retryable.
+fn cached_controls<'a>(
+    cache: &'a OnceLock<Vec<HomogeneousPoint3>>,
+    points: &[Point3],
+    weights: &[Real],
+) -> GeometryResult<&'a [HomogeneousPoint3]> {
+    crate::cache::get_or_try_init(cache, || weighted_controls(points, weights)).map(Vec::as_slice)
+}
+
 impl RationalBezier3 {
-    /// Weight the authored curve controls once, preserving their order for evaluation and subdivision.
-    fn homogeneous_controls(&self) -> &[HomogeneousPoint3] {
-        self.homogeneous_controls
-            .get_or_init(|| weighted_controls(&self.control_points, &self.weights).collect())
+    /// Borrow the weighted Bernstein row for evaluation and subdivision.
+    /// A failed cold reservation propagates without storing a partial row.
+    fn homogeneous_controls(&self) -> GeometryResult<&[HomogeneousPoint3]> {
+        cached_controls(
+            &self.homogeneous_controls,
+            &self.control_points,
+            &self.weights,
+        )
     }
 }
 
 impl NurbsCurve3 {
-    /// Weight the authored curve controls once, preserving their order for evaluation and subdivision.
-    fn homogeneous_controls(&self) -> &[HomogeneousPoint3] {
-        self.homogeneous_controls
-            .get_or_init(|| weighted_controls(&self.control_points, &self.weights).collect())
+    /// Borrow all weighted controls in native spline order, including
+    /// controls outside the active span. Cold storage failures can be retried.
+    fn homogeneous_controls(&self) -> GeometryResult<&[HomogeneousPoint3]> {
+        cached_controls(
+            &self.homogeneous_controls,
+            &self.control_points,
+            &self.weights,
+        )
     }
 }
 
@@ -4809,6 +4834,10 @@ impl Surface {
     /// native subintervals. The lower-u piece comes first. Boundary and
     /// exterior parameters on a represented closed axis give `SplitAtBoundary`.
     /// Unsupported axes, uncertain comparisons and failed projections propagate.
+    /// Both levels of the control and weight grids, the subdivision workspace
+    /// and knot vectors have checked reservations. Refusal returns numeric
+    /// exhaustion without publishing either surface. This does not bound
+    /// allocations inside scalar operations or the surface constructors.
     pub fn split_u_at(&self, parameter: &Real) -> GeometryResult<(Self, Self)> {
         crate::context::strict(|| {
             let SurfaceParameterDomain::Closed(domain) = self.domain().u() else {
@@ -10338,7 +10367,8 @@ fn validate_control_net(control_points: &[Point3], weights: &[Real]) -> Geometry
 fn decompose_nurbs_into_bezier_segments(
     nurbs: &NurbsCurve3,
 ) -> GeometryResult<Vec<(Curve3, ParameterDomain)>> {
-    let mut breaks = vec![nurbs.knots[nurbs.degree].clone()];
+    let mut breaks = reserved_geometry_buffer(nurbs.control_points.len() - nurbs.degree + 1)?;
+    breaks.push(nurbs.knots[nurbs.degree].clone());
     for knot in &nurbs.knots[(nurbs.degree + 1)..nurbs.control_points.len()] {
         if decided_order(compare_reals(
             knot,
@@ -10351,8 +10381,8 @@ fn decompose_nurbs_into_bezier_segments(
     }
     breaks.push(nurbs.knots[nurbs.control_points.len()].clone());
 
-    let mut controls = nurbs.homogeneous_controls().to_vec();
-    let mut knots = nurbs.knots.clone();
+    let mut controls = tensor::copy_slice(nurbs.homogeneous_controls()?)?;
+    let mut knots = tensor::copy_slice(&nurbs.knots)?;
     for knot in &breaks[1..breaks.len() - 1] {
         let mut multiplicity = knot_multiplicity(&knots, knot)?;
         while multiplicity < nurbs.degree {
@@ -10362,12 +10392,15 @@ fn decompose_nurbs_into_bezier_segments(
             multiplicity += 1;
         }
     }
-    let mut segments = Vec::with_capacity(breaks.len() - 1);
+    let mut segments = reserved_geometry_buffer(breaks.len() - 1)?;
     for index in 0..breaks.len() - 1 {
         let control_start = index * nurbs.degree;
         let control_end = control_start + nurbs.degree;
         segments.push((
-            rational_bezier_from_homogeneous(controls[control_start..=control_end].to_vec(), None)?,
+            rational_bezier_from_homogeneous(
+                tensor::copy_slice(&controls[control_start..=control_end])?,
+                None,
+            )?,
             ParameterDomain::new(breaks[index].clone(), breaks[index + 1].clone())?,
         ));
     }
@@ -10878,60 +10911,98 @@ fn update_bound_max(current: &mut Real, candidate: &Real) -> GeometryResult<()> 
     Ok(())
 }
 
-/// Pair equally sized control and weight slices in source order to form homogeneous coefficients.
-fn weighted_controls<'a>(
-    points: &'a [Point3],
-    weights: &'a [Real],
-) -> impl Iterator<Item = HomogeneousPoint3> + 'a {
-    points
-        .iter()
-        .zip(weights)
-        .map(|(point, weight)| HomogeneousPoint3::from_affine(point, weight))
+/// Reserve a complete row before weighting the equally sized, validated
+/// control and weight slices in their original order.
+fn weighted_controls(
+    points: &[Point3],
+    weights: &[Real],
+) -> GeometryResult<Vec<HomogeneousPoint3>> {
+    let mut row = reserved_geometry_buffer(points.len())?;
+    row.extend(
+        points
+            .iter()
+            .zip(weights)
+            .map(|(point, weight)| HomogeneousPoint3::from_affine(point, weight)),
+    );
+    Ok(row)
 }
 
-/// Evaluate every row at u and the resulting column at v before projecting.
-/// Empty nets and failed weight division are explicit errors.
+/// Reduce each row of a validated rectangular net at u. Reuse one
+/// workspace, reserving enough for either the control row or its first
+/// differences. Preserve the original row order in the resulting column.
+fn bezier_column(
+    controls: &[Vec<HomogeneousPoint3>],
+    u: &Real,
+    derivative: bool,
+) -> GeometryResult<Vec<HomogeneousPoint3>> {
+    let width = controls
+        .first()
+        .ok_or(GeometryError::InvalidControlNetShape)?
+        .len();
+    let mut column = reserved_geometry_buffer(controls.len())?;
+    let mut level = reserved_geometry_buffer(width.saturating_sub(usize::from(derivative)))?;
+    for row in controls {
+        if row.len() != width {
+            return Err(GeometryError::InvalidControlNetShape);
+        }
+        if derivative {
+            bezier_differences(row, &mut level)?;
+        } else {
+            level.extend_from_slice(row);
+        }
+        column.push(
+            reduce_homogeneous_bezier(&mut level, u)
+                .ok_or(GeometryError::InvalidControlNetShape)?,
+        );
+    }
+    Ok(column)
+}
+
+/// Fill an empty, preallocated row with the degree-scaled first differences.
+/// A constant row cannot supply the requested surface partial.
+fn bezier_differences(
+    row: &[HomogeneousPoint3],
+    level: &mut Vec<HomogeneousPoint3>,
+) -> GeometryResult<()> {
+    if row.len() < 2 {
+        return Err(GeometryError::InvalidControlNetShape);
+    }
+    let degree = Real::from((row.len() - 1) as u64);
+    level.extend(
+        row.windows(2)
+            .map(|pair| homogeneous_difference_scaled(&pair[1], &pair[0], &degree)),
+    );
+    Ok(())
+}
+
+/// Evaluate every row at u and consume the resulting column at v before
+/// projection. Storage, empty nets and weight division fail explicitly.
 fn evaluate_tensor_bezier(
     controls: &[Vec<HomogeneousPoint3>],
     parameter: &Point2,
 ) -> GeometryResult<Point3> {
-    let u_values = controls
-        .iter()
-        .map(|row| {
-            evaluate_homogeneous_bezier_value(row, &parameter.x)
-                .ok_or(GeometryError::InvalidControlNetShape)
-        })
-        .collect::<GeometryResult<Vec<_>>>()?;
-    evaluate_homogeneous_bezier_value(&u_values, &parameter.y)
+    let mut values = bezier_column(controls, &parameter.x, false)?;
+    reduce_homogeneous_bezier(&mut values, &parameter.y)
         .ok_or(GeometryError::InvalidControlNetShape)?
         .project()
 }
 
 /// Evaluate the homogeneous position and both derivatives in row order,
 /// then apply the quotient rule with the same weight for each partial.
+/// Keep the u values for v differencing and reuse the value scratch row.
 fn evaluate_tensor_bezier_partials(
     controls: &[Vec<HomogeneousPoint3>],
     parameter: &Point2,
 ) -> GeometryResult<SurfacePartials> {
-    let u_values = controls
-        .iter()
-        .map(|row| {
-            evaluate_homogeneous_bezier_value(row, &parameter.x)
-                .ok_or(GeometryError::InvalidControlNetShape)
-        })
-        .collect::<GeometryResult<Vec<_>>>()?;
-    let u_derivatives = controls
-        .iter()
-        .map(|row| {
-            evaluate_homogeneous_bezier_derivative_value(row, &parameter.x)
-                .ok_or(GeometryError::InvalidControlNetShape)
-        })
-        .collect::<GeometryResult<Vec<_>>>()?;
-    let value = evaluate_homogeneous_bezier_value(&u_values, &parameter.y)
+    let u_values = bezier_column(controls, &parameter.x, false)?;
+    let mut u_derivatives = bezier_column(controls, &parameter.x, true)?;
+    let mut level = tensor::copy_slice(&u_values)?;
+    let value = reduce_homogeneous_bezier(&mut level, &parameter.y)
         .ok_or(GeometryError::InvalidControlNetShape)?;
-    let u_derivative = evaluate_homogeneous_bezier_value(&u_derivatives, &parameter.y)
+    let u_derivative = reduce_homogeneous_bezier(&mut u_derivatives, &parameter.y)
         .ok_or(GeometryError::InvalidControlNetShape)?;
-    let v_derivative = evaluate_homogeneous_bezier_derivative_value(&u_values, &parameter.y)
+    bezier_differences(&u_values, &mut level)?;
+    let v_derivative = reduce_homogeneous_bezier(&mut level, &parameter.y)
         .ok_or(GeometryError::InvalidControlNetShape)?;
     Ok(SurfacePartials::from_coordinates(
         project_homogeneous_derivative(&value, &u_derivative)?,
@@ -10995,26 +11066,19 @@ fn evaluate_tensor_nurbs_homogeneous(
         v_count,
         &surface.v_knots,
     )?;
-    let u_jets = controls
-        .iter()
-        .map(|row| {
-            evaluate_homogeneous_de_boor_jet(
-                row,
-                &surface.u_knots,
-                surface.u_degree,
-                u_span,
-                &parameter.x,
-            )
-        })
-        .collect::<GeometryResult<Vec<_>>>()?;
-    let u_values = u_jets
-        .iter()
-        .map(|(value, _)| value.clone())
-        .collect::<Vec<_>>();
-    let u_derivatives = u_jets
-        .into_iter()
-        .map(|(_, derivative)| derivative)
-        .collect::<Vec<_>>();
+    let mut u_values = reserved_geometry_buffer(v_count)?;
+    let mut u_derivatives = reserved_geometry_buffer(v_count)?;
+    for row in controls {
+        let (value, derivative) = evaluate_homogeneous_de_boor_jet(
+            row,
+            &surface.u_knots,
+            surface.u_degree,
+            u_span,
+            &parameter.x,
+        )?;
+        u_values.push(value);
+        u_derivatives.push(derivative);
+    }
     let (value, v_derivative) = evaluate_homogeneous_de_boor_jet(
         &u_values,
         &surface.v_knots,
@@ -11038,18 +11102,18 @@ fn evaluate_homogeneous_bezier(
     controls: &[HomogeneousPoint3],
     parameter: &Real,
 ) -> GeometryResult<Point3> {
-    evaluate_homogeneous_bezier_value(controls, parameter)
+    reduce_homogeneous_bezier(&mut tensor::copy_slice(controls)?, parameter)
         .ok_or(GeometryError::TooFewControlPoints)?
         .project()
 }
 
-/// Reduce successive adjacent pairs by de Casteljau in four dimensions.
-/// The source stays available to callers. An empty input has no value.
-fn evaluate_homogeneous_bezier_value(
-    controls: &[HomogeneousPoint3],
-    parameter: &Real,
-) -> Option<HomogeneousPoint3> {
-    reduce_homogeneous_bezier(&mut controls.to_vec(), parameter)
+/// Replace a row of at least two controls by the next de Casteljau row.
+/// The next pair still has both original entries after the previous write.
+fn advance_bezier_row(level: &mut Vec<HomogeneousPoint3>, parameter: &Real) {
+    for i in 0..level.len() - 1 {
+        level[i] = level[i].lerp(&level[i + 1], parameter);
+    }
+    level.pop();
 }
 
 /// Consume a scratch row left to right. Overwriting the lower index
@@ -11060,34 +11124,9 @@ fn reduce_homogeneous_bezier(
     parameter: &Real,
 ) -> Option<HomogeneousPoint3> {
     while level.len() > 1 {
-        for i in 0..level.len() - 1 {
-            level[i] = level[i].lerp(&level[i + 1], parameter);
-        }
-        level.pop();
+        advance_bezier_row(level, parameter);
     }
     level.pop()
-}
-
-/// Evaluate the degree-scaled first differences. Fewer than two controls
-/// supply no derivative net.
-fn evaluate_homogeneous_bezier_derivative_value(
-    controls: &[HomogeneousPoint3],
-    parameter: &Real,
-) -> Option<HomogeneousPoint3> {
-    if controls.len() < 2 {
-        return None;
-    }
-    let degree = Real::from((controls.len() - 1) as u64);
-    let derivative_controls = controls
-        .windows(2)
-        .map(|pair| HomogeneousPoint3 {
-            x: (&pair[1].x - &pair[0].x) * &degree,
-            y: (&pair[1].y - &pair[0].y) * &degree,
-            z: (&pair[1].z - &pair[0].z) * &degree,
-            w: (&pair[1].w - &pair[0].w) * &degree,
-        })
-        .collect::<Vec<_>>();
-    evaluate_homogeneous_bezier_value(&derivative_controls, parameter)
 }
 
 /// Build homogeneous derivatives through the requested order and solve the
@@ -11098,29 +11137,42 @@ fn evaluate_rational_bezier_derivative(
     parameter: &Real,
     order: usize,
 ) -> GeometryResult<Vector3> {
+    let jets = homogeneous_bezier_jets(curve, parameter, order)?;
+    project_homogeneous_derivative_order(&jets, order)
+}
+
+/// Reuse one difference row and one de Casteljau row through all
+/// orders. Return only the jets so neither workspace stays live while
+/// the caller allocates the projected derivatives.
+fn homogeneous_bezier_jets(
+    curve: &RationalBezier3,
+    parameter: &Real,
+    order: usize,
+) -> GeometryResult<Vec<HomogeneousPoint3>> {
     let mut jets = derivative_jet_buffer(order)?;
-    let mut derivative_controls = curve.homogeneous_controls().to_vec();
-    let degree = derivative_controls.len() - 1;
-    jets.push(
-        evaluate_homogeneous_bezier_value(&derivative_controls, parameter)
-            .ok_or(GeometryError::TooFewControlPoints)?,
-    );
-    for derivative_order in 1..=order {
-        if derivative_order > degree {
+    let mut differences = tensor::copy_slice(curve.homogeneous_controls()?)?;
+    let mut level = reserved_geometry_buffer(differences.len())?;
+    let degree = differences.len() - 1;
+    for k in 0..=order {
+        if k > degree {
             jets.push(homogeneous_zero());
             continue;
         }
-        let factor = Real::from((degree - derivative_order + 1) as u64);
-        derivative_controls = derivative_controls
-            .windows(2)
-            .map(|pair| homogeneous_difference_scaled(&pair[1], &pair[0], &factor))
-            .collect();
+        if k > 0 {
+            let factor = Real::from((degree - k + 1) as u64);
+            for i in 0..differences.len() - 1 {
+                differences[i] =
+                    homogeneous_difference_scaled(&differences[i + 1], &differences[i], &factor);
+            }
+            differences.pop();
+        }
+        level.extend_from_slice(&differences);
         jets.push(
-            evaluate_homogeneous_bezier_value(&derivative_controls, parameter)
+            reduce_homogeneous_bezier(&mut level, parameter)
                 .ok_or(GeometryError::TooFewControlPoints)?,
         );
     }
-    project_homogeneous_derivative_order(&jets, order)
+    Ok(jets)
 }
 
 /// Select the right-hand nonempty span at interior knots and the final span
@@ -11406,22 +11458,20 @@ fn require_interior_parameter(domain: &ParameterDomain, parameter: &Real) -> Geo
 fn split_homogeneous_bezier(
     controls: &[HomogeneousPoint3],
     parameter: &Real,
-) -> (Vec<HomogeneousPoint3>, Vec<HomogeneousPoint3>) {
-    let mut level = controls.to_vec();
-    let mut left = Vec::with_capacity(controls.len());
-    let mut right = Vec::with_capacity(controls.len());
-    left.push(level[0].clone());
-    right.push(level[level.len() - 1].clone());
-    while level.len() > 1 {
-        level = level
-            .windows(2)
-            .map(|pair| pair[0].lerp(&pair[1], parameter))
-            .collect();
+) -> GeometryResult<(Vec<HomogeneousPoint3>, Vec<HomogeneousPoint3>)> {
+    let mut level = tensor::copy_slice(controls)?;
+    let mut left = reserved_geometry_buffer(controls.len())?;
+    let mut right = reserved_geometry_buffer(controls.len())?;
+    loop {
         left.push(level[0].clone());
         right.push(level[level.len() - 1].clone());
+        if level.len() == 1 {
+            break;
+        }
+        advance_bezier_row(&mut level, parameter);
     }
     right.reverse();
-    (left, right)
+    Ok((left, right))
 }
 
 /// Project the split net and reinstate any independently known constant axes
@@ -11448,10 +11498,10 @@ fn split_rational_bezier_surface_u(
     surface: &RationalBezierSurface,
     parameter: &Real,
 ) -> GeometryResult<(Surface, Surface)> {
-    let mut left = Vec::with_capacity(surface.control_points.len());
-    let mut right = Vec::with_capacity(surface.control_points.len());
+    let mut left = reserved_geometry_buffer(surface.control_points.len())?;
+    let mut right = reserved_geometry_buffer(surface.control_points.len())?;
     for row in surface.homogeneous_controls()? {
-        let (left_row, right_row) = split_homogeneous_bezier(row, parameter);
+        let (left_row, right_row) = split_homogeneous_bezier(row, parameter)?;
         left.push(left_row);
         right.push(right_row);
     }
@@ -11466,17 +11516,17 @@ fn split_rational_bezier_surface_v(
     surface: &RationalBezierSurface,
     parameter: &Real,
 ) -> GeometryResult<(Surface, Surface)> {
-    let transposed = transpose_homogeneous_grid(surface.homogeneous_controls()?);
-    let mut left = Vec::with_capacity(transposed.len());
-    let mut right = Vec::with_capacity(transposed.len());
+    let transposed = transpose_homogeneous_grid(surface.homogeneous_controls()?)?;
+    let mut left = reserved_geometry_buffer(transposed.len())?;
+    let mut right = reserved_geometry_buffer(transposed.len())?;
     for column in &transposed {
-        let (left_column, right_column) = split_homogeneous_bezier(column, parameter);
+        let (left_column, right_column) = split_homogeneous_bezier(column, parameter)?;
         left.push(left_column);
         right.push(right_column);
     }
     Ok((
-        rational_bezier_surface_from_homogeneous(transpose_homogeneous_grid(&left))?,
-        rational_bezier_surface_from_homogeneous(transpose_homogeneous_grid(&right))?,
+        rational_bezier_surface_from_homogeneous(transpose_homogeneous_grid(&left)?)?,
+        rational_bezier_surface_from_homogeneous(transpose_homogeneous_grid(&right)?)?,
     ))
 }
 
@@ -11494,17 +11544,13 @@ fn split_nurbs_surface_u(
     surface: &NurbsSurface,
     parameter: &Real,
 ) -> GeometryResult<(Surface, Surface)> {
-    let mut left = Vec::with_capacity(surface.control_points.len());
-    let mut right = Vec::with_capacity(surface.control_points.len());
+    let mut left = reserved_geometry_buffer(surface.control_points.len())?;
+    let mut right = reserved_geometry_buffer(surface.control_points.len())?;
     let mut left_knots = None;
     let mut right_knots = None;
     for row in surface.homogeneous_controls()? {
-        let (left_row, row_left_knots, right_row, row_right_knots) = split_nurbs_homogeneous(
-            surface.u_degree,
-            row.clone(),
-            surface.u_knots.clone(),
-            parameter,
-        )?;
+        let (left_row, row_left_knots, right_row, row_right_knots) =
+            split_nurbs_homogeneous(surface.u_degree, row, &surface.u_knots, parameter)?;
         left.push(left_row);
         right.push(right_row);
         left_knots.get_or_insert(row_left_knots);
@@ -11516,14 +11562,14 @@ fn split_nurbs_surface_u(
             surface.v_degree,
             left,
             left_knots.expect("nonempty control net"),
-            surface.v_knots.clone(),
+            tensor::copy_slice(&surface.v_knots)?,
         )?,
         nurbs_surface_from_homogeneous(
             surface.u_degree,
             surface.v_degree,
             right,
             right_knots.expect("nonempty control net"),
-            surface.v_knots.clone(),
+            tensor::copy_slice(&surface.v_knots)?,
         )?,
     ))
 }
@@ -11534,14 +11580,14 @@ fn split_nurbs_surface_v(
     surface: &NurbsSurface,
     parameter: &Real,
 ) -> GeometryResult<(Surface, Surface)> {
-    let transposed = transpose_homogeneous_grid(surface.homogeneous_controls()?);
-    let mut left = Vec::with_capacity(transposed.len());
-    let mut right = Vec::with_capacity(transposed.len());
+    let transposed = transpose_homogeneous_grid(surface.homogeneous_controls()?)?;
+    let mut left = reserved_geometry_buffer(transposed.len())?;
+    let mut right = reserved_geometry_buffer(transposed.len())?;
     let mut left_knots = None;
     let mut right_knots = None;
     for column in transposed {
         let (left_column, column_left_knots, right_column, column_right_knots) =
-            split_nurbs_homogeneous(surface.v_degree, column, surface.v_knots.clone(), parameter)?;
+            split_nurbs_homogeneous(surface.v_degree, &column, &surface.v_knots, parameter)?;
         left.push(left_column);
         right.push(right_column);
         left_knots.get_or_insert(column_left_knots);
@@ -11551,15 +11597,15 @@ fn split_nurbs_surface_v(
         nurbs_surface_from_homogeneous(
             surface.u_degree,
             surface.v_degree,
-            transpose_homogeneous_grid(&left),
-            surface.u_knots.clone(),
+            transpose_homogeneous_grid(&left)?,
+            tensor::copy_slice(&surface.u_knots)?,
             left_knots.expect("nonempty control net"),
         )?,
         nurbs_surface_from_homogeneous(
             surface.u_degree,
             surface.v_degree,
-            transpose_homogeneous_grid(&right),
-            surface.u_knots.clone(),
+            transpose_homogeneous_grid(&right)?,
+            tensor::copy_slice(&surface.u_knots)?,
             right_knots.expect("nonempty control net"),
         )?,
     ))
@@ -11582,11 +11628,11 @@ fn nurbs_surface_from_homogeneous(
 fn project_homogeneous_grid(
     controls: Vec<Vec<HomogeneousPoint3>>,
 ) -> GeometryResult<AffineControlGrid> {
-    let mut points = Vec::with_capacity(controls.len());
-    let mut weights = Vec::with_capacity(controls.len());
+    let mut points = reserved_geometry_buffer(controls.len())?;
+    let mut weights = reserved_geometry_buffer(controls.len())?;
     for row in controls {
-        let mut point_row = Vec::with_capacity(row.len());
-        let mut weight_row = Vec::with_capacity(row.len());
+        let mut point_row = reserved_geometry_buffer(row.len())?;
+        let mut weight_row = reserved_geometry_buffer(row.len())?;
         for control in row {
             point_row.push(control.project()?);
             weight_row.push(control.w);
@@ -11598,18 +11644,24 @@ fn project_homogeneous_grid(
 }
 
 /// Copy columns of a nonempty rectangular net into rows for subdivision along the other axis.
-fn transpose_homogeneous_grid(controls: &[Vec<HomogeneousPoint3>]) -> Vec<Vec<HomogeneousPoint3>> {
-    (0..controls[0].len())
-        .map(|u| controls.iter().map(|row| row[u].clone()).collect())
-        .collect()
+fn transpose_homogeneous_grid(
+    controls: &[Vec<HomogeneousPoint3>],
+) -> GeometryResult<Vec<Vec<HomogeneousPoint3>>> {
+    let mut columns = reserved_geometry_buffer(controls[0].len())?;
+    for u in 0..controls[0].len() {
+        let mut column = reserved_geometry_buffer(controls.len())?;
+        column.extend(controls.iter().map(|row| row[u].clone()));
+        columns.push(column);
+    }
+    Ok(columns)
 }
 
 /// Refine an interior curve knot and rebuild both pieces with the original degree and native parameters.
 fn split_nurbs_curve(curve: &NurbsCurve3, parameter: &Real) -> GeometryResult<(Curve3, Curve3)> {
     let (left_controls, left_knots, right_controls, right_knots) = split_nurbs_homogeneous(
         curve.degree,
-        curve.homogeneous_controls().to_vec(),
-        curve.knots.clone(),
+        curve.homogeneous_controls()?,
+        &curve.knots,
         parameter,
     )?;
     Ok((
@@ -11623,29 +11675,33 @@ fn split_nurbs_curve(curve: &NurbsCurve3, parameter: &Real) -> GeometryResult<(C
 /// propagate knot comparisons or coefficient divisions that fail.
 fn split_nurbs_homogeneous(
     degree: usize,
-    mut controls: Vec<HomogeneousPoint3>,
-    mut knots: Vec<Real>,
+    controls: &[HomogeneousPoint3],
+    knots: &[Real],
     parameter: &Real,
 ) -> GeometryResult<HomogeneousNurbsSplit> {
-    let mut multiplicity = knot_multiplicity(&knots, parameter)?;
+    let mut multiplicity = knot_multiplicity(knots, parameter)?;
     if multiplicity > degree {
         return Err(GeometryError::InvalidKnotMultiplicity);
     }
+    // Borrow both inputs until the first insertion actually changes them.
+    let mut controls = std::borrow::Cow::Borrowed(controls);
+    let mut knots = std::borrow::Cow::Borrowed(knots);
     while multiplicity < degree {
         let span = find_raw_span(parameter, degree, controls.len(), &knots)?;
         let (next_controls, next_knots) =
             insert_nurbs_knot_once(&controls, &knots, degree, span, multiplicity, parameter)?;
-        controls = next_controls;
-        knots = next_knots;
+        controls = std::borrow::Cow::Owned(next_controls);
+        knots = std::borrow::Cow::Owned(next_knots);
         multiplicity += 1;
     }
     let span = find_raw_span(parameter, degree, controls.len(), &knots)?;
     let shared = span - degree;
-    let left_controls = controls[..=shared].to_vec();
-    let right_controls = controls[shared..].to_vec();
-    let mut left_knots = knots[..=span].to_vec();
+    let left_controls = tensor::copy_slice(&controls[..=shared])?;
+    let right_controls = tensor::copy_slice(&controls[shared..])?;
+    let mut left_knots = reserved_geometry_buffer(span + 2)?;
+    left_knots.extend_from_slice(&knots[..=span]);
     left_knots.push(parameter.clone());
-    let mut right_knots = Vec::with_capacity(knots.len() - (span - degree));
+    let mut right_knots = reserved_geometry_buffer(knots.len() - (span - degree))?;
     right_knots.push(parameter.clone());
     right_knots.extend_from_slice(&knots[(span - degree + 1)..]);
     Ok((left_controls, left_knots, right_controls, right_knots))
@@ -11701,7 +11757,7 @@ fn insert_nurbs_knot_once(
     parameter: &Real,
 ) -> GeometryResult<(Vec<HomogeneousPoint3>, Vec<Real>)> {
     let old_last = controls.len() - 1;
-    let mut next = Vec::with_capacity(controls.len() + 1);
+    let mut next = reserved_geometry_buffer(controls.len() + 1)?;
     for index in 0..=old_last + 1 {
         let value = if index <= span - degree {
             controls[index].clone()
@@ -11715,7 +11771,7 @@ fn insert_nurbs_knot_once(
         };
         next.push(value);
     }
-    let mut next_knots = Vec::with_capacity(knots.len() + 1);
+    let mut next_knots = reserved_geometry_buffer(knots.len() + 1)?;
     next_knots.extend_from_slice(&knots[..=span]);
     next_knots.push(parameter.clone());
     next_knots.extend_from_slice(&knots[(span + 1)..]);
@@ -11757,7 +11813,16 @@ pub(crate) fn represented_test_surface_parameter(point: hypercurve::CurvePoint2)
 #[cfg(test)]
 mod tests {
     mod bilinear_storage;
+    mod control_storage;
     mod iso_storage;
+
+    /// Deny a specific reservation and require the original numeric diagnosis.
+    fn exhausted<T, R>(skip: usize, run: impl FnOnce() -> GeometryResult<R>) {
+        assert_eq!(
+            crate::reservation::with_refused_reservation::<T, _>(skip, run).err(),
+            Some(GeometryError::Numeric(hyperreal::Problem::Exhausted))
+        );
+    }
 
     /// Keep the two represented coordinates when entering a selected-point API.
     fn retained_uv(point: &super::Point2) -> hypercurve::CurvePoint2 {

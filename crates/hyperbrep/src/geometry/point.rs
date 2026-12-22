@@ -543,6 +543,11 @@ impl Curve3 {
     /// Hypercurve. Conics keep their exact angular semantics and currently
     /// require a scalar parameter view.
     ///
+    /// Represented Bézier endpoints bypass the weighted row. Interior
+    /// Bézier and represented NURBS queries can return numeric exhaustion
+    /// for control or scratch storage. A failed cold build can be retried.
+    /// These reservations do not cover nested scalar allocations.
+    ///
     /// ```
     /// use hyperbrep::{Curve3, Parameter, Point3, Real};
     /// let end = Point3::new(Real::from(2), Real::from(4), Real::from(6));

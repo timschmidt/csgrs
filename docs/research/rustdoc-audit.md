@@ -51514,6 +51514,75 @@ Local evidence branch `rustdoc-cartesian-batch-storage-20261222` at
 `add010e7301da36bfc33e7c6e110065db9b3b74f` retains `docs/evidence/2026-12-22-cartesian-batch-storage`
 (95 files, 5,658,359 bytes, digest `2ceca5b243fecc83949e7d25bda4da7a37da84624336dc0789a4ff08bd544485`).
 
+## Homogeneous control storage (22 December 2026)
+
+At `32bc69e10`, followed weighted rational controls from their first
+publication through represented evaluation, positive-order derivatives,
+subdivision, decomposition and contact queries. HyperBREP owns the
+vectors and knot charts. Hyperreal owns scalar storage. Applied P1,
+P4, P6, P8–P10, P19–P20 and P35–P37. Reviewed
+`crates/hyperbrep/src/geometry/rational_span.rs` and
+`crates/hyperbrep/src/geometry/tests/control_storage.rs` in full.
+Rechecked the affected functions and consumers in
+`crates/hyperbrep/src/geometry.rs` and its `curve_curve.rs`,
+`curve_implicit.rs`, `curve_revolution.rs`, `plane_tensor.rs`,
+`point.rs`, `surface_point.rs`, `surface_point/rational.rs`,
+`tensor.rs` and `tests/iso_storage.rs` children.
+
+The first new curve test failed on a missing reservation. On the
+parent, refusing the first 576-byte row of either quadratic profile
+aborted the process. A cold failure now leaves the row retryable.
+Only a complete row can be published. A later workspace refusal
+preserves it. Borrow the original knot and control slices until an
+insertion changes them. Check each refined row, transposition and
+projected grid before exposing either child. Conic and revolution
+contacts now share a span builder with the original parameter map.
+The implicit carrier path keeps storage failure distinct from an
+unsupported curve family.
+
+The test profile has x = 6t/(1+t), y = 2x and z = −x. Independent
+expectations cover the third quotient derivative above the polynomial
+degree, its 1/64 scaling under u = 2 + 4t, both child polygons and
+weights, exact clamping and evaluation on each child chart. The tensor
+case uses z = xy and checks both partials and the two sides of each
+seam. A second spline checks two native span intervals and a shared
+control after inserting a simple interior knot. Fixed comparison counts
+cover seven queries in both cache states and both policies.
+
+A fresh-process refusal sweep tested measured vector request sizes.
+The parent aborted in 394 of 580 cold attempts and 382 of 520 warm
+attempts. With the change all 506 cold and 446 warm refusals returned
+`Numeric(Exhausted)`. Each retry matched its uninterrupted result.
+This covers the measured requests. Scalar allocations, owner records,
+selected coefficient operations and total work have separate limits.
+All 56 normal outputs and complete traces matched. Thirty plane-section
+files matched byte for byte and 66 kernel workload checksums agreed.
+The [tradeoff record](feature-tradeoffs.md#homogeneous-control-storage-22-december-2026)
+includes the first workspace trial and repeated timings.
+
+Passed seven new tests, 82 further library cases and 87 downstream
+integration cases across eight targets. Passed formatting and
+all-feature HyperBREP library and test Clippy with warnings denied.
+The owner waived the full workflows. Public and private Rustdoc passed
+under all features and with defaults disabled. All 558 expanded library
+tests matched their registered names and carried documentation.
+Integrated private JSON covered all library source files. The raw
+missing descriptions were generated trait members. Verified the
+ordinary derived pages and the separate companion and annotated
+pages for the 61 hidden equality checks.
+
+The block scan passed 1,252/1,252. File scope reported 99,010/100,756
+literal declarations and exited 1. The two additions to the 1,744
+parent findings were `rational_span` and `control_storage`. Verified
+the module prose in all 46 referenced source files flagged by the
+changed-file scan, including the explicit path of `point_queries.rs`,
+against the integrated private Rustdoc inventory. This leaves the
+wider semantic and configuration audit open.
+
+Local evidence branch `rustdoc-homogeneous-control-storage-20261222` at
+`0006440312abfc1ffb6d3569b4d3034812ffd08b` retains `docs/evidence/2026-12-22-homogeneous-control-storage`
+(92 files, 2,258,778 bytes, digest `0683ff89c87e2c3c2594ce7e6b6097a936bd1d9ddcff554dc87d5e1750497347`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -51539,9 +51608,11 @@ the cap area fallbacks in `crates/hyperbrep/src/topology/measure.rs`
 and verify how resource blockers reach nonnative line cuts.
 Check required scalar storage on cold signed integer misses and
 other arithmetic results with fresh owner or limb allocations.
-Follow cold homogeneous curve controls into de Boor derivatives,
-split nets and projected plane curves. Check the remaining allocations
-in tensor coefficient conversion. Trace projective mesh scratch buffers
+Trace projected plane curves and the owned rational net clones in
+`geometry/curve_curve.rs`, including the dispatch guards. Check storage
+in Greville coordinate preparation, selected tensor coefficient conversion
+and curve reversal. Revisit resource precedence when revolution queries
+combine an unavailable family with an exhausted span builder. Trace projective mesh scratch buffers
 and position transfer into the mesh owner.
 Check interior networks without rim anchors, coincident spatial
 points on different charts, and cuts combining interior crossings
