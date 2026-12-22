@@ -5148,23 +5148,11 @@ mod tests {
     use crate::geometry::SurfaceExactData;
     use crate::{EdgeUseId, ModelCounts, SolidPointLocation};
 
-    /// Compare independently derived scalar expectations under the test
-    /// oracle policy, leaving production admission on strict predicates.
-    fn compare_reals(
-        left: &Real,
-        right: &Real,
-        _policy: hyperlimit::PredicatePolicy,
-    ) -> hyperlimit::PredicateOutcome<std::cmp::Ordering> {
-        hyperlimit::compare_reals(left, right, crate::TEST_ORACLE_PREDICATES)
-    }
-
-    /// Compare spatial points with the same independent test policy.
-    fn point3_equal(
-        left: &Point3,
-        right: &Point3,
-        _policy: hyperlimit::PredicatePolicy,
-    ) -> hyperlimit::PredicateOutcome<bool> {
-        hyperlimit::point3_equal(left, right, crate::TEST_ORACLE_PREDICATES)
+    /// A local comparison helper must honor the requested scalar and
+    /// point policies, including strict rechecks after finite refinement.
+    #[test]
+    fn predicate_policy_is_explicit() {
+        crate::check_test_predicate_policies(compare_reals, point3_equal);
     }
 
     /// Represent a small integer fixture exactly.
@@ -7162,8 +7150,8 @@ mod tests {
         assert_shell(&nurbs, &nurbs_faces, crate::SurfaceKind::Nurbs);
     }
 
-    /// Split a circular edge at an exact angle and check the resulting pcurve intervals in
-    /// the wire.
+    /// Split the first quarter at π/4 and check both directions of the
+    /// endpoint correspondence on each fragment before and after replay.
     #[test]
     fn exact_edge_split_inverts_angular_sweep_without_projection() {
         let mut builder = ArenaModelBuilder::new();
@@ -7252,18 +7240,20 @@ mod tests {
             .pcurve(model.edge_use(source_use).unwrap().pcurve())
             .unwrap();
         let split_parameter_point = source_pcurve.point_at(&rational_parameter).unwrap();
-        assert_eq!(
-            compare_reals(
-                split_parameter_point.coordinates().unwrap().x(),
-                &(r(2).sqrt().unwrap()),
-                crate::STRICT_PREDICATES
-            )
-            .value(),
-            Some(std::cmp::Ordering::Equal)
-        );
-
+        let coordinates = split_parameter_point.coordinates().unwrap();
+        for coordinate in [coordinates.x(), coordinates.y()] {
+            assert_eq!(
+                compare_reals(
+                    coordinate,
+                    &(r(2).sqrt().unwrap()),
+                    crate::STRICT_PREDICATES
+                )
+                .value(),
+                Some(std::cmp::Ordering::Equal)
+            );
+        }
         let (split_model, split) = model
-            .split_edge(EdgeId::from_index(0).unwrap(), (split_angle).into())
+            .split_edge(EdgeId::from_index(0).unwrap(), split_angle.clone().into())
             .unwrap();
         assert_eq!(split_model.wire(wire).unwrap().edge_uses().len(), 5);
         assert_eq!(
@@ -7276,13 +7266,33 @@ mod tests {
             Some(std::cmp::Ordering::Equal)
         );
         assert_eq!(split.edge_uses.len(), 1);
-        crate::ImportedModel::from_json(
+        let decoded = crate::ImportedModel::from_json(
             &split_model.to_json().unwrap(),
             &crate::ArchiveLimits::default(),
         )
         .unwrap()
         .validate()
         .unwrap();
+        let (first, second) = split.edge_uses[0];
+        for result in [&split_model, &decoded] {
+            assert_eq!(
+                &result.wire(wire).unwrap().edge_uses()[..2],
+                &[first, second]
+            );
+            for (use_id, start, end) in [
+                (first, &Real::zero(), &split_angle),
+                (second, &split_angle, &quarter),
+            ] {
+                for (local, angle) in [(Real::zero(), start), (Real::one(), end)] {
+                    let local = crate::Parameter::from_real(local);
+                    let angle = crate::Parameter::from_real(angle.clone());
+                    let forward = result.edge_parameter_at(use_id, &local).unwrap();
+                    let inverse = result.pcurve_parameter_at(use_id, &angle).unwrap();
+                    assert_eq!(forward.compare(&angle).unwrap(), std::cmp::Ordering::Equal);
+                    assert_eq!(inverse.compare(&local).unwrap(), std::cmp::Ordering::Equal);
+                }
+            }
+        }
     }
 
     /// Preserve solid measures across shared edge subdivisions on planar and analytic
@@ -7501,8 +7511,8 @@ mod tests {
         );
     }
 
-    /// Check periodic face counts, summed area, ring volume and material locations around
-    /// the central opening.
+    /// Check periodic faces and the central opening of a ring torus.
+    /// Recheck its area and volume after reflection and archive validation.
     #[test]
     fn torus_uses_native_periodic_patches_and_exact_analytic_queries() {
         let (model, solid) = torus(r(3), r(1)).unwrap();
@@ -7530,19 +7540,22 @@ mod tests {
             .value(),
             Some(std::cmp::Ordering::Equal)
         );
-        let total_area = model
-            .faces()
-            .map(|(face, _)| model.face_area(face).unwrap())
-            .fold(Real::zero(), |sum, area| sum + area);
-        assert_eq!(
-            compare_reals(
-                &total_area,
-                &(r(12) * Real::pi() * Real::pi()),
-                crate::STRICT_PREDICATES
-            )
-            .value(),
-            Some(std::cmp::Ordering::Equal)
-        );
+        let check_area = |model: &ArenaModel| {
+            let total_area = model
+                .faces()
+                .map(|(face, _)| model.face_area(face).unwrap())
+                .fold(Real::zero(), |sum, area| sum + area);
+            assert_eq!(
+                compare_reals(
+                    &total_area,
+                    &(r(12) * Real::pi() * Real::pi()),
+                    crate::STRICT_PREDICATES
+                )
+                .value(),
+                Some(std::cmp::Ordering::Equal)
+            );
+        };
+        check_area(&model);
         let first_face = crate::FaceId::from_index(0).unwrap();
         let quarter = (Real::pi() / r(2)).unwrap();
         let expected_face_area = &quarter * (r(3) * &quarter + Real::one());
@@ -7555,19 +7568,7 @@ mod tests {
             .value(),
             Some(std::cmp::Ordering::Equal)
         );
-        let total_area = model
-            .faces()
-            .map(|(face, _)| model.face_area(face).unwrap())
-            .fold(Real::zero(), |sum, area| sum + area);
-        assert_eq!(
-            compare_reals(
-                &total_area,
-                &(r(12) * Real::pi() * Real::pi()),
-                crate::STRICT_PREDICATES
-            )
-            .value(),
-            Some(std::cmp::Ordering::Equal)
-        );
+        check_area(&model);
         for (point, expected) in [
             (p(3, 0, 0), SolidPointLocation::Inside),
             (p(4, 0, 0), SolidPointLocation::Boundary),
@@ -7612,6 +7613,7 @@ mod tests {
             .value(),
             Some(std::cmp::Ordering::Equal)
         );
+        check_area(&decoded);
     }
 
     /// Revolve a polygon and check its periodic topology, measures and radial membership
@@ -8413,8 +8415,8 @@ mod tests {
         );
     }
 
-    /// Compare degree-nine weights 1 through 512 in geometric progression to a unit-weight
-    /// reparameterization.
+    /// Check the degree-nine revolution against its integrated volume and
+    /// the unit-weight meridian. Revalidate the weighted profile on replay.
     #[test]
     fn revolution_path_measures_arbitrary_degree_split_weight_profile() {
         let cp = |x, y| CurvePoint2::new(r(x), r(y));
@@ -8460,6 +8462,15 @@ mod tests {
         let (model, solid) = revolve_path(&profile(rational)).unwrap();
         let (reference, reference_solid) = revolve_path(&profile(polynomial_equivalent)).unwrap();
         let expected_volume = reference.solid_volume(reference_solid).unwrap();
+        // Weights 2^i reparameterize the polynomial by s = 2t/(1+t).
+        // Integrate π (x(s)^2 − 4) z′(s) over [0, 1]. Each product
+        // B_i^9 B_j^9 B_k^8 integrates to the three binomial factors
+        // divided by 27 times binom(26, i+j+k).
+        let integrated = (r(313_304_418) * Real::pi() / r(5_311_735)).unwrap();
+        assert_eq!(
+            compare_reals(&expected_volume, &integrated, crate::STRICT_PREDICATES).value(),
+            Some(std::cmp::Ordering::Equal)
+        );
         assert_eq!(
             compare_reals(
                 &model.solid_volume(solid).unwrap(),
@@ -8932,6 +8943,32 @@ mod tests {
             revolve_contour(&circle_profile(1, 1)).unwrap_err(),
             ConstructionError::ProfileCrossesRevolutionAxis
         );
+
+        // Move both seams to radius one. The left semicircle touches
+        // the axis in its interior for radius one and crosses it twice
+        // for radius two. Neither event is visible at the endpoints.
+        for radius in [1, 2] {
+            let top = CurvePoint2::new(r(1), r(radius));
+            let bottom = CurvePoint2::new(r(1), r(-radius));
+            let center = CurvePoint2::new(r(1), r(0));
+            let contour = Contour2::try_new(vec![
+                Segment2::Arc(
+                    CircularArc2::try_from_center(
+                        top.clone(),
+                        bottom.clone(),
+                        center.clone(),
+                        false,
+                    )
+                    .unwrap(),
+                ),
+                Segment2::Arc(CircularArc2::try_from_center(bottom, top, center, false).unwrap()),
+            ])
+            .unwrap();
+            assert_eq!(
+                revolve_contour(&contour).unwrap_err(),
+                ConstructionError::ProfileCrossesRevolutionAxis
+            );
+        }
     }
 
     /// Upper half disk with two quarter arcs and a diameter, traversed
@@ -9144,8 +9181,8 @@ mod tests {
         );
     }
 
-    /// Accept a bound obtained by adding two exact units and check its equality to the
-    /// integer two.
+    /// Accept an exact sum as an upper bound. Two distinct expressions
+    /// for π + e give the same bound and cannot enclose positive width.
     #[test]
     fn cuboid_accepts_representation_distinct_certified_bounds() {
         let two = Real::from(1) + Real::from(1);
@@ -9161,6 +9198,22 @@ mod tests {
             Point3::new(two, Real::from(3), Real::from(4)),
         )
         .unwrap();
+
+        let left = Real::pi() + Real::e();
+        let right = Real::e() + Real::pi();
+        assert_ne!(left, right);
+        let upper = Point3::new(right, r(3), r(4));
+        let (model, solid) = cuboid(Point3::origin(), upper.clone()).unwrap();
+        assert_eq!(
+            model
+                .classify_point(solid, &Point3::new(left.clone(), r(1), r(1)))
+                .unwrap(),
+            SolidPointLocation::Boundary
+        );
+        assert_eq!(
+            cuboid(Point3::new(left, r(0), r(0)), upper).unwrap_err(),
+            ConstructionError::InvalidBounds(Axis::X)
+        );
     }
 
     /// Check transformed box counts, bounds and volume under the supplied affine map.
@@ -9414,14 +9467,19 @@ mod tests {
             SolidPointLocation::Inside
         );
         let json = edited.to_json().unwrap();
+        let rebuilt = crate::ImportedModel::from_json(&json, &crate::ArchiveLimits::default())
+            .unwrap()
+            .validate()
+            .unwrap();
+        assert_eq!(rebuilt.to_json().unwrap(), json);
         assert_eq!(
-            crate::ImportedModel::from_json(&json, &crate::ArchiveLimits::default())
-                .unwrap()
-                .validate()
-                .unwrap()
-                .to_json()
-                .unwrap(),
-            json
+            compare_reals(
+                &rebuilt.solid_volume(solid).unwrap(),
+                &Real::one(),
+                crate::STRICT_PREDICATES
+            )
+            .value(),
+            Some(std::cmp::Ordering::Equal)
         );
     }
 
@@ -9472,14 +9530,19 @@ mod tests {
             Some(std::cmp::Ordering::Equal)
         );
         let json = edited.to_json().unwrap();
+        let rebuilt = crate::ImportedModel::from_json(&json, &crate::ArchiveLimits::default())
+            .unwrap()
+            .validate()
+            .unwrap();
+        assert_eq!(rebuilt.to_json().unwrap(), json);
         assert_eq!(
-            crate::ImportedModel::from_json(&json, &crate::ArchiveLimits::default())
-                .unwrap()
-                .validate()
-                .unwrap()
-                .to_json()
-                .unwrap(),
-            json
+            compare_reals(
+                &rebuilt.solid_volume(solid).unwrap(),
+                &Real::one(),
+                crate::STRICT_PREDICATES
+            )
+            .value(),
+            Some(std::cmp::Ordering::Equal)
         );
     }
 
@@ -9585,7 +9648,7 @@ mod tests {
             .value(),
             Some(std::cmp::Ordering::Equal)
         );
-        crate::ImportedModel::from_json(
+        let rebuilt = crate::ImportedModel::from_json(
             &model.to_json().unwrap(),
             &crate::ArchiveLimits::default(),
         )
@@ -9593,6 +9656,16 @@ mod tests {
         .validate()
         .unwrap();
 
+        for result in [&model, &rebuilt] {
+            let mut domains = result
+                .curves()
+                .filter(|(_, curve)| curve.kind() == crate::Curve3Kind::Nurbs)
+                .map(|(_, curve)| curve.domain().try_real_endpoints().unwrap());
+            for _ in 0..2 {
+                assert_eq!(domains.next(), Some((&r(2), &r(5))));
+            }
+            assert_eq!(domains.next(), None);
+        }
         assert!(matches!(
             extrusion_patch(profile.clone(), Vector3::x(), r(2), r(2)),
             Err(ConstructionError::Build(BuildError::Geometry(
@@ -10881,7 +10954,24 @@ mod tests {
                 z_max: Real::from(6),
             },
         ];
-        extrude_with_voids(&outer, Real::zero(), Real::from(10), &separated).unwrap();
+        let (model, solid) =
+            extrude_with_voids(&outer, Real::zero(), Real::from(10), &separated).unwrap();
+        assert_eq!(model.solid_volume(solid).unwrap(), r(984));
+        let middle = (r(7) / r(2)).unwrap();
+        for (z, expected) in [
+            (r(2), SolidPointLocation::Outside),
+            (r(3), SolidPointLocation::Boundary),
+            (middle, SolidPointLocation::Inside),
+            (r(4), SolidPointLocation::Boundary),
+            (r(5), SolidPointLocation::Outside),
+        ] {
+            assert_eq!(
+                model
+                    .classify_point(solid, &Point3::new(r(3), r(3), z))
+                    .unwrap(),
+                expected
+            );
+        }
 
         let touching = [
             separated[0].clone(),
@@ -10891,22 +10981,25 @@ mod tests {
                 z_max: Real::from(6),
             },
         ];
-        assert!(matches!(
-            extrude_with_voids(&outer, Real::zero(), Real::from(10), &touching),
-            Err(ConstructionError::Build(
-                BuildError::IntersectingVoidShells { .. }
-            ))
-        ));
+        assert_eq!(
+            extrude_with_voids(&outer, Real::zero(), Real::from(10), &touching).unwrap_err(),
+            ConstructionError::Build(BuildError::IntersectingVoidShells {
+                first: crate::ShellId::from_index(1).unwrap(),
+                second: crate::ShellId::from_index(2).unwrap(),
+            })
+        );
 
         let outside = [ExtrusionVoid {
             profile,
             z_min: Real::zero(),
             z_max: Real::from(3),
         }];
-        assert!(matches!(
-            extrude_with_voids(&outer, Real::zero(), Real::from(10), &outside),
-            Err(ConstructionError::Build(BuildError::VoidShellOutside(_)))
-        ));
+        assert_eq!(
+            extrude_with_voids(&outer, Real::zero(), Real::from(10), &outside).unwrap_err(),
+            ConstructionError::Build(BuildError::VoidShellOutside(
+                crate::ShellId::from_index(1).unwrap()
+            ))
+        );
     }
 
     /// Distinguish a polygon with too few vertices from a crossing loop.

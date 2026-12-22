@@ -65,11 +65,62 @@ mod meshing;
 /// ```
 pub const STRICT_PREDICATES: hyperlimit::PredicatePolicy = hyperlimit::PredicatePolicy::STRICT;
 
-/// Explicit finite-refinement policy for test oracles that compare independently
-/// constructed representations of the same mathematical value.
+/// Exercise the predicates in scope at a test call site. The angle
+/// addition identity gives a mathematical zero that currently needs a
+/// terminal approximation. Neither that receipt nor the warmed expression
+/// may authorize a later strict equality. The parameter API must also
+/// propagate the unresolved comparison with its original diagnosis.
 #[cfg(test)]
-pub(crate) const TEST_ORACLE_PREDICATES: hyperlimit::PredicatePolicy =
-    hyperlimit::PredicatePolicy::APPROXIMATE_512;
+#[track_caller]
+fn check_test_predicate_policies(
+    compare: fn(
+        &Real,
+        &Real,
+        hyperlimit::PredicatePolicy,
+    ) -> hyperlimit::PredicateOutcome<std::cmp::Ordering>,
+    equal: fn(&Point3, &Point3, hyperlimit::PredicatePolicy) -> hyperlimit::PredicateOutcome<bool>,
+) {
+    use hyperlimit::{Certainty, PredicateOutcome};
+    let zero = (Real::e() + Real::one()).sin()
+        - Real::e().sin() * Real::one().cos()
+        - Real::e().cos() * Real::one().sin();
+    let point = Point3::new(zero.clone(), Real::zero(), Real::zero());
+    let origin = Point3::origin();
+    let strict = || {
+        let PredicateOutcome::Unknown { needed, stage } =
+            compare(&zero, &Real::zero(), STRICT_PREDICATES)
+        else {
+            panic!("strict scalar comparison unexpectedly decided the angle identity");
+        };
+        assert_eq!(
+            Parameter::from_real(zero.clone()).compare(&Parameter::from_real(Real::zero())),
+            Err(GeometryError::PredicateUnresolved { needed, stage })
+        );
+        assert!(matches!(
+            equal(&point, &origin, STRICT_PREDICATES),
+            PredicateOutcome::Unknown { .. }
+        ));
+    };
+    let approximate = hyperlimit::PredicatePolicy::APPROXIMATE_512;
+    strict();
+    assert!(matches!(
+        compare(&zero, &Real::zero(), approximate),
+        PredicateOutcome::Decided {
+            value: std::cmp::Ordering::Equal,
+            certainty: Certainty::Approximate,
+            ..
+        }
+    ));
+    assert!(matches!(
+        equal(&point, &origin, approximate),
+        PredicateOutcome::Decided {
+            value: true,
+            certainty: Certainty::Approximate,
+            ..
+        }
+    ));
+    strict();
+}
 
 /// Carry zero, one or several selected solids into the model-bound result.
 pub(crate) use boolean_kernel::ArenaBooleanResult;

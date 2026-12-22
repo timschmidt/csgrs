@@ -11843,10 +11843,110 @@ mod tests {
         Point3::new(r(x), r(y), r(z))
     }
 
-    /// Require decided spatial equality under the test oracle policy.
+    /// Require a certified match on every represented coordinate.
+    #[track_caller]
     fn assert_points_equal(left: &Point3, right: &Point3) {
+        let result = point3_equal(left, right, crate::STRICT_PREDICATES);
+        assert!(
+            matches!(
+                result,
+                PredicateOutcome::Decided {
+                    value: true,
+                    certainty: hyperlimit::Certainty::Exact | hyperlimit::Certainty::Filtered,
+                    ..
+                }
+            ),
+            "{result:?}"
+        );
+    }
+
+    /// The two fixture latitudes have distinct points at longitude zero.
+    /// Match both to the independently checked aligned pair in either order,
+    /// so a missing or repeated circle cannot pass the per-circle checks.
+    #[track_caller]
+    fn assert_mirrored_latitudes(
+        aligned: &[SurfaceIntersectionCurve],
+        mirrored: &[SurfaceIntersectionCurve],
+    ) {
+        assert_eq!(aligned.len(), 2);
+        assert_eq!(mirrored.len(), 2);
+        let first = aligned[0].curve().start().unwrap();
+        let second = aligned[1].curve().start().unwrap();
+        assert!(!points_equal(&first, &second).unwrap());
+        let a = mirrored[0].curve().start().unwrap();
+        let b = mirrored[1].curve().start().unwrap();
+        if points_equal(&first, &a).unwrap() {
+            assert_points_equal(&second, &b);
+        } else {
+            assert_points_equal(&second, &a);
+            assert_points_equal(&first, &b);
+        }
+    }
+
+    /// Check an entire reversed latitude and the original non-cardinal sample.
+    /// A native circle and a constant-v trace on these surfaces both have
+    /// the form C + A cos(t) + B sin(t) when u = τ − t. Values at 0 and π
+    /// determine C and A, then π/2 determines B. Compare those coefficients
+    /// through strict point checks. Direct comparison of sin(τ − t) with
+    /// −sin(t) can remain undecided, so the sample is a separate numerical check.
+    #[track_caller]
+    fn assert_mirrored_circle(
+        surface: &Surface,
+        pcurve: &SurfaceIntersectionPcurve,
+        curve: &Curve3,
+        sample: &Real,
+    ) {
+        assert!(matches!(
+            surface.kind(),
+            SurfaceKind::Sphere | SurfaceKind::Cylinder | SurfaceKind::Torus
+        ));
+        assert_eq!(curve.kind(), Curve3Kind::CircleArc);
+        assert!(matches!(
+            pcurve.mapping,
+            SurfaceIntersectionPcurveMapping::TensorIsoV { .. }
+        ));
+        let SurfaceParameterDomain::Periodic { period, .. } = surface.domain().u() else {
+            panic!("the azimuth must be periodic");
+        };
+        let tau = Real::tau();
+        for (actual, expected) in [
+            (period, &tau),
+            (&pcurve.source_scale, &-Real::one()),
+            (&pcurve.source_offset, &tau),
+            (pcurve.domain.represented_start().unwrap(), &Real::zero()),
+            (pcurve.domain.represented_end().unwrap(), &tau),
+            (curve.domain().represented_start().unwrap(), &Real::zero()),
+            (curve.domain().represented_end().unwrap(), &tau),
+        ] {
+            assert_eq!(
+                compare_reals(actual, expected, crate::STRICT_PREDICATES).value(),
+                Some(Ordering::Equal)
+            );
+        }
+        let on_surface = |t: &Real| {
+            let uv =
+                represented_test_surface_parameter(pcurve.point_at(&t.clone().into()).unwrap());
+            assert_eq!(
+                compare_reals(&uv.x, &(&tau - t), crate::STRICT_PREDICATES).value(),
+                Some(Ordering::Equal)
+            );
+            surface.evaluate_real(&uv).unwrap()
+        };
+        for t in [
+            Real::zero(),
+            Real::pi(),
+            (Real::pi() / r(2)).unwrap(),
+            tau.clone(),
+        ] {
+            assert_points_equal(&on_surface(&t), &curve.evaluate_real(&t).unwrap());
+        }
         assert_eq!(
-            point3_equal(left, right, crate::TEST_ORACLE_PREDICATES).value(),
+            point3_equal(
+                &on_surface(sample),
+                &curve.evaluate_real(sample).unwrap(),
+                hyperlimit::PredicatePolicy::APPROXIMATE_512
+            )
+            .value(),
             Some(true)
         );
     }
@@ -18181,24 +18281,14 @@ mod tests {
         else {
             panic!("mirrored coaxial cylinder parameters must retain both circles");
         };
-        assert_eq!(mirrored_circles.len(), 2);
+        assert_mirrored_latitudes(&circles, &mirrored_circles);
         let mirrored_parameter = q(1, 3);
         for mirrored_circle in &mirrored_circles {
-            let spatial = mirrored_circle
-                .curve()
-                .evaluate_real(&mirrored_parameter)
-                .unwrap();
-            assert_points_equal(
-                &mirrored_cylinder
-                    .evaluate_real(
-                        &mirrored_circle
-                            .second_pcurve()
-                            .point_at(&Real::clone(&mirrored_parameter).into())
-                            .map(crate::geometry::represented_test_surface_parameter)
-                            .unwrap(),
-                    )
-                    .unwrap(),
-                &spatial,
+            assert_mirrored_circle(
+                &mirrored_cylinder,
+                mirrored_circle.second_pcurve(),
+                mirrored_circle.curve(),
+                &mirrored_parameter,
             );
             let cylinder_pcurve = mirrored_circle.second_pcurve().materialize().unwrap();
             assert_eq!(
@@ -18532,18 +18622,11 @@ mod tests {
             &Real::zero()
         );
         let parameter = q(2, 3);
-        let spatial = mirrored_circle.curve().evaluate_real(&parameter).unwrap();
-        assert_points_equal(
-            &mirrored_centered
-                .evaluate_real(
-                    &mirrored_circle
-                        .first_pcurve()
-                        .point_at(&Real::clone(&parameter).into())
-                        .map(crate::geometry::represented_test_surface_parameter)
-                        .unwrap(),
-                )
-                .unwrap(),
-            &spatial,
+        assert_mirrored_circle(
+            &mirrored_centered,
+            mirrored_circle.first_pcurve(),
+            mirrored_circle.curve(),
+            &parameter,
         );
     }
 
@@ -18648,18 +18731,11 @@ mod tests {
             &Real::zero()
         );
         let parameter = q(1, 4);
-        let spatial = mirrored_circle.curve().evaluate_real(&parameter).unwrap();
-        assert_points_equal(
-            &mirrored_cylinder
-                .evaluate_real(
-                    &mirrored_circle
-                        .first_pcurve()
-                        .point_at(&Real::clone(&parameter).into())
-                        .map(crate::geometry::represented_test_surface_parameter)
-                        .unwrap(),
-                )
-                .unwrap(),
-            &spatial,
+        assert_mirrored_circle(
+            &mirrored_cylinder,
+            mirrored_circle.first_pcurve(),
+            mirrored_circle.curve(),
+            &parameter,
         );
         let off_axis =
             Surface::cylinder(p(1, 0, 1), Vector3::x(), Vector3::y(), Vector3::z(), r(3)).unwrap();
@@ -19117,6 +19193,7 @@ mod tests {
         else {
             panic!("mirrored coaxial torus frames must retain both pcurves");
         };
+        assert_mirrored_latitudes(&circles, &mirrored_circles);
         for circle in &mirrored_circles {
             let second_pcurve = circle.second_pcurve().materialize().unwrap();
             assert_eq!(
@@ -19138,17 +19215,11 @@ mod tests {
                 &Real::zero()
             );
             let parameter = q(2, 3);
-            assert_points_equal(
-                &mirrored
-                    .evaluate_real(
-                        &circle
-                            .second_pcurve()
-                            .point_at(&Real::clone(&parameter).into())
-                            .map(crate::geometry::represented_test_surface_parameter)
-                            .unwrap(),
-                    )
-                    .unwrap(),
-                &circle.curve().evaluate_real(&parameter).unwrap(),
+            assert_mirrored_circle(
+                &mirrored,
+                circle.second_pcurve(),
+                circle.curve(),
+                &parameter,
             );
         }
 
@@ -19307,6 +19378,7 @@ mod tests {
         else {
             panic!("mirrored sphere/torus frames must retain both pcurves");
         };
+        assert_mirrored_latitudes(&circles, &mirrored_circles);
         for circle in mirrored_circles {
             let torus_pcurve = circle.second_pcurve().materialize().unwrap();
             assert_eq!(
@@ -19328,17 +19400,11 @@ mod tests {
                 &Real::zero()
             );
             let parameter = q(5, 7);
-            assert_points_equal(
-                &mirrored
-                    .evaluate_real(
-                        &circle
-                            .second_pcurve()
-                            .point_at(&Real::clone(&parameter).into())
-                            .map(crate::geometry::represented_test_surface_parameter)
-                            .unwrap(),
-                    )
-                    .unwrap(),
-                &circle.curve().evaluate_real(&parameter).unwrap(),
+            assert_mirrored_circle(
+                &mirrored,
+                circle.second_pcurve(),
+                circle.curve(),
+                &parameter,
             );
         }
 
@@ -19536,6 +19602,7 @@ mod tests {
         else {
             panic!("mirrored cylinder/torus frames must retain both pcurves");
         };
+        assert_mirrored_latitudes(&circles, &mirrored_circles);
         for circle in mirrored_circles {
             let torus_pcurve = circle.second_pcurve().materialize().unwrap();
             assert_eq!(
@@ -19557,17 +19624,11 @@ mod tests {
                 &Real::zero()
             );
             let parameter = q(6, 7);
-            assert_points_equal(
-                &mirrored
-                    .evaluate_real(
-                        &circle
-                            .second_pcurve()
-                            .point_at(&Real::clone(&parameter).into())
-                            .map(crate::geometry::represented_test_surface_parameter)
-                            .unwrap(),
-                    )
-                    .unwrap(),
-                &circle.curve().evaluate_real(&parameter).unwrap(),
+            assert_mirrored_circle(
+                &mirrored,
+                circle.second_pcurve(),
+                circle.curve(),
+                &parameter,
             );
         }
 
@@ -19761,6 +19822,7 @@ mod tests {
         else {
             panic!("mirrored cone/torus frames must retain both pcurves");
         };
+        assert_mirrored_latitudes(&circles, &mirrored_circles);
         for circle in mirrored_circles {
             let torus_pcurve = circle.second_pcurve().materialize().unwrap();
             assert_eq!(
@@ -19782,17 +19844,11 @@ mod tests {
                 &Real::zero()
             );
             let parameter = q(6, 7);
-            assert_points_equal(
-                &mirrored
-                    .evaluate_real(
-                        &circle
-                            .second_pcurve()
-                            .point_at(&Real::clone(&parameter).into())
-                            .map(crate::geometry::represented_test_surface_parameter)
-                            .unwrap(),
-                    )
-                    .unwrap(),
-                &circle.curve().evaluate_real(&parameter).unwrap(),
+            assert_mirrored_circle(
+                &mirrored,
+                circle.second_pcurve(),
+                circle.curve(),
+                &parameter,
             );
         }
 

@@ -53135,6 +53135,75 @@ Local evidence branch `rustdoc-prism-cap-storage-20261222` at
 `ad44f8d47445952240fb6fc4ca85d3893d571318` retains `docs/evidence/2026-12-22-prism-cap-storage`
 (501 files, 115,791,805 bytes, digest `697af10c5aef020f657da89bbb8f0506181f80f787763a4a5f6889b86878adb3`).
 
+## Strict test predicates and mirrored circles (22 December 2026)
+
+At `d9ff90a50` the existing 102 debug construction tests and 225
+focused release tests passed. Six private HyperBREP wrappers still
+discarded their policy argument. Each of three new tests failed when
+a strict request reached the finite terminal. Removed the wrappers
+and shared approximate constant. The in-scope scalar and point
+predicates now receive the requested policy. Exercise the angle
+addition identity from Hyperlimit before and after an explicit
+approximate receipt. Check that `Parameter::compare` preserves the
+unresolved predicate's need and stage. All Rust changes are confined
+to tests and their documentation (P5, P6, P8, P9, P15, P17–P20,
+P35–P37).
+
+The diagnostic run observed 1,500 comparisons at 406 wrapper call
+sites. All agreed in value and exact certainty. One positive volume
+comparison went from refined to structural on the second evaluation.
+These sequential probes share warmed expressions. Of 482 geometry
+point checks at 277 sites, 12 at seven sites needed approximation.
+Requiring certified equality exposed seven failures on reversed
+longitudes. The equivalent lift through `−t` also failed.
+
+For the fixture spheres, cylinders and tori check a native circle
+against a fixed-v trace, including the period, domains and
+`u = τ − t`. Both maps have form `C + A cos(t) + B sin(t)`.
+Strict equality at zero and π determines C and A, then π/2 determines
+B. Check the seam at τ and pair distinct latitudes in either order.
+Keep the original non-cardinal evaluations as separate numerical
+checks. Direct strict comparison there can still be undecided.
+
+Finished reading the embedded tests in
+`crates/hyperbrep/src/construction.rs` from
+`tensor_patch_builders_certify_complete_exact_boundary_images`
+through `planar_path_nesting_preserves_generated_offset_endpoints`.
+Reviewed the affected helpers and callers in `lib.rs`,
+`boolean_kernel.rs`, `topology/tests.rs`, `geometry.rs`,
+`geometry/pcurve.rs`, `parameter.rs`, topology edge splitting,
+correspondence and queries, and Hyperlimit predicate ordering.
+These are partial file reviews. Extended checks for both split
+coordinates and correspondence directions, reflected torus area,
+equal bounds with distinct expressions, cap volume and NURBS
+domains on replay, internal meridian contacts and crossings, and
+material between stacked cavities. For the degree-nine meridian,
+weights 2ⁱ induce the reparameterization `s = 2t/(1+t)`.
+Bernstein convolution and power expansion independently give
+`π ∫ (x² − 4) z′ ds = 313304418 π / 5311735` over the unit interval.
+
+Passed all 664 HyperBREP library tests in debug and release, 637
+without default features, 38 focused WASI tests, nine doctests,
+14 native revolution and reflected chart integration tests and
+nine Hyperlimit regressions. Formatting, affected Clippy and
+diff checks passed. Full workflows were waived.
+
+Checked ordinary full and minimal private Rustdoc and the expanded
+all-feature test build. All 664 tests had documentation. The 427
+public pages passed link checks and 404 public derived methods passed.
+Of 870 private derived methods, 61 compiler-generated
+`Eq::assert_fields_are_eq` entries still lack inline prose. Verified
+the separate generated notes and matching anchors. For the five
+edited files 1,498 of 1,571 parsed items have direct literal prose.
+The rest use module file documentation. Repository inventory found
+99,241 of 100,992 direct, all 1,247 block locals documented, 1,748
+module paths resolving to 1,444 files with inner prose and three
+README inclusions. Repository-wide semantic review remains open.
+
+Local evidence branch `rustdoc-strict-test-predicates-20261222` at
+`bd5a3a3b011278addf858bc79723cb79e1be95eb` retains `docs/evidence/2026-12-22-strict-test-predicates`
+(139 files, 5,346,892 bytes, digest `e2d8e4ab0dc3d2a46cf700bfa075f209b7ecd84320234e811374b6362182719e`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -53153,8 +53222,9 @@ reflected spheres and spline patches across linked clients.
 Separate construction
 from measurement and classification for the cylinder, frustum
 and torus timings.
-Continue the embedded construction test review from
-`tensor_patch_builders_certify_complete_exact_boundary_images`.
+Trace strict comparisons of mirrored longitude through Hyperreal's
+trigonometric reductions. Check that a certified angular relation can
+survive a non-cardinal chart lift without relying on a finite terminal.
 Check the cost of Sturm fallback as frame degree increases.
 Review fallback orientation diagnostics outside the certified ring
 torus grid. Check longer spherical band chains and measure repeated

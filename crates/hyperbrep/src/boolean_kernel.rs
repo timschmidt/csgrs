@@ -7455,23 +7455,11 @@ mod tests {
         assert_eq!(selected_void_candidate(Ok(()), forbidden), Ok(true));
     }
 
-    /// Compare independently constructed scalar expectations under the
-    /// test oracle policy. Production admission remains strict.
-    fn compare_reals(
-        left: &Real,
-        right: &Real,
-        _policy: hyperlimit::PredicatePolicy,
-    ) -> hyperlimit::PredicateOutcome<Ordering> {
-        hyperlimit::compare_reals(left, right, crate::TEST_ORACLE_PREDICATES)
-    }
-
-    /// Compare spatial test expectations under the same oracle policy.
-    fn point3_equal(
-        left: &Point3,
-        right: &Point3,
-        _policy: hyperlimit::PredicatePolicy,
-    ) -> hyperlimit::PredicateOutcome<bool> {
-        hyperlimit::point3_equal(left, right, crate::TEST_ORACLE_PREDICATES)
+    /// A local comparison helper must honor the requested scalar and
+    /// point policies, including strict rechecks after finite refinement.
+    #[test]
+    fn predicate_policy_is_explicit() {
+        crate::check_test_predicate_policies(compare_reals, point3_equal);
     }
 
     /// Lift integer fixture coordinates without an intervening float.
@@ -9559,7 +9547,7 @@ mod tests {
     }
 
     /// Require at least one result solid and compare the sum of certified component
-    /// volumes with the integer expectation under the test oracle policy.
+    /// volumes with the integer expectation under strict predicates.
     fn assert_volume(result: ArenaBooleanResult, expected: i32) {
         let (model, solids) = match result {
             ArenaBooleanResult::Solid { model, solid } => (model, vec![solid]),
@@ -9937,7 +9925,7 @@ mod tests {
             .map(|(face, _)| model.face_area(face).unwrap())
             .fold(Real::zero(), |sum, face_area| sum + face_area);
         assert_eq!(
-            compare_reals(&area, &expected_area, crate::TEST_ORACLE_PREDICATES).value(),
+            compare_reals(&area, &expected_area, crate::STRICT_PREDICATES).value(),
             Some(Ordering::Equal)
         );
         for (point, location) in [

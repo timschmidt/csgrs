@@ -4,24 +4,11 @@ use super::*;
 use hypercurve::{CircularArc2, Curve2, LineSeg2, Point2 as CurvePoint2};
 use hyperlattice::Vector3;
 
-/// Compare independently constructed scalar expectations with the test oracle policy,
-/// ignoring the supplied policy. Production decisions remain strict.
-fn compare_reals(
-    left: &Real,
-    right: &Real,
-    _policy: hyperlimit::PredicatePolicy,
-) -> hyperlimit::PredicateOutcome<std::cmp::Ordering> {
-    hyperlimit::compare_reals(left, right, crate::TEST_ORACLE_PREDICATES)
-}
-
-/// Use the test oracle policy to compare an evaluated spatial point with an
-/// independently mapped face point. The supplied policy is ignored.
-fn point3_equal(
-    left: &Point3,
-    right: &Point3,
-    _policy: hyperlimit::PredicatePolicy,
-) -> hyperlimit::PredicateOutcome<bool> {
-    hyperlimit::point3_equal(left, right, crate::TEST_ORACLE_PREDICATES)
+/// A local comparison helper must honor the requested scalar and
+/// point policies, including strict rechecks after finite refinement.
+#[test]
+fn predicate_policy_is_explicit() {
+    crate::check_test_predicate_policies(compare_reals, point3_equal);
 }
 
 /// Lift a signed fixture integer exactly into scalar arithmetic.
