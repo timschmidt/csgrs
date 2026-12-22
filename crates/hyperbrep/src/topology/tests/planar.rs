@@ -395,3 +395,234 @@ fn builder_orphan_report_retry() {
     let (builder, expected) = stage();
     assert_eq!(builder.finish().unwrap_err().into_errors(), expected);
 }
+
+/// Refuse each carrier and both vertex tables before issuing their first
+/// IDs. The isolated records must still be addressable after publication.
+#[test]
+fn staging_geometry_retry() {
+    let mut builder = ArenaModelBuilder::new();
+    let mut vertex = || builder.vertex(p(0, 0, 0).into());
+    exhausted(with_refused_reservation::<Vertex, _>(0, &mut vertex));
+    exhausted(with_refused_reservation::<Vec<EdgeId>, _>(0, &mut vertex));
+    let start = vertex().unwrap();
+    assert_eq!(start.index(), 0);
+    assert_eq!(builder.vertex_edges.len(), 1);
+
+    let mut curve = || builder.curve(Curve3::line(p(0, 0, 0), p(2, 0, 0)).unwrap());
+    exhausted(with_refused_reservation::<Curve3, _>(0, &mut curve));
+    let line = curve().unwrap();
+    let mut pcurve = || {
+        builder.pcurve(Pcurve::new(Curve2::from(
+            LineSeg2::try_new(uv(0, 0), uv(2, 0)).unwrap(),
+        )))
+    };
+    exhausted(with_refused_reservation::<Pcurve, _>(0, &mut pcurve));
+    let chart = pcurve().unwrap();
+    let mut surface =
+        || builder.surface(Surface::plane(p(0, 0, 0), Vector3::x(), Vector3::y()).unwrap());
+    exhausted(with_refused_reservation::<Surface, _>(0, &mut surface));
+    let plane = surface().unwrap();
+
+    assert_eq!([line.index(), chart.index(), plane.index()], [0; 3]);
+    let model = builder.finish().unwrap();
+    assert!(model.edges_at_vertex(start).unwrap().is_empty());
+    assert!(model.curve(line).is_some());
+    assert!(model.pcurve(chart).is_some());
+    assert!(model.surface(plane).is_some());
+}
+
+/// Refuse each growing table while restoring the third side of a triangle.
+/// Preserve the first two sides, including the links at both endpoints.
+#[test]
+fn staging_incidence_retry() {
+    let mut builder = ArenaModelBuilder::new();
+    let (face, [first, second, third]) = add_planar_triangle(&mut builder);
+    let usage = builder.edge_uses.pop().unwrap();
+    let owner = builder.edge_use_wire.pop().unwrap().unwrap();
+    let mut uses = builder.edge_uses_by_edge.pop().unwrap();
+    let last = uses.pop().unwrap();
+    let edge = builder.edges.pop().unwrap();
+    for vertex in [edge.start, edge.end] {
+        let edges = &mut builder.vertex_edges[vertex.index()];
+        assert_eq!(edges.pop(), Some(third));
+        edges.shrink_to_fit();
+    }
+    builder.edges.shrink_to_fit();
+    builder.edge_uses_by_edge.shrink_to_fit();
+    let mut restore = || builder.edge(edge.start, edge.end, edge.curve, edge.domain.clone());
+    exhausted(with_refused_reservation::<Edge, _>(0, &mut restore));
+    exhausted(with_refused_reservation::<Vec<EdgeUseId>, _>(
+        0,
+        &mut restore,
+    ));
+    exhausted(with_refused_reservation::<EdgeId, _>(0, &mut restore));
+    exhausted(with_refused_reservation::<EdgeId, _>(1, &mut restore));
+    assert_eq!(builder.edges.len(), 2);
+    assert_eq!(builder.edge_uses_by_edge.len(), 2);
+    assert_eq!(builder.vertex_edges[edge.start.index()], [second]);
+    assert_eq!(builder.vertex_edges[edge.end.index()], [first]);
+    assert_eq!(
+        builder
+            .edge(edge.start, edge.end, edge.curve, edge.domain)
+            .unwrap(),
+        third
+    );
+
+    builder.edge_uses.shrink_to_fit();
+    builder.edge_use_wire.shrink_to_fit();
+    let mut restore = || {
+        builder.edge_use(
+            third,
+            usage.direction,
+            usage.pcurve,
+            usage.parameter_correspondence.clone(),
+        )
+    };
+    exhausted(with_refused_reservation::<EdgeUse, _>(0, &mut restore));
+    exhausted(with_refused_reservation::<Option<WireId>, _>(
+        0,
+        &mut restore,
+    ));
+    exhausted(with_refused_reservation::<EdgeUseId, _>(0, &mut restore));
+    assert_eq!(restore().unwrap(), last);
+    assert_eq!(builder.edge_use_wire.len(), 3);
+    assert_eq!(builder.edge_use_wire[last.index()].replace(owner), None);
+    builder.shell(vec![face]).unwrap();
+    let model = builder.finish().unwrap();
+    assert_eq!(model.edges_at_vertex(edge.start).unwrap(), [second, third]);
+    assert_eq!(model.edges_at_vertex(edge.end).unwrap(), [first, third]);
+    assert_eq!(model.uses_of_edge(third).unwrap(), [last]);
+    assert_eq!(model.wire_of_edge_use(last), Some(owner));
+    assert_eq!(model.face_area(face).unwrap(), r(3));
+    assert_eq!(
+        model.revalidated().unwrap().to_json().unwrap(),
+        model.to_json().unwrap()
+    );
+}
+
+/// Reject a half-period before requesting space. A complete circle
+/// occupies exactly one incidence slot at its common endpoint.
+#[test]
+fn staging_periodic_retry() {
+    let mut builder = ArenaModelBuilder::new();
+    let seam = builder.vertex(p(2, 0, 0).into()).unwrap();
+    let circle = builder
+        .curve(
+            Curve3::circle_arc(
+                p(0, 0, 0),
+                Vector3::x(),
+                Vector3::y(),
+                r(2),
+                Real::zero(),
+                Real::tau(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let mut close = |end| {
+        builder.edge(
+            seam,
+            seam,
+            circle,
+            ParameterDomain::new(Real::zero(), end).unwrap().into(),
+        )
+    };
+    exhausted(with_refused_reservation::<EdgeId, _>(0, || {
+        assert_eq!(close(Real::pi()), Err(BuildError::ClosedEdgePeriodMismatch));
+        close(Real::tau())
+    }));
+    let edge = close(Real::tau()).unwrap();
+    assert_eq!(edge.index(), 0);
+    let model = builder.finish().unwrap();
+    assert_eq!(model.edges_at_vertex(seam).unwrap(), [edge]);
+    assert!(model.uses_of_edge(edge).unwrap().is_empty());
+}
+
+/// A single curved chart makes line stitching inapplicable, even if
+/// earlier uses are straight. Deny the next eligible wire's scratch space.
+#[test]
+fn staging_mixed_wire_retry() {
+    let mut builder = ArenaModelBuilder::new();
+    let mixed = add_planar_wire(&mut builder, &[(0, 0), (2, 0), (0, 2)]);
+    let straight = add_planar_wire(&mut builder, &[(4, 0), (6, 0), (4, 2)]);
+    let lines = builder.wires.pop().unwrap().edge_uses;
+    let uses = builder.wires.pop().unwrap().edge_uses;
+    builder.wire_face.clear();
+    builder.edge_use_wire.fill(None);
+
+    // Elevate the last side without changing its image or linear parameter.
+    let last = builder.edge_uses[uses[2].index()].pcurve;
+    builder.pcurves[last.index()] = Pcurve::new(Curve2::from(QuadraticBezier2::new(
+        uv(0, 2),
+        uv(0, 1),
+        uv(0, 0),
+    )));
+    exhausted(with_refused_reservation::<Pcurve, _>(0, || {
+        assert_eq!(
+            builder
+                .wire_with_simplicity_certificate(uses, true)
+                .unwrap(),
+            mixed
+        );
+        builder.wire_with_simplicity_certificate(lines.clone(), true)
+    }));
+    assert!(builder.pcurves[last.index()].line_segment().is_none());
+    assert!(
+        lines
+            .iter()
+            .all(|id| builder.edge_use_wire[id.index()].is_none())
+    );
+    assert_eq!(
+        builder
+            .wire_with_simplicity_certificate(lines, true)
+            .unwrap(),
+        straight
+    );
+}
+
+/// Inject an inconsistent private certificate with a collapsed last
+/// line. Even the first carrier must retain its original proof object.
+#[test]
+fn staging_wire_rewrite_retry() {
+    let mut builder = ArenaModelBuilder::new();
+    let id = add_planar_wire(&mut builder, &[(0, 0), (2, 0), (0, 2)]);
+    let uses = builder.wires.pop().unwrap().edge_uses;
+    builder.wire_face.clear();
+    builder.edge_use_wire.fill(None);
+    let last = builder.edge_uses[uses[2].index()].pcurve;
+    let original = std::mem::replace(
+        &mut builder.pcurves[last.index()],
+        Pcurve::new(Curve2::from(LineSeg2::new_unchecked(uv(0, 2), uv(0, 2)))),
+    );
+    let before = builder.pcurves.clone();
+    assert_eq!(
+        builder.wire_with_simplicity_certificate(uses.clone(), true),
+        Err(BuildError::Geometry(
+            GeometryError::PlanarCurveConstruction(hypercurve::CurveError::ZeroLengthLine)
+        ))
+    );
+    assert!(builder.wires.is_empty() && builder.wire_face.is_empty());
+    assert!(builder.edge_use_wire.iter().all(Option::is_none));
+    for (old, current) in before.iter().zip(&builder.pcurves) {
+        assert!(std::ptr::eq(
+            old.line_segment().unwrap(),
+            current.line_segment().unwrap()
+        ));
+    }
+    builder.pcurves[last.index()] = original;
+    assert_eq!(
+        builder
+            .wire_with_simplicity_certificate(uses, true)
+            .unwrap(),
+        id
+    );
+    let surface = builder
+        .surface(Surface::plane(p(0, 0, 0), Vector3::x(), Vector3::y()).unwrap())
+        .unwrap();
+    let face = builder
+        .face(surface, Orientation::Forward, id, Vec::new())
+        .unwrap();
+    builder.shell(vec![face]).unwrap();
+    let model = builder.finish().unwrap();
+    assert_eq!(model.face_area(face).unwrap(), r(2));
+}

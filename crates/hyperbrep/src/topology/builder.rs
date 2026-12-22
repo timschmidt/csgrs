@@ -37,50 +37,57 @@ impl ArenaModelBuilder {
     }
 
     /// Stage a fresh vertex, preserving the selected point even if it has
-    /// no scalar coordinates. Equal points receive distinct IDs.
+    /// no scalar coordinates. Equal points receive distinct IDs. Reserve
+    /// both the point and its empty adjacency list before issuing the ID.
     pub fn vertex(&mut self, point: GeometricPoint3) -> Result<VertexId, BuildError> {
         crate::context::strict(|| {
             let id = VertexId::from_index(self.vertices.len())
                 .ok_or(BuildError::CapacityExceeded(EntityKind::Vertex))?;
+            reserve_geometry_slot(&mut self.vertices)?;
+            reserve_geometry_slot(&mut self.vertex_edges)?;
             self.vertices.push(Vertex { point });
             self.vertex_edges.push(Vec::new());
             Ok(id)
         })
     }
 
-    /// Adds an immutable spatial curve.
+    /// Retain the spatial carrier independently of any edge trim.
+    /// A refused slot leaves the next curve ID available.
     pub fn curve(&mut self, curve: Curve3) -> Result<Curve3Id, BuildError> {
         crate::context::strict(|| {
             let id = Curve3Id::from_index(self.curves.len())
                 .ok_or(BuildError::CapacityExceeded(EntityKind::Curve3))?;
-            self.curves.push(curve);
+            push_geometry(&mut self.curves, curve)?;
             Ok(id)
         })
     }
 
-    /// Adds an immutable face-local pcurve.
+    /// Retain the chart curve for later image validation. A refused
+    /// slot consumes no ID and leaves existing bindings intact.
     pub fn pcurve(&mut self, pcurve: Pcurve) -> Result<PcurveId, BuildError> {
         crate::context::strict(|| {
             let id = PcurveId::from_index(self.pcurves.len())
                 .ok_or(BuildError::CapacityExceeded(EntityKind::Pcurve))?;
-            self.pcurves.push(pcurve);
+            push_geometry(&mut self.pcurves, pcurve)?;
             Ok(id)
         })
     }
 
-    /// Adds an immutable parameterized surface.
+    /// Retain the parameterized support independently of its face trims.
+    /// A refused slot leaves the next surface ID available.
     pub fn surface(&mut self, surface: Surface) -> Result<SurfaceId, BuildError> {
         crate::context::strict(|| {
             let id = SurfaceId::from_index(self.surfaces.len())
                 .ok_or(BuildError::CapacityExceeded(EntityKind::Surface))?;
-            self.surfaces.push(surface);
+            push_geometry(&mut self.surfaces, surface)?;
             Ok(id)
         })
     }
 
     /// Check the carrier at both trim parameters before staging the edge.
     /// A single vertex can occupy both ends only for one full period of a
-    /// recognized regular angular curve.
+    /// recognized regular angular curve. A storage refusal leaves both
+    /// endpoint lists unchanged.
     pub fn edge(
         &mut self,
         start: VertexId,
@@ -96,7 +103,8 @@ impl ArenaModelBuilder {
     /// Stage an edge and register it once at each distinct endpoint.
     /// Only an existing proof for these vertices, carrier and trim permits
     /// skipping endpoint evaluation. References and loop periods are always
-    /// checked. Unknown carriers for closed edges fail explicitly.
+    /// checked. Unknown carriers for closed edges fail explicitly. Reserve
+    /// the record, use list and distinct endpoint links before appending.
     pub(crate) fn edge_with_endpoint_certificate(
         &mut self,
         start: VertexId,
@@ -144,6 +152,12 @@ impl ArenaModelBuilder {
 
         let id = EdgeId::from_index(self.edges.len())
             .ok_or(BuildError::CapacityExceeded(EntityKind::Edge))?;
+        reserve_geometry_slot(&mut self.edges)?;
+        reserve_geometry_slot(&mut self.edge_uses_by_edge)?;
+        reserve_geometry_slot(&mut self.vertex_edges[start.index()])?;
+        if end != start {
+            reserve_geometry_slot(&mut self.vertex_edges[end.index()])?;
+        }
         self.edges.push(Edge {
             start,
             end,
@@ -161,6 +175,7 @@ impl ArenaModelBuilder {
 
     /// Bind a pcurve and parameter map to a directed edge occurrence.
     /// A later face supplies the support needed to check image agreement.
+    /// A storage refusal leaves the edge's use list unchanged.
     pub fn edge_use(
         &mut self,
         edge: EdgeId,
@@ -182,6 +197,7 @@ impl ArenaModelBuilder {
     /// Register the use in reverse incidence and leave its wire unset.
     /// An inherited proof must cover the complete image under the same
     /// surface and parameter correspondence. Both IDs must already resolve.
+    /// Reserve all three slots before changing any of the lists.
     pub(crate) fn edge_use_with_image_certificate(
         &mut self,
         edge: EdgeId,
@@ -194,6 +210,9 @@ impl ArenaModelBuilder {
         self.pcurve_ref(pcurve)?;
         let id = EdgeUseId::from_index(self.edge_uses.len())
             .ok_or(BuildError::CapacityExceeded(EntityKind::EdgeUse))?;
+        reserve_geometry_slot(&mut self.edge_uses)?;
+        reserve_geometry_slot(&mut self.edge_use_wire)?;
+        reserve_geometry_slot(&mut self.edge_uses_by_edge[edge.index()])?;
         self.edge_uses.push(EdgeUse {
             edge,
             direction,
@@ -212,14 +231,58 @@ impl ArenaModelBuilder {
         crate::context::strict(|| self.wire_with_simplicity_certificate(edge_uses, false))
     }
 
+    /// Reuse the next start at each internal joint of a proven cycle.
+    /// Keep the final endpoint in its original chart. The caller has
+    /// checked the use IDs and must know each joint coincides in UV.
+    /// A mixed cycle or any shared pcurve keeps all its original carriers.
+    /// Validate every chord before replacing the first one.
+    fn join_certified_lines(&mut self, uses: &[EdgeUseId]) -> Result<(), BuildError> {
+        let pcurve = |id: &EdgeUseId| self.edge_uses[id.index()].pcurve;
+        for id in uses {
+            if self.pcurve_ref(pcurve(id))?.line_segment().is_none() {
+                return Ok(());
+            }
+        }
+        for id in uses {
+            let key = pcurve(id);
+            if self
+                .edge_uses
+                .iter()
+                .filter(|usage| usage.pcurve == key)
+                .nth(1)
+                .is_some()
+            {
+                return Ok(());
+            }
+        }
+
+        let line = |id: &EdgeUseId| {
+            self.pcurves[pcurve(id).index()]
+                .line_segment()
+                .expect("checked line")
+        };
+        let mut joined = reserved_geometry_buffer(uses.len())?;
+        for (index, id) in uses.iter().enumerate() {
+            let current = line(id);
+            let end = uses
+                .get(index + 1)
+                .map_or_else(|| current.end(), |next| line(next).start());
+            let segment = LineSeg2::try_new(current.start().clone(), end.clone())
+                .map_err(GeometryError::from)?;
+            joined.push(Pcurve::new(Curve2::from(segment)));
+        }
+        for (id, replacement) in uses.iter().zip(joined) {
+            self.pcurves[pcurve(id).index()] = replacement;
+        }
+        Ok(())
+    }
+
     /// Check ownership and directed connectivity even for a proven loop.
     /// A trusted caller must establish the chart orientation and simplicity
-    /// and, for an outer loop, nesting of its holes. For unshared line
-    /// pcurves, reuse the next start at each internal joint. This relies on
-    /// the caller's proof that the endpoints coincide. A line construction
-    /// error can leave earlier pcurves rewritten in this staging arena.
-    /// Reserve the wire and its reverse incidence before any rewrite.
-    /// Refused staging buffers leave every use unclaimed.
+    /// and, for an outer loop, nesting of its holes. Joining unshared
+    /// line pcurves relies on a proof of coincident chart endpoints.
+    /// Storage or line construction failure leaves the original chart
+    /// curves intact and every candidate use unclaimed.
     pub(crate) fn wire_with_simplicity_certificate(
         &mut self,
         edge_uses: Vec<EdgeUseId>,
@@ -238,6 +301,7 @@ impl ArenaModelBuilder {
                 return Err(BuildError::EdgeUseAlreadyOwned(*edge_use));
             }
         }
+        drop(unique);
         for (index, pair) in edge_uses.windows(2).enumerate() {
             let (_, first_end) = self.directed_vertices(pair[0])?;
             let (second_start, _) = self.directed_vertices(pair[1])?;
@@ -256,37 +320,7 @@ impl ArenaModelBuilder {
         reserve_geometry_slot(&mut self.wires)?;
         reserve_geometry_slot(&mut self.wire_face)?;
         if simplicity_certificate {
-            let mut line_pcurves = Vec::new();
-            for &edge_use in &edge_uses {
-                let pcurve = self.edge_use_ref(edge_use)?.pcurve;
-                let Some(line) = self.pcurve_ref(pcurve)?.line_segment() else {
-                    break;
-                };
-                if line_pcurves.is_empty() {
-                    line_pcurves = reserved_geometry_buffer(edge_uses.len())?;
-                }
-                line_pcurves.push((pcurve, line.start().clone(), line.end().clone()));
-            }
-            if line_pcurves.len() == edge_uses.len() {
-                let uniquely_owned = line_pcurves.iter().all(|(pcurve, _, _)| {
-                    self.edge_uses
-                        .iter()
-                        .filter(|edge_use| edge_use.pcurve == *pcurve)
-                        .count()
-                        == 1
-                });
-                if uniquely_owned {
-                    for (index, (pcurve, start, original_end)) in line_pcurves.iter().enumerate() {
-                        let end = line_pcurves
-                            .get(index + 1)
-                            .map_or(original_end, |(_, start, _)| start);
-                        self.pcurves[pcurve.index()] = Pcurve::new(Curve2::from(
-                            LineSeg2::try_new(start.clone(), end.clone())
-                                .map_err(GeometryError::from)?,
-                        ));
-                    }
-                }
-            }
+            self.join_certified_lines(&edge_uses)?;
         }
 
         for edge_use in &edge_uses {

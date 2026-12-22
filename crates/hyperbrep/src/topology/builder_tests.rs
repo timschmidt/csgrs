@@ -417,7 +417,7 @@ fn transfer_selected_dependencies_and_replay() {
     }
 }
 
-/// Refuse a wire, a shell and the returned IDs during disjoint union.
+/// Refuse reverse incidence, a wire, a shell and the returned IDs during disjoint union.
 /// Neither operand nor its proofs may be consumed by a failed attempt.
 #[test]
 fn transfer_disjoint_union_storage_retry() {
@@ -427,6 +427,9 @@ fn transfer_disjoint_union_storage_retry() {
     let run = || crate::boolean::union(&a, &b);
     for result in [
         with_refused_reservation::<EdgeUseId, _>(0, run),
+        // One incidence list for each of the first box's twelve edges
+        // before remapping its first wire.
+        with_refused_reservation::<EdgeUseId, _>(12, run),
         with_refused_reservation::<FaceId, _>(0, run),
         with_refused_reservation::<SolidId, _>(0, run),
     ] {
@@ -474,7 +477,7 @@ fn transfer_wire_storage_retry() {
         with_refused_reservation::<EdgeUseId, _>(0, &mut run),
         with_refused_reservation::<Wire, _>(0, &mut run),
         with_refused_reservation::<Option<FaceId>, _>(0, &mut run),
-        with_refused_reservation::<(PcurveId, CurvePoint2, CurvePoint2), _>(0, &mut run),
+        with_refused_reservation::<Pcurve, _>(0, &mut run),
     ] {
         assert_eq!(
             result,

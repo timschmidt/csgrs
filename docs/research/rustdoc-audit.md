@@ -52612,15 +52612,76 @@ Local evidence branch `rustdoc-topology-builder-storage-20261222` at
 `da4fd94eb92a90e02767661cfcda485507e08526` retains `docs/evidence/2026-12-22-topology-builder-storage`
 (188 files, 23,914,151 bytes, digest `bc54e8c9501f0fe316e815d65ec3ec8719536a415aa8b08bdfc78516aeb00c5f`).
 
+## Topology incidence and certified line wires (22 December 2026)
+
+At `254fc69f6`, checked HyperBREP P5, P6, P15, P18–P20, P35
+and P36 for single-record staging, transfer and boundary replay.
+Reviewed the construction keys and public calls through edge uses in
+`crates/hyperbrep/src/ownership/staging.rs`, the corresponding
+geometry and incidence tables through wire insertion in
+`crates/hyperbrep/src/topology/builder.rs` and their consumers in
+transfer, profile extrusion and Boolean reconstruction. The tests
+exercise distinct vertices, one periodic seam, affine line charts
+and a mixed loop with a degree-elevated straight side.
+
+Three tests exposed missing checks for vertex, edge and reverse
+incidence storage. Reserve the carrier, record and any associated
+lists before changing lengths. A resource error can leave spare
+capacity. The next ID and existing incidence stay intact. A recognized
+regular angular loop must still span a full period and appears once at
+the seam. Edge uses retain their direction and correspondence. Image
+validation still needs a supporting surface.
+
+Two more failures in `crates/hyperbrep/src/topology/tests/planar.rs`
+exposed an unnecessary allocation after the first line of a mixed loop
+and partial chart replacement on an inconsistent private certificate.
+Check native line eligibility and sharing before allocating. Stage
+new pcurve handles in traversal order and install them only after
+every chord succeeds. Keep the closing endpoint in its original chart.
+The check still relies on the caller's proof of coincident internal
+joints. It can scan the entire use arena for each line.
+
+Retained the original wire mapping and compaction failures in
+`crates/hyperbrep/src/topology/builder_tests.rs` and
+`crates/hyperbrep/src/topology/edit/boundary/tests.rs`. Also checked
+the distinct errors from isolated carrier validation, subdivision
+replay and trace collection. The optimized allocator refused twelve
+individual public staging requests under each enclosing policy.
+All 24 attempts reported numeric exhaustion and allowed retry on the
+same builder with the expected adjacency, area and native bytes.
+This covers checked arena growth. It gives no general guarantee about
+allocation inside a geometric construction or a shared pointer.
+See [cost comparisons](feature-tradeoffs.md#topology-incidence-and-certified-line-wires-22-december-2026).
+
+Passed 620 optimized and 243 focused debug unit tests, 76 without
+defaults, 95 on WASI, nine doctests, 81 downstream I/O tests and
+169 distinct integration cases in both debug and release across
+17 HyperBREP targets. Excluded repeated child results. Formatting,
+Clippy with warnings denied, private and public Rustdoc with all
+features and without defaults, fields, HTML and links passed.
+Reviewed all five new test descriptions and checked 620 documented
+expanded tests. The ordinary private pages still omit prose on
+61 generated equality checks. Verified each in the generated
+companion. All 147 declarations in the five affected files have
+literal prose. The repository scan found 99,129 of 100,877 literal
+declarations and all 1,245 block locals. Resolved 1,745 modules to
+1,441 documented files and verified three README inclusions.
+Complete workflows were waived. Repository-wide semantic review
+remains open.
+
+Local evidence branch `rustdoc-topology-incidence-storage-20261222` at
+`f4095358fee4dcc976aff52c48734721e1309b2a` retains `docs/evidence/2026-12-22-topology-incidence-storage`
+(235 files, 35,175,856 bytes, digest `688104c625a1e18a5848823f8715db0edf3a650664e3931a9c06c0d7cfca44d2`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
 Check private and generated bindings separately from the named item
 inventory.
-Check allocation failures before vertex, curve, pcurve, surface,
-edge and directed-use insertion, including the reverse links at
-both endpoints in `crates/hyperbrep/src/topology/builder.rs`.
-Review mixed line and curve scratch space, proof copies from borrowed
+Review the cost of checking chart sharing in
+`crates/hyperbrep/src/topology/builder.rs` over many small wires.
+Follow retained line support and parameter lineage across certified
+joint reconstruction. Check proof copies from borrowed
 source models in `crates/hyperbrep/src/topology/transfer.rs` and
 construction-side shell lists. Check how a heavily shared edge affects
 many small shell queries over the same staging arena.

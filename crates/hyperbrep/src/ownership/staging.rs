@@ -60,10 +60,11 @@ construction_key!(SolidKey, SolidId, Solid);
 ///
 /// Foreign keys are rejected before any staging mutation. Finishing consumes
 /// the builder and publishes an immutable model after complete validation.
-/// A refused buffer for resolved keys, face or shell ownership,
-/// solid records or their proofs reports numeric exhaustion through
-/// [`BuildError::Geometry`] before any ownership changes. These
-/// reservations do not bound the total memory used by validation.
+/// Staging checks room for new records, reverse links, resolved keys
+/// and solid proofs before changing incidence or ownership. A refused
+/// reservation reports numeric exhaustion through [`BuildError::Geometry`].
+/// Earlier keys remain valid. A retry can reuse any capacity already
+/// reserved. These checks do not bound memory used by geometry or validation.
 #[derive(Debug)]
 pub struct ModelBuilder {
     /// Mutable arenas and validation state used to stage geometry and topology.
@@ -105,28 +106,32 @@ impl ModelBuilder {
         crate::reservation::collect_geometry(keys.iter().map(|key| self.resolve(key)))
     }
 
-    /// Adds an exact vertex.
+    /// Stage an exact point with an empty list of incident edges. Even
+    /// coincident points get distinct keys. Reuse the key to share a vertex.
     pub fn vertex(&mut self, point: GeometricPoint3) -> Result<VertexKey, BuildError> {
         self.inner.vertex(point).map(|id| VertexKey {
             scope: self.scope.clone(),
             id,
         })
     }
-    /// Adds an immutable spatial curve.
+    /// Stage a spatial carrier. Each edge using this key supplies its own
+    /// trim and endpoint keys.
     pub fn curve(&mut self, curve: Curve3) -> Result<Curve3Key, BuildError> {
         self.inner.curve(curve).map(|id| Curve3Key {
             scope: self.scope.clone(),
             id,
         })
     }
-    /// Adds an immutable face-local pcurve.
+    /// Retain a face-local curve in its own parameter chart. A directed
+    /// use binds it to a spatial edge and a parameter correspondence.
     pub fn pcurve(&mut self, pcurve: Pcurve) -> Result<PcurveKey, BuildError> {
         self.inner.pcurve(pcurve).map(|id| PcurveKey {
             scope: self.scope.clone(),
             id,
         })
     }
-    /// Adds an immutable support surface.
+    /// Retain a parameterized support. Faces using this key supply their
+    /// orientation and any trimming wires.
     pub fn surface(&mut self, surface: Surface) -> Result<SurfaceKey, BuildError> {
         self.inner.surface(surface).map(|id| SurfaceKey {
             scope: self.scope.clone(),
@@ -137,12 +142,14 @@ impl ModelBuilder {
     ///
     /// A proved disagreement identifies the offending endpoint. A refused
     /// comparison preserves the geometry error and leaves the builder
-    /// unchanged so the caller can retry with more work.
+    /// unchanged so the caller can retry with more work. A refused
+    /// reservation leaves the incident edges of both vertices unchanged.
     ///
     /// A circle, ellipse, or retained rotation spanning exactly one period may
     /// use the same vertex at both endpoints. A retained invertible affine image
     /// inherits that periodicity. Other carriers with a shared endpoint return
-    /// [`BuildError::UnsupportedClosedEdge`].
+    /// [`BuildError::UnsupportedClosedEdge`]. A closed edge appears once
+    /// in the shared vertex's list of incident edges.
     pub fn edge(
         &mut self,
         start: &VertexKey,
@@ -164,7 +171,8 @@ impl ModelBuilder {
     }
     /// Stage a directed occurrence of a shared edge with its pcurve and
     /// parameter map. The containing face supplies the surface for image
-    /// validation. Each occurrence must belong to exactly one wire.
+    /// validation. Each occurrence must belong to exactly one wire by
+    /// publication. Storage failure leaves the edge's list of uses intact.
     pub fn edge_use(
         &mut self,
         edge: &EdgeKey,

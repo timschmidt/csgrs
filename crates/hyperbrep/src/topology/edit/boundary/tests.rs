@@ -617,10 +617,19 @@ fn boundary_reservation_retry() {
         )
     };
     use crate::reservation::with_refused_reservation;
+    // The isolated image validator stages its carrier before collecting
+    // the proved trace. Preserve the error from that temporary builder.
+    assert_eq!(
+        with_refused_reservation::<Curve3, _>(0, run).unwrap_err(),
+        TopologyEditError::Build(BuildError::Geometry(GeometryError::Numeric(
+            hyperreal::Problem::Exhausted
+        )))
+    );
+    assert_eq!(model.to_json().unwrap(), original);
     for result in [
         with_refused_reservation::<ArenaBoundaryTraceOverlap, _>(0, run),
         with_refused_reservation::<ArenaBoundaryTraceOverlap, _>(1, run),
-        with_refused_reservation::<Curve3, _>(0, run),
+        with_refused_reservation::<Curve3, _>(1, run),
         with_refused_reservation::<ArenaFaceTracePartition, _>(0, run),
         with_refused_reservation::<ArenaFaceTracePartition, _>(1, run),
     ] {
@@ -1116,13 +1125,20 @@ fn bridge_record_reservation_retry() {
     };
     check(with_refused_reservation::<(WireId, WireId), _>(0, run).unwrap_err());
     check(with_refused_reservation::<WireId, _>(0, run).unwrap_err());
-    check(with_refused_reservation::<Option<WireId>, _>(0, run).unwrap_err());
+    // Each of six subdivisions grows the use owners at 1, 5 and 9
+    // entries. The last four also reach 17 before wire compaction.
+    check_replay_refusals::<Option<WireId>, _>(&model, 0..22, run);
+    check(with_refused_reservation::<Option<WireId>, _>(22, run).unwrap_err());
     // Subdivisions replay wire storage before compaction.
     check_replay_refusals::<Wire, _>(&model, 0..6, run);
     check(with_refused_reservation::<Wire, _>(6, run).unwrap_err());
     check(with_refused_reservation::<[EdgeUseId; 2], _>(0, run).unwrap_err());
     check(with_refused_reservation::<ArenaFaceTracePartition, _>(0, run).unwrap_err());
-    check(with_refused_reservation::<Curve3, _>(2, run).unwrap_err());
+    // The replayed carriers precede the three bridge trace arrays.
+    check_replay_refusals::<Curve3, _>(&model, 0..22, run);
+    for skip in 22..25 {
+        check(with_refused_reservation::<Curve3, _>(skip, run).unwrap_err());
+    }
     check(with_refused_reservation::<ArenaSurfaceCurveFaceSplit, _>(2, run).unwrap_err());
     check(with_refused_reservation::<(ArenaModel, ArenaModel), _>(2, run).unwrap_err());
     // Six subdivisions copy shell members and commit wire owners.
@@ -1682,7 +1698,10 @@ fn planar_crossing_storage_retry() {
     check(with_refused_reservation::<FaceId, _>(9, run).unwrap_err());
     check(with_refused_reservation::<(usize, LineSeg2), _>(0, run).unwrap_err());
     check(with_refused_reservation::<ArenaFaceTracePartition, _>(0, run).unwrap_err());
-    check(with_refused_reservation::<Curve3, _>(1, run).unwrap_err());
+    // Three subdivisions between the first and second segment lists.
+    check(with_refused_reservation::<Curve3, _>(0, run).unwrap_err());
+    check_replay_refusals::<Curve3, _>(&model, 1..8, run);
+    check(with_refused_reservation::<Curve3, _>(8, run).unwrap_err());
     check(with_refused_reservation::<Real, _>(0, run).unwrap_err());
     check(with_refused_reservation::<ArenaSurfaceCurveFaceSplit, _>(1, run).unwrap_err());
     check(with_refused_reservation::<(ArenaModel, ArenaModel), _>(1, run).unwrap_err());

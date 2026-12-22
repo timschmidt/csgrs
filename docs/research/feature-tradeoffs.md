@@ -14,6 +14,47 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Topology incidence and certified line wires (22 December 2026)
+
+Keep [checked carrier staging and atomic wire construction](rustdoc-audit.md#topology-incidence-and-certified-line-wires-22-december-2026).
+A refusal now leaves every reverse link intact, even at the second
+endpoint. A malformed final chord leaves the previous carriers in
+place. Skip replacement storage for mixed or shared charts. Store
+completed handles in the checked scratch array. An intermediate
+version storing full line segments increased requested bytes in
+eight of 23 workloads.
+
+Compared with `254fc69f6` on Linux x86-64, optimized HyperBREP with
+all features under both enclosing policies. Native outputs and warm
+dispatch traces matched. For each call, requested bytes fell by
+768 for multi-body union, 2,688 for difference, 1,536 for intersection,
+352 for stitching, 640 for partition and 160, 80 and 160 for box,
+cylinder and torus subdivision. Stitching saved one allocation and
+partition saved two. The other 15 workloads matched. Extruding
+4, 16, 64 and 128 consecutive integer points on the parabola
+closed by a chord saved 96 requested bytes per side. Verified
+the complete archives and height-three volumes. Peak live and
+retained growth matched in these observations. Replacements can
+keep old and new curves live together during staging. These
+measurements exclude allocator overhead, stack and RSS.
+
+Across ten development probes, linked text changed by −16 to
++3,380 bytes. The two benchmark binaries grew by 2,104 bytes of
+text each. All 64 kernel checksums and nine analytic similarity
+outcomes and receipts matched. Similarity saved 101,216 requested
+bytes across the clipped void matrix and ten requests on selected
+cycles. Recheck staging costs at release. The median of 22 warm
+timing changes was −1.71% with counting, +2.18% without counting
+and +1.55% when reversing run order on another core. That repeat
+ranged from +0.93% to +4.77%, highest for the small sphere.
+The first kernel runs varied substantially with concurrent work.
+The paired median changed by +67.92%, then by +0.59% with cores
+exchanged. After the other builds finished, repeating these two
+comparisons gave +0.17% and +0.38%.
+Treat the small constructor slowdown as an open cost of the
+checked failure paths. Separate the cost of growth checks from
+chart sharing and reconstruction on longer profiles.
+
 ### Topology builder ownership and proof tables (22 December 2026)
 
 Keep [checked topology admission and commit](rustdoc-audit.md#topology-builder-ownership-and-proof-tables-22-december-2026).
