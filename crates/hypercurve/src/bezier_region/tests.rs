@@ -1577,13 +1577,10 @@ fn boundary_tangent_does_not_assign_a_direction_to_a_stationary_endpoint() {
     }
 }
 
-/// Mixed weights decline the line hull proof but admit a clockwise major circle.
-/// A denied promotion in the same operation must survive both the recognizer
-/// and its materialized offset consumer. A fresh budget recovers radius two.
-#[test]
-fn native_circle_fallback_preserves_exhaustion_and_recovers_the_major_arc() {
-    use hypersolve::work_budget::{consume, with_budget};
-    let curve = BezierSubcurve2::RationalQuadratic(
+/// The negative middle weight selects the clockwise three-quarter
+/// turn from (1,0) to (0,1) on the unit circle.
+fn clockwise_major_arc_chart() -> BezierSubcurve2 {
+    BezierSubcurve2::RationalQuadratic(
         RationalQuadraticBezier2::try_unit_end_weights(
             p(1, 0),
             p(1, 1),
@@ -1591,7 +1588,16 @@ fn native_circle_fallback_preserves_exhaustion_and_recovers_the_major_arc() {
             -Real::from(2).sqrt().unwrap() * q(1, 2),
         )
         .unwrap(),
-    );
+    )
+}
+
+/// Mixed weights decline the line hull proof but admit a clockwise major circle.
+/// A denied promotion in the same operation must survive both the recognizer
+/// and its materialized offset consumer. A fresh budget recovers radius two.
+#[test]
+fn native_circle_fallback_preserves_exhaustion_and_recovers_the_major_arc() {
+    use hypersolve::work_budget::{consume, with_budget};
+    let curve = clockwise_major_arc_chart();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let denied = with_budget(crate::WorkBudget::ZERO, || {
             consume(crate::WorkKind::AlgebraicPromotion, 1).unwrap_err();
@@ -1633,6 +1639,314 @@ fn native_circle_fallback_preserves_exhaustion_and_recovers_the_major_arc() {
             span.offset_end.same_point(&p(0, 2).into(), &policy),
             Classification::Decided(true)
         );
+    }
+}
+
+/// A native line needs one fragment and one span. A clockwise major
+/// arc needs three rational pieces. Refused storage at these points must
+/// block publication even though the supports are already certified.
+#[test]
+fn regular_offset_native_fragments_require_storage() {
+    let source = LineSeg2::try_new(p(0, 0), p(2, 0)).unwrap();
+    let line = BezierSubcurve2::Quadratic(QuadraticBezier2::from_line_segment(source));
+    let arc = clockwise_major_arc_chart();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for (curve, slots, skip, count) in [(&line, 1, 0, 1), (&line, 1, 1, 1), (&arc, 3, 0, 3)] {
+            let query = || exact_offset_spans_from_materialized_curve(curve, &r!(1), &policy);
+            assert!(matches!(
+                crate::storage::with_refused_workspace(slots, skip, query),
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable
+                ))
+            ));
+            let spans = crate::test_support::decided_ok(query());
+            let [span] = spans.as_slice() else {
+                panic!("one native offset span")
+            };
+            assert_eq!(span.fragments.len(), count);
+            let (start, end) = if count == 1 {
+                (p(0, 1), p(2, 1))
+            } else {
+                (p(2, 0), p(0, 2))
+            };
+            assert_eq!(span.offset_start.coordinates(), Some(&start));
+            assert_eq!(span.offset_end.coordinates(), Some(&end));
+        }
+    }
+}
+
+/// The cubic (3t−t³,3t²) has speed 3(1+t²) and minimum curvature
+/// radius 3/2. Its unit left parallel is regular on the full chart.
+fn regular_ph_cubic() -> CubicBezier2 {
+    CubicBezier2::new(p(0, 0), p(1, 0), p(2, 1), p(2, 3))
+}
+
+/// A failed degree-five control net must not populate the distance
+/// cache. Retry the same parallel and compare its midpoint with the
+/// cubic point (11/8,3/4) translated by the unit normal (−4/5,3/5).
+#[test]
+fn regular_offset_ph_public_retry() {
+    for skip in [0, 9] {
+        let parallel = regular_ph_cubic().parallel_left(r!(1)).unwrap();
+        let query = || parallel.exact_pythagorean_hodograph_offset();
+        let refused = crate::storage::with_refused_workspace(6, skip, query);
+        assert!(matches!(
+            refused,
+            Err(ExactCurveError::Blocked(blocker))
+                if blocker.operation() == CurveOperation2::Offset
+                    && blocker.family() == Some(CurveFamily2::AnalyticParallel)
+                    && blocker.reason() == UncertaintyReason::StorageUnavailable
+        ));
+        let retry = query().unwrap().unwrap();
+        assert_eq!(retry.speed_polynomial(), &[r!(3), r!(0), r!(3)]);
+        assert_eq!(
+            retry
+                .curve()
+                .point_at_affine_classified(&r!(1 / 2), &CurveContext::STRICT),
+            Classification::Decided(Point2::new(r!(23 / 40), r!(27 / 20)))
+        );
+    }
+}
+
+/// Refuse the control net after the three six-slot workspaces for each
+/// of W, X, Y. The span builder may not publish an analytic fallback.
+#[test]
+fn regular_offset_ph_refusal_blocks_fallback() {
+    let curve = BezierSubcurve2::Cubic(regular_ph_cubic());
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let query = || exact_offset_spans_from_materialized_curve(&curve, &r!(1), &policy);
+        let refused = crate::storage::with_refused_workspace(6, 9, query);
+        assert!(matches!(
+            refused,
+            Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        ));
+        let spans = crate::test_support::decided_ok(
+            crate::evaluate_under(policy.predicate_policy(), query)
+                .certified()
+                .unwrap(),
+        );
+        let [span] = spans.as_slice() else {
+            panic!("one regular span")
+        };
+        let [
+            BezierSplitFragment2::Materialized {
+                curve: BezierSubcurve2::Rational(offset),
+                ..
+            },
+        ] = span.fragments.as_slice()
+        else {
+            panic!("one exact rational PH offset")
+        };
+        assert_eq!(offset.start(), &p(0, 1));
+        assert_eq!(offset.end(), &p(1, 3));
+        assert_eq!(
+            offset.point_at_affine_classified(&r!(1 / 2), &policy),
+            Classification::Decided(Point2::new(r!(23 / 40), r!(27 / 20)))
+        );
+    }
+}
+
+/// A path and a loop with the same four source fragments both need
+/// space for their runs. Retry preserves traversal and loop accounting.
+#[test]
+fn regular_offset_run_lists_require_storage() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let region = selected_fillet_disjoint_square(&policy);
+        let boundary = &region.boundary_loops()[0];
+        let open = || exact_offset_span_runs_from_open_path(boundary.fragments(), &r!(1), &policy);
+        let closed = || exact_offset_span_runs_from_boundary_loop(boundary, &r!(1), &policy);
+        assert!(matches!(
+            crate::storage::with_refused_workspace(4, 0, open),
+            Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        ));
+        assert!(matches!(
+            crate::storage::with_refused_workspace(4, 0, closed),
+            Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        ));
+        let spans = crate::test_support::decided_ok(open());
+        let runs = crate::test_support::decided_ok(closed());
+        assert_eq!(spans.len(), 4);
+        assert_eq!(runs.len(), 4);
+        for ((span, (cyclic, consumed)), (start, end)) in spans.iter().zip(&runs).zip([
+            (p(4, 5), p(6, 5)),
+            (p(5, 4), p(5, 6)),
+            (p(6, 5), p(4, 5)),
+            (p(5, 6), p(5, 4)),
+        ]) {
+            assert_eq!(*consumed, 1);
+            for piece in [span, cyclic] {
+                assert_eq!(piece.offset_start.coordinates(), Some(&start));
+                assert_eq!(piece.offset_end.coordinates(), Some(&end));
+            }
+        }
+    }
+}
+
+/// The first signed side of a butt-capped stroke requires the same
+/// six homogeneous controls. The failure must reach the offset caller.
+#[test]
+fn regular_offset_ph_stroke_reports_storage() {
+    let path = CurvePath2::try_new(vec![Curve2::from(regular_ph_cubic())]).unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let query = || {
+            CurveRegion2::stroke_path_with_policy(
+                &path,
+                r!(1),
+                &OffsetCornerStyle2::Bevel,
+                OffsetCap::Butt,
+                &policy,
+            )
+        };
+        let refused = crate::storage::with_refused_workspace(6, 9, query);
+        assert!(matches!(
+            refused,
+            Err(ExactCurveError::Blocked(blocker))
+                if blocker.operation() == CurveOperation2::Offset
+                    && blocker.family() == Some(CurveFamily2::CubicBezier)
+                    && blocker.reason() == UncertaintyReason::StorageUnavailable
+        ));
+        let retry = crate::test_support::certified(query().unwrap());
+        assert_eq!(retry.boundary_loops().len(), 1);
+    }
+}
+
+/// The retained line translates by (0,1). Either the control or weight
+/// allocation may be refused before publishing the speed certificate.
+#[test]
+fn regular_offset_ph_line_requires_both_arrays() {
+    for skip in [0, 1] {
+        let line = LineSeg2::try_new(p(0, 0), p(2, 0)).unwrap();
+        let parallel = QuadraticBezier2::from_line_segment(line)
+            .parallel_left(r!(1))
+            .unwrap();
+        let query = || parallel.exact_pythagorean_hodograph_offset();
+        assert!(matches!(
+            crate::storage::with_refused_workspace(3, skip, query),
+            Err(ExactCurveError::Blocked(blocker))
+                if blocker.reason() == UncertaintyReason::StorageUnavailable
+        ));
+        let offset = query().unwrap().unwrap();
+        assert_eq!(offset.curve().start(), &p(0, 1));
+        assert_eq!(offset.curve().end(), &p(2, 1));
+        assert_eq!(offset.speed_polynomial(), &[r!(2)]);
+    }
+}
+
+/// The parabola (t,t²) has squared speed 1+4t², so a polynomial
+/// speed certificate cannot exist. Its analytic parallel stays exact.
+/// At distance √2 the cusp at t=1/2 splits two oriented fragments.
+#[test]
+fn regular_offset_analytic_decline_and_cusp_storage() {
+    use crate::test_support::{decided, decided_ok};
+    let parabola = QuadraticBezier2::new(p(0, 0), Point2::new(r!(1 / 2), r!(0)), p(1, 1));
+    let curve = BezierSubcurve2::Quadratic(parabola.clone());
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let low = parabola.parallel_left(r!(1 / 4)).unwrap();
+        assert!(decided_ok(low.exact_pythagorean_hodograph_offset_with_policy(&policy)).is_none());
+        let spans = decided_ok(exact_offset_spans_from_materialized_curve(
+            &curve,
+            &r!(1 / 4),
+            &policy,
+        ));
+        let [span] = spans.as_slice() else {
+            panic!("one regular span")
+        };
+        let [BezierSplitFragment2::AnalyticParallel(image)] = span.fragments.as_slice() else {
+            panic!("analytic fallback")
+        };
+        assert_eq!(image.parallel(), &low);
+        assert_eq!(image.range().start(), &BezierParameter2::Exact(r!(0)));
+        assert_eq!(image.range().end(), &BezierParameter2::Exact(r!(1)));
+        assert_eq!(
+            span.offset_start.coordinates(),
+            Some(&Point2::new(r!(0), r!(1 / 4)))
+        );
+        let distance = r!(2).sqrt().unwrap();
+        let split = parabola.parallel_left(distance.clone()).unwrap();
+        let cuts = [r!(0), r!(1 / 2), r!(1)].map(BezierParameter2::Exact);
+        for reversed in [false, true] {
+            let query = || exact_parallel_fragments(&split, &cuts, reversed);
+            assert!(matches!(
+                crate::storage::with_refused_workspace(2, 0, query),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            ));
+            crate::test_support::after_denial(|| {
+                assert!(matches!(
+                    query(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                ))
+            });
+            let fragments = decided(query());
+            assert_eq!(fragments.len(), 2);
+            for (index, piece) in fragments.iter().enumerate() {
+                let BezierSplitFragment2::AnalyticParallel(piece) = piece else {
+                    panic!("retained split")
+                };
+                let i = if reversed { 1 - index } else { index };
+                assert_eq!(piece.range().start(), &cuts[i]);
+                assert_eq!(piece.range().end(), &cuts[i + 1]);
+                assert_eq!(piece.is_reversed(), reversed);
+            }
+        }
+        let split_spans = decided_ok(exact_offset_spans_from_materialized_curve(
+            &curve, &distance, &policy,
+        ));
+        assert_eq!(split_spans.len(), 1);
+        assert_eq!(split_spans[0].fragments.len(), 2);
+    }
+}
+
+/// A reversing chart has three output spans and consumes a single
+/// source slot. Refuse growth after partitioning. On retry the cyclic
+/// walk charges only the first branch for the source.
+#[test]
+fn regular_offset_run_growth_is_transactional() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let boundary = CurveRegionBoundaryLoop2::new(
+            vec![
+                materialized_offset_fragment(BezierSubcurve2::Rational(reversing_line_quartic())),
+                quadratic_fragment(p(2, 0), p(1, 2), p(0, 0)),
+            ],
+            &policy,
+        )
+        .unwrap();
+        let open = || exact_offset_span_runs_from_open_path(boundary.fragments(), &r!(1), &policy);
+        let closed = || exact_offset_span_runs_from_boundary_loop(&boundary, &r!(1), &policy);
+        // Refuse the merged branch list, then the separate reservation
+        // that appends all three spans to the two-slot caller buffer.
+        for skip in [2, 3] {
+            assert!(matches!(
+                crate::storage::with_refused_workspace(3, skip, open),
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable
+                ))
+            ));
+            assert!(matches!(
+                crate::storage::with_refused_workspace(3, skip, closed),
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable
+                ))
+            ));
+        }
+        let spans = crate::test_support::decided_ok(open());
+        assert_eq!(spans.len(), 4);
+        let runs = crate::test_support::decided_ok(closed());
+        assert_eq!(
+            runs.iter().map(|(_, count)| *count).collect::<Vec<_>>(),
+            [1, 0, 0, 1]
+        );
+        for (i, y) in [1, -1, 1].into_iter().enumerate() {
+            for span in [&spans[i], &runs[i].0] {
+                assert_eq!(span.offset_start.coordinates().unwrap().y(), &Real::from(y));
+                assert_eq!(span.offset_end.coordinates().unwrap().y(), &Real::from(y));
+            }
+        }
     }
 }
 

@@ -410,12 +410,15 @@ pub(super) fn exact_offset_corner_band_loop(
 /// Offset each successive source run once, stopping at the open end.
 /// A run may consume several fragments of one carrier or split into
 /// multiple spans. Stop on the first blocked or invalid construction.
+/// Reserve each complete run before appending it to the path. A storage
+/// or work refusal prevents publication of the accumulated prefix.
 pub(super) fn exact_offset_span_runs_from_open_path(
     source_fragments: &[BezierSplitFragment2],
     distance: &Real,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Vec<ExactOffsetSpan2>>> {
-    let mut spans = Vec::with_capacity(source_fragments.len());
+    decided!(crate::policy::decided_after_work(()), Ok);
+    let mut spans = decided!(crate::storage::workspace(source_fragments.len()), Ok);
     let mut processed = 0;
     while processed < source_fragments.len() {
         let (run, consumed) = decided!(
@@ -428,10 +431,14 @@ pub(super) fn exact_offset_span_runs_from_open_path(
             )?,
             Ok
         );
+        decided!(
+            crate::storage::reserve_for_append(&mut spans, run.len()),
+            Ok
+        );
         spans.extend(run);
         processed += consumed;
     }
-    Ok(Classification::Decided(spans))
+    Ok(crate::policy::decided_after_work(spans))
 }
 
 /// Build only the sector missing from adjacent span bands. Inner corners

@@ -2,6 +2,11 @@
 
 ## [0.4.0] - Unreleased
 
+- Regular Bézier offsets and strokes now stop when the exact rational
+  offset construction runs out of work or storage. Analytic parallels
+  remain available when the Pythagorean hodograph test declines.
+  Open paths and closed boundaries also report refused span storage.
+
 - At a stationary Bézier parameter, offset and stroke construction now
   report refused work or storage during the branch join. A smooth join
   keeps its split fragments together. Opposite tangents still separate

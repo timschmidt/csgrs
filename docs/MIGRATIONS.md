@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercurve regular offset storage (2026-12-21)
+
+On a regular Bézier span, the offset builder can prove that the speed
+is a polynomial and construct an exact rational parallel. If the proof
+does not apply, the builder can retain the analytic parallel. A refusal
+while attempting that construction now stops the operation. Earlier
+versions could continue with the analytic parallel after a refusal.
+
+Callers of `BezierParallel2::exact_pythagorean_hodograph_offset` can
+retry a blocked materialization on the same parallel. A completed speed
+proof can be reused. Callers of `CurveRegion2::stroke_path` should retry
+the complete stroke after restoring storage or work capacity. Public
+signatures and saved geometry formats are unchanged.
+
 ## Hypercurve stationary offset branches (2026-12-21)
 
 When a Bézier source stops at an interior parameter, the offset

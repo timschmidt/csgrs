@@ -14,6 +14,22 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Regular offset storage (21 December 2026)
+
+Keep the [fallible control and span lists](rustdoc-audit.md#regular-offset-storage-21-december-2026).
+The regular offset builder retains the existing analytic fallback for
+geometric declines. A refused rational construction stops before the
+fallback. The open and closed collectors check spare capacity before
+requesting growth for a whole source run.
+
+Six pairs of fresh Linux processes alternated revisions and ran the
+same seven named tests serially. Median elapsed time was 353 ms at
+`4cc2fad08` and 346 ms after the change. Maximum RSS was 41,040 and
+41,344 KiB respectively. The all-feature development test executable
+grew by 154,176 bytes on disk and 114,508 bytes in text, including eight
+new tests. Concurrent builds limit the comparison. No shipped size or
+speed claim.
+
 ### Stationary offset branches (21 December 2026)
 
 Keep the [strict branch join](rustdoc-audit.md#stationary-offset-branches-21-december-2026)

@@ -11,6 +11,23 @@ pub(crate) fn workspace<T>(len: usize) -> Classification<Vec<T>> {
     Classification::Decided(values)
 }
 
+/// Move one completed value into a fallibly allocated result list.
+/// A refused slot drops the value without publishing an empty list.
+pub(crate) fn singleton<T>(value: T) -> Classification<Vec<T>> {
+    let mut values = decided!(workspace(1));
+    values.push(value);
+    Classification::Decided(values)
+}
+
+/// Admit an entire run before appending its elements. Use spare capacity
+/// first. Refused growth leaves the previous entries untouched.
+pub(crate) fn reserve_for_append<T>(values: &mut Vec<T>, count: usize) -> Classification<()> {
+    if count <= values.capacity() - values.len() {
+        return Classification::Decided(());
+    }
+    reserve(count, |additional| values.try_reserve(additional))
+}
+
 /// Append a value, requesting amortized growth only when the vector is full.
 pub(crate) fn push<T>(values: &mut Vec<T>, value: T) -> Classification<()> {
     if values.len() == values.capacity() {

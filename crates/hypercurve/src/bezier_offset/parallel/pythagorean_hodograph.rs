@@ -94,7 +94,9 @@ impl BezierParallel2 {
     /// example because the polynomial-square identity fails or the source has
     /// a stationary parameter or pole. Unresolved scalar signs remain explicit
     /// [`Classification::Uncertain`] internally and become typed blockers here.
-    /// An exhausted attempt leaves uncomputed certificates available for retry.
+    /// A refused reservation for the translated line or the homogeneous
+    /// control net blocks the attempt. Retrying can reuse a completed speed
+    /// proof. A failed materialization leaves the offset cache unfilled.
     pub fn exact_pythagorean_hodograph_offset(
         &self,
     ) -> crate::ExactCurveResult<Option<CertifiedPythagoreanHodographOffset2>> {
@@ -191,15 +193,17 @@ impl BezierParallel2 {
         {
             let offset_line = line.offset_left(self.distance().clone())?;
             let translation = offset_line.start().delta_from(line.start());
-            let curve = RationalBezier2::try_new_with_exact_line_image(
-                source
-                    .control_points()
+            let points = source.control_points();
+            let mut controls = decided!(crate::storage::workspace(points.len()), Ok);
+            controls.extend(
+                points
                     .into_iter()
-                    .map(|point| point.translated(translation.0.clone(), translation.1.clone()))
-                    .collect(),
-                vec![Real::one(); 3],
-                offset_line,
-            )?;
+                    .map(|point| point.translated(translation.0.clone(), translation.1.clone())),
+            );
+            let mut weights = decided!(crate::storage::workspace(controls.len()), Ok);
+            weights.resize(controls.len(), Real::one());
+            let curve =
+                RationalBezier2::try_new_with_exact_line_image(controls, weights, offset_line)?;
             let (dx, dy) = line.delta();
             let speed_polynomial = match self.source_unit_ph_speed(&[dx], &[dy], policy)? {
                 Classification::Decided(Some(speed)) => speed,
@@ -357,12 +361,13 @@ impl BezierParallel2 {
         let weights = power_to_bernstein_coefficients(&denominator, base_degree)?;
         let x = power_to_bernstein_coefficients(&numerator_x, base_degree)?;
         let y = power_to_bernstein_coefficients(&numerator_y, base_degree)?;
-        let controls = x
-            .into_iter()
-            .zip(y)
-            .zip(weights)
-            .map(|((x, y), weight)| crate::HomogeneousControl2::new(x, y, weight))
-            .collect();
+        let mut controls = decided!(crate::storage::workspace(weights.len()), Ok);
+        controls.extend(
+            x.into_iter()
+                .zip(y)
+                .zip(weights)
+                .map(|((x, y), weight)| crate::HomogeneousControl2::new(x, y, weight)),
+        );
         RationalBezier2::from_homogeneous_controls_with_policy(controls, policy)
             .map(|curve| curve.map(Some))
     }

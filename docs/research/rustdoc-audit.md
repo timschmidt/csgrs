@@ -48941,6 +48941,65 @@ Local evidence branch `rustdoc-stationary-offset-branches-20261221` at
 `992900d74d6c6456f360b88a4ebac332faadf93f` retains `docs/evidence/2026-12-21-stationary-offset-branches`
 (68 files, 871,732 bytes, digest `f2f0c8bba450d261072697d31589a0097b9673e5f0530708f2a776b584a350a7`).
 
+## Regular offset storage (21 December 2026)
+
+Reviewed regular materialized offsets, native segments, analytic
+partitioning and open and cyclic runs in
+`crates/hypercurve/src/bezier_region/offset_spans.rs` and
+`crates/hypercurve/src/bezier_region/offset_joins.rs` under P6, P14,
+P17–P20 and P35–P37. Followed the public stroke entry in
+`crates/hypercurve/src/bezier_region.rs`, the cache and construction
+paths in `crates/hypercurve/src/bezier_offset/parallel/pythagorean_hodograph.rs`,
+the speed proof in `bezier_offset/parallel_construction.rs` and
+sheet selection in `bezier_offset/parallel/rational_kernel.rs`.
+Checked `storage.rs`, the optional specialization rule in `policy.rs`
+and error conversion in `error.rs`.
+
+At `4cc2fad08` the translated line, homogeneous controls and run
+lists used infallible vector construction. The refusal hook missed
+the new test sites. After making just the controls fallible, the public
+offset query returned the storage blocker. The original span consumer
+published one analytic fragment after the same refusal. It now permits
+fallback on a geometric decline and stops on refused work or storage.
+The signed offset cache records completed decisions only.
+
+In `crates/hypercurve/src/bezier_region/tests.rs`, the derivative
+of `(3t−t³,3t²)` has speed `3(1+t²)`. At t=1/2 its unit left
+normal is `(−4/5,3/5)`. The unit offset has midpoint `(23/40,27/20)`.
+Checked the degree-five control reservation, direct retry, certified
+rational output and stroke retry. The parabola keeps an analytic
+parallel. Its √2 offset has a cusp at t=1/2. Checked both fragment
+orders, the native line and major arc, and a reversing chart with three
+output spans charged to one source. The first growth probe hit the
+merged branch list. Retained that case and added the next reservation
+in each run collector.
+
+The final diagnostic run captured 30 refusals including four in
+`reserve_for_append` and five in the homogeneous control reservation.
+All 501 dispatch counts agreed across seven existing tests. Formatting,
+all-feature library and test Clippy, 84 native tests, eight further
+PH cases, 18 default tests on each of native and WASI, and one region
+doctest passed. All 319 release integration cases across thirteen
+Hypercurve suites passed including the long stroke cases and
+`stationary_ph_region_reoffsets_through_paths_booleans_and_cancellation`
+in `crates/hypercurve/tests/hypercurve_bezier_fit_offset.rs`.
+The downstream runs passed 61 Hyperpath and 19 HyperBREP cases.
+
+Public and private Rustdoc passed with warnings denied. Checked 674
+derived methods on 240 public pages and 2,324 on 994 private pages.
+The field checks covered 3,442 library and 3,455 test fields. The
+test view accounted for all 91 paths absent in ordinary JSON and
+all 2,979 expanded test descriptions. Raw direct-text gaps were
+confined to 1,780 library and 1,783 test derived members. All 115
+integration review digests matched. The 5,157-path snapshot still
+has three audit volumes without exact path references. These inventories
+give no further line review credit. See the [paired measurements](feature-tradeoffs.md#regular-offset-storage-21-december-2026).
+Full workflows waived. No push.
+
+Local evidence branch `rustdoc-regular-offset-storage-20261221` at
+`8ff23e49f7d21d14aff0fd29c2b673cd7b296a28` retains `docs/evidence/2026-12-21-regular-offset-storage`
+(78 files, 898,807 bytes, digest `161377ee27081fc743680ff3148d961bcae4442a68ed8f7bd933bc86fc30622b`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -49218,10 +49277,10 @@ selection. Check allocation of selected image polynomials in
 In `crates/hypercurve/src/rational_bezier.rs`, check reservations
 when transforming a circle's contact list and collecting candidates
 for point inversion. In `crates/hypercurve/src/bezier_region/offset_spans.rs`,
-check the regular-source path through the Pythagorean hodograph
-specialization and `exact_parallel_fragments`. Reproduce a refused
-specialization separately from a geometric miss. Check storage growth
-when the open and closed run collectors append multiple spans. In
+check the range, point and fragment buffers inside
+`exact_offset_spans_from_retained_parallel_fragment`. Check fitted output
+and fidelity receipt storage in `append_polynomial_parallel` alongside
+the exact path in `append_exact_rational_parallel`. In
 `crates/hypercurve/src/bezier_region/offset_joins.rs`, follow projection
 errors from the shared-endpoint chord cross and chord dot kernels
 through the fallback to `Unsupported`.

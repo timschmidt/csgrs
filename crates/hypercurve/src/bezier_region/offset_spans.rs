@@ -973,18 +973,28 @@ pub(super) fn exact_offset_spans_from_source_singular_parallel(
 /// traversal certificate before one directed line can supply its normal everywhere.
 /// A directed circle has a concentric image. Other charts retain analytic parallels,
 /// partitioned at source singularities and offset cusps as required.
+/// A regular chart without interior cusps can instead supply a certified
+/// rational offset. Geometric declines leave the analytic carrier available.
+/// Work and storage refusals block the run before either form is published.
 pub(super) fn exact_offset_spans_from_materialized_curve(
     curve: &BezierSubcurve2,
     distance: &Real,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Vec<ExactOffsetSpan2>>> {
+    use crate::policy::{decided_after_work, optional_specialization};
+    use crate::storage::{singleton, workspace};
+
+    decided!(decided_after_work(()), Ok);
     match materialized_native_subcurve_segment(curve, policy)? {
         Classification::Decided(Segment2::Line(line)) => {
             match native_fragments::line_chart_has_consistent_traversal(curve, policy)? {
                 Classification::Decided(true) => {
                     let offset = Segment2::Line(line.offset_left(distance.clone())?);
-                    return exact_offset_span_from_native_segment(curve, &offset, policy)
-                        .map(|span| span.map(|span| vec![span]));
+                    let span = decided!(
+                        exact_offset_span_from_native_segment(curve, &offset, policy)?,
+                        Ok
+                    );
+                    return Ok(singleton(span));
                 }
                 Classification::Uncertain(reason) if reason.is_resource_failure() => {
                     return Ok(Classification::Uncertain(reason));
@@ -996,7 +1006,7 @@ pub(super) fn exact_offset_spans_from_materialized_curve(
             match crate::policy::classification_after_work(exact_offset_span_from_native_arc(
                 curve, &arc, distance, policy,
             )?) {
-                Classification::Decided(span) => return Ok(Classification::Decided(vec![span])),
+                Classification::Decided(span) => return Ok(singleton(span)),
                 Classification::Uncertain(reason) if reason.is_resource_failure() => {
                     return Ok(Classification::Uncertain(reason));
                 }
@@ -1028,7 +1038,7 @@ pub(super) fn exact_offset_spans_from_materialized_curve(
         );
     }
 
-    let mut boundaries = Vec::with_capacity(analysis.parallel_cusps().len() + 2);
+    let mut boundaries = decided!(workspace(analysis.parallel_cusps().len() + 2), Ok);
     boundaries.push(BezierParameter2::Exact(Real::zero()));
     let zero = BezierParameter2::Exact(Real::zero());
     let one = BezierParameter2::Exact(Real::one());
@@ -1060,17 +1070,17 @@ pub(super) fn exact_offset_spans_from_materialized_curve(
     }
     boundaries.push(one);
 
-    let fragments = if boundaries.len() == 2 {
-        match parallel.exact_pythagorean_hodograph_offset_with_policy(policy)? {
-            Classification::Decided(Some(offset)) => vec![materialized_offset_fragment(
-                BezierSubcurve2::Rational(offset.curve().clone()),
-            )],
-            Classification::Decided(None) | Classification::Uncertain(_) => {
-                exact_parallel_fragments(&parallel, &boundaries, false)
-            }
-        }
+    let fragments = if boundaries.len() == 2
+        && let Some(offset) = decided!(
+            optional_specialization(
+                parallel.exact_pythagorean_hodograph_offset_with_policy(policy)?
+            ),
+            Ok
+        ) {
+        let curve = BezierSubcurve2::Rational(offset.curve().clone());
+        decided!(singleton(materialized_offset_fragment(curve)), Ok)
     } else {
-        exact_parallel_fragments(&parallel, &boundaries, false)
+        decided!(exact_parallel_fragments(&parallel, &boundaries, false), Ok)
     };
     let offset_start = decided!(parallel.point_at_with_policy(&Real::zero(), policy)?, Ok);
     let offset_end = decided!(parallel.point_at_with_policy(&Real::one(), policy)?, Ok);
@@ -1082,14 +1092,15 @@ pub(super) fn exact_offset_spans_from_materialized_curve(
         Classification::Decided(derivative) => (derivative.dx().clone(), derivative.dy().clone()),
         Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
     };
-    Ok(Classification::Decided(vec![ExactOffsetSpan2 {
+    decided!(decided_after_work(()), Ok);
+    Ok(singleton(ExactOffsetSpan2 {
         fragments,
         source_end: curve.end().clone().into(),
         offset_start: offset_start.into(),
         offset_end: offset_end.into(),
         start_tangent: Some(CurveTangent2::RepresentedDirection(start_tangent)),
         end_tangent: Some(CurveTangent2::RepresentedDirection(end_tangent)),
-    }]))
+    }))
 }
 
 /// Scale each radius about the exact center using the signed left offset. Zero scale
@@ -2494,28 +2505,31 @@ pub(super) fn exact_parallel_endpoint_tangent(
 }
 
 /// Make one analytic parallel fragment per adjacent pair of ordered boundaries.
-/// Reverse both traversal and fragment order when requested.
+/// Reverse both traversal and fragment order when requested. A slice
+/// with fewer than two cuts has no intervals. Refuse the complete list
+/// if its workspace is unavailable or work has been denied.
 pub(super) fn exact_parallel_fragments(
     parallel: &BezierParallel2,
     boundaries: &[BezierParameter2],
     reversed: bool,
-) -> Vec<BezierSplitFragment2> {
-    let mut fragments = boundaries
-        .windows(2)
-        .map(|pair| {
-            BezierSplitFragment2::AnalyticParallel(
-                crate::BezierParallelFragment2::from_certified_range(
-                    parallel.clone(),
-                    BezierParameterRange2::new_validated(pair[0].clone(), pair[1].clone()),
-                    reversed,
-                ),
-            )
-        })
-        .collect::<Vec<_>>();
+) -> Classification<Vec<BezierSplitFragment2>> {
+    decided!(crate::policy::decided_after_work(()));
+    let mut fragments = decided!(crate::storage::workspace(
+        boundaries.len().saturating_sub(1)
+    ));
+    fragments.extend(boundaries.windows(2).map(|pair| {
+        BezierSplitFragment2::AnalyticParallel(
+            crate::BezierParallelFragment2::from_certified_range(
+                parallel.clone(),
+                BezierParameterRange2::new_validated(pair[0].clone(), pair[1].clone()),
+                reversed,
+            ),
+        )
+    }));
     if reversed {
         fragments.reverse();
     }
-    fragments
+    crate::policy::decided_after_work(fragments)
 }
 
 /// Wrap a materialized offset curve in its local closed unit parameter interval.
@@ -2529,6 +2543,7 @@ pub(super) fn materialized_offset_fragment(curve: BezierSubcurve2) -> BezierSpli
 
 /// Publish a native line as an affine quadratic or decompose a directed arc into
 /// rational quadratic pieces. Preserve the original source end for join construction.
+/// Refused fragment storage blocks the entire native span.
 pub(super) fn exact_offset_span_from_native_segment(
     source: &BezierSubcurve2,
     offset: &Segment2,
@@ -2537,13 +2552,13 @@ pub(super) fn exact_offset_span_from_native_segment(
     let (fragments, start_tangent, end_tangent) = match offset {
         Segment2::Line(line) => {
             let tangent = line.delta();
-            (
-                vec![materialized_offset_fragment(BezierSubcurve2::Quadratic(
-                    QuadraticBezier2::from_line_segment(line.clone()),
-                ))],
-                tangent.clone(),
-                tangent,
-            )
+            let curve =
+                BezierSubcurve2::Quadratic(QuadraticBezier2::from_line_segment(line.clone()));
+            let fragments = decided!(
+                crate::storage::singleton(materialized_offset_fragment(curve)),
+                Ok
+            );
+            (fragments, tangent.clone(), tangent)
         }
         Segment2::Arc(arc) => {
             let decomposition = match arc.rational_bezier_decomposition_raw(policy) {
@@ -2556,15 +2571,13 @@ pub(super) fn exact_offset_span_from_native_segment(
                     return Ok(Classification::Uncertain(blocker.reason()));
                 }
             };
-            let fragments = decomposition
-                .spans()
-                .iter()
-                .map(|span| {
-                    materialized_offset_fragment(BezierSubcurve2::RationalQuadratic(
-                        span.curve().clone(),
-                    ))
-                })
-                .collect();
+            let mut fragments =
+                decided!(crate::storage::workspace(decomposition.spans().len()), Ok);
+            fragments.extend(decomposition.spans().iter().map(|span| {
+                materialized_offset_fragment(BezierSubcurve2::RationalQuadratic(
+                    span.curve().clone(),
+                ))
+            }));
             (
                 fragments,
                 native_segment_endpoint_tangent(offset, true),
@@ -2605,6 +2618,9 @@ pub(super) fn exact_offset_span_from_source_run(
     distance: &Real,
     policy: &CurveContext,
 ) -> CurveResult<Classification<(Vec<ExactOffsetSpan2>, usize)>> {
+    let single = |span: CurveResult<Classification<ExactOffsetSpan2>>| -> CurveResult<_> {
+        Ok(crate::storage::singleton(decided!(span?, Ok)))
+    };
     let fragment = &source_fragments[fragment_index];
     let mut consumed = 1;
     let offset = match fragment {
@@ -2643,10 +2659,9 @@ pub(super) fn exact_offset_span_from_source_run(
                 }
             }
         }
-        BezierSplitFragment2::AlgebraicChord(chord) => {
-            exact_offset_span_from_algebraic_chord(chord, distance, policy)
-                .map(|span| span.map(|span| vec![span]))
-        }
+        BezierSplitFragment2::AlgebraicChord(chord) => single(
+            exact_offset_span_from_algebraic_chord(chord, distance, policy),
+        ),
         BezierSplitFragment2::AlgebraicCuspSemicircle(fragment) => {
             match coalesced_algebraic_circle_offset_run(
                 source_fragments,
@@ -2656,13 +2671,13 @@ pub(super) fn exact_offset_span_from_source_run(
             )? {
                 Some((coalesced, run_length)) => {
                     consumed = run_length;
-                    exact_offset_span_from_algebraic_cusp_semicircle(&coalesced, distance, policy)
-                        .map(|span| span.map(|span| vec![span]))
+                    single(exact_offset_span_from_algebraic_cusp_semicircle(
+                        &coalesced, distance, policy,
+                    ))
                 }
-                None => {
-                    exact_offset_span_from_algebraic_cusp_semicircle(fragment, distance, policy)
-                        .map(|span| span.map(|span| vec![span]))
-                }
+                None => single(exact_offset_span_from_algebraic_cusp_semicircle(
+                    fragment, distance, policy,
+                )),
             }
         }
         BezierSplitFragment2::RetainedBezier {
@@ -2685,11 +2700,14 @@ pub(super) fn exact_offset_span_from_source_run(
 
 /// Walk the boundary cyclically from a represented cut when one is needed for
 /// coalescing. Charge each consumed input run to its first output span.
+/// Reserve the entire run before appending any of its branches. Refusal
+/// blocks the whole loop, including any earlier completed runs.
 pub(super) fn exact_offset_span_runs_from_boundary_loop(
     boundary_loop: &CurveRegionBoundaryLoop2,
     distance: &Real,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Vec<(ExactOffsetSpan2, usize)>>> {
+    decided!(crate::policy::decided_after_work(()), Ok);
     let source_fragments = boundary_loop.fragments();
     let processing_start = match source_fragments
         .first()
@@ -2734,7 +2752,7 @@ pub(super) fn exact_offset_span_runs_from_boundary_loop(
         }
         _ => 0,
     };
-    let mut runs = Vec::with_capacity(boundary_loop.len());
+    let mut runs = decided!(crate::storage::workspace(boundary_loop.len()), Ok);
     let mut processed = 0;
     while processed < source_fragments.len() {
         let fragment_index = (processing_start + processed) % source_fragments.len();
@@ -2776,12 +2794,16 @@ pub(super) fn exact_offset_span_runs_from_boundary_loop(
                 return Ok(Classification::Uncertain(reason));
             }
         };
+        decided!(
+            crate::storage::reserve_for_append(&mut runs, spans.len()),
+            Ok
+        );
         for (branch_index, span) in spans.into_iter().enumerate() {
             runs.push((span, if branch_index == 0 { consumed } else { 0 }));
         }
         processed += consumed;
     }
-    Ok(Classification::Decided(runs))
+    Ok(crate::policy::decided_after_work(runs))
 }
 
 /// Use the directed line displacement or rotate the selected circle radius according to traversal.
