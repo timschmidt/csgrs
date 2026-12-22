@@ -3,6 +3,10 @@
 //! A range selects two ordered endpoints on that line and may extend beyond
 //! the points that defined the support.
 
+#[cfg(test)]
+/// Exercise traversal and point-record storage refusal and recovery.
+mod tests;
+
 use super::*;
 use crate::{Axis2, BezierAlgebraicChord2, CurvePoint2, CurvePointDefinition2, RationalBezier2};
 
@@ -90,7 +94,7 @@ impl GraphWriter {
             return Ok(*index);
         }
         let index = self.native_curve(&Curve2::from(source.clone()))?;
-        self.point_sources.insert(key, (source.clone(), index));
+        remember(&mut self.point_sources, key, (source.clone(), index))?;
         Ok(index)
     }
 
@@ -120,7 +124,7 @@ impl GraphWriter {
         self.polynomial(&form.numerator)?;
         self.polynomial(&form.denominator)?;
         self.point_depths[index as usize] = depth;
-        self.query_parameters.insert(key, (query.clone(), index));
+        remember(&mut self.query_parameters, key, (query.clone(), index))?;
         Ok(index)
     }
 
@@ -128,6 +132,13 @@ impl GraphWriter {
     /// Reused subgraphs still count toward the depth at each occurrence. A cycle
     /// in the point traversal fails, and a point needs an owned replay identity.
     pub(super) fn point(&mut self, point: &CurvePoint2) -> SvgResult<u32> {
+        if let Some((_, index)) = point
+            .replay_storage_key()
+            .and_then(|key| self.points.get(&key))
+        {
+            check_depth(self.point_depths[*index as usize], self.max_point_depth)?;
+            return Ok(*index);
+        }
         // Coordinate leaves have depth zero and need no traversal stack.
         if let Some(coordinates) = point.coordinates() {
             return self.write_point_definition(
@@ -138,7 +149,7 @@ impl GraphWriter {
         }
         // Postorder traversal keeps the native dependency DAG shared without
         // consuming the Rust call stack for every nested point construction.
-        let mut tasks = vec![PointTask::Visit(point.clone(), 0)];
+        let mut tasks = checked_storage(storage::singleton(PointTask::Visit(point.clone(), 0)))?;
         let mut active = std::collections::HashSet::new();
         while let Some(task) = tasks.pop() {
             match task {
@@ -159,57 +170,72 @@ impl GraphWriter {
                             "exact point replay requires an owned definition identity".into(),
                         )
                     })?;
+                    if active.len() == active.capacity() {
+                        checked_storage(storage::reserve(1, |n| active.try_reserve(n)))?;
+                    }
                     if !active.insert(key) {
                         return Err(malformed("exact point definitions contain a cycle"));
                     }
                     let endpoint = point.endpoint_source();
-                    let dependencies = if endpoint.is_some() {
-                        Vec::new()
-                    } else {
+                    // Queue children in wire order, then reverse just this
+                    // run so the first child is visited before its siblings
+                    // and the parent is emitted last. No second child list.
+                    let first = tasks.len();
+                    if endpoint.is_none() {
+                        let mut visit = |child| {
+                            let depth = next_depth(ancestors, self.max_point_depth)?;
+                            checked_storage(storage::push(
+                                &mut tasks,
+                                PointTask::Visit(child, depth),
+                            ))
+                        };
                         match &definition {
                             CurvePointDefinition2::Rational { parameter, .. }
                             | CurvePointDefinition2::Parallel { parameter, .. }
-                            | CurvePointDefinition2::PolynomialFiber { parameter, .. } => parameter
-                                .as_polynomial_query()
-                                .map(|query| vec![query.query().source])
-                                .unwrap_or_default(),
+                            | CurvePointDefinition2::PolynomialFiber { parameter, .. } => {
+                                if let Some(query) = parameter.as_polynomial_query() {
+                                    visit(query.source_point().clone())?;
+                                }
+                            }
                             CurvePointDefinition2::SelectedPolynomialRoot {
                                 coefficients, ..
-                            } => coefficients
-                                .iter()
-                                .map(|coefficient| coefficient.source().clone())
-                                .collect(),
+                            } => {
+                                for coefficient in coefficients {
+                                    visit(coefficient.source().clone())?;
+                                }
+                            }
                             CurvePointDefinition2::RationalQueryPair { sources, .. } => {
-                                sources.to_vec()
+                                for source in sources {
+                                    visit(source.clone())?;
+                                }
                             }
                             CurvePointDefinition2::RationalImage { source, .. }
                             | CurvePointDefinition2::Similarity { source, .. } => {
-                                vec![source.clone()]
+                                visit(source.clone())?
                             }
                             CurvePointDefinition2::SupportingLineIntersection { first, second } => {
-                                first.iter().chain(second).cloned().collect()
+                                for source in first.iter().chain(second) {
+                                    visit(source.clone())?;
+                                }
                             }
                             CurvePointDefinition2::ChordDisplacement { source, origin, .. } => {
-                                [source.start(), source.end()]
-                                    .into_iter()
-                                    .chain(origin.iter().cloned())
-                                    .collect()
+                                visit(source.start())?;
+                                visit(source.end())?;
+                                if let Some(origin) = origin {
+                                    visit(origin.clone())?;
+                                }
                             }
-                            _ => Vec::new(),
+                            _ => {}
                         }
-                    };
-                    let next = if dependencies.is_empty() {
-                        check_depth(ancestors, self.max_point_depth)?
-                    } else {
-                        next_depth(ancestors, self.max_point_depth)?
-                    };
-                    tasks.push(PointTask::Emit(point, definition, endpoint));
-                    tasks.extend(
-                        dependencies
-                            .into_iter()
-                            .rev()
-                            .map(|point| PointTask::Visit(point, next)),
-                    );
+                    }
+                    if first == tasks.len() {
+                        check_depth(ancestors, self.max_point_depth)?;
+                    }
+                    checked_storage(storage::push(
+                        &mut tasks,
+                        PointTask::Emit(point, definition, endpoint),
+                    ))?;
+                    tasks[first..].reverse();
                 }
                 PointTask::Emit(point, definition, endpoint) => {
                     self.write_point_definition(&point, definition, endpoint)?;
@@ -323,10 +349,10 @@ impl GraphWriter {
                     index
                 }
                 CurvePointDefinition2::SelectedPolynomialRoot { coefficients, root } => {
-                    let sources = coefficients
-                        .iter()
-                        .map(|coefficient| self.point_index(coefficient.source()))
-                        .collect::<SvgResult<Vec<_>>>()?;
+                    let mut sources = checked_storage(storage::workspace(coefficients.len()))?;
+                    for coefficient in &coefficients {
+                        sources.push(self.point_index(coefficient.source())?);
+                    }
                     depth = next_depth(
                         sources
                             .iter()
@@ -355,11 +381,10 @@ impl GraphWriter {
                     numerators,
                     denominators,
                 } => {
-                    let sources = sources
-                        .each_ref()
-                        .map(|source| self.point_index(source))
-                        .into_iter()
-                        .collect::<SvgResult<Vec<_>>>()?;
+                    let sources = [
+                        self.point_index(&sources[0])?,
+                        self.point_index(&sources[1])?,
+                    ];
                     depth = next_depth(
                         sources
                             .iter()
@@ -400,11 +425,12 @@ impl GraphWriter {
                     index
                 }
                 CurvePointDefinition2::SupportingLineIntersection { first, second } => {
-                    let references = first
-                        .iter()
-                        .chain(&second)
-                        .map(|point| self.point_index(point))
-                        .collect::<SvgResult<Vec<_>>>()?;
+                    let references = [
+                        self.point_index(&first[0])?,
+                        self.point_index(&first[1])?,
+                        self.point_index(&second[0])?,
+                        self.point_index(&second[1])?,
+                    ];
                     let source_depth = references
                         .iter()
                         .map(|index| self.point_depths[*index as usize])
@@ -452,7 +478,7 @@ impl GraphWriter {
                         }
                         self.writer.write_bool(left_normal)?;
                         self.point_depths[index as usize] = depth;
-                        self.displacements.insert(key, (point.clone(), index));
+                        remember(&mut self.displacements, key, (point.clone(), index))?;
                         index
                     };
                     depth = self.point_depths[support as usize];
@@ -571,11 +597,7 @@ pub(in crate::svg::exact) fn read_axis(reader: &mut ExactReader<'_>) -> SvgResul
 pub(super) fn read_polynomial(
     reader: &mut ExactReader<'_>,
 ) -> SvgResult<hypersolve::BivariatePolynomial> {
-    let count = reader.read_len()?;
-    reader.check_collection_len(count, 4)?;
-    let coefficients = (0..count)
-        .map(|_| reader.read_reals())
-        .collect::<SvgResult<Vec<_>>>()?;
+    let coefficients = reader.read_list(4, ExactReader::read_reals)?;
     Ok(hypersolve::BivariatePolynomial::new(coefficients))
 }
 
@@ -711,20 +733,17 @@ pub(super) fn read_definition(
             }
         }
         SELECTED_POLYNOMIAL_ROOT => {
-            let count = reader.read_len()?;
-            let mut coefficients = Vec::new();
-            for _ in 0..count {
+            // Each guarded coefficient has a source index and two row counts.
+            let coefficients = reader.read_list(12, |reader| {
                 let index = reader.read_len()?;
                 let source = point_reference(definitions, index)?;
                 depth = depth.max(next_depth(point_depths[index], max_point_depth)?);
                 let numerator = read_polynomial(reader)?;
                 let denominator = read_polynomial(reader)?;
-                coefficients.push(
-                    source
-                        .rational_form(numerator, denominator)
-                        .map_err(SvgError::Exact)?,
-                );
-            }
+                source
+                    .rational_form(numerator, denominator)
+                    .map_err(SvgError::Exact)
+            })?;
             let lower = reader.read_real()?;
             let upper = reader.read_real()?;
             let exact_root = if reader.read_bool()? {
@@ -743,20 +762,18 @@ pub(super) fn read_definition(
             }
         }
         RATIONAL_QUERY_PAIR => {
-            let mut sources = Vec::with_capacity(2);
-            let mut numerators = Vec::with_capacity(2);
-            let mut denominators = Vec::with_capacity(2);
-            for _ in 0..2 {
+            let mut query = || -> SvgResult<_> {
                 let index = reader.read_len()?;
-                sources.push(point_reference(definitions, index)?.clone());
+                let source = point_reference(definitions, index)?.clone();
                 depth = depth.max(next_depth(point_depths[index], max_point_depth)?);
-                numerators.push(read_polynomial(reader)?);
-                denominators.push(read_polynomial(reader)?);
-            }
+                Ok((source, read_polynomial(reader)?, read_polynomial(reader)?))
+            };
+            let (x, nx, dx) = query()?;
+            let (y, ny, dy) = query()?;
             CurvePointDefinition2::RationalQueryPair {
-                sources: sources.try_into().expect("two sources"),
-                numerators: numerators.try_into().expect("two numerators"),
-                denominators: denominators.try_into().expect("two denominators"),
+                sources: [x, y],
+                numerators: [nx, ny],
+                denominators: [dx, dy],
             }
         }
         RATIONAL_IMAGE => {

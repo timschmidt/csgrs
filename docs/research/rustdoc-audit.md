@@ -49368,6 +49368,82 @@ Local evidence branch `rustdoc-directed-chord-offsets-20261222` at
 `c6a2a21cbf973338265ba4bcac5a08216593aa71` retains `docs/evidence/2026-12-22-directed-chord-offsets`
 (79 files, 2,923,289 bytes, digest `a96a622aade3430be0698d9712e40ff9964602076db71e2d28b355b0e11ec7de`).
 
+## Native point replay storage (22 December 2026)
+
+For P6, P15, P17–P20, P27, P30 and P35–P37, reproduced two process
+aborts in `export_svg_document` at `bb5d0c8cc`. The input was the
+16-span translation chain from `crates/hypercurve/tests/svg_point_replay.rs`.
+It starts at (α,β) with α² = 2, β³ = α and both coordinates greater
+than one. On this Linux build, refusing a single 392-byte allocation
+or a single 1,568-byte allocation stopped the writer with exit 134.
+Both now return a construction blocker with `StorageUnavailable`.
+Four retries after each refusal matched the original 15,667 bytes.
+Each import recovered both endpoints of all 16 chords. The
+[paired measurements](feature-tradeoffs.md#native-point-replay-storage-22-december-2026)
+separate export, import and process costs.
+
+Read `crates/hypercurve/src/svg/exact/graph/points.rs`,
+`crates/hypercurve/src/curve_point/definition.rs` and
+`crates/hypercurve/src/selected_query_scalar.rs`. Traced the limit
+in `crates/hypercurve/src/svg.rs`, list admission in
+`crates/hypercurve/src/svg/exact.rs` and the ownership tables in
+`crates/hypercurve/src/svg/exact/graph.rs`. The writer now checks
+stack and cycle set growth, borrows a query's source during traversal
+and schedules children in the existing stack. Reversing only the
+new entries preserves the order of backward references. A shared
+dependency still contributes its depth along each path. The source,
+displacement and query tables retain owners on successful insertion.
+The reader checks for at least three four-byte words per selected
+coefficient before following references. It grows the list only
+after reading each entry. Direct point replay checks its source table.
+A refused rational expression copy blocks evaluation.
+
+Six regressions in `crates/hypercurve/src/svg/exact/graph/points/tests.rs`
+share the refusal assertion with
+`crates/hypercurve/src/svg/exact/graph/fidelity/tests.rs`. They check
+rational source reuse, an oblique displacement to (4,7), ragged rows,
+budgets of 27 and 28 bytes for two missing coefficients, the separate
+queries 1/4 and 3/4 and the positive root of t² − 2 with shared sources.
+Two direct definition regressions check refusal and recovery of
+the source memo and each coefficient list of (7 − 2t, 3 + t²)/1 at
+the positive root of 2t² = 1. The graph tests use a fresh writer for
+retry. A failed writer can contain partial records.
+
+These checks cover specific reservations. Selected point recipes,
+complementary numerators, nested scalar storage and arithmetic can
+still allocate separately. The depth and byte limits give no total
+heap bound. Nonzero path offsets of chords with selected endpoints
+remain open.
+
+Formatting and warning-denied all-feature Hypercurve Clippy passed
+on the library and tests. All 46 focused unit tests passed on the
+host with all features and on WASI Preview 1 with SVG. Twelve
+Hypercurve release targets passed 119 tests with SVG.
+
+All-feature public and private Rustdoc passed with warnings denied.
+Checked rendered blocker and depth text, 606 public pages for links,
+674 derived methods on 240 public pages, 2,324 on 994 private pages
+and 3,442 library fields. The test build checked 3,455 fields and
+covered all 93 sources absent from the library inventory. Only derived
+members lacked direct prose. All 3,011 library test registrations
+matched documented expansions.
+
+The default build passed three definition tests, 19 integration
+tests and public and private Rustdoc with warnings denied. Link
+checks passed on 497 public pages. All twelve all-feature doctests
+passed. Seven all-feature HyperBREP release targets passed 50 tests,
+including selected query replay in fresh processes and further splits.
+
+The scope inventory found 5,159 paths, including 3,442 Rust files.
+Only the three audit volumes lacked exact ledger references. Updated
+the reviewed digests for the Hypercurve changelog, migration and
+tradeoff entries. Repository-wide semantic review remains open.
+Full workflows waived. No push.
+
+Local evidence branch `rustdoc-native-point-replay-storage-20261222` at
+`bda4e9ea7c2e79fe83034d59d806907375324d66` retains `docs/evidence/2026-12-22-native-point-replay-storage`
+(72 files, 1,937,935 bytes, digest `4a2e0e9081b4567ba5bcc8414ec6803e4cbd72f156ba78cd44e4f533f7a57770`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -49644,10 +49720,12 @@ selection. Check allocation of selected image polynomials in
 `crates/hypercurve/src/bezier_offset/parallel_construction.rs`.
 In `crates/hypercurve/src/rational_bezier.rs`, check reservations
 when transforming a circle's contact list and collecting candidates
-for point inversion. Follow checked graph storage into non-coordinate
-point traversal, query tables, displacements and polynomial rows in
-`crates/hypercurve/src/svg/exact/graph/points.rs`, circle
-maps in `crates/hypercurve/src/svg/exact/graph/circles.rs` and the topology
+for point inversion. Check recipe copies in
+`crates/hypercurve/src/polynomial_point.rs` and
+`crates/hypercurve/src/polynomial_point/joint.rs` and complementary
+numerators in `crates/hypercurve/src/selected_query_scalar.rs`.
+Follow checked graph storage into the circle maps in
+`crates/hypercurve/src/svg/exact/graph/circles.rs` and the topology
 tables in `crates/hypercurve/src/svg/exact/graph/polynomial.rs`.
 In `crates/hypercurve/src/curve_fidelity.rs`, examine shared receipt
 and edit allocation, the image transform list and the degree-one

@@ -2,6 +2,11 @@
 
 ## [0.4.0] - Unreleased
 
+- Exact SVG point traversal, polynomial row storage and point replay
+  tables now report `StorageUnavailable` on allocation refusal. The
+  reader checks the minimum byte cost of a selected coefficient list
+  before following its first point reference.
+
 - Verified path offsets accept point-ordered chords with two stored
   coordinate pairs. Each exact line keeps its original directed chord
   in the receipt through native replay.

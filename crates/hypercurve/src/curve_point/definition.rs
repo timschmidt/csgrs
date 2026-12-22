@@ -166,7 +166,9 @@ impl CurvePoint2 {
     /// Export the retained construction and its selectors for strict replay.
     /// Algebraic coordinates keep their common parameter. A point with no
     /// supported definition or with incompatible construction evidence can
-    /// return a blocker. [`CurvePointDefinition2::into_point`] checks the
+    /// return a blocker. If a retained rational expression cannot copy its
+    /// coefficient lists, evaluation reports `StorageUnavailable`. A retry
+    /// can use the original point. [`CurvePointDefinition2::into_point`] checks the
     /// guards and selectors when reconstructing the point.
     pub fn definition(&self) -> ExactCurveResult<CurvePointDefinition2> {
         let blocked = || {
@@ -228,11 +230,17 @@ impl CurvePoint2 {
                     .retained_coordinate_polynomials()
                     .ok_or_else(blocked)?;
                 let exact = matches!(parameter, BezierParameter2::Exact(_));
+                let copy = |values: &[crate::Real]| {
+                    ExactCurveError::decided(
+                        CurveOperation2::Evaluation,
+                        crate::storage::copy(values),
+                    )
+                };
                 let definition = CurvePointDefinition2::RationalExpression {
                     parameter,
-                    x_numerator: x.to_vec(),
-                    y_numerator: y.to_vec(),
-                    denominator: w.to_vec(),
+                    x_numerator: copy(x)?,
+                    y_numerator: copy(y)?,
+                    denominator: copy(w)?,
                 };
                 if exact {
                     // Scalar source parameters replay as authored coordinates;
@@ -283,6 +291,8 @@ impl CurvePointDefinition2 {
     /// original denominator and root selectors, requires a regular tangent
     /// for a nonzero normal displacement, and tests uniqueness for a line
     /// intersection. Stored root counts cannot supply those proofs.
+    /// If the table of replayed sources cannot grow, construction returns
+    /// `StorageUnavailable`. Retain a copy of the definition to retry.
     pub fn into_point(self) -> ExactCurveResult<CurvePoint2> {
         self.replay(false)
     }
@@ -321,29 +331,26 @@ impl CurvePointDefinition2 {
                 )
             }
             Self::RationalQueryPair {
-                sources,
-                numerators,
-                denominators,
+                sources: [x, y],
+                numerators: [nx, ny],
+                denominators: [dx, dy],
             } => {
-                let mut queries = Vec::with_capacity(2);
-                for ((source, numerator), denominator) in
-                    sources.into_iter().zip(numerators).zip(denominators)
-                {
+                let mut query = |source, numerator, denominator| -> ExactCurveResult<_> {
                     let source = if sources_checked {
                         source
                     } else {
                         replay_source(&source, replayed)?
                     };
-                    queries.push(crate::bezier_offset::PointFormSource2::new(
+                    Ok(crate::bezier_offset::PointFormSource2::new(
                         source,
                         numerator,
                         denominator,
-                    ));
-                }
+                    ))
+                };
                 ExactCurveError::decided(
                     CurveOperation2::Construction,
                     crate::polynomial_point::PolynomialPoint2::from_queries(
-                        queries.try_into().expect("two queries"),
+                        [query(x, nx, dx)?, query(y, ny, dy)?],
                         policy,
                     )
                     .map_err(|cause| {
@@ -532,15 +539,83 @@ fn replay_source(
     }
     let result = point.definition()?.replay_with(false, replayed)?;
     if let Some(key) = key {
-        replayed.push((key, point.clone(), result.clone()));
+        ExactCurveError::decided(
+            CurveOperation2::Construction,
+            crate::storage::push(replayed, (key, point.clone(), result.clone())),
+        )?;
     }
     Ok(result)
 }
 
 #[cfg(test)]
 mod tests {
-    //! Attribution when a valid retained point has no native point definition.
+    //! Retained point replay, including unavailable definitions and memo storage.
     use super::*;
+
+    /// Deny the copy of each polynomial in (7−2t, 3+t²)/1. A later
+    /// replay must preserve both coordinates and the same positive root.
+    #[test]
+    fn point_expression_storage() {
+        use crate::test_support::sqrt_half_parameter;
+        let t = BezierParameter2::Algebraic(sqrt_half_parameter());
+        let source = CurvePointDefinition2::RationalExpression {
+            parameter: t.clone(),
+            x_numerator: vec![r!(7), r!(-2)],
+            y_numerator: vec![r!(3), r!(0), r!(1)],
+            denominator: vec![r!(1)],
+        }
+        .into_point()
+        .unwrap();
+        for n in [2, 3, 1] {
+            let attempt = crate::storage::with_refused_workspace(n, 0, || source.definition());
+            assert!(matches!(attempt, Err(ExactCurveError::Blocked(b))
+                if b.reason() == UncertaintyReason::StorageUnavailable
+                    && b.operation() == CurveOperation2::Evaluation));
+        }
+        let definition = source.definition().unwrap();
+        let CurvePointDefinition2::RationalExpression {
+            parameter,
+            x_numerator,
+            y_numerator,
+            denominator,
+        } = &definition
+        else {
+            panic!("retained expression required");
+        };
+        assert_eq!(parameter, &t);
+        assert_eq!(x_numerator, &[r!(7), r!(-2)]);
+        assert_eq!(y_numerator, &[r!(3), r!(0), r!(1)]);
+        assert_eq!(denominator, &[r!(1)]);
+        let restored = definition.into_point().unwrap();
+        assert!(
+            restored
+                .affine_form(r!(0), r!(1), r!(0))
+                .compare_to_real(&r!(7 / 2))
+                .unwrap()
+                .is_eq()
+        );
+        assert!(restored.coincides_with(&source).unwrap());
+    }
+
+    /// Public replay must keep the cause of a failed source memo entry.
+    /// After restoring capacity the same displacement recovers (4,7).
+    #[test]
+    fn point_replay_memo_refusal() {
+        use crate::test_support::{assert_same_point, displaced_point, point};
+        let expected = point(4, 7);
+        let image = displaced_point(&expected, &CurveContext::STRICT);
+        let definition = image.definition().unwrap();
+        let attempt =
+            crate::storage::with_refused_workspace(1, 0, || definition.clone().into_point());
+        assert!(matches!(attempt, Err(ExactCurveError::Blocked(b))
+            if b.reason() == UncertaintyReason::StorageUnavailable
+                && b.operation() == CurveOperation2::Construction));
+        assert_same_point(
+            &definition.into_point().unwrap(),
+            &expected.into(),
+            &CurveContext::STRICT,
+        );
+    }
 
     /// The Parallel definition has no tangent-displacement field. The obstruction
     /// belongs to the displaced parallel even when its source happens to be straight.

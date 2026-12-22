@@ -68,6 +68,14 @@ impl SelectedQueryScalar2 {
     }
 
     #[cfg(feature = "svg")]
+    /// Borrow the point shared by the quotient and its unit complement.
+    /// Replay can visit this dependency without copying the polynomials
+    /// or forming the complementary numerator.
+    pub(crate) fn source_point(&self) -> &crate::CurvePoint2 {
+        &self.source.source
+    }
+
+    #[cfg(feature = "svg")]
     /// Identifies shared recipe storage and complement state while writing the native definition graph.
     pub(crate) fn replay_storage_key(&self) -> (bool, *const ()) {
         (self.complement, Arc::as_ptr(&self.source).cast())

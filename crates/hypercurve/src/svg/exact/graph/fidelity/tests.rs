@@ -270,17 +270,6 @@ fn exact_lines() -> Curve2 {
         .clone()
 }
 
-/// A capacity denial belongs to graph construction, even when the
-/// stored offset would otherwise be a valid single exact primitive.
-#[track_caller]
-fn refused<T>(attempt: SvgResult<T>) {
-    assert!(
-        matches!(attempt, Err(SvgError::Exact(ExactCurveError::Blocked(blocker)))
-        if blocker.reason() == crate::UncertaintyReason::StorageUnavailable
-            && blocker.operation() == CurveOperation2::Construction)
-    );
-}
-
 /// Refuse the two source references before encoding any source. Retry
 /// the same input, then check the rebuilt path and the selected index.
 #[test]

@@ -470,6 +470,17 @@ enum Definition {
     },
 }
 
+#[cfg(test)]
+/// Require a refused graph allocation to keep its exact construction cause.
+#[track_caller]
+fn refused<T>(attempt: SvgResult<T>) {
+    assert!(
+        matches!(attempt, Err(SvgError::Exact(ExactCurveError::Blocked(blocker)))
+        if blocker.reason() == crate::UncertaintyReason::StorageUnavailable
+            && blocker.operation() == CurveOperation2::Construction)
+    );
+}
+
 /// Register a previously unseen graph key after its definition is
 /// complete. The stored owner, if any, can require separate allocation.
 fn remember<K: Eq + std::hash::Hash, V>(

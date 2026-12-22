@@ -5,6 +5,27 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Native point replay storage (2026-12-22)
+
+Exact SVG export can now return a construction blocker with
+`StorageUnavailable` if it cannot grow the point traversal stack,
+cycle set or source, query and displacement tables. Import reports
+the same cause for refused polynomial row storage. Match the blocker
+inside `SvgError::Exact`. Retry with the original input once storage
+is available. Raising the graph depth limit does not address this error.
+
+`CurvePoint2::definition` reports an evaluation blocker if copying
+the coefficients of a retained rational expression fails.
+`CurvePointDefinition2::into_point` reports a construction blocker if
+its table of replayed sources cannot grow. The latter consumes its
+input, so keep the original point or a definition for retry.
+
+The wire format is unchanged. A selected polynomial root requires at
+least 12 bytes per coefficient for its source index and two row counts.
+If that minimum exceeds the remaining byte budget, the reader now
+reports `SvgError::SizeOverflow` before inspecting any source index.
+An invalid reference within budget still gives `SvgError::MalformedInput`.
+
 ## Directed chord offsets (2026-12-22)
 
 `CurvePath2::approximate_parallel_blend2d_certified` can now offset

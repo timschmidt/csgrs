@@ -14,6 +14,31 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Native point replay storage (22 December 2026)
+
+Keep [fallible point traversal and replay](rustdoc-audit.md#native-point-replay-storage-22-december-2026).
+Visit shared points once, schedule children in the pending stack and
+borrow the point behind a query. A query pair and a pair of supporting
+lines need only two and four references respectively.
+
+On Linux, eight alternating pairs of release processes on CPU 14
+exported and imported the same 16 translated chords. Each process
+checked every endpoint and identical 15,667-byte SVG output. Compared
+with `bb5d0c8cc`, a warm export dropped from 15,454 allocations and
+1,120,258 requested bytes to 15,391 and 1,101,578. A warm import stayed
+at 116,622 and 5,290,258. Counts include replacement blocks and exclude
+allocator overhead. Refusing either of two traversal allocations used
+to abort export. Both now return a construction blocker and allow retry.
+
+Medians of the three warm runs per process gave group medians of
+6.49 and 5.33 ms for export and 22.73 and 18.42 ms for import.
+The maximum process resident size was 12,788 KiB for both groups.
+The shared host timings varied considerably. These samples establish
+no general speed or memory bound. The development unit test binary
+grew by 14,768 bytes and the release probe shrank by 9,208 bytes.
+Neither is a shipped artifact. Revisit costs for selected coefficient
+recipes and circle tables.
+
 ### Directed chord offsets (22 December 2026)
 
 Keep [exact path offsets of coordinate chords](rustdoc-audit.md#directed-chord-offsets-22-december-2026).

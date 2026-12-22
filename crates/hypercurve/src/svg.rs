@@ -182,10 +182,13 @@ pub struct SvgOptions {
     pub max_curve_segments: usize,
     /// Maximum decoded byte length of one exact Hypercurve path extension.
     pub max_extension_bytes: usize,
-    /// Maximum nested rational-image, similarity, chord-displacement, supporting-line point
-    /// or selected-circle frame constructions and parallel-fidelity dependencies
-    /// in one exact path graph. Leaf definitions have depth zero. This is distinct
-    /// from arithmetic work and memory limits.
+    /// Maximum nesting of point constructions, selected circle frames and
+    /// parallel-fidelity dependencies in one exact path graph. Leaves
+    /// have depth zero. A rational query, query pair or selected coefficient
+    /// root adds one level above its deepest input, including shared inputs.
+    /// Refused point traversal or polynomial row storage returns an exact
+    /// construction blocker with `StorageUnavailable`. The depth limit
+    /// bounds neither arithmetic work nor total memory.
     pub max_point_definition_depth: usize,
     /// Maximum bisection depth of each source-fidelity verification on import.
     /// Serialized construction budgets cannot increase this replay limit.
