@@ -14,6 +14,29 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Directed chord offsets (22 December 2026)
+
+Keep [exact path offsets of coordinate chords](rustdoc-audit.md#directed-chord-offsets-22-december-2026).
+The existing line kernel computes the displacement. Retaining the
+original chart adds graph records for the support, finite selection
+and endpoints. Coordinate leaves now skip the point traversal stack.
+The point and support maps check capacity before insertion.
+
+At `cc0a1f25f` the 32-chord spatial probe stopped at the first offset.
+It now loads a 22,159-byte archive containing a 10,407-byte graph.
+Each of three warm loads with validation requested 168,253 bytes in
+669 allocations. The probe counts replacement blocks, excludes export
+and allocator overhead, and checks identical JSON after each load.
+There is no completed baseline for this case.
+
+On Linux, six alternating process pairs ran ten existing native replay
+tests on CPU 14. Median elapsed time was 235.7 ms before and 235.1 ms
+after. Maximum resident sizes were 35,240 and 35,508 KiB. These shared
+host samples include startup. They establish no general speed or memory
+bound. The development test binary grew by 30,320 bytes and the linked
+release probe grew by 520 bytes. Neither is a shipped artifact.
+Revisit graph overhead with longer paths and shared selected endpoints.
+
 ### Native graph admission (21 December 2026)
 
 Keep [typed inspection failures](rustdoc-audit.md#native-graph-admission-21-december-2026).

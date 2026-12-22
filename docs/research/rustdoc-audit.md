@@ -49248,7 +49248,7 @@ with `StorageUnavailable`. Retrying the same archive succeeded. Serde,
 scalar reconstruction and shared evidence can still allocate. A separate
 probe using point-ordered chords from `Curve2::try_line` reaches
 `Unsupported` in path offset construction before encoding. That
-composition remains open.
+composition is covered in [directed chord offsets](#directed-chord-offsets-22-december-2026).
 
 Formatting and warning-denied Clippy passed for the library and three
 affected integration targets under all features. Passed 26 default
@@ -49279,6 +49279,94 @@ No push.
 Local evidence branch `rustdoc-native-graph-admission-20261221` at
 `5ea3ade588ad0f358f7abb96f66f42a15a35b76f` retains `docs/evidence/2026-12-21-native-graph-admission`
 (71 files, 1,698,203 bytes, digest `33ec3c8ef6f69dff3330fee49be17d07a3f3607ba8414134530ae9ad96d923c0`).
+
+## Directed chord offsets (22 December 2026)
+
+For P6, P14, P17, P19, P20, P27, P30 and P35–P37, reproduced the
+[earlier chord blocker](#native-graph-admission-21-december-2026)
+on `cc0a1f25f`. A line from `Curve2::try_line` retains a point-ordered
+chord. The path offset inspected only native geometry. Separately,
+the native fidelity inspector rejected coordinate records that the
+strict graph decoder already accepted.
+
+Read `crates/hypercurve/src/curve_fidelity.rs`,
+`crates/hypercurve/src/svg/exact/native_fidelity.rs`,
+`crates/hypercurve/src/svg/exact/graph/points.rs` and
+`crates/hypercurve/src/bezier_offset/algebraic_chord/replay.rs`.
+Traced the finite line through
+`crates/hypercurve/src/bezier_offset/parallel_construction.rs`,
+the source table in `crates/hypercurve/src/svg/exact/graph.rs` and
+strict candidate revalidation in
+`crates/hypercurve/src/svg/exact/graph/fidelity.rs`.
+
+A nonzero offset checks the chord policy and consumes its traversal
+evidence. Two stored coordinate pairs give the finite line for normal
+displacement. The receipt keeps the original path and index. Its unit
+interval denotes the whole directed image. No pointwise map is claimed.
+Selected endpoints without stored coordinates still need a retained
+candidate and proof replay. A contact without a replay chart still
+blocks export. The [tradeoff entry](feature-tradeoffs.md#directed-chord-offsets-22-december-2026)
+records the new graph costs.
+
+The executable row `parallel_fidelity_chord` in
+`crates/hypercurve/qualification/capabilities.json` uses
+`crates/hypercurve/tests/parallel_fidelity.rs`. The length-five chord
+moves by (-4,3) under both policies and meets the native line. Reversal
+changes the normal. A second offset restores its endpoints and retains
+both receipts. In-process SVG replay checks metrics, bounds, endpoints
+and stable bytes.
+
+Checked refusal and retry in
+`crates/hypercurve/src/bezier_offset/parallel_construction/tests.rs`
+and `crates/hypercurve/src/svg/exact/graph/fidelity/tests.rs`.
+The inspector rejects an invalid axis. The strict decoder also rejects
+a false traversal and a unit tangent with the wrong sign.
+`crates/hyperbrep/tests/archive_structure.rs` keeps the original
+32-chord case with a spatial lift. The reversed output costs 328 graph
+records and three depth levels. Checked the depth refusal, index 31,
+source and result endpoints, zero bound and canonical bytes on retry.
+An independent allocator refusal reached the public loader as
+`NativeCurve` with `StorageUnavailable`.
+A separate process reloaded the archive, offset the reversed output
+by two and replayed the nested receipt. It recovered (32,0) to (31,0)
+and source index 31. An oblique chord translated by √2 also kept
+both directed images and their native bytes on separate round trips.
+
+The [matrix](../../crates/hypercurve/qualification/capabilities.json)
+row passed in release and all 22 matrix driver tests passed.
+
+Formatting and warning-denied Clippy passed for all Hypercurve
+features on the library and tests and for HyperBREP archive structure.
+Passed six default and twelve SVG fidelity tests, 22 focused unit
+tests, twelve doctests and 126 all-feature release tests in ten
+Hypercurve integration targets. WASI Preview 1 passed 20 unit
+tests and the directed chord case with SVG. Five HyperBREP release
+targets passed 55 distinct tests, including the spatial case.
+Hyperpath passed 124 line tests. The broader debug selection passed
+288 unit tests, including the recursive rational intersection under
+both policies. Three manual benchmark drivers stayed ignored. The
+focused run includes the subsequent tangent and map refusal checks.
+
+All-feature public and private Rustdoc passed with warnings denied.
+Checked the rendered chart, depth and range claims, 674 derived
+methods on 240 public pages, 2,324 on 994 private pages, 606 public
+pages for links and 3,442 library fields. The test build covered
+the 92 sources absent from the library inventory and 3,455 fields.
+Only derived members lacked direct prose in both inventories.
+Test expansions matched all 3,003 library registrations, twelve
+parallel fidelity tests and 22 archive structure tests. Default
+public and private docs also passed with warnings denied and all
+497 public pages passed link checks.
+
+The scope scan found 5,158 files, including 3,441 Rust files. Only
+the three audit volumes lacked exact ledger references. Updated
+the reviewed digests for the Hypercurve changelog, migration and
+tradeoff entries. The repository-wide semantic review remains open.
+Full workflows waived. No push.
+
+Local evidence branch `rustdoc-directed-chord-offsets-20261222` at
+`c6a2a21cbf973338265ba4bcac5a08216593aa71` retains `docs/evidence/2026-12-22-directed-chord-offsets`
+(79 files, 2,923,289 bytes, digest `a96a622aade3430be0698d9712e40ff9964602076db71e2d28b355b0e11ec7de`).
 
 ## Next work
 
@@ -49556,8 +49644,9 @@ selection. Check allocation of selected image polynomials in
 `crates/hypercurve/src/bezier_offset/parallel_construction.rs`.
 In `crates/hypercurve/src/rational_bezier.rs`, check reservations
 when transforming a circle's contact list and collecting candidates
-for point inversion. Follow checked graph storage into point and chord
-dependencies in `crates/hypercurve/src/svg/exact/graph/points.rs`, circle
+for point inversion. Follow checked graph storage into non-coordinate
+point traversal, query tables, displacements and polynomial rows in
+`crates/hypercurve/src/svg/exact/graph/points.rs`, circle
 maps in `crates/hypercurve/src/svg/exact/graph/circles.rs` and the topology
 tables in `crates/hypercurve/src/svg/exact/graph/polynomial.rs`.
 In `crates/hypercurve/src/curve_fidelity.rs`, examine shared receipt

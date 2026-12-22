@@ -6,7 +6,8 @@ use super::*;
 /// These are admission units, not arithmetic-work or heap bounds.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NativeParallelFidelityShape2 {
-    /// Definitions and explicit backwards graph-reference occurrences.
+    /// Definitions and explicit backwards graph-reference occurrences,
+    /// including each use of shared chord supports and endpoints.
     pub records: usize,
     /// Largest degree charged for polynomial, rational or spline controls. Fixed lines and circles add zero.
     pub degree: usize,
@@ -15,6 +16,7 @@ pub struct NativeParallelFidelityShape2 {
     /// points and three separate weights costs six. Lines and circles add zero.
     pub geometry_elements: usize,
     /// Maximum recorded depth over definitions. Native supports have depth zero.
+    /// A chord support, range or unit tangent inherits its deepest input.
     pub dependency_depth: usize,
 }
 
@@ -22,6 +24,8 @@ impl Curve2 {
     /// Encode one native curve, its verified offset source and subsequent
     /// edits in a version-four graph. Native rational supports retain their
     /// circle certificates, including those on homogeneous controls.
+    /// A source chord can retain its support, directed range and checked
+    /// tangent when all its points are stored coordinate pairs.
     /// Selected outer restrictions require the general exact path format.
     /// The default extension and dependency limits apply. A refused
     /// graph buffer returns a construction blocker with `StorageUnavailable`.
@@ -96,6 +100,7 @@ fn inspect(encoded: &str, max_bytes: usize) -> SvgResult<(Vec<u8>, NativeParalle
     use graph::fidelity::{
         AFFINE, CONSTRUCTION, NATIVE_SPAN, RESTRICTION, REVERSAL, ROOT, SIMILARITY,
     };
+    use graph::points::{CHORD_RANGE, CHORD_SUPPORT, CHORD_UNIT_TANGENT, COORDINATES};
     let hex = encoded
         .strip_prefix(graph::PREFIX)
         .ok_or_else(|| malformed("native fidelity graph version"))?;
@@ -119,6 +124,25 @@ fn inspect(encoded: &str, max_bytes: usize) -> SvgResult<(Vec<u8>, NativeParalle
                 native(&mut reader, &mut shape)?;
                 reals(&mut reader, 3)?;
                 0
+            }
+            COORDINATES => {
+                reals(&mut reader, 2)?;
+                0
+            }
+            tag @ (CHORD_SUPPORT | CHORD_RANGE) => {
+                let mut depth = 0;
+                let count = if tag == CHORD_SUPPORT { 2 } else { 3 };
+                for _ in 0..count {
+                    depth = depth.max(reference(&mut reader, &depths, &mut shape)?);
+                }
+                graph::points::read_axis(&mut reader)?;
+                reader.read_bool()?;
+                depth
+            }
+            CHORD_UNIT_TANGENT => {
+                let depth = reference(&mut reader, &depths, &mut shape)?;
+                reals(&mut reader, 2)?;
+                depth
             }
             CONSTRUCTION => {
                 let count = reader.read_len()?;

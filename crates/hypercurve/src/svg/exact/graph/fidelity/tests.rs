@@ -2,6 +2,79 @@
 
 use super::*;
 
+/// Inspect the four source definitions separately. A bad axis fails
+/// framing, while a false traversal requires checking the endpoint order.
+#[test]
+fn chord_source_admission_and_strict_order() {
+    use super::super::super::decode_bytes;
+    use crate::Point2;
+    let chord = Curve2::try_line(pt!(0, 0).into(), pt!(3, 4).into()).unwrap();
+    let path = CurvePath2::try_new(vec![chord]).unwrap();
+    let wire = encode_path(&path, 4096, 8).unwrap();
+    let mut bytes = decode_bytes(wire.strip_prefix(PREFIX).unwrap(), 4096).unwrap();
+    let inspect = |bytes: &[u8]| {
+        Curve2::inspect_native_parallel_fidelity_definition(
+            &encode_bytes(PREFIX, bytes).unwrap(),
+            4096,
+        )
+    };
+    let read = |bytes: &[u8]| decode_path(bytes, 4096, 8, 8);
+    assert!(read(&bytes).is_ok());
+    let shape = inspect(&bytes).unwrap();
+    assert_eq!(shape.records, 4 + 2 + 3 + 1);
+    assert_eq!(shape.dependency_depth, 0);
+    // Wrap the range with a unit vector. Both signs have unit length,
+    // but only the forward one can witness this traversal.
+    for sign in [1, -1] {
+        let mut writer = ExactWriter::new(4096);
+        writer.write_bytes(MAGIC).unwrap();
+        writer.write_len(5).unwrap();
+        writer.write_bytes(&bytes[8..bytes.len() - 8]).unwrap();
+        writer.write_u8(points::CHORD_UNIT_TANGENT).unwrap();
+        writer.write_u32(3).unwrap();
+        writer.write_real(&(Real::from(sign) * r!(3 / 5))).unwrap();
+        writer.write_real(&(Real::from(sign) * r!(4 / 5))).unwrap();
+        writer.write_len(1).unwrap();
+        writer.write_u32(4).unwrap();
+        let wrapped = inspect(&writer.bytes).unwrap();
+        assert_eq!(wrapped.records, shape.records + 2);
+        assert_eq!(wrapped.dependency_depth, 0);
+        assert_eq!(read(&writer.bytes).is_ok(), sign == 1);
+    }
+    // The final range precedes the path length and one curve reference.
+    let order = bytes.len() - 9;
+    bytes[order] ^= 1;
+    assert!(inspect(&bytes).is_ok());
+    assert!(read(&bytes).is_err());
+    bytes[order] ^= 1;
+    bytes[order - 1] = 2;
+    assert!(matches!(inspect(&bytes), Err(SvgError::MalformedInput(_))));
+    assert!(read(&bytes).is_err());
+}
+
+/// Refuse the first point, support and retained curve map entries
+/// separately. Discard each incomplete graph and retry the same source.
+#[test]
+fn chord_source_map_slots() {
+    use crate::Point2;
+    let chord = Curve2::try_line(pt!(0, 0).into(), pt!(3, 4).into()).unwrap();
+    for skip in 0..3 {
+        let mut graph = GraphWriter::new(4096, 8);
+        graph.writer.bytes.reserve(4096);
+        graph.point_depths.reserve(4);
+        refused(storage::with_refused_workspace(1, skip, || {
+            graph.curve(&chord)
+        }));
+        assert_eq!(graph.points.is_empty(), skip == 0);
+        assert_eq!(graph.chords.is_empty(), skip < 2);
+        assert!(graph.retained_curves.is_empty());
+    }
+    let mut graph = GraphWriter::new(4096, 8);
+    assert_eq!(graph.curve(&chord).unwrap(), 3);
+    assert_eq!(graph.curve(&chord).unwrap(), 3);
+    assert_eq!(graph.count, 4);
+}
+
 /// Fit a bent quadratic and retain its first span with a same-parameter error certificate.
 fn fixture() -> Curve2 {
     let source = crate::QuadraticBezier2::new(

@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Directed chord offsets (2026-12-22)
+
+`CurvePath2::approximate_parallel_blend2d_certified` can now offset
+a line made by `Curve2::try_line` with stored coordinate pairs at both
+ends. Keep the original chord when its point order matters. The returned
+line carries an `ExactImage` receipt. Its `construction_source_range()`
+of `[0,1]` covers the whole traversal. Use `source_curve()` for the
+original chart. `source_parameter_at()` supplies no pointwise mapping.
+
+Adjacent offsets must still meet. The method adds no joins. Nonzero
+offsets of chords that require selected endpoint constructions remain
+unsupported on this path. Native graphs reuse version 4 records. Update
+readers before exchanging these receipts because older fidelity
+inspectors reject chord records.
+
 ## HyperBREP native graph admission (2026-12-21)
 
 When loading version 17 archives, handle `PersistenceError::NativeCurve`

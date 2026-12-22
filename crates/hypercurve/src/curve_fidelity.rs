@@ -151,7 +151,7 @@ pub(crate) struct ParallelFidelityStep2 {
 pub(crate) struct ParallelFidelityReceipt2 {
     /// Operand path and index of its generating curve.
     pub(crate) source: Arc<ParallelFidelitySource2>,
-    /// Inclusive source chart interval for this original candidate.
+    /// Inclusive construction interval. A whole point-ordered chord uses `[0,1]`.
     pub(crate) source_range: ParamRange,
     /// Kind of geometric correspondence established at construction.
     pub(crate) metric: CurveParallelFidelityMetric2,
@@ -219,6 +219,9 @@ impl CurveParallelFidelity2<'_> {
         self.receipt.source.construction.max_verification_depth
     }
     /// Original inclusive source span certified by this construction.
+    /// For an exact point-ordered chord, `[0,1]` denotes its entire directed
+    /// traversal. Use [the source curve](Self::source_curve) for the point
+    /// chart. An exact image supplies no pointwise parameter map.
     pub fn construction_source_range(&self) -> &ParamRange {
         &self.receipt.source_range
     }

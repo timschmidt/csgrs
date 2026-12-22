@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Verified path offsets accept point-ordered chords with two stored
+  coordinate pairs. Each exact line keeps its original directed chord
+  in the receipt through native replay.
+
 - Native parallel replay now accepts homogeneous rational Bézier
   circle records and verifies their center and squared radius. The
   exact SVG codec reports refused graph storage separately from

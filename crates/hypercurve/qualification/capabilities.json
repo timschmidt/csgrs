@@ -18065,6 +18065,51 @@
       "timeout_seconds": 300
     },
     {
+      "id": "parallel_fidelity_chord",
+      "target": "parallel_fidelity",
+      "test": "chord_parallel_preserves_the_source_chart_and_directed_normal",
+      "owner": "Hypercurve connected path parallels and native fidelity replay",
+      "properties": [
+        "P14",
+        "P17",
+        "P19",
+        "P20",
+        "P27"
+      ],
+      "domain": "The point-ordered chord (0,0) to (3,4) followed by a native line to (6,8), and the reversed chord alone. All endpoints have stored exact coordinates.",
+      "origins": [
+        "authored",
+        "generated"
+      ],
+      "families": [
+        "Line"
+      ],
+      "policies": [
+        "STRICT",
+        "APPROXIMATE_512"
+      ],
+      "semantics": "Signed left distance 5, then -5 on the mixed path. The two images meet without a join. The receipt binds the directed source and supplies no pointwise map.",
+      "claims": [
+        {
+          "stage": "offsets",
+          "outcome": "exact_success",
+          "assertion": "Both spans stay exact. Reversing the chord changes the side and preserves the directed endpoint order."
+        },
+        {
+          "stage": "repeated_offsets",
+          "outcome": "exact_success",
+          "assertion": "The second offset recovers the first chord endpoints and retains the original chord through the intermediate receipt."
+        },
+        {
+          "stage": "exact_replay",
+          "outcome": "exact_success",
+          "assertion": "In-process native SVG replay preserves the repeated and reversed results, their metrics, bounds and encoded definitions."
+        }
+      ],
+      "oracle": "The length-five direction (3,4) gives displacement (-4,3) and the opposite displacement after reversal. Check exact endpoints, the common point, zero bound, certification, source identity and stable SVG bytes.",
+      "timeout_seconds": 60
+    },
+    {
       "id": "parallel_fidelity_nested",
       "target": "parallel_fidelity",
       "test": "zero_distance_keeps_inherited_fidelity_and_unverified_geometry_stays_unverified",

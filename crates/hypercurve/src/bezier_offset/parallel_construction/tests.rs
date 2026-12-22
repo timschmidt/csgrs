@@ -19,6 +19,7 @@ fn refused<T>(value: ExactCurveResult<T>) {
 #[test]
 fn exact_receipt_slots() {
     let line = LineSeg2::try_new(pt!(0, 0), pt!(2, 0)).unwrap();
+    let chord = Curve2::try_line(pt!(0, 0).into(), pt!(2, 0).into()).unwrap();
     let arc = crate::CircularArc2::try_from_center(pt!(2, 0), pt!(0, 2), pt!(0, 0), false).unwrap();
     let cubic = CubicBezier2::new(pt!(0, 0), pt!(1, 0), pt!(2, 1), pt!(2, 3));
     let rational =
@@ -27,6 +28,7 @@ fn exact_receipt_slots() {
     let options = BezierParallelVerificationOptions::try_new(r!(1 / 20), 12).unwrap();
     for (source, start) in [
         (Curve2::from(line), Point2::new(r!(0), r!(1 / 2))),
+        (chord, Point2::new(r!(0), r!(1 / 2))),
         (Curve2::from(arc), Point2::new(r!(3 / 2), r!(0))),
         (Curve2::from(cubic), Point2::new(r!(0), r!(1 / 2))),
         (Curve2::from(rational), Point2::new(r!(1 / 2), r!(0))),

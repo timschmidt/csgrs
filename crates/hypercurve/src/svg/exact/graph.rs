@@ -27,7 +27,7 @@ pub(super) mod fidelity;
 #[cfg(test)]
 mod parallel_circle_tests;
 /// Writes and checks shared point dependencies, chords and selected parameter expressions.
-mod points;
+pub(super) mod points;
 /// Rebuilds a selected real branch over its polynomial topology.
 mod polynomial;
 /// Exercises selected chart endpoints, traversal, pole exclusion and region reconstruction.

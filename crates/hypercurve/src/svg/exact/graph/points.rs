@@ -7,7 +7,7 @@ use super::*;
 use crate::{Axis2, BezierAlgebraicChord2, CurvePoint2, CurvePointDefinition2, RationalBezier2};
 
 /// Stores both coordinates as exact scalar definitions.
-pub(super) const COORDINATES: u8 = 7;
+pub(in crate::svg::exact) const COORDINATES: u8 = 7;
 /// Evaluates a homogeneous rational Bézier source at a referenced parameter.
 pub(super) const RATIONAL_POINT: u8 = 8;
 /// Evaluates two power-basis numerators over one original denominator at a shared parameter.
@@ -15,9 +15,9 @@ pub(super) const RATIONAL_EXPRESSION: u8 = 9;
 /// Evaluates a retained normal parallel at its source parameter.
 pub(super) const PARALLEL_POINT: u8 = 10;
 /// Establishes a directed line chart from two points and a strictly monotone coordinate.
-pub(super) const CHORD_SUPPORT: u8 = 11;
+pub(in crate::svg::exact) const CHORD_SUPPORT: u8 = 11;
 /// Selects a finite directed range on a prior support with two incident point references.
-pub(super) const CHORD_RANGE: u8 = 12;
+pub(in crate::svg::exact) const CHORD_RANGE: u8 = 12;
 /// Selects the start or end of an earlier curve, retaining its construction incidence.
 pub(super) const CURVE_ENDPOINT: u8 = 13;
 /// Selects one ordinate of a bivariate polynomial over a previously selected abscissa.
@@ -33,7 +33,7 @@ pub(super) const CHORD_DISPLACEMENT: u8 = 18;
 /// Selects one endpoint of an earlier displacement recipe.
 pub(super) const DISPLACEMENT_POINT: u8 = 19;
 /// Supplies two components to validate as the directed unit tangent of a chord support or range.
-pub(super) const CHORD_UNIT_TANGENT: u8 = 25;
+pub(in crate::svg::exact) const CHORD_UNIT_TANGENT: u8 = 25;
 /// Builds a point whose coordinates are rational queries of two referenced points.
 pub(super) const RATIONAL_QUERY_PAIR: u8 = 26;
 /// Retains a scalar parameter as a rational query of one prior point.
@@ -128,6 +128,14 @@ impl GraphWriter {
     /// Reused subgraphs still count toward the depth at each occurrence. A cycle
     /// in the point traversal fails, and a point needs an owned replay identity.
     pub(super) fn point(&mut self, point: &CurvePoint2) -> SvgResult<u32> {
+        // Coordinate leaves have depth zero and need no traversal stack.
+        if let Some(coordinates) = point.coordinates() {
+            return self.write_point_definition(
+                point,
+                CurvePointDefinition2::Coordinates(coordinates.clone()),
+                None,
+            );
+        }
         // Postorder traversal keeps the native dependency DAG shared without
         // consuming the Rust call stack for every nested point construction.
         let mut tasks = vec![PointTask::Visit(point.clone(), 0)];
@@ -457,7 +465,7 @@ impl GraphWriter {
         };
         self.point_depths[index as usize] = depth;
         if let Some(key) = key {
-            self.points.insert(key, (point.clone(), index));
+            remember(&mut self.points, key, (point.clone(), index))?;
         }
         Ok(index)
     }
@@ -491,7 +499,7 @@ impl GraphWriter {
         self.point_depths[index as usize] =
             self.point_depths[start as usize].max(self.point_depths[end as usize]);
         let index = self.chord_unit_tangent(chord, index)?;
-        self.chords.insert(key, (chord.clone(), index));
+        remember(&mut self.chords, key, (chord.clone(), index))?;
         Ok(index)
     }
 
@@ -551,7 +559,7 @@ pub(super) fn point_reference(definitions: &[Definition], index: usize) -> SvgRe
 }
 
 /// Decode the chart coordinate (zero for x, one for y), rejecting other tags.
-fn read_axis(reader: &mut ExactReader<'_>) -> SvgResult<Axis2> {
+pub(in crate::svg::exact) fn read_axis(reader: &mut ExactReader<'_>) -> SvgResult<Axis2> {
     match reader.read_u8()? {
         0 => Ok(Axis2::X),
         1 => Ok(Axis2::Y),

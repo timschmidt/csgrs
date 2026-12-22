@@ -700,8 +700,13 @@ impl CurvePath2 {
     /// Construct the connected left parallel of an ordered path.
     ///
     /// A zero distance returns the original path with its existing receipts.
-    /// For nonzero distances, native lines and arcs stay exact. Bézier
-    /// sources must be regular and the parallel cusp-free. A certified
+    /// For nonzero distances, native lines and arcs stay exact. A
+    /// point-ordered chord with two stored coordinate pairs also yields
+    /// an exact line. Its receipt retains the directed chord and its point
+    /// chart. Chords requiring selected endpoint constructions remain
+    /// unsupported here.
+    ///
+    /// Bézier sources must be regular and the parallel cusp-free. A certified
     /// Pythagorean hodograph yields an exact rational image. Other polynomial
     /// quadratics and cubics may use verified fits within the requested
     /// tolerance. Other rational spans, splines and retained restrictions
@@ -775,7 +780,22 @@ impl CurvePath2 {
                 construction: fidelity_construction.clone(),
                 index,
             });
-            match source.geometry() {
+            // Use only the finite endpoints for the displacement. The
+            // receipt still names the original curve in the shared path.
+            let represented;
+            let geometry = if let Some(crate::BezierSplitFragment2::AlgebraicChord(chord)) =
+                source.retained_fragment()
+            {
+                chord
+                    .validate_policy(policy)
+                    .map_err(|cause| parallel_path_error(source, cause))?;
+                decided!(chord.consume_policy(policy), Ok);
+                represented = chord.exact_line().map(CurveGeometry2::Line);
+                represented.as_ref()
+            } else {
+                source.geometry()
+            };
+            match geometry {
                 None => return Ok(Classification::Uncertain(UncertaintyReason::Unsupported)),
                 Some(CurveGeometry2::Line(line)) => {
                     decided!(

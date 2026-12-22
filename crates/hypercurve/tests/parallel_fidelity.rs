@@ -13,6 +13,60 @@ fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// A length-five chord shifts by (-4,3) along its left normal. Keep its
+/// original point chart through a mixed path, a second offset and replay.
+#[test]
+fn chord_parallel_preserves_the_source_chart_and_directed_normal() {
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        support::under_value(&policy, || -> ExactCurveResult<()> {
+            let point = |x, y| Point2::from_values(x, y);
+            let chord = Curve2::try_line(point(0, 0).into(), point(3, 4).into())?;
+            let line = LineSeg2::try_new(point(3, 4), point(6, 8)).unwrap();
+            let path = CurvePath2::try_new(vec![chord.clone(), line.into()])?;
+            let options = BezierParallelVerificationOptions::try_new(q(1, 20), 8)?;
+            let offset = path.approximate_parallel_blend2d_certified(5.into(), &options)?;
+            assert_eq!(offset.exact_source_curve_count(), 2);
+            let [first, second] = offset.path().curves() else {
+                panic!("one exact output per source");
+            };
+            assert!(first.start().coincides_with(&point(-4, 3).into())?);
+            assert!(first.end().coincides_with(&point(-1, 7).into())?);
+            assert!(second.start().coincides_with(&first.end())?);
+            assert!(second.end().coincides_with(&point(2, 11).into())?);
+            let proof = first.parallel_fidelity().unwrap();
+            assert_eq!(proof.source_curve(), &chord);
+            assert!(proof.source_curve().geometry().is_none());
+            assert_eq!(proof.metric(), CurveParallelFidelityMetric2::ExactImage);
+            assert!(proof.source_parameter_at(&q(1, 2).into())?.is_none());
+            assert_eq!(proof.error_bound(), Real::from(0));
+            assert_eq!(proof.construction_certainty(), CurveCertainty::Certified);
+
+            let back = offset
+                .path()
+                .approximate_parallel_blend2d_certified((-5).into(), &options)?;
+            let restored = &back.path().curves()[0];
+            assert!(restored.start().coincides_with(&chord.start())?);
+            assert!(restored.end().coincides_with(&chord.end())?);
+            let back_proof = restored.parallel_fidelity().unwrap();
+            let prior = back_proof.source_curve();
+            assert_eq!(prior.parallel_fidelity().unwrap().source_curve(), &chord);
+
+            let reversed = CurvePath2::try_new(vec![chord.reversed()?])?
+                .approximate_parallel_blend2d_certified(5.into(), &options)?;
+            let other = &reversed.path().curves()[0];
+            assert!(other.start().coincides_with(&point(7, 1).into())?);
+            assert!(other.end().coincides_with(&point(4, -3).into())?);
+            #[cfg(feature = "svg")]
+            {
+                replay(back.path().curves());
+                replay(reversed.path().curves());
+            }
+            Ok(())
+        })
+        .unwrap();
+    }
+}
+
 /// Offsets a joined line and quadratic by 1/10 with a requested 1/20 verification bound.
 fn mixed() -> (CurvePath2, CertifiedCurvePathParallel2) {
     let source = CurvePath2::try_new(vec![

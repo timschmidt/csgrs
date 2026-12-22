@@ -752,6 +752,99 @@ fn native_admission_counts_nested_depth_and_retries_the_original_offset() {
     );
 }
 
+/// Lift the reversed last offset of 32 independently authored chords.
+/// Check the full source graph charge and retain its point chart on retry.
+#[test]
+fn chord_parallel_spatial_image_retains_the_finite_source() {
+    use hyperbrep::Vector3;
+    use hypercurve::{
+        BezierParallelVerificationOptions, Curve2, CurveParallelFidelityMetric2, CurvePath2, Point2,
+    };
+
+    let point = |x, y| Point2::from_values(x, y).into();
+    let path = CurvePath2::try_new(
+        (0..32)
+            .map(|x| Curve2::try_line(point(x, 0), point(x + 1, 0)).unwrap())
+            .collect(),
+    )
+    .unwrap();
+    let options = BezierParallelVerificationOptions::try_new(1.into(), 12).unwrap();
+    let offset = path
+        .approximate_parallel_blend2d_certified(2.into(), &options)
+        .unwrap();
+    let last = offset.path().curves().last().unwrap().reversed().unwrap();
+    let wire = last.to_native_parallel_fidelity_definition().unwrap();
+    let shape = Curve2::inspect_native_parallel_fidelity_definition(&wire, wire.len()).unwrap();
+    // Two coordinate leaves, support and range, five endpoint/support
+    // references and one construction reference per source. Four further
+    // definitions and four references bind and reverse the output.
+    assert_eq!(shape.records, 32 * 10 + 8);
+    assert_eq!(
+        (
+            shape.degree,
+            shape.geometry_elements,
+            shape.dependency_depth
+        ),
+        (0, 0, 3)
+    );
+    let image = Curve3::planar_image(
+        last,
+        Point3::origin(),
+        Vector3::new([1.into(), 0.into(), 0.into()]),
+        Vector3::new([0.into(), 1.into(), 0.into()]),
+    )
+    .unwrap();
+    let mut builder = ModelBuilder::new();
+    builder.curve(image).unwrap();
+    let original = builder.finish().unwrap().to_json().unwrap();
+    assert!(original.contains(&wire));
+    let raw = serde_json::from_str(&original).unwrap();
+    rejected(
+        &raw,
+        &ArchiveLimits {
+            dependency_depth: 2,
+            ..Default::default()
+        },
+        ArchiveResource::DependencyDepth,
+        3,
+    );
+    let model = RawModel::from_json(&original, &ArchiveLimits::default())
+        .unwrap()
+        .validate()
+        .unwrap();
+    assert_eq!(model.to_json().unwrap(), original);
+    let source = model
+        .curves()
+        .next()
+        .unwrap()
+        .geometry()
+        .planar_geometry()
+        .unwrap()
+        .source;
+    assert!(source.start().coincides_with(&point(32, 2)).unwrap());
+    assert!(source.end().coincides_with(&point(31, 2)).unwrap());
+    let receipt = source.parallel_fidelity().unwrap();
+    assert_eq!(receipt.metric(), CurveParallelFidelityMetric2::ExactImage);
+    assert_eq!(receipt.error_bound(), Real::from(0));
+    assert_eq!(receipt.source_curve_index(), 31);
+    assert_eq!(receipt.source_path().curves().len(), 32);
+    assert!(receipt.source_curve().geometry().is_none());
+    assert!(
+        receipt
+            .source_curve()
+            .start()
+            .coincides_with(&point(31, 0))
+            .unwrap()
+    );
+    assert!(
+        receipt
+            .source_curve()
+            .end()
+            .coincides_with(&point(32, 0))
+            .unwrap()
+    );
+}
+
 /// Locate (1,0) on the oriented chord between (4,0) and (0,0), then use
 /// its point-order parameter to evaluate the same chord in a spatial frame.
 fn chord_location() -> Value {
