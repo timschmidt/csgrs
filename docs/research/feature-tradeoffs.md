@@ -14,6 +14,47 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Borrowed solid proofs and native contour copies (22 December 2026)
+
+Keep [checked proof transfer](rustdoc-audit.md#borrowed-solid-proofs-and-native-contour-copies-22-december-2026).
+The parent aborted at 20 selected allocation sites in public
+edits. A refused proof array now returns a typed error and the
+original model supports retry. Reserve native contour segments in
+Hypercurve so the copy retains its proof state and shared evidence.
+
+Compared with `51cd3bcee` on optimized Linux x86-64 with all features
+under both enclosing policies. Eleven complete edit workloads had
+identical native bytes, dispatch traces, allocation counts, requested
+bytes, peak live growth and retained growth. Five changed request
+order because the checked collector reads the first element before
+reserving. Allocation sizes matched as multisets. Across 23 other
+workloads, native model or trim bytes and dispatch traces matched.
+One transformed subset saved 1,312 requested, peak and retained
+bytes. Other allocation metrics and 112 contact traces matched.
+Growth is relative to entry, excluding RSS, allocator overhead and
+stack.
+
+The first checked version returned the entire proof bundle through
+a temporary result. Staging directly reduced the combined stack
+adjustments in the copy and transfer prologues from 21,840 to
+14,096 bytes. The original copy used 13,720 bytes. These figures
+describe specific instructions in the timing probe, excluding
+saves, deeper calls and runtime stack measurements. Linked text
+grew by 1,516 to 34,316 bytes across twelve development probes and
+by 30,604 and 31,124 bytes in the kernel and analytic similarity
+benchmarks.
+
+After other jobs finished, 1,024 samples per revision, model and
+policy gave a median change of +0.83% across the 22 edit timings.
+The range was −1.15% to +3.07%. The spherical cavity medians ranged from 8,295 to
+8,593 nanoseconds across policies and revisions. Recheck
+small edits and graph cap copies on the release targets.
+All 64 kernel checksums and nine analytic outcomes and receipts
+matched. The initial kernel median changed by +21.46% during
+compilation. Paired runs with exchanged cores after the tests
+gave −0.34% and −0.27% for the kernel, −0.38% and +0.57% for
+analytic similarity. Treat these as local observations.
+
 ### Certified wire charts and wall corners (22 December 2026)
 
 Keep [original line restrictions](rustdoc-audit.md#certified-wire-charts-and-wall-corners-22-december-2026)

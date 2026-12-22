@@ -676,7 +676,8 @@ impl ArenaModel {
                         std::cmp::Ordering::Greater => SolidPointLocation::Outside,
                     }
                 }
-                CertifiedSphereVoid::Cylinder(cylinder) => {
+                CertifiedSphereVoid::Cylinder(slot) => {
+                    let [cylinder] = slot.as_ref();
                     let offset = point - &cylinder.origin;
                     let axial = offset.dot(&cylinder.axis);
                     let min = decided_model_order(compare_reals(

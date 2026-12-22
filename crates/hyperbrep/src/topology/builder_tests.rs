@@ -830,3 +830,226 @@ fn builder_manifold_storage_retry() {
         24.into(),
     );
 }
+
+/// Refuse a borrowed proof before claiming any shell. Neither a full
+/// transfer nor a selection with duplicate requests may publish this
+/// solid. Retry both from the same source and replay the result.
+fn refuse_proof<T>(source: &ArenaModel, id: SolidId, skip: usize, volume: Real) {
+    let archive = source.to_json().unwrap();
+    for selected in [false, true] {
+        let stage = |builder: &mut ArenaModelBuilder| {
+            if selected {
+                source.append_solids_to_builder(builder, &[id, id])
+            } else {
+                source.append_to_builder(builder)
+            }
+        };
+        let mut failed = ArenaModelBuilder::new();
+        let result =
+            crate::reservation::with_refused_reservation::<T, _>(skip, || stage(&mut failed));
+        assert_eq!(
+            result,
+            Err(BuildError::Geometry(GeometryError::Numeric(
+                hyperreal::Problem::Exhausted
+            )))
+        );
+        assert_eq!(failed.shells.len(), source.data.shells.len());
+        assert!(failed.shell_solid.iter().all(Option::is_none));
+        assert!(failed.solids.is_empty() && failed.solid_certificates.is_empty());
+        assert_eq!(source.to_json().unwrap(), archive);
+
+        let mut retry = ArenaModelBuilder::new();
+        let ids = stage(&mut retry).unwrap();
+        assert_eq!(ids, vec![id; if selected { 2 } else { 1 }]);
+        let model = retry.finish().unwrap().revalidated().unwrap();
+        exact(model.solid_volume(id).unwrap(), volume.clone());
+        assert_eq!(model.to_json().unwrap(), archive);
+    }
+}
+
+/// Refuse the admission proof before assigning either shell. Reuse
+/// both shells and check strict material ownership through transfer.
+#[test]
+fn transfer_proof_spherical_void() {
+    let mut builder = ArenaModelBuilder::new();
+    let outer = sphere_shell(&mut builder, Point3::origin(), 5, Orientation::Forward);
+    let cavity = sphere_shell(&mut builder, point(2, 0, 0), 1, Orientation::Reversed);
+    refuse_slot::<CertifiedSphereVoid, _>(|| builder.solid(outer, vec![cavity]));
+    assert_eq!(builder.shell_solid, [None, None]);
+    let id = builder.solid(outer, vec![cavity]).unwrap();
+    let source = builder.finish().unwrap();
+    refuse_proof::<CertifiedSphereVoid>(
+        &source,
+        id,
+        0,
+        (Real::from(496) * Real::pi() / Real::from(3)).unwrap(),
+    );
+    assert_eq!(
+        source.classify_point(id, &point(2, 0, 0)).unwrap(),
+        SolidPointLocation::Outside
+    );
+}
+
+/// A contained cylinder has its own frame, radius and axial interval.
+/// A refused frame during copy or translation must leave the original
+/// classification and volume available for a later exact translation.
+#[test]
+fn transfer_proof_cylinder_void() {
+    let (sphere, ball) = construction::sphere(3.into()).unwrap();
+    let (cylinder, tool) = construction::cylinder(1.into(), 2.into()).unwrap();
+    let crate::ArenaBooleanResult::Solid { model, solid } =
+        crate::boolean_kernel::difference(&sphere, ball, &cylinder, tool).unwrap()
+    else {
+        panic!("one sphere with a cylindrical cavity");
+    };
+    let volume = Real::from(34) * Real::pi();
+    refuse_proof::<CertifiedSphereCylinderVoid>(&model, solid, 0, volume.clone());
+    let shift = Matrix4::affine_translation([4.into(), 0.into(), 0.into()]);
+    let translate = || model.transformed(&shift);
+    for failure in [
+        crate::reservation::with_refused_reservation::<Option<CertifiedSphereShell>, _>(
+            0, translate,
+        ),
+        crate::reservation::with_refused_reservation::<CertifiedSphereVoid, _>(0, translate),
+        crate::reservation::with_refused_reservation::<CertifiedSphereCylinderVoid, _>(
+            0, translate,
+        ),
+    ] {
+        assert_eq!(
+            failure.unwrap_err(),
+            GeometryError::Numeric(hyperreal::Problem::Exhausted)
+        );
+    }
+    let shifted = translate().unwrap().revalidated().unwrap();
+    for (revision, x) in [(&model, 0), (&shifted, 4)] {
+        exact(revision.solid_volume(solid).unwrap(), volume.clone());
+        for (dx, location) in [
+            (0, SolidPointLocation::Outside),
+            (1, SolidPointLocation::Boundary),
+            (2, SolidPointLocation::Inside),
+        ] {
+            assert_eq!(
+                revision
+                    .classify_point(solid, &point(x + dx, 0, 1))
+                    .unwrap(),
+                location
+            );
+        }
+    }
+}
+
+/// The trapezoid above a square requires both ordered point lists.
+/// Refuse the span array and each list separately, including failure
+/// after the lower ring has already been copied.
+#[test]
+fn transfer_proof_convex_loft() {
+    let section = |z: i32, points: [(i32, i32); 4]| construction::LoftSection {
+        z: z.into(),
+        profile: points
+            .into_iter()
+            .map(|(x, y)| Point2::new(x.into(), y.into()))
+            .collect(),
+    };
+    let (model, solid) = construction::loft(&[
+        section(0, [(0, 0), (2, 0), (2, 2), (0, 2)]),
+        section(3, [(1, 1), (5, 1), (4, 5), (1, 5)]),
+    ])
+    .unwrap();
+    let volume = (Real::from(51) / Real::from(2)).unwrap();
+    refuse_proof::<CertifiedLoftSpan>(&model, solid, 0, volume.clone());
+    for skip in 0..2 {
+        refuse_proof::<CurvePoint2>(&model, solid, skip, volume.clone());
+    }
+}
+
+/// The same square annulus defines a prism, a hollow solid of
+/// revolution and a curved sweep. Their proofs retain three distinct
+/// representations of the missing material.
+#[test]
+fn transfer_proof_section_holes() {
+    let square = |lo: i32, hi: i32| {
+        [(lo, lo), (hi, lo), (hi, hi), (lo, hi)].map(|(x, y)| Point2::new(x.into(), y.into()))
+    };
+    let outer = square(1, 5);
+    let holes = [square(2, 4).to_vec()];
+    let (model, solid) = construction::extrude_region(&outer, &holes, 0.into(), 4.into()).unwrap();
+    refuse_proof::<CurvePath2>(&model, solid, 0, 48.into());
+
+    // The two sections have the same centroid at radius three.
+    let (model, solid) = construction::revolve_region(&outer, &holes).unwrap();
+    refuse_proof::<CertifiedRevolutionBoundary>(&model, solid, 0, Real::from(72) * Real::pi());
+
+    let path = Curve3::rational_bezier(
+        vec![point(0, 0, 0), point(1, 0, 1), point(0, 0, 4)],
+        vec![1.into(), 2.into(), 3.into()],
+    )
+    .unwrap();
+    let (model, solid) =
+        construction::sweep_curve_region(&outer, &holes, Vector3::x(), Vector3::y(), path).unwrap();
+    refuse_proof::<Contour2>(&model, solid, 0, 48.into());
+}
+
+/// Check both one-face lists, the cavity shell list and the final
+/// proof during construction. A retry must own both shells.
+#[test]
+fn transfer_proof_sphere_construction() {
+    use crate::reservation::with_refused_reservation;
+    let run = || {
+        construction::sphere_with_voids(
+            5.into(),
+            &[SphereVoid {
+                center: Point3::origin(),
+                radius: 1.into(),
+            }],
+        )
+    };
+    for result in [
+        with_refused_reservation::<FaceId, _>(0, run),
+        with_refused_reservation::<FaceId, _>(1, run),
+        with_refused_reservation::<ShellId, _>(0, run),
+        with_refused_reservation::<CertifiedSphereVoid, _>(0, run),
+    ] {
+        assert!(matches!(
+            result,
+            Err(construction::ConstructionError::Build(
+                BuildError::Geometry(GeometryError::Numeric(hyperreal::Problem::Exhausted))
+            ))
+        ));
+    }
+    let (model, id) = run().unwrap();
+    assert_eq!(model.data.shell_solid, [Some(id), Some(id)]);
+    exact(
+        model.solid_volume(id).unwrap(),
+        (Real::from(496) * Real::pi() / Real::from(3)).unwrap(),
+    );
+}
+
+/// Two perpendicular cuts leave a quarter of each source. Refuse
+/// the sector normals on both analytic carriers before measuring
+/// the same exact quarter after transfer and revalidation.
+#[test]
+fn transfer_proof_sector_normals() {
+    let pi = Real::pi();
+    for ((mut model, mut id), volume) in [
+        (
+            construction::torus(5.into(), 2.into()).unwrap(),
+            Real::from(10) * &pi * &pi,
+        ),
+        (
+            construction::cone_frustum(5.into(), 2.into(), 6.into()).unwrap(),
+            (Real::from(39) * &pi / Real::from(2)).unwrap(),
+        ),
+    ] {
+        for lower in [point(0, -20, -20), point(-20, 0, -20)] {
+            let (tool, cutter) = construction::cuboid(lower, point(20, 20, 20)).unwrap();
+            let crate::ArenaBooleanResult::Solid { model: part, solid } =
+                crate::boolean_kernel::intersection(&model, id, &tool, cutter).unwrap()
+            else {
+                panic!("one connected sector");
+            };
+            model = part;
+            id = solid;
+        }
+        refuse_proof::<Vector3>(&model, id, 0, volume);
+    }
+}

@@ -445,8 +445,22 @@ enum CertifiedSphereVoid {
     /// Capped cylindrical cavity.
     Cylinder(
         /// Axis, radius and cap limits of the excluded interior.
-        Box<CertifiedSphereCylinderVoid>,
+        Box<[CertifiedSphereCylinderVoid; 1]>,
     ),
+}
+
+impl CertifiedSphereVoid {
+    /// Keep the larger frame out of the common spherical record.
+    /// Reserve exactly one frame so boxing needs no shrink or growth.
+    fn cylinder(frame: CertifiedSphereCylinderVoid) -> crate::GeometryResult<Self> {
+        let Ok(slot) = crate::reservation::geometry_vec([frame])?
+            .into_boxed_slice()
+            .try_into()
+        else {
+            unreachable!("one cylindrical cavity frame")
+        };
+        Ok(Self::Cylinder(slot))
+    }
 }
 
 /// Cylinder strictly enclosed by a spherical exterior.

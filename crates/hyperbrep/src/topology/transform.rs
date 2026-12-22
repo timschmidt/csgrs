@@ -319,15 +319,12 @@ impl ArenaModel {
                         .transpose()
                 })
                 .collect::<Result<Vec<_>, GeometryError>>()?;
-            let certified_spheres = self
-                .data
-                .certified_spheres
-                .iter()
-                .map(|certificate| {
+            let certified_spheres = crate::reservation::collect_geometry(
+                self.data.certified_spheres.iter().map(|certificate| {
                     certificate
                         .as_ref()
                         .map(|certificate| {
-                            Ok(CertifiedSphereShell {
+                            Ok::<_, GeometryError>(CertifiedSphereShell {
                                 center: transform
                                     .transform_point3(&certificate.center)
                                     .map_err(GeometryError::Numeric)?,
@@ -363,11 +360,9 @@ impl ArenaModel {
                                         )
                                     }
                                 },
-                                voids: certificate
-                                    .voids
-                                    .iter()
-                                    .map(|void| {
-                                        Ok(match void {
+                                voids: crate::reservation::collect_geometry(
+                                    certificate.voids.iter().map(|void| {
+                                        Ok::<_, GeometryError>(match void {
                                             CertifiedSphereVoid::Sphere { center, radius } => {
                                                 CertifiedSphereVoid::Sphere {
                                                     center: transform
@@ -376,8 +371,9 @@ impl ArenaModel {
                                                     radius: metric.length(radius)?,
                                                 }
                                             }
-                                            CertifiedSphereVoid::Cylinder(cylinder) => {
-                                                CertifiedSphereVoid::Cylinder(Box::new(
+                                            CertifiedSphereVoid::Cylinder(slot) => {
+                                                let [cylinder] = slot.as_ref();
+                                                CertifiedSphereVoid::cylinder(
                                                     CertifiedSphereCylinderVoid {
                                                         origin: transform
                                                             .transform_point3(&cylinder.origin)
@@ -388,16 +384,16 @@ impl ArenaModel {
                                                         v_min: metric.length(&cylinder.v_min)?,
                                                         v_max: metric.length(&cylinder.v_max)?,
                                                     },
-                                                ))
+                                                )?
                                             }
                                         })
-                                    })
-                                    .collect::<Result<Vec<_>, GeometryError>>()?,
+                                    }),
+                                )?,
                             })
                         })
                         .transpose()
-                })
-                .collect::<Result<Vec<_>, GeometryError>>()?;
+                }),
+            )?;
             let certified_sphere_pairs = self
                 .data
                 .certified_sphere_pairs

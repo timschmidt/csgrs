@@ -1210,6 +1210,8 @@ pub fn sphere(radius: Real) -> Result<(ArenaModel, SolidId), ConstructionError> 
 ///
 /// Every boundary is one complete closed-surface face. Void faces are
 /// inward-oriented and must be strictly contained and pairwise non-contacting.
+/// A refused shell list or cavity proof returns a build error before
+/// publication, including when the exterior is already staged.
 pub fn sphere_with_voids(
     radius: Real,
     voids: &[SphereVoid],
@@ -1225,8 +1227,8 @@ pub fn sphere_with_voids(
         let mut builder = ArenaModelBuilder::new();
         let surface = builder.surface(surface)?;
         let face = builder.whole_face(surface, Orientation::Forward)?;
-        let shell = builder.shell(vec![face])?;
-        let mut void_shells = Vec::with_capacity(voids.len());
+        let shell = builder.shell(geometry_vec([face])?)?;
+        let mut void_shells = reserved_geometry_buffer(voids.len())?;
         for void in voids {
             let surface = builder.surface(Surface::sphere(
                 void.center.clone(),
@@ -1236,7 +1238,7 @@ pub fn sphere_with_voids(
                 void.radius.clone(),
             )?)?;
             let face = builder.whole_face(surface, Orientation::Reversed)?;
-            void_shells.push(builder.shell(vec![face])?);
+            void_shells.push(builder.shell(geometry_vec([face])?)?);
         }
         let solid = builder.solid(shell, void_shells)?;
         Ok((builder.finish()?, solid))

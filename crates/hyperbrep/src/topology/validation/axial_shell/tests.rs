@@ -264,3 +264,38 @@ fn axial_events_reject_unshared_coincident_vertices_and_edge_interior_contacts()
         ));
     }
 }
+
+/// Both coordinates and region proofs of the three-band notch must
+/// survive a failed replay. Verify source and replay independently.
+#[test]
+fn transfer_proof_axial_bands() {
+    let source = notch();
+    let archive = source.to_json().unwrap();
+    for result in [
+        crate::reservation::with_refused_reservation::<Real, _>(0, || source.revalidated()),
+        crate::reservation::with_refused_reservation::<CertifiedAxialBand, _>(0, || {
+            source.revalidated()
+        }),
+    ] {
+        assert_eq!(
+            result.unwrap_err().errors(),
+            &[BuildError::Geometry(GeometryError::Numeric(
+                hyperreal::Problem::Exhausted
+            ))]
+        );
+    }
+    for model in [source.revalidated().unwrap(), source] {
+        let cert = model.data.certified_axial_shells[0].as_ref().unwrap();
+        assert_eq!(cert.bands.len(), 3);
+        assert_eq!(cert.heights.len(), 4);
+        assert_eq!(
+            order(
+                &model.solid_volume(SolidId(0)).unwrap(),
+                &(Real::from(125) * Real::pi())
+            )
+            .unwrap(),
+            Ordering::Equal
+        );
+        assert_eq!(model.to_json().unwrap(), archive);
+    }
+}

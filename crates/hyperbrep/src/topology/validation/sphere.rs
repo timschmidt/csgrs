@@ -203,7 +203,7 @@ impl ArenaModelBuilder {
         if let Some((center, radius)) =
             self.certified_oriented_sphere_shell(solid.outer, Orientation::Forward)?
         {
-            let mut voids = Vec::with_capacity(solid.voids.len());
+            let mut voids = crate::reservation::reserved_geometry_buffer(solid.voids.len())?;
             for shell in &solid.voids {
                 if let Some((void_center, void_radius)) =
                     self.certified_oriented_sphere_shell(*shell, Orientation::Reversed)?
@@ -225,7 +225,7 @@ impl ArenaModelBuilder {
                 if !self.sphere_strictly_contains_cylinder(&center, &radius, &cylinder)? {
                     return Ok(None);
                 }
-                voids.push(CertifiedSphereVoid::Cylinder(Box::new(
+                voids.push(CertifiedSphereVoid::cylinder(
                     CertifiedSphereCylinderVoid {
                         origin: cylinder.origin,
                         axis: cylinder.axis,
@@ -233,7 +233,7 @@ impl ArenaModelBuilder {
                         v_min: cylinder.v_min,
                         v_max: cylinder.v_max,
                     },
-                )));
+                )?);
             }
             return Ok(Some(CertifiedSphereShell {
                 center,

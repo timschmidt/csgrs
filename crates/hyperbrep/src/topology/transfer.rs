@@ -4,6 +4,8 @@ use super::*;
 use crate::reservation::{collect_geometry, reserved_geometry_buffer};
 use std::ops::Index;
 
+mod proofs;
+
 /// Record families that an exact edge subdivision can change. All
 /// other records and solid certificates come from the source revision.
 /// The four slices include original slots and any appended records.
@@ -184,23 +186,7 @@ impl ArenaModel {
                     .map(|shell| Ok(map.shells[shell.index()])),
             )?;
             if self.data.solid_certificates_valid[index] {
-                builder.solid_with_retained_certificate(
-                    outer,
-                    voids,
-                    CertifiedSolid {
-                        cylinder: self.data.certified_cylinders[index].clone(),
-                        sphere: self.data.certified_spheres[index].clone(),
-                        sphere_pair: self.data.certified_sphere_pairs[index].clone(),
-                        cone_frustum: self.data.certified_cone_frustums[index].clone(),
-                        torus: self.data.certified_tori[index].clone(),
-                        revolution: self.data.certified_revolutions[index].clone(),
-                        loft: self.data.certified_lofts[index].clone(),
-                        curve_sweep: self.data.certified_curve_sweeps[index].clone(),
-                        prism: self.data.certified_prisms[index].clone(),
-                        axial: self.data.certified_axial_shells[index].clone(),
-                        tensor_graph: self.data.certified_tensor_graphs[index].clone(),
-                    },
-                )
+                self.data.transfer_solid(index, builder, outer, voids)
             } else {
                 builder.solid(outer, voids)
             }

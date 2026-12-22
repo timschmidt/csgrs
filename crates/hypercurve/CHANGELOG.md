@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- `Contour2::try_clone` reports `StorageUnavailable` if the segment
+  array cannot be reserved. Successful copies retain the original
+  source identity, junction evidence and shared integral caches.
+
 - Simple-loop orientation stops on a resource failure while choosing
   a witness or proving either side. Winding queries report refused
   loop and fragment storage. Callers can retry on the original geometry.

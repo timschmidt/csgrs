@@ -642,7 +642,8 @@ impl ArenaModel {
                 for void in &sphere.voids {
                     volume -= match void {
                         CertifiedSphereVoid::Sphere { radius, .. } => sphere_volume(radius)?,
-                        CertifiedSphereVoid::Cylinder(cylinder) => {
+                        CertifiedSphereVoid::Cylinder(slot) => {
+                            let [cylinder] = slot.as_ref();
                             Real::pi()
                                 * &cylinder.radius
                                 * &cylinder.radius

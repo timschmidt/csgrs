@@ -167,15 +167,7 @@ impl Clone for Contour2 {
     /// Copy the ordered segments and any established junction proof. Boundary
     /// integrals and conservative line bounds remain shared across clones.
     fn clone(&self) -> Self {
-        Self {
-            curve: self.curve.clone(),
-            fill_rule: self.fill_rule,
-            connections_validated: AtomicBool::new(self.connections_validated.load(Relaxed)),
-            connection_policy: self.connection_policy,
-            signed_area_cache: self.signed_area_cache.clone(),
-            signed_x_first_moment_cache: self.signed_x_first_moment_cache.clone(),
-            exact_dyadic_line_aabbs_cache: self.exact_dyadic_line_aabbs_cache.clone(),
-        }
+        self.clone_with_segments(self.curve.clone())
     }
 }
 
@@ -187,6 +179,33 @@ impl PartialEq for Contour2 {
 }
 
 impl Contour2 {
+    /// Copy the ordered boundary after reserving its segment array.
+    ///
+    /// Like [`Clone::clone`], this shares the source identity, integrals
+    /// and line bounds and copies the current junction proof and policy.
+    /// Copying an unchecked contour leaves its validation obligations
+    /// unchanged. A refused segment array returns
+    /// [`UncertaintyReason::StorageUnavailable`] without modifying the
+    /// source. This checks the array allocation only.
+    pub fn try_clone(&self) -> Classification<Self> {
+        crate::storage::copy(self.segments())
+            .map(|segments| self.clone_with_segments(CurveString2::new_unchecked(segments)))
+    }
+
+    /// Bind the original evidence to an identical copy of the segments.
+    /// The caller must preserve every segment and its traversal order.
+    fn clone_with_segments(&self, curve: CurveString2) -> Self {
+        Self {
+            curve,
+            fill_rule: self.fill_rule,
+            connections_validated: AtomicBool::new(self.connections_validated.load(Relaxed)),
+            connection_policy: self.connection_policy,
+            signed_area_cache: self.signed_area_cache.clone(),
+            signed_x_first_moment_cache: self.signed_x_first_moment_cache.clone(),
+            exact_dyadic_line_aabbs_cache: self.exact_dyadic_line_aabbs_cache.clone(),
+        }
+    }
+
     /// Constructs a closed contour with the non-zero winding fill rule.
     pub fn try_new(segments: Vec<Segment2>) -> CurveResult<Self> {
         Self::try_new_with_fill_rule(segments, FillRule::NonZero)
@@ -1711,6 +1730,51 @@ mod tests {
             );
             assert!(!open.connections_validated.load(Relaxed));
         }
+    }
+
+    /// Refuse a segment array before publishing a copy. Retry before
+    /// and after proving the junctions. Both copies share incidence
+    /// identity and integral storage, with separate proof snapshots.
+    #[test]
+    fn contour_copy_storage_retry() {
+        let disk = center_circle(false);
+        let source = Contour2::new_unchecked(disk.curve_string().clone(), FillRule::EvenOdd);
+        let copy = || match source.try_clone() {
+            Classification::Decided(value) => value,
+            Classification::Uncertain(reason) => panic!("{reason:?}"),
+        };
+        assert_eq!(
+            crate::storage::with_refused_workspace(2, 0, || source.try_clone()),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        assert!(source.signed_area_cache.get().is_none());
+        let cold = copy();
+        source.validate_connections(&CurveContext::STRICT).unwrap();
+        let warm = copy();
+        assert!(!cold.connections_validated.load(Relaxed));
+        assert!(warm.connections_validated.load(Relaxed));
+        for other in [&cold, &warm] {
+            assert_eq!(other, &source);
+            assert!(
+                other
+                    .source_identity()
+                    .same_source(&source.source_identity())
+            );
+            assert!(Arc::ptr_eq(
+                &other.signed_x_first_moment_cache,
+                &source.signed_x_first_moment_cache
+            ));
+            assert!(Arc::ptr_eq(
+                &other.exact_dyadic_line_aabbs_cache,
+                &source.exact_dyadic_line_aabbs_cache
+            ));
+            assert_ne!(other.segments().as_ptr(), source.segments().as_ptr());
+        }
+        assert_eq!(
+            warm.signed_area().unwrap(),
+            Some(Real::from(4) * Real::pi())
+        );
+        assert!(cold.signed_area_cache.get().is_some());
     }
 
     /// Check cache identity across clones before and after computing the square area.

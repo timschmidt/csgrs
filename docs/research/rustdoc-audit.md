@@ -52743,15 +52743,96 @@ Local evidence branch `rustdoc-topology-chart-retention-20261222` at
 `320d83925ec75f9dc2787e32698cc53f9c3ce656` retains `docs/evidence/2026-12-22-topology-chart-retention`
 (331 files, 46,309,380 bytes, digest `6f5b822bfc32d138fbe35f4d2d38a0fa446778e2efc3f314d734428cae844cfd`).
 
+## Borrowed solid proofs and native contour copies (22 December 2026)
+
+Reviewed P5, P6, P15, P18–P20, P35 and P36 at `51cd3bcee`.
+Full and selected HyperBREP transfers cloned variable-length
+proofs from a borrowed model. Four new tests initially missed
+their expected refusals. A separate allocator probe confirmed that
+refusing any of 20 requests in eleven public `Model::edit().commit()`
+workloads aborted the process on the parent.
+
+Reviewed `crates/hyperbrep/src/topology/transfer.rs` and the new
+`crates/hyperbrep/src/topology/transfer/proofs.rs`. Stage the
+proofs of each valid slot in family order. Preserve both secondary
+proofs and absent families. The cylinder and sphere pair have no
+topology arrays. Check sphere cavities, frustum and torus sectors,
+revolution meridians, loft spans and both convex rings, sweep
+sections, prism holes, axial heights and bands, and tensor graph
+caps with separate base and cap holes. Preserve shared paths and
+regions. An invalidated slot still goes through ordinary admission.
+A refusal leaves the source available and the affected solid
+unpublished. Discard the staging builder, which can contain earlier
+records, and retry from the source.
+
+In `crates/hypercurve/src/contour.rs`, reviewed `Contour2::try_clone`
+and its consumers for native meridians, homothetic lofts and
+sweeps. This new operation checks the segment array. Ordinary
+`Clone` remains infallible in its interface. Both preserve fill,
+policy and junction proof state at the instant of copying. Both
+share source identity, integrals and line bounds. Checked refusal
+and retry before and after proving the junctions of an even-odd
+disk, including its area of 4π. Reviewed the Hypercurve changelog
+entry and the rendered links on the public contour page.
+
+In HyperBREP topology, reviewed the single cylindrical cavity
+frame in `mod.rs`, its admission in `validation/sphere.rs`,
+its consumers in `measure.rs` and `query.rs`, and sphere transport
+in `transform.rs`. Reserve a single frame separately and retain
+its exact axial interval. Check both the sphere table and its
+cavity lists. In `crates/hyperbrep/src/construction.rs`, checked
+the face and shell lists in `sphere_with_voids`. Scalar clones,
+shared allocation headers and validation reports still need
+separate accounting. This covers specific storage failures only.
+
+Reviewed eight regression tests in topology `builder_tests.rs`,
+`validation/axial_shell/tests.rs` and `transfer/proofs.rs`.
+They exercise full and duplicate selection, replay, translated
+cavity membership, independent exact volumes, a three-band notch
+and perpendicular cuts yielding quarter sectors. The graph test
+checks copying a proof with a square base hole and a circular cap
+hole in isolation. It makes no admission claim. The public probes
+returned 30 numeric exhaustion and ten planar storage diagnostics
+across both policies. All retries reproduced the source archive.
+Ten workload volumes compared exactly. The graph used its existing
+absolute bound of 10⁻³⁰, membership and topology checks. See the
+[resource and timing results](feature-tradeoffs.md#borrowed-solid-proofs-and-native-contour-copies-22-december-2026).
+
+Passed 633 HyperBREP unit tests in debug and release, 88 focused
+tests without defaults and 108 on WASI. Verified 738 optimized
+integration cases in 87 targets, including 169 also in debug,
+nine doctests and 81 I/O cases. Integration runs preceded the last
+two test-only additions. Checked the source difference. Hypercurve
+passed 13 contour tests with default features, all features and on
+WASI, 19 integration cases and 12 doctests. Formatting, Clippy
+with warnings denied, public and private docs, links and field
+checks passed. Verified documentation for all 633 HyperBREP and
+3,029 Hypercurve expanded tests. Of 870 HyperBREP private derived
+methods checked, 61 generated equality checks still require the
+separate verified companion. The Hypercurve JSON scan flagged
+derived trait members for separate review.
+
+Of 940 declarations in eleven changed files, 914 have literal
+prose and 26 modules use file documentation. The repository
+inventory found 99,162 of 100,911 literal declarations and all
+1,247 block locals. Verified 1,746 module paths to 1,442 files
+with inner docs and three README inclusions. Only the new proof
+module added a file-level link. Complete workflows were waived.
+The line-by-line and generated API audit remains open.
+
+Local evidence branch `rustdoc-topology-proof-transfer-20261222` at
+`d6c7d48fc44b264bdcd4b0b012545c7065cbe963` retains `docs/evidence/2026-12-22-topology-proof-transfer`
+(502 files, 61,234,750 bytes, digest `fdd18a7f65c8497c2c70cb93ac8aea24a25910fd13931dd391d4a64f930b306d`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
 Check private and generated bindings separately from the named item
 inventory.
 Review the extra scalar allocations during mixed face partition.
-Check proof copies from borrowed
-source models in `crates/hyperbrep/src/topology/transfer.rs` and
-construction-side shell lists. Check how a heavily shared edge affects
+Check construction-side shell lists beyond `sphere_with_voids` and
+native contour copies outside borrowed proof transfer.
+Check how a heavily shared edge affects
 many small shell queries over the same staging arena.
 Review infallible single-solid selection and cloning separately
 from fallible constructors. Follow whole-model transform allocations
