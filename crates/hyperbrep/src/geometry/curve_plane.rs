@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::ParameterRange;
+use crate::reservation::{push_geometry, reserve_geometry_slot};
 use hypercurve::{
     Axis2, CurveIntersectionPairBlockerKind2, CurveParameterSet2, CurvePointLocations2, Similarity2,
 };
@@ -16,12 +17,14 @@ pub(super) fn intersect_rational_bezier_plane(
     plane: &PlaneSurface,
 ) -> GeometryResult<CurveSurfaceIntersection> {
     let normal = plane.u.cross(&plane.v);
-    let coefficients = bezier
-        .control_points
-        .iter()
-        .zip(&bezier.weights)
-        .map(|(point, weight)| weight * normal.dot(&(point - &plane.origin)))
-        .collect::<Vec<_>>();
+    let mut coefficients = reserved_geometry_buffer(bezier.control_points.len())?;
+    coefficients.extend(
+        bezier
+            .control_points
+            .iter()
+            .zip(&bezier.weights)
+            .map(|(point, weight)| weight * normal.dot(&(point - &plane.origin))),
+    );
     let roots = match coefficients.as_slice() {
         [start, end] => Some(quadratic_roots(Real::zero(), end - start, start.clone())?),
         [start, middle, end] => Some(quadratic_roots(
@@ -33,9 +36,10 @@ pub(super) fn intersect_rational_bezier_plane(
     };
     if let Some(roots) = roots {
         return match roots {
-            QuadraticRoots::None => Ok(CurveSurfaceIntersection::None),
             QuadraticRoots::All => Ok(CurveSurfaceIntersection::Contained),
-            QuadraticRoots::Isolated(roots) => isolated_line_parameters(curve, roots),
+            QuadraticRoots::Finite(roots) => {
+                isolated_line_parameters(curve, roots.into_iter().flatten())
+            }
         };
     }
     let mut contained = true;
@@ -52,14 +56,7 @@ pub(super) fn intersect_rational_bezier_plane(
     // Reuse the planar owner's complete incidence/root authority for the
     // homogeneous numerator. At its zeros, N'=W*f', so positive W also preserves
     // the first-derivative classification without differentiating a quotient.
-    let count = coefficients.len();
-    let projected = Curve2::from(RationalBezier2::try_new(
-        coefficients
-            .into_iter()
-            .map(|value| CurvePoint2::new(value, Real::zero()))
-            .collect(),
-        vec![Real::one(); count],
-    )?);
+    let projected = curve_implicit::scalar_projection(coefficients)?;
     let mut points = Vec::new();
     match projected.point_locations(&CurvePoint2::new(Real::zero(), Real::zero()).into())? {
         CurvePointLocations2::Components(_) => return Err(GeometryError::UnsupportedIntersection),
@@ -70,11 +67,14 @@ pub(super) fn intersect_rational_bezier_plane(
                 let derivative = projected.derivatives_at(&selected, 1)?;
                 let kind = classify_derivative(derivative[0].coordinate_sign(Axis2::X)?);
                 let parameter = Parameter::from_curve(&selected)?;
-                points.push(CurveSurfacePoint {
-                    point: curve.point_at(&parameter)?,
-                    parameter,
-                    kind,
-                });
+                push_geometry(
+                    &mut points,
+                    CurveSurfacePoint {
+                        point: curve.point_at(&parameter)?,
+                        parameter,
+                        kind,
+                    },
+                )?;
             }
         }
     }
@@ -150,14 +150,17 @@ pub(super) fn intersect_nurbs_plane(
                     } else {
                         curve.point_at(&parameter)?
                     };
-                    points.push(CurveSurfacePoint {
-                        point,
-                        parameter,
-                        kind: local.kind,
-                    });
+                    push_geometry(
+                        &mut points,
+                        CurveSurfacePoint {
+                            point,
+                            parameter,
+                            kind: local.kind,
+                        },
+                    )?;
                 }
             }
-            CurveSurfaceIntersection::Contained => overlaps.push(domain.into()),
+            CurveSurfaceIntersection::Contained => push_geometry(&mut overlaps, domain.into())?,
             CurveSurfaceIntersection::Overlap(_) | CurveSurfaceIntersection::Components(_) => {
                 unreachable!(
                     "one rational plane equation has isolated roots or is identically zero"
@@ -282,11 +285,14 @@ pub(super) fn intersect_planar_image_plane(
                 classification
             }
         };
-        points.push(CurveSurfacePoint {
-            point: curve.point_at(&parameter)?,
-            parameter,
-            kind,
-        });
+        push_geometry(
+            &mut points,
+            CurveSurfacePoint {
+                point: curve.point_at(&parameter)?,
+                parameter,
+                kind,
+            },
+        )?;
     }
     let plane_constant = normal.dot(&Vector3::from(plane.origin.clone()));
     let boundary_point = |parameter: &Parameter| -> GeometryResult<GeometricPoint3> {
@@ -318,13 +324,16 @@ pub(super) fn intersect_planar_image_plane(
                     // blocker instead of publishing an unconsumable endpoint.
                     boundary_point(&start)?;
                     boundary_point(&end)?;
-                    overlaps.push(ParameterRange::new(start, end)?);
+                    push_geometry(&mut overlaps, ParameterRange::new(start, end)?)?;
                 }
-                Ordering::Equal => points.push(CurveSurfacePoint {
-                    point: boundary_point(&start)?,
-                    parameter: start,
-                    kind: CurveSurfaceContactKind::Boundary,
-                }),
+                Ordering::Equal => push_geometry(
+                    &mut points,
+                    CurveSurfacePoint {
+                        point: boundary_point(&start)?,
+                        parameter: start,
+                        kind: CurveSurfaceContactKind::Boundary,
+                    },
+                )?,
                 Ordering::Greater => {}
             }
             Ok(())
@@ -384,6 +393,7 @@ pub(super) fn assemble(
         while index > 0 && range.start().compare(sorted[index - 1].start())? == Ordering::Less {
             index -= 1;
         }
+        reserve_geometry_slot(&mut sorted)?;
         sorted.insert(index, range);
     }
     let mut ranges = Vec::<ParameterRange>::new();
@@ -395,7 +405,7 @@ pub(super) fn assemble(
                 *last = ParameterRange::new(last.start().clone(), range.end().clone())?;
             }
         } else {
-            ranges.push(range);
+            push_geometry(&mut ranges, range)?;
         }
     }
     let mut isolated = Vec::<CurveSurfacePoint>::new();
@@ -418,6 +428,7 @@ pub(super) fn assemble(
                 }
             }
         }
+        reserve_geometry_slot(&mut isolated)?;
         isolated.insert(index, point);
     }
     if ranges.is_empty() {

@@ -14,6 +14,31 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Spatial contact storage (22 December 2026)
+
+Keep [checked contact assembly](rustdoc-audit.md#spatial-contact-storage-22-december-2026)
+for recoverable refusals on lines, conics and plane crossings. Across
+112 calls, requests fell from 67,114 to 67,034, traffic from 4,898,880
+to 4,861,120 bytes and maximum tracked live growth from 48,131 to
+47,915 bytes. Final net growth matched for each call. A first trial
+paired each coincident cut with a flag in a new array. That raised
+peak growth by 29 bytes in the mixed case. Sorting the original row
+in place and using separate flags restored its peak and saved 192
+requested bytes per call.
+
+The short pinned runs showed a +1.23% median change in median batch
+time. Longer runs showed +1.52%, ranging from +0.17% to +18.29%
+over 56 combinations of pair, order and policy, 24 samples each.
+The largest change was a strict endpoint touch with the second line
+first, from 9.555 to 11.302 ms for 4,000 calls. Direct reservation,
+inlining the shared array helper and a separate single-point helper
+gave mixed results against a directly compiled control. Keep the
+shared helper and remeasure small result construction separately
+when reviewing scalar storage. The release kernel and contact probes
+grew by 296 and 1,168 bytes. The plane test shrank by 440 bytes.
+These are development artifacts. Shipped size, stack and whole-process
+memory remain unmeasured.
+
 ### Rational projection storage (22 December 2026)
 
 Keep the [borrowed nets and checked projection buffers](rustdoc-audit.md#rational-projection-storage-22-december-2026)

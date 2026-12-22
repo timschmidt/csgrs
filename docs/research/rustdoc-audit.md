@@ -51652,6 +51652,89 @@ Local evidence branch `rustdoc-rational-projection-storage-20261222` at
 `a1d6edcba3a2b3afe87b8a22d27e2b43d8418e28` retains `docs/evidence/2026-12-22-rational-projection-storage`
 (104 files, 3,153,777 bytes, digest `4700d8cd083ef0186a50ad2ffb49c95c577cd6e7677a357f89ee3d034af0ce0a`).
 
+## Spatial contact storage (22 December 2026)
+
+At `0b110de9e`, reviewed finite line and conic contact construction,
+plane pullbacks and operand exchange for P1, P4, P6, P8–P10, P19–P20
+and P35–P37. The seam and mixed-component tests first failed because
+the arrays had no checked reservation. HyperBREP owns those buffers.
+No public signature or admitted geometric family changed.
+
+- In `crates/hyperbrep/src/geometry.rs`, finite quadratic solutions
+  occupy two inline slots in formula order. An identically zero
+  polynomial retains its separate whole-domain outcome. The cone
+  test still clips both roots to the upper nappe before checking
+  either line parameter. Reviewed the shared Bernstein product and
+  isolated point storage.
+- In `crates/hyperbrep/src/geometry/curve_curve.rs`, the coincident
+  arc route sorts distinct cuts into the input buffer and retains
+  closed-interval coverage separately. A coplanar rational span
+  keeps one numerator for all its mapped roots. Signed traversal,
+  domain checks and exact candidate confirmation still govern
+  publication. Operand exchange reuses both vectors, sorts points
+  by their new first parameter and inverts the chart direction in
+  `crates/hyperbrep/src/geometry/curve_curve/overlap.rs`.
+- Reviewed the shared scalar polynomial projection and derivative
+  classification in `crates/hyperbrep/src/geometry/curve_implicit.rs`
+  and the contact and range buffers of
+  `crates/hyperbrep/src/geometry/curve_plane.rs`. The plane and
+  implicit routes keep their own handling of whole-domain zeros.
+- Reviewed the complete new
+  `crates/hyperbrep/src/geometry/tests/contact_storage.rs` and the
+  private swap regression. Exact checks include both seam visits,
+  an isolated endpoint with a southwest quarter overlap, two disjoint
+  projected intervals and both visits to (3,0,2) on a nodal cubic.
+  The two piercers reach the node halfway along their charts. The
+  cubic reaches it at 1/4 and 3/4. The planar spline lifts normalize
+  their three- and five-span domains to [0,1]. Tests transfer the
+  overlap midpoints and evaluate them in both orders. A separate
+  NURBS plane case retains [2,3] and a crossing at 9/2.
+
+Across 296 matched refusals on cold and primed operands the parent
+aborted 280 times and returned typed exhaustion 16 times. All 296
+candidate refusals returned `Numeric(Exhausted)` and each retry
+matched uninterrupted output. The 112 public results and complete
+debug and release dispatch traces matched under STRICT and
+APPROXIMATE_512. Regression counts distinguish the selected cubic
+root's extra debug checks and the warm node query. Thirty plane
+section files and 66 kernel workload checksums matched. The
+[tradeoff entry](feature-tradeoffs.md#spatial-contact-storage-22-december-2026)
+records the line endpoint slowdown and alternatives measured.
+
+A separate cold failure remains in scalar negation. In probe cases
+`0-7-1` and `1-7-1` the ellipse comes first. The first two 8-byte
+allocations and the following 104-byte allocation under borrowed
+rational negation still abort when denied on either revision.
+Refusing the next two optional 176-byte cache entries individually
+preserved both results. The subsequent 432-byte spatial controls and
+144-byte weight row now propagate exhaustion. This separates the
+actual requests after a first probe mistook the first allocation
+for the control row. Scalar owners and shared proof objects remain
+outside the checked geometry arrays.
+
+Passed 135 library tests including ten new regressions and 106
+integration cases across eleven targets in both debug and release.
+Formatting, all-feature library and test Clippy with warnings denied,
+and public and private HyperBREP Rustdoc with all features and with
+defaults disabled passed. Full workflows were waived. Verified all
+575 expanded test descriptions against the executable and accounted
+for every library source in integrated private JSON. Raw missing
+prose was confined to derived members. Verified ordinary derived
+pages, the companion and annotated pages for the 61 hidden equality
+methods.
+
+Across 3,457 tracked Rust files the block scan passed 1,253/1,253.
+The file scan reported 99,032/100,779 and exited 1. The only added
+name was `contact_storage`. Resolved 1,744 out-of-line declarations
+to nonempty module prose in 1,440 files. All 45 in the changed files
+matched private Rustdoc. Verified the other three declarations
+against the Voxelis README inclusions. These checks leave wider
+semantic review and configuration coverage open.
+
+Local evidence branch `rustdoc-spatial-contact-storage-20261222` at
+`288affcfba7093f2e9991240dcc76e61364af0ca` retains `docs/evidence/2026-12-22-spatial-contact-storage`
+(128 files, 8,078,486 bytes, digest `33ee0eda005026a0639ff5658026c4f2039ac18b0808be457fff6810ccb0fd0a`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -51677,10 +51760,13 @@ the cap area fallbacks in `crates/hyperbrep/src/topology/measure.rs`
 and verify how resource blockers reach nonnative line cuts.
 Check required scalar storage on cold signed integer misses and
 other arithmetic results with fresh owner or limb allocations.
-Follow the remaining conic roots, coincident-arc boundaries, swapped
-components and line versus planar image contact buffers in
-`geometry/curve_curve.rs`. Exercise disconnected projected overlaps
-and a noncoplanar planar image with several visits. Check storage
+Trace cold scalar negation in
+`crates/hyperreal/src/rational/arithmetic/ops.rs` using the
+[ellipse-first refusal probe](#spatial-contact-storage-22-december-2026).
+Separate required magnitude and owner storage from optional retention.
+Check shared correspondence allocation and the remaining implicit
+surface displacement, coefficient, point and span buffers in
+`geometry/curve_implicit.rs`. Check storage
 in Greville coordinate preparation, selected tensor coefficient conversion
 and curve reversal. Revisit resource precedence when revolution queries
 combine an unavailable family with an exhausted span builder. Trace projective mesh scratch buffers

@@ -7140,7 +7140,8 @@ pub(crate) fn insert_sorted_real_unique(values: &mut Vec<Real>, value: Real) -> 
 
 /// Convolve Bernstein coefficients using the ratio of input and output
 /// binomial factors. Reject empty inputs or an overflowing degree sum and
-/// propagate coefficient arithmetic errors. No degree reduction is attempted.
+/// propagate refused output storage and coefficient arithmetic errors.
+/// No degree reduction is attempted.
 fn bernstein_product(first: &[Real], second: &[Real]) -> GeometryResult<Vec<Real>> {
     let Some(first_degree) = first.len().checked_sub(1) else {
         return Err(GeometryError::InvalidDegree);
@@ -7151,7 +7152,11 @@ fn bernstein_product(first: &[Real], second: &[Real]) -> GeometryResult<Vec<Real
     let product_degree = first_degree
         .checked_add(second_degree)
         .ok_or(GeometryError::InvalidDegree)?;
-    let mut product = Vec::with_capacity(product_degree + 1);
+    let mut product = reserved_geometry_buffer(
+        product_degree
+            .checked_add(1)
+            .ok_or(GeometryError::InvalidDegree)?,
+    )?;
     for product_index in 0..=product_degree {
         let first_min = product_index.saturating_sub(second_degree);
         let first_max = first_degree.min(product_index);
@@ -10130,14 +10135,13 @@ fn intersect_spheres(
 
 /// Real solution set of a scalar equation of degree at most two before domain clipping.
 enum QuadraticRoots {
-    /// The constant is nonzero or the discriminant is negative.
-    None,
     /// All three coefficients vanish.
     All,
-    /// One or two distinct real roots before clipping to the curve chart.
-    Isolated(
-        /// Parameters in formula order with the derivative class of each zero.
-        Vec<(Real, CurveSurfaceContactKind)>,
+    /// Zero, one or two real roots, held inline until domain clipping.
+    Finite(
+        /// Parameter and derivative class in formula order. Empty slots
+        /// have no root. A repeated zero occurs in just the first slot.
+        [Option<(Real, CurveSurfaceContactKind)>; 2],
     ),
 }
 
@@ -10155,14 +10159,14 @@ fn quadratic_roots(a: Real, b: Real, c: Real) -> GeometryResult<QuadraticRoots> 
             {
                 Ok(QuadraticRoots::All)
             } else {
-                Ok(QuadraticRoots::None)
+                Ok(QuadraticRoots::Finite([None, None]))
             };
         }
         let parameter = ((-c) / b).map_err(GeometryError::Numeric)?;
-        return Ok(QuadraticRoots::Isolated(vec![(
-            parameter,
-            CurveSurfaceContactKind::Simple,
-        )]));
+        return Ok(QuadraticRoots::Finite([
+            Some((parameter, CurveSurfaceContactKind::Simple)),
+            None,
+        ]));
     }
     let discriminant = &b * &b - Real::from(4) * &a * &c;
     match decided_order(compare_reals(
@@ -10170,22 +10174,22 @@ fn quadratic_roots(a: Real, b: Real, c: Real) -> GeometryResult<QuadraticRoots> 
         &Real::zero(),
         crate::STRICT_PREDICATES,
     ))? {
-        Ordering::Less => Ok(QuadraticRoots::None),
+        Ordering::Less => Ok(QuadraticRoots::Finite([None, None])),
         Ordering::Equal => {
             let parameter = ((-b) / (Real::from(2) * a)).map_err(GeometryError::Numeric)?;
-            Ok(QuadraticRoots::Isolated(vec![(
-                parameter,
-                CurveSurfaceContactKind::Repeated,
-            )]))
+            Ok(QuadraticRoots::Finite([
+                Some((parameter, CurveSurfaceContactKind::Repeated)),
+                None,
+            ]))
         }
         Ordering::Greater => {
             let root = discriminant.sqrt().map_err(GeometryError::Numeric)?;
             let denominator = Real::from(2) * a;
             let first = ((-&b - &root) / &denominator).map_err(GeometryError::Numeric)?;
             let second = ((-&b + root) / denominator).map_err(GeometryError::Numeric)?;
-            Ok(QuadraticRoots::Isolated(vec![
-                (first, CurveSurfaceContactKind::Simple),
-                (second, CurveSurfaceContactKind::Simple),
+            Ok(QuadraticRoots::Finite([
+                Some((first, CurveSurfaceContactKind::Simple)),
+                Some((second, CurveSurfaceContactKind::Simple)),
             ]))
         }
     }
@@ -10218,21 +10222,21 @@ fn intersect_line_cone(
     let c =
         &cos_squared * radial_offset.norm_squared() - &sin_squared * &axial_offset * &axial_offset;
     match quadratic_roots(a, b, c)? {
-        QuadraticRoots::None => Ok(CurveSurfaceIntersection::None),
-        QuadraticRoots::Isolated(roots) => {
-            let mut upper_roots = Vec::new();
-            for (parameter, kind) in roots {
-                let axial = &axial_offset + &parameter * &axial_direction;
+        QuadraticRoots::Finite(mut roots) => {
+            // Finish both nappe decisions before clipping either root to the line.
+            for slot in &mut roots {
+                let Some((parameter, _)) = slot else { continue };
+                let axial = &axial_offset + &*parameter * &axial_direction;
                 if decided_order(compare_reals(
                     &axial,
                     &Real::zero(),
                     crate::STRICT_PREDICATES,
-                ))? != Ordering::Less
+                ))? == Ordering::Less
                 {
-                    upper_roots.push((parameter, kind));
+                    *slot = None;
                 }
             }
-            isolated_line_parameters(curve, upper_roots)
+            isolated_line_parameters(curve, roots.into_iter().flatten())
         }
         QuadraticRoots::All => {
             let axial_start = axial_offset;
@@ -10283,9 +10287,10 @@ fn quadratic_line_intersection(
     let b = Real::from(2) * offset.dot(direction);
     let c = offset.dot(offset) - radius * radius;
     match quadratic_roots(a, b, c)? {
-        QuadraticRoots::None => Ok(CurveSurfaceIntersection::None),
         QuadraticRoots::All => Ok(CurveSurfaceIntersection::Contained),
-        QuadraticRoots::Isolated(roots) => isolated_line_parameters(curve, roots),
+        QuadraticRoots::Finite(roots) => {
+            isolated_line_parameters(curve, roots.into_iter().flatten())
+        }
     }
 }
 
@@ -10299,11 +10304,14 @@ fn isolated_line_parameters(
     let mut points = Vec::new();
     for (parameter, kind) in parameters {
         if curve.domain().contains_real(&parameter)? {
-            points.push(CurveSurfacePoint {
-                point: curve.evaluate_real(&parameter)?.into(),
-                parameter: parameter.into(),
-                kind,
-            });
+            crate::reservation::push_geometry(
+                &mut points,
+                CurveSurfacePoint {
+                    point: curve.evaluate_real(&parameter)?.into(),
+                    parameter: parameter.into(),
+                    kind,
+                },
+            )?;
         }
     }
     if points.is_empty() {
@@ -11777,6 +11785,7 @@ pub(crate) fn represented_test_surface_parameter(point: hypercurve::CurvePoint2)
 #[cfg(test)]
 mod tests {
     mod bilinear_storage;
+    mod contact_storage;
     mod control_storage;
     mod iso_storage;
 

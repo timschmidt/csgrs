@@ -262,6 +262,22 @@ fn contained_span(
     Ok(SpanContact::Isolated)
 }
 
+/// Embed a Bernstein polynomial as (f(t), 0) on the unit interval.
+/// Unit weights keep the numerator unchanged. Check both control arrays
+/// before asking the planar owner to locate zeros and classify derivatives.
+pub(super) fn scalar_projection(coefficients: Vec<Real>) -> GeometryResult<Curve2> {
+    let count = coefficients.len();
+    let mut points = reserved_geometry_buffer(count)?;
+    points.extend(
+        coefficients
+            .into_iter()
+            .map(|value| CurvePoint2::new(value, Real::zero())),
+    );
+    let mut weights = reserved_geometry_buffer(count)?;
+    weights.resize(count, Real::one());
+    Ok(Curve2::from(RationalBezier2::try_new(points, weights)?))
+}
+
 /// Isolate the roots of a nonzero Bernstein polynomial on `[0,1]` and give
 /// the sign of its first derivative at each. A nonzero constant has an empty
 /// root set. A whole interval of zeros cannot be a finite list of contacts.
@@ -275,17 +291,7 @@ pub(super) fn roots(
             Ok(Vec::new())
         };
     }
-    let count = coefficients.len();
-    // Hypercurve owns complete root isolation for arbitrary-degree Bézier
-    // coordinates. The second coordinate is identically zero, so locating the
-    // origin locates exactly the roots of the first coordinate.
-    let projected = Curve2::from(RationalBezier2::try_new(
-        coefficients
-            .into_iter()
-            .map(|value| CurvePoint2::new(value, Real::zero()))
-            .collect(),
-        vec![Real::one(); count],
-    )?);
+    let projected = scalar_projection(coefficients)?;
     let mut roots = Vec::new();
     match projected.point_locations(&CurvePoint2::new(Real::zero(), Real::zero()).into())? {
         CurvePointLocations2::Components(_) | CurvePointLocations2::EntireCurve => {
@@ -295,10 +301,13 @@ pub(super) fn roots(
             for location in locations {
                 let selected = location.parameter()?;
                 let derivative = projected.derivatives_at(&selected, 1)?;
-                roots.push((
-                    Parameter::from_curve(&selected)?,
-                    derivative[0].coordinate_sign(Axis2::X)?,
-                ));
+                crate::reservation::push_geometry(
+                    &mut roots,
+                    (
+                        Parameter::from_curve(&selected)?,
+                        derivative[0].coordinate_sign(Axis2::X)?,
+                    ),
+                )?;
             }
         }
     }

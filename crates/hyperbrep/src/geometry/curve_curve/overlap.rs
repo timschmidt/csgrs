@@ -125,10 +125,9 @@ impl CurveCurveOverlap {
     }
 
     /// Exchange the operands and reverse the direction in which the retained map is used.
-    pub(super) fn swapped(mut self) -> Self {
+    pub(super) fn swap(&mut self) {
         std::mem::swap(&mut self.first, &mut self.second);
         self.swapped = !self.swapped;
-        self
     }
 
     /// Inclusive increasing bounds on the first curve.

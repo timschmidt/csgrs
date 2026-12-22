@@ -11,7 +11,7 @@
 
 use super::spline::{RationalNet, rational_net};
 use super::*;
-use crate::reservation::{collect_geometry, push_geometry};
+use crate::reservation::{collect_geometry, geometry_vec, push_geometry};
 use hypercurve::CurvePointLocations2;
 
 mod overlap;
@@ -97,8 +97,9 @@ impl Curve3 {
     /// Family selection borrows the rational control net. Projecting it
     /// requires new planar controls, weights and any spline knots. A
     /// refused reservation for these arrays returns `Numeric(Exhausted)`
-    /// before reporting contacts. Scalar operations and planar constructors
-    /// can allocate separately.
+    /// before reporting contacts. The same applies to contact and overlap
+    /// buffers. Quadratic roots stay inline until clipping. Scalar operations,
+    /// shared correspondence records and planar constructors allocate separately.
     pub fn intersect_curve(&self, other: &Self) -> GeometryResult<CurveCurveIntersection> {
         crate::context::strict(|| {
             match (self.line_endpoints(), other.line_endpoints()) {
@@ -181,43 +182,26 @@ impl Curve3 {
 
 /// Exchange operand charts and certify the order of isolated contacts on the
 /// new first curve before publishing them.
-fn swap(result: CurveCurveIntersection) -> GeometryResult<CurveCurveIntersection> {
-    Ok(match result {
-        CurveCurveIntersection::None => CurveCurveIntersection::None,
-        CurveCurveIntersection::Points(points) => {
-            let mut points = points
-                .into_iter()
-                .map(|point| CurveCurvePoint {
-                    first: point.second,
-                    second: point.first,
-                    point: point.point,
-                })
-                .collect::<Vec<_>>();
-            sort_by_first(&mut points)?;
-            CurveCurveIntersection::Points(points)
-        }
+fn swap(mut result: CurveCurveIntersection) -> GeometryResult<CurveCurveIntersection> {
+    let points = match &mut result {
+        CurveCurveIntersection::None => return Ok(result),
         CurveCurveIntersection::Overlap(overlap) => {
-            CurveCurveIntersection::Overlap(overlap.swapped())
+            overlap.swap();
+            return Ok(result);
         }
-        CurveCurveIntersection::Components { points, overlaps } => {
-            let mut points = points
-                .into_iter()
-                .map(|point| CurveCurvePoint {
-                    first: point.second,
-                    second: point.first,
-                    point: point.point,
-                })
-                .collect::<Vec<_>>();
-            sort_by_first(&mut points)?;
-            CurveCurveIntersection::Components {
-                points,
-                overlaps: overlaps
-                    .into_iter()
-                    .map(CurveCurveOverlap::swapped)
-                    .collect(),
-            }
+        CurveCurveIntersection::Points(points)
+        | CurveCurveIntersection::Components { points, .. } => points,
+    };
+    for point in points.iter_mut() {
+        std::mem::swap(&mut point.first, &mut point.second);
+    }
+    sort_by_first(points)?;
+    if let CurveCurveIntersection::Components { overlaps, .. } = &mut result {
+        for overlap in overlaps {
+            overlap.swap();
         }
-    })
+    }
+    Ok(result)
 }
 
 /// Stably order isolated incidences by first-curve parameter. Propagate the
@@ -271,11 +255,13 @@ fn intersect_lines(
         if !in_unit(&t)? || !in_unit(&s)? {
             return Ok(CurveCurveIntersection::None);
         }
-        return Ok(CurveCurveIntersection::Points(vec![CurveCurvePoint {
-            point: first.evaluate_real(&t)?.into(),
-            first: t.into(),
-            second: s.into(),
-        }]));
+        return Ok(CurveCurveIntersection::Points(geometry_vec([
+            CurveCurvePoint {
+                point: first.evaluate_real(&t)?.into(),
+                first: t.into(),
+                second: s.into(),
+            },
+        ])?));
     }
     // Parallel supports meet only when collinear.
     if order(&offset.cross(&d).norm_squared(), &Real::zero())? != Ordering::Equal {
@@ -304,11 +290,13 @@ fn intersect_lines(
     let second_of = |t: &Real| ((t - &start) / &span).map_err(GeometryError::Numeric);
     match order(&low, &high)? {
         Ordering::Greater => Ok(CurveCurveIntersection::None),
-        Ordering::Equal => Ok(CurveCurveIntersection::Points(vec![CurveCurvePoint {
-            point: first.evaluate_real(&low)?.into(),
-            second: second_of(&low)?.into(),
-            first: low.into(),
-        }])),
+        Ordering::Equal => Ok(CurveCurveIntersection::Points(geometry_vec([
+            CurveCurvePoint {
+                point: first.evaluate_real(&low)?.into(),
+                second: second_of(&low)?.into(),
+                first: low.into(),
+            },
+        ])?)),
         Ordering::Less => {
             let (s_low, s_high) = (second_of(&low)?, second_of(&high)?);
             let (s_low, s_high) = if order(&s_low, &s_high)? == Ordering::Less {
@@ -601,16 +589,13 @@ fn intersect_line_planar_image(
             return Err(GeometryError::UnsupportedIntersection);
         }
     };
-    Ok(CurveCurveIntersection::Points(
-        parameters
-            .into_iter()
-            .map(|parameter| CurveCurvePoint {
-                first: crossing.parameter.clone(),
-                second: parameter,
-                point: crossing.point.clone(),
-            })
-            .collect(),
-    ))
+    let mut points = reserved_geometry_buffer(parameters.len())?;
+    points.extend(parameters.into_iter().map(|parameter| CurveCurvePoint {
+        first: crossing.parameter.clone(),
+        second: parameter,
+        point: crossing.point.clone(),
+    }));
+    Ok(CurveCurveIntersection::Points(points))
 }
 
 /// Every spatial incidence of two curves projects to an incidence of their
@@ -823,7 +808,7 @@ fn intersect_line_conic(
     };
     let along_normal = normal.dot(&direction);
     let offset = normal.dot(&relative);
-    let parameters: Vec<Real> = if zero(&along_normal)? {
+    let parameters = if zero(&along_normal)? {
         if !zero(&offset)? {
             return Ok(CurveCurveIntersection::None);
         }
@@ -835,16 +820,18 @@ fn intersect_line_conic(
         let b = Real::from(2) * (&ry2 * &alpha * &da + &rx2 * &beta * &db);
         let c = &ry2 * &alpha * &alpha + &rx2 * &beta * &beta - &rx2 * &ry2;
         match quadratic_roots(a, b, c)? {
-            QuadraticRoots::None => Vec::new(),
-            QuadraticRoots::Isolated(roots) => roots.into_iter().map(|(t, _)| t).collect(),
+            QuadraticRoots::Finite(roots) => roots.map(|root| root.map(|(t, _)| t)),
             // A nonzero in-plane direction keeps the leading coefficient positive.
             QuadraticRoots::All => return Err(GeometryError::UnsupportedIntersection),
         }
     } else {
-        vec![((-offset) / along_normal).map_err(GeometryError::Numeric)?]
+        [
+            Some(((-offset) / along_normal).map_err(GeometryError::Numeric)?),
+            None,
+        ]
     };
     let mut points = Vec::new();
-    for t in parameters {
+    for t in parameters.into_iter().flatten() {
         if !in_unit(&t)? {
             continue;
         }
@@ -857,11 +844,14 @@ fn intersect_line_conic(
             }
         };
         for visit in visits {
-            points.push(CurveCurvePoint {
-                first: t.clone().into(),
-                second: visit,
-                point: point.clone().into(),
-            });
+            push_geometry(
+                &mut points,
+                CurveCurvePoint {
+                    first: t.clone().into(),
+                    second: visit,
+                    point: point.clone().into(),
+                },
+            )?;
         }
     }
     sort_by_first(&mut points)?;
@@ -933,12 +923,11 @@ fn intersect_circles(
         Real::from(2) * relative.dot(&along),
         relative.norm_squared() - r1 * r1,
     )? {
-        QuadraticRoots::None => Vec::new(),
-        QuadraticRoots::Isolated(roots) => roots,
+        QuadraticRoots::Finite(roots) => roots,
         QuadraticRoots::All => return Err(GeometryError::UnsupportedIntersection),
     };
     let mut points = Vec::new();
-    for (tau, _) in roots {
+    for (tau, _) in roots.into_iter().flatten() {
         let point = origin.clone() + along.clone() * &tau;
         if order(&(&point - &second.center).norm_squared(), &(r2 * r2))? != Ordering::Equal {
             continue;
@@ -955,11 +944,14 @@ fn intersect_circles(
         let second_visits = visits(second_curve)?;
         for t in visits(first_curve)? {
             for s in &second_visits {
-                points.push(CurveCurvePoint {
-                    first: t.clone(),
-                    second: s.clone(),
-                    point: point.clone().into(),
-                });
+                push_geometry(
+                    &mut points,
+                    CurveCurvePoint {
+                        first: t.clone(),
+                        second: s.clone(),
+                        point: point.clone().into(),
+                    },
+                )?;
             }
         }
     }
@@ -997,36 +989,36 @@ fn intersect_coincident_arcs(
             .cloned()
             .ok_or(GeometryError::UnsupportedIntersection)
     };
-    let (start, end) = (real(first.domain().start())?, real(first.domain().end())?);
-    let mut boundaries = vec![start.clone(), end.clone()];
+    let mut boundaries =
+        geometry_vec([real(first.domain().start())?, real(first.domain().end())?])?;
     for endpoint in [second.start()?, second.end()?] {
         for visit in visits(first, &endpoint)? {
-            boundaries.push(real(&visit)?);
+            push_geometry(&mut boundaries, real(&visit)?)?;
         }
     }
-    // Sort and deduplicate exactly.
-    let mut sorted: Vec<Real> = Vec::new();
-    for value in boundaries {
-        let mut index = sorted.len();
-        let mut duplicate = false;
+    // Insert into the sorted prefix in the same order as the visits.
+    // A duplicate leaves a free slot between that prefix and unread
+    // cuts. Compare backwards before moving the next distinct value.
+    let mut unique = 0;
+    'cut: for read in 0..boundaries.len() {
+        let mut index = unique;
         while index > 0 {
-            match order(&value, &sorted[index - 1])? {
+            match order(&boundaries[read], &boundaries[index - 1])? {
                 Ordering::Less => index -= 1,
-                Ordering::Equal => {
-                    duplicate = true;
-                    break;
-                }
+                Ordering::Equal => continue 'cut,
                 Ordering::Greater => break,
             }
         }
-        if !duplicate {
-            sorted.insert(index, value);
-        }
+        boundaries.swap(read, unique);
+        boundaries[index..=unique].rotate_right(1);
+        unique += 1;
     }
+    boundaries.truncate(unique);
+    let mut covered = reserved_geometry_buffer(unique)?;
+    covered.resize(unique, false);
     let mut overlaps = Vec::new();
-    let mut covered = vec![false; sorted.len()];
-    for index in 0..sorted.len() - 1 {
-        let (a0, a1) = (&sorted[index], &sorted[index + 1]);
+    for (index, pair) in boundaries.windows(2).enumerate() {
+        let (a0, a1) = (&pair[0], &pair[1]);
         let middle = ((a0 + a1) / Real::from(2)).map_err(GeometryError::Numeric)?;
         let middle_visits = visits(second, &first.evaluate_real(&middle)?)?;
         let Some(middle_visit) = middle_visits.first() else {
@@ -1079,25 +1071,28 @@ fn intersect_coincident_arcs(
         let Some(mapped) = mapped else {
             return Err(GeometryError::UnsupportedIntersection);
         };
+        push_geometry(&mut overlaps, mapped)?;
         covered[index] = true;
         covered[index + 1] = true;
-        overlaps.push(mapped);
     }
     // Inside the first domain, every cut is a second-arc endpoint. If both
     // neighboring intervals are covered, that endpoint is the second seam:
     // joining the ranges would lose which subarc each chart interval represents.
     let mut points = Vec::new();
-    for (index, value) in sorted.iter().enumerate() {
-        if covered[index] {
+    for (value, covered) in boundaries.iter().zip(covered) {
+        if covered {
             continue;
         }
         let point = first.evaluate_real(value)?;
         for visit in visits(second, &point)? {
-            points.push(CurveCurvePoint {
-                first: value.clone().into(),
-                second: visit,
-                point: point.clone().into(),
-            });
+            push_geometry(
+                &mut points,
+                CurveCurvePoint {
+                    first: value.clone().into(),
+                    second: visit,
+                    point: point.clone().into(),
+                },
+            )?;
         }
     }
     Ok(match (points.is_empty(), overlaps.len()) {
@@ -1216,10 +1211,10 @@ fn intersect_conic_rational(
             break;
         }
     }
-    // Each contact keeps its span's Bernstein numerator, start and length so
-    // a selected contact can be certified as an exact radical parameter.
-    let mut contacts: Vec<(Parameter, Option<SpanNumerator>)> = Vec::new();
-    if coplanar {
+    // Collect in source order before deciding any visits. Keep one
+    // numerator per contributing span, even when it has many roots.
+    let groups = if coplanar {
+        let mut groups = Vec::new();
         let spans = rational_span::spans(curve)?.expect("caller checked a rational net");
         let rx2 = &arc.x_radius * &arc.x_radius;
         let ry2 = &arc.y_radius * &arc.y_radius;
@@ -1229,24 +1224,24 @@ fn intersect_conic_rational(
             length,
         } in spans
         {
-            let coordinate = |axis: &Vector3| -> Vec<Real> {
-                controls
-                    .iter()
-                    .map(|p| {
-                        &axis[0] * (&p.x - &arc.center.x * &p.w)
-                            + &axis[1] * (&p.y - &arc.center.y * &p.w)
-                            + &axis[2] * (&p.z - &arc.center.z * &p.w)
-                    })
-                    .collect()
+            let coordinate = |axis: &Vector3| -> GeometryResult<Vec<Real>> {
+                let mut row = reserved_geometry_buffer(controls.len())?;
+                row.extend(controls.iter().map(|p| {
+                    &axis[0] * (&p.x - &arc.center.x * &p.w)
+                        + &axis[1] * (&p.y - &arc.center.y * &p.w)
+                        + &axis[2] * (&p.z - &arc.center.z * &p.w)
+                }));
+                Ok(row)
             };
-            let (a, b) = (coordinate(&arc.x), coordinate(&arc.y));
-            let w = controls.iter().map(|p| p.w.clone()).collect::<Vec<_>>();
-            let aa = bernstein_product(&a, &a)?;
+            let (a, b) = (coordinate(&arc.x)?, coordinate(&arc.y)?);
+            let mut w = reserved_geometry_buffer(controls.len())?;
+            w.extend(controls.iter().map(|p| p.w.clone()));
+            let mut numerator = bernstein_product(&a, &a)?;
             let bb = bernstein_product(&b, &b)?;
             let ww = bernstein_product(&w, &w)?;
-            let numerator = (0..aa.len())
-                .map(|i| &ry2 * &aa[i] + &rx2 * &bb[i] - &rx2 * &ry2 * &ww[i])
-                .collect::<Vec<_>>();
+            for (i, aa) in numerator.iter_mut().enumerate() {
+                *aa = &ry2 * &*aa + &rx2 * &bb[i] - &rx2 * &ry2 * &ww[i];
+            }
             let mut zero = true;
             for coefficient in &numerator {
                 if order(coefficient, &Real::zero())? != Ordering::Equal {
@@ -1258,80 +1253,93 @@ fn intersect_conic_rational(
                 // The curve lies along the conic: an overlap not yet mapped.
                 return Err(GeometryError::UnsupportedIntersection);
             }
-            for (local, _) in curve_implicit::roots(numerator.clone())? {
-                contacts.push((
-                    local.affine_image(&length, &start)?,
-                    Some((numerator.clone(), start.clone(), length.clone())),
-                ));
+            let roots = curve_implicit::roots(tensor::copy_slice(&numerator)?)?;
+            if !roots.is_empty() {
+                let parameters = collect_geometry(
+                    roots
+                        .into_iter()
+                        .map(|(local, _)| local.affine_image(&length, &start)),
+                )?;
+                push_geometry(&mut groups, (parameters, Some((numerator, start, length))))?;
             }
         }
+        groups
     } else {
         let plane = Surface::plane(arc.center.clone(), arc.x.clone(), arc.y.clone())?;
         match plane.intersect_curve(curve)? {
-            CurveSurfaceIntersection::None => {}
+            CurveSurfaceIntersection::None => return Ok(CurveCurveIntersection::None),
             CurveSurfaceIntersection::Points(points) => {
-                contacts.extend(points.into_iter().map(|point| (point.parameter, None)));
+                let mut parameters = reserved_geometry_buffer(points.len())?;
+                parameters.extend(points.into_iter().map(|point| point.parameter));
+                geometry_vec([(parameters, None)])?
             }
             _ => return Err(GeometryError::UnsupportedIntersection),
         }
-    }
+    };
     let mut points = Vec::new();
     let mut seen: Vec<Parameter> = Vec::new();
-    'contact: for (parameter, source) in contacts {
-        if !curve.domain().contains(&parameter)? {
-            continue;
-        }
-        for previous in &seen {
-            if previous.compare(&parameter)? == Ordering::Equal {
-                continue 'contact;
+    for (parameters, source) in groups {
+        'contact: for parameter in parameters {
+            if !curve.domain().contains(&parameter)? {
+                continue;
             }
-        }
-        seen.push(parameter.clone());
-        let mut parameter = parameter;
-        let mut point = curve.point_at(&parameter)?;
-        if point.try_coordinates().is_none() {
-            // A selected contact: certify an exact radical parameter among the
-            // numerator's exact root candidates, by exact comparison.
-            let Some((numerator, start, length)) = &source else {
-                return Err(GeometryError::UnsupportedIntersection);
-            };
-            let certified =
-                tensor_image::first_proved_equal(bernstein_root_candidates(numerator)?, |local| {
-                    Parameter::from_real(local.clone())
-                        .affine_image(length, start)?
-                        .compare(&parameter)
-                })?
+            for previous in &seen {
+                if previous.compare(&parameter)? == Ordering::Equal {
+                    continue 'contact;
+                }
+            }
+            push_geometry(&mut seen, parameter.clone())?;
+            let mut parameter = parameter;
+            let mut point = curve.point_at(&parameter)?;
+            if point.try_coordinates().is_none() {
+                // A selected contact: certify an exact radical parameter among the
+                // numerator's exact root candidates, by exact comparison.
+                let Some((numerator, start, length)) = &source else {
+                    return Err(GeometryError::UnsupportedIntersection);
+                };
+                let certified = tensor_image::first_proved_equal(
+                    bernstein_root_candidates(numerator)?,
+                    |local| {
+                        Parameter::from_real(local.clone())
+                            .affine_image(length, start)?
+                            .compare(&parameter)
+                    },
+                )?
                 .map(|local| Parameter::from_real(local).affine_image(length, start))
                 .transpose()?;
-            let Some(certified) = certified else {
+                let Some(certified) = certified else {
+                    return Err(GeometryError::UnsupportedIntersection);
+                };
+                point = curve.point_at(&certified)?;
+                parameter = certified;
+            }
+            let Some(coordinates) = point.try_coordinates() else {
                 return Err(GeometryError::UnsupportedIntersection);
             };
-            point = curve.point_at(&certified)?;
-            parameter = certified;
-        }
-        let Some(coordinates) = point.try_coordinates() else {
-            return Err(GeometryError::UnsupportedIntersection);
-        };
-        // A coplanar contact is an exact root of the conic's own equation, so
-        // only its angle and the arc's domain remain to be decided.
-        let location = if source.is_some() {
-            location::locate_ellipse_arc_parameters_on_conic(arc_curve, arc, coordinates)?
-        } else {
-            arc_curve.parameters_of(coordinates)?
-        };
-        let visits = match location {
-            CurveParameterLocation::None => continue,
-            CurveParameterLocation::Parameters(visits) => visits,
-            CurveParameterLocation::EntireDomain | CurveParameterLocation::Components(_) => {
-                return Err(GeometryError::UnsupportedIntersection);
+            // A coplanar contact is an exact root of the conic's own equation, so
+            // only its angle and the arc's domain remain to be decided.
+            let location = if source.is_some() {
+                location::locate_ellipse_arc_parameters_on_conic(arc_curve, arc, coordinates)?
+            } else {
+                arc_curve.parameters_of(coordinates)?
+            };
+            let visits = match location {
+                CurveParameterLocation::None => continue,
+                CurveParameterLocation::Parameters(visits) => visits,
+                CurveParameterLocation::EntireDomain | CurveParameterLocation::Components(_) => {
+                    return Err(GeometryError::UnsupportedIntersection);
+                }
+            };
+            for visit in visits {
+                push_geometry(
+                    &mut points,
+                    CurveCurvePoint {
+                        first: visit,
+                        second: parameter.clone(),
+                        point: point.clone(),
+                    },
+                )?;
             }
-        };
-        for visit in visits {
-            points.push(CurveCurvePoint {
-                first: visit,
-                second: parameter.clone(),
-                point: point.clone(),
-            });
         }
     }
     sort_by_first(&mut points)?;
@@ -1368,12 +1376,12 @@ fn intersect_conic_pair(
         let start = &directions[quarter];
         let end = &directions[(quarter + 1) % 4];
         let span = Curve3::rational_bezier(
-            vec![
+            geometry_vec([
                 first.center.clone() + start.clone(),
                 first.center.clone() + start.clone() + end.clone(),
                 first.center.clone() + end.clone(),
-            ],
-            vec![Real::one(), Real::one(), Real::from(2)],
+            ])?,
+            geometry_vec([Real::one(), Real::one(), Real::from(2)])?,
         )?;
         let CurveCurveIntersection::Points(contacts) =
             intersect_conic_rational(second_curve, second, &span)?
@@ -1399,11 +1407,14 @@ fn intersect_conic_pair(
                         continue 'visit;
                     }
                 }
-                points.push(CurveCurvePoint {
-                    first: visit,
-                    second: contact.first.clone(),
-                    point: contact.point.clone(),
-                });
+                push_geometry(
+                    &mut points,
+                    CurveCurvePoint {
+                        first: visit,
+                        second: contact.first.clone(),
+                        point: contact.point.clone(),
+                    },
+                )?;
             }
         }
     }
@@ -1414,9 +1425,6 @@ fn intersect_conic_pair(
         CurveCurveIntersection::Points(points)
     })
 }
-
-/// A span's Bernstein numerator with the span's start and length.
-type SpanNumerator = (Vec<Real>, Real, Real);
 
 /// Propose represented local parameters for a conic contact numerator. The
 /// caller must prove equality with the selected contact before using a candidate.
@@ -1473,5 +1481,56 @@ mod tests {
         ] {
             assert_eq!(swap(relation).unwrap_err(), expected);
         }
+    }
+
+    /// Exchanging a mixed result keeps both allocations and the inverse
+    /// chart. Reorder isolated visits by the new first parameter.
+    #[test]
+    fn contact_storage_swap() {
+        let points: Vec<_> = [(2, 4), (3, 3)]
+            .map(|(t, u)| CurveCurvePoint {
+                first: Parameter::from(Real::from(t)),
+                second: Parameter::from(Real::from(u)),
+                point: Point3::origin().into(),
+            })
+            .into();
+        let overlaps = vec![CurveCurveOverlap::affine(
+            ParameterRange::unit(),
+            ParameterRange::new(Real::from(4).into(), Real::from(6).into()).unwrap(),
+            Real::from(-2),
+            Real::from(6),
+        )];
+        let pointers = (points.as_ptr(), overlaps.as_ptr());
+        let result = CurveCurveIntersection::Components { points, overlaps };
+        let CurveCurveIntersection::Components { points, overlaps } = swap(result).unwrap() else {
+            panic!("missing components")
+        };
+        assert_eq!((points.as_ptr(), overlaps.as_ptr()), pointers);
+        assert_eq!(points.len(), 2);
+        for (point, (u, t)) in points.iter().zip([(3, 3), (4, 2)]) {
+            assert_eq!(
+                point.first.compare(&Real::from(u).into()).unwrap(),
+                Ordering::Equal
+            );
+            assert_eq!(
+                point.second.compare(&Real::from(t).into()).unwrap(),
+                Ordering::Equal
+            );
+        }
+        let start = Parameter::from(Real::from(4));
+        let paired = overlaps[0].second_parameter(&start).unwrap().unwrap();
+        assert_eq!(
+            paired.compare(&Real::one().into()).unwrap(),
+            Ordering::Equal
+        );
+        assert_eq!(
+            overlaps[0]
+                .first_parameter(&paired)
+                .unwrap()
+                .unwrap()
+                .compare(&start)
+                .unwrap(),
+            Ordering::Equal
+        );
     }
 }
