@@ -63,14 +63,14 @@ impl Rational {
     /// Return whether this rational equals positive one exactly.
     ///
     /// Internally unreduced inputs first obtain their cached canonical value,
-    /// which may allocate and reduce. Canonical inputs compare sign and both
-    /// unit magnitudes without constructing a comparison rational.
+    /// which may allocate and reduce. Canonical inputs inspect the sign and
+    /// both magnitudes directly, without allocating even on the first query.
     #[inline(always)]
     pub fn is_one(&self) -> bool {
         if self.is_internally_unreduced() {
             return self.canonicalized_ref().is_one();
         }
-        self.sign == Plus && self.numerator == *ONE.deref() && self.denominator == *ONE.deref()
+        self.sign == Plus && self.numerator.is_one() && self.denominator.is_one()
     }
 
     /// Recognize positive two for exact scalar simplification.
@@ -107,14 +107,14 @@ impl Rational {
 
     /// Recognize negative one exactly, canonicalizing lazy storage if necessary.
     ///
-    /// Reduced inputs require negative sign and unit numerator and denominator;
-    /// no temporary comparison rational or numerical approximation is needed.
+    /// Reduced inputs require negative sign and unit numerator and denominator.
+    /// Direct magnitude checks avoid allocating a comparison value on first use.
     #[inline]
     pub(crate) fn is_minus_one(&self) -> bool {
         if self.is_internally_unreduced() {
             return self.canonicalized_ref().is_minus_one();
         }
-        self.sign == Minus && self.numerator == *ONE.deref() && self.denominator == *ONE.deref()
+        self.sign == Minus && self.numerator.is_one() && self.denominator.is_one()
     }
 
     /// Compare this signed rational with one directly from stored parts.

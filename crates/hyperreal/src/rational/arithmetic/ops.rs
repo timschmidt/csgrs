@@ -1451,6 +1451,31 @@ impl Rational {
             .retain_negation_entry(CachedRationalUnary::Weak(Arc::downgrade(&self.0)));
         let _ = self.retain_negation_entry(CachedRationalUnary::Strong(negation.clone()));
     }
+
+    /// Resolve a nonzero canonical nonunit after a retained-negation miss.
+    ///
+    /// Read a published opposite integer directly, including in transient
+    /// arithmetic. Only a newly allocated result can receive a weak backlink.
+    /// Keep this fallback out of the inlined zero, unit and retention paths.
+    #[inline(never)]
+    fn negation_after_miss(&self) -> Self {
+        if self.denominator.is_one()
+            && let Some(magnitude) = self.numerator.to_u8()
+            && let Some(slot) = Self::small_integer_slot(-self.sign, u128::from(magnitude))
+            && let Some(opposite) = slot.get()
+        {
+            crate::trace_dispatch!("rational", "neg", "pooled-integer");
+            return opposite.clone();
+        }
+        trace_rational_temporary!();
+        let result = Self::from_parts_raw(
+            -self.sign,
+            self.numerator.clone(),
+            self.denominator.clone(),
+        );
+        self.retain_negation_pair(&result);
+        result
+    }
 }
 
 /// Exact borrowed negation with shared unary-result retention.
@@ -1461,9 +1486,11 @@ impl Neg for &Rational {
     /// Preserve zero identity; clone lazy magnitudes with the sign reversed.
     ///
     /// Canonical units use shared opposite units. Other canonical values reuse
-    /// a retained negative or allocate one and attempt a weak-back/strong-forward
-    /// pair. Lazy input is not reduced here and does not install a negative pair.
-    /// The source remains exact; there is no total allocation/work budget.
+    /// a retained negative first. For integers of magnitude 2 through 64, a
+    /// published opposite then suffices without copying limbs or linking caches.
+    /// A miss allocates a fresh negative and attempts a weak-back/strong-forward
+    /// pair. Lazy input keeps its original factors and skips both forms of reuse.
+    /// Required limb and owner allocations can still abort on refusal.
     #[inline]
     fn neg(self) -> Self::Output {
         if self.sign == NoSign {
@@ -1486,14 +1513,7 @@ impl Neg for &Rational {
             crate::trace_dispatch!("rational", "neg", "retained");
             return result;
         }
-        trace_rational_temporary!();
-        let result = Self::Output::from_parts_raw(
-            -self.sign,
-            self.numerator.clone(),
-            self.denominator.clone(),
-        );
-        self.retain_negation_pair(&result);
-        result
+        self.negation_after_miss()
     }
 }
 

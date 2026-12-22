@@ -611,6 +611,46 @@ fn transient_arithmetic_keeps_cold_slots_empty() {
     assert!(Arc::ptr_eq(&warm.0, &normal.0));
 }
 
+/// Reversing an axis with a published opposite can borrow the pool in
+/// either direction. An independent source must stay free of cache links.
+/// A previously retained negative still wins, and a marked fraction
+/// representing the same integer must keep its unreduced factors.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn pooled_integer_negation_respects_retained_and_lazy_storage() {
+    use crate::dispatch_trace::{reset, take_trace, with_recording};
+
+    for sign in [Plus, Minus] {
+        let pooled = Rational::new(if sign == Plus { -2 } else { 2 });
+        let axis = Rational::from_parts_raw(sign, 2_u8.into(), BigUint::one());
+        reset();
+        let result = with_recording(|| -&axis);
+        let trace = take_trace();
+        assert_eq!(trace.path_count("rational", "neg", "pooled-integer"), 1);
+        assert_eq!(trace.operation_count("rational", "neg"), 1);
+        assert_eq!(trace.rational.temporary_rationals, 0);
+        assert_eq!(exact_reference(&result), -exact_reference(&axis));
+        assert!(Arc::ptr_eq(&result.0, &pooled.0));
+        assert!(axis.linear_cache.get().is_none());
+
+        let prior = Rational::from_parts_raw(-sign, 2_u8.into(), BigUint::one());
+        axis.retain_negation_pair(&prior);
+        reset();
+        let result = with_recording(|| -&axis);
+        let trace = take_trace();
+        assert_eq!(trace.path_count("rational", "neg", "retained"), 1);
+        assert_eq!(trace.operation_count("rational", "neg"), 1);
+        assert!(Arc::ptr_eq(&result.0, &prior.0));
+
+        let lazy = Rational::from_parts_raw_unreduced(sign, 6_u8.into(), 3_u8.into());
+        let reversed = -&lazy;
+        assert!(reversed.is_internally_unreduced());
+        assert_eq!(reversed.sign, -sign);
+        assert_eq!(reversed.numerator, lazy.numerator);
+        assert_eq!(reversed.denominator, lazy.denominator);
+    }
+}
+
 /// Check directed subtraction after one lazy reduction of -5/5. Each warm
 /// difference must still report one temporary, without a retained negation,
 /// word fallback or additional reduction. Compare the value independently

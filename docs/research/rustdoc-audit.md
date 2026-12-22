@@ -51735,6 +51735,91 @@ Local evidence branch `rustdoc-spatial-contact-storage-20261222` at
 `288affcfba7093f2e9991240dcc76e61364af0ca` retains `docs/evidence/2026-12-22-spatial-contact-storage`
 (128 files, 8,078,486 bytes, digest `33ee0eda005026a0639ff5658026c4f2039ac18b0808be457fff6810ccb0fd0a`).
 
+## Signed integer negation (22 December 2026)
+
+At `a696ea382`, reproduced the
+[ellipse-first contact failure](#spatial-contact-storage-22-december-2026)
+under both policies. The fixture builds a line through −2 and 2
+before intersecting the ellipse with a unit circle. The first
+axis reversal copied two integer magnitudes and allocated an owner,
+even with both signs available. Denying either eight-byte request
+or the 104-byte owner aborted. Denying either subsequent 176-byte
+cache write left the exact contact and retry unchanged.
+
+Under P1, P3, P4, P6, P8–P10, P20 and P35–P37, reviewed the
+signed slots in `crates/hyperreal/src/rational/arithmetic/construction.rs`,
+borrowed and owned negation in `ops.rs`, unit recognition in
+`queries_conversion.rs`, and the affected witnesses in
+`retention_tests.rs` and `crates/hyperreal/examples/allocation_profile.rs`.
+Checked the protection and weak link rules against `representation.rs`
+and followed the rational scale through Real and conic quarter construction.
+
+On a retained miss, a canonical integer of magnitude 2 through 64
+can use the published opposite directly. The slot read neither
+initializes a missing value nor installs links between shared owners.
+Borrowed lazy negation keeps its original factors. Unique owned
+negation still invalidates old evidence before changing sign in place.
+A fresh process exposed one remaining allocation just to compare
+against one. Direct unit checks on canonical magnitudes removed it.
+The original and intermediate versions failed the allocator test
+by seven requests and one request respectively. The final probe
+armed first-request refusal separately for each of 126 signed inputs
+with the opposite already available. All returned the expected
+shared value with zero requests. Tests also cover transient misses,
+retained precedence, independent fraction arithmetic and dispatch.
+
+With the original fixture, the first two requests are now for
+432 and 144 bytes. Refusing either returned numeric exhaustion,
+and retry matched the full exact answer under each policy. With
+only the ellipse and unit circle constructed, −2 is absent.
+The two limb requests and the owner allocation still abort on
+refusal in that case. Neither the infallible negation operator nor
+this change provides a general recoverable scalar allocation path.
+
+All 112 certified contact descriptions matched, as did 30 serialized
+plane sections and 66 kernel checksums. Reusing existing owners
+changed 74 traces. Across the corpus, 360 pooled negations replaced
+some fresh and retained results. There were 60 fewer temporaries and
+142 more word products as cache hits shifted. Differences were
+confined to rational arithmetic. Moving the fallback out of line
+and removing the first unit comparison allocation preserved the
+entire successful trace of the initial pool fix. In two runs of
+five composition chains all 70 steps per run stayed certified with
+matching geometry statistics. The [tradeoff entry](feature-tradeoffs.md#signed-integer-negation-22-december-2026)
+records allocation changes, timings and size. These finite comparisons
+cannot establish general geometric equality.
+
+Hyperreal passed 1,154 library tests with three existing large
+allocation ignores, 56 selected integration tests, the allocator
+example and 46 doctests. Minimal-feature checks passed nine selected
+library tests and the example. Ran 33 focused host AddressSanitizer
+tests, package formatting and focused all-feature Clippy with warnings
+denied. Release checks passed 13 scalar tests, the allocator example,
+127 HyperBREP library tests and 13 plane section tests.
+The owner waived the full workflow matrix.
+
+The all-feature private and hidden Rustdoc inventories recorded
+3,769 items in the library and 4,025 with tests. Checked 530 fields
+and 457 with minimal features. Verified the CLI and example separately
+and checked prose for all 1,157 expanded library tests and the
+allocator test. Ordinary renderings covered 450 private and 171 public
+derived methods. The hidden test build still lacks inline prose for
+51 generated equality checks. Verified the linked companion and
+annotated pages separately. Link checks passed on 969 private test,
+137 public test and 110 minimal public pages.
+
+All 239 declarations in the five changed files and all 1,253
+block-local declarations had literal prose. Across the repository,
+99,035 of 100,782 declarations had literal prose. The unchanged
+1,747 remaining flags resolve to 1,744 module declarations with
+inner documentation in 1,440 files and three Voxelis README
+inclusions. This inventory leaves line-by-line review and additional
+configurations open.
+
+Local evidence branch `rustdoc-signed-integer-negation-20261222` at
+`c16b41b644bbdaa6bcffe512af55e392c665bc65` retains `docs/evidence/2026-12-22-signed-integer-negation`
+(128 files, 5,055,361 bytes, digest `45a0c85d53dd793266aa0b166a383ac1038b4a722c430853959cc5721a08b48f`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -51760,10 +51845,10 @@ the cap area fallbacks in `crates/hyperbrep/src/topology/measure.rs`
 and verify how resource blockers reach nonnative line cuts.
 Check required scalar storage on cold signed integer misses and
 other arithmetic results with fresh owner or limb allocations.
-Trace cold scalar negation in
-`crates/hyperreal/src/rational/arithmetic/ops.rs` using the
-[ellipse-first refusal probe](#spatial-contact-storage-22-december-2026).
-Separate required magnitude and owner storage from optional retention.
+Keep the [isolated ellipse](#signed-integer-negation-22-december-2026)
+as a cold scalar witness when the opposite integer has never been
+published. Check lazy comparison constants on the remaining rational
+queries and first-use zero placeholders in optional weak cache links.
 Check shared correspondence allocation and the remaining implicit
 surface displacement, coefficient, point and span buffers in
 `geometry/curve_implicit.rs`. Check storage

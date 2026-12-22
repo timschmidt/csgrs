@@ -321,31 +321,34 @@ impl Rational {
         Some(value.clone())
     }
 
+    /// Locate a signed integer slot without reading or initializing its payload.
+    ///
+    /// Only Plus and Minus with magnitude 2 through 64 have slots. Negation
+    /// can inspect a published opposite without making a cold slot permanent.
+    #[inline]
+    fn small_integer_slot(sign: Sign, magnitude: u128) -> Option<&'static OnceLock<Self>> {
+        let values = match sign {
+            Plus => &SMALL_POSITIVE_RATIONALS,
+            Minus => &SMALL_NEGATIVE_RATIONALS,
+            NoSign => return None,
+        };
+        values.get(usize::try_from(magnitude).ok()?.checked_sub(2)?)
+    }
+
     /// Look up signed magnitudes 2 through 64 in lazy process-lifetime intern slots.
     ///
     /// Requires magnitude >= 2 (debug-asserted); larger than 64 returns None. Index
     /// is magnitude minus two. Each sign uses a separate pool. A hit or
     /// insertion emits a temporary event. NoSign returns canonical zero.
-    /// Out-of-domain small magnitudes can underflow index arithmetic when assertions
-    /// are disabled. Slots and their retained arithmetic evidence have no eviction.
+    /// Slots and their retained arithmetic evidence have no eviction.
     /// A cold slot in transient arithmetic returns `None` for exact fallback.
     fn small_integer(sign: Sign, magnitude: u128) -> Option<Self> {
         debug_assert!(magnitude >= 2);
-        if magnitude > 64 {
-            return None;
+        if sign == NoSign {
+            return (magnitude <= 64).then(Self::zero);
         }
-        let index = magnitude as usize - 2;
-        let values = match sign {
-            Plus => &SMALL_POSITIVE_RATIONALS,
-            Minus => &SMALL_NEGATIVE_RATIONALS,
-            NoSign => return Some(Self::zero()),
-        };
-        Self::small_pool_entry(values.get(index)?, || {
-            Self::with_protected_cache(
-                sign,
-                BigUint::from((index + 2) as u8),
-                BigUint::one(),
-            )
+        Self::small_pool_entry(Self::small_integer_slot(sign, magnitude)?, || {
+            Self::with_protected_cache(sign, BigUint::from(magnitude as u8), BigUint::one())
         })
     }
 

@@ -444,15 +444,28 @@ fn main() {
     }
 }
 
-/// Isolate the unit difference used by translated tensor controls. Keep this
-/// test alone in its executable because the allocator counters are process-wide.
+/// Check negation before arithmetic can initialize shared comparison values,
+/// then isolate the unit difference used by translated tensor controls. Keep
+/// this test alone in its executable because allocator counters are process-wide.
 /// Two live transient results must stay distinct until ordinary construction
 /// fills the signed slot. With both operands and the result warm, even a
 /// temporary limb allocation would make the subtraction vulnerable to refusal.
 /// The next translation must survive refusal of both optional cache writes
 /// and install a reusable sum on a later attempt.
+/// A cold transient negation leaves its opposite slot empty. Once both signs
+/// are available, reversing an ellipse axis must reuse the signed integer
+/// already constructed for the opposite direction, even on the first negation.
 #[test]
 fn opposite_units_reuse_warm_storage_without_allocating() {
+    let axis = Rational::new(63);
+    let opposite = Rational::new(-63);
+    let before = snapshot();
+    let reversed = -black_box(&axis);
+    let restored = -black_box(&opposite);
+    assert_eq!(snapshot().allocations, before.allocations);
+    assert_eq!(reversed.storage_identity(), opposite.storage_identity());
+    assert_eq!(restored.storage_identity(), axis.storage_identity());
+
     for sign in [1, -1] {
         let left = Rational::new(sign);
         let right = Rational::new(-sign);
@@ -497,5 +510,30 @@ fn opposite_units_reuse_warm_storage_without_allocating() {
         assert_eq!(repeated, end);
         assert_eq!(trace.path_count("rational", "linear", "retained-sum"), 1);
         assert_eq!(trace.operation_count("rational", "add"), 0);
+    }
+
+    let axis = Rational::new(64);
+    let (first, second) = Rational::with_transient_arithmetic(|| (-&axis, -&axis));
+    let opposite = Rational::new(-64);
+    assert_ne!(first.storage_identity(), second.storage_identity());
+    for result in [first, second] {
+        assert_eq!(result, opposite);
+        assert_ne!(result.storage_identity(), opposite.storage_identity());
+    }
+
+    for magnitude in 2..=64 {
+        let positive = Rational::new(magnitude);
+        let negative = Rational::new(-magnitude);
+        for (axis, opposite) in [(&positive, &negative), (&negative, &positive)] {
+            let before = snapshot();
+            let borrowed = -black_box(axis);
+            let shared = -black_box(axis.clone());
+            let transient = Rational::with_transient_arithmetic(|| -black_box(axis));
+            assert_eq!(snapshot().allocations, before.allocations);
+            for result in [borrowed, shared, transient] {
+                assert_eq!(result, *opposite);
+                assert_eq!(result.storage_identity(), opposite.storage_identity());
+            }
+        }
     }
 }

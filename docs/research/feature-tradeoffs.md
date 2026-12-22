@@ -14,6 +14,36 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Signed integer negation (22 December 2026)
+
+Keep [reuse of published opposites](rustdoc-audit.md#signed-integer-negation-22-december-2026)
+and direct unit checks. With both signs present, fresh negation
+of ±2 and ±64 went from eight requests for 592 bytes to zero.
+The first version inlined the fallback and grew the contact
+probe by 57,352 bytes. Sharing that fallback preserved the
+intermediate traces and allocation counts. Direct unit checks
+then removed a cold comparison allocation from negation. A
+later independent user can still initialize that constant.
+
+Across 112 contact calls, requests fell from 67,034 to 66,221,
+bytes from 4,861,120 to 4,780,528 and maximum measured live
+growth from 47,915 to 47,443 bytes. First calls on one coincident
+arc pair and one line against a lifted cubic each added 176 bytes.
+Monitor these cache effects when changing retention. Across 56
+policy and operand orders, median batch time fell by 3.3–15.2%
+in this run, with 24 samples each. The strict reversed endpoint
+touch took 9.642 ms per 4,000 calls against 11.371 ms on the parent.
+Scalar microbenchmarks measured 28.2–28.3 ns for owned cold negation
+and 19.4–19.5 ns for retained negation, against 31.6–32.0 ns
+and 23.0 ns respectively. These host samples include concurrent
+build activity.
+
+In each five-chain run, step allocation traffic fell by 12,168 bytes
+and 141 calls. The chain, kernel, contact and plane development
+executables shrank by 237,744, 290,352, 231,040 and 270,984 bytes
+respectively. Shipped size, stack and whole-process peak memory
+remain unmeasured.
+
 ### Spatial contact storage (22 December 2026)
 
 Keep [checked contact assembly](rustdoc-audit.md#spatial-contact-storage-22-december-2026)
