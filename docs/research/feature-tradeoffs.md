@@ -14,6 +14,40 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Incremental Delaunay storage (22 December 2026)
+
+Keep [fallible insertion and validation](rustdoc-audit.md#incremental-delaunay-storage-22-december-2026).
+Borrow the retained sites, reuse the face and adjacency buffers
+and use one spatial permutation. Keep the same tie order. Rebuild
+incidences on each walk. Total work can still be quadratic or
+higher, including predicate cost and hull retries.
+
+Rust 1.95.0, Linux x86-64, release Hypertri with all features.
+Parent and current STRICT measurements for certified results follow.
+Heap counts include resizes and exclude input setup. Times are warm
+median nanoseconds per call across 12 alternating process pairs on
+CPU 18, including equality with the priming call and output drop.
+
+| Input | Allocation requests | Peak additional bytes | ns per call |
+| --- | ---: | ---: | ---: |
+| Square with center, caller order | 90 → 57 | 4,193 → 3,274 | 18,851.1 → 16,519.5 |
+| Square with center, spatial order | 90 → 57 | 4,193 → 3,634 | 18,304.4 → 16,200.5 |
+| Validate the four-face fan | 14 → 11 | 640 → 640 | 2,841.6 → 2,701.0 |
+| Shallow hull with retry, caller order | 202 → 143 | 7,177 → 6,226 | 34,034.6 → 27,875.9 |
+| 64-site parabola, caller order | 782 → 215 | 43,247 → 30,758 | 308,572.8 → 261,966.5 |
+| 64-site parabola, spatial order | 798 → 222 | 43,247 → 32,390 | 377,758.4 → 330,217.6 |
+| Runtime CDT on that boundary | 643 → 67 | 37,719 → 26,862 | 415,538.0 → 372,261.6 |
+
+For the 64-site spatial call the STRICT first-call median after
+setup fell from 457,687 to 395,196 ns. The warm APPROXIMATE_512
+median fell from 377,617.9 to 328,909.1 ns. Individual pairs varied.
+Four of twelve cold approximate spatial hull retries took longer.
+Other jobs shared the host. The allocation and serialization
+clients added 536 and 512 text bytes. The larger schedule client
+lost 888. These are development probes. Shipped size and general
+performance remain unmeasured. Recheck when changing adjacency
+retention, scalar caching or the insertion order.
+
 ### Planar triangulation storage (22 December 2026)
 
 Keep the [fallible planar buffers](rustdoc-audit.md#planar-triangulation-storage-22-december-2026).

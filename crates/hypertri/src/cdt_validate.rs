@@ -5,6 +5,10 @@
 //! maintained by the current port: protected PSLG edges are present in the
 //! output triangulation, and every unprotected interior edge can be checked with
 //! the same empty-circle predicate used by Delaunay insertion.
+//!
+//! Site, incidence, component and edge tables reserve fallibly. Allocation
+//! failure stops an audit before any certificate is returned. Scalar work
+//! and its nested storage depend on the point representation.
 
 use crate::cdt_insert::signs_strictly_differ;
 use crate::error::{Error, Result};
@@ -47,7 +51,11 @@ pub(crate) fn triangulates_convex_hull(
     triangulates_convex_hull_with_edge_uses(evaluator, points, triangles, &edge_uses)
 }
 
-/// Check vertex coverage, connected face incidence, disk Euler characteristic and a single consistently turning boundary cycle.
+/// Require site coverage, connected faces, disk Euler characteristic and
+/// one boundary cycle with a consistent nonzero turn direction. Collinear
+/// boundary steps are allowed. Use the incidence order for both neighbors
+/// and the first vertex so the predicate sequence is stable. A refused
+/// table is an error and cannot trigger a larger enclosing triangle.
 fn triangulates_convex_hull_with_edge_uses(
     evaluator: &PredicateEvaluator,
     points: &[ExactPoint],
@@ -58,7 +66,8 @@ fn triangulates_convex_hull_with_edge_uses(
         return points_are_collinear(evaluator, points);
     }
 
-    let mut used = vec![false; points.len()];
+    let mut used = polygon_buffer(points.len(), "mark hull sites")?;
+    used.resize(points.len(), false);
     for triangle in triangles {
         if triangle.iter().any(|&vertex| vertex >= points.len()) {
             return Ok(false);
@@ -71,8 +80,13 @@ fn triangulates_convex_hull_with_edge_uses(
         return Ok(false);
     }
 
-    let mut boundary = Vec::new();
-    let mut parents = (0..triangles.len()).collect::<Vec<_>>();
+    let mut parents = polygon_buffer(triangles.len(), "connect hull faces")?;
+    parents.extend(0..triangles.len());
+    let missing = usize::MAX;
+    let mut neighbors = polygon_buffer(points.len(), "link hull boundary")?;
+    neighbors.resize(points.len(), [missing; 2]);
+    let mut boundary_len = 0;
+    let mut first = None;
     let mut edge_count = 0_usize;
     let mut start = 0;
     while start < edge_uses.len() {
@@ -82,7 +96,21 @@ fn triangulates_convex_hull_with_edge_uses(
         }
         edge_count += 1;
         match end - start {
-            1 => boundary.push(edge_uses[start].edge),
+            1 => {
+                let edge = edge_uses[start].edge;
+                first.get_or_insert(edge.from);
+                boundary_len += 1;
+                for (vertex, neighbor) in [(edge.from, edge.to), (edge.to, edge.from)] {
+                    let [a, b] = &mut neighbors[vertex];
+                    if *a == missing {
+                        *a = neighbor;
+                    } else if *b == missing {
+                        *b = neighbor;
+                    } else {
+                        return Ok(false);
+                    }
+                }
+            }
             2 => union(
                 &mut parents,
                 edge_uses[start].triangle,
@@ -96,35 +124,21 @@ fn triangulates_convex_hull_with_edge_uses(
     let expected_root = root(&mut parents, 0);
     if (1..triangles.len()).any(|triangle| root(&mut parents, triangle) != expected_root)
         || points.len() as i128 - edge_count as i128 + triangles.len() as i128 != 1
-        || boundary.len() < 3
+        || boundary_len < 3
     {
         return Ok(false);
     }
 
-    let missing = usize::MAX;
-    let mut neighbors = vec![[missing; 2]; points.len()];
-    for edge in &boundary {
-        for (vertex, neighbor) in [(edge.from, edge.to), (edge.to, edge.from)] {
-            if neighbors[vertex][0] == missing {
-                neighbors[vertex][0] = neighbor;
-            } else if neighbors[vertex][1] == missing {
-                neighbors[vertex][1] = neighbor;
-            } else {
-                return Ok(false);
-            }
-        }
-    }
-
-    let first = boundary[0].from;
-    let mut cycle = Vec::with_capacity(boundary.len());
-    let mut seen = vec![false; points.len()];
+    let first = first.expect("at least three boundary edges");
+    let mut cycle = polygon_buffer(boundary_len, "walk hull boundary")?;
+    // Coverage set every bit. Clear a bit when consuming that site.
     let mut previous = missing;
     let mut current = first;
-    for _ in 0..boundary.len() {
-        if seen[current] || neighbors[current][1] == missing {
+    for _ in 0..boundary_len {
+        if !used[current] || neighbors[current][1] == missing {
             return Ok(false);
         }
-        seen[current] = true;
+        used[current] = false;
         cycle.push(current);
         let next = if neighbors[current][0] != previous {
             neighbors[current][0]
@@ -134,7 +148,7 @@ fn triangulates_convex_hull_with_edge_uses(
         previous = current;
         current = next;
     }
-    if current != first || cycle.len() != boundary.len() {
+    if current != first {
         return Ok(false);
     }
 
@@ -332,11 +346,11 @@ pub(crate) fn validate_constrained_record(
         validated_constrained_edge_uses(evaluator, points, protected, triangles)?;
     crate::cdt::validate_constraints(points.len(), mesh.constraints())?;
     validate_embedding(evaluator, points, triangles, &edge_uses, winding)?;
-    let protected_keys = sorted_constraint_edges(protected);
+    let protected_keys = sorted_constraint_edges(protected)?;
     if mesh.constraints() != protected {
         let split =
             crate::cdt_insert::split_constraints_at_sites(evaluator, points, mesh.constraints())?;
-        if sorted_constraint_edges(&split) != protected_keys {
+        if sorted_constraint_edges(&split)? != protected_keys {
             return Err(Error::InvalidInput {
                 reason: "protected edges do not match caller constraints",
             });
@@ -363,13 +377,12 @@ fn validate_embedding(
     let Some(winding) = winding else {
         return Ok(());
     };
-    let edges: Vec<_> = edge_uses
-        .chunk_by(|a, b| a.edge == b.edge)
-        .map(|group| {
-            let edge = group[0].edge;
-            Constraint::new(edge.from, edge.to)
-        })
-        .collect();
+    let groups = || edge_uses.chunk_by(|a, b| a.edge == b.edge);
+    let mut edges = polygon_buffer(groups().count(), "collect embedding edges")?;
+    for group in groups() {
+        let edge = group[0].edge;
+        edges.push(Constraint::new(edge.from, edge.to));
+    }
     let approximate = crate::cdt::rounded_sites(points)?;
     if crate::cdt::crossing_or_overlap(evaluator, points, &edges, approximate.as_deref())?.is_some()
     {
@@ -422,7 +435,7 @@ pub(crate) fn validate_constrained_convex_hull_delaunay(
 ) -> Result<()> {
     let (edge_uses, _) =
         validated_constrained_edge_uses(evaluator, points, constraints, triangles)?;
-    let constrained_edges = sorted_constraint_edges(constraints);
+    let constrained_edges = sorted_constraint_edges(constraints)?;
     validate_local_delaunay(evaluator, points, &edge_uses, &constrained_edges)?;
     if !triangulates_convex_hull_with_edge_uses(evaluator, points, triangles, &edge_uses)? {
         return Err(Error::InvalidInput {
@@ -457,15 +470,12 @@ pub(crate) fn validate_constrained_convex_hull_topology(
 }
 
 /// Sort and deduplicate unordered endpoint pairs for protected-edge lookup.
-fn sorted_constraint_edges(constraints: &[Constraint]) -> Vec<EdgeKey> {
-    let mut edges = constraints
-        .iter()
-        .copied()
-        .map(EdgeKey::from_constraint)
-        .collect::<Vec<_>>();
+fn sorted_constraint_edges(constraints: &[Constraint]) -> Result<Vec<EdgeKey>> {
+    let mut edges = polygon_buffer(constraints.len(), "index protected edges")?;
+    edges.extend(constraints.iter().copied().map(EdgeKey::from_constraint));
     edges.sort_unstable();
     edges.dedup();
-    edges
+    Ok(edges)
 }
 
 /// Reject repeated endpoint indices or endpoints outside the point table.

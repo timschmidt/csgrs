@@ -54477,6 +54477,93 @@ Local evidence branch `rustdoc-planar-triangulation-storage-20261222` at
 `be5510d7418da4009adcf6ac7e6659fd9d3c5609` retains `docs/evidence/2026-12-22-planar-triangulation-storage`
 (97 files, 2,879,090 bytes, digest `83accb1da5c48a4311142ba7c975ea157c7b46c2b317553b9de81394ec336c40`).
 
+## Incremental Delaunay storage (22 December 2026)
+
+Reviewed the planar Delaunay builder and its validators under
+P1, P4–P6, P8–P11 and P35–P37. On `0a8dafa51`, 66 isolated
+allocation refusals aborted during scheduling, insertion, hull
+verification or record validation. The revised probes exercised
+334 refusals across both policies. Every failure retained the
+collection error in `Error::ReservationFailed` and allowed a
+retry with the same geometry and certainty.
+
+- In `crates/hypertri/src/cdt.rs`, the point view resolves original
+  sites in caller order and the next three indices in a separate
+  enclosing triangle. Faces touching those three indices disappear
+  before the hull check. Only failed geometric coverage triggers a
+  larger seed. An undecided predicate or storage refusal ends the call.
+  Caller order requires no permutation. BRIO uses stable counting by
+  capped hash level before the existing spatial partitions. Both
+  schedules preserve predicate order, including cocircular ties.
+- With three boundary vertices and k interior sites, Euler's formula
+  and edge incidence give 2k + 1 active faces. Before the last
+  insertion the search sees at most 2n − 1 faces on a valid disk.
+  Growth remains fallible even beyond the estimates. Rebuild neighbor
+  links before each location walk, clear visits before flooding and
+  mark on removal from the stack. Compact surviving faces in order.
+  The orientation-only caller in `crates/hypertri/src/cdt/topology.rs`
+  also starts the walk at the last face. Its retained topology and
+  replacement buffers still need separate review.
+- In `crates/hypertri/src/cdt_validate.rs`, link the hull directly
+  in sorted incidence order, reuse the completed coverage marks for
+  one cycle walk and check its turns only after closure. An empty
+  candidate requires collinearity. Reserve embedding edges by distinct
+  groups. Protected edge checks still compare the reported set to
+  the split caller segments when their records differ.
+- `crates/hypertri/tests/planar_storage.rs` checks the square with
+  its center, both fan orders and dispatch counts, failure on a
+  second hull attempt, constrained diagonal replay and validation
+  retries. The schedule test compares level buckets through 257
+  sites. `crates/hypertri/README.md` and `crates/hypertri/CHANGELOG.md`
+  describe the storage contract. Nested scalar allocations and
+  constraint recovery remain open. There is no cumulative work,
+  memory or cancellation guarantee.
+
+**Correctness.** The independent integer oracle checked 79,128
+ordered selections of three through six distinct sites on a 3 by 3
+grid. The 316,512 policy and schedule cases checked native and
+binary64 agreement, positive orientation, closed hull incidence,
+face counts, empty circumdisks and collinear output. A further
+156 construction and validation rows through 257 sites matched
+the parent, including dispatch across strict, approximate and
+strict replay. Revalidated the deserialized results. The first
+large-grid harness assumed a nonempty hull for five sites in one
+row. Corrected the oracle to require empty output for that row.
+
+All 28 [release comparisons](feature-tradeoffs.md#incremental-delaunay-storage-22-december-2026)
+matched serialized bytes, certainty and dispatch. The native
+center now retains two binary64 projections in its primitive
+cache. Both coordinates remain exactly two. The debug comparison
+checks that specific difference. Failure probes retained no
+additional heap bytes on 254 short runs. The 80 long runs retained
+272 bytes each in separate processes. The same delta occurred
+on successful parent calls, stayed constant over 128 repetitions
+and disappeared with transient rational arithmetic.
+
+**Documentation and checks.** Public and private Hypertri pages,
+derived methods, fields and links passed in seven configurations.
+Verified expanded prose for 158 library and 12 storage tests and
+supplements for 44 hidden Eq methods. Of 231 declarations in the
+four touched Rust files, two module declarations use inner docs.
+The repository inventory found 99,385 of 101,137 declarations
+with literal prose, 1,749 module references to 1,444 documented
+files, three README example inclusions and 1,247 of 1,247 documented
+block locals. Removed an obsolete exception from the comparison
+script and verified the full parent and current inventories.
+
+Passed formatting, focused Clippy, 284 all-feature cases including
+doctests, 279 release tests, eight benchmark smoke cases, seven
+feature combinations, four cache combinations and 188 WASI cases.
+Also passed 29 modeling storage, 86 Hypermesh arrangement and 15
+UI tests, private browser UI Rustdoc, three topology fixtures and
+1,024 ASan fuzz executions. The six-configuration production line
+gate measured 7,131 of 7,425 mapped lines (96.04%). Branch coverage
+was unavailable. Full workflows were waived. Semantic review continues.
+
+Local evidence branch `rustdoc-incremental-delaunay-storage-20261222` at
+`253c79ae88c6fb97145fdaedc29efb0bd4204a57` retains `docs/evidence/2026-12-22-incremental-delaunay-storage`
+(91 files, 2,463,875 bytes, digest `e96af9925381d5e7d038b0ebf409be7613a94c91c135cd30c41817a22f2e62e3`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -54517,11 +54604,12 @@ Check the two measured summary slowdowns when revisiting symbolic
 orientation and structural edge counts. Revisit direct parity replay
 costs and check certainty in the remaining triangle, plane and
 coplanar source comparisons in `crates/hyperlimit/src`.
-Check incremental insertion, BRIO scheduling and cavity recovery
-storage in `crates/hypertri/src/cdt.rs` and
-`crates/hypertri/src/cdt_insert.rs`. Trace the remaining validation
-arrays in `crates/hypertri/src/cdt_validate.rs` and nested scalar
-allocations for lifted and compacted sites.
+Check orientation-only insertion and retained adjacency in
+`crates/hypertri/src/cdt/topology.rs`, then cavity recovery,
+legalization and atomic replacement in
+`crates/hypertri/src/cdt_insert.rs`. Trace nested scalar allocations
+for lifted and compacted sites and the primitive view cache on
+larger mixed symbolic inputs.
 Follow storage in tensor graph
 orders, sweep sections and prism profile reconstruction. Check
 the cap area fallbacks in `crates/hyperbrep/src/topology/measure.rs`

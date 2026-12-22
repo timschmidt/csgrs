@@ -2,6 +2,10 @@
 
 ## [0.5.0] - Unreleased
 
+- Report reservation failures during incremental Delaunay insertion,
+  spatial scheduling, hull checks and planar mesh validation. Insertion
+  borrows the retained sites and reuses face and adjacency storage.
+
 - Report reservation failures when lifting binary64 sites, preparing
   planar constraints and selecting runtime polygon faces. Delaunay
   builders reuse lifted sites. Closed constraint cycles retain their

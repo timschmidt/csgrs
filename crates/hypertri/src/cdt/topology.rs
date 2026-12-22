@@ -274,7 +274,7 @@ pub(crate) fn insert_point(
             triangles,
             retained,
             point,
-            triangles.len().saturating_sub(1),
+            &mut Vec::new(),
         )? {
             let location = evaluator.classify_point_triangle_with_orientation(
                 &points[triangles[triangle][0]],

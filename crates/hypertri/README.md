@@ -263,10 +263,12 @@ The constrained adapter also checks the endpoint indices first.
 Delaunay builders take ownership of the lifted sites. Exact intersections
 can extend the table, so use the returned sites when reading faces.
 
-If storage for the lifted sites or runtime CDT polygon buffers is
-unavailable, `Error::ReservationFailed` names the operation and retains
-the collection error. Retry with the original input. Scalar arithmetic,
-incremental insertion and recovery can still allocate independently.
+If a site table, Delaunay insertion buffer, hull check, mesh validation
+table or runtime CDT polygon buffer cannot be reserved,
+`Error::ReservationFailed` names the operation and retains the collection
+error. Retry with the original input. A hull retry only addresses missing
+geometric coverage. Scalar arithmetic, orientation-only insertion and
+constraint recovery can still allocate independently.
 The policy controls predicate decisions and sets no total memory limit.
 
 ### Predicate ownership

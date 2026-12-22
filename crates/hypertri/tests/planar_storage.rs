@@ -378,3 +378,233 @@ fn crossing_growth_preserves_source_sites() {
         );
     }
 }
+
+/// Integer sites shared by the storage and dispatch regressions.
+#[cfg(feature = "cdt")]
+fn fan_sites() -> [Point2; 5] {
+    [(0, 0), (4, 0), (4, 4), (0, 4), (2, 2)].map(|(x, y)| Point2::new(x.into(), y.into()))
+}
+
+/// The counterclockwise square and its center have a unique four-face
+/// fan. Each insertion schedule publishes it in a different stable order.
+/// Refuse triangulator storage by layout to avoid scalar arithmetic.
+#[cfg(feature = "cdt")]
+#[test]
+fn incremental_fan_storage() {
+    use hypertri::cdt::{delaunay, delaunay_spatial};
+    use std::alloc::Layout;
+    let points = fan_sites();
+    for context in CONTEXTS {
+        for spatial in [false, true] {
+            let build = || {
+                if spatial {
+                    delaunay_spatial(&context, &points)
+                } else {
+                    delaunay(&context, &points)
+                }
+            };
+            let expected = build().unwrap();
+            assert_eq!(expected.certainty, TriangulationCertainty::Certified);
+            assert_eq!(expected.value.points(), points);
+            let faces = if spatial {
+                [[3, 0, 4], [4, 0, 1], [3, 4, 2], [4, 1, 2]]
+            } else {
+                [[0, 1, 4], [3, 0, 4], [1, 2, 4], [2, 3, 4]]
+            };
+            assert_eq!(expected.value.triangles(), faces);
+            let check = |layout, skip, op| {
+                check_cause(refuse(Some(layout), skip, build).unwrap_err(), op);
+                assert_eq!(build().unwrap(), expected);
+            };
+            if spatial {
+                check(
+                    Layout::array::<usize>(5).unwrap(),
+                    0,
+                    "schedule spatial insertion",
+                );
+            }
+            check(
+                Layout::array::<[usize; 3]>(11).unwrap(),
+                0,
+                "store incremental faces",
+            );
+            let marks = Layout::array::<bool>(9).unwrap();
+            check(marks, 0, "mark cavity faces");
+            check(marks, 1, "track face visits");
+            check(
+                Layout::array::<[Option<usize>; 3]>(9).unwrap(),
+                0,
+                "link triangle neighbors",
+            );
+            for slots in [16, 32] {
+                check(
+                    Layout::array::<[usize; 3]>(slots).unwrap(),
+                    0,
+                    "index neighboring edges",
+                );
+            }
+            // The first four directed edges and eight stack indices
+            // share a layout. Account for the projection if it matches.
+            let edges = Layout::array::<[usize; 2]>(4).unwrap();
+            let skip = usize::from(edges == Layout::array::<[f64; 2]>(4).unwrap());
+            check(edges, skip, "trace cavity boundary");
+            if !spatial {
+                check(edges, skip + 1, "schedule cavity visits");
+            }
+            sweep(
+                &[
+                    "check triangle uniqueness",
+                    "index triangle edge uses",
+                    "mark hull sites",
+                    "connect hull faces",
+                    "link hull boundary",
+                    "walk hull boundary",
+                    "project rational sites",
+                    "project rational sites",
+                    "collect embedding edges",
+                    "project rational sites",
+                    "project rational sites",
+                ],
+                || expected.value.validate(&context),
+            );
+        }
+    }
+}
+
+/// An incomplete hull requires a second enclosing triangle. Refusing
+/// storage on that attempt must never publish the first incomplete mesh.
+#[cfg(feature = "cdt")]
+#[test]
+fn hull_retry_storage() {
+    let points = [
+        (-905, 756),
+        (-1490, 702),
+        (-1611, 691),
+        (-2273, -576),
+        (-385, -1400),
+    ]
+    .map(|(x, y)| Point2::new(x.into(), y.into()));
+    for context in CONTEXTS {
+        let build = || hypertri::cdt::delaunay(&context, &points);
+        let layout = std::alloc::Layout::array::<[usize; 3]>(11).unwrap();
+        check_cause(
+            refuse(Some(layout), 1, build).unwrap_err(),
+            "store incremental faces",
+        );
+        let result = build().unwrap();
+        assert_eq!(result.certainty, TriangulationCertainty::Certified);
+        assert_eq!(result.value.points(), points);
+        assert_eq!(
+            result.value.triangles(),
+            [[1, 0, 2], [0, 1, 3], [1, 2, 3], [0, 3, 4]]
+        );
+        result.value.validate(&context).unwrap();
+    }
+}
+
+/// Auditing a split pair of diagonals checks the reported keys and
+/// independently reconstructs their union from the original segments.
+#[cfg(feature = "cdt")]
+#[test]
+fn protected_record_storage() {
+    use hypertri::Constraint;
+    let points = [(0, 0), (4, 0), (4, 4), (0, 4)].map(|(x, y)| Point2::new(x.into(), y.into()));
+    let diagonals = [Constraint::new(0, 2), Constraint::new(1, 3)];
+    for context in CONTEXTS {
+        let mesh = hypertri::cdt::constrained_delaunay(&context, &points, &diagonals)
+            .unwrap()
+            .value;
+        let ops = [
+            "check triangle uniqueness",
+            "index triangle edge uses",
+            "project rational sites",
+            "project rational sites",
+            "collect embedding edges",
+            "project rational sites",
+            "project rational sites",
+            "index protected edges",
+            "project rational sites",
+            "project rational sites",
+            "collect sites on constraint",
+            "append split constraint",
+            "index protected edges",
+        ];
+        sweep(&ops, || mesh.validate(&context));
+        sweep(&ops, || {
+            mesh.validate_unconstrained_edges_are_delaunay(&context)
+        });
+    }
+}
+
+/// Pin the order-sensitive filter and exact fallback counts for the
+/// square with a central site. Rechecking the mesh uses its own evaluator.
+#[cfg(all(feature = "cdt", feature = "dispatch-trace"))]
+#[test]
+fn incremental_fan_dispatch() {
+    use hyperreal::dispatch_trace as trace;
+    let points = fan_sites();
+    for context in CONTEXTS {
+        for spatial in [false, true] {
+            trace::reset();
+            let mesh = trace::with_recording(|| {
+                if spatial {
+                    hypertri::cdt::delaunay_spatial(&context, &points)
+                } else {
+                    hypertri::cdt::delaunay(&context, &points)
+                }
+            })
+            .unwrap()
+            .value;
+            let counts = trace::take_trace();
+            let (comparisons, lifted, circles, turns) = if spatial {
+                (27, 1, 21, 44)
+            } else {
+                (17, 2, 19, 40)
+            };
+            assert_eq!(
+                counts.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                comparisons
+            );
+            assert_eq!(
+                counts.path_count("hyperlimit", "exact_incircle2d", "rational-det3-lifted"),
+                lifted
+            );
+            assert_eq!(
+                counts.path_count(
+                    "hyperlimit",
+                    "incircle2d",
+                    "certified-real-incircle2d-filter"
+                ),
+                circles
+            );
+            assert_eq!(
+                counts.path_count("hyperlimit", "orient2d", "certified-real-det2-filter"),
+                turns
+            );
+            assert_eq!(
+                counts.path_count("hyperlimit", "orient2d", "exact-word-rational-det2-filter"),
+                1
+            );
+            assert_eq!(
+                counts.layer_count("hyperlimit"),
+                comparisons + lifted + circles + turns + 1
+            );
+            trace::reset();
+            trace::with_recording(|| mesh.validate(&context)).unwrap();
+            let counts = trace::take_trace();
+            assert_eq!(
+                counts.path_count("hyperlimit", "orient2d", "certified-real-det2-filter"),
+                20
+            );
+            assert_eq!(
+                counts.path_count(
+                    "hyperlimit",
+                    "incircle2d",
+                    "certified-real-incircle2d-filter"
+                ),
+                4
+            );
+            assert_eq!(counts.layer_count("hyperlimit"), 24);
+        }
+    }
+}

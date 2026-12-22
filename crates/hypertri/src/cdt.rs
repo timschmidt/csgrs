@@ -6,11 +6,12 @@
 //! order without empty-circle tests. Each operation reports its weakest consumed
 //! predicate decision, including any authorized approximation.
 //!
-//! A refused site table, rational projection, direct triangle result
-//! through four sites, planarization array or retained constraint table
-//! returns [`Error::ReservationFailed`] with the collection error.
-//! Nested scalar allocations, incremental insertion and recovery scratch
-//! are outside this guarantee. There is no cumulative work or memory cap.
+//! Delaunay site tables, projections, insertion schedules, cavity searches,
+//! face and hull tables, planarized segments and the two mesh validators
+//! report refused storage as [`Error::ReservationFailed`] with the original
+//! collection error. Nested scalar allocations, orientation-only point
+//! insertion and constraint recovery have independent allocation paths.
+//! There is no cumulative work or memory cap.
 //! On a reservation error the caller retains the original inputs and
 //! can retry the entire operation.
 
@@ -20,12 +21,13 @@ use crate::cdt_constraints;
 pub use crate::collinear::CollinearPointFacts;
 use crate::context::{TriangulationContext, TriangulationOutcome};
 use crate::error::{Error, Result};
-use crate::polygon::copy_buffer;
+use crate::polygon::{copy_buffer, polygon_buffer};
 use crate::predicate_evaluator::PredicateEvaluator;
 use crate::predicates;
 use crate::types::{Constraint, ExactPoint, Point2, Real, Triangle};
 use crate::types::{Sign, TriangleLocation};
 use std::borrow::Cow;
+use std::ops::Index;
 
 mod topology;
 /// Reuse the point splitter when constraint recovery reinserts sites inside a cavity.
@@ -74,7 +76,9 @@ impl DelaunayTriangulation {
     /// Checks distinct sites, embedded faces, convex-hull coverage and interior
     /// edges under the supplied predicate policy. Distinct collinear sites may
     /// have no faces. The audit can examine quadratically many site and edge
-    /// pairs. Predicate cost depends on the coordinates.
+    /// pairs. Predicate cost depends on the coordinates. Failure to reserve
+    /// face, edge, hull or projection tables returns [`Error::ReservationFailed`]
+    /// and leaves the record available for another audit.
     pub fn validate(&self, context: &TriangulationContext) -> Result<TriangulationOutcome<()>> {
         let evaluator = PredicateEvaluator::new(context);
         crate::cdt_validate::validate_delaunay(&evaluator, &self.points, &self.triangles)?;
@@ -193,6 +197,8 @@ impl ConstrainedTriangulation {
     /// may be unused. Verifying the intended filled domain requires a separate
     /// boundary specification. The audit can examine quadratically many pairs before
     /// checking constraint splits. Predicate failures propagate under `context`.
+    /// A refused embedding, incidence or protected edge table returns
+    /// [`Error::ReservationFailed`] without changing the record.
     pub fn validate(&self, context: &TriangulationContext) -> Result<TriangulationOutcome<()>> {
         let evaluator = PredicateEvaluator::new(context);
         crate::cdt_validate::validate_constrained_record(&evaluator, self, false)?;
@@ -221,7 +227,9 @@ impl ConstrainedTriangulation {
 /// Distinct collinear sites retain their indices and give no faces. For
 /// more than four sites, insert in caller order and enlarge the temporary
 /// enclosing triangle until hull coverage succeeds. There is no fixed retry
-/// bound. Coincident sites and undecided required predicates return errors.
+/// bound. A failed face, cavity or hull reservation returns
+/// [`Error::ReservationFailed`] immediately, including during a hull retry.
+/// Coincident sites and undecided required predicates return errors.
 /// Check the outcome's certainty before using the result as certified
 /// topology under a policy that permits approximation.
 pub fn delaunay(
@@ -280,7 +288,8 @@ fn delaunay_from_validated_owned(
 /// that require the historical insertion-order tie topology should use
 /// [`delaunay`]. The same collinear, duplicate, retry and certainty rules
 /// apply. If a coordinate comparison for the schedule is undecided,
-/// construction stops before insertion.
+/// construction stops before insertion. The schedule uses one index
+/// per site. A refused permutation returns [`Error::ReservationFailed`].
 pub fn delaunay_spatial(
     context: &TriangulationContext,
     points: &[ExactPoint],
@@ -674,7 +683,7 @@ fn delaunay_triangles(evaluator: &PredicateEvaluator, points: &[Point2]) -> Resu
             copy_buffer(face.as_slice(), "store direct Delaunay faces")
         }
         4 => delaunay_quad(evaluator, points),
-        _ => incremental_delaunay(evaluator, points),
+        _ => incremental_delaunay(evaluator, points, None),
     }
 }
 
@@ -688,7 +697,7 @@ fn delaunay_triangles_spatial(
         0..=4 => delaunay_triangles(evaluator, points),
         _ => {
             let order = brio_insertion_order(evaluator, points)?;
-            incremental_delaunay_in_order(evaluator, points, &order)
+            incremental_delaunay(evaluator, points, Some(&order))
         }
     }
 }
@@ -863,7 +872,7 @@ fn incircle_inside(
 /// insertion. Reuse its known orientation.
 fn incircle_inside_or_on_positive(
     evaluator: &PredicateEvaluator,
-    points: &[Point2],
+    points: &EnclosedSites<'_>,
     triangle: Triangle,
     point: usize,
 ) -> Result<bool> {
@@ -881,22 +890,37 @@ fn incircle_inside_or_on_positive(
     Ok(matches!(sign, Sign::Positive | Sign::Zero))
 }
 
-/// Visit distinct sites in their input order, preserving that tie schedule on each hull
-/// retry.
+/// Borrow the caller's sites and keep the enclosing triangle separately.
+/// Its three indices follow the input, so retries need no copy of the
+/// coordinates and no temporary vertex can escape in the output table.
+struct EnclosedSites<'a> {
+    /// Distinct input sites addressed by caller indices.
+    sites: &'a [Point2],
+    /// Temporary sites at the current hull scale.
+    seed: [Point2; 3],
+}
+
+impl Index<usize> for EnclosedSites<'_> {
+    /// Both ranges contain exact points.
+    type Output = Point2;
+
+    /// Resolve an active face index in the two consecutive ranges.
+    fn index(&self, index: usize) -> &Point2 {
+        if index < self.sites.len() {
+            &self.sites[index]
+        } else {
+            &self.seed[index - self.sites.len()]
+        }
+    }
+}
+
+/// Repeat the same permutation (caller order if absent) with doubled seed
+/// scale until finite faces cover the convex hull. A failed reservation or
+/// predicate stops the operation. There is no attempt or total-work limit.
 fn incremental_delaunay(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
-) -> Result<Vec<Triangle>> {
-    incremental_delaunay_in_order(evaluator, points, &(0..points.len()).collect::<Vec<_>>())
-}
-
-/// Retry the same permutation with doubled seed scale until the finite faces cover the
-/// convex hull. Propagate predicate and construction errors. There is no fixed attempt or
-/// total-work limit.
-fn incremental_delaunay_in_order(
-    evaluator: &PredicateEvaluator,
-    points: &[Point2],
-    insertion_order: &[usize],
+    insertion_order: Option<&[usize]>,
 ) -> Result<Vec<Triangle>> {
     let two = PredicateEvaluator::from_i64(2);
     let mut super_scale = PredicateEvaluator::from_i64(64);
@@ -910,44 +934,52 @@ fn incremental_delaunay_in_order(
     }
 }
 
-/// Append three temporary sites, remove the circumcircle cavity of each insertion and
+/// For five or more sites, remove the circumcircle cavity at each insertion and
 /// reconnect its boundary. Fall back to a full scan if location fails or the search marks
 /// no faces. Drop triangles touching a temporary site before returning the candidate for
 /// hull validation.
 fn incremental_delaunay_attempt(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
-    insertion_order: &[usize],
+    insertion_order: Option<&[usize]>,
     super_scale: &Real,
 ) -> Result<Vec<Triangle>> {
-    let mut work_points = points.to_vec();
-    let first_super = work_points.len();
-    work_points.extend(super_triangle(evaluator, points, super_scale)?);
+    let n = points.len();
+    let work_points = EnclosedSites {
+        sites: points,
+        seed: super_triangle(evaluator, points, super_scale)?,
+    };
+    let seed = make_oriented(evaluator, &work_points, [n, n + 1, n + 2])?;
+    // A triangulated disk with three exterior vertices and k interior
+    // sites has 2k+1 faces. A point slice is wide enough that 2n+1 fits
+    // usize. Keep growth fallible even if a qualified decision changes
+    // the face count. Search only sees the first n-1 insertions.
+    let mut triangles = polygon_buffer(2 * n + 1, "store incremental faces")?;
+    triangles.push(seed);
+    let mut bad = polygon_buffer(2 * n - 1, "mark cavity faces")?;
+    let mut visited = polygon_buffer(2 * n - 1, "track face visits")?;
+    let mut neighbors = polygon_buffer(2 * n - 1, "link triangle neighbors")?;
+    let mut table = Vec::new();
+    let mut pending = Vec::new();
+    let mut cavity = Vec::new();
 
-    // This is the Bowyer-Watson empty-circumcircle update: remove every
-    // triangle whose circumcircle contains the inserted point, then stitch the
-    // boundary cavity back to the point. The empty-circle test is evaluated by
-    // the operation's predicate evaluator.
-    let mut triangles = vec![make_oriented(
-        evaluator,
-        &work_points,
-        [first_super, first_super + 1, first_super + 2],
-    )?];
-
-    for &point in insertion_order {
-        let mut bad = vec![false; triangles.len()];
+    for step in 0..n {
+        let point = insertion_order.map_or(step, |order| order[step]);
+        reset_buffer(&mut bad, triangles.len(), false, "mark cavity faces")?;
         if triangles.len() >= LOCATED_CAVITY_THRESHOLD {
-            let neighbors = triangle_neighbors(&triangles)?;
+            rebuild_neighbors(&triangles, &mut neighbors, &mut table)?;
             if let Some(seed) = locate_triangle(
                 evaluator,
                 &work_points,
                 &triangles,
                 &neighbors,
                 point,
-                triangles.len().saturating_sub(1),
+                &mut visited,
             )? {
-                let mut visited = vec![false; triangles.len()];
-                let mut pending = vec![seed];
+                // The location walk and cavity flood have independent
+                // visited sets. Mark on pop to preserve predicate order.
+                visited.fill(false);
+                try_push(&mut pending, seed, "schedule cavity visits")?;
                 while let Some(triangle_index) = pending.pop() {
                     if visited[triangle_index] {
                         continue;
@@ -960,48 +992,36 @@ fn incremental_delaunay_attempt(
                         point,
                     )? {
                         bad[triangle_index] = true;
-                        pending.extend(neighbors[triangle_index].iter().flatten().copied());
+                        for &neighbor in neighbors[triangle_index].iter().flatten() {
+                            try_push(&mut pending, neighbor, "schedule cavity visits")?;
+                        }
                     }
                 }
-                if !bad.iter().any(|is_bad| *is_bad) {
-                    mark_bad_triangles_exhaustive(
-                        evaluator,
-                        &work_points,
-                        &triangles,
-                        point,
-                        &mut bad,
-                    )?;
-                }
-            } else {
-                mark_bad_triangles_exhaustive(
-                    evaluator,
-                    &work_points,
-                    &triangles,
-                    point,
-                    &mut bad,
-                )?;
             }
-        } else {
+        }
+        if !bad.iter().any(|&is_bad| is_bad) {
             mark_bad_triangles_exhaustive(evaluator, &work_points, &triangles, point, &mut bad)?;
         }
 
-        let mut cavity = Vec::new();
-        for (&triangle, is_bad) in triangles.iter().zip(&bad) {
-            if *is_bad {
-                add_cavity_edge(&mut cavity, Edge::new(triangle[0], triangle[1]));
-                add_cavity_edge(&mut cavity, Edge::new(triangle[1], triangle[2]));
-                add_cavity_edge(&mut cavity, Edge::new(triangle[2], triangle[0]));
+        // Compact survivors in the same pass. The write index never
+        // overtakes the read index. Both face and edge order break ties.
+        cavity.clear();
+        let mut kept = 0;
+        for (i, &remove) in bad.iter().enumerate() {
+            let [a, b, c] = triangles[i];
+            if remove {
+                add_cavity_edge(&mut cavity, Edge::new(a, b))?;
+                add_cavity_edge(&mut cavity, Edge::new(b, c))?;
+                add_cavity_edge(&mut cavity, Edge::new(c, a))?;
+            } else {
+                triangles[kept] = [a, b, c];
+                kept += 1;
             }
         }
-        triangles = triangles
-            .into_iter()
-            .zip(bad)
-            .filter_map(|(triangle, is_bad)| (!is_bad).then_some(triangle))
-            .collect();
-
-        for edge in cavity {
+        triangles.truncate(kept);
+        for edge in &cavity {
             match make_oriented(evaluator, &work_points, [edge.from, edge.to, point]) {
-                Ok(triangle) => triangles.push(triangle),
+                Ok(triangle) => try_push(&mut triangles, triangle, "store incremental faces")?,
                 Err(Error::InvalidInput {
                     reason: "degenerate triangle",
                 }) => {}
@@ -1010,8 +1030,12 @@ fn incremental_delaunay_attempt(
         }
     }
 
-    triangles.retain(|triangle| !triangle.iter().any(|&index| index >= first_super));
-    Ok(triangles)
+    triangles.retain(|triangle| triangle.iter().all(|&index| index < n));
+    Ok(if triangles.is_empty() {
+        Vec::new()
+    } else {
+        triangles
+    })
 }
 
 /// Group caller indices by the capped trailing-zero count of a deterministic hash.
@@ -1030,16 +1054,33 @@ fn brio_insertion_order(evaluator: &PredicateEvaluator, points: &[Point2]) -> Re
         highest_level += 1;
     }
 
-    let mut rounds = vec![Vec::new(); highest_level + 1];
+    // Stable counting sort preserves caller order within each level.
+    // The level cap is below the bit width of a site count. Convert
+    // counts to starting offsets, then advance them to round ends.
+    let level =
+        |point: usize| (splitmix64(point as u64).trailing_zeros() as usize).min(highest_level);
+    let mut offsets = [0usize; usize::BITS as usize];
+    let rounds = &mut offsets[..=highest_level];
     for point in 0..points.len() {
-        let level = (splitmix64(point as u64).trailing_zeros() as usize).min(highest_level);
-        rounds[level].push(point);
+        rounds[level(point)] += 1;
     }
-
-    let mut order = Vec::with_capacity(points.len());
-    for round in rounds.iter_mut().rev() {
-        spatial_median_order(evaluator, points, round, false)?;
-        order.append(round);
+    let mut start = 0;
+    for offset in rounds.iter_mut().rev() {
+        let count = *offset;
+        *offset = start;
+        start += count;
+    }
+    let mut order = polygon_buffer(points.len(), "schedule spatial insertion")?;
+    order.resize(points.len(), 0);
+    for point in 0..points.len() {
+        let next = &mut rounds[level(point)];
+        order[*next] = point;
+        *next += 1;
+    }
+    let mut start = 0;
+    for &end in rounds.iter().rev() {
+        spatial_median_order(evaluator, points, &mut order[start..end], false)?;
+        start = end;
     }
     Ok(order)
 }
@@ -1150,7 +1191,7 @@ fn spatial_point_cmp(
 /// marks intact.
 fn mark_bad_triangles_exhaustive(
     evaluator: &PredicateEvaluator,
-    points: &[Point2],
+    points: &EnclosedSites<'_>,
     triangles: &[Triangle],
     point: usize,
     bad: &mut [bool],
@@ -1163,13 +1204,47 @@ fn mark_bad_triangles_exhaustive(
     Ok(())
 }
 
+/// Reinitialize every active slot, including previously paired edges and
+/// visited faces. Reuse capacity and propagate any growth failure before
+/// consuming the table.
+fn reset_buffer<T: Copy>(
+    buffer: &mut Vec<T>,
+    len: usize,
+    value: T,
+    operation: &'static str,
+) -> Result<()> {
+    buffer.clear();
+    buffer
+        .try_reserve_exact(len)
+        .map_err(|source| Error::ReservationFailed { operation, source })?;
+    buffer.resize(len, value);
+    Ok(())
+}
+
 /// Match unordered edge keys and return one neighbor per directed side, leaving boundary
 /// slots empty. The sparse table assumes at most 2T + 1 distinct edges for T faces. Reject
 /// capacity or owner overflow, a third owner or a full probe cycle.
 pub(crate) fn triangle_neighbors(triangles: &[Triangle]) -> Result<Vec<[Option<usize>; 3]>> {
-    let mut neighbors = vec![[None; 3]; triangles.len()];
+    let mut neighbors = Vec::new();
+    rebuild_neighbors(triangles, &mut neighbors, &mut Vec::new())?;
+    Ok(neighbors)
+}
+
+/// Recompute adjacency for the current face order. Clear both work
+/// tables before indexing a nonempty mesh, even at unchanged size.
+fn rebuild_neighbors(
+    triangles: &[Triangle],
+    neighbors: &mut Vec<[Option<usize>; 3]>,
+    table: &mut Vec<NeighborEdgeSlot>,
+) -> Result<()> {
+    reset_buffer(
+        neighbors,
+        triangles.len(),
+        [None; 3],
+        "link triangle neighbors",
+    )?;
     if triangles.is_empty() {
-        return Ok(neighbors);
+        return Ok(());
     }
     let table_capacity = triangles
         .len()
@@ -1185,7 +1260,12 @@ pub(crate) fn triangle_neighbors(triangles: &[Triangle]) -> Result<Vec<[Option<u
     // Keep the table sparse without paying to sort all three edge occurrences
     // after every insertion. The bounded probe below turns any violated
     // occupancy invariant into a typed error rather than an unbounded search.
-    let mut table = vec![NeighborEdgeSlot::EMPTY; table_capacity];
+    reset_buffer(
+        table,
+        table_capacity,
+        NeighborEdgeSlot::EMPTY,
+        "index neighboring edges",
+    )?;
     let mask = table_capacity - 1;
 
     for (triangle_index, triangle) in triangles.iter().enumerate() {
@@ -1236,7 +1316,7 @@ pub(crate) fn triangle_neighbors(triangles: &[Triangle]) -> Result<Vec<[Option<u
             }
         }
     }
-    Ok(neighbors)
+    Ok(())
 }
 
 /// Open-addressed record for the first occurrence of an undirected mesh edge.
@@ -1270,22 +1350,22 @@ fn neighbor_edge_hash(from: usize, to: usize) -> usize {
         as usize
 }
 
-/// Walk from a clamped seed across the first negatively oriented side of each positive
+/// Walk from the last face across the first negatively oriented side of each positive
 /// face. Return a containing face including its boundary, or `None` on an empty mesh, hull
 /// exit or revisit. Unavailable turns propagate.
 fn locate_triangle(
     evaluator: &PredicateEvaluator,
-    points: &[Point2],
+    points: &(impl Index<usize, Output = Point2> + ?Sized),
     triangles: &[Triangle],
     neighbors: &[[Option<usize>; 3]],
     point: usize,
-    seed: usize,
+    visited: &mut Vec<bool>,
 ) -> Result<Option<usize>> {
     if triangles.is_empty() {
         return Ok(None);
     }
-    let mut current = seed.min(triangles.len() - 1);
-    let mut visited = vec![false; triangles.len()];
+    let mut current = triangles.len() - 1;
+    reset_buffer(visited, triangles.len(), false, "track face visits")?;
     while !visited[current] {
         visited[current] = true;
         let triangle = triangles[current];
@@ -1339,16 +1419,17 @@ impl Edge {
 }
 
 /// Cancel the first matching side in either direction, preserving the order of survivors.
-/// Otherwise append a new boundary candidate.
-fn add_cavity_edge(edges: &mut Vec<Edge>, edge: Edge) {
+/// Otherwise append a new boundary candidate or report failed growth.
+fn add_cavity_edge(edges: &mut Vec<Edge>, edge: Edge) -> Result<()> {
     if let Some(position) = edges
         .iter()
         .position(|candidate| candidate.same_undirected(edge))
     {
         edges.remove(position);
     } else {
-        edges.push(edge);
+        try_push(edges, edge, "trace cavity boundary")?;
     }
+    Ok(())
 }
 
 /// Center a temporary triangle on the site bounds. For a positive seed scale, use the
@@ -1445,7 +1526,7 @@ impl Bounds {
 /// triangle.
 fn make_oriented(
     evaluator: &PredicateEvaluator,
-    points: &[Point2],
+    points: &(impl Index<usize, Output = Point2> + ?Sized),
     triangle: Triangle,
 ) -> Result<Triangle> {
     let sign = predicates::orient2(
@@ -1877,6 +1958,40 @@ mod tests {
 
         assert_eq!(first, second);
         assert_eq!(sorted, (0..points.len()).collect::<Vec<_>>());
+    }
+
+    /// Compare the compact schedule to independent per-level buckets
+    /// around each change of level. Include coordinate ties so quickselect
+    /// must consult the secondary axis and the original index.
+    #[test]
+    fn spatial_rounds_preserve_bucket_order() {
+        let points = (0..257).map(|i| p(i % 7, i % 9)).collect::<Vec<_>>();
+        for (n, cap) in [
+            (5, 0),
+            (31, 0),
+            (32, 1),
+            (63, 1),
+            (64, 2),
+            (127, 2),
+            (128, 3),
+            (255, 3),
+            (256, 4),
+            (257, 4),
+        ] {
+            let points = &points[..n];
+            let mut expected = Vec::new();
+            for level in (0..=cap).rev() {
+                let mut round = (0..n)
+                    .filter(|&i| splitmix64(i as u64).trailing_zeros().min(cap) == level)
+                    .collect::<Vec<_>>();
+                spatial_median_order(&evaluator(), points, &mut round, false).unwrap();
+                expected.extend(round);
+            }
+            assert_eq!(
+                brio_insertion_order(&evaluator(), points).unwrap(),
+                expected
+            );
+        }
     }
 
     /// A cocircular unit square yields two triangles with distinct vertices. Either
