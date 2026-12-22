@@ -71,11 +71,35 @@ and macro definitions. It reads each static inside `thread_local!`,
 `std::thread_local!` and `::std::thread_local!` as a separate declaration.
 Place the key's documentation inside the invocation, directly above the
 static. The scan also visits blocks inside module-level key initializers.
-An unreadable key list invalidates the scan.
 
-The checker matches these paths by spelling. It cannot resolve aliases or
-shadowing. It skips local variable bindings, imports and other macro token
+For `proptest!` and `proptest::proptest!`, including absolute paths, the
+checker visits blocks in configurations, strategies, input types and case
+bodies. It understands both named cases and anonymous closures. A shared
+configuration counts once at its source location. Document each named case
+above its function inside the invocation. Check helpers in the body separately.
+An unreadable key list or property invocation invalidates the scan.
+
+## Checking declarations throughout a file
+
+Use `--all-items` to include declarations outside blocks. For example, to
+check the property tests and helper in Hypersolve's residual suite, run
+
+```sh
+printf '%s\0' crates/hypersolve/tests/residual_props.rs |
+    cargo run --quiet --locked --release \
+        --manifest-path scripts/coverage-lines/Cargo.toml --bin rustdoc-locals -- --all-items
+```
+
+This counts nonblank literal prose at the declaration site. For example,
+an inline module can carry its own inner comment. A bare `mod other;`
+reports a gap even if `other.rs` has introductory prose. Check the actual
+module path and the compiler's rendered documentation in that case.
+Similarly, `#[doc = include_str!(...)]` needs a separate expansion check.
+The file introduction itself does not count as a named declaration.
+
+Both scopes match macro paths by spelling. They cannot resolve aliases or
+shadowing. They skip local variable bindings, imports and other macro token
 bodies, and cannot evaluate conditional or computed documentation. Check
-those cases and generated items in the relevant compiler expansions and
-private Rustdoc builds. A literal comment still needs semantic review.
-The default executable remains the LLVM line reporter.
+generated items in compiler expansions, test listings and private Rustdoc
+builds. A literal comment still needs semantic review. The default package
+executable remains the LLVM line reporter.

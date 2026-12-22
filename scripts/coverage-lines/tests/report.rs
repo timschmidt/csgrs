@@ -1,4 +1,4 @@
-//! Exercise the report executable with LLVM-style annotations and ordinary library dep-info.
+//! Exercise line coverage and Rustdoc inventory commands on the same source fixture.
 
 use std::{
     io::Write,
@@ -9,10 +9,18 @@ use std::{
 /// Execute the public CLI against the fixture with source text supplied on stdin.
 fn report(options: &[&str], listing: &str, threshold: &str) -> Output {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixture");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_coverage-lines"))
-        .args(options)
-        .args([&root, &root, &root.join("dependencies.txt")])
-        .arg(threshold)
+    run_with_input(
+        Command::new(env!("CARGO_BIN_EXE_coverage-lines"))
+            .args(options)
+            .args([&root, &root, &root.join("dependencies.txt")])
+            .arg(threshold),
+        listing,
+    )
+}
+
+/// Close stdin after the supplied listing or path stream and collect both channels.
+fn run_with_input(command: &mut Command, input: &str) -> Output {
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -22,9 +30,34 @@ fn report(options: &[&str], listing: &str, threshold: &str) -> Output {
         .stdin
         .take()
         .unwrap()
-        .write_all(listing.as_bytes())
+        .write_all(input.as_bytes())
         .unwrap();
     child.wait_with_output().unwrap()
+}
+
+/// The fixture has eight declarations outside blocks, including gated modules.
+/// An unrecognized switch must never silently select the narrower inventory.
+#[test]
+fn rustdoc_scope_is_explicit() {
+    let binary = env!("CARGO_BIN_EXE_rustdoc-locals");
+    let source = "tests/fixture/src/lib.rs\0";
+    let local = run_with_input(&mut Command::new(binary), source);
+    assert!(local.status.success());
+    assert_eq!(
+        local.stdout,
+        b"0/0 block-local declarations have literal documentation\n"
+    );
+    let all = run_with_input(Command::new(binary).arg("--all-items"), source);
+    assert!(all.status.success());
+    assert_eq!(
+        all.stdout,
+        b"8/8 parsed declarations have literal documentation\n"
+    );
+    for args in [&["--all"][..], &["--all-items", "--all-items"]] {
+        let result = Command::new(binary).args(args).output().unwrap();
+        assert_eq!(result.status.code(), Some(2));
+        assert!(result.stdout.is_empty());
+    }
 }
 
 /// One of four mapped production lines misses. Test-only, repeated and external

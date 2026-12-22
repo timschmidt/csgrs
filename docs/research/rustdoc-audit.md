@@ -64,6 +64,13 @@ Rust item inventory, rendered-document checks and line-by-line semantic review.
 The [17 December inventory](#private-rustdoc-for-all-library-targets-17-december-2026)
 records default and all-feature counts at that revision.
 
+The [source scanner](../../scripts/coverage-lines/README.md#checking-declarations-throughout-a-file)
+checks literal documentation inside blocks and can include declarations
+at file scope with `--all-items`. Reconcile separate module files and
+computed documentation before interpreting its raw gaps. See the
+[property test inventory](#property-test-source-inventory-22-december-2026)
+for the distinction between source cases and compiled registrations.
+
 ### Library audit scope
 
 Use the manifest and crate root together to select each library. Include
@@ -51383,6 +51390,60 @@ remains open.
 Local evidence branch `rustdoc-opposite-unit-differences-20261222` at
 `1f8fa4b51def7b6b09d6738c5cdaa579937df87e` retains `docs/evidence/2026-12-22-opposite-unit-differences`
 (141 files, 2,470,863 bytes, digest `f3684d5929191c6385b44882e3368fdd420b2a2b8637ce9f494a1bd2862b5e8c`).
+
+## Property test source inventory (22 December 2026)
+
+At `6af7ef0fb`, reviewed `scripts/coverage-lines/src/rustdoc_locals.rs`,
+`scripts/coverage-lines/tests/report.rs` and `scripts/coverage-lines/README.md`.
+The [previous source check](#cargo-target-roots-and-source-coverage-21-december-2026)
+needed a disposable edit to the scanner. The parent ignored an
+`--all-items` argument and returned 0/0 for an inactive function
+and a property case containing an undocumented struct and field.
+
+Under P35 and P37 the command now selects file scope explicitly
+and rejects unknown or repeated switches. Both scopes parse
+`proptest!` invocations including shared configurations, typed inputs,
+strategies, named cases and closures. Each declaration is counted
+where written. The ordinary scan reports both local gaps in the
+fixture and the wider scan reports all four. Three property
+regressions failed on the parent. The retained tests also cover
+malformed input, scope restoration, separate module bodies and
+the executable's option handling.
+
+The final block scan passed 1,252/1,252 across 3,453 Rust files.
+File scope reported **98,983/100,727** with literal documentation
+and exited 1. The 1,744 remaining locations matched the earlier
+file-scope probe on the parent. Traced 1,741 module declarations
+to 1,437 distinct files with nonblank inner prose, checking literal
+paths, sibling collisions and four children of inline test modules.
+The other three declarations were Voxelis, Voxelis Math and Voxelis
+Voxelize doctest modules. Each private Rustdoc description matched
+its included README. These indirect sources receive no literal
+declaration credit.
+
+In disposable copies of 87 files, removing the case comments in
+96 invocations produced exactly 566 additional gaps. Verified each
+path, line, column, identifier and multiplicity. A preliminary text
+search also matched two names inside the scanner's own quoted
+negative fixture. The parser correctly omitted them.
+`crates/hypersolve/tests/residual_props.rs` passed 132/132, including
+the sign helper. All 131 expanded test registrations matched the
+executable list and had prose. Ran the constant residual sign case.
+This check does not extend semantic review to all 131 cases.
+
+Passed 11 scanner and five integration tests, the native LLVM fixture,
+formatting and warnings-denied Clippy. Ordinary and test private
+Rustdoc checked 38 and 41 named scanner items, four fields in both
+views and three named report-test items. Link checks passed on 8,
+11 and 4 pages. Expanded test descriptions matched both harnesses.
+The release development binary grew 42,512 bytes. One sequential
+run took 11.71 seconds for each of the parent, new block and new
+file scans. This is a host observation with no general speed claim.
+No geometry build dependencies changed. Full workflows were waived.
+
+Local evidence branch `rustdoc-property-test-source-inventory-20261222` at
+`b4fa2c8935691568c0c6f54ad5d6fb8bcd130186` retains `docs/evidence/2026-12-22-property-test-source-inventory`
+(50 files, 1,067,429 bytes, digest `6a722968f9bc9bf3e6e0d48ac97348cfbd1437bd94917f93a8a1a8ad2b09fafc`).
 
 ## Next work
 

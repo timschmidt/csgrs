@@ -1,10 +1,10 @@
-//! Check literal documentation on declarations inside Rust blocks.
+//! Check literal documentation inside Rust blocks or throughout source files.
 //!
 //! Private Rustdoc omits function-local items. Parse the original files so
 //! disabled branches and nested declarations remain visible. This pass
-//! reads the declaration syntax of `thread_local!` but cannot expand macros
-//! or evaluate attribute expressions. Review those separately alongside the
-//! compiler's output.
+//! reads the declaration syntax of `thread_local!` and `proptest!` but cannot
+//! expand macros, follow module paths or evaluate attribute expressions.
+//! Review those separately alongside the compiler's output.
 
 use proc_macro2::{Punct, Spacing, TokenTree};
 use std::{
@@ -13,20 +13,21 @@ use std::{
     process::ExitCode,
 };
 use syn::{
+    parse::ParseStream,
     spanned::Spanned,
     visit::{self, Visit},
-    Attribute, Expr, Lit, Meta,
+    Attribute, Expr, Lit, Meta, Token,
 };
 
 /// Count each occurrence, even when several share a name or line.
 struct Audit {
-    /// Whether the current declaration is inside at least one syntax block.
-    in_block: bool,
+    /// True inside a block, or at every depth for an all-items inventory.
+    active: bool,
     /// Number of eligible declarations in this file.
     total: usize,
     /// One-based source line, column and name for each gap.
     missing: Vec<(usize, usize, String)>,
-    /// First unreadable key declaration, which invalidates the file's counts.
+    /// First unreadable recognized invocation, which invalidates the file's counts.
     error: Option<syn::Error>,
 }
 
@@ -46,10 +47,10 @@ fn has_prose(attrs: &[Attribute]) -> bool {
 }
 
 impl Audit {
-    /// Start at file scope with no declarations counted and no pending gaps.
-    fn new() -> Self {
+    /// Start at file scope. By default only entering a block enables counting.
+    fn new(all_items: bool) -> Self {
         Self {
-            in_block: false,
+            active: all_items,
             total: 0,
             missing: Vec::new(),
             error: None,
@@ -58,7 +59,7 @@ impl Audit {
 
     /// Locate gaps at the identifier or the type of an unnamed field.
     fn check(&mut self, name: impl ToString, span: proc_macro2::Span, attrs: &[Attribute]) {
-        if !self.in_block {
+        if !self.active {
             return;
         }
         self.total += 1;
@@ -68,14 +69,72 @@ impl Audit {
                 .push((pos.line, pos.column + 1, name.to_string()));
         }
     }
+
+    /// Visit expressions in proptest's pattern/strategy and pattern/type forms.
+    /// Delimiters and commas belong to the invocation, including a trailing comma.
+    fn property_inputs(&mut self, input: ParseStream<'_>) -> syn::Result<()> {
+        let args;
+        syn::parenthesized!(args in input);
+        loop {
+            self.visit_pat(&args.call(syn::Pat::parse_single)?);
+            if args.peek(Token![in]) {
+                args.parse::<Token![in]>()?;
+                self.visit_expr(&args.parse()?);
+            } else {
+                args.parse::<Token![:]>()?;
+                self.visit_type(&args.parse()?);
+            }
+            if args.is_empty() {
+                break;
+            }
+            args.parse::<Token![,]>()?;
+            if args.is_empty() {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// Read named cases at the invocation's scope or an anonymous closure.
+    /// Visit each written configuration once even when several cases share it.
+    /// Parsing establishes source coverage only, independent of macro expansion.
+    fn properties(&mut self, input: ParseStream<'_>) -> syn::Result<()> {
+        if input.is_empty() || input.peek(Token![#]) || input.peek(Token![fn]) {
+            for attr in input.call(Attribute::parse_inner)? {
+                if !attr.path().is_ident("proptest_config") {
+                    return Err(syn::Error::new_spanned(attr, "expected proptest_config"));
+                }
+                self.visit_expr(&attr.parse_args()?);
+            }
+            while !input.is_empty() {
+                let attrs = input.call(Attribute::parse_outer)?;
+                input.parse::<Token![fn]>()?;
+                let name: syn::Ident = input.parse()?;
+                self.check(&name, name.span(), &attrs);
+                self.property_inputs(input)?;
+                self.visit_block(&input.parse()?);
+            }
+        } else {
+            if !input.peek(Token![|]) && !input.peek(Token![move]) {
+                self.visit_expr(&input.parse()?);
+                input.parse::<Token![,]>()?;
+            }
+            input.parse::<Option<Token![move]>>()?;
+            input.parse::<Token![|]>()?;
+            self.property_inputs(input)?;
+            input.parse::<Token![|]>()?;
+            self.visit_expr(&input.parse()?);
+        }
+        Ok(())
+    }
 }
 
 /// Inspect a declaration at its identifier and continue through its children.
 /// Function and method names live in the signature.
 macro_rules! named {
     ($($method:ident: $ty:ident $(.$field:ident)*),+ $(,)?) => {$(
-        #[doc = concat!("Check the identifier and attributes of each local `syn::",
-                        stringify!($ty), "`, then visit its children in source order.")]
+        #[doc = concat!("Check the identifier and attributes of each `syn::",
+                        stringify!($ty), "` in scope, then visit its children in source order.")]
         fn $method(&mut self, node: &'ast syn::$ty) {
             let id = &node$(.$field)*.ident;
             self.check(id, id.span(), &node.attrs);
@@ -87,10 +146,10 @@ macro_rules! named {
 impl<'ast> Visit<'ast> for Audit {
     /// Restore the enclosing state after nested blocks, including const expressions.
     fn visit_block(&mut self, block: &'ast syn::Block) {
-        let enclosing = self.in_block;
-        self.in_block = true;
+        let enclosing = self.active;
+        self.active = true;
         visit::visit_block(self, block);
-        self.in_block = enclosing;
+        self.active = enclosing;
     }
 
     named! {
@@ -125,16 +184,31 @@ impl<'ast> Visit<'ast> for Audit {
         }
     }
 
-    /// Visit each key at the invocation's scope, including blocks inside
-    /// module-level initializers. Match source paths without resolving imports.
+    /// Match source paths without resolving imports. Keep nested failures
+    /// even when the outer invocation parses successfully.
     fn visit_macro(&mut self, node: &'ast syn::Macro) {
-        let mut path = node.path.segments.iter();
-        let keys = match (path.next(), path.next(), path.next()) {
-            (Some(name), None, None) => name.ident == "thread_local",
-            (Some(ns), Some(name), None) => ns.ident == "std" && name.ident == "thread_local",
-            _ => false,
+        if self.error.is_some() {
+            return;
+        }
+        let matches_path = |namespace: &str, name: &str| {
+            let mut path = node.path.segments.iter();
+            match (path.next(), path.next(), path.next()) {
+                (Some(key), None, None) => key.ident == name,
+                (Some(ns), Some(key), None) => ns.ident == namespace && key.ident == name,
+                _ => false,
+            }
         };
-        if !keys || self.error.is_some() {
+        if matches_path("proptest", "proptest") {
+            if let Err(error) =
+                node.parse_body_with(|input: ParseStream<'_>| self.properties(input))
+            {
+                self.error.get_or_insert_with(|| {
+                    syn::Error::new(error.span(), format!("proptest!: {error}"))
+                });
+            }
+            return;
+        }
+        if !matches_path("std", "thread_local") {
             return;
         }
 
@@ -145,14 +219,16 @@ impl<'ast> Visit<'ast> for Audit {
         {
             tokens.extend([TokenTree::Punct(Punct::new(';', Spacing::Alone))]);
         }
-        let parse = |input: syn::parse::ParseStream<'_>| {
+        let parse = |input: ParseStream<'_>| {
             while !input.is_empty() {
                 self.visit_item_static(&input.parse::<syn::ItemStatic>()?);
             }
             Ok(())
         };
         if let Err(error) = syn::parse::Parser::parse2(parse, tokens) {
-            self.error.get_or_insert(error);
+            self.error.get_or_insert_with(|| {
+                syn::Error::new(error.span(), format!("thread_local!: {error}"))
+            });
         }
     }
 
@@ -169,7 +245,7 @@ impl<'ast> Visit<'ast> for Audit {
 
 /// Read a nonempty NUL-terminated list of UTF-8 paths. Reject truncated
 /// input and read or parse failures before printing a coverage total.
-fn scan(paths: &str) -> Result<bool, String> {
+fn scan(paths: &str, all_items: bool) -> Result<bool, String> {
     let list = paths
         .strip_suffix('\0')
         .ok_or("expected NUL-terminated paths")?;
@@ -182,13 +258,10 @@ fn scan(paths: &str) -> Result<bool, String> {
         let source = fs::read_to_string(path).map_err(|e| format!("{path:?}: {e}"))?;
         let file = syn::parse_file(&source)
             .map_err(|e| format!("{path:?}:{}: {e}", e.span().start().line))?;
-        let mut audit = Audit::new();
+        let mut audit = Audit::new(all_items);
         audit.visit_file(&file);
         if let Some(error) = audit.error {
-            return Err(format!(
-                "{path:?}:{}: thread_local!: {error}",
-                error.span().start().line
-            ));
+            return Err(format!("{path:?}:{}: {error}", error.span().start().line));
         }
         total += audit.total;
         missing += audit.missing.len();
@@ -196,20 +269,31 @@ fn scan(paths: &str) -> Result<bool, String> {
             println!("{path:?}:{line}:{column}: missing literal documentation for {name}");
         }
     }
+    let scope = if all_items { "parsed" } else { "block-local" };
     println!(
-        "{}/{total} block-local declarations have literal documentation",
+        "{}/{total} {scope} declarations have literal documentation",
         total - missing
     );
     Ok(missing == 0)
 }
 
-/// Exit with 1 for documentation gaps and 2 for an invalid inventory.
+/// Select the default block scan or include file-scope items with `--all-items`.
+/// Exit with 1 for documentation gaps and 2 for invalid arguments or input.
 fn main() -> ExitCode {
+    let mut args = std::env::args_os().skip(1);
+    let all_items = match args.next() {
+        None => false,
+        Some(arg) if arg == "--all-items" && args.next().is_none() => true,
+        _ => {
+            eprintln!("usage: rustdoc-locals [--all-items]");
+            return ExitCode::from(2);
+        },
+    };
     let mut paths = String::new();
     match io::stdin()
         .read_to_string(&mut paths)
         .map_err(|e| e.to_string())
-        .and_then(|_| scan(&paths))
+        .and_then(|_| scan(&paths, all_items))
     {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
@@ -228,7 +312,12 @@ mod tests {
 
     /// Return the total and ordered gap names for a single unexpanded fixture.
     fn inspect(source: &str) -> (usize, Vec<String>) {
-        let mut audit = Audit::new();
+        inspect_scope(source, false)
+    }
+
+    /// Preserve source order in either scope without opening a fixture file.
+    fn inspect_scope(source: &str, all_items: bool) -> (usize, Vec<String>) {
+        let mut audit = Audit::new(all_items);
         audit.visit_file(&syn::parse_file(source).unwrap());
         assert!(audit.error.is_none());
         (
@@ -321,10 +410,118 @@ mod tests {
         assert_eq!(gaps, ["INNER", "first", "B", "C", "D", "outer"]);
     }
 
+    /// The macro generates a function at the invocation site. Its configuration,
+    /// strategies and body can each contain separate block-local declarations.
+    #[test]
+    fn property_cases_and_strategy_blocks() {
+        let source = r#"
+            #[cfg(any())] fn inactive() {}
+            ::proptest::proptest! {
+                #![proptest_config({ const RUNS: u32 = 8; config(RUNS) })]
+                #[test]
+                fn property((x, y) in { fn pair() {} pair() }, n: u8,) {
+                    struct Local(u8);
+                    thread_local!(static KEY: u8 = 0);
+                }
+                /// Keep a second case with its own attributes.
+                #[test]
+                fn documented(a in 1..2) { type Inner = u8; }
+            }
+            fn outer() {
+                proptest! { #[test] fn nested(x in 0..2) {} }
+                other::proptest! { fn ignored() {} }
+            }
+        "#;
+        let (count, gaps) = inspect(source);
+        assert_eq!(count, 7);
+        assert_eq!(
+            gaps,
+            [
+                "RUNS",
+                "pair",
+                "Local",
+                "tuple field",
+                "KEY",
+                "Inner",
+                "nested"
+            ]
+        );
+        let (count, gaps) = inspect_scope(source, true);
+        assert_eq!(count, 11);
+        assert_eq!(
+            gaps,
+            [
+                "inactive",
+                "RUNS",
+                "property",
+                "pair",
+                "Local",
+                "tuple field",
+                "KEY",
+                "Inner",
+                "outer",
+                "nested"
+            ]
+        );
+    }
+
+    /// Closure patterns carry no item name. Keep declarations in all expressions,
+    /// including a const block in a type and a disabled helper in the body.
+    #[test]
+    fn property_closures() {
+        let (count, gaps) = inspect(
+            r#"
+            fn run() {
+                proptest!(|(x in 1..2)| { fn first() {} });
+                proptest::proptest!({ static CFG: u8 = 2; config(CFG) },
+                    move |(y: [u8; { const LEN: usize = 2; LEN }])| {
+                        #[cfg(any())] fn second() {}
+                    });
+            }
+        "#,
+        );
+        assert_eq!(count, 4);
+        assert_eq!(gaps, ["first", "CFG", "LEN", "second"]);
+    }
+
+    /// Reject a truncated case even when a previous function parsed successfully.
+    #[test]
+    fn unreadable_property_invalidates_counts() {
+        let mut audit = Audit::new(false);
+        audit.visit_file(&syn::parse_quote! {
+            proptest! {
+                fn ok(x in 0..2) {}
+                fn broken(y in) {}
+            }
+        });
+        assert!(audit.error.is_some());
+    }
+
+    /// File-scope syntax cannot credit a separate module body or an unevaluated
+    /// include. Inline inner prose belongs to the module, never its child.
+    #[test]
+    fn declaration_site_documentation() {
+        let (count, gaps) = inspect_scope(
+            r#"
+            //! File introduction.
+            mod separate;
+            #[doc = include_str!("README.md")] mod guide {}
+            mod inline {
+                //! Inline introduction.
+                fn helper() {}
+            }
+            thread_local! { static KEY: u8 = 0; }
+        "#,
+            true,
+        );
+        assert_eq!(count, 5);
+        assert_eq!(gaps, ["separate", "guide", "helper", "KEY"]);
+    }
+
     /// A readable prefix cannot establish coverage of an unreadable key list.
     #[test]
     fn unreadable_thread_local_invalidates_counts() {
-        let mut audit = Audit::new();
+        let mut audit = Audit::new(false);
         audit.visit_file(&syn::parse_quote! {
             fn run() { thread_local! { static A: u8 = 1; static B: u8 = ; } }
         });
@@ -372,8 +569,9 @@ mod tests {
     #[test]
     fn incomplete_inputs_fail() {
         for paths in ["", "\0", "src/main.rs", "src/main.rs\0\0", "Cargo.toml\0"] {
-            assert!(scan(paths).is_err(), "{paths:?}");
+            assert!(scan(paths, false).is_err(), "{paths:?}");
         }
-        assert_eq!(scan("src/rustdoc_locals.rs\0"), Ok(true));
+        assert_eq!(scan("src/rustdoc_locals.rs\0", false), Ok(true));
+        assert_eq!(scan("src/rustdoc_locals.rs\0", true), Ok(true));
     }
 }
