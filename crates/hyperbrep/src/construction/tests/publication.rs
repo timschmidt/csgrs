@@ -817,3 +817,92 @@ fn loft_storage_shared_polygons() {
     );
     assert_eq!((outer, holes), original);
 }
+
+/// A cap with a through hole needs two closed walks. Denying the
+/// incidence map must neither fill the hole nor publish a partial shell.
+#[test]
+fn prism_storage_caps() {
+    let outer = [p2(1, 1), p2(5, 1), p2(5, 5), p2(1, 5)];
+    let holes = [vec![p2(2, 2), p2(4, 2), p2(4, 4), p2(2, 4)]];
+    let run = || builder::extrude_region(&outer, &holes, r(0), r(4));
+    #[cfg(feature = "dispatch-trace")]
+    check_shell_dispatch(run, 1339, 0, Some(10), Some(497));
+    for body in [
+        retry::<(EdgeId, Option<EdgeUseId>), _>(0, run),
+        retry::<(VertexId, EdgeUseId), _>(0, run),
+        retry::<(VertexId, Vec<EdgeId>), _>(0, run),
+        retry::<Vec<usize>, _>(0, run),
+        retry::<std::collections::HashSet<EdgeId>, _>(0, run),
+    ] {
+        assert_eq!(
+            body.model()
+                .solids()
+                .next()
+                .unwrap()
+                .classify_point(&p(3, 3, 2))
+                .unwrap(),
+            crate::SolidPointLocation::Outside
+        );
+        check_shell(body, 10, 0, r(48));
+    }
+}
+
+/// The cap evidence is reconstructed during native validation. A
+/// failed connector table must survive as the original build error.
+#[test]
+fn prism_storage_replay() {
+    let archive = builder::cylinder(r(2), r(4))
+        .unwrap()
+        .model()
+        .to_json()
+        .unwrap();
+    let replay = || {
+        crate::RawModel::from_json(&archive, &crate::ArchiveLimits::default())
+            .unwrap()
+            .validate()
+    };
+    let error = with_refused_reservation::<(VertexId, Vec<EdgeId>), _>(0, replay).unwrap_err();
+    let crate::PersistenceError::Validation(report) = error else {
+        panic!("{error:?}")
+    };
+    assert_eq!(
+        report.errors(),
+        &[BuildError::Geometry(GeometryError::Numeric(
+            hyperreal::Problem::Exhausted
+        ))]
+    );
+    let restored = replay().unwrap();
+    assert_eq!(restored.to_json().unwrap(), archive);
+    let actual = restored.solids().next().unwrap().volume().unwrap();
+    assert_eq!(
+        hyperlimit::compare_reals(&actual, &(r(16) * Real::pi()), crate::STRICT_PREDICATES).value(),
+        Some(std::cmp::Ordering::Equal)
+    );
+}
+
+/// Deny the final top hole's index and point arrays, then the
+/// corresponding hole path during whole-model proof reconstruction.
+#[test]
+fn prism_storage_holes() {
+    let square = |lo, hi| vec![p2(lo, lo), p2(hi, lo), p2(hi, hi), p2(lo, hi)];
+    let outer = square(0, 10);
+    let holes = [square(1, 3), square(5, 8)];
+    let run = || builder::extrude_region(&outer, &holes, r(-1), r(1));
+    for body in [
+        retry_buffer::<usize, _>(4, 5, run),
+        retry_buffer::<CurvePoint2, _>(4, 5, run),
+    ] {
+        check_shell(body, 14, 0, r(174));
+    }
+    let failure = with_refused_reservation::<CurvePath2, _>(0, run).unwrap_err();
+    let ConstructionError::Validation(report) = failure else {
+        panic!("{failure:?}")
+    };
+    assert_eq!(
+        report.errors(),
+        &[BuildError::Geometry(GeometryError::Numeric(
+            hyperreal::Problem::Exhausted
+        ))]
+    );
+    check_shell(run().unwrap(), 14, 0, r(174));
+}

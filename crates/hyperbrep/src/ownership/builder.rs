@@ -549,7 +549,15 @@ pub fn extrude_with_voids(
     crate::construction::extrude_with_voids(profile, z_min, z_max, voids).and_then(one_body)
 }
 
-/// Extrudes one exact planar region with an outer loop and disjoint holes.
+/// Extrudes a simple polygon with disjoint, strictly interior holes.
+///
+/// Supply at least three vertices per loop and omit the repeated
+/// closing vertex. Require `z_min < z_max`. Each hole cuts through both
+/// caps. Touching or nested holes are rejected. The builder normalizes
+/// winding on private copies, then checks the shell and its incidence.
+/// A refused cap or connector table reports numeric exhaustion through
+/// the build error or the final validation report. No partial model
+/// is published. Scalar and curve operations have separate costs.
 pub fn extrude_region(
     outer: &[Point2],
     holes: &[Vec<Point2>],

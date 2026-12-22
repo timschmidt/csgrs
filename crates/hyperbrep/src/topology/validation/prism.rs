@@ -1,5 +1,6 @@
 //! Recognize translated cap profiles and recover oriented prism certificates.
 
+use crate::reservation::{collect_geometry, geometry_entry, insert_geometry, push_geometry};
 use crate::topology::*;
 
 impl ArenaModelBuilder {
@@ -15,7 +16,7 @@ impl ArenaModelBuilder {
             let face = self.face_ref(*face_id)?;
             match self.surface_ref(face.surface)?.kind() {
                 SurfaceKind::Plane => {
-                    cap_surfaces.insert(face.surface);
+                    insert_geometry(&mut cap_surfaces, face.surface)?;
                 }
                 SurfaceKind::Extrusion | SurfaceKind::Cylinder => {}
                 _ => return Ok(false),
@@ -70,6 +71,8 @@ impl ArenaModelBuilder {
     }
 
     /// Recover the translated profile and transverse displacement.
+    /// Refused cap, path or profile tables propagate as numeric
+    /// exhaustion. This does not bound the cost of scalar and curve work.
     /// Discard the separate sign only for consumers of the geometry
     /// whose shell orientation is checked independently.
     pub(in crate::topology) fn certified_prism_shell(
@@ -157,9 +160,8 @@ impl ArenaModelBuilder {
                 let mut profile_area = Some(Real::zero());
                 let mut projected_sources = HashMap::new();
                 for uses in first_boundary {
-                    let curves = uses
-                        .iter()
-                        .map(|edge_use_id| -> Result<Curve2, BuildError> {
+                    let curves = collect_geometry(uses.iter().map(
+                        |edge_use_id| -> Result<Curve2, BuildError> {
                             let edge_use = self.edge_use_ref(*edge_use_id)?;
                             let edge = self.edge_ref(edge_use.edge)?;
                             if self.curve_ref(edge.curve)?.kind() == Curve3Kind::Line {
@@ -169,21 +171,23 @@ impl ArenaModelBuilder {
                                 {
                                     // Project the authored source once; retain each exact trim
                                     // and its traversal instead of evaluating selected vertices.
-                                    let source = match projected_sources.entry(edge.curve) {
-                                        std::collections::hash_map::Entry::Occupied(entry) => {
-                                            entry.into_mut()
-                                        }
-                                        std::collections::hash_map::Entry::Vacant(entry) => entry
-                                            .insert(
-                                                crate::geometry::project_curve_to_plane_frame(
-                                                    self.curve_ref(edge.curve)?,
-                                                    &origin,
-                                                    &u,
-                                                    &v,
-                                                )?
-                                                .expect("a cap line projects to the cap plane"),
-                                            ),
-                                    };
+                                    let source =
+                                        match geometry_entry(&mut projected_sources, edge.curve)? {
+                                            std::collections::hash_map::Entry::Occupied(entry) => {
+                                                entry.into_mut()
+                                            }
+                                            std::collections::hash_map::Entry::Vacant(entry) => {
+                                                entry.insert(
+                                                    crate::geometry::project_curve_to_plane_frame(
+                                                        self.curve_ref(edge.curve)?,
+                                                        &origin,
+                                                        &u,
+                                                        &v,
+                                                    )?
+                                                    .expect("a cap line projects to the cap plane"),
+                                                )
+                                            }
+                                        };
                                     let range = hypercurve::CurveParameterRange2::try_new(
                                         edge.domain.start().curve_parameter(),
                                         edge.domain.end().curve_parameter(),
@@ -218,8 +222,8 @@ impl ArenaModelBuilder {
                             } else {
                                 Ok(self.pcurve_ref(edge_use.pcurve)?.curve().clone())
                             }
-                        })
-                        .collect::<Result<Vec<_>, _>>()?;
+                        },
+                    ))?;
                     let path = CurvePath2::try_new(wire_geometry::coalesce_restrictions(curves)?)
                         .map_err(GeometryError::from)?;
                     let area = match self.conic_cap_signed_area(&uses, &u, &v)? {
@@ -249,7 +253,7 @@ impl ArenaModelBuilder {
                         }
                         profile_area = profile_area.zip(area).map(|(sum, area)| sum + area.abs());
                     } else {
-                        holes.push(path);
+                        push_geometry(&mut holes, path)?;
                         profile_area = profile_area.zip(area).map(|(sum, area)| sum - area.abs());
                     }
                 }
@@ -324,7 +328,7 @@ impl ArenaModelBuilder {
             if (native_frame && surface == frame_surface) || checked.contains(&surface) {
                 continue;
             }
-            checked.push(surface);
+            push_geometry(&mut checked, surface)?;
             let SurfaceExactData::Plane { origin, u, v } = frame.exact_data() else {
                 unreachable!("canonical prism support is a plane");
             };
@@ -338,8 +342,8 @@ impl ArenaModelBuilder {
                         && vectors_equal(&chart_u, &u)?
                         && vectors_equal(&chart_v, &v)?
                 }
-                // `S(s, t) = origin + s u + t v` holds exactly when the
-                // weights are constant and every control lies on that grid.
+                // Constant weights and an affine Bernstein grid suffice
+                // to prove S(s, t) = origin + s u + t v on the unit square.
                 SurfaceExactData::RationalBezier {
                     control_points,
                     weights,
@@ -366,7 +370,9 @@ impl ArenaModelBuilder {
         };
         let mut uses = Vec::new();
         for wire in face.boundary_wires() {
-            uses.extend_from_slice(&self.wire_ref(*wire)?.edge_uses);
+            for id in &self.wire_ref(*wire)?.edge_uses {
+                push_geometry(&mut uses, *id)?;
+            }
         }
         self.conic_cap_signed_area(&uses, u, v)
     }

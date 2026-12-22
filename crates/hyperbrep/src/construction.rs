@@ -19,7 +19,7 @@ use hyperlimit::{PredicateOutcome, compare_reals, point3_equal};
 
 use crate::geometry::{Curve3ExactData, resolve_planar_classification};
 use crate::reservation::{
-    collect_geometry, copy_slice, geometry_entry, geometry_vec, push_geometry,
+    collect_geometry, copy_slice, geometry_entry, geometry_table, geometry_vec, push_geometry,
     reserved_geometry_buffer,
 };
 use crate::topology::{CertifiedSpherePairKind, NativeLoopCheck, check_native_loop};
@@ -4941,66 +4941,40 @@ fn add_normalized_extrusion_shell(
     let mut edges = HashMap::<(usize, usize), EdgeId>::new();
     let mut faces = shell_faces(count)?;
 
+    // Inward shells reverse both caps. Keep each index paired with its
+    // own chart coordinate, releasing each loop before staging the next.
     let reverse_bottom = matches!(direction, ShellDirection::Outward);
-    let bottom_loops = loops
-        .iter()
-        .zip(&loop_offsets)
-        .map(|(profile, offset)| {
-            let mut indices = (*offset..(*offset + profile.len())).collect::<Vec<_>>();
-            let mut parameters = profile.iter().map(curve_point).collect::<Vec<_>>();
-            if reverse_bottom {
-                indices.reverse();
-                parameters.reverse();
-            }
-            (indices, parameters)
-        })
-        .collect::<Vec<_>>();
-    faces.push(add_planar_region_face(
-        builder,
-        &points,
-        &vertices,
-        &mut edges,
-        &bottom_loops,
-        Point3::new(Real::zero(), Real::zero(), z_min),
-        Vector3::x(),
-        Vector3::y(),
-        if reverse_bottom {
+    for (base, z, reverse) in [(0, z_min, reverse_bottom), (count, z_max, !reverse_bottom)] {
+        let surface = builder.surface(Surface::plane(
+            Point3::new(Real::zero(), Real::zero(), z),
+            Vector3::x(),
+            Vector3::y(),
+        )?)?;
+        let (outer, holes) =
+            cap_wires(loops.iter().zip(&loop_offsets).map(|(profile, offset)| {
+                let start = base + offset;
+                let mut indices = geometry_table(start..start + profile.len())?;
+                let mut parameters = geometry_table(profile.iter().map(curve_point))?;
+                if reverse {
+                    indices.reverse();
+                    parameters.reverse();
+                }
+                add_planar_wire(
+                    builder,
+                    &points,
+                    &vertices,
+                    &mut edges,
+                    &indices,
+                    &parameters,
+                )
+            }))?;
+        let orientation = if reverse {
             Orientation::Reversed
         } else {
             Orientation::Forward
-        },
-    )?);
-
-    let reverse_top = matches!(direction, ShellDirection::Inward);
-    let top_loops = loops
-        .iter()
-        .zip(&loop_offsets)
-        .map(|(profile, offset)| {
-            let mut indices =
-                ((count + offset)..(count + offset + profile.len())).collect::<Vec<_>>();
-            let mut parameters = profile.iter().map(curve_point).collect::<Vec<_>>();
-            if reverse_top {
-                indices.reverse();
-                parameters.reverse();
-            }
-            (indices, parameters)
-        })
-        .collect::<Vec<_>>();
-    faces.push(add_planar_region_face(
-        builder,
-        &points,
-        &vertices,
-        &mut edges,
-        &top_loops,
-        Point3::new(Real::zero(), Real::zero(), z_max),
-        Vector3::x(),
-        Vector3::y(),
-        if reverse_top {
-            Orientation::Reversed
-        } else {
-            Orientation::Forward
-        },
-    )?);
+        };
+        faces.push(builder.face(surface, orientation, outer, holes)?);
+    }
 
     let unit_square = [
         CurvePoint2::new(Real::zero(), Real::zero()),
@@ -5068,28 +5042,6 @@ fn add_planar_face(
         parameter_points,
     )?;
     Ok(builder.face(surface, orientation, outer, Vec::new())?)
-}
-
-/// Attach a plane chart to ordered spatial and parameter loops. The first
-/// loop is required and bounds the exterior. Subsequent loops delimit holes.
-/// Plane, wire and trim validation errors propagate.
-#[allow(clippy::too_many_arguments)]
-fn add_planar_region_face(
-    builder: &mut ArenaModelBuilder,
-    points: &[Point3],
-    vertices: &[VertexId],
-    edges: &mut HashMap<(usize, usize), EdgeId>,
-    loops: &[(Vec<usize>, Vec<CurvePoint2>)],
-    origin: Point3,
-    u: Vector3,
-    v: Vector3,
-    orientation: Orientation,
-) -> Result<crate::FaceId, ConstructionError> {
-    let surface = builder.surface(Surface::plane(origin, u, v)?)?;
-    let (outer, wires) = cap_wires(loops.iter().map(|(indices, parameters)| {
-        add_planar_wire(builder, points, vertices, edges, indices, parameters)
-    }))?;
-    Ok(builder.face(surface, orientation, outer, wires)?)
 }
 
 /// Close a polygon with one unit line per unordered vertex pair. Each use
@@ -5818,7 +5770,7 @@ mod tests {
             model.classify_point(solid, &p(-4, 0, 0)).unwrap(),
             SolidPointLocation::Inside
         );
-        crate::ImportedModel::from_json(
+        let replayed = crate::ImportedModel::from_json(
             &model.to_json().unwrap(),
             &crate::ArchiveLimits::default(),
         )
@@ -5826,7 +5778,22 @@ mod tests {
         .validate()
         .unwrap();
 
-        assert!(
+        assert_eq!(
+            replayed.classify_point(solid, &p(1, 0, 0)).unwrap(),
+            SolidPointLocation::Outside
+        );
+        assert_eq!(
+            replayed.classify_point(solid, &p(3, 0, 0)).unwrap(),
+            SolidPointLocation::Boundary
+        );
+        assert_eq!(
+            replayed.classify_point(solid, &p(-4, 0, 0)).unwrap(),
+            SolidPointLocation::Inside
+        );
+
+        // Internal tangency fails strict clearance. Overlapping
+        // cavities fail the separate pairwise separation test.
+        assert_eq!(
             sphere_with_voids(
                 r(5),
                 &[SphereVoid {
@@ -5834,9 +5801,12 @@ mod tests {
                     radius: r(2),
                 }],
             )
-            .is_err()
+            .unwrap_err(),
+            ConstructionError::Build(BuildError::VoidShellOutside(
+                crate::ShellId::from_index(1).unwrap()
+            ))
         );
-        assert!(
+        assert_eq!(
             sphere_with_voids(
                 r(5),
                 &[
@@ -5850,7 +5820,11 @@ mod tests {
                     },
                 ],
             )
-            .is_err()
+            .unwrap_err(),
+            ConstructionError::Build(BuildError::IntersectingVoidShells {
+                first: crate::ShellId::from_index(1).unwrap(),
+                second: crate::ShellId::from_index(2).unwrap(),
+            })
         );
     }
 
@@ -6639,14 +6613,19 @@ mod tests {
             Some(std::cmp::Ordering::Equal),
         );
         let json = edited.to_json().unwrap();
+        let replayed = crate::ImportedModel::from_json(&json, &crate::ArchiveLimits::default())
+            .unwrap()
+            .validate()
+            .unwrap();
+        assert_eq!(replayed.to_json().unwrap(), json);
         assert_eq!(
-            crate::ImportedModel::from_json(&json, &crate::ArchiveLimits::default())
-                .unwrap()
-                .validate()
-                .unwrap()
-                .to_json()
-                .unwrap(),
-            json,
+            compare_reals(
+                &replayed.solid_volume(solid).unwrap(),
+                &(r(12) * Real::pi()),
+                crate::STRICT_PREDICATES,
+            )
+            .value(),
+            Some(std::cmp::Ordering::Equal),
         );
     }
 

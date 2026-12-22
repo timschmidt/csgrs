@@ -1,7 +1,11 @@
 //! Cap groups, wall connectivity and orientation witnesses for closed shells.
 
-use crate::reservation::{insert_geometry, reserved_geometry_set};
+use crate::reservation::{
+    collect_geometry, geometry_entry, geometry_table, geometry_vec, insert_geometry, push_geometry,
+    reserved_geometry_buffer, reserved_geometry_map, reserved_geometry_set,
+};
 use crate::topology::*;
+use std::collections::hash_map::Entry;
 
 /// A nonbranching chain between the first and second cap boundaries.
 /// Intermediate vertices may split a straight generator of the prism.
@@ -12,9 +16,28 @@ pub(in crate::topology) struct PrismCrossPath {
     pub(in crate::topology) displacement: Vector3,
 }
 
+/// Append a face position to its first coincident group or start a
+/// singleton. Keep the allocation work outside the plane comparison
+/// frame, which can call into exact arithmetic on every candidate.
+#[inline(never)]
+fn add_plane_member(
+    groups: &mut Vec<Vec<usize>>,
+    position: Option<usize>,
+    index: usize,
+) -> Result<(), GeometryError> {
+    match position {
+        Some(position) => push_geometry(&mut groups[position], index),
+        None => push_geometry(groups, geometry_vec([index])?),
+    }
+}
+
 impl ArenaModelBuilder {
     /// Proves finite straight connections between cap boundaries. A split
     /// axial edge may be a chain, but it may neither branch nor backtrack.
+    /// Visit starts by increasing ID. Starts without a straight incident
+    /// edge contribute no path. Every non-cap line or translation edge must
+    /// belong to exactly one path ending at a distinct second-cap vertex.
+    /// Failed incidence or path reservations abort this candidate search.
     pub(in crate::topology) fn prism_cross_paths(
         &self,
         faces: &[FaceId],
@@ -35,10 +58,10 @@ impl ArenaModelBuilder {
             ) {
                 continue;
             }
-            adjacency.entry(edge.start).or_default().push(id);
-            adjacency.entry(edge.end).or_default().push(id);
+            push_geometry(geometry_entry(&mut adjacency, edge.start)?.or_default(), id)?;
+            push_geometry(geometry_entry(&mut adjacency, edge.end)?.or_default(), id)?;
         }
-        let mut starts = first_vertices.iter().copied().collect::<Vec<_>>();
+        let mut starts = geometry_table(first_vertices.iter().copied())?;
         starts.sort_unstable();
         let mut visited = HashSet::new();
         let mut ends = HashSet::new();
@@ -56,7 +79,7 @@ impl ArenaModelBuilder {
             let mut displacement = Vector3::from_xyz(Real::zero(), Real::zero(), Real::zero());
             let mut direction = None;
             loop {
-                if !visited.insert(next) {
+                if !insert_geometry(&mut visited, next)? {
                     return Ok(None);
                 }
                 let edge = self.edge_ref(next)?;
@@ -85,7 +108,7 @@ impl ArenaModelBuilder {
                     direction = Some(delta.clone());
                 }
                 displacement = displacement + delta;
-                edges.push(next);
+                push_geometry(&mut edges, next)?;
                 current = if current == edge.start {
                     edge.end
                 } else {
@@ -93,7 +116,7 @@ impl ArenaModelBuilder {
                 };
                 let incident = &adjacency[&current];
                 if second_vertices.contains(&current) {
-                    if incident.len() != 1 || !ends.insert(current) {
+                    if incident.len() != 1 || !insert_geometry(&mut ends, current)? {
                         return Ok(None);
                     }
                     break;
@@ -107,10 +130,13 @@ impl ArenaModelBuilder {
                     incident[0]
                 };
             }
-            paths.push(PrismCrossPath {
-                edges,
-                displacement,
-            });
+            push_geometry(
+                &mut paths,
+                PrismCrossPath {
+                    edges,
+                    displacement,
+                },
+            )?;
         }
         if adjacency
             .values()
@@ -161,7 +187,10 @@ impl ArenaModelBuilder {
     /// Prove a translation between horizontal caps with one boundary
     /// each. Recover its horizontal drift per unit height. Two levels
     /// alone prove neither the cap pairing nor a constant footprint.
-    /// Unsupported families return `None` and failed predicates propagate.
+    /// Missing prism or cap evidence returns `None`. After a pair is
+    /// selected, the upper contour must use lines or circular arcs.
+    /// Other carriers report `UnsupportedEdgeUseAgreement`. Unavailable
+    /// coordinates, undecided predicates and reservation failures propagate.
     pub(in crate::topology) fn certified_z_prism_shell(
         &self,
         shell: ShellId,
@@ -184,10 +213,13 @@ impl ArenaModelBuilder {
             if real_values_equal(&u.0[2], &Real::zero())?
                 && real_values_equal(&v.0[2], &Real::zero())?
             {
-                horizontal.push((
-                    plane.plane_origin().expect("canonical plane").z.clone(),
-                    group,
-                ));
+                push_geometry(
+                    &mut horizontal,
+                    (
+                        plane.plane_origin().expect("canonical plane").z.clone(),
+                        group,
+                    ),
+                )?;
             }
         }
         let [first, second] = horizontal.as_slice() else {
@@ -214,7 +246,7 @@ impl ArenaModelBuilder {
         if bottom.len() != 1 || top.len() != 1 {
             return Ok(None);
         }
-        let mut segments = Vec::with_capacity(top[0].len());
+        let mut segments = reserved_geometry_buffer(top[0].len())?;
         for edge_use in &top[0] {
             let (start, end) = self.directed_vertices(*edge_use)?;
             segments.push(self.projected_cap_segment(
@@ -310,29 +342,25 @@ impl ArenaModelBuilder {
         faces: &[FaceId],
     ) -> Result<Vec<Vec<usize>>, BuildError> {
         let mut groups = Vec::<Vec<usize>>::new();
-        let mut group_surfaces = Vec::<SurfaceId>::new();
         for (index, face_id) in faces.iter().enumerate() {
             let face = self.face_ref(*face_id)?;
             if self.surface_ref(face.surface)?.kind() != SurfaceKind::Plane {
                 continue;
             }
             let mut position = None;
-            for (index, surface) in group_surfaces.iter().enumerate() {
-                if *surface == face.surface
+            // The first member already names the representative plane.
+            for (index, group) in groups.iter().enumerate() {
+                let surface = self.face_ref(faces[group[0]])?.surface;
+                if surface == face.surface
                     || self
-                        .surface_ref(*surface)?
+                        .surface_ref(surface)?
                         .planes_coincident(self.surface_ref(face.surface)?)?
                 {
                     position = Some(index);
                     break;
                 }
             }
-            if let Some(position) = position {
-                groups[position].push(index);
-            } else {
-                group_surfaces.push(face.surface);
-                groups.push(vec![index]);
-            }
+            add_plane_member(&mut groups, position, index)?;
         }
         Ok(groups)
     }
@@ -393,12 +421,10 @@ impl ArenaModelBuilder {
                     break;
                 }
             }
-            if let Some(position) = position {
-                groups[position].push(index);
-            } else {
-                group_planes.push(plane);
-                groups.push(vec![index]);
+            if position.is_none() {
+                push_geometry(&mut group_planes, plane)?;
             }
+            add_plane_member(&mut groups, position, index)?;
         }
         Ok(groups)
     }
@@ -407,66 +433,66 @@ impl ArenaModelBuilder {
     /// directed uses from the least remaining use ID. The enclosing
     /// shell supplies opposite incidence. Decline multiplicity above two,
     /// an empty boundary, branching, a missing successor or a repeated use.
+    /// A refused edge map, successor table or loop vector aborts the
+    /// search. Finding the next least ID scans the remaining table once
+    /// per loop, which can take quadratic time for many short loops.
     pub(in crate::topology) fn cap_boundary_use_loops(
         &self,
         faces: &[FaceId],
         group: &[usize],
     ) -> Result<Option<Vec<Vec<EdgeUseId>>>, BuildError> {
-        let mut uses_by_edge = HashMap::<EdgeId, Vec<EdgeUseId>>::new();
+        // One occurrence is exposed, a second cancels it. Finish reading
+        // the IDs before declining a group with higher multiplicity.
+        let mut uses_by_edge = HashMap::<EdgeId, Option<EdgeUseId>>::new();
+        let mut excess = false;
         for index in group {
             let face = self.face_ref(faces[*index])?;
             for wire in face.boundary_wires() {
                 for edge_use in &self.wire_ref(*wire)?.edge_uses {
-                    uses_by_edge
-                        .entry(self.edge_use_ref(*edge_use)?.edge)
-                        .or_default()
-                        .push(*edge_use);
+                    let edge = self.edge_use_ref(*edge_use)?.edge;
+                    match geometry_entry(&mut uses_by_edge, edge)? {
+                        Entry::Vacant(slot) => {
+                            slot.insert(Some(*edge_use));
+                        }
+                        Entry::Occupied(mut slot) => {
+                            excess |= slot.get_mut().take().is_none();
+                        }
+                    }
                 }
             }
         }
-        if uses_by_edge
-            .values()
-            .any(|uses| uses.is_empty() || uses.len() > 2)
-        {
+        if excess {
             return Ok(None);
         }
-        let boundary_uses = uses_by_edge
-            .values()
-            .filter(|uses| uses.len() == 1)
-            .map(|uses| uses[0])
-            .collect::<Vec<_>>();
-        if boundary_uses.is_empty() {
+        let count = uses_by_edge.values().flatten().count();
+        if count == 0 {
             return Ok(None);
         }
-        let mut outgoing = HashMap::<VertexId, EdgeUseId>::new();
-        for edge_use in &boundary_uses {
-            let (start, _) = self.directed_vertices(*edge_use)?;
-            if outgoing.insert(start, *edge_use).is_some() {
+        // Unique outgoing uses are also the work list. Removing a start
+        // consumes its use, so a repeated visit cannot close a second loop.
+        let mut outgoing = reserved_geometry_map(count)?;
+        for edge_use in uses_by_edge.into_values().flatten() {
+            let (start, _) = self.directed_vertices(edge_use)?;
+            if outgoing.insert(start, edge_use).is_some() {
                 return Ok(None);
             }
         }
-        let mut remaining = boundary_uses.into_iter().collect::<HashSet<_>>();
         let mut loops = Vec::new();
-        while !remaining.is_empty() {
-            let first = *remaining.iter().min().expect("nonempty boundary-use set");
+        while let Some(&first) = outgoing.values().min() {
             let (loop_start, _) = self.directed_vertices(first)?;
-            let mut current = first;
+            let mut current = loop_start;
             let mut uses = Vec::new();
             loop {
-                if !remaining.remove(&current) {
-                    return Ok(None);
-                }
-                uses.push(current);
-                let (_, end) = self.directed_vertices(current)?;
-                if end == loop_start {
-                    break;
-                }
-                let Some(next) = outgoing.get(&end) else {
+                let Some(edge_use) = outgoing.remove(&current) else {
                     return Ok(None);
                 };
-                current = *next;
+                push_geometry(&mut uses, edge_use)?;
+                current = self.directed_vertices(edge_use)?.1;
+                if current == loop_start {
+                    break;
+                }
             }
-            loops.push(uses);
+            push_geometry(&mut loops, uses)?;
         }
         Ok(Some(loops))
     }
@@ -477,11 +503,11 @@ impl ArenaModelBuilder {
         &self,
         loops: &[Vec<EdgeUseId>],
     ) -> Result<HashSet<VertexId>, BuildError> {
-        loops
-            .iter()
-            .flatten()
-            .map(|edge_use| self.directed_vertices(*edge_use).map(|vertices| vertices.0))
-            .collect()
+        let mut ids = reserved_geometry_set(loops.iter().map(Vec::len).sum())?;
+        for edge_use in loops.iter().flatten() {
+            ids.insert(self.directed_vertices(*edge_use)?.0);
+        }
+        Ok(ids)
     }
 
     /// Collect spatial edge identities across all supplied cap loops.
@@ -490,11 +516,11 @@ impl ArenaModelBuilder {
         &self,
         loops: &[Vec<EdgeUseId>],
     ) -> Result<HashSet<EdgeId>, BuildError> {
-        loops
-            .iter()
-            .flatten()
-            .map(|edge_use| self.edge_use_ref(*edge_use).map(|record| record.edge))
-            .collect()
+        let mut ids = reserved_geometry_set(loops.iter().map(Vec::len).sum())?;
+        for edge_use in loops.iter().flatten() {
+            ids.insert(self.edge_use_ref(*edge_use)?.edge);
+        }
+        Ok(ids)
     }
 
     /// Test two nonempty parallel cap groups for disjoint boundaries
@@ -505,7 +531,9 @@ impl ArenaModelBuilder {
     /// and edges from both caps. Callers check admissible supports before
     /// this topology test. It does not compute signed volume.
     /// Return the displacement from the first cap to the second on
-    /// success, `None` for a mismatch and an error for failed decisions.
+    /// success, `None` for a mismatch and an error for failed decisions
+    /// or storage reservations. This test does not establish a complete
+    /// material profile or bound the work of comparing supports.
     pub(in crate::topology) fn certify_prism_cap_pair(
         &self,
         faces: &[FaceId],
@@ -575,17 +603,17 @@ impl ArenaModelBuilder {
                 return Ok(None);
             }
         }
-        let cross_edges = cross_paths
-            .iter()
-            .flat_map(|path| path.edges.iter().copied())
-            .collect::<HashSet<_>>();
-        let lateral_indices = faces
-            .iter()
-            .enumerate()
-            .filter_map(|(index, _)| {
-                (!first_group.contains(&index) && !second_group.contains(&index)).then_some(index)
-            })
-            .collect::<Vec<_>>();
+        let mut cross_edges =
+            reserved_geometry_set(cross_paths.iter().map(|path| path.edges.len()).sum())?;
+        for path in &cross_paths {
+            cross_edges.extend(path.edges.iter().copied());
+        }
+        let mut lateral_indices = Vec::new();
+        for index in 0..faces.len() {
+            if !first_group.contains(&index) && !second_group.contains(&index) {
+                push_geometry(&mut lateral_indices, index)?;
+            }
+        }
         for index in &lateral_indices {
             let face_id = faces[*index];
             let surface = self.surface_ref(self.face_ref(face_id)?.surface)?;
@@ -624,15 +652,17 @@ impl ArenaModelBuilder {
                 return Ok(None);
             }
         }
-        let lateral_edges = lateral_indices
-            .iter()
-            .map(|index| self.face_edge_set(faces[*index]))
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut remaining = (0..lateral_indices.len()).collect::<HashSet<_>>();
+        let lateral_edges = collect_geometry(
+            lateral_indices
+                .iter()
+                .map(|index| self.face_edge_set(faces[*index])),
+        )?;
+        let mut remaining = reserved_geometry_set(lateral_indices.len())?;
+        remaining.extend(0..lateral_indices.len());
         let mut lateral_groups = Vec::<Vec<usize>>::new();
         while let Some(seed) = remaining.iter().min().copied() {
             remaining.remove(&seed);
-            let mut members = vec![seed];
+            let mut members = geometry_vec([seed])?;
             loop {
                 let mut attached = None;
                 for candidate in remaining.iter().copied() {
@@ -682,14 +712,12 @@ impl ArenaModelBuilder {
                     break;
                 };
                 remaining.remove(&attached);
-                members.push(attached);
+                push_geometry(&mut members, attached)?;
             }
-            lateral_groups.push(
-                members
-                    .into_iter()
-                    .map(|member| lateral_indices[member])
-                    .collect(),
-            );
+            for member in &mut members {
+                *member = lateral_indices[*member];
+            }
+            push_geometry(&mut lateral_groups, members)?;
         }
         for group in lateral_groups {
             let Some(boundaries) = self.cap_boundary_use_loops(faces, &group)? else {
@@ -909,4 +937,188 @@ impl ArenaModelBuilder {
         }
         Ok(true)
     }
+}
+
+/// Four generators with four collinear pieces each must survive a
+/// refused path array, with every segment kept in its traversal order.
+#[test]
+fn prism_storage_paths() {
+    use crate::reservation::with_refused_reservation;
+    let sections = [0, 1, 3, 6, 10].map(|z| crate::LoftSection {
+        z: Real::from(z),
+        profile: [(0, 0), (3, 0), (3, 2), (0, 2)]
+            .map(|(x, y)| crate::Point2::new(Real::from(x), Real::from(y)))
+            .to_vec(),
+    });
+    let (loft, _) = crate::construction::loft(&sections).unwrap();
+    let mut staged = ArenaModelBuilder::new();
+    loft.append_to_builder(&mut staged).unwrap();
+    // A loft also has horizontal seams. Their extra incident edges
+    // disqualify them as simple subdivisions of straight generators.
+    assert!(!staged.certify_simple_prism_shell(ShellId(0)).unwrap());
+
+    let (mut model, _) =
+        crate::construction::extrude(&sections[0].profile, Real::zero(), Real::from(10)).unwrap();
+    let z = |v| &model.vertex(v).unwrap().represented_point().unwrap().z;
+    let vertical = model
+        .edges()
+        .filter_map(|(id, edge)| (z(edge.start) != z(edge.end)).then_some(id))
+        .collect::<Vec<_>>();
+    assert_eq!(vertical.len(), 4);
+    for edge in vertical {
+        // Splitting keeps the original ID for the lower interval.
+        for height in [6, 3, 1] {
+            let parameter = (Real::from(height) / Real::from(10)).unwrap();
+            model = model.split_edge(edge, parameter.into()).unwrap().0;
+        }
+    }
+    let mut builder = ArenaModelBuilder::new();
+    model.append_to_builder(&mut builder).unwrap();
+    let faces = &builder.shells[0].faces;
+    let cap = |index| {
+        builder
+            .cap_boundary_use_loops(faces, &[index])
+            .unwrap()
+            .unwrap()
+    };
+    let lower = cap(0);
+    let upper = cap(1);
+    let vertices = |uses: &[Vec<EdgeUseId>]| builder.boundary_loop_vertex_set(uses).unwrap();
+    let edges = |uses: &[Vec<EdgeUseId>]| builder.boundary_loop_edge_set(uses).unwrap();
+    let a = vertices(&lower);
+    let b = vertices(&upper);
+    let c = edges(&lower);
+    let d = edges(&upper);
+    let run = || builder.prism_cross_paths(faces, &a, &b, &c, &d);
+    assert!(matches!(
+        with_refused_reservation::<PrismCrossPath, _>(0, run),
+        Err(BuildError::Geometry(GeometryError::Numeric(
+            hyperreal::Problem::Exhausted
+        )))
+    ));
+    let paths = run().unwrap().unwrap();
+    assert_eq!(paths.len(), 4);
+    for path in paths {
+        assert_eq!(path.edges.len(), 4);
+        assert_eq!(
+            path.displacement,
+            Vector3::from_xyz(Real::zero(), Real::zero(), Real::from(10))
+        );
+        for (edge, pair) in path.edges.iter().zip(sections.windows(2)) {
+            let edge = builder.edge_ref(*edge).unwrap();
+            for (v, s) in [edge.start, edge.end].into_iter().zip(pair) {
+                assert_eq!(
+                    builder
+                        .vertex_ref(v)
+                        .unwrap()
+                        .represented_point()
+                        .unwrap()
+                        .z,
+                    s.z
+                );
+            }
+        }
+    }
+}
+
+/// A cap and one adjacent wall have a six-edge boundary after
+/// cancellation. Following a third incidence must decline the group.
+/// This exercises the directed walk independently of plane grouping.
+#[test]
+fn prism_storage_boundary() {
+    use crate::reservation::with_refused_reservation;
+    let (model, _) = crate::construction::extrude(
+        &[(0, 0), (2, 0), (2, 1), (0, 1)]
+            .map(|(x, y)| crate::Point2::new(Real::from(x), Real::from(y))),
+        Real::zero(),
+        Real::one(),
+    )
+    .unwrap();
+    let mut builder = ArenaModelBuilder::new();
+    model.append_to_builder(&mut builder).unwrap();
+    let faces = &builder.shells[0].faces;
+    let loops = |group: &[usize]| builder.cap_boundary_use_loops(faces, group);
+    assert!(loops(&[]).unwrap().is_none());
+    assert!(loops(&[0, 0]).unwrap().is_none());
+    assert!(loops(&[0, 0, 0]).unwrap().is_none());
+    assert!(loops(&[0, 0, 2]).unwrap().is_none());
+    let run = || loops(&[0, 2]);
+    let refused = BuildError::Geometry(GeometryError::Numeric(hyperreal::Problem::Exhausted));
+    assert_eq!(
+        with_refused_reservation::<EdgeUseId, _>(1, run),
+        Err(refused.clone())
+    );
+    assert_eq!(
+        with_refused_reservation::<Vec<EdgeUseId>, _>(0, run),
+        Err(refused)
+    );
+    let walks = run().unwrap().unwrap();
+    assert_eq!(walks.len(), 1);
+    let ring = &walks[0];
+    assert_eq!(ring.len(), 6);
+    assert_eq!(ring.iter().min(), ring.first());
+    let a = builder.face_edge_set(faces[0]).unwrap();
+    let b = builder.face_edge_set(faces[2]).unwrap();
+    assert_eq!(builder.boundary_loop_edge_set(&walks).unwrap(), &a ^ &b);
+    for (this, next) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+        assert_eq!(
+            builder.directed_vertices(*this).unwrap().1,
+            builder.directed_vertices(*next).unwrap().0
+        );
+    }
+}
+
+/// Projection for cavity admission has a narrower contour domain
+/// than path extrusion. A circular rim must survive a failed table.
+/// An extruded quadratic wall cannot supply a circular or linear rim.
+#[test]
+fn prism_storage_projection() {
+    use crate::reservation::{with_refused_layout, with_refused_reservation};
+    let (model, _) = crate::construction::cylinder(Real::from(2), Real::from(4)).unwrap();
+    let mut b = ArenaModelBuilder::new();
+    model.append_to_builder(&mut b).unwrap();
+    let top = b.shells[0].faces[1];
+    let area = || b.conic_cap_area(top);
+    let failure = BuildError::Geometry(GeometryError::Numeric(hyperreal::Problem::Exhausted));
+    assert_eq!(
+        with_refused_reservation::<EdgeUseId, _>(0, area),
+        Err(failure.clone())
+    );
+    let expected = Real::from(4) * Real::pi();
+    assert!(real_values_equal(&area().unwrap().unwrap(), &expected).unwrap());
+    let project = || b.certified_z_prism_shell(ShellId(0));
+    assert_eq!(
+        with_refused_layout::<Segment2, _>(Some(4), 0, project).unwrap_err(),
+        failure
+    );
+    let prism = project().unwrap().unwrap();
+    assert_eq!(prism.z_min, Real::zero());
+    assert_eq!(prism.z_max, Real::from(4));
+    assert_eq!(prism.dx_dz, Real::zero());
+    assert_eq!(prism.dy_dz, Real::zero());
+    assert!(real_values_equal(&prism.contour.signed_area().unwrap().unwrap(), &expected).unwrap());
+    let p = |x: i32, y: i32| CurvePoint2::new(x.into(), y.into());
+    let curve =
+        hypercurve::RationalBezier2::try_new(vec![p(2, 0), p(3, 1), p(2, 2)], vec![Real::one(); 3])
+            .unwrap();
+    let path = CurvePath2::try_new(vec![
+        Curve2::from(LineSeg2::try_new(p(0, 0), p(2, 0)).unwrap()),
+        Curve2::from(curve),
+        Curve2::from(LineSeg2::try_new(p(2, 2), p(0, 2)).unwrap()),
+        Curve2::from(LineSeg2::try_new(p(0, 2), p(0, 0)).unwrap()),
+    ])
+    .unwrap();
+    let (model, solid) =
+        crate::construction::extrude_path(&path, Real::zero(), Real::from(3)).unwrap();
+    // x=2+2t(1-t), y=2t adds 2/3 to the area of the square.
+    assert_eq!(model.solid_volume(solid).unwrap(), Real::from(14));
+    let mut b = ArenaModelBuilder::new();
+    model.append_to_builder(&mut b).unwrap();
+    assert!(matches!(
+        b.certified_z_prism_shell(ShellId(0)),
+        Err(BuildError::UnsupportedEdgeUseAgreement {
+            curve: Curve3Kind::RationalBezier,
+            ..
+        })
+    ));
 }

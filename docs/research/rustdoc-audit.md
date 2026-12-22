@@ -53052,14 +53052,98 @@ Local evidence branch `rustdoc-loft-section-storage-20261222` at
 `d6dce55083c976b65989e1247ab84a014bce178d` retains `docs/evidence/2026-12-22-loft-section-storage`
 (262 files, 73,810,983 bytes, digest `8e272f3c2e5a0bfd8830dc41c581e71cdb9f5897ee636fb42ef55e552583f1f3`).
 
+## Prism cap storage and replay (22 December 2026)
+
+Reviewed P5, P6, P15, P17–P20 and P35–P37 at `a35a0cd0a` for
+polygon extrusion with through holes or inward cavities, translated
+caps, straight generators split at intermediate vertices and native
+revalidation. The 23 existing focused tests passed in debug and
+release. Three new tests failed on missing reservations.
+
+Read `crates/hyperbrep/src/topology/validation/prism_topology.rs`
+and `prism.rs`, including the translation, cap projection, grouping,
+incidence, winding and area checks. Followed their planar entry and
+edge set helpers in `planar.rs`, cap construction in `construction.rs`,
+the public `ownership/builder.rs` entry and the retry fixtures in
+`construction/tests/publication.rs`. The latter four files remain
+partial reviews. Extrusion stages one loop at a time. Native plane
+groups use their first face as representative. Both plane paths append
+members outside the exact comparison frame. A single exposed use
+survives per edge, the second cancels it, and higher multiplicity
+disqualifies the group after reference checks. Opposite incidence
+comes from the shell. Consuming the unique outgoing use at each
+vertex preserves the least-use start order. Finding the minimum can
+still take quadratic time over many short loops.
+
+The six `prism_storage_` regressions cover the following cases.
+
+- `caps` checks the hole remains outside material, volume 48,
+  exact dispatch counts and retries after refused tables. `holes`
+  denies the last upper hole arrays and the validation path.
+  The two-hole solid has volume 174.
+- `replay` denies connector storage in cylinder validation and
+  requires a single numeric exhaustion in the persistence validation
+  report. Retry preserves archive bytes and volume 16π.
+- `paths` follows four generators split into four spans each
+  and rejects the intermediate rings of a five-section loft as
+  simple connectors. `boundary` checks six exposed edges, cancelled
+  and excessive incidence and failed loop storage.
+- `projection` recovers area 4π and zero drift after refusal.
+  A quadratic rim with x = 2 + 2t(1 − t), y = 2t adds 2/3 to
+  the square's area. Its extrusion has volume 14. The horizontal
+  cavity test accepts only line and circular contours once caps
+  are selected, so this rim gives `UnsupportedEdgeUseAgreement`.
+  Missing structural evidence can still yield no candidate.
+
+Read the embedded construction test helpers and cases through
+`nested_angular_pcurve_splits_persist_without_expression_blowup`,
+including profile holes, spline charts, spheres, edge splits, face
+partitions and archive checks. Pinned the exact shell IDs and separate
+errors for tangent and overlapping spherical voids. Added center,
+wall and material classifications after replay and an exact 12π
+volume assertion for the replayed cylinder partition.
+
+Allocation refusals at 90 selected prism requests and 21 cylinder
+reload requests aborted the parent in isolated processes. The revised
+construction and reload probes denied 62 and 21 requests respectively
+under each policy. All 166 attempts returned typed exhaustion and
+allowed byte-identical retries. See the [cost comparison](feature-tradeoffs.md#prism-cap-storage-and-replay-22-december-2026).
+The measurements concern direct tables. Shared owners, scalar
+internals, owned chart exports, general intersection and other
+cavity work still need separate resource review.
+
+Passed 661 debug and release unit tests, 738 release integration
+cases in 87 targets, 84 debug integration cases in ten targets,
+210 focused no-default cases, 178 WASI cases, nine doctests and
+81 downstream I/O cases. The final two test strengthenings were
+checked in both native unit modes and on WASI. Compared source
+to verify unchanged production code since integration testing.
+Formatting and HyperBREP library and test Clippy with warnings
+denied passed. Checked private and public Rustdoc, fields, links
+and all 661 expanded tests. All 404 public derived methods rendered.
+Of 870 private derived methods, 61 compiler equality checks still
+need the separately verified companion.
+
+Across the six files, 391 of 397 declarations have literal prose
+and six use module file docs. The repository inventory found
+literal docs on 99,242 of 100,993 declarations and all 1,247 block locals.
+The 1,748 external module paths resolve to 1,444 documented files.
+Three further modules include README text. Full workflows were
+waived. Repository-wide semantic and generated review continues.
+
+Local evidence branch `rustdoc-prism-cap-storage-20261222` at
+`ad44f8d47445952240fb6fc4ca85d3893d571318` retains `docs/evidence/2026-12-22-prism-cap-storage`
+(501 files, 115,791,805 bytes, digest `697af10c5aef020f657da89bbb8f0506181f80f787763a4a5f6889b86878adb3`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
 Check private and generated bindings separately from the named item
 inventory.
 Review the extra scalar allocations during mixed face partition.
-Measure reserving loft edge sets once layer sizes are known,
-including the cost of rejecting invalid cap pairs.
+Check the remaining shared and tensor allocations in prism chart
+recognition, including owned surface exports. Check the sphere and
+revolution cavity tables during shell validation.
 Check how a heavily shared edge affects
 many small shell queries over the same staging arena.
 Review infallible single-solid selection and cloning separately
@@ -53069,8 +53153,9 @@ reflected spheres and spline patches across linked clients.
 Separate construction
 from measurement and classification for the cylinder, frustum
 and torus timings.
-Finish the line-by-line pass over embedded construction tests and
-check the cost of Sturm fallback as frame degree increases.
+Continue the embedded construction test review from
+`tensor_patch_builders_certify_complete_exact_boundary_images`.
+Check the cost of Sturm fallback as frame degree increases.
 Review fallback orientation diagnostics outside the certified ring
 torus grid. Check longer spherical band chains and measure repeated
 cap validation for distinct spheres sharing a rim.

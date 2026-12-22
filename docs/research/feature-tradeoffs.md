@@ -14,6 +14,57 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Prism cap storage and replay (22 December 2026)
+
+Keep the [checked cap and connector tables](rustdoc-audit.md#prism-cap-storage-and-replay-22-december-2026).
+Tests and process-level refusals distinguish exhaustion during
+construction from exhaustion while rebuilding validation evidence.
+The compact incidence map avoids allocating a list for each edge.
+Reuse the outgoing table for traversal. Keep plane group growth
+in its own frame. An earlier version increased measured stack by
+48 bytes on two small lofts.
+
+Compared with `a35a0cd0a` on Linux x86-64, all 16 construction
+workloads matched serialized models, exact checks and warm dispatch
+traces under STRICT and APPROXIMATE_512. Probes counted allocator
+requests during construction with the result alive. Peak and retained
+requested bytes matched. Calls fell by 565 for a through-hole prism
+(36,548 fewer requested bytes), 176 for a cavity (9,448 bytes) and
+37,292 for a nine-section scaling loft (2,456,112 bytes). Revolution
+was unchanged. Cylinder JSON load and validation saved 157 calls and
+8,960 requested bytes, with matching archives and traces. Across 16
+runs per build per workload on a 2 MiB worker stack, maximum observed
+use fell by 16 bytes on two-section translating and scaling lofts
+and matched elsewhere. Some nine-section readings varied in both
+builds. These 512 readings cover the STRICT probe with fixture setup
+and drop. They do not bound general stack use.
+
+Six alternating pairs with 32 samples each gave a median change of
+−1.52% across 32 construction and drop medians (−8.93% to −0.09%).
+Two concurrent pairs with exchanged cores kept all 66 kernel checksums
+and nine similarity results and receipts. Kernel median changes were
+−0.74% and +0.49%, similarity +14.73% and +0.91%.
+Two serial pairs on one core with reversed order preserved the
+same results. Their kernel medians changed by +0.13% and −0.30%
+(range −6.52% to +7.98%), similarity by −0.81% and −0.42%.
+The two spline loft cases took 1.12–2.64% longer in both serial
+runs. Homothetic loft took 5.61–6.52% less time and cylinder
+1.04–1.49% less. These cases include measurement and classification.
+Host load varied. No general timing improvement is established.
+
+Direct probes gained 340–688 text bytes and 105–188 disassembled
+instructions while losing 2,024–2,376 file bytes. Kernel and similarity
+each lost 1,060 text bytes and 196 instructions in direct builds.
+Cargo bench files shrank by 4,144 and 4,128 bytes respectively.
+All are development executables. Shipped binary size remains unmeasured.
+
+Declined eager reservation of loft edge sets. In a separate debug
+experiment it saved 7, 25 and 94 calls on valid three-, nine- and
+32-section lofts without changing peak bytes. Identical caps still
+declined without allocation. A duplicate wall added 20 peak bytes
+with eager reservation and a skipped level at 32 sections raised
+the observed peak from 15,456–16,732 to 17,832 bytes.
+
 ### Loft section storage and replay (22 December 2026)
 
 Keep the [checked profile and span tables](rustdoc-audit.md#loft-section-storage-and-replay-22-december-2026).

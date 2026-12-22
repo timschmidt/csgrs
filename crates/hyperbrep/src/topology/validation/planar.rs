@@ -1,6 +1,8 @@
 //! Planar shell recognition, pairwise face contacts and material classification.
 
-use crate::reservation::{geometry_vec, push_geometry, reserved_geometry_buffer};
+use crate::reservation::{
+    geometry_vec, push_geometry, reserved_geometry_buffer, reserved_geometry_set,
+};
 use crate::topology::*;
 
 impl Shell {
@@ -83,7 +85,8 @@ impl ArenaModelBuilder {
         shell: ShellId,
     ) -> Result<bool, BuildError> {
         let faces = &self.shell_ref(shell)?.faces;
-        let face_set = faces.iter().copied().collect::<HashSet<_>>();
+        let mut face_set = reserved_geometry_set(faces.len())?;
+        face_set.extend(faces.iter().copied());
         for face_id in faces {
             let face = self.face_ref(*face_id)?;
             if self.surface_ref(face.surface)?.kind() != SurfaceKind::Extrusion
@@ -894,11 +897,12 @@ impl ArenaModelBuilder {
         &self,
         face: FaceId,
     ) -> Result<HashSet<EdgeId>, BuildError> {
-        let face = self.face_ref(face)?;
-        let mut edges = HashSet::new();
-        for wire in face.boundary_wires() {
-            edges.extend(self.wire_edge_set(*wire)?);
+        let record = self.face_ref(face)?;
+        if record.inner().is_empty()
+            && let Some(wire) = record.outer()
+        {
+            return self.wire_edge_set(wire);
         }
-        Ok(edges)
+        self.shell_edge_set(&[face])
     }
 }
