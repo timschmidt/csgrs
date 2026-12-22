@@ -447,6 +447,8 @@ fn main() {
 /// Check negation before arithmetic can initialize shared comparison values,
 /// then isolate the unit difference used by translated tensor controls. Keep
 /// this test alone in its executable because allocator counters are process-wide.
+/// With fresh nonpooled inputs, a first weak backlink must cost exactly as
+/// much as a later one, without first constructing an unrelated zero.
 /// Two live transient results must stay distinct until ordinary construction
 /// fills the signed slot. With both operands and the result warm, even a
 /// temporary limb allocation would make the subtraction vulnerable to refusal.
@@ -465,6 +467,34 @@ fn opposite_units_reuse_warm_storage_without_allocating() {
     assert_eq!(snapshot().allocations, before.allocations);
     assert_eq!(reversed.storage_identity(), opposite.storage_identity());
     assert_eq!(restored.storage_identity(), axis.storage_identity());
+
+    let measure_unary = |n, inverse| {
+        let value = Rational::new(n);
+        let before = snapshot();
+        let result = if inverse {
+            black_box(value.clone()).inverse().unwrap()
+        } else {
+            -black_box(&value)
+        };
+        let after = snapshot();
+        if inverse {
+            assert_eq!(result, Rational::fraction(1, n as u64).unwrap());
+            assert_eq!(
+                result.inverse().unwrap().storage_identity(),
+                value.storage_identity()
+            );
+        } else {
+            assert_eq!(result, Rational::new(-n));
+            assert_eq!((-&result).storage_identity(), value.storage_identity());
+        }
+        (
+            after.allocations - before.allocations,
+            after.allocated_bytes - before.allocated_bytes,
+        )
+    };
+    let first = measure_unary(65, false);
+    assert_eq!(first, measure_unary(66, false));
+    assert_eq!(first, measure_unary(67, true));
 
     for sign in [1, -1] {
         let left = Rational::new(sign);

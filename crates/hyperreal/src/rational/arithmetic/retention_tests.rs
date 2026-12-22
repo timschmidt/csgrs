@@ -276,7 +276,7 @@ fn small_results_kept_by_interned_constants_do_not_pin_wide_descendants() {
 
 /// Inspect every strong cache edge reachable from a quiescent protected root.
 ///
-/// Includes inert placeholder results, all five linear slots, the primary product
+/// Includes strong results in all five linear slots, the primary product
 /// and both square factors. Weak operand keys and unary backlinks are excluded.
 /// The visited set tolerates sharing and pooled cycles; the caller must join
 /// writers first because a concurrent snapshot could miss a later publication.
@@ -295,8 +295,8 @@ fn assert_protected_graph(root: &Rational) -> usize {
             pending.push(product.result.clone());
         }
         if let Some(cache) = value.linear_cache.get() {
-            pending.push(cache.primary.result.clone());
             for entry in [
+                Some(&cache.primary),
                 cache.secondary.get(),
                 cache.tertiary.get(),
                 cache.quaternary.get(),
@@ -305,7 +305,16 @@ fn assert_protected_graph(root: &Rational) -> usize {
             .into_iter()
             .flatten()
             {
-                pending.push(entry.result.clone());
+                match entry {
+                    CachedRationalLinearEntry::Binary { result, .. }
+                    | CachedRationalLinearEntry::Inverse(CachedRationalUnary::Strong(result))
+                    | CachedRationalLinearEntry::Negation(CachedRationalUnary::Strong(result)) => {
+                        pending.push(result.clone());
+                    }
+                    CachedRationalLinearEntry::Inverse(CachedRationalUnary::Weak(_))
+                    | CachedRationalLinearEntry::Negation(CachedRationalUnary::Weak(_))
+                    | CachedRationalLinearEntry::SquareReductionPlaceholder => {}
+                }
             }
             if let Some(pair) = cache.square_reduction.get() {
                 pending.extend([pair.square.clone(), pair.rest.clone()]);
@@ -609,6 +618,128 @@ fn transient_arithmetic_keeps_cold_slots_empty() {
     let normal = read().unwrap();
     let warm = Rational::with_transient_arithmetic(read).unwrap();
     assert!(Arc::ptr_eq(&warm.0, &normal.0));
+}
+
+/// Install a weak relation in the tertiary slot and an independently owned
+/// copy in the next slot. After expiry, reciprocal lookup stops at the first
+/// matching relation while negation searches for a live one. Both operators
+/// must still give the exact answer and leave the primary sum intact.
+#[test]
+fn expired_unary_links_preserve_operation_specific_lookup_order() {
+    for inverse in [false, true] {
+        let value = Rational::new(65);
+        let other = Rational::new(66);
+        let sum = Rational::new(131);
+        assert!(Rational::retain_linear(
+            &value,
+            &other,
+            CachedRationalLinearKind::Sum,
+            &sum
+        ));
+        let make_target = || {
+            if inverse {
+                Rational::from_parts_raw(Plus, BigUint::one(), 65_u8.into())
+            } else {
+                Rational::new(-65)
+            }
+        };
+        let install = |link| {
+            if inverse {
+                value.retain_inverse_entry(link)
+            } else {
+                value.retain_negation_entry(link)
+            }
+        };
+        let lookup = || {
+            if inverse {
+                value.retained_inverse()
+            } else {
+                value.retained_negation()
+            }
+        };
+        let first = make_target();
+        let later = make_target();
+        let weak = Arc::downgrade(&first.0);
+        assert!(install(CachedRationalUnary::Weak(weak.clone())));
+        assert!(install(CachedRationalUnary::Strong(later.clone())));
+        assert!(Arc::ptr_eq(&lookup().unwrap().0, &first.0));
+        drop(first);
+        assert!(weak.upgrade().is_none());
+        let result = if inverse {
+            assert!(lookup().is_none());
+            value.clone().inverse().unwrap()
+        } else {
+            assert!(Arc::ptr_eq(&lookup().unwrap().0, &later.0));
+            -&value
+        };
+        let reference = exact_reference(&value);
+        let expected = if inverse {
+            reference.recip()
+        } else {
+            -reference
+        };
+        assert_eq!(exact_reference(&result), expected);
+        assert!(Arc::ptr_eq(&(&value + &other).0, &sum.0));
+    }
+}
+
+/// Observe live unary and directed binary hits after a square-first layout
+/// shifts both binary entries and both unary links into later slots. Each
+/// lookup must reuse its exact target once without materializing a temporary.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn square_first_cache_preserves_late_relation_dispatch() {
+    use crate::dispatch_trace::{reset, take_trace, with_recording};
+
+    let value = Rational::new(65);
+    let other = Rational::new(66);
+    value.retain_square_reduction(&Rational::one(), &Rational::new(65));
+    let product = Rational::new(4290);
+    let difference = Rational::new(-1);
+    assert!(Rational::retain_linear(
+        &value,
+        &other,
+        CachedRationalLinearKind::Product,
+        &product
+    ));
+    assert!(Rational::retain_linear(
+        &value,
+        &other,
+        CachedRationalLinearKind::OwnerMinusOther,
+        &difference,
+    ));
+    let inverse = value.clone().inverse().unwrap();
+    let negative = -&value;
+    reset();
+    let results = with_recording(|| {
+        [
+            &value * &other,
+            &value - &other,
+            value.clone().inverse().unwrap(),
+            -&value,
+            inverse.clone().inverse().unwrap(),
+            -&negative,
+        ]
+    });
+    let trace = take_trace();
+    for (actual, expected) in
+        results
+            .iter()
+            .zip([&product, &difference, &inverse, &negative, &value, &value])
+    {
+        assert!(Arc::ptr_eq(&actual.0, &expected.0));
+    }
+    assert_eq!(
+        trace.path_count("rational", "mul", "retained-secondary-product"),
+        1
+    );
+    assert_eq!(
+        trace.path_count("rational", "linear", "retained-difference"),
+        1
+    );
+    assert_eq!(trace.path_count("rational", "inverse", "retained"), 2);
+    assert_eq!(trace.path_count("rational", "neg", "retained"), 2);
+    assert_eq!(trace.rational.temporary_rationals, 0);
 }
 
 /// Reversing an axis with a published opposite can borrow the pool in

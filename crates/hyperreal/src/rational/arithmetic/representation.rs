@@ -188,11 +188,10 @@ struct CachedRationalProduct {
     result: Rational,
 }
 
-/// Interpretation tag for a retained binary entry or a unary/layout placeholder.
+/// Operation and operand order for a retained binary result.
 ///
-/// Placeholder entries share the record layout but are not binary arithmetic
-/// results. Derived Clone/Copy duplicate the tag, Debug names it and Eq/PartialEq
-/// compare tags only; none compares rational values or proves a construction.
+/// The tag compares operations only. A hit also requires a matching operand
+/// identity and the exact relation established by the publishing operation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum CachedRationalLinearKind {
     /// Owner times the weakly identified other operand.
@@ -203,76 +202,59 @@ enum CachedRationalLinearKind {
     OwnerMinusOther,
     /// Weakly identified other operand minus the owner.
     OtherMinusOwner,
-    /// Reciprocal held strongly in `result`; `other` is unused.
-    StrongInversePlaceholder,
-    /// Reciprocal reached by upgrading `other`; `result` is an inert zero.
-    WeakInversePlaceholder,
-    /// Additive inverse held strongly in `result`; `other` is unused.
-    StrongNegationPlaceholder,
-    /// Additive inverse reached by upgrading `other`; `result` is an inert zero.
-    WeakNegationPlaceholder,
-    /// Primary slot reserved when square reduction creates the cache first;
-    /// its result is inert and the factors live in the separate square-reduction slot.
+}
+
+/// Exact relation stored relative to the owner of an arithmetic cache.
+///
+/// A weak backlink never owns a numeric result. Keeping the target inside
+/// its variant lets the first cache write proceed without constructing zero.
+enum CachedRationalLinearEntry {
+    /// A product, sum or directed difference keyed by the other operand.
+    Binary {
+        /// Operation and operand order certified by the caller.
+        kind: CachedRationalLinearKind,
+        /// Allocation identity kept distinct until the weak key is dropped.
+        other: std::sync::Weak<RationalData>,
+        /// Exact result shared by callers that match both kind and key.
+        result: Rational,
+    },
+    /// Reciprocal relation for a nonzero owner.
+    Inverse(
+        /// Forward result or reverse link to the original operand.
+        CachedRationalUnary
+    ),
+    /// Additive inverse relation for this owner.
+    Negation(
+        /// Forward result or reverse link to the original operand.
+        CachedRationalUnary
+    ),
+    /// Square extraction created the cache. The two factors live in the
+    /// independent square-reduction slot, leaving this entry without a value.
     SquareReductionPlaceholder,
 }
 
-/// Classify layout tags for the binary and unary cache-slot schedules.
-impl CachedRationalLinearKind {
-    /// Recognize either strong or weak reciprocal retention, without dereferencing it.
+/// Inspect binary entries without touching a unary target's reference count.
+impl CachedRationalLinearEntry {
+    /// Return a borrowed result only for the requested direction and exact
+    /// operand allocation. A nonbinary entry or different key is a cache miss.
     #[inline]
-    fn is_inverse_placeholder(self) -> bool {
-        matches!(
-            self,
-            Self::StrongInversePlaceholder | Self::WeakInversePlaceholder
-        )
-    }
-
-    /// Recognize either strong or weak additive-inverse retention.
-    #[inline]
-    fn is_negation_placeholder(self) -> bool {
-        matches!(
-            self,
-            Self::StrongNegationPlaceholder | Self::WeakNegationPlaceholder
-        )
-    }
-
-    /// Recognize reciprocal or negation tags; square reduction is excluded.
-    #[inline]
-    fn is_unary_placeholder(self) -> bool {
-        self.is_inverse_placeholder() || self.is_negation_placeholder()
-    }
-
-    /// Identify a primary slot unavailable for binary results.
-    ///
-    /// Includes unary and square-reduction placeholders; consumers then reserve
-    /// secondary and tertiary for their two binary entries.
-    #[inline]
-    fn is_primary_placeholder(self) -> bool {
-        self.is_unary_placeholder() || matches!(self, Self::SquareReductionPlaceholder)
+    fn binary_result(
+        &self,
+        kind: CachedRationalLinearKind,
+        other: *const RationalData,
+    ) -> Option<&Rational> {
+        match self {
+            Self::Binary { kind: op, other: key, result }
+                if *op == kind && std::ptr::eq(key.as_ptr(), other) => Some(result),
+            _ => None,
+        }
     }
 }
 
-/// Tagged exact cache record interpreted relative to the containing owner.
+/// Ownership of a retained reciprocal or negation.
 ///
-/// Binary records pair a weak other-operand key with a strong result. Unary tags
-/// instead select a strong result or a weak target; placeholder zeros are never
-/// arithmetic answers. Consumers must check the tag before interpreting fields.
-struct CachedRationalLinearEntry {
-    /// Binary operand identity or weak unary target; empty for strong unary
-    /// and square-reduction placeholders. Expired weak targets are cache misses.
-    other: std::sync::Weak<RationalData>,
-    /// Operation direction or placeholder meaning controlling the two payloads.
-    kind: CachedRationalLinearKind,
-    /// Strong exact result for binary/strong-unary entries; inert canonical zero
-    /// for weak-unary and square-reduction placeholders.
-    result: Rational,
-}
-
-/// Ownership choice used when installing reciprocal or negation pairs.
-///
-/// The forward link can own its result while the reverse link is weak, avoiding
-/// a two-way strong-reference cycle. This enum is an installation input; retained
-/// entries encode the same distinction in their kind and shared payload fields.
+/// The forward link can own its result while the reverse link is weak,
+/// avoiding a two-way strong-reference cycle.
 enum CachedRationalUnary {
     /// Keep the exact unary result alive with the owner.
     Strong(
@@ -284,6 +266,19 @@ enum CachedRationalUnary {
         /// Upgradeable source identity; expiration means no retained result.
         std::sync::Weak<RationalData>
     ),
+}
+
+/// Recover an exact unary result while its payload remains live.
+impl CachedRationalUnary {
+    /// Clone a strong handle or try to upgrade a weak backlink. An expired
+    /// source leaves the caller to apply the operation's lookup rules.
+    #[inline]
+    fn get(&self) -> Option<Rational> {
+        match self {
+            Self::Strong(result) => Some(result.clone()),
+            Self::Weak(source) => source.upgrade().map(Rational),
+        }
+    }
 }
 
 /// Retained factors satisfying `owner = square^2 * rest`.
@@ -321,6 +316,42 @@ struct CachedRationalArithmetic {
     quinary: OnceLock<CachedRationalLinearEntry>,
     /// Independent retained scale/radicand pair, initialized at most once.
     square_reduction: OnceLock<CachedRationalSquareReduction>,
+}
+
+/// Construct the first slot and select write-once slots for later relations.
+impl CachedRationalArithmetic {
+    /// Set the primary layout before publication. The caller fills the
+    /// separate factor slot before publishing a square-first cache.
+    fn new(primary: CachedRationalLinearEntry) -> Self {
+        Self {
+            primary,
+            secondary: OnceLock::new(),
+            tertiary: OnceLock::new(),
+            quaternary: OnceLock::new(),
+            quinary: OnceLock::new(),
+            square_reduction: OnceLock::new(),
+        }
+    }
+
+    /// Install an eligible unary relation after the two binary positions.
+    ///
+    /// A binary primary leaves the tertiary slot available. Every layout
+    /// then tries quaternary and quinary. Return false if all are occupied.
+    /// Callers check primary conflicts, ownership and the exact relation.
+    fn set_late_unary(&self, entry: CachedRationalLinearEntry) -> bool {
+        let entry = if matches!(self.primary, CachedRationalLinearEntry::Binary { .. }) {
+            match self.tertiary.set(entry) {
+                Ok(()) => return true,
+                Err(entry) => entry,
+            }
+        } else {
+            entry
+        };
+        self.quaternary
+            .set(entry)
+            .or_else(|entry| self.quinary.set(entry))
+            .is_ok()
+    }
 }
 
 /// Arithmetic-use observation permitting later binary-result retention; not a value proof.

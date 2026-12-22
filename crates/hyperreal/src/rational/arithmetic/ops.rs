@@ -865,19 +865,12 @@ impl Rational {
     fn retained_secondary_product(&self, other: &Self) -> Option<Self> {
         let cached = self.linear_cache.get()?;
         let other_ptr = Arc::as_ptr(&other.0);
-        let matches = |entry: &CachedRationalLinearEntry| {
-            entry.kind == CachedRationalLinearKind::Product
-                && std::ptr::eq(entry.other.as_ptr(), other_ptr)
-        };
-        let entry = if matches(&cached.primary) {
-            Some(&cached.primary)
-        } else if cached.secondary.get().is_some_and(matches) {
-            cached.secondary.get()
-        } else {
-            cached.tertiary.get().filter(|entry| matches(entry))
-        }?;
+        let kind = CachedRationalLinearKind::Product;
+        let result = cached.primary.binary_result(kind, other_ptr)
+            .or_else(|| cached.secondary.get()?.binary_result(kind, other_ptr))
+            .or_else(|| cached.tertiary.get()?.binary_result(kind, other_ptr))?;
         crate::trace_dispatch!("rational", "mul", "retained-secondary-product");
-        Some(entry.result.clone())
+        Some(result.clone())
     }
 
     /// Classify primary-square availability for self-dot scheduling.
@@ -924,8 +917,7 @@ impl Rational {
             return false;
         };
         let matches = |entry: &CachedRationalLinearEntry| {
-            entry.kind == CachedRationalLinearKind::Product
-                && std::ptr::eq(entry.other.as_ptr(), self_ptr)
+            entry.binary_result(CachedRationalLinearKind::Product, self_ptr).is_some()
         };
         matches(&cached.primary)
             || cached.secondary.get().is_some_and(matches)
@@ -1007,22 +999,12 @@ impl Rational {
     ) -> Option<Self> {
         let cached = owner.linear_cache.get()?;
         let other_ptr = Arc::as_ptr(&other.0);
-        if cached.primary.kind == kind
-            && std::ptr::eq(cached.primary.other.as_ptr(), other_ptr)
-        {
-            crate::trace_dispatch!("rational", "linear", _path);
-            return Some(cached.primary.result.clone());
-        }
-        let secondary = cached.secondary.get()?;
-        if secondary.kind == kind && std::ptr::eq(secondary.other.as_ptr(), other_ptr) {
-            crate::trace_dispatch!("rational", "linear", _path);
-            return Some(secondary.result.clone());
-        }
-        let tertiary = cached.tertiary.get()?;
-        (tertiary.kind == kind && std::ptr::eq(tertiary.other.as_ptr(), other_ptr)).then(|| {
-            crate::trace_dispatch!("rational", "linear", _path);
-            tertiary.result.clone()
-        })
+        let result = cached.primary.binary_result(kind, other_ptr).or_else(|| {
+            cached.secondary.get()?.binary_result(kind, other_ptr)
+                .or_else(|| cached.tertiary.get()?.binary_result(kind, other_ptr))
+        })?;
+        crate::trace_dispatch!("rational", "linear", _path);
+        Some(result.clone())
     }
 
     /// Look up a sum first on self, then on the other operand by commutativity.
@@ -1088,43 +1070,29 @@ impl Rational {
         if !Self::may_retain(owner, result) {
             return false;
         }
+        let entry = || CachedRationalLinearEntry::Binary {
+            other: Arc::downgrade(&other.0),
+            kind,
+            result: result.clone(),
+        };
         if let Some(cached) = owner.linear_cache.get() {
-            let primary_placeholder = cached.primary.kind.is_primary_placeholder();
-            // Avoid cloning the result and touching both Arc counters when
-            // every eligible write-once slot is already occupied.
+            let primary_placeholder = !matches!(cached.primary, CachedRationalLinearEntry::Binary { .. });
+            // Avoid touching either reference count when all eligible slots are full.
             if cached.secondary.get().is_some()
                 && (!primary_placeholder || cached.tertiary.get().is_some())
             {
                 return false;
             }
-            let entry = CachedRationalLinearEntry {
-                other: Arc::downgrade(&other.0),
-                kind,
-                result: result.clone(),
-            };
             if primary_placeholder {
                 return cached
                     .secondary
-                    .set(entry)
+                    .set(entry())
                     .or_else(|entry| cached.tertiary.set(entry))
                     .is_ok();
             }
-            return cached.secondary.set(entry).is_ok();
+            return cached.secondary.set(entry()).is_ok();
         }
-        owner
-            .linear_cache
-            .set(CachedRationalArithmetic {
-                primary: CachedRationalLinearEntry {
-                    other: Arc::downgrade(&other.0),
-                    kind,
-                    result: result.clone(),
-                },
-                secondary: OnceLock::new(),
-                tertiary: OnceLock::new(),
-                quaternary: OnceLock::new(),
-                quinary: OnceLock::new(),
-                square_reduction: OnceLock::new(),
-            })
+        owner.linear_cache.set(CachedRationalArithmetic::new(entry()))
     }
 
     /// Observe whether an owner has enough arithmetic history to admit retention.
@@ -1331,9 +1299,8 @@ impl Rational {
     /// trusts that this entry was installed as the owner's exact negative.
     #[inline]
     fn negation_from_entry(entry: &CachedRationalLinearEntry) -> Option<Self> {
-        match entry.kind {
-            CachedRationalLinearKind::StrongNegationPlaceholder => Some(entry.result.clone()),
-            CachedRationalLinearKind::WeakNegationPlaceholder => entry.other.upgrade().map(Self),
+        match entry {
+            CachedRationalLinearEntry::Negation(link) => link.get(),
             _ => None,
         }
     }
@@ -1368,7 +1335,7 @@ impl Rational {
     /// An existing negation primary declines immediately. Other primary
     /// placeholders admit quaternary then quinary; ordinary primaries admit
     /// tertiary, quaternary then quinary. A new cache uses its primary slot.
-    /// Weak entries carry an inert zero result; strong entries carry the target.
+    /// Weak entries store only the backlink. Strong entries share the exact result.
     ///
     /// False reports occupancy/publication failure, without replacement or outer
     /// race retry. The caller must establish the negative relation and prevent
@@ -1381,62 +1348,14 @@ impl Rational {
         {
             return false;
         }
+        let entry = CachedRationalLinearEntry::Negation(negation);
         if let Some(cached) = self.linear_cache.get() {
-            if cached.primary.kind.is_negation_placeholder() {
+            if matches!(cached.primary, CachedRationalLinearEntry::Negation(_)) {
                 return false;
             }
-            let entry = match negation {
-                CachedRationalUnary::Strong(negation) => CachedRationalLinearEntry {
-                    other: std::sync::Weak::new(),
-                    kind: CachedRationalLinearKind::StrongNegationPlaceholder,
-                    result: negation,
-                },
-                CachedRationalUnary::Weak(negation) => CachedRationalLinearEntry {
-                    other: negation,
-                    kind: CachedRationalLinearKind::WeakNegationPlaceholder,
-                    result: RATIONAL_ZERO.clone(),
-                },
-            };
-            if cached.primary.kind.is_primary_placeholder() {
-                return cached
-                    .quaternary
-                    .set(entry)
-                    .or_else(|entry| cached.quinary.set(entry))
-                    .is_ok();
-            }
-            return cached
-                .tertiary
-                .set(entry)
-                .or_else(|entry| cached.quaternary.set(entry))
-                .or_else(|entry| cached.quinary.set(entry))
-                .is_ok();
+            return cached.set_late_unary(entry);
         }
-
-        let (kind, other, placeholder) = match negation {
-            CachedRationalUnary::Strong(negation) => (
-                CachedRationalLinearKind::StrongNegationPlaceholder,
-                std::sync::Weak::new(),
-                negation,
-            ),
-            CachedRationalUnary::Weak(negation) => (
-                CachedRationalLinearKind::WeakNegationPlaceholder,
-                negation,
-                RATIONAL_ZERO.clone(),
-            ),
-        };
-        self.linear_cache
-            .set(CachedRationalArithmetic {
-                primary: CachedRationalLinearEntry {
-                    other,
-                    kind,
-                    result: placeholder,
-                },
-                secondary: OnceLock::new(),
-                tertiary: OnceLock::new(),
-                quaternary: OnceLock::new(),
-                quinary: OnceLock::new(),
-                square_reduction: OnceLock::new(),
-            })
+        self.linear_cache.set(CachedRationalArithmetic::new(entry))
     }
 
     /// Install a weak backlink on a fresh negative before a strong forward link.

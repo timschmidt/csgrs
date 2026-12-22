@@ -51820,6 +51820,83 @@ Local evidence branch `rustdoc-signed-integer-negation-20261222` at
 `c16b41b644bbdaa6bcffe512af55e392c665bc65` retains `docs/evidence/2026-12-22-signed-integer-negation`
 (128 files, 5,055,361 bytes, digest `45a0c85d53dd793266aa0b166a383ac1038b4a722c430853959cc5721a08b48f`).
 
+## Unary cache storage (22 December 2026)
+
+At `d8728dded`, followed the [first-use negation](#signed-integer-negation-22-december-2026)
+through shared reciprocals and square reduction under P1, P4, P6,
+P8–P10, P20 and P35–P37. Reviewed the cache records, slot order,
+readers and publishers in `crates/hyperreal/src/rational/arithmetic/`
+across `representation.rs`, `construction.rs`, `ops.rs` and
+`squares_powers.rs`. Reviewed the graph walk and new schedules
+in `retention_tests.rs` and the cold allocation comparison in
+`crates/hyperreal/examples/allocation_profile.rs`.
+
+In a fresh process, negating a borrowed 65 and taking the reciprocal
+of a shared 65 each constructed an unused zero to retain a weak link.
+Denying its eight-byte denominator or 104-byte owner aborted after
+the exact result was available. Binary cache entries now own the
+result and weak operand key. Unary entries carry either a strong
+result or a weak backlink. A square-first entry marks the layout
+without holding a third value. Strong publication still requires the
+retention gate. All five slots retain their original order.
+
+The allocator regression failed with seven requests on first negation
+against five on the next fresh owner. Both unary operations now need
+five requests for 472 bytes in the probe. Refusing either cache box
+preserved the answer, reverse operation and retry. The first three
+requests still allocate two limbs and a new owner. Denying one still
+aborts, including in the isolated ellipse under each policy.
+All 126 cases with both integer signs available needed zero requests.
+Refusing either of the first two contact buffers after prior line
+construction still produced typed exhaustion and a successful retry.
+
+The two schedule tests passed on both revisions. With an expired
+tertiary backlink and a live later result, reciprocal lookup stops
+at the expired link and negation continues. A square-first layout
+retained the product, directed difference and both unary pairs.
+The trace recorded one secondary product, one directed difference,
+two reciprocal and two negation hits and no temporary rational.
+The full protected graph test still visits every strong result
+and both square factors.
+
+All 112 certified contact descriptions, traces and measured allocation
+records matched under the two policies. All 66 kernel checksums and
+30 serialized plane sections matched. In two runs of five
+composition chains, all 70 steps per run remained certified with
+matching geometry statistics and allocation totals. The calculator
+also reproduced six exact answers and recovered after division by zero.
+The [tradeoff entry](feature-tradeoffs.md#unary-cache-storage-22-december-2026)
+records the host layouts, timing variation and size changes.
+
+Hyperreal passed 1,156 library tests with three existing large allocation
+ignores, 56 selected integration tests, the allocation example and 46
+doctests. Minimal features passed 30 selected library tests and the
+example. Checked 35 host AddressSanitizer cases, focused Clippy with
+warnings denied, package formatting and patch whitespace. Release
+checks passed 35 scalar tests, the allocator example, 127 HyperBREP
+library tests and 13 plane section tests.
+The owner waived the full workflow matrix.
+
+Private and hidden Rustdoc inventoried 3,770 library items and 4,026
+with tests. Checked the CLI and example separately, all 1,159 expanded
+library tests and the allocator test. Verified 532 fields and 459
+with minimal features. Ordinary renderings covered 450 private and
+171 public derived methods. The hidden private test build still
+omits inline prose for 51 generated equality methods. Verified their
+companion links and annotated pages separately. Link checks passed
+on 969 private test, 137 public test and 110 minimal public pages.
+
+All 325 declarations in the six changed files and all 1,253 block-local
+declarations had literal prose. Across 100,785 parsed declarations,
+99,038 had literal prose. The remaining 1,747 flags again resolved to
+1,744 module declarations with inner documentation in 1,440 files
+and three Voxelis README inclusions. Wider semantic and configuration
+review remains open.
+
+Local evidence branch `rustdoc-unary-cache-storage-20261222` at
+`72270dee2a1d732f5a15b5e699e33fe586cd8c91` retains `docs/evidence/2026-12-22-unary-cache-storage`
+(111 files, 4,401,984 bytes, digest `197b9e5a88e261c232913f5ea8655abbfd0e98cfcb810cf6ce3473003fe7d8f2`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -51848,7 +51925,9 @@ other arithmetic results with fresh owner or limb allocations.
 Keep the [isolated ellipse](#signed-integer-negation-22-december-2026)
 as a cold scalar witness when the opposite integer has never been
 published. Check lazy comparison constants on the remaining rational
-queries and first-use zero placeholders in optional weak cache links.
+queries, including recognition of two and one half and integer,
+dyadic and denominator tests in
+`crates/hyperreal/src/rational/arithmetic/queries_conversion.rs`.
 Check shared correspondence allocation and the remaining implicit
 surface displacement, coefficient, point and span buffers in
 `geometry/curve_implicit.rs`. Check storage

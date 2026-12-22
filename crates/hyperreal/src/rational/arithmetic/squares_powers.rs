@@ -375,22 +375,11 @@ impl Rational {
             return;
         }
 
-        let square_reduction = OnceLock::new();
-        let _ = square_reduction.set(reduction);
-        let _ = self
-            .linear_cache
-            .set(CachedRationalArithmetic {
-                primary: CachedRationalLinearEntry {
-                    other: std::sync::Weak::new(),
-                    kind: CachedRationalLinearKind::SquareReductionPlaceholder,
-                    result: RATIONAL_ZERO.clone(),
-                },
-                secondary: OnceLock::new(),
-                tertiary: OnceLock::new(),
-                quaternary: OnceLock::new(),
-                quinary: OnceLock::new(),
-                square_reduction,
-            });
+        let cache = CachedRationalArithmetic::new(
+            CachedRationalLinearEntry::SquareReductionPlaceholder,
+        );
+        let _ = cache.square_reduction.set(reduction);
+        let _ = self.linear_cache.set(cache);
     }
 
     /// Reuse partial square extraction after repeated requests on one owner.

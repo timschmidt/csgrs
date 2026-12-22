@@ -14,6 +14,34 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Unary cache storage (22 December 2026)
+
+Keep [typed cache entries](rustdoc-audit.md#unary-cache-storage-22-december-2026)
+to avoid allocating a dummy zero during optional retention. On this
+Linux x86-64 host, the rational handle, payload, linear entry and cache
+remained 8, 88, 24 and 176 bytes respectively. First shared negation
+or reciprocal of 65 in a fresh process dropped from seven requests
+for 584 bytes to five for 472 bytes. All measured contact allocation
+records matched. The five composition chains still requested
+127,809,908 bytes in 1,166,656 calls per run.
+
+With 24 batches per case, median time per fresh shared operand
+including construction and drop went from 497 to 476 ns for negation
+and 488 to 478 ns for the reciprocal. Retained medians rounded to
+22.8 and 41.0 ns on both versions. The existing owned and retained
+scalar microbenchmarks gave mixed results. Contact batch medians
+ranged from 6.90% faster to 1.41% slower. Concurrent builds and
+run-to-run variation limit timing conclusions. Recheck retained
+lookup costs when changing the slot schedule.
+
+The release Hyperreal calculator with the simple feature shrank
+by 2,144 bytes. Its rational arithmetic symbols identified by name
+shrank by 1,666 bytes in aggregate. This count excludes inlined
+copies in other symbols. The chain, kernel, contact, plane and
+scalar development executables shrank by 4,368, 6,208, 5,488,
+6,000 and 3,520 bytes respectively. Other shipped targets, stack
+and whole-process peak memory remain unmeasured.
+
 ### Signed integer negation (22 December 2026)
 
 Keep [reuse of published opposites](rustdoc-audit.md#signed-integer-negation-22-december-2026)

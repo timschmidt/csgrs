@@ -142,41 +142,17 @@ impl Rational {
     #[inline]
     fn retained_inverse(&self) -> Option<Self> {
         let cached = self.linear_cache.get()?;
-        match cached.primary.kind {
-            CachedRationalLinearKind::StrongInversePlaceholder => {
-                return Some(cached.primary.result.clone());
-            }
-            CachedRationalLinearKind::WeakInversePlaceholder => {
-                return cached.primary.other.upgrade().map(Self);
-            }
-            _ => {}
+        if let CachedRationalLinearEntry::Inverse(link) = &cached.primary {
+            return link.get();
         }
-        if let Some(inverse) = cached.tertiary.get() {
-            match inverse.kind {
-                CachedRationalLinearKind::StrongInversePlaceholder => {
-                    return Some(inverse.result.clone());
-                }
-                CachedRationalLinearKind::WeakInversePlaceholder => {
-                    return inverse.other.upgrade().map(Self);
-                }
-                _ => {}
-            }
+        if let Some(CachedRationalLinearEntry::Inverse(link)) = cached.tertiary.get() {
+            return link.get();
         }
-        if let Some(inverse) = cached.quaternary.get() {
-            match inverse.kind {
-                CachedRationalLinearKind::StrongInversePlaceholder => {
-                    return Some(inverse.result.clone());
-                }
-                CachedRationalLinearKind::WeakInversePlaceholder => {
-                    return inverse.other.upgrade().map(Self);
-                }
-                _ => {}
-            }
+        if let Some(CachedRationalLinearEntry::Inverse(link)) = cached.quaternary.get() {
+            return link.get();
         }
-        let inverse = cached.quinary.get()?;
-        match inverse.kind {
-            CachedRationalLinearKind::StrongInversePlaceholder => Some(inverse.result.clone()),
-            CachedRationalLinearKind::WeakInversePlaceholder => inverse.other.upgrade().map(Self),
+        match cached.quinary.get()? {
+            CachedRationalLinearEntry::Inverse(link) => link.get(),
             _ => None,
         }
     }
@@ -187,7 +163,7 @@ impl Rational {
     /// has expired. Other primary placeholders send late entries to quaternary then
     /// quinary; a binary primary tries tertiary, quaternary then quinary. With no
     /// cache, publish a new box whose primary encodes the relation. Weak entries
-    /// store an inert zero result; strong entries use an empty weak key.
+    /// store only the backlink. Strong entries share the exact result.
     ///
     /// Returns true only when this attempt installs an entry. Full slots or a losing
     /// box-publication race return false, without replacement or a retry in the newly
@@ -203,67 +179,14 @@ impl Rational {
         {
             return false;
         }
+        let entry = CachedRationalLinearEntry::Inverse(inverse);
         if let Some(cached) = self.linear_cache.get() {
-            if cached.primary.kind.is_inverse_placeholder() {
+            if matches!(cached.primary, CachedRationalLinearEntry::Inverse(_)) {
                 return false;
             }
-            let entry = match inverse {
-                CachedRationalUnary::Strong(inverse) => CachedRationalLinearEntry {
-                    other: std::sync::Weak::new(),
-                    kind: CachedRationalLinearKind::StrongInversePlaceholder,
-                    result: inverse,
-                },
-                CachedRationalUnary::Weak(inverse) => CachedRationalLinearEntry {
-                    other: inverse,
-                    kind: CachedRationalLinearKind::WeakInversePlaceholder,
-                    result: RATIONAL_ZERO.clone(),
-                },
-            };
-            if cached.primary.kind.is_primary_placeholder() {
-                return cached
-                    .quaternary
-                    .set(entry)
-                    .or_else(|entry| cached.quinary.set(entry))
-                    .is_ok();
-            }
-            return cached
-                .tertiary
-                .set(entry)
-                .or_else(|entry| cached.quaternary.set(entry))
-                .or_else(|entry| cached.quinary.set(entry))
-                .is_ok();
+            return cached.set_late_unary(entry);
         }
-
-        // Preserve a direct primary linear-cache load on the established
-        // add/sub hot path. When inverse retention initializes this lazy box
-        // first, the inert primary slot marks secondary and tertiary as the
-        // two available linear entries; quaternary and quinary remain available
-        // for the other cycle-free unary pair and future placeholder layouts.
-        let (kind, other, placeholder) = match inverse {
-            CachedRationalUnary::Strong(inverse) => (
-                CachedRationalLinearKind::StrongInversePlaceholder,
-                std::sync::Weak::new(),
-                inverse,
-            ),
-            CachedRationalUnary::Weak(inverse) => (
-                CachedRationalLinearKind::WeakInversePlaceholder,
-                inverse,
-                RATIONAL_ZERO.clone(),
-            ),
-        };
-        self.linear_cache
-            .set(CachedRationalArithmetic {
-                primary: CachedRationalLinearEntry {
-                    other,
-                    kind,
-                    result: placeholder,
-                },
-                secondary: OnceLock::new(),
-                tertiary: OnceLock::new(),
-                quaternary: OnceLock::new(),
-                quinary: OnceLock::new(),
-                square_reduction: OnceLock::new(),
-            })
+        self.linear_cache.set(CachedRationalArithmetic::new(entry))
     }
 
     /// Best-effort installation of a proved reciprocal pair without a strong cycle.
