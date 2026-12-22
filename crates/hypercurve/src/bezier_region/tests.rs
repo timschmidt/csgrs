@@ -1636,16 +1636,72 @@ fn native_circle_fallback_preserves_exhaustion_and_recovers_the_major_arc() {
     }
 }
 
+/// A unit-weight line chart with two simple stationary parameters.
+/// The middle interval traverses the line in the opposite direction.
+fn reversing_line_quartic() -> RationalBezier2 {
+    RationalBezier2::try_new(
+        vec![p(0, 0), p(2, 0), p(1, 0), p(0, 0), p(2, 0)],
+        vec![Real::one(); 5],
+    )
+    .unwrap()
+}
+
+/// The line image changes traversal at 1/3 and 2/3. A zero displacement
+/// makes adjacent endpoints equal but leaves both tangent reversals intact.
+/// No prefix of the three spans is a completed result.
+#[test]
+fn stationary_branches_require_storage_and_preserve_reversals() {
+    use crate::test_support::decided_ok;
+    let source = reversing_line_quartic();
+    let curve = BezierSubcurve2::Rational(source.clone());
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for distance in [r!(0), r!(1)] {
+            let parallel = BezierParallel2::from_source(
+                BezierParallelSource2::Rational(source.clone()),
+                distance.clone(),
+            );
+            let analysis = decided_ok(
+                parallel.singularity_analysis_with_policy(&CurveParameterRange2::unit(), &policy),
+            );
+            assert_eq!(analysis.source_singularities().len(), 2);
+            let query = || {
+                exact_offset_spans_from_source_singular_parallel(
+                    &curve, &parallel, &analysis, &policy,
+                )
+            };
+            // Boundaries, branch slots, the first pair of limits, endpoint
+            // evidence, the first fragment and the final span list.
+            for (slots, skip) in [(4, 0), (3, 0), (2, 0), (2, 1), (1, 0), (3, 1)] {
+                assert!(matches!(
+                    crate::storage::with_refused_workspace(slots, skip, query),
+                    Ok(Classification::Uncertain(
+                        UncertaintyReason::StorageUnavailable
+                    ))
+                ));
+            }
+            let spans = decided_ok(query());
+            assert_eq!(spans.len(), 3);
+            for pair in spans.windows(2) {
+                assert_eq!(
+                    pair[0]
+                        .offset_end
+                        .same_point(&pair[1].offset_start, &policy),
+                    Classification::Decided(distance == r!(0))
+                );
+                assert!(decided_ok(exact_offset_spans_form_reversal(
+                    &pair[0], &pair[1], &policy
+                )));
+            }
+        }
+    }
+}
+
 /// The unit-weight quartic represents x(t) = 12t³ − 18t² + 8t on the x-axis.
 /// All controls lie between its endpoints. Its derivative changes sign at
 /// 1/3 and 2/3, so the middle third selects the opposite offset line.
 #[test]
 fn materialized_line_image_offset_preserves_both_normal_reversals() {
-    let source = RationalBezier2::try_new(
-        vec![p(0, 0), p(2, 0), p(1, 0), p(0, 0), p(2, 0)],
-        vec![Real::one(); 5],
-    )
-    .unwrap();
+    let source = reversing_line_quartic();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         for reverse in [false, true] {
             let curve = BezierSubcurve2::Rational(if reverse {
@@ -1701,15 +1757,105 @@ fn materialized_line_image_offset_preserves_both_normal_reversals() {
     }
 }
 
-/// The common squared derivative factor vanishes without reversing the normal. Keep the
-/// split fragments of (s³, s⁴) together in one offset span.
+/// The selected endpoint (0, 0) equals the represented vertex. Storage
+/// denial in this comparison must stop coalescing even if the two unit
+/// directions would otherwise join.
 #[test]
-fn even_multiplicity_stationary_source_coalesces_one_offset_span() {
-    // With s=2u-1, P(u)=(s^3,s^4) has P'(u)=s^2(6,8s).
-    // Cancelling the even common factor leaves the same normal sheet on
-    // both sides of u=1/2, so the retained fragments stay split while the
-    // stroke composer sees one smooth span.
-    let curve = BezierSubcurve2::Rational(
+fn stationary_join_requires_the_endpoint_proof() {
+    let endpoint = selected_radial_image(&r!(1));
+    let vertex = p(0, 0).into();
+    let right = CurveTangent2::RepresentedDirection((r!(1), r!(0)));
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let join =
+            || offset_continues_smoothly(&endpoint, &vertex, Some((&right, &right)), &policy);
+        for slots in [3, 1] {
+            assert_eq!(
+                crate::storage::with_refused_workspace(slots, 0, join),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+            assert_eq!(join(), Classification::Decided(true));
+        }
+        crate::test_support::after_denial(|| {
+            assert_eq!(
+                join(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+        });
+        assert_eq!(join(), Classification::Decided(true));
+    }
+}
+
+/// Compare the selected circle tangent with the incident parabola at the
+/// origin. Refuse each strict match in turn, first for the cross and then
+/// for opposition. A genuine reversal remains a separate branch.
+#[test]
+fn stationary_join_requires_both_direction_proofs() {
+    let vertex = p(0, 0).into();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for clockwise in [false, true] {
+            let (a, b) = selected_circle_tangents(&r!(1), clockwise, RealSign::Positive);
+            for pair in [(&a, &b), (&b, &a)] {
+                let join = || offset_continues_smoothly(&vertex, &vertex, Some(pair), &policy);
+                for skip in [0, 1] {
+                    assert_eq!(
+                        crate::storage::with_refused_workspace(3, skip, join),
+                        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                    );
+                    assert_eq!(join(), Classification::Decided(!clockwise));
+                }
+            }
+        }
+    }
+}
+
+/// Both one-sided chords run from (1, 0) to (0, 1). To cancel
+/// their common origin the cross test compares the two far endpoints.
+/// The second one is selected and needs a coordinate workspace.
+#[test]
+fn stationary_join_keeps_shared_chord_refusal() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let vertex = CurvePoint2::from(p(1, 0));
+        let tangent = |tip| {
+            CurveTangent2::AlgebraicChord(crate::test_support::decided_ok(
+                crate::BezierAlgebraicChord2::try_new(vertex.clone(), tip, &policy),
+            ))
+        };
+        let first = tangent(p(0, 1).into());
+        let second = tangent(selected_radial_image(&r!(0)));
+        for pair in [(&first, &second), (&second, &first)] {
+            let join = || offset_continues_smoothly(&vertex, &vertex, Some(pair), &policy);
+            assert_eq!(
+                crate::storage::with_refused_workspace(3, 0, join),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+            assert_eq!(join(), Classification::Decided(true));
+        }
+    }
+}
+
+/// An exhausted work scope cannot turn a missing tangent or a distinct
+/// endpoint into permission to publish a second span.
+#[test]
+fn stationary_join_preserves_denial_on_a_miss() {
+    let end = p(0, 0).into();
+    for start in [p(0, 0).into(), p(1, 0).into()] {
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let query = || offset_continues_smoothly(&end, &start, None, &policy);
+            crate::test_support::after_denial(|| {
+                assert_eq!(
+                    query(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                );
+            });
+            assert_eq!(query(), Classification::Decided(false));
+        }
+    }
+}
+
+/// With s=2u−1 the source (s³,s⁴) has derivative s²(6,8s).
+/// Removing the even factor preserves the normal across u=1/2.
+fn stationary_quartic() -> BezierSubcurve2 {
+    BezierSubcurve2::Rational(
         RationalBezier2::try_new(
             vec![
                 p(-1, 1),
@@ -1721,7 +1867,51 @@ fn even_multiplicity_stationary_source_coalesces_one_offset_span() {
             vec![Real::one(); 5],
         )
         .unwrap(),
-    );
+    )
+}
+
+/// Each side of the stationary point contains a cusp at this distance.
+/// After the span list and two pairs of boundary and fragment arrays,
+/// refuse the merged span list and the growth from two fragments to
+/// four. The caller must receive no band for either partial construction.
+#[test]
+fn stationary_merge_requires_all_fragments() {
+    let source = [materialized_offset_fragment(stationary_quartic())];
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let query = || exact_offset_span_runs_from_open_path(&source, &r!(1 / 8), &policy);
+        for skip in [5, 6] {
+            assert!(matches!(
+                crate::storage::with_refused_workspace(2, skip, query),
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable
+                ))
+            ));
+        }
+        let spans = crate::test_support::decided_ok(
+            crate::evaluate_under(policy.predicate_policy(), query)
+                .certified()
+                .unwrap(),
+        );
+        let [span] = spans.as_slice() else {
+            panic!("the split source retains one smooth sheet")
+        };
+        assert_eq!(span.fragments.len(), 4);
+        for pair in span.fragments.windows(2) {
+            let left = Curve2::from_retained_fragment(pair[0].clone());
+            let right = Curve2::from_retained_fragment(pair[1].clone());
+            assert_eq!(
+                left.end().same_point(&right.start(), &policy),
+                Classification::Decided(true)
+            );
+        }
+    }
+}
+
+/// The common squared derivative factor vanishes without reversing the normal. Keep the
+/// split fragments of (s³, s⁴) together in one offset span.
+#[test]
+fn even_multiplicity_stationary_source_coalesces_one_offset_span() {
+    let curve = stationary_quartic();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let spans = exact_offset_spans_from_materialized_curve(&curve, &q(1, 8), &policy).unwrap();
         let Classification::Decided(spans) = spans else {

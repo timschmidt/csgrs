@@ -2,6 +2,11 @@
 
 ## [0.4.0] - Unreleased
 
+- At a stationary Bézier parameter, offset and stroke construction now
+  report refused work or storage during the branch join. A smooth join
+  keeps its split fragments together. Opposite tangents still separate
+  the spans even when a zero offset leaves the endpoints equal.
+
 - Tangent comparisons can now determine the direction of a circle at a
   selected algebraic endpoint when a retained contact proves the point.
   Refused storage during the match reaches the caller through both

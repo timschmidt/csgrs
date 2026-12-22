@@ -5,6 +5,18 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercurve stationary offset branches (2026-12-21)
+
+When a Bézier source stops at an interior parameter, the offset
+builder compares the two one-sided endpoints and traversal directions.
+Previously a refused comparison could leave two spans and let the
+stroke builder continue with an incomplete decision.
+
+If this step reports `StorageUnavailable` or `BudgetExhausted`, retry
+the operation with sufficient resources. A geometric comparison that
+cannot prove a smooth continuation still leaves the spans separate.
+Public signatures and saved geometry formats are unchanged.
+
 ## Hypercurve selected circle directions (2026-12-21)
 
 Offset joins and filled-face traversal can now resolve a turn between a

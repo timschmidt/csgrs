@@ -14,6 +14,22 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Stationary offset branches (21 December 2026)
+
+Keep the [strict branch join](rustdoc-audit.md#stationary-offset-branches-21-december-2026)
+and fallible partition buffers. Only the first and last intervals of
+each branch supply endpoint directions. Constructing them on demand
+removes the temporary list of every interval. The two direction checks
+still run in traversal order, including on a branch with one interval.
+
+Six pairs of fresh Linux processes alternated revisions and ran the
+same seven named tests serially. Median elapsed time was 339 ms at
+`d5b4f0cd9` and 324 ms after the change. Maximum RSS was 37,140 and
+37,272 KiB respectively. The all-feature development test executable
+grew by 45,960 bytes on disk and 34,216 bytes in text, including six
+new tests. Concurrent builds limit the comparison. No shipped size or
+speed claim.
+
 ### Selected circle tangent directions (21 December 2026)
 
 Keep the [matched contact point](rustdoc-audit.md#selected-circle-tangent-directions-21-december-2026)

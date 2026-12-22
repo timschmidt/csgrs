@@ -48883,6 +48883,64 @@ Local evidence branch `rustdoc-selected-circle-tangent-directions-20261221` at
 `a075739d5eafa1b2ff1c735573ad378075be305d` retains `docs/evidence/2026-12-21-selected-circle-tangent-directions`
 (83 files, 412,230 bytes, digest `9e999c33275b42bf5d4a08e2163fa8e1f4518b3a907709370fdc62beac9ddd61`).
 
+## Stationary offset branches (21 December 2026)
+
+Under P6, P14, P17–P20 and P35–P37, reviewed the unit-domain
+stationary source partition, one-sided frames, cusp intervals and
+coalescing in `crates/hypercurve/src/bezier_region/offset_spans.rs`.
+Followed the regularized hodograph in `bezier_offset/parallel.rs`,
+the shared chord comparison in `bezier_offset/algebraic_chord/tangent.rs`
+and the cross, opposition, reversal and open-run consumers in
+`bezier_region/offset_joins.rs`. Checked both signed open-path runs
+and the closed offset callers in `crates/hypercurve/src/bezier_region.rs`.
+
+At `d5b4f0cd9` the merge compared three classifications directly
+with decided values. Extracting that expression unchanged and wrapping
+its Boolean in a classification exposed three false decisions under
+denied work or storage. The tests isolate the join predicate with
+represented and selected endpoints, circle and parallel directions,
+and chords with a shared anchor. The one-sided stationary frame itself
+supplies chords. Both policies keep ordinary geometric declines as
+separate spans. Refused comparisons now block the run before publication.
+
+The source boundaries, cusp cuts, endpoint evidence, split fragments
+and merged spans now use fallible storage. The upper endpoint scan
+propagates a blocked comparison. Only the incident intervals need
+direction tests, so they no longer require a full range list.
+The initial four-slot refusal missed the old infallible allocation.
+Test both policies on the unit-weight line with derivative
+`36(t−1/3)(t−2/3)`. The three traversals stay separate even at zero
+distance. For the smooth sheet `(s³,s⁴)`, `s=2u−1`, curvature at
+nonzero s is `12/(s²(9+16s²)^(3/2))`. Offset 1/8 has one cusp on
+each side. The two sides meet at the stationary point with the same
+one-sided tangent. The open run retries the final list and fragment
+growth refusals and retains four connected fragments in one span.
+
+All 441 dispatch counts matched on seven existing cases. The diagnostic
+copy traced 24 refusals to selected coordinates, 26 to partition and
+span buffers and two to the final fragment extension. Formatting and
+all-feature library and test Clippy passed, along with 48 all-feature
+library tests, 13 default tests each on native and WASI, and the
+filtered region doctest. All 265 tests in twelve Hypercurve release
+integration suites passed, including the three long stroke tests.
+The downstream checks passed 61 Hyperpath and 19 HyperBREP cases.
+
+Public and private Rustdoc passed with warnings denied, including
+674 derived methods on 240 public pages and 2,324 on 994 private
+pages. Field checks covered 3,442 library and 3,455 test fields.
+All 2,971 expanded library tests had documentation. The test view
+covered the 91 paths absent in ordinary JSON. Raw direct-text gaps
+were confined to 1,780 library and 1,783 test derived members.
+All 115 integration review digests matched. The scope snapshot
+includes 5,157 paths, of which 3,440 are Rust files. Only the three
+audit volumes lack exact path references. The inventory gives no
+additional line review credit. See the [paired measurements](feature-tradeoffs.md#stationary-offset-branches-21-december-2026).
+Full workflows waived. No push.
+
+Local evidence branch `rustdoc-stationary-offset-branches-20261221` at
+`992900d74d6c6456f360b88a4ebac332faadf93f` retains `docs/evidence/2026-12-21-stationary-offset-branches`
+(68 files, 871,732 bytes, digest `f2f0c8bba450d261072697d31589a0097b9673e5f0530708f2a776b584a350a7`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -49160,9 +49218,13 @@ selection. Check allocation of selected image polynomials in
 In `crates/hypercurve/src/rational_bezier.rs`, check reservations
 when transforming a circle's contact list and collecting candidates
 for point inversion. In `crates/hypercurve/src/bezier_region/offset_spans.rs`,
-check the final merge in `exact_offset_spans_from_source_singular_parallel`.
-Reproduce refusals in endpoint and one-sided tangent comparisons
-separately from a genuine reversal at a stationary parameter.
+check the regular-source path through the Pythagorean hodograph
+specialization and `exact_parallel_fragments`. Reproduce a refused
+specialization separately from a geometric miss. Check storage growth
+when the open and closed run collectors append multiple spans. In
+`crates/hypercurve/src/bezier_region/offset_joins.rs`, follow projection
+errors from the shared-endpoint chord cross and chord dot kernels
+through the fallback to `Unsupported`.
 Review the lazy affine control cache
 and the retained circle contact buffer in
 `crates/hypercurve/src/rational_bezier_general.rs`. Follow storage growth

@@ -684,18 +684,57 @@ pub(super) fn exact_offset_spans_from_algebraic_endpoint_images(
     }]))
 }
 
+/// Prove a common offset point and codirected traversal before joining
+/// adjacent branches. An ordinary geometric miss or an unavailable proof
+/// leaves them separate. A refused comparison blocks the entire offset,
+/// including when the caller permits a qualified terminal.
+pub(super) fn offset_continues_smoothly(
+    end: &CurvePoint2,
+    start: &CurvePoint2,
+    tangents: Option<(&CurveTangent2, &CurveTangent2)>,
+    policy: &CurveContext,
+) -> Classification<bool> {
+    use crate::policy::{decided_after_work, optional_predicate};
+
+    decided!(decided_after_work(()));
+    policy.strict_predicate_pass(|| {
+        if decided!(optional_predicate(end.same_point(start, policy))) != Some(true) {
+            return Classification::Decided(false);
+        }
+        let Some((first, second)) = tangents else {
+            return Classification::Decided(false);
+        };
+        if decided!(optional_predicate(curve_tangent_cross_sign(
+            first, second, policy
+        ))) != Some(RealSign::Zero)
+        {
+            return Classification::Decided(false);
+        }
+        optional_predicate(curve_tangents_are_opposite(first, second, policy))
+            .map(|opposite| opposite == Some(false))
+    })
+}
+
 /// Partition the unit chart at stationary source parameters and offset cusps. Keep
 /// one-sided point and tangent evidence for each regular branch. Coalesce adjacent
 /// spans only when their offset endpoints coincide and their tangents agree in direction.
+/// A reversal at zero distance still separates the branches. Refused work
+/// or storage for the partition, comparisons or merged fragments blocks
+/// publication of every span in the run.
 pub(super) fn exact_offset_spans_from_source_singular_parallel(
     curve: &BezierSubcurve2,
     parallel: &BezierParallel2,
     analysis: &crate::BezierParallelSingularityAnalysis2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Vec<ExactOffsetSpan2>>> {
+    use crate::policy::decided_after_work;
+    use crate::storage::{push, reserve, workspace};
+
+    decided!(decided_after_work(()), Ok);
     let zero = BezierParameter2::Exact(Real::zero());
     let one = BezierParameter2::Exact(Real::one());
-    let mut source_boundaries = vec![(zero.clone(), false)];
+    let mut source_boundaries = decided!(workspace(analysis.source_singularities().len() + 2), Ok);
+    source_boundaries.push((zero.clone(), false));
     for singularity in analysis.source_singularities() {
         let after_zero = decided!(
             singularity.cmp_by_refinement_with_policy(&zero, policy)?,
@@ -729,20 +768,23 @@ pub(super) fn exact_offset_spans_from_source_singular_parallel(
             }
         }
     }
-    let end_is_singular = analysis.source_singularities().iter().any(|singularity| {
-        matches!(
-            singularity.cmp_by_refinement_with_policy(&one, policy),
-            Ok(Classification::Decided(std::cmp::Ordering::Equal))
-        )
-    });
+    let mut end_is_singular = false;
+    for singularity in analysis.source_singularities() {
+        if decided!(singularity.cmp_by_refinement_with_policy(&one, policy)?, Ok).is_eq() {
+            end_is_singular = true;
+            break;
+        }
+    }
     source_boundaries.push((one, end_is_singular));
 
     let source_rational = RationalBezier2::try_from_subcurve(curve)?;
-    let mut spans = Vec::with_capacity(source_boundaries.len().saturating_sub(1));
+    let mut spans = decided!(workspace(source_boundaries.len() - 1), Ok);
     for branch in source_boundaries.windows(2) {
+        decided!(decided_after_work(()), Ok);
         let source_range =
             BezierParameterRange2::new_validated(branch[0].0.clone(), branch[1].0.clone());
-        let mut boundaries = vec![(branch[0].0.clone(), branch[0].1)];
+        let mut boundaries = decided!(workspace(2), Ok);
+        boundaries.push(branch[0].clone());
         for cusp in analysis.parallel_cusps() {
             let after_start =
                 match cusp.cmp_by_refinement_with_policy(source_range.start(), policy)? {
@@ -758,42 +800,27 @@ pub(super) fn exact_offset_spans_from_source_singular_parallel(
                 }
             };
             if after_start && before_end {
-                boundaries.push((cusp.clone(), false));
+                decided!(push(&mut boundaries, (cusp.clone(), false)), Ok);
             }
         }
-        boundaries.push((branch[1].0.clone(), branch[1].1));
-        let ranges = boundaries
-            .windows(2)
-            .map(|pair| BezierParameterRange2::new_validated(pair[0].0.clone(), pair[1].0.clone()))
-            .collect::<Vec<_>>();
-        let start_scale = match parallel.regular_fragment_derivative_scale_sign(
-            ranges
-                .first()
-                .expect("a source branch has one regular offset range"),
-            policy,
-        )? {
-            Classification::Decided(sign @ (RealSign::Positive | RealSign::Negative)) => sign,
-            Classification::Decided(RealSign::Zero) => {
-                return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
-            }
-            Classification::Uncertain(reason) => {
-                return Ok(Classification::Uncertain(reason));
-            }
+        decided!(push(&mut boundaries, branch[1].clone()), Ok);
+        // Only the two incident ranges determine the endpoint directions.
+        let scale_at = |i: usize| -> CurveResult<Classification<RealSign>> {
+            let range = BezierParameterRange2::new_validated(
+                boundaries[i].0.clone(),
+                boundaries[i + 1].0.clone(),
+            );
+            Ok(
+                match parallel.regular_fragment_derivative_scale_sign(&range, policy)? {
+                    Classification::Decided(RealSign::Zero) => {
+                        Classification::Uncertain(UncertaintyReason::Boundary)
+                    }
+                    result => result,
+                },
+            )
         };
-        let end_scale = match parallel.regular_fragment_derivative_scale_sign(
-            ranges
-                .last()
-                .expect("a source branch has one regular offset range"),
-            policy,
-        )? {
-            Classification::Decided(sign @ (RealSign::Positive | RealSign::Negative)) => sign,
-            Classification::Decided(RealSign::Zero) => {
-                return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
-            }
-            Classification::Uncertain(reason) => {
-                return Ok(Classification::Uncertain(reason));
-            }
-        };
+        let start_scale = decided!(scale_at(0)?, Ok);
+        let end_scale = decided!(scale_at(boundaries.len() - 2)?, Ok);
 
         let endpoint = |parameter: &BezierParameter2,
                         singular: bool,
@@ -838,7 +865,7 @@ pub(super) fn exact_offset_spans_from_source_singular_parallel(
         let (offset_end, end_tangent) =
             decided!(endpoint(source_range.end(), branch[1].1, end_scale)?, Ok);
 
-        let mut endpoint_points = Vec::with_capacity(boundaries.len());
+        let mut endpoint_points = decided!(workspace(boundaries.len()), Ok);
         for (index, (parameter, singular)) in boundaries.iter().enumerate() {
             if index == 0 {
                 endpoint_points.push(offset_start.clone());
@@ -857,10 +884,9 @@ pub(super) fn exact_offset_spans_from_source_singular_parallel(
                 }
             }
         }
-        let fragments = boundaries
-            .windows(2)
-            .zip(endpoint_points.windows(2))
-            .map(|(parameters, points)| {
+        let mut fragments = decided!(workspace(boundaries.len() - 1), Ok);
+        fragments.extend(boundaries.windows(2).zip(endpoint_points.windows(2)).map(
+            |(parameters, points)| {
                 if parameters[0].1 || parameters[1].1 {
                     BezierSplitFragment2::SelectedFiber(
                         crate::bezier_split::BezierSelectedFiberFragment2::new(
@@ -885,8 +911,8 @@ pub(super) fn exact_offset_spans_from_source_singular_parallel(
                         ),
                     )
                 }
-            })
-            .collect();
+            },
+        ));
         let source_end = decided!(
             crate::rational_bezier_general::exact_contact_point_evidence(
                 &source_rational,
@@ -911,27 +937,28 @@ pub(super) fn exact_offset_spans_from_source_singular_parallel(
     // into one span so stroke/offset composition does not Boolean two pieces of
     // one smooth band. Odd-multiplicity reversals have distinct nonzero-offset
     // endpoints (and opposite tangents at zero distance), so remain separate.
-    let mut merged = Vec::<ExactOffsetSpan2>::with_capacity(spans.len());
+    let mut merged = decided!(workspace::<ExactOffsetSpan2>(spans.len()), Ok);
     for span in spans {
-        let joins_previous = merged.last().is_some_and(|previous| {
-            policy.strict_predicate_pass(|| {
-                previous.offset_end.same_point(&span.offset_start, policy)
-                    == Classification::Decided(true)
-                    && matches!(
-                        previous.end_tangent.as_ref().zip(span.start_tangent.as_ref()),
-                        Some((first, second))
-                            if curve_tangent_cross_sign(first, second, policy)
-                                == Classification::Decided(RealSign::Zero)
-                                && curve_tangents_are_opposite(first, second, policy)
-                                    == Classification::Decided(false)
-                    )
-            })
-        });
-        if joins_previous {
-            let previous = merged
-                .last_mut()
-                .expect("a proven source-sheet join has a preceding span");
-            previous.fragments.extend(span.fragments);
+        if let Some(previous) = merged.last_mut()
+            && decided!(
+                offset_continues_smoothly(
+                    &previous.offset_end,
+                    &span.offset_start,
+                    previous
+                        .end_tangent
+                        .as_ref()
+                        .zip(span.start_tangent.as_ref()),
+                    policy,
+                ),
+                Ok
+            )
+        {
+            let fragments = &mut previous.fragments;
+            decided!(
+                reserve(span.fragments.len(), |count| fragments.try_reserve(count)),
+                Ok
+            );
+            fragments.extend(span.fragments);
             previous.source_end = span.source_end;
             previous.offset_end = span.offset_end;
             previous.end_tangent = span.end_tangent;
@@ -939,7 +966,7 @@ pub(super) fn exact_offset_spans_from_source_singular_parallel(
             merged.push(span);
         }
     }
-    Ok(Classification::Decided(merged))
+    Ok(decided_after_work(merged))
 }
 
 /// Offset a complete Bézier chart to its traversal left. A line image requires a
