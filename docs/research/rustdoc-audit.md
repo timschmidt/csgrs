@@ -52824,14 +52824,92 @@ Local evidence branch `rustdoc-topology-proof-transfer-20261222` at
 `d6c7d48fc44b264bdcd4b0b012545c7065cbe963` retains `docs/evidence/2026-12-22-topology-proof-transfer`
 (502 files, 61,234,750 bytes, digest `fdd18a7f65c8497c2c70cb93ac8aea24a25910fd13931dd391d4a64f930b306d`).
 
+## Shell storage and contour orientation (22 December 2026)
+
+Reviewed P5, P6, P15, P17–P20 and P35–P37 at `e16ce931b`.
+Five new construction fixtures exposed unchecked reservations.
+A separate probe refused individual allocations in public
+constructors. Fourteen requests aborted the parent process.
+Reversing a clockwise square also changed its fill rule from
+`EvenOdd` to `NonZero`.
+
+Reviewed shell staging in `crates/hyperbrep/src/construction.rs`,
+`construction/revolution.rs` and `construction/patches.rs`. Check
+the sizes and reservations of the vertex, edge, wire, face and void
+lists and the shared planar edge table. Keep caps first and their
+inner wires in input order. Lay out loops by checked prefix sums.
+Index four quarter turns per span, wrapping within the chosen
+profile. Share the native contour and path assembly while preserving
+the source domains, affine correspondences and reversed void
+traversal. Retain the coordinate maps on selected patches. Separate
+face construction from validation for the frustum, torus and loft
+to release staging data before the deeper checks.
+
+Preserve the authored fill rule through contour reversal. Use
+`Contour2::try_clone` for unchanged traversal. This concerns planar
+normalization. It adds no fill metadata to a spatial archive.
+Documented in `ownership/builder.rs` how construction failures reach
+callers. A refused ID array reaches `ConstructionError::Build` via
+`BuildError::Geometry` and numeric exhaustion. Impossible layouts
+report numeric range errors. A refused native segment copy retains
+the planar storage diagnostic. Scalar allocations, shared owners,
+other geometry buffers and validation tables remain separate work.
+
+Reviewed line clipping in `topology/validation/planar.rs`. The old
+vertex set on an enclosed cavity varied the number of dyadic digit
+comparisons across processes. Reserve space for all wire starts,
+deduplicate IDs in arena order and project that sequence. This
+changes previously random traversal. The measured count on the
+parent ranged from 1,159 to 1,166. Twelve runs of the isolated fix
+gave 1,164 under both policies. The 1,838 exact rational order
+decisions stayed fixed. The new dispatch assertions cover the
+cavity and three revolution representations.
+
+Reviewed the refusal hook in `reservation.rs` and fixtures in
+`construction/tests/publication.rs`, `construction/patches.rs` and
+`topology/tests/planar.rs`. Match initial array length separately
+from table growth. Eight new tests cover refused staging, successful
+retry, overflow, fill preservation, exterior and inner wire order,
+void incidence, independent volumes and validated native replay.
+The patch tests reuse a selected cubic endpoint. The line clipping
+test refuses eight vertex slots before checking contacts and
+intervals through a hole. The focused group of ten tests passed in
+twelve fresh processes. All 74 targeted allocator refusals in
+eleven public constructions returned numeric exhaustion. Retrying
+the same inputs reproduced the native bytes.
+[Allocation and stack measurements](feature-tradeoffs.md#shell-storage-and-contour-orientation-22-december-2026)
+cover these finite workloads.
+
+HyperBREP passed 641 unit cases in debug and release, 738 optimized
+integration cases across all 87 targets, 62 integration cases in
+debug, 176 focused cases without defaults, 126 on WASI, nine
+doctests and 81 downstream I/O cases. Checked formatting, Clippy
+with warnings denied, public and private docs, links, fields and
+641 expanded tests. All 404 public derived methods rendered. Of
+870 private derived methods, 61 compiler equality checks still
+require the separate verified companion.
+
+Of 402 declarations in eight changed files, 397 have literal prose
+and five modules use file docs. The repository inventory found
+99,186 of 100,935 literal declarations and all 1,247 block locals.
+The same 1,746 module paths resolve to 1,442 documented files.
+Three modules include README text. Full workflows were waived.
+The repository line-by-line and generated API audit remains open.
+
+Local evidence branch `rustdoc-construction-shell-storage-20261222` at
+`ee3fe20d18f894741197e5f2ab0453f4d56b0f8c` retains `docs/evidence/2026-12-22-construction-shell-storage`
+(806 files, 156,998,602 bytes, digest `191cd01bb5eff896b3d867adbb9376e06a16b8f53eac398a96d1943919156474`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
 Check private and generated bindings separately from the named item
 inventory.
 Review the extra scalar allocations during mixed face partition.
-Check construction-side shell lists beyond `sphere_with_voids` and
-native contour copies outside borrowed proof transfer.
+Check native contour copies in sweep classification fallback in
+`crates/hyperbrep/src/topology/query.rs` and in transformed sweep
+certificates. Review the remaining profile and span arrays for
+lofts, including failure precedence on incompatible sections.
 Check how a heavily shared edge affects
 many small shell queries over the same staging arena.
 Review infallible single-solid selection and cloning separately
@@ -52850,9 +52928,8 @@ spans at a common profile level and shifted seams on curved meridians.
 Check reservation failures in retained planar and tensor inverse
 queries and whether complete injectivity proofs can avoid repeated
 work on matching spline charts. Review spline decomposition storage
-and the shell assembly buffers.
-Follow traversal dependence through projected scalar extrema
-and overlapping shared edges. Check hash set storage in planar
+and the remaining geometric buffers in shell assembly.
+Check projected extrema on more faces with overlapping shared edges. Check hash set storage in planar
 validation, convex group arrays and the vertex and bounds buffers
 in planar cavity admission. Follow storage in tensor graph
 orders, sweep sections and prism profile reconstruction. Check

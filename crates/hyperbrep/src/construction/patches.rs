@@ -46,18 +46,15 @@ pub(super) fn retained_revolution_patch(
         corner(angle_domain.start(), profile_domain.end())?,
     ];
     let mut builder = ArenaModelBuilder::new();
-    let vertices = points
-        .into_iter()
-        .map(|point| builder.vertex(point))
-        .collect::<Result<Vec<_>, _>>()?;
+    let vertices = collect_geometry(points.into_iter().map(|point| builder.vertex(point)))?;
     let surface = builder.surface(surface)?;
-    let mut edges = Vec::with_capacity(4);
+    let mut edges = reserved_geometry_buffer(4)?;
     for ((start, end), curve) in [(0, 1), (1, 2), (3, 2), (0, 3)].into_iter().zip(boundaries) {
         let domain = curve.domain().clone();
         let curve = builder.curve(curve)?;
         edges.push(builder.edge(vertices[start], vertices[end], curve, domain)?);
     }
-    let mut uses = Vec::with_capacity(4);
+    let mut uses = reserved_geometry_buffer(4)?;
     for (index, (direction, axis)) in [
         (Direction::Forward, hypercurve::Axis2::X),
         (Direction::Forward, hypercurve::Axis2::Y),
@@ -83,7 +80,7 @@ pub(super) fn retained_revolution_patch(
     }
     let wire = builder.wire(uses)?;
     let face = builder.face(surface, Orientation::Forward, wire, Vec::new())?;
-    builder.shell(vec![face])?;
+    builder.shell(geometry_vec([face])?)?;
     Ok((builder.finish()?, face))
 }
 
@@ -124,12 +121,9 @@ pub(super) fn retained_extrusion_patch(
         corner(domain.start(), v_domain.end())?,
     ];
     let mut builder = ArenaModelBuilder::new();
-    let vertices = points
-        .into_iter()
-        .map(|point| builder.vertex(point))
-        .collect::<Result<Vec<_>, _>>()?;
+    let vertices = collect_geometry(points.into_iter().map(|point| builder.vertex(point)))?;
     let surface = builder.surface(surface)?;
-    let mut edges = Vec::with_capacity(4);
+    let mut edges = reserved_geometry_buffer(4)?;
     for ((start, end), curve) in [(0, 1), (1, 2), (3, 2), (0, 3)].into_iter().zip(boundaries) {
         let domain = curve.domain().clone();
         let curve = builder.curve(curve)?;
@@ -138,7 +132,7 @@ pub(super) fn retained_extrusion_patch(
     let v_scale =
         (Real::one() / (v_domain.end() - v_domain.start())).map_err(GeometryError::Numeric)?;
     let v_offset = -v_domain.start() * &v_scale;
-    let mut uses = Vec::with_capacity(4);
+    let mut uses = reserved_geometry_buffer(4)?;
     for (index, (direction, axis, scale, offset)) in [
         (
             Direction::Forward,
@@ -179,7 +173,7 @@ pub(super) fn retained_extrusion_patch(
     }
     let wire = builder.wire(uses)?;
     let face = builder.face(surface, Orientation::Forward, wire, Vec::new())?;
-    builder.shell(vec![face])?;
+    builder.shell(geometry_vec([face])?)?;
     Ok((builder.finish()?, face))
 }
 
@@ -192,11 +186,9 @@ mod tests {
         BezierParameterPolynomial, BezierParameterRange2, QuadraticBezier2,
     };
 
-    /// Bypass the convenience preflight and require the builder to find
-    /// an interior axis crossing on a parallel trimmed at a selected cubic
-    /// root. Axis clearance at the endpoints would miss this singularity.
-    #[test]
-    fn selected_revolution_face_admission_rechecks_complete_axis_clearance() {
+    /// Translate the unit left parallel in the xz plane and trim it
+    /// at the isolated root of 2t³ = 1 above the lower limit 1/4.
+    fn selected_profile(shift: i32) -> Curve3 {
         let q = |n, d| (Real::from(n) / Real::from(d)).unwrap();
         let root = BezierAlgebraicParameter2::try_isolate(
             BezierParameterPolynomial::try_new_power_basis(vec![
@@ -224,13 +216,60 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
-        let profile = Curve3::planar_image(
+        Curve3::planar_image(
             source,
-            Point3::new((-2).into(), 0.into(), 0.into()),
+            Point3::new(shift.into(), 0.into(), 0.into()),
             Vector3::x(),
             Vector3::z(),
         )
-        .unwrap();
+        .unwrap()
+    }
+
+    /// Fail the shell list after all four boundary uses of each patch
+    /// have been staged. Retry with the same selected endpoint and
+    /// validate the coordinate maps again from the native archive.
+    #[test]
+    fn shell_storage_selected_patches() {
+        let profile = selected_profile(3);
+        assert!(profile.domain().end().try_real().is_none());
+        let extrude = || {
+            crate::builder::extrusion_patch(profile.clone(), Vector3::y(), (-1).into(), 2.into())
+        };
+        let rotate = || {
+            crate::builder::revolution_patch(
+                profile.clone(),
+                Point3::origin(),
+                Vector3::z(),
+                Real::zero(),
+                (Real::pi() / Real::from(2)).unwrap(),
+            )
+        };
+        for run in [&extrude as &dyn Fn() -> _, &rotate] {
+            assert!(matches!(
+                crate::reservation::with_refused_layout::<FaceId, _>(Some(1), 0, run),
+                Err(ConstructionError::Build(BuildError::Geometry(
+                    GeometryError::Numeric(hyperreal::Problem::Exhausted)
+                )))
+            ));
+            let sheet = run().unwrap();
+            let json = sheet.model().to_json().unwrap();
+            let model = crate::RawModel::from_json(&json, &crate::ArchiveLimits::default())
+                .unwrap()
+                .validate()
+                .unwrap();
+            assert_eq!(model.faces().len(), 1);
+            assert_eq!(model.edges().len(), 4);
+            assert_eq!(model.solids().len(), 0);
+            assert_eq!(model.to_json().unwrap(), json);
+        }
+    }
+
+    /// Bypass the convenience preflight and require the builder to find
+    /// an interior axis crossing on a parallel trimmed at a selected cubic
+    /// root. Axis clearance at the endpoints would miss this singularity.
+    #[test]
+    fn selected_revolution_face_admission_rechecks_complete_axis_clearance() {
+        let profile = selected_profile(-2);
         let domain = profile.domain().clone();
         let surface = Surface::revolution(profile, Point3::origin(), Vector3::z()).unwrap();
         // Bypass the convenience constructor's check. Native cold admission

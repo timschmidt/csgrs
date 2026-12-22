@@ -7,6 +7,7 @@
 //! extrusion keeps each input region as a separate solid.
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::fmt;
 
 use hypercurve::{
@@ -18,7 +19,8 @@ use hyperlimit::{PredicateOutcome, compare_reals, point3_equal};
 
 use crate::geometry::{Curve3ExactData, resolve_planar_classification};
 use crate::reservation::{
-    collect_geometry, copy_slice, geometry_vec, push_geometry, reserved_geometry_buffer,
+    collect_geometry, copy_slice, geometry_entry, geometry_vec, push_geometry,
+    reserved_geometry_buffer,
 };
 use crate::topology::{CertifiedSpherePairKind, NativeLoopCheck, check_native_loop};
 use crate::{
@@ -36,8 +38,10 @@ pub(crate) use revolution::revolve_curve_region;
 /// Profile checks apply to the supplied operation. For example, a
 /// crossing can invalidate a loft section, a revolution meridian or
 /// an extrusion. Inspect the nested build or validation error for
-/// predicate failures and the affected geometry. A refused selection
-/// buffer is reported as numeric exhaustion inside [`BuildError::Geometry`].
+/// predicate failures and the affected geometry. A refused topology or
+/// selection buffer reports numeric exhaustion inside [`BuildError::Geometry`].
+/// An impossible array layout reports a numeric range error instead.
+/// These checks do not bound the memory needed for geometry or validation.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ConstructionError {
     /// A lower bound equals or exceeds its upper bound on this axis.
@@ -378,22 +382,20 @@ pub fn planar_face(
 ) -> Result<(ArenaModel, FaceId), ConstructionError> {
     crate::context::strict(|| {
         let outer = normalize_planar_path(outer, true)?;
-        let holes = holes
-            .iter()
-            .map(|hole| normalize_planar_path(hole, false))
-            .collect::<Result<Vec<_>, _>>()?;
+        let holes = collect_geometry(holes.iter().map(|hole| normalize_planar_path(hole, false)))?;
         validate_planar_path_nesting(&outer, &holes)?;
 
         let surface = Surface::plane(origin, u, v)?;
         let mut builder = ArenaModelBuilder::new();
         let surface_id = builder.surface(surface.clone())?;
         let outer_wire = add_planar_path_wire(&mut builder, &outer, &surface)?;
-        let inner_wires = holes
-            .iter()
-            .map(|hole| add_planar_path_wire(&mut builder, hole, &surface))
-            .collect::<Result<Vec<_>, _>>()?;
+        let inner_wires = collect_geometry(
+            holes
+                .iter()
+                .map(|hole| add_planar_path_wire(&mut builder, hole, &surface)),
+        )?;
         let face = builder.face(surface_id, Orientation::Forward, outer_wire, inner_wires)?;
-        builder.shell(vec![face])?;
+        builder.shell(geometry_vec([face])?)?;
         Ok((builder.finish()?, face))
     })
 }
@@ -1004,7 +1006,7 @@ pub fn cylinder(radius: Real, height: Real) -> Result<(ArenaModel, SolidId), Con
             CurvePoint2::new(-radius.clone(), zero.clone()),
             CurvePoint2::new(zero.clone(), -radius.clone()),
         ];
-        let mut points = Vec::with_capacity(8);
+        let mut points = reserved_geometry_buffer(8)?;
         points.extend(
             points_2d
                 .iter()
@@ -1015,14 +1017,15 @@ pub fn cylinder(radius: Real, height: Real) -> Result<(ArenaModel, SolidId), Con
                 .iter()
                 .map(|point| Point3::new(point.x().clone(), point.y().clone(), height.clone())),
         );
-        let vertices = points
-            .iter()
-            .cloned()
-            .map(|point| builder.vertex((point).into()))
-            .collect::<Result<Vec<_>, _>>()?;
+        let vertices = collect_geometry(
+            points
+                .iter()
+                .cloned()
+                .map(|point| builder.vertex((point).into())),
+        )?;
         let half_pi = (Real::pi() / Real::from(2)).map_err(GeometryError::Numeric)?;
-        let mut bottom_edges = Vec::with_capacity(4);
-        let mut top_edges = Vec::with_capacity(4);
+        let mut bottom_edges = reserved_geometry_buffer(4)?;
+        let mut top_edges = reserved_geometry_buffer(4)?;
         for index in 0..4 {
             let next = (index + 1) % 4;
             let start_angle = &half_pi * Real::from(index as i32);
@@ -1057,7 +1060,7 @@ pub fn cylinder(radius: Real, height: Real) -> Result<(ArenaModel, SolidId), Con
                 (domain).into(),
             )?);
         }
-        let mut axial_edges = Vec::with_capacity(4);
+        let mut axial_edges = reserved_geometry_buffer(4)?;
         for index in 0..4 {
             let curve = builder.curve(Curve3::line(
                 points[index].clone(),
@@ -1076,7 +1079,7 @@ pub fn cylinder(radius: Real, height: Real) -> Result<(ArenaModel, SolidId), Con
             Vector3::x(),
             Vector3::y(),
         )?)?;
-        let mut bottom_uses = Vec::with_capacity(4);
+        let mut bottom_uses = reserved_geometry_buffer(4)?;
         for index in (0..4).rev() {
             let next = (index + 1) % 4;
             let arc = CircularArc2::try_from_center(
@@ -1107,7 +1110,7 @@ pub fn cylinder(radius: Real, height: Real) -> Result<(ArenaModel, SolidId), Con
             Vector3::x(),
             Vector3::y(),
         )?)?;
-        let mut top_uses = Vec::with_capacity(4);
+        let mut top_uses = reserved_geometry_buffer(4)?;
         for index in 0..4 {
             let next = (index + 1) % 4;
             let arc = CircularArc2::try_from_center(
@@ -1135,7 +1138,7 @@ pub fn cylinder(radius: Real, height: Real) -> Result<(ArenaModel, SolidId), Con
             Vector3::z(),
             radius,
         )?)?;
-        let mut side_faces = Vec::with_capacity(4);
+        let mut faces = capped_faces(bottom_face, top_face, 4)?;
         for index in 0..4 {
             let next = (index + 1) % 4;
             let start_angle = &half_pi * Real::from(index as i32);
@@ -1171,7 +1174,7 @@ pub fn cylinder(radius: Real, height: Real) -> Result<(ArenaModel, SolidId), Con
                     ParameterCorrespondence::affine(-Real::one(), Real::one())?,
                 ),
             ];
-            let mut uses = Vec::with_capacity(4);
+            let mut uses = reserved_geometry_buffer(4)?;
             for (edge, direction, start, end, correspondence) in specs {
                 let pcurve = builder.pcurve(Pcurve::new(Curve2::from(
                     LineSeg2::try_new(start, end).map_err(GeometryError::from)?,
@@ -1179,18 +1182,9 @@ pub fn cylinder(radius: Real, height: Real) -> Result<(ArenaModel, SolidId), Con
                 uses.push(builder.edge_use(edge, direction, pcurve, correspondence)?);
             }
             let wire = builder.wire(uses)?;
-            side_faces.push(builder.face(
-                cylinder_surface,
-                Orientation::Forward,
-                wire,
-                Vec::new(),
-            )?);
+            faces.push(builder.face(cylinder_surface, Orientation::Forward, wire, Vec::new())?);
         }
 
-        let mut faces = Vec::with_capacity(6);
-        faces.push(bottom_face);
-        faces.push(top_face);
-        faces.extend(side_faces);
         let shell = builder.shell(faces)?;
         let solid = builder.solid(shell, Vec::new())?;
         Ok((builder.finish()?, solid))
@@ -1297,25 +1291,21 @@ pub(crate) fn sphere_pair_boolean(
         Real::tau(),
     )?;
     let quarter = (Real::pi() / Real::from(2)).map_err(GeometryError::Numeric)?;
-    let vertices = (0..4)
-        .map(|index| full_circle.evaluate_real(&(&quarter * Real::from(index))))
-        .collect::<Result<Vec<_>, GeometryError>>()?
-        .into_iter()
-        .map(|point| builder.vertex((point).into()))
-        .collect::<Result<Vec<_>, BuildError>>()?;
+    let points = collect_geometry(
+        (0..4).map(|index| full_circle.evaluate_real(&(&quarter * Real::from(index)))),
+    )?;
+    let vertices = collect_geometry(points.into_iter().map(|point| builder.vertex(point.into())))?;
     let curve = builder.curve(full_circle)?;
-    let edges = (0..4)
-        .map(|index| {
-            let start = &quarter * Real::from(index as i32);
-            let end = &quarter * Real::from(index as i32 + 1);
-            builder.edge(
-                vertices[index],
-                vertices[(index + 1) % 4],
-                curve,
-                (ParameterDomain::new(start, end)?).into(),
-            )
-        })
-        .collect::<Result<Vec<_>, BuildError>>()?;
+    let edges = collect_geometry((0..4).map(|index| {
+        let start = &quarter * Real::from(index as i32);
+        let end = &quarter * Real::from(index as i32 + 1);
+        builder.edge(
+            vertices[index],
+            vertices[(index + 1) % 4],
+            curve,
+            (ParameterDomain::new(start, end)?).into(),
+        )
+    }))?;
 
     let (first_upper, first_orientation, second_upper, second_orientation) = match kind {
         CertifiedSpherePairKind::Union => {
@@ -1357,7 +1347,7 @@ pub(crate) fn sphere_pair_boolean(
         -1,
         &quarter,
     )?;
-    let shell = builder.shell(vec![first_face, second_face])?;
+    let shell = builder.shell(geometry_vec([first_face, second_face])?)?;
     let solid = builder.solid(shell, Vec::new())?;
     Ok((builder.finish()?, solid))
 }
@@ -1387,11 +1377,11 @@ fn spherical_cap_face(
         !increasing
     };
     let indices = if circle_increasing {
-        vec![0, 1, 2, 3]
+        [0, 1, 2, 3]
     } else {
-        vec![3, 2, 1, 0]
+        [3, 2, 1, 0]
     };
-    let mut uses = Vec::with_capacity(4);
+    let mut uses = reserved_geometry_buffer(4)?;
     for index in indices {
         let (direction, circle_start, circle_end) = if circle_increasing {
             (
@@ -1425,6 +1415,21 @@ fn spherical_cap_face(
     Ok(builder.face(surface, orientation, wire, Vec::new())?)
 }
 
+/// Stage the ordered faces of a solid without void shells. Release the
+/// construction buffers before validating the shell and publishing its
+/// model. Both stages use the same strict context and propagate failures.
+fn build_single_shell(
+    faces: impl FnOnce(&mut ArenaModelBuilder) -> Result<Vec<FaceId>, ConstructionError>,
+) -> Result<(ArenaModel, SolidId), ConstructionError> {
+    crate::context::strict(|| {
+        let mut builder = ArenaModelBuilder::new();
+        let faces = faces(&mut builder)?;
+        let shell = builder.shell(faces)?;
+        let solid = builder.solid(shell, Vec::new())?;
+        Ok((builder.finish()?, solid))
+    })
+}
+
 /// Builds a standard z-axis truncated cone with exact circular caps.
 ///
 /// The base lies at `z = 0`, the top at `z = height`, and
@@ -1434,7 +1439,7 @@ pub fn cone_frustum(
     top_radius: Real,
     height: Real,
 ) -> Result<(ArenaModel, SolidId), ConstructionError> {
-    crate::context::strict(|| {
+    build_single_shell(|builder| {
         require_increasing(&Real::zero(), &height, Axis::Z)?;
         require_frustum_radii(&base_radius, &top_radius)?;
         let radial_drop = &base_radius - &top_radius;
@@ -1455,9 +1460,7 @@ pub fn cone_frustum(
         );
         let top_center = Point3::new(Real::zero(), Real::zero(), &apex_height - &v_top * &cosine);
         let quarter = (Real::pi() / Real::from(2)).map_err(GeometryError::Numeric)?;
-        let angles = (0..4)
-            .map(|index| &quarter * Real::from(index))
-            .collect::<Vec<_>>();
+        let angles: [_; 4] = std::array::from_fn(|i| &quarter * Real::from(i as i32));
         let cone = Surface::cone(
             Point3::new(Real::zero(), Real::zero(), apex_height),
             Vector3::x(),
@@ -1465,14 +1468,13 @@ pub fn cone_frustum(
             -Vector3::z(),
             semi_angle,
         )?;
-        let mut builder = ArenaModelBuilder::new();
         let cone_surface = builder.surface(cone.clone())?;
         // Author every incidence in the cone's retained meridian frame. Rebuilding
         // the cap centers and radii from the nominal inputs asks a general Real
         // equality predicate to rediscover inverse-trigonometric identities.
         // Sharing these exact expressions lets topology validate by identity while
         // preserving the mathematically identical requested dimensions.
-        let mut points = Vec::with_capacity(8);
+        let mut points = reserved_geometry_buffer(8)?;
         for u in &angles {
             points.push(
                 bottom_center.clone() + Vector3::x() * (&bottom_radius * u.clone().cos())
@@ -1485,14 +1487,15 @@ pub fn cone_frustum(
                     - Vector3::y() * (&top_radius_on_cone * u.clone().sin()),
             );
         }
-        let vertices = points
-            .iter()
-            .cloned()
-            .map(|point| builder.vertex((point).into()))
-            .collect::<Result<Vec<_>, _>>()?;
+        let vertices = collect_geometry(
+            points
+                .iter()
+                .cloned()
+                .map(|point| builder.vertex((point).into())),
+        )?;
 
-        let mut bottom_edges = Vec::with_capacity(4);
-        let mut top_edges = Vec::with_capacity(4);
+        let mut bottom_edges = reserved_geometry_buffer(4)?;
+        let mut top_edges = reserved_geometry_buffer(4)?;
         for index in 0..4 {
             let next = (index + 1) % 4;
             let start = angles[index].clone();
@@ -1526,7 +1529,7 @@ pub fn cone_frustum(
                 (ParameterDomain::new(start, end)?).into(),
             )?);
         }
-        let mut generators = Vec::with_capacity(4);
+        let mut generators = reserved_geometry_buffer(4)?;
         for index in 0..4 {
             let curve = builder.curve(Curve3::line(
                 points[index].clone(),
@@ -1543,7 +1546,7 @@ pub fn cone_frustum(
         let center = CurvePoint2::new(Real::zero(), Real::zero());
         let bottom_surface =
             builder.surface(Surface::plane(bottom_center, Vector3::x(), Vector3::y())?)?;
-        let mut bottom_uses = Vec::with_capacity(4);
+        let mut bottom_uses = reserved_geometry_buffer(4)?;
         for index in 0..4 {
             let next = (index + 1) % 4;
             let pcurve = builder.pcurve(Pcurve::new(Curve2::from(
@@ -1572,7 +1575,7 @@ pub fn cone_frustum(
 
         let top_surface =
             builder.surface(Surface::plane(top_center, Vector3::x(), Vector3::y())?)?;
-        let mut top_uses = Vec::with_capacity(4);
+        let mut top_uses = reserved_geometry_buffer(4)?;
         for index in (0..4).rev() {
             let next = (index + 1) % 4;
             let pcurve = builder.pcurve(Pcurve::new(Curve2::from(
@@ -1594,7 +1597,7 @@ pub fn cone_frustum(
         let top_wire = builder.wire(top_uses)?;
         let top_face = builder.face(top_surface, Orientation::Forward, top_wire, Vec::new())?;
 
-        let mut side_faces = Vec::with_capacity(4);
+        let mut faces = capped_faces(bottom_face, top_face, 4)?;
         for index in 0..4 {
             let next = (index + 1) % 4;
             let u_start = angles[index].clone();
@@ -1629,7 +1632,7 @@ pub fn cone_frustum(
                     ParameterCorrespondence::identity(),
                 ),
             ];
-            let mut uses = Vec::with_capacity(4);
+            let mut uses = reserved_geometry_buffer(4)?;
             for (edge, direction, start, end, correspondence) in specs {
                 let pcurve = builder.pcurve(Pcurve::new(Curve2::from(
                     LineSeg2::try_new(start, end).map_err(GeometryError::from)?,
@@ -1637,13 +1640,9 @@ pub fn cone_frustum(
                 uses.push(builder.edge_use(edge, direction, pcurve, correspondence)?);
             }
             let wire = builder.wire(uses)?;
-            side_faces.push(builder.face(cone_surface, Orientation::Forward, wire, Vec::new())?);
+            faces.push(builder.face(cone_surface, Orientation::Forward, wire, Vec::new())?);
         }
-        let mut faces = vec![bottom_face, top_face];
-        faces.extend(side_faces);
-        let shell = builder.shell(faces)?;
-        let solid = builder.solid(shell, Vec::new())?;
-        Ok((builder.finish()?, solid))
+        Ok(faces)
     })
 }
 
@@ -1656,7 +1655,7 @@ pub fn torus(
     major_radius: Real,
     minor_radius: Real,
 ) -> Result<(ArenaModel, SolidId), ConstructionError> {
-    crate::context::strict(|| {
+    build_single_shell(|builder| {
         let surface = Surface::torus(
             Point3::origin(),
             Vector3::x(),
@@ -1666,25 +1665,23 @@ pub fn torus(
             minor_radius.clone(),
         )?;
         let quarter = (Real::pi() / Real::from(2)).map_err(GeometryError::Numeric)?;
-        let angles = (0..4)
-            .map(|index| &quarter * Real::from(index))
-            .collect::<Vec<_>>();
-        let mut builder = ArenaModelBuilder::new();
+        let angles: [_; 4] = std::array::from_fn(|i| &quarter * Real::from(i as i32));
         let surface_id = builder.surface(surface.clone())?;
-        let mut points = Vec::with_capacity(16);
+        let mut points = reserved_geometry_buffer(16)?;
         for u in &angles {
             for v in &angles {
                 points.push(surface.evaluate_real(&Point2::new(u.clone(), v.clone()))?);
             }
         }
-        let vertices = points
-            .iter()
-            .cloned()
-            .map(|point| builder.vertex((point).into()))
-            .collect::<Result<Vec<_>, _>>()?;
+        let vertices = collect_geometry(
+            points
+                .iter()
+                .cloned()
+                .map(|point| builder.vertex((point).into())),
+        )?;
         let index = |u: usize, v: usize| u * 4 + v;
 
-        let mut u_edges = Vec::with_capacity(16);
+        let mut u_edges = reserved_geometry_buffer(16)?;
         for u_index in 0..4 {
             let next_u = (u_index + 1) % 4;
             let u_start = angles[u_index].clone();
@@ -1709,7 +1706,7 @@ pub fn torus(
             }
         }
 
-        let mut v_edges = Vec::with_capacity(16);
+        let mut v_edges = reserved_geometry_buffer(16)?;
         for (u_index, u) in angles.iter().enumerate() {
             let radial = Vector3::x() * u.clone().cos() + Vector3::y() * u.clone().sin();
             let center = Point3::origin() + radial.clone() * &major_radius;
@@ -1734,7 +1731,7 @@ pub fn torus(
             }
         }
 
-        let mut faces = Vec::with_capacity(16);
+        let mut faces = reserved_geometry_buffer(16)?;
         for u_index in 0..4 {
             let next_u = (u_index + 1) % 4;
             let u_start = angles[u_index].clone();
@@ -1773,7 +1770,7 @@ pub fn torus(
                         ParameterCorrespondence::affine(-quarter.clone(), v_end.clone())?,
                     ),
                 ];
-                let mut uses = Vec::with_capacity(4);
+                let mut uses = reserved_geometry_buffer(4)?;
                 for (edge, direction, start, end, correspondence) in specs {
                     let pcurve = builder.pcurve(Pcurve::new(Curve2::from(
                         LineSeg2::try_new(start, end).map_err(GeometryError::from)?,
@@ -1784,9 +1781,7 @@ pub fn torus(
                 faces.push(builder.face(surface_id, Orientation::Forward, wire, Vec::new())?);
             }
         }
-        let shell = builder.shell(faces)?;
-        let solid = builder.solid(shell, Vec::new())?;
-        Ok((builder.finish()?, solid))
+        Ok(faces)
     })
 }
 
@@ -1803,9 +1798,15 @@ pub fn extrude_contour(
     z_max: Real,
 ) -> Result<(ArenaModel, SolidId), ConstructionError> {
     crate::context::strict(|| {
-        let (model, solids) =
-            extrude_contour_regions(&[(contour.clone(), Vec::new())], z_min, z_max)?;
-        Ok((model, solids[0]))
+        require_increasing(&z_min, &z_max, Axis::Z)?;
+        let mut builder = ArenaModelBuilder::new();
+        let solid = add_curve_path_region(
+            &mut builder,
+            &[curve_path_from_contour(&normalize_contour(contour, true)?)?],
+            z_min,
+            z_max,
+        )?;
+        Ok((builder.finish()?, solid))
     })
 }
 
@@ -1823,29 +1824,20 @@ pub fn extrude_contour_regions(
 ) -> Result<(ArenaModel, Vec<SolidId>), ConstructionError> {
     crate::context::strict(|| {
         require_increasing(&z_min, &z_max, Axis::Z)?;
-        let normalized = regions
-            .iter()
-            .map(|(outer, holes)| {
-                let outer = normalize_contour(outer, true)?;
-                let holes = holes
-                    .iter()
-                    .map(|hole| normalize_contour(hole, false))
-                    .collect::<Result<Vec<_>, _>>()?;
-                validate_contour_nesting(&outer, &holes)?;
-                Ok((outer, holes))
-            })
-            .collect::<Result<Vec<_>, ConstructionError>>()?;
+        let normalized = collect_geometry(regions.iter().map(|(outer, holes)| {
+            let outer = normalize_contour(outer, true)?;
+            let holes = collect_geometry(holes.iter().map(|hole| normalize_contour(hole, false)))?;
+            validate_contour_nesting(&outer, &holes)?;
+            Ok::<_, ConstructionError>((outer, holes))
+        }))?;
         let mut builder = ArenaModelBuilder::new();
         let mut solids = reserved_geometry_buffer(normalized.len())?;
         for (outer, holes) in normalized {
-            let mut loops = Vec::with_capacity(holes.len() + 1);
-            loops.push(curve_path_from_contour(&outer)?);
-            loops.extend(
-                holes
-                    .iter()
-                    .map(curve_path_from_contour)
-                    .collect::<Result<Vec<_>, _>>()?,
-            );
+            let loops = collect_geometry(
+                std::iter::once(&outer)
+                    .chain(&holes)
+                    .map(curve_path_from_contour),
+            )?;
             solids.push(add_curve_path_region(
                 &mut builder,
                 &loops,
@@ -1879,9 +1871,15 @@ pub fn extrude_path_region(
     z_max: Real,
 ) -> Result<(ArenaModel, SolidId), ConstructionError> {
     crate::context::strict(|| {
-        let (model, solids) =
-            extrude_path_regions(&[(outer.clone(), holes.to_vec())], z_min, z_max)?;
-        Ok((model, solids[0]))
+        require_increasing(&z_min, &z_max, Axis::Z)?;
+        let mut builder = ArenaModelBuilder::new();
+        let solid = add_curve_path_region(
+            &mut builder,
+            &normalized_extrusion_paths(outer, holes)?,
+            z_min,
+            z_max,
+        )?;
+        Ok((builder.finish()?, solid))
     })
 }
 
@@ -1899,24 +1897,14 @@ pub fn extrude_path_regions(
 ) -> Result<(ArenaModel, Vec<SolidId>), ConstructionError> {
     crate::context::strict(|| {
         require_increasing(&z_min, &z_max, Axis::Z)?;
-        let normalized = regions
-            .iter()
-            .map(|(outer, holes)| {
-                let outer = normalize_planar_path(outer, true)?;
-                let holes = holes
-                    .iter()
-                    .map(|hole| normalize_planar_path(hole, false))
-                    .collect::<Result<Vec<_>, _>>()?;
-                validate_planar_path_nesting(&outer, &holes)?;
-                Ok((outer, holes))
-            })
-            .collect::<Result<Vec<_>, ConstructionError>>()?;
+        let normalized = collect_geometry(
+            regions
+                .iter()
+                .map(|(outer, holes)| normalized_extrusion_paths(outer, holes)),
+        )?;
         let mut builder = ArenaModelBuilder::new();
         let mut solids = reserved_geometry_buffer(normalized.len())?;
-        for (outer, holes) in normalized {
-            let mut loops = Vec::with_capacity(holes.len() + 1);
-            loops.push(outer);
-            loops.extend(holes);
+        for loops in normalized {
             solids.push(add_curve_path_region(
                 &mut builder,
                 &loops,
@@ -1953,16 +1941,18 @@ pub(crate) fn extrude_curve_region(
             let [material] = native.material_contours() else {
                 return Err(ConstructionError::UnsupportedPlanarProfile);
             };
-            std::iter::once(material)
-                .chain(native.hole_contours())
-                .map(|contour| contour.segments().iter().map(curve2_from_segment).collect())
-                .collect::<Vec<_>>()
+            collect_geometry(
+                std::iter::once(material)
+                    .chain(native.hole_contours())
+                    .map(contour_curves),
+            )?
         } else {
-            component
-                .boundary_loops()
-                .iter()
-                .map(|boundary| persistent_extrusion_curves(boundary.curves()))
-                .collect::<Result<Vec<_>, _>>()?
+            collect_geometry(
+                component
+                    .boundary_loops()
+                    .iter()
+                    .map(|boundary| persistent_extrusion_curves(boundary.curves())),
+            )?
         };
         let area =
             match crate::error::classified(component.signed_area()).map_err(GeometryError::from)? {
@@ -1985,10 +1975,18 @@ pub(crate) fn extrude_curve_region(
     Ok((builder.finish()?, solids))
 }
 
+/// Reserve one native curve per segment, preserving the authored
+/// traversal and any source restrictions on the line or arc.
+fn contour_curves(contour: &Contour2) -> Result<Vec<Curve2>, GeometryError> {
+    let mut curves = reserved_geometry_buffer(contour.segments().len())?;
+    curves.extend(contour.segments().iter().map(curve2_from_segment));
+    Ok(curves)
+}
+
 /// Copy a closed line and arc cycle into native path order. Recheck path
 /// junctions and preserve any failure.
 fn curve_path_from_contour(contour: &Contour2) -> Result<CurvePath2, ConstructionError> {
-    CurvePath2::try_new(contour.segments().iter().map(curve2_from_segment).collect())
+    CurvePath2::try_new(contour_curves(contour)?)
         .map_err(GeometryError::from)
         .map_err(Into::into)
 }
@@ -1996,7 +1994,8 @@ fn curve_path_from_contour(contour: &Contour2) -> Result<CurvePath2, Constructio
 /// Check connectivity, self-contact and signed area before choosing
 /// traversal. A single circular arc can close around a disk. Reject empty
 /// input and a lone line. When reversing, reverse both the segment order
-/// and each traversal. Undecided area signs propagate.
+/// and each traversal. Keep the input fill rule in either orientation.
+/// An undecided area or refused segment array stops the lift.
 fn normalize_contour(
     contour: &Contour2,
     counterclockwise: bool,
@@ -2032,18 +2031,14 @@ fn normalize_contour(
         }
     };
     if reverse {
-        Contour2::try_new(
-            contour
-                .segments()
-                .iter()
-                .rev()
-                .map(Segment2::reversed)
-                .collect(),
+        let mut segments = reserved_geometry_buffer(contour.segments().len())?;
+        segments.extend(contour.segments().iter().rev().map(Segment2::reversed));
+        Ok(
+            Contour2::try_new_with_fill_rule(segments, contour.fill_rule())
+                .map_err(GeometryError::from)?,
         )
-        .map_err(GeometryError::from)
-        .map_err(ConstructionError::from)
     } else {
-        Ok(contour.clone())
+        Ok(resolve_planar_classification(contour.try_clone())?)
     }
 }
 
@@ -2106,6 +2101,20 @@ fn validate_contour_nesting(outer: &Contour2, holes: &[Contour2]) -> Result<(), 
     Ok(())
 }
 
+/// Keep the exterior first and every hole in input order. Establish
+/// orientation and strict nesting before lifting a path to either cap.
+fn normalized_extrusion_paths(
+    outer: &CurvePath2,
+    holes: &[CurvePath2],
+) -> Result<Vec<CurvePath2>, ConstructionError> {
+    let loops = collect_geometry(
+        std::iter::once(normalize_planar_path(outer, true))
+            .chain(holes.iter().map(|hole| normalize_planar_path(hole, false))),
+    )?;
+    validate_planar_path_nesting(&loops[0], &loops[1..])?;
+    Ok(loops)
+}
+
 /// Choose persistent carriers for one normalized outer loop and its
 /// clockwise holes. Stage the solid only if every loop lifts exactly. The
 /// builder must recover the solid certificate from the walls and caps.
@@ -2115,11 +2124,50 @@ fn add_curve_path_region(
     z_min: Real,
     z_max: Real,
 ) -> Result<SolidId, ConstructionError> {
-    let loop_curves = loops
-        .iter()
-        .map(|path| persistent_extrusion_curves(path.curves()))
-        .collect::<Result<Vec<_>, _>>()?;
+    let loop_curves = collect_geometry(
+        loops
+            .iter()
+            .map(|path| persistent_extrusion_curves(path.curves())),
+    )?;
     add_persistent_curve_region(builder, &loop_curves, z_min, z_max, None)
+}
+
+/// Lay out consecutive loops in one index space, retaining a distinct
+/// wrap point for each exterior or hole. No two loops share an edge slot.
+fn loop_layout<T>(loops: &[Vec<T>]) -> Result<(Vec<usize>, usize), GeometryError> {
+    let mut offsets = reserved_geometry_buffer(loops.len())?;
+    let mut count = 0_usize;
+    for profile in loops {
+        offsets.push(count);
+        count = count
+            .checked_add(profile.len())
+            .ok_or(GeometryError::Numeric(hyperreal::Problem::OutOfRange))?;
+    }
+    Ok((offsets, count))
+}
+
+/// A capped shell has one lower and one upper face in addition to the walls.
+fn shell_faces(walls: usize) -> Result<Vec<FaceId>, GeometryError> {
+    let count = walls
+        .checked_add(2)
+        .ok_or(GeometryError::Numeric(hyperreal::Problem::OutOfRange))?;
+    reserved_geometry_buffer(count)
+}
+
+/// Keep the two caps first and leave room for all walls in traversal order.
+fn capped_faces(lower: FaceId, upper: FaceId, walls: usize) -> Result<Vec<FaceId>, GeometryError> {
+    let mut faces = shell_faces(walls)?;
+    faces.extend([lower, upper]);
+    Ok(faces)
+}
+
+/// Take the exterior separately so a cap without holes needs no wire
+/// array. A later failure discards the staged cap with its builder.
+fn cap_wires(
+    mut wires: impl Iterator<Item = Result<crate::WireId, ConstructionError>>,
+) -> Result<(crate::WireId, Vec<crate::WireId>), ConstructionError> {
+    let outer = wires.next().ok_or(ConstructionError::ProfileTooSmall)??;
+    Ok((outer, collect_geometry(wires)?))
 }
 
 /// Lift nonempty, simple, consistently wound loops to two increasing
@@ -2137,22 +2185,15 @@ fn add_persistent_curve_region(
     z_max: Real,
     curve_region: Option<(CurveRegion2, Option<Real>)>,
 ) -> Result<SolidId, ConstructionError> {
-    let loop_offsets = loop_curves
-        .iter()
-        .scan(0_usize, |offset, curves| {
-            let current = *offset;
-            *offset += curves.len();
-            Some(current)
-        })
-        .collect::<Vec<_>>();
-    let count = loop_curves.iter().map(Vec::len).sum::<usize>();
-    let mut next_indices = vec![0_usize; count];
+    let (loop_offsets, count) = loop_layout(loop_curves)?;
+    let mut next_indices = reserved_geometry_buffer(count)?;
     for (curves, offset) in loop_curves.iter().zip(&loop_offsets) {
         for local in 0..curves.len() {
-            next_indices[offset + local] = offset + (local + 1) % curves.len();
+            next_indices.push(offset + (local + 1) % curves.len());
         }
     }
-    let curves = loop_curves.iter().flatten().cloned().collect::<Vec<_>>();
+    let mut curves = reserved_geometry_buffer(count)?;
+    curves.extend(loop_curves.iter().flatten().cloned());
     // Reuse the planar owner's represented endpoints and their scalar facts.
     // Reevaluating an equivalent spatial spline can replace named/rational
     // coefficients by larger opaque expressions during subsequent slab cuts.
@@ -2191,14 +2232,10 @@ fn add_persistent_curve_region(
             None => curve.point_at(curve.domain().start()),
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let vertices = points
-        .iter()
-        .cloned()
-        .map(|point| builder.vertex(point))
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut bottom_edges = Vec::with_capacity(count);
-    let mut top_edges = Vec::with_capacity(count);
-    let mut domains = Vec::with_capacity(count);
+    let vertices = collect_geometry(points.iter().cloned().map(|point| builder.vertex(point)))?;
+    let mut bottom_edges = reserved_geometry_buffer(count)?;
+    let mut top_edges = reserved_geometry_buffer(count)?;
+    let mut domains = reserved_geometry_buffer(count)?;
     for index in 0..count {
         let next = next_indices[index];
         let bottom_curve = &bottom_curves[index];
@@ -2223,7 +2260,7 @@ fn add_persistent_curve_region(
         )?);
         domains.push(domain);
     }
-    let mut axial_edges = Vec::with_capacity(count);
+    let mut axial_edges = reserved_geometry_buffer(count)?;
     for index in 0..count {
         let curve = builder.curve(Curve3::translation(
             points[index].clone(),
@@ -2242,32 +2279,34 @@ fn add_persistent_curve_region(
         Vector3::x(),
         Vector3::y(),
     )?)?;
-    let mut bottom_wires = Vec::with_capacity(loop_curves.len());
-    for (loop_curves, offset) in loop_curves.iter().zip(&loop_offsets) {
-        let mut uses = Vec::with_capacity(loop_curves.len());
-        for local in (0..loop_curves.len()).rev() {
-            let index = offset + local;
-            let pcurve = builder.pcurve(Pcurve::new(
-                curves[index].reversed().map_err(GeometryError::from)?,
-            ))?;
-            let correspondence = planar_curve_correspondence(&curves[index], Direction::Reversed)?;
-            uses.push(builder.edge_use_with_image_certificate(
-                bottom_edges[index],
-                Direction::Reversed,
-                pcurve,
-                correspondence,
-                true,
-            )?);
-        }
-        // Every caller has already certified these profile loops, either by
-        // the explicit path validators or by an authoritative CurveRegion2.
-        bottom_wires.push(builder.wire_with_simplicity_certificate(uses, true)?);
-    }
+    let (bottom_outer, bottom_wires) = cap_wires(loop_curves.iter().zip(&loop_offsets).map(
+        |(loop_curves, offset)| {
+            let mut uses = reserved_geometry_buffer(loop_curves.len())?;
+            for local in (0..loop_curves.len()).rev() {
+                let index = offset + local;
+                let pcurve = builder.pcurve(Pcurve::new(
+                    curves[index].reversed().map_err(GeometryError::from)?,
+                ))?;
+                let correspondence =
+                    planar_curve_correspondence(&curves[index], Direction::Reversed)?;
+                uses.push(builder.edge_use_with_image_certificate(
+                    bottom_edges[index],
+                    Direction::Reversed,
+                    pcurve,
+                    correspondence,
+                    true,
+                )?);
+            }
+            // Every caller has already certified these profile loops, either by
+            // the explicit path validators or by an authoritative CurveRegion2.
+            Ok(builder.wire_with_simplicity_certificate(uses, true)?)
+        },
+    ))?;
     let bottom_face = builder.face(
         bottom_surface,
         Orientation::Reversed,
-        bottom_wires[0],
-        bottom_wires[1..].to_vec(),
+        bottom_outer,
+        bottom_wires,
     )?;
 
     let top_surface = builder.surface(Surface::plane(
@@ -2275,31 +2314,27 @@ fn add_persistent_curve_region(
         Vector3::x(),
         Vector3::y(),
     )?)?;
-    let mut top_wires = Vec::with_capacity(loop_curves.len());
-    for (loop_curves, offset) in loop_curves.iter().zip(&loop_offsets) {
-        let mut uses = Vec::with_capacity(loop_curves.len());
-        for local in 0..loop_curves.len() {
-            let index = offset + local;
-            let pcurve = builder.pcurve(Pcurve::new(curves[index].clone()))?;
-            uses.push(builder.edge_use_with_image_certificate(
-                top_edges[index],
-                Direction::Forward,
-                pcurve,
-                planar_curve_correspondence(&curves[index], Direction::Forward)?,
-                true,
-            )?);
-        }
-        top_wires.push(builder.wire_with_simplicity_certificate(uses, true)?);
-    }
-    let top_face = builder.face(
-        top_surface,
-        Orientation::Forward,
-        top_wires[0],
-        top_wires[1..].to_vec(),
-    )?;
+    let (top_outer, top_wires) = cap_wires(loop_curves.iter().zip(&loop_offsets).map(
+        |(loop_curves, offset)| {
+            let mut uses = reserved_geometry_buffer(loop_curves.len())?;
+            for local in 0..loop_curves.len() {
+                let index = offset + local;
+                let pcurve = builder.pcurve(Pcurve::new(curves[index].clone()))?;
+                uses.push(builder.edge_use_with_image_certificate(
+                    top_edges[index],
+                    Direction::Forward,
+                    pcurve,
+                    planar_curve_correspondence(&curves[index], Direction::Forward)?,
+                    true,
+                )?);
+            }
+            Ok(builder.wire_with_simplicity_certificate(uses, true)?)
+        },
+    ))?;
+    let top_face = builder.face(top_surface, Orientation::Forward, top_outer, top_wires)?;
 
     let height = &z_max - &z_min;
-    let mut side_faces = Vec::with_capacity(count);
+    let mut faces = capped_faces(bottom_face, top_face, count)?;
     for index in 0..count {
         let next = next_indices[index];
         let domain = &domains[index];
@@ -2329,7 +2364,7 @@ fn add_persistent_curve_region(
             let u_offset = -&carrier.u_offset * &u_scale;
             let v_scale =
                 (Real::one() / (&height * &carrier.v_scale)).map_err(GeometryError::Numeric)?;
-            let mut uses = Vec::with_capacity(4);
+            let mut uses = reserved_geometry_buffer(4)?;
             for (i, (edge, direction, axis, scale, offset)) in [
                 (
                     bottom_edges[index],
@@ -2376,7 +2411,7 @@ fn add_persistent_curve_region(
                 )?);
             }
             let wire = builder.wire_with_simplicity_certificate(uses, true)?;
-            side_faces.push(builder.face(surface, carrier.orientation, wire, Vec::new())?);
+            faces.push(builder.face(surface, carrier.orientation, wire, Vec::new())?);
             continue;
         };
         // Each joint has one representation in this wall's UV chart.
@@ -2413,7 +2448,7 @@ fn add_persistent_curve_region(
                 ParameterCorrespondence::affine(-Real::one(), Real::one())?,
             ),
         ];
-        let mut uses = Vec::with_capacity(4);
+        let mut uses = reserved_geometry_buffer(4)?;
         for (i, (edge, direction, correspondence)) in specs.into_iter().enumerate() {
             let pcurve = builder.pcurve(Pcurve::new(Curve2::from(
                 LineSeg2::try_new(corners[i].clone(), corners[(i + 1) % 4].clone())
@@ -2428,10 +2463,8 @@ fn add_persistent_curve_region(
             )?);
         }
         let wire = builder.wire_with_simplicity_certificate(uses, true)?;
-        side_faces.push(builder.face(surface, carrier.orientation, wire, Vec::new())?);
+        faces.push(builder.face(surface, carrier.orientation, wire, Vec::new())?);
     }
-    let mut faces = vec![bottom_face, top_face];
-    faces.extend(side_faces);
     let shell = builder.shell(faces)?;
     let solid = if let Some((region, area)) = curve_region {
         // The region remains authoritative for set membership and provenance.
@@ -2645,10 +2678,9 @@ pub fn revolve_region(
         let mut builder = ArenaModelBuilder::new();
         let outer_shell =
             add_normalized_revolution_shell(&mut builder, &outer, ShellDirection::Outward)?;
-        let voids = holes
-            .iter()
-            .map(|hole| add_normalized_revolution_shell(&mut builder, hole, ShellDirection::Inward))
-            .collect::<Result<Vec<_>, _>>()?;
+        let voids = collect_geometry(holes.iter().map(|hole| {
+            add_normalized_revolution_shell(&mut builder, hole, ShellDirection::Inward)
+        }))?;
         let solid = builder.solid(outer_shell, voids)?;
         Ok((builder.finish()?, solid))
     })
@@ -2713,10 +2745,7 @@ pub fn revolve_path_region(
 ) -> Result<(ArenaModel, SolidId), ConstructionError> {
     crate::context::strict(|| {
         let outer = normalize_revolution_path(outer)?;
-        let holes = holes
-            .iter()
-            .map(normalize_revolution_path)
-            .collect::<Result<Vec<_>, _>>()?;
+        let holes = collect_geometry(holes.iter().map(normalize_revolution_path))?;
         let mut builder = ArenaModelBuilder::new();
         let solid = revolution::add_normalized_region(&mut builder, &outer, &holes)?;
         Ok((builder.finish()?, solid))
@@ -2730,20 +2759,14 @@ pub fn revolve_contour_region(
 ) -> Result<(ArenaModel, SolidId), ConstructionError> {
     crate::context::strict(|| {
         let outer = normalize_revolution_contour(outer)?;
-        let holes = holes
-            .iter()
-            .map(normalize_revolution_contour)
-            .collect::<Result<Vec<_>, _>>()?;
+        let holes = collect_geometry(holes.iter().map(normalize_revolution_contour))?;
         validate_contour_nesting(&outer, &holes)?;
         let mut builder = ArenaModelBuilder::new();
         let outer_shell =
             add_normalized_contour_revolution_shell(&mut builder, &outer, ShellDirection::Outward)?;
-        let voids = holes
-            .iter()
-            .map(|hole| {
-                add_normalized_contour_revolution_shell(&mut builder, hole, ShellDirection::Inward)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let voids = collect_geometry(holes.iter().map(|hole| {
+            add_normalized_contour_revolution_shell(&mut builder, hole, ShellDirection::Inward)
+        }))?;
         let solid = builder.solid(outer_shell, voids)?;
         Ok((builder.finish()?, solid))
     })
@@ -2994,13 +3017,7 @@ fn sweep_rational_bezier_frame_region(
             }
         };
 
-    let count = loops.iter().map(Vec::len).sum::<usize>();
-    let mut loop_offsets = Vec::with_capacity(loops.len());
-    let mut offset_index = 0;
-    for profile in &loops {
-        loop_offsets.push(offset_index);
-        offset_index += profile.len();
-    }
+    let (loop_offsets, count) = loop_layout(&loops)?;
     let path_start = origins[0].clone();
     let path_end = origins[origins.len() - 1].clone();
     let lower_u = u_axes[0].clone();
@@ -3021,19 +3038,21 @@ fn sweep_rational_bezier_frame_region(
         .collect::<Vec<_>>();
 
     let mut builder = ArenaModelBuilder::new();
-    let lower_vertices = lower_points
-        .iter()
-        .cloned()
-        .map(|point| builder.vertex((point).into()))
-        .collect::<Result<Vec<_>, _>>()?;
-    let upper_vertices = upper_points
-        .iter()
-        .cloned()
-        .map(|point| builder.vertex((point).into()))
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut lower_edges = Vec::with_capacity(count);
-    let mut upper_edges = Vec::with_capacity(count);
-    let mut path_edges = Vec::with_capacity(count);
+    let lower_vertices = collect_geometry(
+        lower_points
+            .iter()
+            .cloned()
+            .map(|point| builder.vertex((point).into())),
+    )?;
+    let upper_vertices = collect_geometry(
+        upper_points
+            .iter()
+            .cloned()
+            .map(|point| builder.vertex((point).into())),
+    )?;
+    let mut lower_edges = reserved_geometry_buffer(count)?;
+    let mut upper_edges = reserved_geometry_buffer(count)?;
+    let mut path_edges = reserved_geometry_buffer(count)?;
     for (profile, profile_offset) in loops.iter().zip(&loop_offsets) {
         for local in 0..profile.len() {
             let index = profile_offset + local;
@@ -3086,26 +3105,26 @@ fn sweep_rational_bezier_frame_region(
         lower_u.clone(),
         lower_v.clone(),
     )?)?;
-    let mut lower_wires = Vec::with_capacity(loops.len());
-    for (profile, profile_offset) in loops.iter().zip(&loop_offsets) {
-        let mut lower_uses = Vec::with_capacity(profile.len());
-        for local in (0..profile.len()).rev() {
-            let index = profile_offset + local;
-            let next = (local + 1) % profile.len();
-            let pcurve = builder.pcurve(Pcurve::new(Curve2::from(
-                LineSeg2::try_new(curve_point(&profile[next]), curve_point(&profile[local]))
-                    .map_err(GeometryError::from)?,
-            )))?;
-            lower_uses.push(builder.edge_use(
-                lower_edges[index],
-                Direction::Reversed,
-                pcurve,
-                ParameterCorrespondence::affine(-Real::one(), Real::one())?,
-            )?);
-        }
-        lower_wires.push(builder.wire(lower_uses)?);
-    }
-    let lower_outer = lower_wires.remove(0);
+    let (lower_outer, lower_wires) = cap_wires(loops.iter().zip(&loop_offsets).map(
+        |(profile, profile_offset)| {
+            let mut lower_uses = reserved_geometry_buffer(profile.len())?;
+            for local in (0..profile.len()).rev() {
+                let index = profile_offset + local;
+                let next = (local + 1) % profile.len();
+                let pcurve = builder.pcurve(Pcurve::new(Curve2::from(
+                    LineSeg2::try_new(curve_point(&profile[next]), curve_point(&profile[local]))
+                        .map_err(GeometryError::from)?,
+                )))?;
+                lower_uses.push(builder.edge_use(
+                    lower_edges[index],
+                    Direction::Reversed,
+                    pcurve,
+                    ParameterCorrespondence::affine(-Real::one(), Real::one())?,
+                )?);
+            }
+            Ok(builder.wire(lower_uses)?)
+        },
+    ))?;
     let lower_face = builder.face(
         lower_surface,
         Orientation::Reversed,
@@ -3115,26 +3134,26 @@ fn sweep_rational_bezier_frame_region(
 
     let upper_surface =
         builder.surface(Surface::plane(path_end, upper_u.clone(), upper_v.clone())?)?;
-    let mut upper_wires = Vec::with_capacity(loops.len());
-    for (profile, profile_offset) in loops.iter().zip(&loop_offsets) {
-        let mut upper_uses = Vec::with_capacity(profile.len());
-        for local in 0..profile.len() {
-            let index = profile_offset + local;
-            let next = (local + 1) % profile.len();
-            let pcurve = builder.pcurve(Pcurve::new(Curve2::from(
-                LineSeg2::try_new(curve_point(&profile[local]), curve_point(&profile[next]))
-                    .map_err(GeometryError::from)?,
-            )))?;
-            upper_uses.push(builder.edge_use(
-                upper_edges[index],
-                Direction::Forward,
-                pcurve,
-                ParameterCorrespondence::identity(),
-            )?);
-        }
-        upper_wires.push(builder.wire(upper_uses)?);
-    }
-    let upper_outer = upper_wires.remove(0);
+    let (upper_outer, upper_wires) = cap_wires(loops.iter().zip(&loop_offsets).map(
+        |(profile, profile_offset)| {
+            let mut upper_uses = reserved_geometry_buffer(profile.len())?;
+            for local in 0..profile.len() {
+                let index = profile_offset + local;
+                let next = (local + 1) % profile.len();
+                let pcurve = builder.pcurve(Pcurve::new(Curve2::from(
+                    LineSeg2::try_new(curve_point(&profile[local]), curve_point(&profile[next]))
+                        .map_err(GeometryError::from)?,
+                )))?;
+                upper_uses.push(builder.edge_use(
+                    upper_edges[index],
+                    Direction::Forward,
+                    pcurve,
+                    ParameterCorrespondence::identity(),
+                )?);
+            }
+            Ok(builder.wire(upper_uses)?)
+        },
+    ))?;
     let upper_face = builder.face(
         upper_surface,
         Orientation::Forward,
@@ -3176,7 +3195,7 @@ fn sweep_rational_bezier_frame_region(
     } else {
         None
     };
-    let mut faces = vec![lower_face, upper_face];
+    let mut faces = capped_faces(lower_face, upper_face, count)?;
     for (profile, profile_offset) in loops.iter().zip(&loop_offsets) {
         for local in 0..profile.len() {
             let index = profile_offset + local;
@@ -3212,7 +3231,7 @@ fn sweep_rational_bezier_frame_region(
                 (upper_edges[index], Direction::Reversed, 2, 3),
                 (path_edges[index], Direction::Reversed, 3, 0),
             ];
-            let mut uses = Vec::with_capacity(4);
+            let mut uses = reserved_geometry_buffer(4)?;
             for (edge, direction, start, end) in specs {
                 let pcurve = if let Some(progress) = &straight_pcurves
                     && (start == 1 || start == 3)
@@ -3469,7 +3488,7 @@ fn place_linear_sweep(
 /// positive throughout its span. A negative mixed term is allowed when
 /// the minimum is still positive. Even isolated flattening fails the test.
 pub fn loft(sections: &[LoftSection]) -> Result<(ArenaModel, SolidId), ConstructionError> {
-    crate::context::strict(|| {
+    build_single_shell(|builder| {
         if sections.len() < 2 {
             return Err(ConstructionError::LoftNeedsAtLeastTwoSections);
         }
@@ -3496,10 +3515,9 @@ pub fn loft(sections: &[LoftSection]) -> Result<(ArenaModel, SolidId), Construct
             })
             .collect::<Result<Vec<_>, ConstructionError>>()?;
 
-        let mut builder = ArenaModelBuilder::new();
-        let mut vertices = Vec::with_capacity(sections.len());
+        let mut vertices = reserved_geometry_buffer(sections.len())?;
         for (section, profile) in sections.iter().zip(&profiles) {
-            let mut ring = Vec::with_capacity(count);
+            let mut ring = reserved_geometry_buffer(count)?;
             for point in profile {
                 ring.push(builder.vertex(
                     (Point3::new(point.x.clone(), point.y.clone(), section.z.clone())).into(),
@@ -3508,9 +3526,9 @@ pub fn loft(sections: &[LoftSection]) -> Result<(ArenaModel, SolidId), Construct
             vertices.push(ring);
         }
 
-        let mut rings = Vec::with_capacity(sections.len());
+        let mut rings = reserved_geometry_buffer(sections.len())?;
         for (section_index, profile) in profiles.iter().enumerate() {
-            let mut ring = Vec::with_capacity(count);
+            let mut ring = reserved_geometry_buffer(count)?;
             for index in 0..count {
                 let next = (index + 1) % count;
                 let curve = builder.curve(Curve3::line(
@@ -3535,9 +3553,9 @@ pub fn loft(sections: &[LoftSection]) -> Result<(ArenaModel, SolidId), Construct
             rings.push(ring);
         }
 
-        let mut connectors = Vec::with_capacity(sections.len() - 1);
+        let mut connectors = reserved_geometry_buffer(sections.len() - 1)?;
         for span in 0..sections.len() - 1 {
-            let mut span_connectors = Vec::with_capacity(count);
+            let mut span_connectors = reserved_geometry_buffer(count)?;
             for index in 0..count {
                 let curve = builder.curve(Curve3::line(
                     Point3::new(
@@ -3568,9 +3586,9 @@ pub fn loft(sections: &[LoftSection]) -> Result<(ArenaModel, SolidId), Construct
                 Vector3::y(),
             )?)
         };
-        let bottom_surface = cap_surface(&mut builder, &sections[0].z)?;
-        let top_surface = cap_surface(&mut builder, &sections[sections.len() - 1].z)?;
-        let mut bottom_uses = Vec::with_capacity(count);
+        let bottom_surface = cap_surface(builder, &sections[0].z)?;
+        let top_surface = cap_surface(builder, &sections[sections.len() - 1].z)?;
+        let mut bottom_uses = reserved_geometry_buffer(count)?;
         for index in (0..count).rev() {
             let next = (index + 1) % count;
             let pcurve = builder.pcurve(Pcurve::new(Curve2::from(
@@ -3594,7 +3612,7 @@ pub fn loft(sections: &[LoftSection]) -> Result<(ArenaModel, SolidId), Construct
             bottom_wire,
             Vec::new(),
         )?;
-        let mut top_uses = Vec::with_capacity(count);
+        let mut top_uses = reserved_geometry_buffer(count)?;
         let top = profiles.len() - 1;
         for index in 0..count {
             let next = (index + 1) % count;
@@ -3615,7 +3633,10 @@ pub fn loft(sections: &[LoftSection]) -> Result<(ArenaModel, SolidId), Construct
         let top_wire = builder.wire(top_uses)?;
         let top_face = builder.face(top_surface, Orientation::Forward, top_wire, Vec::new())?;
 
-        let mut faces = vec![bottom_face, top_face];
+        let walls = count
+            .checked_mul(sections.len() - 1)
+            .ok_or(GeometryError::Numeric(hyperreal::Problem::OutOfRange))?;
+        let mut faces = capped_faces(bottom_face, top_face, walls)?;
         for span in 0..sections.len() - 1 {
             for index in 0..count {
                 let next = (index + 1) % count;
@@ -3665,7 +3686,7 @@ pub fn loft(sections: &[LoftSection]) -> Result<(ArenaModel, SolidId), Construct
                     (rings[span + 1][index], Direction::Reversed, 2, 3),
                     (connectors[span][index], Direction::Reversed, 3, 0),
                 ];
-                let mut uses = Vec::with_capacity(4);
+                let mut uses = reserved_geometry_buffer(4)?;
                 for (edge, direction, start, end) in side_specs {
                     let pcurve = builder.pcurve(Pcurve::new(Curve2::from(
                         LineSeg2::try_new(
@@ -3690,9 +3711,7 @@ pub fn loft(sections: &[LoftSection]) -> Result<(ArenaModel, SolidId), Construct
                 faces.push(builder.face(side_surface, Orientation::Forward, wire, Vec::new())?);
             }
         }
-        let shell = builder.shell(faces)?;
-        let solid = builder.solid(shell, Vec::new())?;
-        Ok((builder.finish()?, solid))
+        Ok(faces)
     })
 }
 
@@ -4317,11 +4336,8 @@ fn add_planar_path_wire(
                 .map(Into::into)
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let vertices = points
-        .into_iter()
-        .map(|point| builder.vertex(point))
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut uses = Vec::with_capacity(curves.len());
+    let vertices = collect_geometry(points.into_iter().map(|point| builder.vertex(point)))?;
+    let mut uses = reserved_geometry_buffer(curves.len())?;
     for (index, (pcurve, spatial)) in curves.into_iter().zip(spatial_curves).enumerate() {
         let domain = spatial.domain().clone();
         let curve = builder.curve(spatial)?;
@@ -4654,10 +4670,9 @@ fn add_normalized_curve_path_revolution_shell(
     }
     let curves = profile.curves();
     let quarter = (Real::pi() / Real::from(2)).map_err(GeometryError::Numeric)?;
-    let angles = (0..4)
-        .map(|index| &quarter * Real::from(index))
-        .collect::<Vec<_>>();
-    let mut points = Vec::with_capacity(curves.len() * 4);
+    let angles: [_; 4] = std::array::from_fn(|i| &quarter * Real::from(i as i32));
+    let count = revolution::quarter_count(curves.len())?;
+    let mut points = reserved_geometry_buffer(count)?;
     for curve in curves {
         for angle in &angles {
             points.push(Point3::new(
@@ -4679,15 +4694,16 @@ fn add_normalized_curve_path_revolution_shell(
             ));
         }
     }
-    let vertices = points
-        .iter()
-        .cloned()
-        .map(|point| builder.vertex((point).into()))
-        .collect::<Result<Vec<_>, _>>()?;
+    let vertices = collect_geometry(
+        points
+            .iter()
+            .cloned()
+            .map(|point| builder.vertex((point).into())),
+    )?;
     let vertex =
         |profile_index: usize, angle_index: usize| vertices[profile_index * 4 + angle_index];
 
-    let mut circles = vec![Vec::with_capacity(4); curves.len()];
+    let mut circles = reserved_geometry_buffer(count)?;
     for (profile_index, curve) in curves.iter().enumerate() {
         for angle_index in 0..4 {
             let next_angle = (angle_index + 1) % 4;
@@ -4713,7 +4729,7 @@ fn add_normalized_curve_path_revolution_shell(
                 start.clone(),
                 end.clone(),
             )?)?;
-            circles[profile_index].push(builder.edge(
+            circles.push(builder.edge(
                 vertex(profile_index, angle_index),
                 vertex(profile_index, next_angle),
                 circle,
@@ -4722,18 +4738,15 @@ fn add_normalized_curve_path_revolution_shell(
         }
     }
 
-    let mut meridians = vec![Vec::with_capacity(4); curves.len()];
-    let mut profile_curves = Vec::with_capacity(curves.len());
-    let mut domains = Vec::with_capacity(curves.len());
+    let mut meridians = reserved_geometry_buffer(count)?;
+    let mut profiles = reserved_geometry_buffer(curves.len())?;
     for (profile_index, curve) in curves.iter().enumerate() {
         let next_profile = (profile_index + 1) % curves.len();
-        let (profile_curve, domain) = spatial_revolution_curve(curve, &Real::zero())?;
-        profile_curves.push(profile_curve);
-        domains.push(domain);
+        profiles.push(spatial_revolution_curve(curve, &Real::zero())?);
         for (angle_index, angle) in angles.iter().enumerate() {
             let (meridian, curve_domain) = spatial_revolution_curve(curve, angle)?;
             let meridian = builder.curve(meridian)?;
-            meridians[profile_index].push(builder.edge(
+            meridians.push(builder.edge(
                 vertex(profile_index, angle_index),
                 vertex(next_profile, angle_index),
                 meridian,
@@ -4742,86 +4755,7 @@ fn add_normalized_curve_path_revolution_shell(
         }
     }
 
-    let mut faces = Vec::with_capacity(curves.len() * 4);
-    for profile_index in 0..curves.len() {
-        let next_profile = (profile_index + 1) % curves.len();
-        let surface = builder.surface(Surface::revolution(
-            profile_curves[profile_index].clone(),
-            Point3::origin(),
-            Vector3::z(),
-        )?)?;
-        let domain = &domains[profile_index];
-        let v_min = domain.start();
-        let v_max = domain.end();
-        for angle_index in 0..4 {
-            let next_angle = (angle_index + 1) % 4;
-            let u_min = &quarter * Real::from(angle_index as i32);
-            let u_max = &quarter * Real::from(angle_index as i32 + 1);
-            let mut specs = vec![
-                (
-                    circles[profile_index][angle_index],
-                    Direction::Forward,
-                    CurvePoint2::new(u_min.clone(), v_min.clone()),
-                    CurvePoint2::new(u_max.clone(), v_min.clone()),
-                    ParameterCorrespondence::affine(&u_max - &u_min, u_min.clone())?,
-                ),
-                (
-                    meridians[profile_index][next_angle],
-                    Direction::Forward,
-                    CurvePoint2::new(u_max.clone(), v_min.clone()),
-                    CurvePoint2::new(u_max.clone(), v_max.clone()),
-                    ParameterCorrespondence::affine(v_max - v_min, v_min.clone())?,
-                ),
-                (
-                    circles[next_profile][angle_index],
-                    Direction::Reversed,
-                    CurvePoint2::new(u_max.clone(), v_max.clone()),
-                    CurvePoint2::new(u_min.clone(), v_max.clone()),
-                    ParameterCorrespondence::affine(&u_min - &u_max, u_max.clone())?,
-                ),
-                (
-                    meridians[profile_index][angle_index],
-                    Direction::Reversed,
-                    CurvePoint2::new(u_min.clone(), v_max.clone()),
-                    CurvePoint2::new(u_min, v_min.clone()),
-                    ParameterCorrespondence::affine(v_min - v_max, v_max.clone())?,
-                ),
-            ];
-            if matches!(direction, ShellDirection::Inward) {
-                specs.reverse();
-                for (_, use_direction, start, end, correspondence) in &mut specs {
-                    *use_direction = use_direction.reversed();
-                    std::mem::swap(start, end);
-                    let ParameterCorrespondence::Affine { scale, offset, .. } = correspondence
-                    else {
-                        unreachable!("revolution pcurves use affine correspondence");
-                    };
-                    *correspondence = ParameterCorrespondence::affine(
-                        -scale.clone(),
-                        scale.clone() + offset.clone(),
-                    )?;
-                }
-            }
-            let mut uses = Vec::with_capacity(4);
-            for (edge, use_direction, start, end, correspondence) in specs {
-                let pcurve = builder.pcurve(Pcurve::new(Curve2::from(
-                    LineSeg2::try_new(start, end).map_err(GeometryError::from)?,
-                )))?;
-                uses.push(builder.edge_use(edge, use_direction, pcurve, correspondence)?);
-            }
-            let wire = builder.wire(uses)?;
-            faces.push(builder.face(
-                surface,
-                match direction {
-                    ShellDirection::Outward => Orientation::Forward,
-                    ShellDirection::Inward => Orientation::Reversed,
-                },
-                wire,
-                Vec::new(),
-            )?);
-        }
-    }
-    Ok(builder.shell(faces)?)
+    revolution::finish_native_shell(builder, direction, &quarter, profiles, &circles, &meridians)
 }
 
 /// Rotate each normalized positive-radius line or arc through four
@@ -4835,10 +4769,9 @@ fn add_normalized_contour_revolution_shell(
 ) -> Result<crate::ShellId, ConstructionError> {
     let segments = profile.segments();
     let quarter = (Real::pi() / Real::from(2)).map_err(GeometryError::Numeric)?;
-    let angles = (0..4)
-        .map(|index| &quarter * Real::from(index))
-        .collect::<Vec<_>>();
-    let mut points = Vec::with_capacity(segments.len() * 4);
+    let angles: [_; 4] = std::array::from_fn(|i| &quarter * Real::from(i as i32));
+    let count = revolution::quarter_count(segments.len())?;
+    let mut points = reserved_geometry_buffer(count)?;
     for segment in segments {
         for angle in &angles {
             points.push(Point3::new(
@@ -4848,15 +4781,16 @@ fn add_normalized_contour_revolution_shell(
             ));
         }
     }
-    let vertices = points
-        .iter()
-        .cloned()
-        .map(|point| builder.vertex((point).into()))
-        .collect::<Result<Vec<_>, _>>()?;
+    let vertices = collect_geometry(
+        points
+            .iter()
+            .cloned()
+            .map(|point| builder.vertex((point).into())),
+    )?;
     let vertex =
         |profile_index: usize, angle_index: usize| vertices[profile_index * 4 + angle_index];
 
-    let mut circles = vec![Vec::with_capacity(4); segments.len()];
+    let mut circles = reserved_geometry_buffer(count)?;
     for (profile_index, segment) in segments.iter().enumerate() {
         for angle_index in 0..4 {
             let next_angle = (angle_index + 1) % 4;
@@ -4870,7 +4804,7 @@ fn add_normalized_contour_revolution_shell(
                 start.clone(),
                 end.clone(),
             )?)?;
-            circles[profile_index].push(builder.edge(
+            circles.push(builder.edge(
                 vertex(profile_index, angle_index),
                 vertex(profile_index, next_angle),
                 curve,
@@ -4879,18 +4813,15 @@ fn add_normalized_contour_revolution_shell(
         }
     }
 
-    let mut meridians = vec![Vec::with_capacity(4); segments.len()];
-    let mut profile_curves = Vec::with_capacity(segments.len());
-    let mut domains = Vec::with_capacity(segments.len());
+    let mut meridians = reserved_geometry_buffer(count)?;
+    let mut profiles = reserved_geometry_buffer(segments.len())?;
     for (profile_index, segment) in segments.iter().enumerate() {
         let next_profile = (profile_index + 1) % segments.len();
-        let (profile_curve, domain) = spatial_revolution_segment(segment, &Real::zero())?;
-        profile_curves.push(profile_curve);
-        domains.push(domain);
+        profiles.push(spatial_revolution_segment(segment, &Real::zero())?);
         for (angle_index, angle) in angles.iter().enumerate() {
             let (curve, curve_domain) = spatial_revolution_segment(segment, angle)?;
             let curve = builder.curve(curve)?;
-            meridians[profile_index].push(builder.edge(
+            meridians.push(builder.edge(
                 vertex(profile_index, angle_index),
                 vertex(next_profile, angle_index),
                 curve,
@@ -4899,86 +4830,7 @@ fn add_normalized_contour_revolution_shell(
         }
     }
 
-    let mut faces = Vec::with_capacity(segments.len() * 4);
-    for profile_index in 0..segments.len() {
-        let next_profile = (profile_index + 1) % segments.len();
-        let surface = builder.surface(Surface::revolution(
-            profile_curves[profile_index].clone(),
-            Point3::origin(),
-            Vector3::z(),
-        )?)?;
-        let domain = &domains[profile_index];
-        let v_min = domain.start();
-        let v_max = domain.end();
-        for angle_index in 0..4 {
-            let next_angle = (angle_index + 1) % 4;
-            let u_min = &quarter * Real::from(angle_index as i32);
-            let u_max = &quarter * Real::from(angle_index as i32 + 1);
-            let mut specs = vec![
-                (
-                    circles[profile_index][angle_index],
-                    Direction::Forward,
-                    CurvePoint2::new(u_min.clone(), v_min.clone()),
-                    CurvePoint2::new(u_max.clone(), v_min.clone()),
-                    ParameterCorrespondence::affine(&u_max - &u_min, u_min.clone())?,
-                ),
-                (
-                    meridians[profile_index][next_angle],
-                    Direction::Forward,
-                    CurvePoint2::new(u_max.clone(), v_min.clone()),
-                    CurvePoint2::new(u_max.clone(), v_max.clone()),
-                    ParameterCorrespondence::affine(v_max - v_min, v_min.clone())?,
-                ),
-                (
-                    circles[next_profile][angle_index],
-                    Direction::Reversed,
-                    CurvePoint2::new(u_max.clone(), v_max.clone()),
-                    CurvePoint2::new(u_min.clone(), v_max.clone()),
-                    ParameterCorrespondence::affine(&u_min - &u_max, u_max.clone())?,
-                ),
-                (
-                    meridians[profile_index][angle_index],
-                    Direction::Reversed,
-                    CurvePoint2::new(u_min.clone(), v_max.clone()),
-                    CurvePoint2::new(u_min, v_min.clone()),
-                    ParameterCorrespondence::affine(v_min - v_max, v_max.clone())?,
-                ),
-            ];
-            if matches!(direction, ShellDirection::Inward) {
-                specs.reverse();
-                for (_, use_direction, start, end, correspondence) in &mut specs {
-                    *use_direction = use_direction.reversed();
-                    std::mem::swap(start, end);
-                    let ParameterCorrespondence::Affine { scale, offset, .. } = correspondence
-                    else {
-                        unreachable!("revolution pcurves use affine correspondence");
-                    };
-                    *correspondence = ParameterCorrespondence::affine(
-                        -scale.clone(),
-                        scale.clone() + offset.clone(),
-                    )?;
-                }
-            }
-            let mut uses = Vec::with_capacity(4);
-            for (edge, use_direction, start, end, correspondence) in specs {
-                let pcurve = builder.pcurve(Pcurve::new(Curve2::from(
-                    LineSeg2::try_new(start, end).map_err(GeometryError::from)?,
-                )))?;
-                uses.push(builder.edge_use(edge, use_direction, pcurve, correspondence)?);
-            }
-            let wire = builder.wire(uses)?;
-            faces.push(builder.face(
-                surface,
-                match direction {
-                    ShellDirection::Outward => Orientation::Forward,
-                    ShellDirection::Inward => Orientation::Reversed,
-                },
-                wire,
-                Vec::new(),
-            )?);
-        }
-    }
-    Ok(builder.shell(faces)?)
+    revolution::finish_native_shell(builder, direction, &quarter, profiles, &circles, &meridians)
 }
 
 /// Build a closed shell from a simple counterclockwise polygon at positive
@@ -4991,10 +4843,9 @@ fn add_normalized_revolution_shell(
     direction: ShellDirection,
 ) -> Result<crate::ShellId, ConstructionError> {
     let quarter = (Real::pi() / Real::from(2)).map_err(GeometryError::Numeric)?;
-    let angles = (0..4)
-        .map(|index| &quarter * Real::from(index))
-        .collect::<Vec<_>>();
-    let mut points = Vec::with_capacity(profile.len() * 4);
+    let angles: [_; 4] = std::array::from_fn(|i| &quarter * Real::from(i as i32));
+    let count = revolution::quarter_count(profile.len())?;
+    let mut points = reserved_geometry_buffer(count)?;
     for point in profile {
         for angle in &angles {
             points.push(Point3::new(
@@ -5004,15 +4855,16 @@ fn add_normalized_revolution_shell(
             ));
         }
     }
-    let vertices = points
-        .iter()
-        .cloned()
-        .map(|point| builder.vertex((point).into()))
-        .collect::<Result<Vec<_>, _>>()?;
+    let vertices = collect_geometry(
+        points
+            .iter()
+            .cloned()
+            .map(|point| builder.vertex((point).into())),
+    )?;
 
     let vertex =
         |profile_index: usize, angle_index: usize| vertices[profile_index * 4 + angle_index];
-    let mut circles = vec![Vec::with_capacity(4); profile.len()];
+    let mut circles = reserved_geometry_buffer(count)?;
     for (profile_index, point) in profile.iter().enumerate() {
         for angle_index in 0..4 {
             let next_angle = (angle_index + 1) % 4;
@@ -5026,7 +4878,7 @@ fn add_normalized_revolution_shell(
                 start.clone(),
                 end.clone(),
             )?)?;
-            circles[profile_index].push(builder.edge(
+            circles.push(builder.edge(
                 vertex(profile_index, angle_index),
                 vertex(profile_index, next_angle),
                 curve,
@@ -5035,7 +4887,7 @@ fn add_normalized_revolution_shell(
         }
     }
 
-    let mut meridians = vec![Vec::with_capacity(4); profile.len()];
+    let mut meridians = reserved_geometry_buffer(count)?;
     for profile_index in 0..profile.len() {
         let next_profile = (profile_index + 1) % profile.len();
         for angle_index in 0..4 {
@@ -5043,7 +4895,7 @@ fn add_normalized_revolution_shell(
                 points[profile_index * 4 + angle_index].clone(),
                 points[next_profile * 4 + angle_index].clone(),
             )?)?;
-            meridians[profile_index].push(builder.edge(
+            meridians.push(builder.edge(
                 vertex(profile_index, angle_index),
                 vertex(next_profile, angle_index),
                 curve,
@@ -5052,7 +4904,7 @@ fn add_normalized_revolution_shell(
         }
     }
 
-    let mut faces = Vec::with_capacity(profile.len() * 4);
+    let mut faces = reserved_geometry_buffer(count)?;
     for profile_index in 0..profile.len() {
         let next_profile = (profile_index + 1) % profile.len();
         let profile_curve = Curve3::line(
@@ -5076,30 +4928,30 @@ fn add_normalized_revolution_shell(
             let next_angle = (angle_index + 1) % 4;
             let u_min = &quarter * Real::from(angle_index as i32);
             let u_max = &quarter * Real::from(angle_index as i32 + 1);
-            let mut specs = vec![
+            let mut specs = [
                 (
-                    circles[profile_index][angle_index],
+                    circles[profile_index * 4 + angle_index],
                     Direction::Forward,
                     CurvePoint2::new(u_min.clone(), Real::zero()),
                     CurvePoint2::new(u_max.clone(), Real::zero()),
                     ParameterCorrespondence::affine(&u_max - &u_min, u_min.clone())?,
                 ),
                 (
-                    meridians[profile_index][next_angle],
+                    meridians[profile_index * 4 + next_angle],
                     Direction::Forward,
                     CurvePoint2::new(u_max.clone(), Real::zero()),
                     CurvePoint2::new(u_max.clone(), Real::one()),
                     ParameterCorrespondence::identity(),
                 ),
                 (
-                    circles[next_profile][angle_index],
+                    circles[next_profile * 4 + angle_index],
                     Direction::Reversed,
                     CurvePoint2::new(u_max.clone(), Real::one()),
                     CurvePoint2::new(u_min.clone(), Real::one()),
                     ParameterCorrespondence::affine(&u_min - &u_max, u_max.clone())?,
                 ),
                 (
-                    meridians[profile_index][angle_index],
+                    meridians[profile_index * 4 + angle_index],
                     Direction::Reversed,
                     CurvePoint2::new(u_min.clone(), Real::one()),
                     CurvePoint2::new(u_min, Real::zero()),
@@ -5121,7 +4973,7 @@ fn add_normalized_revolution_shell(
                     )?;
                 }
             }
-            let mut uses = Vec::with_capacity(4);
+            let mut uses = reserved_geometry_buffer(4)?;
             for (edge, direction, start, end, correspondence) in specs {
                 let pcurve = builder.pcurve(Pcurve::new(Curve2::from(
                     LineSeg2::try_new(start, end).map_err(GeometryError::from)?,
@@ -5178,7 +5030,7 @@ pub fn extrude_with_voids(
             z_max,
             ShellDirection::Outward,
         )?;
-        let mut void_shells = Vec::with_capacity(voids.len());
+        let mut void_shells = reserved_geometry_buffer(voids.len())?;
         for void_region in voids {
             require_increasing(&void_region.z_min, &void_region.z_max, Axis::Z)?;
             let profile = normalize_profile(&void_region.profile, true)?;
@@ -5380,7 +5232,7 @@ fn validate_profile_nesting(
 /// Preserve input order and report degenerate segments or invalid
 /// junctions.
 fn contour_from_profile(profile: &[Point2]) -> Result<Contour2, ConstructionError> {
-    let mut segments = Vec::with_capacity(profile.len());
+    let mut segments = reserved_geometry_buffer(profile.len())?;
     for index in 0..profile.len() {
         let next = (index + 1) % profile.len();
         segments.push(Segment2::Line(
@@ -5436,14 +5288,12 @@ fn add_normalized_extrusion_shell(
     z_max: Real,
     direction: ShellDirection,
 ) -> Result<crate::ShellId, ConstructionError> {
-    let count = loops.iter().map(Vec::len).sum::<usize>();
-    let mut loop_offsets = Vec::with_capacity(loops.len());
-    let mut offset = 0;
-    for profile in loops {
-        loop_offsets.push(offset);
-        offset += profile.len();
-    }
-    let mut points = Vec::with_capacity(2 * count);
+    let (loop_offsets, count) = loop_layout(loops)?;
+    let mut points = reserved_geometry_buffer(
+        count
+            .checked_mul(2)
+            .ok_or(GeometryError::Numeric(hyperreal::Problem::OutOfRange))?,
+    )?;
     points.extend(loops.iter().flat_map(|profile| {
         profile
             .iter()
@@ -5454,13 +5304,14 @@ fn add_normalized_extrusion_shell(
             .iter()
             .map(|point| Point3::new(point.x.clone(), point.y.clone(), z_max.clone()))
     }));
-    let vertices = points
-        .iter()
-        .cloned()
-        .map(|point| builder.vertex((point).into()))
-        .collect::<Result<Vec<_>, _>>()?;
+    let vertices = collect_geometry(
+        points
+            .iter()
+            .cloned()
+            .map(|point| builder.vertex((point).into())),
+    )?;
     let mut edges = HashMap::<(usize, usize), EdgeId>::new();
-    let mut faces = Vec::with_capacity(count + 2);
+    let mut faces = shell_faces(count)?;
 
     let reverse_bottom = matches!(direction, ShellDirection::Outward);
     let bottom_loops = loops
@@ -5579,17 +5430,16 @@ fn add_planar_face(
     v: Vector3,
     orientation: Orientation,
 ) -> Result<crate::FaceId, ConstructionError> {
-    add_planar_region_face(
+    let surface = builder.surface(Surface::plane(origin, u, v)?)?;
+    let outer = add_planar_wire(
         builder,
         points,
         vertices,
         edges,
-        &[(loop_vertices.to_vec(), parameter_points.to_vec())],
-        origin,
-        u,
-        v,
-        orientation,
-    )
+        loop_vertices,
+        parameter_points,
+    )?;
+    Ok(builder.face(surface, orientation, outer, Vec::new())?)
 }
 
 /// Attach a plane chart to ordered spatial and parameter loops. The first
@@ -5608,18 +5458,9 @@ fn add_planar_region_face(
     orientation: Orientation,
 ) -> Result<crate::FaceId, ConstructionError> {
     let surface = builder.surface(Surface::plane(origin, u, v)?)?;
-    let mut wires = Vec::with_capacity(loops.len());
-    for (loop_vertices, parameter_points) in loops {
-        wires.push(add_planar_wire(
-            builder,
-            points,
-            vertices,
-            edges,
-            loop_vertices,
-            parameter_points,
-        )?);
-    }
-    let outer = wires.remove(0);
+    let (outer, wires) = cap_wires(loops.iter().map(|(indices, parameters)| {
+        add_planar_wire(builder, points, vertices, edges, indices, parameters)
+    }))?;
     Ok(builder.face(surface, orientation, outer, wires)?)
 }
 
@@ -5634,24 +5475,25 @@ fn add_planar_wire(
     loop_vertices: &[usize],
     parameter_points: &[CurvePoint2],
 ) -> Result<crate::WireId, ConstructionError> {
-    let mut edge_uses = Vec::with_capacity(loop_vertices.len());
+    let mut edge_uses = reserved_geometry_buffer(loop_vertices.len())?;
     for local in 0..loop_vertices.len() {
         let from = loop_vertices[local];
         let to = loop_vertices[(local + 1) % loop_vertices.len()];
         let key = if from < to { (from, to) } else { (to, from) };
-        let edge = if let Some(edge) = edges.get(&key) {
-            *edge
-        } else {
-            let curve =
-                builder.curve(Curve3::line(points[key.0].clone(), points[key.1].clone())?)?;
-            let edge = builder.edge(
-                vertices[key.0],
-                vertices[key.1],
-                curve,
-                (ParameterDomain::unit()).into(),
-            )?;
-            edges.insert(key, edge);
-            edge
+        let edge = match geometry_entry(edges, key)? {
+            Entry::Occupied(entry) => *entry.get(),
+            Entry::Vacant(entry) => {
+                let curve =
+                    builder.curve(Curve3::line(points[key.0].clone(), points[key.1].clone())?)?;
+                let edge = builder.edge(
+                    vertices[key.0],
+                    vertices[key.1],
+                    curve,
+                    (ParameterDomain::unit()).into(),
+                )?;
+                entry.insert(edge);
+                edge
+            }
         };
         let direction = if from < to {
             Direction::Forward

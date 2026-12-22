@@ -60,13 +60,18 @@ pub(super) fn add_normalized_region(
 ) -> Result<SolidId, ConstructionError> {
     let shell =
         add_normalized_curve_path_revolution_shell(builder, outer, ShellDirection::Outward)?;
-    let voids = holes
-        .iter()
-        .map(|hole| {
-            add_normalized_curve_path_revolution_shell(builder, hole, ShellDirection::Inward)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let voids = collect_geometry(holes.iter().map(|hole| {
+        add_normalized_curve_path_revolution_shell(builder, hole, ShellDirection::Inward)
+    }))?;
     Ok(builder.solid(shell, voids)?)
+}
+
+/// Every span contributes four vertex, latitude, meridian and face
+/// slots. Check the product before computing any flat grid index.
+pub(super) fn quarter_count(spans: usize) -> Result<usize, GeometryError> {
+    spans
+        .checked_mul(4)
+        .ok_or(GeometryError::Numeric(hyperreal::Problem::OutOfRange))
 }
 
 /// Embed each supported meridian chart in the xz plane and share its
@@ -81,12 +86,11 @@ pub(super) fn add_retained_revolution_shell(
     direction: ShellDirection,
 ) -> Result<crate::ShellId, ConstructionError> {
     let quarter = (Real::pi() / Real::from(2)).map_err(GeometryError::Numeric)?;
-    let angles = (0..=4)
-        .map(|i| &quarter * Real::from(i))
-        .collect::<Vec<_>>();
-    let mut surfaces = Vec::with_capacity(profile.curves().len());
-    let mut domains = Vec::with_capacity(profile.curves().len());
-    let mut vertices = Vec::with_capacity(profile.curves().len());
+    let angles: [_; 5] = std::array::from_fn(|i| &quarter * Real::from(i as i32));
+    let mut surfaces = reserved_geometry_buffer(profile.curves().len())?;
+    let mut domains = reserved_geometry_buffer(profile.curves().len())?;
+    let slots = quarter_count(profile.curves().len())?;
+    let mut vertices = reserved_geometry_buffer(slots)?;
     for source in profile.curves() {
         // Point-ordered chords require the curve owner's complete scalar
         // chart proof before their parameters can become surface coordinates.
@@ -100,9 +104,8 @@ pub(super) fn add_retained_revolution_shell(
         )?;
         let domain = meridian.domain().clone();
         let surface = Surface::revolution(meridian, Point3::origin(), Vector3::z())?;
-        let mut row = Vec::with_capacity(4);
         for angle in &angles[..4] {
-            row.push(
+            vertices.push(
                 builder.vertex(
                     surface
                         .revolution_meridian_curve(angle)?
@@ -110,17 +113,14 @@ pub(super) fn add_retained_revolution_shell(
                 )?,
             );
         }
-        vertices.push(row);
         domains.push(domain);
         surfaces.push(surface);
     }
 
     let count = surfaces.len();
-    let mut latitudes = Vec::with_capacity(count);
-    let mut meridians = Vec::with_capacity(count);
+    let mut latitudes = reserved_geometry_buffer(slots)?;
+    let mut meridians = reserved_geometry_buffer(slots)?;
     for i in 0..count {
-        let mut latitude_row = Vec::with_capacity(4);
-        let mut meridian_row = Vec::with_capacity(4);
         for j in 0..4 {
             let curve = surfaces[i].revolution_rotation_curve(
                 domains[i].start(),
@@ -130,22 +130,20 @@ pub(super) fn add_retained_revolution_shell(
             )?;
             let range = curve.domain().clone();
             let curve = builder.curve(curve)?;
-            latitude_row.push(builder.edge(
-                vertices[i][j],
-                vertices[i][(j + 1) % 4],
+            latitudes.push(builder.edge(
+                vertices[i * 4 + j],
+                vertices[i * 4 + (j + 1) % 4],
                 curve,
                 range,
             )?);
             let curve = builder.curve(surfaces[i].revolution_meridian_curve(&angles[j])?)?;
-            meridian_row.push(builder.edge(
-                vertices[i][j],
-                vertices[(i + 1) % count][j],
+            meridians.push(builder.edge(
+                vertices[i * 4 + j],
+                vertices[(i + 1) % count * 4 + j],
                 curve,
                 domains[i].clone(),
             )?);
         }
-        latitudes.push(latitude_row);
-        meridians.push(meridian_row);
     }
 
     let corner = |u: &Real, v: &Parameter| {
@@ -153,7 +151,7 @@ pub(super) fn add_retained_revolution_shell(
             .affine_point(Real::zero(), u.clone(), Real::one(), Real::zero())
             .map_err(GeometryError::from)
     };
-    let mut faces = Vec::with_capacity(count * 4);
+    let mut faces = reserved_geometry_buffer(slots)?;
     for (i, surface) in surfaces.into_iter().enumerate() {
         let surface = builder.surface(surface)?;
         for j in 0..4 {
@@ -163,30 +161,30 @@ pub(super) fn add_retained_revolution_shell(
                 corner(&angles[j + 1], domains[i].end())?,
                 corner(&angles[j], domains[i].end())?,
             ];
-            let mut specs = vec![
+            let mut specs = [
                 (
-                    latitudes[i][j],
+                    latitudes[i * 4 + j],
                     Direction::Forward,
                     hypercurve::Axis2::X,
                     0,
                     1,
                 ),
                 (
-                    meridians[i][(j + 1) % 4],
+                    meridians[i * 4 + (j + 1) % 4],
                     Direction::Forward,
                     hypercurve::Axis2::Y,
                     1,
                     2,
                 ),
                 (
-                    latitudes[(i + 1) % count][j],
+                    latitudes[(i + 1) % count * 4 + j],
                     Direction::Reversed,
                     hypercurve::Axis2::X,
                     2,
                     3,
                 ),
                 (
-                    meridians[i][j],
+                    meridians[i * 4 + j],
                     Direction::Reversed,
                     hypercurve::Axis2::Y,
                     3,
@@ -200,7 +198,7 @@ pub(super) fn add_retained_revolution_shell(
                     std::mem::swap(start, end);
                 }
             }
-            let mut uses = Vec::with_capacity(4);
+            let mut uses = reserved_geometry_buffer(4)?;
             for (edge, direction, axis, start, end) in specs {
                 let pcurve = builder.pcurve(Pcurve::new(
                     Curve2::try_line(points[start].clone(), points[end].clone())
@@ -212,6 +210,105 @@ pub(super) fn add_retained_revolution_shell(
                     pcurve,
                     ParameterCorrespondence::coordinate(axis, Real::one(), Real::zero())?,
                 )?);
+            }
+            let wire = builder.wire(uses)?;
+            faces.push(builder.face(
+                surface,
+                match direction {
+                    ShellDirection::Outward => Orientation::Forward,
+                    ShellDirection::Inward => Orientation::Reversed,
+                },
+                wire,
+                Vec::new(),
+            )?);
+        }
+    }
+    Ok(builder.shell(faces)?)
+}
+
+/// Assemble the native line, arc and spline charts in profile order.
+/// Each generating curve travels with its exact domain. The two grids
+/// each have four entries per profile span, in increasing angle order.
+/// For a cavity reverse each cycle, its affine maps and its face normal.
+/// Selected charts with coordinate correspondences use the retained
+/// construction instead.
+pub(super) fn finish_native_shell(
+    builder: &mut ArenaModelBuilder,
+    direction: ShellDirection,
+    quarter: &Real,
+    profiles: Vec<(Curve3, ParameterDomain)>,
+    circles: &[EdgeId],
+    meridians: &[EdgeId],
+) -> Result<crate::ShellId, ConstructionError> {
+    let spans = profiles.len();
+    let count = quarter_count(spans)?;
+    debug_assert_eq!(circles.len(), count);
+    debug_assert_eq!(meridians.len(), count);
+    let mut faces = reserved_geometry_buffer(count)?;
+    for (profile_index, (profile, domain)) in profiles.into_iter().enumerate() {
+        let next_profile = (profile_index + 1) % spans;
+        let surface = builder.surface(Surface::revolution(
+            profile,
+            Point3::origin(),
+            Vector3::z(),
+        )?)?;
+        let v_min = domain.start();
+        let v_max = domain.end();
+        for angle_index in 0..4 {
+            let next_angle = (angle_index + 1) % 4;
+            let u_min = quarter * Real::from(angle_index as i32);
+            let u_max = quarter * Real::from(angle_index as i32 + 1);
+            let mut specs = [
+                (
+                    circles[profile_index * 4 + angle_index],
+                    Direction::Forward,
+                    CurvePoint2::new(u_min.clone(), v_min.clone()),
+                    CurvePoint2::new(u_max.clone(), v_min.clone()),
+                    ParameterCorrespondence::affine(&u_max - &u_min, u_min.clone())?,
+                ),
+                (
+                    meridians[profile_index * 4 + next_angle],
+                    Direction::Forward,
+                    CurvePoint2::new(u_max.clone(), v_min.clone()),
+                    CurvePoint2::new(u_max.clone(), v_max.clone()),
+                    ParameterCorrespondence::affine(v_max - v_min, v_min.clone())?,
+                ),
+                (
+                    circles[next_profile * 4 + angle_index],
+                    Direction::Reversed,
+                    CurvePoint2::new(u_max.clone(), v_max.clone()),
+                    CurvePoint2::new(u_min.clone(), v_max.clone()),
+                    ParameterCorrespondence::affine(&u_min - &u_max, u_max.clone())?,
+                ),
+                (
+                    meridians[profile_index * 4 + angle_index],
+                    Direction::Reversed,
+                    CurvePoint2::new(u_min.clone(), v_max.clone()),
+                    CurvePoint2::new(u_min, v_min.clone()),
+                    ParameterCorrespondence::affine(v_min - v_max, v_max.clone())?,
+                ),
+            ];
+            if matches!(direction, ShellDirection::Inward) {
+                specs.reverse();
+                for (_, use_direction, start, end, correspondence) in &mut specs {
+                    *use_direction = use_direction.reversed();
+                    std::mem::swap(start, end);
+                    let ParameterCorrespondence::Affine { scale, offset, .. } = correspondence
+                    else {
+                        unreachable!("revolution pcurves use affine correspondence");
+                    };
+                    *correspondence = ParameterCorrespondence::affine(
+                        -scale.clone(),
+                        scale.clone() + offset.clone(),
+                    )?;
+                }
+            }
+            let mut uses = reserved_geometry_buffer(4)?;
+            for (edge, use_direction, start, end, correspondence) in specs {
+                let pcurve = builder.pcurve(Pcurve::new(Curve2::from(
+                    LineSeg2::try_new(start, end).map_err(GeometryError::from)?,
+                )))?;
+                uses.push(builder.edge_use(edge, use_direction, pcurve, correspondence)?);
             }
             let wire = builder.wire(uses)?;
             faces.push(builder.face(

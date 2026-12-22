@@ -393,3 +393,298 @@ fn publication_dispatch() {
         .unwrap();
     }
 }
+
+/// Fail the initial topology array of the stated length, even when
+/// admission later allocates another table with the same ID type.
+#[track_caller]
+fn retry_buffer<T, R>(
+    count: usize,
+    skip: usize,
+    run: impl Fn() -> Result<R, ConstructionError>,
+) -> R {
+    assert!(matches!(
+        crate::reservation::with_refused_layout::<T, _>(Some(count), skip, &run),
+        Err(ConstructionError::Build(BuildError::Geometry(
+            GeometryError::Numeric(hyperreal::Problem::Exhausted)
+        )))
+    ));
+    run().unwrap()
+}
+
+/// Compare shell order, closed edge incidence and an independent
+/// volume after a failed construction and native replay.
+fn check_shell(body: BodySet, faces: usize, voids: usize, volume: Real) {
+    let archive = body.model().to_json().unwrap();
+    let replay = crate::RawModel::from_json(&archive, &crate::ArchiveLimits::default())
+        .unwrap()
+        .validate()
+        .unwrap();
+    assert_eq!(replay.to_json().unwrap(), archive);
+    for model in [body.model(), &replay] {
+        assert_eq!(model.solids().len(), 1);
+        let solid = model.solids().next().unwrap();
+        assert_eq!(solid.voids().len(), voids);
+        for (index, shell) in std::iter::once(solid.outer())
+            .chain(solid.voids())
+            .enumerate()
+        {
+            assert_eq!(shell.index(), index);
+            assert!(
+                shell
+                    .faces()
+                    .map(|face| face.index())
+                    .eq(index * faces..(index + 1) * faces)
+            );
+        }
+        assert!(model.edges().all(|edge| edge.uses().len() == 2));
+        assert_eq!(
+            hyperlimit::compare_reals(&solid.volume().unwrap(), &volume, crate::STRICT_PREDICATES)
+                .value(),
+            Some(std::cmp::Ordering::Equal)
+        );
+    }
+}
+
+/// Cap order and quarter turns survive a refused shell list.
+/// The three volumes follow from the circular cross sections.
+#[test]
+fn shell_storage_round_solids() {
+    let pi = Real::pi();
+    check_shell(
+        retry_buffer::<FaceId, _>(6, 0, || builder::cylinder(r(2), r(4))),
+        6,
+        0,
+        r(16) * &pi,
+    );
+    check_shell(
+        retry_buffer::<FaceId, _>(6, 0, || builder::cone_frustum(r(5), r(2), r(6))),
+        6,
+        0,
+        r(78) * &pi,
+    );
+    check_shell(
+        retry_buffer::<FaceId, _>(16, 0, || builder::torus(r(5), r(2))),
+        16,
+        0,
+        r(40) * &pi * pi,
+    );
+}
+
+/// An enclosed cavity has its own shell. Check refusal before and
+/// during its construction and at the first shared planar edge.
+#[test]
+fn shell_storage_cavity() {
+    let run = || {
+        builder::extrude_with_voids(
+            &[p2(1, 1), p2(5, 1), p2(5, 5), p2(1, 5)],
+            r(0),
+            r(4),
+            &[ExtrusionVoid {
+                profile: vec![p2(2, 2), p2(4, 2), p2(4, 4), p2(2, 4)],
+                z_min: r(1),
+                z_max: r(3),
+            }],
+        )
+    };
+    #[cfg(feature = "dispatch-trace")]
+    check_shell_dispatch(run, 1838, 0, Some(1164));
+    for body in [
+        retry_buffer::<crate::ShellId, _>(1, 0, run),
+        retry_buffer::<FaceId, _>(6, 0, run),
+        retry_buffer::<FaceId, _>(6, 1, run),
+        retry::<((usize, usize), EdgeId), _>(0, run),
+        retry_buffer::<EdgeUseId, _>(4, 0, run),
+        retry_buffer::<VertexId, _>(8, 0, run),
+    ] {
+        check_shell(body, 6, 1, r(56));
+    }
+}
+
+/// Extrusion and sweep keep a through hole in both caps. The
+/// two-span loft instead has four walls per interval and no hole.
+#[test]
+fn shell_storage_caps() {
+    let outer = [p2(1, 1), p2(5, 1), p2(5, 5), p2(1, 5)];
+    let holes = [vec![p2(2, 2), p2(4, 2), p2(4, 4), p2(2, 4)]];
+    let path = |points: &[Point2]| {
+        curve_path_from_contour(&contour_from_profile(points).unwrap()).unwrap()
+    };
+    let extrude = || builder::extrude_path_region(&path(&outer), &[path(&holes[0])], r(0), r(4));
+    let sweep = || {
+        builder::sweep_curve_region(
+            &outer,
+            &holes,
+            Vector3::x(),
+            Vector3::y(),
+            Curve3::rational_bezier(
+                vec![p(0, 0, 0), p(1, 0, 1), p(0, 0, 4)],
+                vec![r(1), r(2), r(3)],
+            )
+            .unwrap(),
+        )
+    };
+    for run in [&extrude as &dyn Fn() -> _, &sweep] {
+        for body in [
+            retry_buffer::<FaceId, _>(10, 0, run),
+            retry_buffer::<crate::WireId, _>(1, 0, run),
+            retry_buffer::<crate::WireId, _>(1, 1, run),
+        ] {
+            for cap in body.model().faces().take(2) {
+                assert_eq!(cap.inner().len(), 1);
+            }
+            check_shell(body, 10, 0, r(48));
+        }
+    }
+    let sections = [0, 1, 4].map(|z| LoftSection {
+        z: r(z),
+        profile: outer.to_vec(),
+    });
+    check_shell(
+        retry_buffer::<FaceId, _>(10, 0, || builder::loft(&sections)),
+        10,
+        0,
+        r(64),
+    );
+}
+
+/// Each positive-radius square turns through four quarters per
+/// side. Removing the inner square leaves area twelve at radius
+/// three. All three representations must retain the inward shell.
+#[test]
+fn shell_storage_revolutions() {
+    let outer = [p2(1, 1), p2(5, 1), p2(5, 5), p2(1, 5)];
+    let holes = [vec![p2(2, 2), p2(4, 2), p2(4, 4), p2(2, 4)]];
+    let native = contour_from_profile(&outer).unwrap();
+    let hole = contour_from_profile(&holes[0]).unwrap();
+    let path = curve_path_from_contour(&native).unwrap();
+    let inner = curve_path_from_contour(&hole).unwrap();
+    let polygon = || builder::revolve_region(&outer, &holes);
+    let contour = || builder::revolve_contour_region(&native, std::slice::from_ref(&hole));
+    let curved = || builder::revolve_path_region(&path, std::slice::from_ref(&inner));
+    #[cfg(feature = "dispatch-trace")]
+    {
+        check_shell_dispatch(polygon, 8922, 4760, None);
+        check_shell_dispatch(contour, 8948, 4760, None);
+        check_shell_dispatch(curved, 8988, 4760, None);
+    }
+    for run in [&polygon as &dyn Fn() -> _, &contour, &curved] {
+        for body in [
+            retry_buffer::<crate::ShellId, _>(1, 0, run),
+            retry_buffer::<FaceId, _>(16, 1, run),
+            retry_buffer::<EdgeId, _>(16, 0, run),
+            retry_buffer::<EdgeId, _>(16, 1, run),
+        ] {
+            check_shell(body, 16, 1, r(72) * Real::pi());
+        }
+    }
+}
+
+/// Retain the exterior and hole as separate wires on an open sheet.
+#[test]
+fn shell_storage_planar_sheet() {
+    let square = |lo, hi| {
+        curve_path_from_contour(
+            &contour_from_profile(&[p2(lo, lo), p2(hi, lo), p2(hi, hi), p2(lo, hi)]).unwrap(),
+        )
+        .unwrap()
+    };
+    let run = || {
+        builder::planar_face(
+            &square(1, 5),
+            &[square(2, 4)],
+            Point3::origin(),
+            Vector3::x(),
+            Vector3::y(),
+        )
+    };
+    for sheet in [
+        retry_buffer::<FaceId, _>(1, 0, run),
+        retry_buffer::<crate::WireId, _>(1, 0, run),
+        retry_buffer::<EdgeUseId, _>(4, 1, run),
+    ] {
+        let face = sheet.faces().next().unwrap();
+        assert_eq!(face.inner().len(), 1);
+        assert_eq!(face.area().unwrap(), r(12));
+        assert_eq!(sheet.model().solids().len(), 0);
+    }
+}
+
+/// Warm the exact shell and compare full model bytes in both contexts.
+/// Check the comparison paths separately, including the scalar work
+/// affected by the ordering of projected planar vertices.
+#[cfg(feature = "dispatch-trace")]
+fn check_shell_dispatch(
+    run: impl Fn() -> Result<BodySet, ConstructionError>,
+    rational: u64,
+    certified: u64,
+    dyadic: Option<u64>,
+) {
+    use hypercurve::PredicatePolicy;
+    use hyperreal::dispatch_trace;
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        hypercurve::evaluate_under(policy, || {
+            let warm = run().unwrap();
+            dispatch_trace::reset();
+            let result = dispatch_trace::with_recording(&run).unwrap();
+            let trace = dispatch_trace::take_trace();
+            assert_eq!(
+                trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                rational
+            );
+            assert_eq!(
+                trace.path_count("hyperlimit", "compare_reals", "certified-real-ordering"),
+                certified
+            );
+            if let Some(expected) = dyadic {
+                assert_eq!(
+                    trace.path_count("rational", "comparison", "dyadic-borrowed-digits"),
+                    expected
+                );
+            }
+            assert_eq!(
+                warm.model().to_json().unwrap(),
+                result.model().to_json().unwrap()
+            );
+        })
+        .certified()
+        .unwrap();
+    }
+}
+
+/// Reject overflow in the wall and quarter counts before allocating.
+/// The largest representable multiple of four still fits the index space.
+#[test]
+fn shell_storage_overflow() {
+    let range = GeometryError::Numeric(hyperreal::Problem::OutOfRange);
+    assert_eq!(shell_faces(usize::MAX - 1), Err(range.clone()));
+    assert_eq!(shell_faces(usize::MAX - 2), Err(range.clone()));
+    assert_eq!(revolution::quarter_count(usize::MAX / 4 + 1), Err(range));
+    assert_eq!(
+        revolution::quarter_count(usize::MAX / 4),
+        Ok(usize::MAX - 3)
+    );
+}
+
+/// A clockwise even-odd square must keep its fill rule when made
+/// counterclockwise. Check both the reversed segment staging array
+/// and the later path conversion. Neither failure mutates the input.
+#[test]
+fn shell_storage_contour_orientation() {
+    let clockwise = contour_from_profile(&[p2(0, 0), p2(0, 2), p2(2, 2), p2(2, 0)]).unwrap();
+    let source = Contour2::try_new_with_fill_rule(
+        clockwise.segments().to_vec(),
+        hypercurve::FillRule::EvenOdd,
+    )
+    .unwrap();
+    let normalized = normalize_contour(&source, true).unwrap();
+    assert_eq!(normalized.fill_rule(), source.fill_rule());
+    assert_eq!(normalized.signed_area().unwrap(), Some(r(4)));
+    let run = || builder::extrude_contour(&source, r(0), r(3));
+    for body in [
+        retry_buffer::<Segment2, _>(4, 0, run),
+        retry_buffer::<Curve2, _>(4, 0, run),
+    ] {
+        check_shell(body, 6, 0, r(12));
+    }
+    assert_eq!(source.signed_area().unwrap(), Some(r(-4)));
+}

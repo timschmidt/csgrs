@@ -40,6 +40,11 @@ fn planar_line_hole_storage() {
         .certified()
         .unwrap();
     }
+    exhausted(crate::reservation::with_refused_layout::<VertexId, _>(
+        Some(8),
+        0,
+        run,
+    ));
     for skip in 0..2 {
         exhausted(with_refused_reservation::<Segment2, _>(skip, run));
         exhausted(with_refused_reservation::<Contour2, _>(skip, run));

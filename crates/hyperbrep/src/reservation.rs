@@ -6,6 +6,8 @@ use crate::{GeometryError, GeometryResult};
 /// impossible byte layout is out of range. A refused reservation is exhausted.
 pub(crate) fn reserved_geometry_buffer<T>(count: usize) -> GeometryResult<Vec<T>> {
     check_layout::<T>(count)?;
+    #[cfg(test)]
+    check_refusal::<T>(count, Some(count))?;
     let mut values = Vec::new();
     values
         .try_reserve_exact(count)
@@ -125,32 +127,52 @@ fn check_layout<T>(count: usize) -> GeometryResult<()> {
     std::alloc::Layout::array::<T>(count)
         .map_err(|_| GeometryError::Numeric(hyperreal::Problem::OutOfRange))?;
     #[cfg(test)]
+    check_refusal::<T>(count, None)?;
+    Ok(())
+}
+
+/// A length filter selects only the initial vector reservation.
+/// Without one, check every layout, including sets and table growth.
+#[cfg(test)]
+fn check_refusal<T>(count: usize, buffer: Option<usize>) -> GeometryResult<()> {
     if count != 0
-        && let Some((name, skip)) = REFUSAL.get()
+        && let Some((name, length, skip)) = REFUSAL.get()
+        && length == buffer
         && name == std::any::type_name::<T>()
     {
         if skip == 0 {
             REFUSAL.set(None);
             return Err(GeometryError::Numeric(hyperreal::Problem::Exhausted));
         }
-        REFUSAL.set(Some((name, skip - 1)));
+        REFUSAL.set(Some((name, length, skip - 1)));
     }
     Ok(())
 }
 
 #[cfg(test)]
 thread_local! {
-    /// Element type and matching reservations to skip before simulating a refusal on this thread.
-    static REFUSAL: std::cell::Cell<Option<(&'static str, usize)>> = const { std::cell::Cell::new(None) };
+    /// Target type, optional initial buffer length and matching requests to skip.
+    static REFUSAL: std::cell::Cell<Option<(&'static str, Option<usize>, usize)>> = const { std::cell::Cell::new(None) };
 }
 
 /// Deny one nonempty geometry reservation for T. Require the query
 /// to reach it and leave subsequent attempts available for retry.
 #[cfg(test)]
 pub(crate) fn with_refused_reservation<T, R>(skip: usize, run: impl FnOnce() -> R) -> R {
+    with_refused_layout::<T, R>(None, skip, run)
+}
+
+/// Select an initial vector length to distinguish a shell's face list
+/// from the shorter connectivity frontier or the set of unvisited IDs.
+#[cfg(test)]
+pub(crate) fn with_refused_layout<T, R>(
+    length: Option<usize>,
+    skip: usize,
+    run: impl FnOnce() -> R,
+) -> R {
     assert!(
         REFUSAL
-            .replace(Some((std::any::type_name::<T>(), skip)))
+            .replace(Some((std::any::type_name::<T>(), length, skip)))
             .is_none()
     );
     let result = run();

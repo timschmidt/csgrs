@@ -554,6 +554,28 @@ impl ArenaModelBuilder {
         Ok(false)
     }
 
+    /// Collect each distinct boundary vertex in arena order. A closed
+    /// wire visits every end as the next start. Sorting the IDs before
+    /// projection makes the extrema comparisons independent of hash
+    /// iteration, including on faces with holes.
+    fn projection_vertices(&self, face: &Face) -> Result<Vec<VertexId>, BuildError> {
+        let mut count = 0_usize;
+        for wire in face.boundary_wires() {
+            count = count
+                .checked_add(self.wire_ref(*wire)?.edge_uses.len())
+                .ok_or(GeometryError::Numeric(hyperreal::Problem::OutOfRange))?;
+        }
+        let mut vertices = reserved_geometry_buffer(count)?;
+        for wire in face.boundary_wires() {
+            for &id in &self.wire_ref(*wire)?.edge_uses {
+                vertices.push(self.directed_vertices(id)?.0);
+            }
+        }
+        vertices.sort_unstable();
+        vertices.dedup();
+        Ok(vertices)
+    }
+
     /// Clip a plane intersection line to one straight polygonal face.
     /// Bound the parameter by vertex projections, split at boundary hits
     /// and classify the open intervals at their midpoints. Keep every
@@ -571,7 +593,7 @@ impl ArenaModelBuilder {
         if face.outer().is_none() {
             return Err(GeometryError::UnsupportedIntersection.into());
         }
-        let vertices = self.face_boundary_vertex_set(face)?;
+        let vertices = self.projection_vertices(face)?;
         let mut parameters = reserved_geometry_buffer(vertices.len())?;
         for vertex in &vertices {
             parameters.push(line_parameter(

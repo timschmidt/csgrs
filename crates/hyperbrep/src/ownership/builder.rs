@@ -1,9 +1,12 @@
 //! Exact constructors return owned bodies or sheets with bound entity access.
 //!
-//! Each result pairs a validated model with an ordered selection. A refused
-//! selection buffer reports numeric exhaustion through [`ConstructionError::Build`]
-//! and [`crate::BuildError::Geometry`]. No partial selection is published.
-//! This check places no total memory limit on construction or validation.
+//! Each result pairs a validated model with an ordered selection. Refused
+//! wire, shell and selection ID buffers report numeric exhaustion through
+//! [`ConstructionError::Build`] and [`crate::BuildError::Geometry`]. An
+//! impossible buffer layout reports a numeric range error. A failed native
+//! contour copy preserves the planar storage diagnostic. Retry from the
+//! inputs after a refusal. No partial selection is published. These checks
+//! place no total memory limit on construction or validation.
 
 use super::*;
 /// Specify one enclosed prismatic cavity for [`extrude_with_voids`].

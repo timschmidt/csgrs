@@ -14,6 +14,62 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Shell storage and contour orientation (22 December 2026)
+
+Keep [checked shell construction](rustdoc-audit.md#shell-storage-and-contour-orientation-22-december-2026)
+and preserve the authored fill rule through planar reversal. Against
+`e16ce931b` on optimized Linux x86-64 with all features, eleven
+public workloads retained native bytes, certified completion and
+predicate counts under both enclosing policies. One lower-level
+scalar count now follows arena order in place of random hash order.
+
+Savings in calls, requested bytes, peak live growth and retained
+growth with the result alive were the same on first and repeated
+construction. Values exclude allocator overhead, stack and RSS.
+
+| Workload | Calls | Requested | Peak | Retained |
+| --- | ---: | ---: | ---: | ---: |
+| Cylinder | 2 | 32 | 0 | 0 |
+| Frustum | 4 | 232 | 1,696 | 0 |
+| Torus | 3 | 240 | 2,688 | 0 |
+| Prism with hole | 26 | 600 | 40 | 40 |
+| Path with hole | 11 | 372 | 12 | 0 |
+| Loft | 3 | 80 | 1,784 | 24 |
+| Sweep | 5 | 120 | 32 | 32 |
+| Enclosed cavity | 126 | 6,928 | 88 | 48 |
+| Polygon revolution | 54 | 17,260 | 12 | 12 |
+| Contour revolution | 56 | 17,428 | 180 | 12 |
+| Path revolution | 56 | 17,284 | 36 | 12 |
+
+The first path version added 372 bytes to the peak. Release its
+normalized paths before final validation. An intermediate version
+also added 208, 128 and 16 stack bytes for the frustum, torus and
+loft. Separating face staging from validation reduced those peaks
+by 2,944, 2,640 and 1,888 bytes against the parent. No measured
+stack peak grew. A byte sentinel below the Linux worker harness
+covered input setup, both policies, construction and drop in three
+fresh processes per case. The largest observed extent was 51,944
+bytes on a 2 MiB thread. This measures touched bytes for these
+inputs and excludes the parent thread.
+
+Native model or trim bytes and traces matched on 23 additional
+cases. A batch saved 30 calls and 592 requested bytes. Union,
+difference and intersection saved 10, 20 and 10 calls respectively.
+The 112 contact traces and 224 allocation rows matched. Linked
+text grew by 108 to 29,940 bytes across eleven development probes,
+20,108 bytes for the kernel benchmark and 25,076 bytes for analytic
+similarity. Recheck on shipped workloads.
+
+Across 22 constructor and policy comparisons with 128 samples per
+revision, the median change was −0.79% and −1.08% on two cores.
+All 64 kernel and nine analytic checksums or result records matched
+on each paired run. Kernel medians changed by −0.23% and −0.06%
+during compilation. Repeating on the same two cores gave −42.42%
+and −0.50% while tests were active. A different pair with fewer
+active tests gave −0.60% and +0.30%, with individual changes
+from −7.05% to +12.48%. Analytic medians on the last pair were
+−0.12% and −0.84%. The large variation limits timing conclusions.
+
 ### Borrowed solid proofs and native contour copies (22 December 2026)
 
 Keep [checked proof transfer](rustdoc-audit.md#borrowed-solid-proofs-and-native-contour-copies-22-december-2026).
