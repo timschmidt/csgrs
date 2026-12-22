@@ -14,6 +14,30 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Bilinear plane sections (22 December 2026)
+
+Keep the [checked section buffers](rustdoc-audit.md#bilinear-plane-sections-22-december-2026)
+and borrowed net. Against `5d0fc5316`, a refused pair of points
+now gives a recoverable error. Across 104 observations the queries
+saved 1–9 requests, 8–2,432 cumulative bytes and 8–1,472 peak
+bytes with equal retained storage. An earlier version reserved
+a fifth cut even at an endpoint pole and added 40 peak bytes
+in eight observations. Reserve that slot only when the denominator
+changes sign strictly across the interval.
+
+The full kernel timings varied with CPU assignment. On one CPU
+the repeat medians for containment fell from 1.283 to 1.235
+microseconds and the native NURBS section from 105.92 to 100.94.
+Neither measured containment case allocated. Recheck these paths
+when changing ruling recognition or nested curve construction.
+
+The release kernel benchmark grew by 13,752 bytes, the plane
+integration client by 14,064 and the section observer by 13,264.
+Two graph and Boolean probes grew by 14,088 and 14,096 bytes.
+The debug unit test binary grew by 103,704 bytes. These figures
+cover development artifacts only. Scalar allocations, stack use
+and general performance remain unbounded by this experiment.
+
 ### Planar query storage (22 December 2026)
 
 Keep the [checked planar buffers](rustdoc-audit.md#planar-query-storage-22-december-2026)

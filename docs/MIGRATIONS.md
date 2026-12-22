@@ -5,6 +5,19 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperBREP bilinear plane sections (2026-12-22)
+
+When a plane cuts a positive-weight 2×2 Bézier patch or a single
+bilinear NURBS span, `Surface::intersect_surface` can now return
+`GeometryError::Numeric(Problem::Exhausted)` for refused cut,
+control or component arrays. The same error can reach whole-edge
+validation when it composes a quadratic chart with the patch.
+
+Retry with the original operands once storage is available.
+A refused second branch or knot remap fails the whole section.
+The returned spline chart still uses the authored knot bounds.
+Scalar operations and nested constructors can allocate separately.
+
 ## HyperBREP planar query storage (2026-12-22)
 
 When `SolidRef::classify_point` tests planar trims, a refused

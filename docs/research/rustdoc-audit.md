@@ -51091,6 +51091,108 @@ Local evidence branch `rustdoc-planar-query-storage-20261222` at
 `7962447c05afedb87916d6a45de008ada63e407d` retains `docs/evidence/2026-12-22-planar-query-storage`
 (152 files, 1,754,680 bytes, digest `1a8b0aa3bfab71a806597b3fdf75ad82390ffe534456633f86c48e38003df5b4`).
 
+## Bilinear plane sections (22 December 2026)
+
+At `5d0fc5316` traced P4, P6, P8–P10, P19, P20, P30 and P35–P37
+from plane dispatch in `crates/hyperbrep/src/geometry.rs` through
+the bilinear graph, spline chart and the whole-edge lift in
+`crates/hyperbrep/src/topology/validation/tensor.rs`. Read the
+two new files in full, `crates/hyperbrep/src/geometry/bilinear.rs`
+and `crates/hyperbrep/src/geometry/tests/bilinear_storage.rs`.
+Review of the surrounding modules remains partial. Corrected the
+private column translation description and checked the rendered
+helper, spline remap and public section guidance.
+
+A plane on a positive-weight two-by-two net has the sign of its
+weighted residual numerator. Keep the four strict decisions in
+row order. The boundary can include a whole ruling, a second
+ruling or isolated images. In mixed cases try free v then free u.
+For a solved coordinate −A/D, the two edge equations A = 0 and
+A + D = 0 and the pole D = 0 are affine. Between consecutive
+events the midpoint decides membership because none of these
+signs can change. A common zero keeps a whole ruling and needs
+a separate transverse test. An isolated corner survives beside
+a branch unless incidence proves the same spatial image.
+
+Borrow the validated net for the unit calculation. Lift each
+rational quadratic by multiplying the four pairs of Bernstein
+factors to get the five homogeneous quartic controls. Remap every
+retained spline trace to the native knots before publishing the
+section. Keep the translated-profile paths first. Only an
+unsupported specialization can take the Bézier fallback.
+
+Five tests reproduced missing reservations on the parent. Denying
+the 288-byte opposite-point pair aborted an isolated release
+caller. The same refusal now reports numeric exhaustion and
+permits exact retry under either ambient policy in either operand
+order. Checked row copies, cuts, point and curve lists, both
+lifts and both native remaps. Scalar work, boxes and allocations
+inside the nested constructors remain separate.
+
+The seventh regression enumerates all 81 choices of residual
+controls in −1, 0, 1 on an injective weighted graph. Derive the
+isolated images and endpoint multiplicities from the four edges
+and x = 6u/(1 + u), y = 12v/(1 + 2v). Check complete containment
+separately. This finite test does not prove arbitrary branch
+pairing or coverage of all weights. The dispatch regression
+pins the parent's rational comparisons on eleven shapes in both
+orders under STRICT and APPROXIMATE_512 with certified receipts.
+
+Compared thirteen public inputs in both policies and orders.
+All 52 section debug representations and full traces matched the
+parent. Across initial and repeat calls the allocator observed
+1–9 fewer requests and 8–2,432 fewer cumulative requested bytes.
+A fixed five-cut buffer added 40 peak bytes on one endpoint
+pole. Reserving the fifth slot only for a strict sign change
+saved 8–1,472 peak bytes on every measured call with equal live
+output bytes. The six graph probes and coplanar union retained
+their outputs. Five pairs of sibling processes also agreed on
+the union under shared initial hash state.
+
+Both CPU assignments matched all 66 kernel checksums. Timings
+varied widely in those runs. The single-CPU repeat of 16 batches
+per build gave these medians in microseconds per operation.
+
+| Workload | Parent | Checked |
+| --- | ---: | ---: |
+| Bézier quartic | 98.908 | 97.202 |
+| Native NURBS quartic | 105.917 | 100.940 |
+| Two branches | 195.400 | 192.363 |
+| Containment | 1.283 | 1.235 |
+| Partial face region | 943.697 | 940.971 |
+
+See the [development binary sizes](feature-tradeoffs.md#bilinear-plane-sections-22-december-2026).
+These observations give no general time or memory bound.
+
+Formatting, Clippy on library and tests in both configurations,
+40 native debug and 40 WASI focused tests passed. The release
+runs passed 543 all-feature and 527 minimal unit tests, 431
+integration tests in 37 targets, six downstream I/O tests and
+nine doctests. Matched 30 native plane archives byte for byte.
+Six selected WASI integration cases passed. Both WASI receivers
+also verified the parent radical and twelve repeated-control
+archives. After the final private prose correction reran the 543
+release tests and rebuilt the documentation. Full CI was waived.
+
+Checked library Rustdoc with and without private items in both
+configurations. Verified 1,636 local fields with all features
+and 1,607 without defaults. Matched 543 expanded test descriptions
+and 17 ownership tests. All 19 files absent from the library
+inventory appeared under test. Only derived members lacked
+local JSON prose (865 of 6,143 library items and 869 of 6,366
+test items). Checked 1,208 derived methods on 502 private pages
+and 404 on 159 public pages. Verified the supplement for 61
+hidden equality checks in the test build. Checked links on 1,653
+private test pages and 427 all-feature and 399 minimal public
+pages. All five flagged introductions among 1,449 private item
+pages redirected to documented macros. The inventory counted
+5,168 tracked paths and 3,451 Rust files. A ledger reference
+alone does not establish semantic review.
+
+Local evidence branch `rustdoc-bilinear-plane-sections-20261222` at
+`8356187e839b52fe0e577c17dc68b7be9af2c49c` retains `docs/evidence/2026-12-22-bilinear-plane-sections`
+(221 files, 7,311,341 bytes, digest `43a19665b7c464cded7de0c6822603461bd9932d85d904cce8ea059a8fa0f0de`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -51114,8 +51216,9 @@ in planar cavity admission. Follow storage in tensor graph
 orders, sweep sections and prism profile reconstruction. Check
 the cap area fallbacks in `crates/hyperbrep/src/topology/measure.rs`
 and verify how resource blockers reach nonnative line cuts.
-Recheck the four plane residual orders and the pole-branch
-buffers in the bilinear solver alongside containment timings.
+Follow the owned net through iso-curve construction and the
+translated tensor profiles. Check which buffers still bypass
+the geometry reservation helpers.
 Check interior networks without rim anchors, coincident spatial
 points on different charts, and cuts combining interior crossings
 with endpoint branches. Review the cyclic paths and chain arrays in

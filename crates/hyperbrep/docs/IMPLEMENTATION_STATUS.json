@@ -6599,6 +6599,24 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#planar-query-storage-22-december-2026",
       "limits": "The missing exterior was reproduced on the private helper. Nested geometry, scalar storage and other solid certificates remain separate."
+    },
+    {
+      "id": "bilinear-section-storage",
+      "source_base_revision": "5d0fc5316",
+      "properties": ["P4", "P6", "P8", "P9", "P10", "P19", "P20", "P30", "P35", "P36", "P37"],
+      "change": "Borrow validated bilinear controls, keep the four residual signs in row order and check cut, lift and component arrays before publication. Preserve native knot charts.",
+      "source": "../src/geometry/bilinear.rs",
+      "regressions": [
+        "bilinear_opposite_point_storage",
+        "bilinear_ruling_storage",
+        "bilinear_mixed_storage",
+        "bilinear_pole_storage",
+        "bilinear_knot_storage",
+        "bilinear_dispatch",
+        "bilinear_weighted_sign_patterns"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#bilinear-plane-sections-22-december-2026",
+      "limits": "The sign corpus uses 81 weighted graphs with residual controls in {-1, 0, 1}. Scalar storage, boxed values and nested carrier constructors have separate allocation paths."
     }
   ],
   "work_packages": [
