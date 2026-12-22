@@ -748,7 +748,7 @@ pub(super) fn push_unique_planar_trace(
             candidate.domain(),
             trace,
             trace.domain(),
-        ) {
+        )? {
             return Ok(());
         }
         if candidate.kind() == Curve3Kind::Line && trace.kind() == Curve3Kind::Line {

@@ -793,6 +793,146 @@ fn frustum_sectors_exclude_the_apex() {
     assert_eq!(count, 4);
 }
 
+/// Select the unique unit root of 32t⁵ − 2t − 1. A positive scale
+/// changes the defining coefficients without changing that root.
+fn selected_abscissa(scale: i32) -> crate::Parameter {
+    let roots = hypercurve::BezierParameterPolynomial::try_new_power_basis(
+        [-1, -2, 0, 0, 0, 32]
+            .map(|c| Real::from(c * scale))
+            .to_vec(),
+    )
+    .unwrap()
+    .isolate_unit_interval_roots()
+    .unwrap();
+    assert_eq!(roots.len(), 1);
+    crate::Parameter::from_curve(&roots[0].clone().into()).unwrap()
+}
+
+/// Only an inconclusive duplicate test permits the reverse orientation
+/// or a covering arc to supply an independent proof.
+#[test]
+fn trace_equality_fallback_preserves_terminal_errors() {
+    let decision =
+        |reason| optional_equality(Err(GeometryError::PlanarClassificationUnresolved(reason)));
+    for reason in [UncertaintyReason::Ordering, UncertaintyReason::Unsupported] {
+        assert_eq!(decision(reason), Ok(false));
+    }
+    for reason in [
+        UncertaintyReason::Boundary,
+        UncertaintyReason::StorageUnavailable,
+        UncertaintyReason::BudgetExhausted,
+    ] {
+        assert_eq!(
+            decision(reason),
+            Err(GeometryError::PlanarClassificationUnresolved(reason))
+        );
+    }
+    for error in [
+        GeometryError::InvalidParameterDomain,
+        GeometryError::Numeric(hyperreal::Problem::Cancelled),
+    ] {
+        assert_eq!(optional_equality(Err(error.clone())), Err(error));
+    }
+}
+
+/// A refused lower or upper trim comparison cannot license another
+/// stitching proof. Retry with the same selected endpoints and chart.
+#[test]
+fn selected_trim_comparison_retry() {
+    let line = Curve3::line(p(0, 0, 0), p(1, 0, 0)).unwrap();
+    for lower in [true, false] {
+        let range = |scale| {
+            if lower {
+                crate::ParameterRange::new(selected_abscissa(scale), Real::one().into())
+            } else {
+                crate::ParameterRange::new(Real::zero().into(), selected_abscissa(scale))
+            }
+            .unwrap()
+        };
+        let first = range(1);
+        let second = range(2);
+        let run = || curve_domains_certify_same_parameterization(&line, &first, &line, &second);
+        let mut observed = None;
+        let denied = crate::OperationContext::strict(crate::WorkBudget::ZERO)
+            .evaluate(|| observed = Some(run()));
+        assert_eq!(
+            denied.result.unwrap_err().kind(),
+            crate::WorkKind::RootRefinement
+        );
+        assert!(
+            matches!(observed, Some(Err(GeometryError::PlanarCurve(ExactCurveError::Blocked(b))))
+                if b.reason() == UncertaintyReason::BudgetExhausted
+                    && b.operation() == hypercurve::CurveOperation2::Classification),
+            "{observed:?}"
+        );
+        assert_eq!(run(), Ok(true));
+        assert_eq!(
+            curve_domains_certify_same_parameterization(&line, &first, &line, line.domain()),
+            Ok(false)
+        );
+    }
+}
+
+/// Complementary semicircles in reflected charts require both passes
+/// over the circle groups and a union on the reference unit chart.
+/// Refusing any of these arrays must leave the source traces reusable.
+#[test]
+fn circle_trace_storage_retry() {
+    use crate::reservation::with_refused_reservation;
+    let plane = Surface::plane(p(0, 0, 0), Vector3::x(), Vector3::y()).unwrap();
+    let traces = [Vector3::y(), -Vector3::y()].map(|y| {
+        SurfaceIntersectionCurve::on_plane(
+            circle(Vector3::x(), y, Real::zero(), Real::pi()),
+            &plane,
+        )
+        .unwrap()
+    });
+    let run = || coalesce_circle_traces(&plane, traces.to_vec(), SurfaceIntersectionOperand::First);
+    let refused = |result: Result<Vec<SurfaceIntersectionCurve>, BooleanError>| {
+        assert!(matches!(
+            result,
+            Err(BooleanError::Geometry(GeometryError::Numeric(
+                hyperreal::Problem::Exhausted
+            )))
+        ));
+    };
+    for skip in 0..2 {
+        refused(with_refused_reservation::<Vec<SurfaceIntersectionCurve>, _>(skip, run));
+    }
+    refused(with_refused_reservation::<hypercurve::ParamRange, _>(
+        0, run,
+    ));
+    let full = run().unwrap();
+    assert_eq!(full.len(), 1);
+    let domain = full[0].curve().domain();
+    assert_eq!(domain.represented_start().unwrap(), &Real::zero());
+    assert_eq!(domain.represented_end().unwrap(), &Real::tau());
+}
+
+/// A common chart still needs a checked interval buffer before joining
+/// adjacent quarters into the upper half of the circle.
+#[test]
+fn circle_interval_storage_retry() {
+    let plane = Surface::plane(p(0, 0, 0), Vector3::x(), Vector3::y()).unwrap();
+    let quarter = (Real::pi() / Real::from(2)).unwrap();
+    let traces = [(Real::zero(), quarter.clone()), (quarter, Real::pi())].map(|(start, end)| {
+        SurfaceIntersectionCurve::on_plane(circle(Vector3::x(), Vector3::y(), start, end), &plane)
+            .unwrap()
+    });
+    let run = || coalesce_circle_traces(&plane, traces.to_vec(), SurfaceIntersectionOperand::First);
+    assert!(matches!(
+        crate::reservation::with_refused_reservation::<(Real, Real), _>(0, run),
+        Err(BooleanError::Geometry(GeometryError::Numeric(
+            hyperreal::Problem::Exhausted
+        )))
+    ));
+    let half = run().unwrap();
+    assert_eq!(half.len(), 1);
+    let domain = half[0].curve().domain();
+    assert_eq!(domain.represented_start().unwrap(), &Real::zero());
+    assert_eq!(domain.represented_end().unwrap(), &Real::pi());
+}
+
 /// Compare independently selected copies of the same abscissa before
 /// comparing their heights. The two translation curves are distinct
 /// constant-v sections of the same extrusion. A refused root comparison
@@ -800,14 +940,7 @@ fn frustum_sectors_exclude_the_apex() {
 #[test]
 fn graph_trace_comparison_retry() {
     let section = |height: i32| {
-        let roots = hypercurve::BezierParameterPolynomial::try_new_power_basis(
-            [-1, -2, 0, 0, 0, 32].map(Real::from).to_vec(),
-        )
-        .unwrap()
-        .isolate_unit_interval_roots()
-        .unwrap();
-        assert_eq!(roots.len(), 1);
-        let parameter = crate::Parameter::from_curve(&roots[0].clone().into()).unwrap();
+        let parameter = selected_abscissa(1);
         let origin = Curve3::line(p(0, 0, height), p(1, 0, height))
             .unwrap()
             .point_at(&parameter)

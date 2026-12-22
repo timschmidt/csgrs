@@ -14,6 +14,37 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Circle trace refusals (22 December 2026)
+
+Keep the [checked groups and trim comparisons](rustdoc-audit.md#circle-trace-refusals-22-december-2026).
+Both grouping passes reuse the input vector. Joining four conical
+sectors into a sphere latitude requested 130,351 bytes in 620
+allocations, down from 139,135 in 623 at `d2fb8e53c`. Both operand
+orders and both ambient policies gave the same reduction. The
+six graph and six clipping controls had unchanged allocation totals.
+
+| Warm public call | Previous median (µs) | Current median (µs) |
+| --- | ---: | ---: |
+| Four sectors, sphere first | 272.24 | 270.14 |
+| Four sectors, sphere second | 272.67 | 270.66 |
+| Two spheres, one latitude | 181.70 | 184.44 |
+| Stitch unit cube | 26,876.33 | 26,675.68 |
+
+Each median pools 24 groups of five calls across both policies
+on one CPU. Output checks and archive replay ran separately.
+Ranges overlapped in each comparison. The four-sector process
+peak had a median of 18,688 KiB across four runs per revision.
+The graph caller rose from 20,122 to 20,364 KiB and the clipping
+caller fell from 33,544 to 32,986 KiB. These whole-process peaks
+include startup, replay and the allocator. They cannot isolate
+the retained capacity of a particular vector.
+
+The release development executables changed by −1,560 bytes for
+sectors, −1,496 for graphs and +48 for clips. The debug unit test
+executable grew by 59,624 bytes. Recheck shipped size at release.
+Measure many disjoint groups and heavily duplicated cuts before
+changing the quadratic search or the capacity retained after joining.
+
 ### Boolean graph refusals (22 December 2026)
 
 Keep the [graph changes](rustdoc-audit.md#boolean-graph-refusals-22-december-2026).

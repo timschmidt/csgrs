@@ -50473,6 +50473,84 @@ Local evidence branch `rustdoc-boolean-graph-refusals-20261222` at
 `3569f6bbeb3fd8bfac953adb7521037cf2413e6b` retains `docs/evidence/2026-12-22-boolean-graph-refusals`
 (157 files, 2,897,814 bytes, digest `d74096dea4e4f700af2fa45b070daf6fe243a53c99d6df50d15b9adce5692c82`).
 
+## Circle trace refusals (22 December 2026)
+
+At `d2fb8e53c` reviewed the trim matching, circle grouping,
+planar boundary contact and segment clipping paths in
+`crates/hyperbrep/src/boolean_kernel.rs`, the duplicate checks in
+`crates/hyperbrep/src/boolean_kernel/partition.rs` and all of
+`crates/hyperbrep/src/boolean_kernel/circle_traces.rs` against
+P4–P6, P8–P10, P19, P20, P30 and P35–P37.
+
+The mixed blocker concern did not reproduce at the public boundary.
+`CurveIntersectionContext::result_view` in
+`crates/hypercurve/src/curve_intersection.rs` checks every
+uncertain pair before publishing. For regions, `pair_result` in
+`crates/hypercurve/src/curve_region_boolean/pair_kernels.rs`
+checks all discovered blockers before the caller in
+`crates/hypercurve/src/curve_region_boolean.rs` can publish
+a partial report. Four producer regressions passed, including
+an ordering uncertainty followed by a work or storage refusal.
+Incomplete geometric reports cannot prove disjointness, a
+duplicate chart image or a covered circle. A blocked curved cut
+can still decline the native segment path and let the plane pair
+try retained charts. Preserved those alternatives.
+
+A different refusal reproduced while comparing two selected
+endpoints on a common line. The unique unit root of
+`32t⁵ − 2t − 1` is unchanged by doubling every coefficient.
+Identical definitions compared without work. With scaled
+coefficients the zero budget refused root refinement and the
+old comparison returned false. The new result preserves
+`Classification` and `BudgetExhausted`. Both endpoint positions
+retry successfully. The domain check still requires a shared
+parameterization proof first. Forward and reversed edge matching,
+planar trace merging and repeated circle checks propagate failures.
+A geometric uncertainty can still permit an independent proof.
+
+Both grouping passes now check reservations and reuse input storage.
+The first keeps noncircles in order and extracts normalized arcs.
+The second drains the input while grouping by image. Neither pass
+can emit more traces than it received. Each connected interval uses
+at least one input arc. A seam join only reduces that count.
+Separate reservations cover ordered arcs, connected angular ranges
+and sorted reference overlaps. This does not bound the memory used
+by the geometry objects, exact operations or retained topology.
+
+Reviewed the additions in
+`crates/hyperbrep/src/boolean_kernel/seam_tests.rs` and
+`crates/hyperbrep/tests/ownership.rs`. Reflected semicircles
+recover a full turn after refused group or coverage storage.
+Adjacent quarters recover the upper semicircle. Four conical
+sectors leave a single sphere cut with volume `36π` and 127
+warmed exact rational comparisons in either operand order under
+both ambient policies. The release callers matched outputs and
+dispatch traces across 28 cases. See the
+[cost evidence](feature-tradeoffs.md#circle-trace-refusals-22-december-2026).
+
+Passed 500 release unit tests with all features and 485 without
+defaults, 37 focused WASI tests, 160 HyperBREP and six HyperBREP IO
+release integration tests, and nine doctests. Formatting, Clippy for
+both library and test configurations, property, register, scope,
+field and evidence checks passed.
+
+Built public and private Rustdoc with warnings denied in both
+configurations. Checked 427 and 399 public pages and 1,638 and
+1,609 local fields respectively. Verified 1,212 derived methods
+on 504 private pages and 404 on 159 public pages. Matched all
+500 unit and 15 ownership test descriptions to registered tests.
+Only derived members lacked JSON prose in the two inventories
+(869 of 6,131 library items and 873 of 6,337 test items).
+The test inventory included all 16 paths absent from the library.
+Verified the supplement for 61 hidden equality checks. Checked
+links across 1,626 private test pages. Five of 1,429 item
+filenames were macro redirects. Their targets have introductions.
+This inventory leaves the wider semantic review open.
+
+Local evidence branch `rustdoc-circle-trace-refusals-20261222` at
+`1bd00bae059aca377d60789a1bc60acd825cb677` retains `docs/evidence/2026-12-22-circle-trace-refusals`
+(116 files, 1,803,995 bytes, digest `2a4fe7188276cd4f9c05e923416263f17d9328391446abfd7aef541242b07457`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -50486,12 +50564,10 @@ torus grid. Check longer spherical band chains and measure repeated
 cap validation for distinct spheres sharing a rim.
 Beyond the two-hole revolution tests, check disconnected angular
 spans at a common profile level and shifted seams on curved meridians.
-Check incomplete planar curve and region intersection reports in
-`crates/hyperbrep/src/boolean_kernel.rs` and
-`crates/hyperbrep/src/boolean_kernel/partition.rs`. Follow resource
-reasons in mixed lists of blockers and the duplicate, boundary contact
-and unsupported-contour paths. Check domain comparison refusals
-before merging repeated circle traces.
+Check typed failures in `select_graph_faces` during coincident
+ownership resolution. Follow the positive-only point and conic
+frame comparisons through `has_certified_same_parameterization`
+and their uses in source preimage transfer and chart lifting.
 Check interior networks without rim anchors, coincident spatial
 points on different charts, and cuts combining interior crossings
 with endpoint branches. Review the cyclic paths and chain arrays in
@@ -50504,8 +50580,7 @@ from `retained_loop_query_bounds` during algebraic point location
 in `crates/hypercurve/src/bezier_region/point_location.rs`.
 Check the bridge incidence maps, boundary path vectors and
 topology growth in `crates/hyperbrep/src/topology/edit/partition.rs`.
-Check interval and grouping buffers in
-`crates/hyperbrep/src/boolean_kernel/circle_traces.rs` and
+Check interval and lift buffers in
 `crates/hyperbrep/src/boolean_kernel/periodic.rs`. Follow allocations
 in witness creation, retained pcurve contacts and graph stitching.
 Check cycles sharing only

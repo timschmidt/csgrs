@@ -995,6 +995,47 @@ fn graph_dispatch_and_local_indices() {
     }
 }
 
+/// Four conical sectors cut a single latitude. Check the warmed
+/// comparison count in either order and retain one split on the
+/// original sphere with its full volume.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn joined_latitude_dispatch() {
+    use hypercurve::PredicatePolicy;
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        hypercurve::evaluate_under(policy, || {
+            let frustum = builder::cone_frustum(4.into(), 2.into(), 2.into()).unwrap();
+            let sphere = builder::sphere(3.into())
+                .unwrap()
+                .transformed(&Matrix4::affine_translation([0.into(), 0.into(), 4.into()]))
+                .unwrap();
+            let a = sphere.bodies().next().unwrap();
+            let b = frustum.bodies().next().unwrap();
+            for (first, second, sphere_first) in [(a, b, true), (b, a, false)] {
+                let graph = boolean::intersection_graph(first, second).unwrap();
+                let caps = measured_graph_call(127, || {
+                    if sphere_first {
+                        graph.partition_first_faces()
+                    } else {
+                        graph.partition_second_faces()
+                    }
+                    .unwrap()
+                });
+                assert!(caps.source_model().same_revision(sphere.model()));
+                assert_eq!(caps.partitions().len(), 1);
+                assert_eq!(caps.partitions().next().unwrap().traces().len(), 1);
+                assert_eq!(caps.model().counts().faces, 2);
+                assert_eq!(
+                    caps.model().solids().next().unwrap().volume().unwrap(),
+                    Real::from(36) * Real::pi()
+                );
+            }
+        })
+        .certified()
+        .unwrap();
+    }
+}
+
 /// Check graph clipping on non-axial conics, periodic charts and
 /// generator rays in both operand orders. Swapping operands changes
 /// which surface owns each chart but preserves the fragment count.

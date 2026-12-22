@@ -12,7 +12,9 @@ mod circle_traces;
 mod coincident;
 mod partition;
 mod periodic;
-use crate::reservation::{push_geometry, reserved_geometry_buffer};
+use crate::reservation::{
+    geometry_vec, push_geometry, reserve_geometry_slot, reserved_geometry_buffer,
+};
 use partition::{
     partition_graph_faces, partition_graph_planar_faces, planar_line_support_split_traces,
 };
@@ -631,40 +633,30 @@ impl From<QueryError> for BooleanError {
 /// Prepare circular cuts for one plane or sphere. With at least two circles normalize
 /// traversal, group by common angular parameterization and join proved ranges. Planes
 /// also admit a separate image-based pass. Preserve noncircles and propagate failed
-/// comparisons and reversals. Group discovery can compare every pair.
+/// comparisons, reversals and group reservations. Group discovery can compare
+/// every pair. Each extracted circle contributes at most one output trace,
+/// so the retained input buffer also holds the joined result.
 fn coalesce_circle_traces(
     surface: &Surface,
-    curves: Vec<SurfaceIntersectionCurve>,
+    mut curves: Vec<SurfaceIntersectionCurve>,
     operand: SurfaceIntersectionOperand,
 ) -> Result<Vec<SurfaceIntersectionCurve>, BooleanError> {
-    if curves
-        .iter()
-        .filter(|trace| trace.curve().kind() == crate::Curve3Kind::CircleArc)
-        .take(2)
-        .count()
-        < 2
-    {
+    let circle =
+        |trace: &SurfaceIntersectionCurve| trace.curve().kind() == crate::Curve3Kind::CircleArc;
+    if curves.iter().filter(|trace| circle(trace)).take(2).count() < 2 {
         return Ok(curves);
     }
 
-    let mut normalized = Vec::with_capacity(curves.len());
-    let mut result = Vec::new();
-    for curve in curves {
-        if curve.curve().kind() != crate::Curve3Kind::CircleArc {
-            result.push(curve);
-            continue;
-        }
+    for curve in curves.iter_mut().filter(|trace| circle(trace)) {
         let Curve3ExactData::EllipseArc(data) = curve.curve().exact_data() else {
             unreachable!("circle kind carries ellipse-arc exact data");
         };
-        normalized.push(if data.direction < 0 {
-            curve.reversed()?
-        } else {
-            curve
-        });
+        if data.direction < 0 {
+            *curve = curve.reversed()?;
+        }
     }
     let mut groups: Vec<Vec<SurfaceIntersectionCurve>> = Vec::new();
-    for curve in normalized {
+    for curve in curves.extract_if(.., |trace| circle(trace)) {
         let mut matching = None;
         for (index, group) in groups.iter().enumerate() {
             if circle_supports_equal(group[0].curve(), curve.curve())? {
@@ -673,17 +665,17 @@ fn coalesce_circle_traces(
             }
         }
         match matching {
-            Some(index) => groups[index].push(curve),
-            None => groups.push(vec![curve]),
+            Some(index) => push_geometry(&mut groups[index], curve)?,
+            None => push_geometry(&mut groups, geometry_vec([curve])?)?,
         }
     }
     for group in groups {
-        result.extend(coalesce_circle_group(surface, group, operand)?);
+        curves.extend(coalesce_circle_group(surface, group, operand)?);
     }
     if surface.kind() == crate::SurfaceKind::Plane {
-        circle_traces::coalesce_planar_images(surface, result)
+        circle_traces::coalesce_planar_images(surface, curves)
     } else {
-        Ok(result)
+        Ok(curves)
     }
 }
 
@@ -727,20 +719,20 @@ fn coalesce_circle_group(
     let Curve3ExactData::EllipseArc(reference) = normalized[0].curve().exact_data() else {
         unreachable!("normalized circle retains conic data");
     };
-    let mut ordered: Vec<SurfaceIntersectionCurve> = Vec::with_capacity(normalized.len());
-    for curve in normalized {
+    let mut ordered: Vec<SurfaceIntersectionCurve> = reserved_geometry_buffer(normalized.len())?;
+    'arcs: for curve in normalized {
         // Two incident source faces can report the same existing seam. The
         // graph retains both incidences; the target face needs one copy of the
         // complete trace. Support or endpoint equality alone is insufficient.
-        if ordered.iter().any(|existing| {
-            curve_domains_certify_same_parameterization(
+        for existing in &ordered {
+            if curve_domains_certify_same_parameterization(
                 curve.curve(),
                 curve.curve().domain(),
                 existing.curve(),
                 existing.curve().domain(),
-            )
-        }) {
-            continue;
+            )? {
+                continue 'arcs;
+            }
         }
         let mut insertion = ordered.len();
         while insertion > 0
@@ -756,7 +748,7 @@ fn coalesce_circle_group(
         }
         ordered.insert(insertion, curve);
     }
-    let normalized = ordered;
+    let mut normalized = ordered;
     let start = normalized[0].curve().domain().represented_start()?.clone();
     let mut end = start.clone();
     let mut ranges = Vec::<(Real, Real)>::new();
@@ -767,10 +759,13 @@ fn coalesce_circle_group(
         }
         if ranges.is_empty() || exact_order(domain.represented_start()?, &end)? == Ordering::Greater
         {
-            ranges.push((
-                domain.represented_start()?.clone(),
-                domain.represented_end()?.clone(),
-            ));
+            push_geometry(
+                &mut ranges,
+                (
+                    domain.represented_start()?.clone(),
+                    domain.represented_end()?.clone(),
+                ),
+            )?;
         } else {
             ranges.last_mut().expect("a preceding interval").1 =
                 exact_max(&end, domain.represented_end()?)?;
@@ -787,21 +782,19 @@ fn coalesce_circle_group(
         // remain separate components of the exact trace union.
         let first = ranges.remove(0);
         ranges.last_mut().expect("at least two intervals").1 = first.1 + Real::tau();
-        return ranges
-            .into_iter()
-            .map(|(start, end)| {
-                let joined = Curve3::from_exact_data(Curve3ExactData::EllipseArc(Box::new(
-                    EllipseArcExactData {
-                        angle_at_start: &reference.angle_at_start + &start
-                            - &reference.domain_start,
-                        domain_start: start,
-                        domain_end: end,
-                        ..(*reference).clone()
-                    },
-                )))?;
-                Ok(SurfaceIntersectionCurve::on_plane(joined, surface)?)
-            })
-            .collect();
+        normalized.clear();
+        for (start, end) in ranges {
+            let joined = Curve3::from_exact_data(Curve3ExactData::EllipseArc(Box::new(
+                EllipseArcExactData {
+                    angle_at_start: &reference.angle_at_start + &start - &reference.domain_start,
+                    domain_start: start,
+                    domain_end: end,
+                    ..(*reference).clone()
+                },
+            )))?;
+            normalized.push(SurfaceIntersectionCurve::on_plane(joined, surface)?);
+        }
+        return Ok(normalized);
     }
     if span_order == Ordering::Greater
         || (surface.kind() != crate::SurfaceKind::Plane && span_order != Ordering::Equal)
@@ -818,13 +811,18 @@ fn coalesce_circle_group(
             domain_end: end,
             ..*reference
         })))?;
-    if surface.kind() == crate::SurfaceKind::Plane {
-        return Ok(vec![SurfaceIntersectionCurve::on_plane(joined, surface)?]);
-    }
-    match SurfaceIntersectionCurve::joined_latitude(joined, &normalized, operand)? {
-        Some(trace) => Ok(vec![trace]),
-        None => Ok(normalized),
-    }
+    let trace = if surface.kind() == crate::SurfaceKind::Plane {
+        SurfaceIntersectionCurve::on_plane(joined, surface)?
+    } else if let Some(trace) =
+        SurfaceIntersectionCurve::joined_latitude(joined, &normalized, operand)?
+    {
+        trace
+    } else {
+        return Ok(normalized);
+    };
+    normalized.clear();
+    normalized.push(trace);
+    Ok(normalized)
 }
 
 /// Partition one operand, then classify interior witnesses against the opposite
@@ -2332,7 +2330,7 @@ fn copy_or_match_selected_edge(
                 &restricted_domain,
                 &candidate.curve,
                 &candidate.domain,
-            ) {
+            )? {
                 let mapped = StitchedEdgeTransfer {
                     id: candidate.id,
                     reversed: false,
@@ -2351,7 +2349,7 @@ fn copy_or_match_selected_edge(
                 &reversed_domain,
                 &candidate.curve,
                 &candidate.domain,
-            ) {
+            )? {
                 let mapped = StitchedEdgeTransfer {
                     id: candidate.id,
                     reversed: true,
@@ -2456,18 +2454,36 @@ fn copy_or_match_selected_edge(
     Ok(mapped)
 }
 
-/// Require a common certified curve parameterization and equal lower and upper trim
-/// parameters. A comparison failure declines this shortcut and allows other matching
-/// proofs.
+/// Treat an inconclusive equality proof as a missed shortcut. Preserve
+/// resource, invalid-input and boundary errors before another proof runs.
+fn optional_equality(proof: Result<bool, GeometryError>) -> Result<bool, GeometryError> {
+    match proof {
+        Err(error) if error.allows_alternative_proof() => Ok(false),
+        other => other,
+    }
+}
+
+/// Require a shared or certified parameter map, then compare both trim
+/// endpoints in order. Only an inconclusive proof permits another match.
+/// A refused root comparison retains its original planar diagnostic.
 fn curve_domains_certify_same_parameterization(
     first_curve: &Curve3,
     first_domain: &crate::ParameterRange,
     second_curve: &Curve3,
     second_domain: &crate::ParameterRange,
-) -> bool {
-    first_curve.has_certified_same_parameterization(second_curve)
-        && first_domain.start().compare(second_domain.start()) == Ok(Ordering::Equal)
-        && first_domain.end().compare(second_domain.end()) == Ok(Ordering::Equal)
+) -> Result<bool, GeometryError> {
+    if !first_curve.has_certified_same_parameterization(second_curve) {
+        return Ok(false);
+    }
+    for (first, second) in [
+        (first_domain.start(), second_domain.start()),
+        (first_domain.end(), second_domain.end()),
+    ] {
+        if !optional_equality(first.compare(second).map(|order| order == Ordering::Equal))? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Accept only a positive strict equality decision. A false return also covers

@@ -5,13 +5,14 @@ use super::*;
 /// Coalesce traces on a plane by their spatial circle images. Retain a single
 /// full-period representative when coverage is proved. Otherwise keep the
 /// partial arcs except for duplicates with a proved forward or reversed map.
-/// An inconclusive duplicate comparison retains the trace for the coverage test.
+/// Inconclusive comparisons permit a different proof. A refused comparison
+/// or group reservation stops the pass before it can publish a trace.
 pub(super) fn coalesce_planar_images(
     surface: &Surface,
-    curves: Vec<SurfaceIntersectionCurve>,
+    mut curves: Vec<SurfaceIntersectionCurve>,
 ) -> Result<Vec<SurfaceIntersectionCurve>, BooleanError> {
     let mut groups: Vec<Vec<SurfaceIntersectionCurve>> = Vec::new();
-    for curve in curves {
+    'candidates: for curve in curves.drain(..) {
         let mut matching = None;
         for (index, group) in groups.iter().enumerate() {
             if same_circle_support(group[0].curve(), curve.curve())? {
@@ -25,26 +26,26 @@ pub(super) fn coalesce_planar_images(
                 // coincident planar cap with different handedness or phase.
                 // Compare their complete anchored angular maps; matching end
                 // points alone would also discard the complementary arc.
-                let duplicate = groups[index].iter().any(|existing| {
-                    matches!(
-                        exact_edge_curve_equal(curve.curve(), existing.curve(), false),
-                        Ok(true)
-                    ) || matches!(
-                        exact_edge_curve_equal(curve.curve(), existing.curve(), true),
-                        Ok(true)
-                    )
-                });
-                if !duplicate {
-                    groups[index].push(curve);
+                for existing in &groups[index] {
+                    for reversed in [false, true] {
+                        if optional_equality(exact_edge_curve_equal(
+                            curve.curve(),
+                            existing.curve(),
+                            reversed,
+                        ))? {
+                            continue 'candidates;
+                        }
+                    }
                 }
+                push_geometry(&mut groups[index], curve)?;
             }
-            None => groups.push(vec![curve]),
+            None => push_geometry(&mut groups, geometry_vec([curve])?)?,
         }
     }
-    let mut result = Vec::new();
+    // Each group emits at most its input count. The drained buffer fits them all.
     for group in groups {
         if group.len() == 1 {
-            result.extend(group);
+            curves.extend(group);
             continue;
         }
         let mut full = None;
@@ -62,14 +63,14 @@ pub(super) fn coalesce_planar_images(
         if let Some(index) = full {
             // A complete angular period on this exact support contains every
             // other trace in the group, independently of phase or traversal.
-            result.push(group[index].clone());
+            curves.push(group[index].clone());
         } else if let Some(trace) = native_full_circle_union(surface, &group)? {
-            result.push(trace);
+            curves.push(trace);
         } else {
-            result.extend(group);
+            curves.extend(group);
         }
     }
-    Ok(result)
+    Ok(curves)
 }
 
 /// Compare two native circle carriers by center, radius and parallel plane
@@ -156,6 +157,7 @@ fn native_full_circle_union(
             {
                 index -= 1;
             }
+            reserve_geometry_slot(&mut ranges)?;
             ranges.insert(index, range);
         }
     }

@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperBREP circle trace refusals (2026-12-22)
+
+When matching edges during stitching, a failed comparison of
+selected trim endpoints could look like a mismatch. If root
+refinement exhausts work, inspect the classification blocker in
+`BooleanError::Geometry(GeometryError::PlanarCurve(...))`. A
+geometrically inconclusive comparison can still allow another proof.
+
+A refused reservation for circular trace groups, ordered arcs or
+coverage intervals now returns
+`BooleanError::Geometry(GeometryError::Numeric(Problem::Exhausted))`.
+Retry on the same graph after increasing the relevant resources.
+A failed attempt publishes no partial partition.
+
 ## HyperBREP Boolean graph refusals (2026-12-22)
 
 During graph construction, a work or storage refusal while clipping
