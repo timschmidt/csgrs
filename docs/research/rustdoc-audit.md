@@ -49444,6 +49444,104 @@ Local evidence branch `rustdoc-native-point-replay-storage-20261222` at
 `bda4e9ea7c2e79fe83034d59d806907375324d66` retains `docs/evidence/2026-12-22-native-point-replay-storage`
 (72 files, 1,937,935 bytes, digest `4a2e0e9081b4567ba5bcc8414ec6803e4cbd72f156ba78cd44e4f533f7a57770`).
 
+## Native circle and polynomial storage (22 December 2026)
+
+For P6, P17–P20, P27, P30 and P35–P37, traced selected circle and
+polynomial graph records from export through strict import. At
+`2b4f0390d` four regression tests missed the requested reservation.
+Both frame variants, mapped cuts and polynomial charts inserted
+owners into growable tables without checking capacity.
+
+Read `crates/hypercurve/src/svg/exact/graph/circles.rs` and
+`crates/hypercurve/src/svg/exact/graph/polynomial.rs` with
+`crates/hypercurve/src/svg/exact/graph/parallel_circle_tests.rs`
+and `crates/hypercurve/src/svg/exact/graph/polynomial/tests.rs`.
+Checked the frame and cut selectors in
+`crates/hypercurve/src/bezier_offset/cusp_semicircle/replay.rs`,
+the depth contract in `crates/hypercurve/src/svg.rs` and the
+chart ownership in `crates/hypercurve/src/polynomial_curve.rs`.
+The crate-local export in `crates/hypercurve/src/curve.rs` lets
+the graph retain the same chart allocation as the branch. It owns
+the topology and evaluation limits together. Each branch still
+writes its own slab, ordered root, trims, traversal and image maps.
+The reader decomposes the equation again before selecting the arc.
+
+The tables now use the checked insertion in
+`crates/hypercurve/src/svg/exact/graph.rs`. A refused slot leaves
+no reusable index for that owner. Discard the incomplete writer.
+Shared the test setup from
+`crates/hypercurve/src/svg/exact/graph/points/tests.rs`.
+The new tests recover (0,1), (−1,0) and (0,−1) for both a chord
+frame and a parallel frame. They share a mapped contact between
+opposite traversals on one frame. For y = x² − 1/2 the translated
+image and source share one chart but give (3,−1/2) and (0,−1/2)
+at the same source parameter.
+
+The release probe combined eight translations of the parabola and
+its reverse with the radius-1/4 fillet from
+`crates/hypercurve/tests/svg_circle_replay.rs`. Of 14 separately
+refused allocations aligned to 16 bytes, the original public SVG
+export aborted at positions 1, 16 and 17 (2,260, 116 and 308 bytes).
+The other 11 already gave a typed error. With the shared chart
+owner the first request became 116 bytes. All 14 refusals now
+return a construction blocker with `StorageUnavailable`. Four
+retries per refusal restored the same 29,536 bytes, endpoints,
+selected fillet contacts and mapped interior point. See the
+[paired measurements](feature-tradeoffs.md#native-circle-and-polynomial-storage-22-december-2026).
+The probes cover specific reservations. Scalar encoding, arithmetic,
+topology reconstruction and image composition still allocate
+independently. No total memory bound follows from graph depth.
+
+A second probe compared 0, 1, 4, 8, 16 and 32 translations. The
+SVG bytes matched across builds at each length. At 32 the writer
+saved 225 allocations and 15,200 requested bytes. On the changed
+build, projecting the parabola path alone at tolerance 0.1 emitted
+137 vertices throughout. Its third call requested 6,362,184 bytes
+at zero maps and 163,048,656 at 32. These are cumulative requests.
+Applying 32 translations to the selected point at abscissa zero
+used 15,732 allocations. Evaluating the whole mapped branch at that
+parameter used 15,887. Both recovered (32,−1/2).
+
+Traced the midpoint in
+`crates/hypercurve/src/finite_projection_polynomial.rs` through
+`crates/hypercurve/src/polynomial_curve_projection.rs`.
+Each application in `map_point` calls `CurvePoint2::rational_image`
+in `crates/hypercurve/src/rational_map.rs`. The guard goes through
+`crates/hypercurve/src/curve_point/rational_image.rs` and
+`crates/hypercurve/src/bezier_offset/rational_form.rs`. A mapped
+fiber in `crates/hypercurve/src/polynomial_point.rs` pulls the sign
+query through the entire prefix even for the unit weight in this
+fixture. The probes isolate a cost to investigate. They do not
+attribute all projection work to that loop.
+
+Formatting and warning-denied Clippy passed for the Hypercurve
+library and tests with all features. The 53 focused unit tests
+passed on the host and WASI Preview 1 with SVG. Twelve polynomial
+unit tests passed under both default and all features. The initial
+default filter selected none, so the full polynomial module was
+run separately. Sixteen default integration tests and twelve
+all-feature doctests passed. With SVG, 13 Hypercurve release
+targets passed 150 tests. Seven all-feature HyperBREP release
+targets passed 51 tests.
+
+Public and private Rustdoc passed with warnings denied under default
+and all features. Checked 497 and 606 public pages for links. Checked
+the rendered depth and refusal text, 674 derived methods on 240 public
+pages, 2,324 on 994 private pages and 3,442 library fields. The test
+build checked 3,455 fields and included the 93 sources absent from
+the library inventory. Only derived members lacked direct prose.
+All 3,015 registered unit tests matched documented expansions.
+
+The scope inventory found 5,159 paths, including 3,442 Rust files.
+Only the three audit volumes lacked exact ledger references. Updated
+the reviewed digests for the Hypercurve changelog, migration and
+tradeoff entries. Repository-wide semantic review remains open.
+Full workflows waived. No push.
+
+Local evidence branch `rustdoc-native-circle-and-polynomial-storage-20261222` at
+`94d1b0adca3328b7e5562fa15385d0392be62f03` retains `docs/evidence/2026-12-22-native-circle-and-polynomial-storage`
+(85 files, 2,004,085 bytes, digest `ca6232ed829266481e5d5f22471b5c6f5a584105550a52777404b69f3dab1da1`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -49724,9 +49822,14 @@ for point inversion. Check recipe copies in
 `crates/hypercurve/src/polynomial_point.rs` and
 `crates/hypercurve/src/polynomial_point/joint.rs` and complementary
 numerators in `crates/hypercurve/src/selected_query_scalar.rs`.
-Follow checked graph storage into the circle maps in
-`crates/hypercurve/src/svg/exact/graph/circles.rs` and the topology
-tables in `crates/hypercurve/src/svg/exact/graph/polynomial.rs`.
+In `crates/hypercurve/src/polynomial_curve.rs`, follow storage
+refusal through event fibers, incidence rows, graph arcs, isolated
+points and exchanged components in topology admission. Check map
+list growth and copying on repeated branch images and native reload.
+Use the [32-map probe](#native-circle-and-polynomial-storage-22-december-2026)
+to check repeated pullback of constant weights during projection.
+Preserve guard proofs, selected dependencies, policy and work
+diagnostics when reusing those decisions.
 In `crates/hypercurve/src/curve_fidelity.rs`, examine shared receipt
 and edit allocation, the image transform list and the degree-one
 pullback used to compose affine maps.

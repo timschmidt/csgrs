@@ -152,3 +152,50 @@ fn exchanged_components_cannot_supply_invalid_original_graph_indices() {
         Err(SvgError::MalformedInput(_))
     ));
 }
+
+/// Refuse the topology table after encoding the parabola. Retry
+/// with a translated branch and its source in the same graph. Their
+/// shared topology must not merge their distinct image maps.
+#[test]
+fn polynomial_source_storage() {
+    use crate::{Point2, test_support::assert_same_point};
+    use hypersolve::BivariatePolynomial;
+    let set = source();
+    let curve = &set.curves()[0];
+    let map = RationalMap2::new(
+        [
+            BivariatePolynomial::new(vec![vec![r!(3)], vec![r!(1)]]),
+            BivariatePolynomial::new(vec![vec![r!(0), r!(1)]]),
+        ],
+        BivariatePolynomial::new(vec![vec![r!(1)]]),
+    );
+    let image = curve.rational_image(&map).unwrap();
+    let mut writer = prepared();
+    refused(storage::with_refused_workspace(1, 0, || {
+        writer.curve(&image)
+    }));
+    assert!(writer.polynomial_sources.is_empty());
+    assert_eq!(writer.count, 1);
+
+    let mut writer = prepared();
+    let translated = writer.curve(&image).unwrap();
+    let original = writer.curve(curve).unwrap();
+    assert_eq!(writer.polynomial_sources.len(), 1);
+    let decoded = read(&writer.writer.bytes, writer.count).unwrap();
+    let first = curve_reference(&decoded, translated as usize).unwrap();
+    let second = curve_reference(&decoded, original as usize).unwrap();
+    let a = first.polynomial_branch().unwrap();
+    let b = second.polynomial_branch().unwrap();
+    assert!(std::ptr::eq(a.topology(), b.topology()));
+    assert_eq!(a.topology(), set.topology());
+    assert_eq!(a.rational_maps(), &[map]);
+    assert!(b.rational_maps().is_empty());
+    for (branch, x) in [(first, 3), (second, 0)] {
+        let actual = branch.point_at(&r!(0).into()).unwrap();
+        assert_same_point(
+            &actual,
+            &Point2::new(Real::from(x), r!(-1 / 2)).into(),
+            &CurveContext::STRICT,
+        );
+    }
+}

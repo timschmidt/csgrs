@@ -3,17 +3,6 @@ use super::*;
 use crate::test_support::{assert_same_point, displaced_point, point, weighted_cubic};
 use hypersolve::BivariatePolynomial;
 
-/// Leave all but the targeted maps and traversal buffers ready for a small graph.
-fn prepared() -> GraphWriter {
-    let mut graph = GraphWriter::new(16384, 8);
-    graph.writer.bytes.reserve(16384);
-    graph.point_depths.reserve(16);
-    graph.points.reserve(4);
-    graph.chords.reserve(1);
-    graph.retained_curves.reserve(1);
-    graph
-}
-
 /// A single rational support must retain its owner, even with byte
 /// and definition storage already available. Reuse the one record on retry.
 #[test]

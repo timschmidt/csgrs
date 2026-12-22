@@ -23,8 +23,9 @@ pub(super) const PARALLEL_NORMAL_CIRCLE: u8 = 41;
 pub(super) const PARALLEL_NORMAL_CONTACT: u8 = 42;
 
 impl GraphWriter {
-    /// Writes the strict-compatible frame after its dependencies, reusing shared supports.
-    /// A frame costs one depth level above its deepest dependency.
+    /// Write a strict-compatible chord or parallel frame one level above
+    /// its deepest input. A refused support slot blocks construction
+    /// before any range can reference this frame.
     pub(super) fn circle(&mut self, circle: &BezierAlgebraicCuspSemicircle2) -> SvgResult<u32> {
         let key = circle.replay_storage_key();
         if let Some((_, index)) = self.circles.get(&key) {
@@ -46,7 +47,7 @@ impl GraphWriter {
             self.writer.write_real(&definition.radial_distance)?;
             self.writer.write_bool(definition.clockwise)?;
             self.point_depths[index as usize] = depth;
-            self.circles.insert(key, (circle.clone(), index));
+            remember(&mut self.circles, key, (circle.clone(), index))?;
             return Ok(index);
         };
         let center = self.point(&definition.center)?;
@@ -61,12 +62,14 @@ impl GraphWriter {
         self.writer.write_real(&definition.radial_distance)?;
         self.writer.write_bool(definition.clockwise)?;
         self.point_depths[index as usize] = depth;
-        self.circles.insert(key, (circle.clone(), index));
+        remember(&mut self.circles, key, (circle.clone(), index))?;
         Ok(index)
     }
 
     /// Emits the cut under its owning support and inherits the deepest referenced record.
-    /// Mapped cuts can share a record within one support. Missing definitions are unsupported.
+    /// Only mapped cuts on the same support share a record. Scalar cuts
+    /// need no table slot. A missing definition is unsupported, while
+    /// refusal of a mapped cut's slot blocks construction.
     fn circle_parameter(
         &mut self,
         circle: &BezierAlgebraicCuspSemicircle2,
@@ -145,8 +148,7 @@ impl GraphWriter {
         };
         self.point_depths[index as usize] = depth;
         if let Some(key) = key {
-            self.circle_parameters
-                .insert(key, (parameter.clone(), index));
+            remember(&mut self.circle_parameters, key, (parameter.clone(), index))?;
         }
         Ok(index)
     }

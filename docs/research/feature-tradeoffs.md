@@ -14,6 +14,32 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Native circle and polynomial storage (22 December 2026)
+
+Keep [checked sharing of circle frames, cuts and polynomial charts](rustdoc-audit.md#native-circle-and-polynomial-storage-22-december-2026).
+The native SVG writer holds the shared chart while it uses the
+topology address. It no longer duplicates the first branch's map
+chain and endpoints. The initial chart table allocation fell from
+2,260 to 116 bytes on this build.
+
+Eight alternating pairs of Linux release processes on CPU 14
+compared `2b4f0390d` with this change. The paths contained a parabola
+translated eight times and reversed for the return trip, and a fillet
+translated by a selected seventh-degree root. Every run checked the
+29,536-byte SVG, exact endpoints, a mapped interior point and chart
+sharing after import. Warm export dropped from 439,232 allocations
+and 19,889,368 requested bytes to 439,175 and 19,883,960. Import stayed
+at 13,481 and 938,622. Counts include replacement allocations and
+exclude allocator overhead.
+
+Across process medians of three warm samples, median export took
+63.92 and 63.82 ms, median import 3.24 and 3.26 ms. Maximum resident
+sizes were 15,468 and 15,456 KiB. These shared host samples support
+no general speed or memory claim. The development unit test binary
+grew by 43,440 bytes and the release probe shrank by 3,960 bytes.
+Neither is shipped. Revisit costs when changing how topology import
+rebuilds branches and maps.
+
 ### Native point replay storage (22 December 2026)
 
 Keep [fallible point traversal and replay](rustdoc-audit.md#native-point-replay-storage-22-december-2026).

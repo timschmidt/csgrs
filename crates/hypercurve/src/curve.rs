@@ -6,6 +6,8 @@ mod polynomial_curve;
 pub use polynomial_curve::PolynomialCurveBranch2;
 /// A valid empty collection is possible when the equation has no zeros in the box.
 pub use polynomial_curve::PolynomialCurveSet2;
+#[cfg(feature = "svg")]
+pub(crate) use polynomial_curve::PolynomialCurveSource2;
 pub(crate) use polynomial_curve::{
     PolynomialLineSection2, PolynomialLineSections2, polynomial_is_zero,
 };

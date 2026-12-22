@@ -13,9 +13,9 @@ pub(super) const POLYNOMIAL_SOURCE: u8 = 29;
 pub(super) const POLYNOMIAL_BRANCH: u8 = 30;
 
 impl GraphWriter {
-    /// Write a chart source once per shared topology allocation. Retaining a branch
-    /// keeps that key alive until the writer drops. Report encoding or size errors
-    /// before adding the source to the lookup table.
+    /// Write the equation, domain and both solver configurations once
+    /// per shared chart. Hold only the chart owner until the writer drops.
+    /// A failed encoding or table reservation leaves the key unregistered.
     fn polynomial_source(&mut self, branch: &PolynomialCurveBranch2) -> SvgResult<u32> {
         let topology = branch.topology();
         let key = std::ptr::from_ref(topology);
@@ -45,8 +45,11 @@ impl GraphWriter {
         ] {
             self.writer.write_len(value)?;
         }
-        // Keep the immutable owner alive while its address memoizes this graph.
-        self.polynomial_sources.insert(key, (branch.clone(), index));
+        remember(
+            &mut self.polynomial_sources,
+            key,
+            (branch.replay_source(), index),
+        )?;
         Ok(index)
     }
 

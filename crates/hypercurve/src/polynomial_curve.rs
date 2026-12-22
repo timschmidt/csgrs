@@ -60,7 +60,7 @@ pub struct PolynomialCurveSet2 {
 
 /// Equation, topology and evaluation limits shared by branches of one projection chart.
 #[derive(Debug, PartialEq)]
-struct PolynomialCurveSource2 {
+pub(crate) struct PolynomialCurveSource2 {
     /// Decomposition in this chart's coordinates, including its full input equation.
     topology: BivariateCurveTopology,
     /// Isolation limits used for subsequent fiber evaluation and recorded for replay.
@@ -476,6 +476,14 @@ impl PolynomialCurveSet2 {
 }
 
 impl PolynomialCurveBranch2 {
+    #[cfg(feature = "svg")]
+    /// Keep the chart and its evaluation limits alive while the native
+    /// writer uses the topology address. Trims and image maps belong
+    /// to individual branches and need no copy in the source table.
+    pub(crate) fn replay_source(&self) -> Arc<PolynomialCurveSource2> {
+        Arc::clone(&self.source)
+    }
+
     /// Equation used to select an ordinate over this branch's source abscissa.
     pub(crate) fn fiber_equation(&self) -> &hypersolve::BivariatePolynomial {
         self.source.fiber_equation()

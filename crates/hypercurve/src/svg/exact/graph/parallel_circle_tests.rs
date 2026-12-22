@@ -23,23 +23,29 @@ fn decoded_circle(bytes: &[u8], depth: usize) -> SvgResult<BezierAlgebraicCuspSe
     }
 }
 
+/// Select the left half of the unit circle using the midpoint of
+/// an eastbound source at zero normal distance.
+fn unit_parallel_circle() -> BezierAlgebraicCuspSemicircle2 {
+    let policy = CurveContext::STRICT;
+    let source = QuadraticBezier2::new(pt!(-1, 0), pt!(0, 0), pt!(1, 0));
+    decided_ok(
+        BezierAlgebraicCuspSemicircle2::from_selected_parallel_normal(
+            source.parallel_left(r!(0)).unwrap(),
+            r!(1 / 2).into(),
+            r!(1),
+            false,
+            &policy,
+        ),
+    )
+    .unwrap()
+}
+
 /// Separate malformed references and tags from false contact claims. The valid contact
 /// lies halfway around the unit semicircle and must survive a retry at depth one.
 #[test]
 fn replay_parallel_contact_checks_untrusted_graph_records_before_publishing() {
     let record = |bad_reference: Option<(usize, u8)>, radius: Real, location: u8, value: Real| {
-        let policy = CurveContext::STRICT;
-        let source = QuadraticBezier2::new(pt!(-1, 0), pt!(0, 0), pt!(1, 0));
-        let circle = decided_ok(
-            BezierAlgebraicCuspSemicircle2::from_selected_parallel_normal(
-                source.parallel_left(r!(0)).unwrap(),
-                r!(1 / 2).into(),
-                r!(1),
-                false,
-                &policy,
-            ),
-        )
-        .unwrap();
+        let circle = unit_parallel_circle();
         let other = QuadraticBezier2::new(pt!(-1, -1), pt!(-1, 0), pt!(-1, 1))
             .parallel_left(r!(0))
             .unwrap();
@@ -422,4 +428,129 @@ fn parallel_normal_frame_replay_accepts_a_regular_source_at_a_center_locus_cusp(
         writer.circle(&restored).unwrap();
         assert_eq!(graph_bytes(writer), bytes);
     }
+}
+
+/// The horizontal chord and the zero-distance parallel both give an
+/// upward initial radius. A refused frame slot must leave no reusable
+/// index. A fresh writer must share the support and recover the left half.
+fn check_frame_slot(circle: BezierAlgebraicCuspSemicircle2) {
+    use crate::test_support::assert_same_point;
+    let mut writer = prepared();
+    writer.parallels.reserve(1);
+    writer.parallel_sources.reserve(1);
+    refused(storage::with_refused_workspace(1, 0, || {
+        writer.circle(&circle)
+    }));
+    assert!(writer.circles.is_empty());
+
+    let mut retry = prepared();
+    let index = retry.circle(&circle).unwrap();
+    assert_eq!(retry.circle(&circle).unwrap(), index);
+    assert_eq!(retry.count, index + 1);
+    assert_eq!(retry.point_depths[index as usize], 1);
+    let bytes = graph_bytes(retry);
+    let restored = decoded_circle(&bytes, 1).unwrap();
+    for (value, expected) in [
+        (r!(0), pt!(0, 1)),
+        (r!(1 / 2), pt!(-1, 0)),
+        (r!(1), pt!(0, -1)),
+    ] {
+        assert_same_point(
+            &decided_ok(restored.point_evidence_at(&value, &CurveContext::STRICT)),
+            &expected.into(),
+            &CurveContext::STRICT,
+        );
+    }
+    let mut again = prepared();
+    again.circle(&restored).unwrap();
+    assert_eq!(graph_bytes(again), bytes);
+}
+
+/// Refuse the frame after writing its center, directed chord and signed radius.
+#[test]
+fn chord_circle_storage() {
+    let policy = &CurveContext::STRICT;
+    let anchor = decided_ok(crate::BezierAlgebraicChord2::try_new(
+        pt!(0, 0).into(),
+        pt!(1, 0).into(),
+        policy,
+    ));
+    check_frame_slot(
+        decided_ok(
+            BezierAlgebraicCuspSemicircle2::from_retained_center_and_chord_normal(
+                pt!(0, 0).into(),
+                anchor,
+                r!(1),
+                false,
+                policy,
+            ),
+        )
+        .unwrap(),
+    );
+}
+
+/// Refuse the frame after writing the selected center on its parallel.
+#[test]
+fn parallel_circle_storage() {
+    check_frame_slot(unit_parallel_circle());
+}
+
+/// Refuse the index of the mapped cut at (-1,0). Reuse its evidence
+/// for two ranges and check the reversed traversal after replay.
+#[test]
+fn circle_contact_storage() {
+    use crate::bezier_offset::{
+        BezierAlgebraicCuspSemicircleContactLocation2, CircleParameterDefinition2,
+    };
+    use crate::test_support::assert_same_point;
+    let policy = &CurveContext::STRICT;
+    let circle = unit_parallel_circle();
+    let other = QuadraticBezier2::new(pt!(-1, -1), pt!(-1, 0), pt!(-1, 1))
+        .parallel_left(r!(0))
+        .unwrap();
+    let cut = decided_ok(circle.replay_parameter_definition(
+        CircleParameterDefinition2::ParallelNormal {
+            parallel: other.clone(),
+            parameter: r!(1 / 2).into(),
+            radial_distance: r!(1),
+            location: BezierAlgebraicCuspSemicircleContactLocation2::Interior,
+        },
+        policy,
+    ));
+    assert!(cut.replay_storage_key().is_some());
+    let start = decided_ok(
+        circle.replay_parameter_definition(CircleParameterDefinition2::Exact(r!(0)), policy),
+    );
+    let range = |reversed| {
+        decided_ok(BezierAlgebraicCuspSemicircleFragment2::try_new(
+            circle.clone(),
+            start.clone(),
+            cut.clone(),
+            reversed,
+            policy,
+        ))
+    };
+    let forward = range(false);
+    let mut writer = prepared();
+    writer.circle(&circle).unwrap();
+    writer.parallel(&other).unwrap();
+    refused(storage::with_refused_workspace(1, 0, || {
+        writer.circle_fragment(&forward)
+    }));
+    assert!(writer.circle_parameters.is_empty());
+
+    let mut writer = prepared();
+    let first = writer.circle_fragment(&forward).unwrap();
+    let second = writer.circle_fragment(&range(true)).unwrap();
+    assert_eq!(writer.circle_parameters.len(), 1);
+    let bytes = graph_bytes(writer);
+    let mut reader = ExactReader::new(&bytes, 16384);
+    let definitions = read_definitions(&mut reader, 1, 64).unwrap();
+    assert!(reader.is_empty());
+    let a = curve_reference(&definitions, first as usize).unwrap();
+    let b = curve_reference(&definitions, second as usize).unwrap();
+    assert_same_point(&a.start(), &pt!(0, 1).into(), policy);
+    assert_same_point(&a.end(), &pt!(-1, 0).into(), policy);
+    assert_same_point(&b.start(), &pt!(-1, 0).into(), policy);
+    assert_same_point(&b.end(), &pt!(0, 1).into(), policy);
 }

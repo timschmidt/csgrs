@@ -121,10 +121,11 @@ struct GraphWriter {
     /// Selected polynomial queries shared by representation and allocation.
     query_parameters:
         HashMap<(bool, *const ()), (crate::selected_query_scalar::SelectedQueryScalar2, u32)>,
-    /// Polynomial topology owners shared across selected branches.
+    /// Shared chart owners keep topology addresses valid without
+    /// retaining any branch's trims, endpoints or image maps.
     polynomial_sources: HashMap<
         *const hypersolve::bivariate_topology::BivariateCurveTopology,
-        (crate::PolynomialCurveBranch2, u32),
+        (std::sync::Arc<crate::curve::PolynomialCurveSource2>, u32),
     >,
     /// Selected cusp-semicircle supports shared among their contacts and ranges.
     circles: HashMap<*const (), (crate::bezier_offset::BezierAlgebraicCuspSemicircle2, u32)>,
@@ -468,6 +469,19 @@ enum Definition {
         /// Scalar parameter or selected contact in the owning frame.
         parameter: crate::bezier_offset::BezierAlgebraicCuspSemicircleParameter2,
     },
+}
+
+#[cfg(test)]
+/// Leave room for simple coordinates and chord dependencies so tests
+/// can refuse the next table or traversal allocation in isolation.
+fn prepared() -> GraphWriter {
+    let mut graph = GraphWriter::new(16384, 8);
+    graph.writer.bytes.reserve(16384);
+    graph.point_depths.reserve(16);
+    graph.points.reserve(4);
+    graph.chords.reserve(1);
+    graph.retained_curves.reserve(1);
+    graph
 }
 
 #[cfg(test)]

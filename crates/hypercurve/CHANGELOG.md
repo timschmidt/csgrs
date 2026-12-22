@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Exact SVG export reports `StorageUnavailable` if the tables for
+  selected circle frames, mapped cuts or polynomial sources cannot
+  grow. Sharing a chart no longer copies the branch's rational maps.
+
 - Exact SVG point traversal, polynomial row storage and point replay
   tables now report `StorageUnavailable` on allocation refusal. The
   reader checks the minimum byte cost of a selected coefficient list

@@ -186,9 +186,12 @@ pub struct SvgOptions {
     /// parallel-fidelity dependencies in one exact path graph. Leaves
     /// have depth zero. A rational query, query pair or selected coefficient
     /// root adds one level above its deepest input, including shared inputs.
-    /// Refused point traversal or polynomial row storage returns an exact
-    /// construction blocker with `StorageUnavailable`. The depth limit
-    /// bounds neither arithmetic work nor total memory.
+    /// Circle cuts and ranges inherit the deepest input level. A
+    /// polynomial branch inherits the greater depth of its two trims.
+    /// Refused storage for point traversal, polynomial rows or the
+    /// tables of shared frames, mapped cuts and polynomial sources
+    /// returns an exact construction blocker with `StorageUnavailable`.
+    /// The depth limit bounds neither arithmetic work nor total memory.
     pub max_point_definition_depth: usize,
     /// Maximum bisection depth of each source-fidelity verification on import.
     /// Serialized construction budgets cannot increase this replay limit.

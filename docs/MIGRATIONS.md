@@ -5,6 +5,15 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Native circle and polynomial storage (2026-12-22)
+
+When exporting exact SVG, handle a construction blocker with reason
+`StorageUnavailable` inside `SvgError::Exact` if the writer cannot
+record a shared circle frame, a mapped cut on that frame or a
+polynomial chart. Retry the original geometry when storage is
+available. A higher `max_point_definition_depth` only helps with
+nesting limits. The document format and public signatures are unchanged.
+
 ## Native point replay storage (2026-12-22)
 
 Exact SVG export can now return a construction blocker with
