@@ -14,6 +14,31 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Trimmed face mesh storage (22 December 2026)
+
+Keep the [checked mesh reservations](rustdoc-audit.md#trimmed-face-mesh-storage-22-december-2026)
+for recoverable allocation failure and isolated scalar caches.
+Dropping the point copy and flat indices after triangulation reduced
+peak live requested bytes. All 20 cases retained the parent’s request
+sequence on warm calls. Counts, total requested bytes and net retained
+bytes matched on both first and warm calls. Five pairs per case
+included four alternating repeats with the optimized public probe
+on Linux x86-64, Rust 1.95.0, all features.
+
+| Mesh of either perforated cap | First peak bytes saved | Warm peak bytes before | Warm peak bytes after |
+| --- | ---: | ---: | ---: |
+| Exact or one segment per edge, no refinement | 960 | 3,080 | 2,968 |
+| Two segments, no refinement | 1,920 | 6,152 | 5,048 |
+| Two segments, one refinement | 1,920 | 16,520 | 14,600 |
+| Three segments, two refinements | 3,072 | 85,496 | 82,424 |
+
+Peaks are above the live baseline of the call through the returned
+mesh, excluding stack and allocator overhead. GNU text for the
+development probe fell by 7,852 bytes to 25,291,589. Data grew by
+eight bytes and BSS fell by 296. No shipped-size or timing claim.
+Recheck at the next release or when scalar caches, triangle storage
+or subdivision change.
+
 ### Convex shell storage (22 December 2026)
 
 Keep the [checked convex proofs](rustdoc-audit.md#convex-shell-storage-22-december-2026)

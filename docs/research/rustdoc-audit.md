@@ -53699,6 +53699,93 @@ Local evidence branch `rustdoc-convex-shell-storage-20261222` at
 `6c449404c61da335429e1c404b363705e99db5f7` retains `docs/evidence/2026-12-22-convex-shell-storage`
 (99 files, 2,568,674 bytes, digest `08946b5fe94810684384fc88c816393e9b99f9b269474da0791a2b37314a8b2a`).
 
+## Trimmed face mesh storage (22 December 2026)
+
+HyperBREP owns conversion of a validated face to indexed planar
+triangles or an explicitly requested chordal approximation (P5,
+P6, P17–P20, P27, P29–P30, P35–P37). On `dd1d3590e` the nine existing
+meshing tests passed. The two added refusal witnesses failed at
+the hole list and edge counts. Independently refusing the hole list,
+triangulator input or triangle copy in 36 optimized public calls
+aborted every parent process.
+
+Read `crates/hyperbrep/src/meshing.rs` and
+`crates/hyperbrep/src/ownership/tessellation.rs` in full. Followed
+reservation, strict triangulation and downstream uses on the affected
+paths. Supporting reads are partial.
+
+- Exact planar meshing takes each directed line image once, including
+  certified straight images of nonlinear parameter curves. Chordal
+  meshing samples the authored parameter domains. The complete sphere
+  retains its independent grid. Chords certify surface images at
+  vertices only. The approximation keeps the exact source revision.
+- Both trimmed paths check the hole list and copy the chart points
+  before strict triangulation. Passing the original array directly
+  changed the scalar approximation caches on the returned mesh in
+  all 20 cases. Kept the private copy and released it with the flat
+  indices as soon as the checked triangle copy succeeded.
+- A boundary repair counts unordered edge incidences and requires a
+  certified interior site on a singly incident edge. It reserves the
+  additional triangle before replacing its parent. Subdivision secures
+  both the chart point and the shared midpoint index before insertion.
+  Completed earlier splits can remain in scratch. No partial mesh
+  escapes. An impossible minimum layout returns `RefinementOverflow`.
+  Refused storage returns `Geometry` with numeric exhaustion. The
+  overflow and missing-site messages now apply to both APIs.
+
+Four `mesh_storage_` regressions cover all five fixed buffers on a
+reloaded perforated cap, two successive collinear repairs, a midpoint
+shared by reversed edges, an interior site off every edge and an
+impossible layout. For each unrefined eight-vertex mesh, both ambient
+policies require 50 rational comparisons and eight filtered orientation
+calls. The repair fixture directly supplies omitted sites.
+
+The public release probe checked both caps of the same 4 × 4 prism
+with a 2 × 2 hole. It checked every index, exact surface image,
+triangle orientation, signed area ±12, source revision and chordal
+qualification where applicable. Exact and four chordal settings
+under both ambient policies matched the parent’s complete mesh
+debug output, warm dispatch trace, certification and archive bytes.
+Each of 60 fixed-buffer and 112 refinement denials returned numeric
+exhaustion and allowed a matching retry. Diagnostics could allocate.
+See the [storage measurements](feature-tradeoffs.md#trimmed-face-mesh-storage-22-december-2026).
+This leaves scalar allocations and HyperTRI internals outside these
+reservation checks. There is no total work, memory or cancellation
+bound.
+
+**Validation.** Passed 675 unit tests, 26 integration tests across
+ownership and stationary straight sweeps, and seven performance atlas
+example tests in debug and release. Passed 13 meshing cases each on
+WASI and with only tessellation enabled on the host, plus nine
+doctests. Checked the kernel benchmark and analytic round-trip fuzz
+target. All-feature HyperBREP library and test Clippy with warnings
+denied, workspace formatting and diff checks passed. Full workflows
+were waived.
+
+Built public and private Rustdoc with warnings denied for the four
+feature combinations that enable tessellation and for the minimal
+library. Checked fields, links, forwarding, rendered descriptions and
+generated items. The four tessellation inventories agreed on 81
+named documented entries in the edited files by location, kind,
+visibility, name and prose. All 675 expanded tests had documentation.
+The library and integrated test inventories found no missing authored
+prose. The test build covered all 23 source files omitted by the
+library. Ordinary all-feature HTML passed 1,209 private and 404 public
+derived-method checks. In the private test build with hidden items,
+61 of 870 generated methods still lack inline descriptions. Verified
+supplementary documentation and anchors for all 61 hidden
+`Eq::assert_fields_are_eq` methods.
+
+The literal scan covered 96 of 96 declarations in the edited files,
+99,288 of 101,039 repository declarations and 1,247 of 1,247 block
+locals. Another 1,748 module declarations point to 1,444 files with
+inner documentation. Three modules include README text. The broader
+semantic and configuration audit remains open.
+
+Local evidence branch `rustdoc-mesh-buffer-storage-20261222` at
+`899ef85ad2e47492e55494da28d2bd657ff31adb` retains `docs/evidence/2026-12-22-mesh-buffer-storage`
+(110 files, 2,029,251 bytes, digest `181faa4ae12ea031f72bba1a4a1eb764bdc113ad8f6377ebdf5f1f66f222182e`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -53732,9 +53819,9 @@ queries and whether complete injectivity proofs can avoid repeated
 work on matching spline charts. Review spline decomposition storage
 and the remaining geometric buffers in shell assembly.
 Check projected extrema on more faces with overlapping shared edges.
-Check planar and chordal triangulation in `crates/hyperbrep/src/meshing.rs`.
-Exercise refused hole indices, HyperTRI input points, returned triangle
-copies, incidence counts and reinsertion of omitted boundary samples.
+Follow allocation failures into `crates/hypertri/src/earcut.rs`.
+Check edge splitting and boundary validation on rings with holes
+and collinear sites. Recheck the strict HyperBREP mesh callers.
 Follow storage in tensor graph
 orders, sweep sections and prism profile reconstruction. Check
 the cap area fallbacks in `crates/hyperbrep/src/topology/measure.rs`

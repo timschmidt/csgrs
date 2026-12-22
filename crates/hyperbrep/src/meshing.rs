@@ -13,6 +13,9 @@ use std::num::NonZeroUsize;
 
 use hyperlimit::{PredicateOutcome, compare_reals};
 
+use crate::reservation::{
+    copy_slice, geometry_entry, reserve_geometry_slot, reserved_geometry_buffer,
+};
 use crate::{ArenaModel, FaceId, GeometryError, Orientation, Point2, Point3, Real, SurfaceKind};
 
 /// Use strict predicates for every ear and boundary decision consumed by a face mesh.
@@ -176,12 +179,13 @@ pub enum TessellationError {
     CurvedBoundary,
     /// A boundaryless surface lacks a supported artifact-local parameter mesh.
     MissingFiniteBoundary,
-    /// The sample or triangle count exceeds the addressable size of a mesh array.
+    /// The requested mesh count or storage layout is unaddressable.
     RefinementOverflow,
-    /// HyperTRI removed a sampled parameter-boundary vertex that could not be
+    /// A parameter-boundary vertex omitted by the triangulation could not be
     /// reinserted into the derived boundary topology.
     BoundarySampleNotRetained,
-    /// Exact geometry evaluation, a topology predicate or an output buffer reservation failed.
+    /// Exact geometry evaluation, a topology predicate or a mesh reservation failed.
+    /// A refused mesh buffer carries numeric exhaustion.
     Geometry(
         /// Underlying geometry diagnostic, including numeric resource exhaustion.
         GeometryError,
@@ -210,11 +214,9 @@ impl fmt::Display for TessellationError {
             Self::MissingFiniteBoundary => formatter.write_str(
                 "boundaryless face lacks a supported artifact-local parameter tessellation",
             ),
-            Self::RefinementOverflow => {
-                formatter.write_str("chordal refinement exceeds addressable mesh storage")
-            }
+            Self::RefinementOverflow => formatter.write_str("mesh exceeds addressable storage"),
             Self::BoundarySampleNotRetained => {
-                formatter.write_str("sampled chordal boundary vertex was not retained")
+                formatter.write_str("mesh boundary vertex was not retained")
             }
             Self::Geometry(error) => error.fmt(formatter),
             Self::Triangulation(error) => error.fmt(formatter),
@@ -269,17 +271,7 @@ pub fn triangulate_planar_face(
 
         let (parameters, hole_indices) = sampled_boundaries(model, face_id, 1, true)?;
 
-        let hypertri_points = parameters
-            .iter()
-            .map(|point| hypertri::Point2::new(point.x.clone(), point.y.clone()))
-            .collect::<Vec<_>>();
-        let flat_triangles =
-            hypertri::earcut(&TRIANGULATION_CONTEXT, &hypertri_points, &hole_indices)?.value;
-        let mut triangles = flat_triangles.as_chunks::<3>().0.to_vec();
-        retain_all_boundary_samples(&parameters, &mut triangles)?;
-        for triangle in &mut triangles {
-            orient_triangle(&parameters, triangle, face.orientation())?;
-        }
+        let triangles = triangulate_boundaries(&parameters, &hole_indices, face.orientation())?;
         let points = surface_samples(surface, &parameters)?;
         Ok(ExactPlanarFaceTriangulation {
             parameters,
@@ -322,17 +314,7 @@ pub fn approximate_face_chordally(
         }
         let (mut parameters, hole_indices) =
             sampled_boundaries(model, face_id, policy.boundary_segments.get(), false)?;
-        let hypertri_points = parameters
-            .iter()
-            .map(|point| hypertri::Point2::new(point.x.clone(), point.y.clone()))
-            .collect::<Vec<_>>();
-        let flat_triangles =
-            hypertri::earcut(&TRIANGULATION_CONTEXT, &hypertri_points, &hole_indices)?.value;
-        let mut triangles = flat_triangles.as_chunks::<3>().0.to_vec();
-        retain_all_boundary_samples(&parameters, &mut triangles)?;
-        for triangle in &mut triangles {
-            orient_triangle(&parameters, triangle, face.orientation())?;
-        }
+        let mut triangles = triangulate_boundaries(&parameters, &hole_indices, face.orientation())?;
 
         check_refined_layout(
             parameters.len(),
@@ -355,6 +337,30 @@ pub fn approximate_face_chordally(
     })
 }
 
+/// Triangulate the exterior followed by its holes in face-chart order.
+/// Give HyperTRI a private copy so its filters warm only the scratch
+/// coordinates' approximation caches. Release those points and the flat
+/// indices before repairing missing sites and orienting each triangle.
+/// A refused copy or split discards the staged triangles.
+fn triangulate_boundaries(
+    parameters: &[Point2],
+    hole_indices: &[usize],
+    orientation: Orientation,
+) -> Result<Vec<[usize; 3]>, TessellationError> {
+    let mut triangles = {
+        let vertices = copy_slice(parameters).map_err(mesh_storage_error)?;
+        let indices = hypertri::earcut(&TRIANGULATION_CONTEXT, &vertices, hole_indices)?.value;
+        let (triples, remainder) = indices.as_chunks::<3>();
+        debug_assert!(remainder.is_empty());
+        copy_slice(triples).map_err(mesh_storage_error)?
+    };
+    retain_all_boundary_samples(parameters, &mut triangles)?;
+    for triangle in &mut triangles {
+        orient_triangle(parameters, triangle, orientation)?;
+    }
+    Ok(triangles)
+}
+
 /// Check the byte extent as well as the element count before building a mesh array.
 fn check_layout<T>(count: usize) -> Result<(), TessellationError> {
     std::alloc::Layout::array::<T>(count)
@@ -370,12 +376,18 @@ fn check_vertex_count(count: usize) -> Result<(), TessellationError> {
 
 /// Reserve one output array. Report allocator refusal separately from an impossible layout.
 fn mesh_buffer<T>(count: usize) -> Result<Vec<T>, TessellationError> {
-    crate::reservation::reserved_geometry_buffer(count).map_err(|error| match error {
+    reserved_geometry_buffer(count).map_err(mesh_storage_error)
+}
+
+/// Convert only a failed mesh layout to overflow. An addressable
+/// reservation refused by the allocator keeps its numeric diagnosis.
+fn mesh_storage_error(error: GeometryError) -> TessellationError {
+    match error {
         GeometryError::Numeric(hyperreal::Problem::OutOfRange) => {
             TessellationError::RefinementOverflow
         }
         other => TessellationError::Geometry(other),
-    })
+    }
 }
 
 /// Evaluate the exact support at each retained parameter, preserving the index order.
@@ -506,7 +518,7 @@ fn sampled_boundaries(
     let face = model
         .face(face_id)
         .ok_or(TessellationError::InvalidFace(face_id))?;
-    let mut hole_indices = Vec::with_capacity(face.inner().len());
+    let mut hole_indices = mesh_buffer(face.inner().len())?;
     let outer = face
         .outer()
         .ok_or(TessellationError::MissingFiniteBoundary)?;
@@ -575,8 +587,16 @@ fn sampled_boundaries(
     Ok((parameters, hole_indices))
 }
 
+/// Identify a mesh edge by its endpoint indices in either direction.
+/// Distinct samples at the same spatial position retain distinct IDs.
+fn ordered_edge(first: usize, second: usize) -> (usize, usize) {
+    (first.min(second), first.max(second))
+}
+
 /// Reinsert each unused sample by splitting a singly incident triangle edge at
 /// its strict interior. Fail if no such certified boundary segment exists.
+/// Reserve each new triangle before replacing its parent. On failure,
+/// earlier complete splits may remain in this private scratch mesh.
 fn retain_all_boundary_samples(
     parameters: &[Point2],
     triangles: &mut Vec<[usize; 3]>,
@@ -592,12 +612,10 @@ fn retain_all_boundary_samples(
                 (triangle[1], triangle[2]),
                 (triangle[2], triangle[0]),
             ] {
-                let key = if first < second {
-                    (first, second)
-                } else {
-                    (second, first)
-                };
-                *edge_counts.entry(key).or_default() += 1;
+                let key = ordered_edge(first, second);
+                *geometry_entry(&mut edge_counts, key)
+                    .map_err(mesh_storage_error)?
+                    .or_default() += 1;
             }
         }
 
@@ -609,11 +627,7 @@ fn retain_all_boundary_samples(
                     1 => (triangle[1], triangle[2], triangle[0]),
                     _ => (triangle[2], triangle[0], triangle[1]),
                 };
-                let key = if first < second {
-                    (first, second)
-                } else {
-                    (second, first)
-                };
+                let key = ordered_edge(first, second);
                 if edge_counts.get(&key) == Some(&1)
                     && point_strictly_inside_segment(
                         &parameters[sample],
@@ -629,6 +643,7 @@ fn retain_all_boundary_samples(
         let Some((triangle_index, first, second, opposite)) = insertion else {
             return Err(TessellationError::BoundarySampleNotRetained);
         };
+        reserve_geometry_slot(triangles).map_err(mesh_storage_error)?;
         triangles[triangle_index] = [first, sample, opposite];
         triangles.push([sample, second, opposite]);
     }
@@ -760,18 +775,16 @@ fn refine_triangles_at_exact_midpoints(
     Ok(())
 }
 
-/// Reuse the indexed midpoint of an unordered edge or append its exact chart-coordinate average.
+/// Reuse the indexed midpoint of an unordered edge or append its exact
+/// chart-coordinate average. Secure both the parameter slot and the map
+/// entry before publishing either. Earlier midpoints can remain on error.
 fn exact_midpoint_index(
     parameters: &mut Vec<Point2>,
     edge_midpoints: &mut HashMap<(usize, usize), usize>,
     first: usize,
     second: usize,
 ) -> Result<usize, TessellationError> {
-    let key = if first < second {
-        (first, second)
-    } else {
-        (second, first)
-    };
+    let key = ordered_edge(first, second);
     if let Some(index) = edge_midpoints.get(&key) {
         return Ok(*index);
     }
@@ -782,14 +795,10 @@ fn exact_midpoint_index(
             .map_err(GeometryError::Numeric)?,
     );
     let index = parameters.len();
-    parameters
-        .try_reserve(1)
-        .map_err(|_| GeometryError::Numeric(hyperreal::Problem::Exhausted))?;
-    edge_midpoints
-        .try_reserve(1)
-        .map_err(|_| GeometryError::Numeric(hyperreal::Problem::Exhausted))?;
+    reserve_geometry_slot(parameters).map_err(mesh_storage_error)?;
+    let slot = geometry_entry(edge_midpoints, key).map_err(mesh_storage_error)?;
     parameters.push(midpoint);
-    edge_midpoints.insert(key, index);
+    slot.or_insert(index);
     Ok(index)
 }
 
@@ -866,9 +875,164 @@ mod tests {
         }
     }
 
-    /// Check cap vertex images and opposite winding on the two ends of a perforated prism.
+    /// Exercise the five fixed mesh buffers on a cap with one square hole.
+    /// Every failed attempt must leave the source available to the next one.
+    fn retry_trimmed_storage<T>(mesh: impl Fn() -> Result<T, TessellationError>) -> T {
+        use crate::reservation::with_refused_layout;
+        for refused in [
+            with_refused_layout::<usize, _>(Some(1), 0, &mesh).err(),
+            with_refused_layout::<Point2, _>(Some(8), 0, &mesh).err(),
+            with_refused_layout::<Point2, _>(Some(8), 1, &mesh).err(),
+            with_refused_layout::<[usize; 3], _>(Some(8), 0, &mesh).err(),
+            with_refused_layout::<Point3, _>(Some(8), 0, &mesh).err(),
+        ] {
+            assert_eq!(
+                refused,
+                Some(TessellationError::Geometry(GeometryError::Numeric(
+                    hyperreal::Problem::Exhausted
+                )))
+            );
+        }
+        #[cfg(feature = "dispatch-trace")]
+        for policy in [
+            hypercurve::PredicatePolicy::STRICT,
+            hypercurve::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            hypercurve::evaluate_under(policy, || {
+                use hyperreal::dispatch_trace;
+                mesh().unwrap();
+                dispatch_trace::reset();
+                dispatch_trace::with_recording(&mesh).unwrap();
+                let trace = dispatch_trace::take_trace();
+                assert_eq!(
+                    trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                    50
+                );
+                assert_eq!(
+                    trace.path_count("hyperlimit", "orient2d", "certified-real-det2-filter"),
+                    8
+                );
+            })
+            .certified()
+            .unwrap();
+        }
+        mesh().unwrap()
+    }
+
+    /// Both public paths recover the perforated cap from a fresh archive.
+    /// At one segment per straight use the two parameter polygons coincide.
     #[test]
-    fn exact_planar_face_tessellation_preserves_holes_and_orientation() {
+    fn mesh_storage_trimmed_cap() {
+        let (outer, hole) = square_annulus();
+        let body = crate::builder::extrude_region(&outer, &[hole], r(0), r(2)).unwrap();
+        let archive = body.model().to_json().unwrap();
+        let model = crate::RawModel::from_json(&archive, &crate::ArchiveLimits::default())
+            .unwrap()
+            .validate()
+            .unwrap();
+        let face = model.faces().nth(1).unwrap();
+        let exact = || crate::tessellation::triangulate_planar_face(face);
+        let policy = ChordalApproximationPolicy::uniform(NonZeroUsize::MIN, 0);
+        let sampled = || crate::tessellation::approximate_face_chordally(face, policy);
+        let planar = retry_trimmed_storage(exact);
+        let chordal = retry_trimmed_storage(sampled);
+        assert_eq!(chordal.source_face(), face);
+        assert_eq!(chordal.policy(), policy);
+        assert_eq!(
+            chordal.source_relation(),
+            ChordalSourceRelation::ExactAtVerticesOnly
+        );
+        assert_eq!(planar.triangles().len(), 8);
+        assert_eq!(chordal.parameters(), planar.parameters());
+        assert_eq!(chordal.points(), planar.points());
+        assert_eq!(chordal.triangles(), planar.triangles());
+        assert_eq!(model.to_json().unwrap(), archive);
+    }
+
+    /// Restore two collinear sites on the same boundary edge. A failed
+    /// reservation must preserve both the original face and any prior split.
+    #[test]
+    fn mesh_storage_boundary_split() {
+        use crate::reservation::with_refused_reservation;
+        let points = [(0, 0), (1, 0), (2, 0), (3, 0), (0, 3)].map(|(x, y)| Point2::new(r(x), r(y)));
+        let mut triangles = vec![[0, 3, 4]];
+        let exhausted =
+            TessellationError::Geometry(GeometryError::Numeric(hyperreal::Problem::Exhausted));
+        let restore =
+            |triangles: &mut Vec<[usize; 3]>| retain_all_boundary_samples(&points, triangles);
+        assert_eq!(
+            with_refused_reservation::<((usize, usize), usize), _>(0, || restore(&mut triangles)),
+            Err(exhausted.clone())
+        );
+        assert_eq!(triangles, [[0, 3, 4]]);
+        assert_eq!(
+            with_refused_reservation::<[usize; 3], _>(0, || restore(&mut triangles)),
+            Err(exhausted.clone())
+        );
+        assert_eq!(triangles, [[0, 3, 4]]);
+        assert_eq!(
+            with_refused_reservation::<((usize, usize), usize), _>(1, || restore(&mut triangles)),
+            Err(exhausted)
+        );
+        assert_eq!(triangles, [[0, 1, 4], [1, 3, 4]]);
+        restore(&mut triangles).unwrap();
+        assert_eq!(triangles, [[0, 1, 4], [1, 2, 4], [2, 3, 4]]);
+    }
+
+    /// The two map directions must share one exact midpoint. A failed
+    /// append or map growth must leave both tables ready for another try.
+    #[test]
+    fn mesh_storage_midpoint() {
+        use crate::reservation::with_refused_reservation;
+        let endpoints = [Point2::new(r(0), r(1)), Point2::new(r(2), r(5))];
+        let mut parameters = endpoints.to_vec();
+        let mut midpoints = HashMap::new();
+        for refused in [
+            with_refused_reservation::<Point2, _>(0, || {
+                exact_midpoint_index(&mut parameters, &mut midpoints, 0, 1)
+            }),
+            with_refused_reservation::<((usize, usize), usize), _>(0, || {
+                exact_midpoint_index(&mut parameters, &mut midpoints, 1, 0)
+            }),
+        ] {
+            assert_eq!(
+                refused,
+                Err(TessellationError::Geometry(GeometryError::Numeric(
+                    hyperreal::Problem::Exhausted
+                )))
+            );
+        }
+        assert_eq!(parameters, endpoints);
+        assert!(midpoints.is_empty());
+        for (a, b) in [(1, 0), (0, 1)] {
+            assert_eq!(
+                exact_midpoint_index(&mut parameters, &mut midpoints, a, b),
+                Ok(2)
+            );
+        }
+        assert_eq!(parameters.len(), 3);
+        assert_eq!(parameters[2], Point2::new(r(1), r(3)));
+        assert_eq!(midpoints.len(), 1);
+        assert_eq!(midpoints[&(0, 1)], 2);
+    }
+
+    /// A sample away from every edge cannot be restored. The same
+    /// storage and incidence diagnostics apply to both meshing APIs.
+    #[test]
+    fn mesh_storage_diagnostics() {
+        let points = [(0, 0), (3, 0), (0, 3), (1, 1)].map(|(x, y)| Point2::new(r(x), r(y)));
+        let mut triangles = vec![[0, 1, 2]];
+        let missing = retain_all_boundary_samples(&points, &mut triangles).unwrap_err();
+        assert_eq!(missing, TessellationError::BoundarySampleNotRetained);
+        assert_eq!(missing.to_string(), "mesh boundary vertex was not retained");
+        assert_eq!(triangles, [[0, 1, 2]]);
+        let overflow = mesh_buffer::<[usize; 3]>(usize::MAX).unwrap_err();
+        assert_eq!(overflow, TessellationError::RefinementOverflow);
+        assert_eq!(overflow.to_string(), "mesh exceeds addressable storage");
+    }
+
+    /// A counterclockwise four-unit square with a clockwise two-unit hole.
+    fn square_annulus() -> (Vec<Point2>, Vec<Point2>) {
         let outer = vec![
             Point2::new(r(0), r(0)),
             Point2::new(r(4), r(0)),
@@ -881,6 +1045,13 @@ mod tests {
             Point2::new(r(3), r(3)),
             Point2::new(r(3), r(1)),
         ];
+        (outer, hole)
+    }
+
+    /// Check cap vertex images and opposite winding on the two ends of a perforated prism.
+    #[test]
+    fn exact_planar_face_tessellation_preserves_holes_and_orientation() {
+        let (outer, hole) = square_annulus();
         let (model, _) =
             crate::construction::extrude_region(&outer, std::slice::from_ref(&hole), r(0), r(2))
                 .unwrap();

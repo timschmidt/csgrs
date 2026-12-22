@@ -1,4 +1,11 @@
-//! Explicit derived triangulations with retained source ownership.
+//! Exact planar triangulation and explicit chordal approximations.
+//!
+//! Both operations use strict predicates for trimmed boundaries. A failed
+//! HyperTRI call returns [`TessellationError::Triangulation`]. For mesh
+//! buffers reserved here, an unaddressable layout returns
+//! [`TessellationError::RefinementOverflow`] and an allocator refusal
+//! returns [`TessellationError::Geometry`] with numeric exhaustion.
+//! Neither operation publishes a partial mesh or bounds total memory use.
 
 use super::*;
 /// Uniform sampling density for a chordal face mesh.
@@ -57,7 +64,8 @@ impl ChordalFaceApproximation {
 /// Triangulate a planar face whose directed boundary images are line segments.
 ///
 /// The mesh retains boundary vertices, including those on holes, and follows
-/// face orientation. A nonlinear authored pcurve can qualify through its
+/// face orientation. Each triangle indexes the same vertices in the
+/// parameter and spatial arrays. A nonlinear authored pcurve can qualify through its
 /// certified line image. Curved boundaries and nonplanar supports return
 /// distinct errors. Strict predicates can also fail to decide the triangulation.
 pub fn triangulate_planar_face(
@@ -71,7 +79,8 @@ pub fn triangulate_planar_face(
 /// A trimmed face uses the parameter domains of its boundary pcurves. A whole
 /// sphere uses a periodic grid with shared poles. Triangle interiors are chords.
 /// The returned artifact owns a clone of the source revision for exact queries.
-/// Unaddressable sample or triangle storage returns [`TessellationError::RefinementOverflow`].
+/// A refused mesh reservation returns [`TessellationError::Geometry`] with
+/// numeric exhaustion. An unaddressable layout returns [`TessellationError::RefinementOverflow`].
 /// The policy specifies sampling density and supplies no total work or memory budget.
 pub fn approximate_face_chordally(
     face: FaceRef<'_>,
