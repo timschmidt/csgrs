@@ -11,7 +11,7 @@ pub use crate::boolean_kernel::FacePairRelation;
 pub use crate::boolean_kernel::FacePairTrim;
 /// Interpret a fragment's orientation and ownership in the result.
 pub use crate::boolean_kernel::FaceSelectionAction;
-use crate::reservation::{geometry_vec, reserved_geometry_buffer};
+use crate::reservation::{copy_slice, geometry_vec};
 
 /// Publish all selected solids from a successful kernel result, including the
 /// canonical empty selection. Each index remains attached to its result arena.
@@ -29,8 +29,7 @@ fn bodies(result: ArenaBooleanResult) -> Result<BodySet, BooleanError> {
 /// Share the complete backing revision on identity paths. Copy only
 /// the selected IDs, preserving order and reporting storage failure.
 fn copy_selection(source: &BodySet) -> Result<BodySet, BooleanError> {
-    let mut solids = reserved_geometry_buffer(source.solids.len())?;
-    solids.extend_from_slice(&source.solids);
+    let solids = copy_slice(&source.solids)?;
     Ok(BodySet {
         model: source.model.clone(),
         solids,

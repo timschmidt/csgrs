@@ -45,6 +45,13 @@ pub(crate) fn collect_geometry<T, E: From<GeometryError>>(
     Ok(values)
 }
 
+/// Copy an authored sequence after checking the exact output layout.
+pub(crate) fn copy_slice<T: Clone>(source: &[T]) -> GeometryResult<Vec<T>> {
+    let mut copy = reserved_geometry_buffer(source.len())?;
+    copy.extend_from_slice(source);
+    Ok(copy)
+}
+
 /// Move a fixed group of records into a result vector. Check the full
 /// layout and reservation before moving any element into the buffer.
 pub(crate) fn geometry_vec<T, const N: usize>(records: [T; N]) -> GeometryResult<Vec<T>> {

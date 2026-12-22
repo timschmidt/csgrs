@@ -39,9 +39,9 @@ pub(super) fn spans(curve: &Curve3) -> GeometryResult<Option<Vec<Span>>> {
             HomogeneousPoint3::from_affine(&line.start, &Real::one()),
             HomogeneousPoint3::from_affine(&line.end, &Real::one()),
         ])?)])?,
-        CurveGeometry3::RationalBezier(bezier) => geometry_vec([Span::unit(tensor::copy_slice(
-            bezier.homogeneous_controls()?,
-        )?)])?,
+        CurveGeometry3::RationalBezier(bezier) => {
+            geometry_vec([Span::unit(copy_slice(bezier.homogeneous_controls()?)?)])?
+        }
         CurveGeometry3::Nurbs(nurbs) => {
             let segments = decompose_nurbs_into_bezier_segments(nurbs)?;
             let mut spans = reserved_geometry_buffer(segments.len())?;
@@ -50,7 +50,7 @@ pub(super) fn spans(curve: &Curve3) -> GeometryResult<Option<Vec<Span>>> {
                     unreachable!("NURBS decomposition produces rational Bézier segments");
                 };
                 spans.push(Span {
-                    controls: tensor::copy_slice(bezier.homogeneous_controls()?)?,
+                    controls: copy_slice(bezier.homogeneous_controls()?)?,
                     start: domain.start().clone(),
                     length: domain.end() - domain.start(),
                 });

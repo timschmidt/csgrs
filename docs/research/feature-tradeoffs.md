@@ -14,6 +14,53 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Constructor selections and tensor boundaries (22 December 2026)
+
+Keep [checked body and sheet publication](rustdoc-audit.md#constructor-selections-and-tensor-boundaries-22-december-2026).
+Move the tensor net into its surface and copy just the perimeter.
+Borrow controls and weights to compare complete boundaries. Reuse
+the matched edge slot when assigning traversal. On x86-64 Linux,
+the first two calls under each policy saved the following amounts.
+
+| Open sheet | Fewer allocations | Fewer requested bytes | Fewer peak bytes |
+| --- | ---: | ---: | ---: |
+| Rational Bézier | 8 | 1,808 | 1,232 |
+| Clamped NURBS | 10 | 2,288 | 1,712 |
+| Two Bézier patches | 18 | 6,544 | 1,744 |
+| Two NURBS patches | 24 | 7,888 | 1,744 |
+
+Each rectangle used two rows of three controls. The second
+patch scaled every weight by three. Retained bytes with the model
+live after consuming the selection stayed equal. The sphere, batch
+extrusion and two transforms had unchanged allocation counts and
+bytes. Native models and warmed dispatch traces matched the parent.
+The construction probe shrank by 43,688 bytes. Nine other development
+executables shrank by 5,144 to 8,624 bytes. Shipped size, stack
+and RSS remain unmeasured.
+
+Warm medians from 16 alternating process pairs on CPU 17 ranged
+from 0.72% faster to 2.16% slower. With 24 pairs on CPU 18 and the
+allocator wrapper installed, the two NURBS patches took 1.56–1.59%
+longer. Without the wrapper the difference fell to 0.25–0.26% and
+paired quartiles crossed zero. Translation of one selected prism
+in a two-prism model remained 1.24–1.48% slower without the wrapper.
+Recheck this cost across larger selections. These probes include
+whole-model transport, selection publication and destruction.
+
+The nine similarity cases retained their receipts. The profile
+family case saved 20 allocations and 5,600 requested bytes. All 64
+kernel cases kept their checksums. The median of their individual
+timing changes was +0.06%. The first five primitive workloads took
+8.85–14.59% longer in that run. On six alternating
+pairs of the same binaries the median changes were −2.45% for
+the cuboid, +1.43% for the cylinder, +0.64% for the sphere,
++1.63% for the frustum and +3.58% for the torus. Revisit the
+cylinder, frustum and torus with separate construction, measurement
+and classification timings. Their paired quartiles remained positive.
+Keep the new typed storage failures and track this cost as open.
+Other checks overlapped the initial runs. These observations do
+not establish a general speed or memory bound.
+
 ### Boolean components and planar conics (22 December 2026)
 
 Keep [checked component and conic storage](rustdoc-audit.md#boolean-components-and-planar-conics-22-december-2026).

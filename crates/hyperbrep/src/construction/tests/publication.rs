@@ -1,0 +1,339 @@
+//! Verify that validated geometry reaches the public selection in order,
+//! or returns the original storage failure without publishing a prefix.
+use super::*;
+use crate::reservation::with_refused_reservation;
+use crate::{BodySet, Matrix4, SheetSet, builder};
+
+/// Two rows with a collinear middle control in the horizontal direction.
+/// The affine patch has area six on either parameter chart.
+fn net(x: i32) -> Vec<Vec<Point3>> {
+    vec![
+        vec![p(x, 0, 0), p(x + 1, 0, 0), p(x + 2, 0, 0)],
+        vec![p(x, 3, 0), p(x + 1, 3, 0), p(x + 2, 3, 0)],
+    ]
+}
+
+/// Apply a common homogeneous scale on one side of a shared edge.
+fn weights(w: i32) -> Vec<Vec<Real>> {
+    vec![vec![r(w); 3]; 2]
+}
+
+/// Clamped quadratic horizontal chart over [2, 5].
+fn u() -> Vec<Real> {
+    [2, 2, 2, 5, 5, 5].map(r).to_vec()
+}
+
+/// Clamped linear vertical chart over [−1, 3].
+fn v() -> Vec<Real> {
+    [-1, -1, 3, 3].map(r).to_vec()
+}
+
+/// Stitch two adjacent rectangles. Their common side has weight
+/// one on the first patch and three on the second.
+fn sheets(spline: bool) -> Result<SheetSet, ConstructionError> {
+    builder::tensor_patch_shell(
+        [0, 2]
+            .map(|x| {
+                let control_points = net(x);
+                let weights = weights(x + 1);
+                if spline {
+                    TensorPatch::Nurbs {
+                        u_degree: 2,
+                        v_degree: 1,
+                        control_points,
+                        weights,
+                        u_knots: u(),
+                        v_knots: v(),
+                    }
+                } else {
+                    TensorPatch::RationalBezier {
+                        control_points,
+                        weights,
+                    }
+                }
+            })
+            .into(),
+    )
+}
+
+/// Two disjoint 2 × 3 × 2 prisms in increasing x order.
+fn batch() -> Result<BodySet, ConstructionError> {
+    let regions = [0, 4].map(|x| {
+        (
+            vec![p2(x, 0), p2(x + 2, 0), p2(x + 2, 3), p2(x, 3)],
+            Vec::new(),
+        )
+    });
+    builder::extrude_regions(&regions, r(0), r(2))
+}
+
+/// Require the nested numeric cause, then repeat the public call.
+#[track_caller]
+fn retry<T, R>(skip: usize, run: impl Fn() -> Result<R, ConstructionError>) -> R {
+    assert!(matches!(
+        with_refused_reservation::<T, _>(skip, &run),
+        Err(ConstructionError::Build(BuildError::Geometry(
+            GeometryError::Numeric(hyperreal::Problem::Exhausted)
+        )))
+    ));
+    run().unwrap()
+}
+
+/// Even a single returned ID needs storage. Check both selection
+/// families and retain input validation before publication.
+#[test]
+fn publication_singleton_retry() {
+    let ball = retry::<SolidId, _>(0, || builder::sphere(r(3)));
+    assert_eq!(
+        ball.bodies().next().unwrap().volume().unwrap(),
+        r(36) * Real::pi()
+    );
+    for skip in 0..2 {
+        let sheet = retry::<FaceId, _>(skip, || builder::rational_bezier_patch(net(0), weights(1)));
+        assert_eq!(sheet.faces().next().unwrap().area().unwrap(), r(6));
+    }
+    assert!(matches!(
+        builder::rational_bezier_patch(vec![], vec![]),
+        Err(ConstructionError::Build(BuildError::Geometry(
+            GeometryError::InvalidControlNetShape
+        )))
+    ));
+}
+
+/// All five multi-body entry points return IDs owned by the finished
+/// arena. Check the cross section and the annulus of radii one and three.
+#[test]
+fn publication_batch_retry() {
+    let pair = retry::<SolidId, _>(0, batch);
+    assert_eq!(pair.len(), 2);
+    for (body, x) in pair.bodies().zip([1, 5]) {
+        assert_eq!(body.volume().unwrap(), r(12));
+        assert_eq!(
+            body.classify_point(&p(x, 1, 1)).unwrap(),
+            SolidPointLocation::Inside
+        );
+    }
+    let contour = contour_from_profile(&[p2(1, 0), p2(3, 0), p2(3, 3), p2(1, 3)]).unwrap();
+    let path = curve_path_from_contour(&contour).unwrap();
+    let region = CurveRegion2::try_from_boundary_paths(
+        std::slice::from_ref(&path),
+        hypercurve::FillRule::EvenOdd,
+    )
+    .unwrap();
+    for body in [
+        retry::<SolidId, _>(0, || {
+            builder::extrude_contour_regions(&[(contour.clone(), Vec::new())], r(0), r(2))
+        }),
+        retry::<SolidId, _>(0, || {
+            builder::extrude_path_regions(&[(path.clone(), Vec::new())], r(0), r(2))
+        }),
+        retry::<SolidId, _>(0, || builder::extrude_curve_region(&region, r(0), r(2))),
+    ] {
+        assert_eq!(body.len(), 1);
+        assert_eq!(body.bodies().next().unwrap().volume().unwrap(), r(12));
+    }
+    let ring = retry::<SolidId, _>(0, || builder::revolve_curve_region(&region));
+    assert_eq!(
+        ring.bodies().next().unwrap().volume().unwrap(),
+        r(24) * Real::pi()
+    );
+    assert!(
+        builder::extrude_regions(&[], r(0), r(1))
+            .unwrap()
+            .is_empty()
+    );
+    assert!(matches!(
+        builder::extrude_regions(&[], r(1), r(1)),
+        Err(ConstructionError::InvalidBounds(Axis::Z))
+    ));
+}
+
+/// Failure after carrying a complete revision through translation must
+/// not widen a body selection or consume the original sheet order.
+#[test]
+fn publication_transform_retry() {
+    let shift = Matrix4::affine_translation([r(10), r(0), r(0)]);
+    let pair = batch().unwrap();
+    let one = BodySet::from_solid(pair.bodies().nth(1).unwrap());
+    let original = pair.model().to_json().unwrap();
+    let run = || one.transformed(&shift);
+    assert_eq!(
+        with_refused_reservation::<SolidId, _>(0, run).unwrap_err(),
+        GeometryError::Numeric(hyperreal::Problem::Exhausted)
+    );
+    let moved = run().unwrap();
+    assert_eq!(pair.model().to_json().unwrap(), original);
+    assert_eq!(moved.model().solids().len(), 2);
+    assert_eq!(moved.len(), 1);
+    let selected = moved.bodies().next().unwrap();
+    assert_eq!(selected.index(), 1);
+    assert_eq!(
+        selected.classify_point(&p(15, 1, 1)).unwrap(),
+        SolidPointLocation::Inside
+    );
+    assert_eq!(
+        selected.classify_point(&p(11, 1, 1)).unwrap(),
+        SolidPointLocation::Outside
+    );
+    let sheet = sheets(true).unwrap();
+    let original = sheet.model().to_json().unwrap();
+    let run = || sheet.transformed(&shift);
+    assert_eq!(
+        with_refused_reservation::<FaceId, _>(0, run).unwrap_err(),
+        GeometryError::Numeric(hyperreal::Problem::Exhausted)
+    );
+    assert_eq!(sheet.model().to_json().unwrap(), original);
+    let moved = run().unwrap();
+    assert!(moved.faces().map(|face| face.index()).eq([0, 1]));
+    for (face, x) in moved.faces().zip([10, 12]) {
+        assert_eq!(
+            face.surface().geometry().evaluate_real(&p2(2, -1)).unwrap(),
+            p(x, 0, 0)
+        );
+    }
+}
+
+/// Refuse both the shell and selection lists. A retry preserves
+/// the projective seam and the two authored face slots.
+#[test]
+fn publication_sheet_retry() {
+    for spline in [false, true] {
+        for skip in 0..2 {
+            let sheet = retry::<FaceId, _>(skip, || sheets(spline));
+            assert!(sheet.faces().map(|face| face.index()).eq([0, 1]));
+            let model = sheet.model();
+            assert_eq!(model.edges().len(), 7);
+            let mut shared = model.edges().filter(|edge| edge.uses().len() == 2);
+            let edge = shared.next().unwrap();
+            assert!(shared.next().is_none());
+            assert_ne!(
+                edge.uses().next().unwrap().direction(),
+                edge.uses().nth(1).unwrap().direction()
+            );
+            let archive = model.to_json().unwrap();
+            let replay = crate::RawModel::from_json(&archive, &crate::ArchiveLimits::default())
+                .unwrap()
+                .validate()
+                .unwrap();
+            assert_eq!(replay.to_json().unwrap(), archive);
+        }
+    }
+}
+
+/// Refuse each boundary's controls, weights and knots in turn. Native
+/// chart order also applies on the two sides traversed backwards.
+#[test]
+fn publication_boundary_retry() {
+    let surface = Surface::nurbs(2, 1, net(0), weights(3), u(), v()).unwrap();
+    let run = || surface.tensor_boundaries();
+    for skip in 0..4 {
+        assert_eq!(
+            with_refused_reservation::<Point3, _>(skip, run).unwrap_err(),
+            GeometryError::Numeric(hyperreal::Problem::Exhausted)
+        );
+    }
+    for skip in 0..8 {
+        assert_eq!(
+            with_refused_reservation::<Real, _>(skip, run).unwrap_err(),
+            GeometryError::Numeric(hyperreal::Problem::Exhausted)
+        );
+    }
+    let [bottom, top]: [_; 2] = net(0).try_into().unwrap();
+    let right = vec![p(2, 0, 0), p(2, 3, 0)];
+    let left = vec![p(0, 0, 0), p(0, 3, 0)];
+    for (edge, (degree, knots, points)) in run().unwrap().iter().zip([
+        (2, u(), bottom),
+        (1, v(), right),
+        (2, u(), top),
+        (1, v(), left),
+    ]) {
+        let curve = edge.nurbs_geometry().unwrap();
+        assert_eq!(curve.degree, degree);
+        assert_eq!(curve.knots, knots);
+        assert_eq!(curve.control_points, points);
+        assert_eq!(curve.weights, vec![r(3); points.len()]);
+    }
+    for sheet in [
+        retry::<RectangularPatch, _>(0, || sheets(true)),
+        retry::<(Point3, VertexId), _>(0, || sheets(true)),
+        retry::<StitchedTensorEdge, _>(0, || sheets(true)),
+    ] {
+        assert_eq!(sheet.model().edges().len(), 7);
+        assert_eq!(sheet.faces().len(), 2);
+    }
+}
+
+/// Pin the parent comparison and scalar construction paths and native
+/// bytes on warmed singleton, batch, stitching and transform calls.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn publication_dispatch() {
+    use hypercurve::PredicatePolicy;
+    use hyperreal::dispatch_trace;
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        hypercurve::evaluate_under(policy, || {
+            let check = |run: &dyn Fn() -> crate::Model, count, certified, zeros, ones| {
+                let warm = run();
+                dispatch_trace::reset();
+                let model = dispatch_trace::with_recording(run);
+                let trace = dispatch_trace::take_trace();
+                assert_eq!(
+                    trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                    count
+                );
+                assert_eq!(
+                    trace.path_count("hyperlimit", "compare_reals", "certified-real-ordering"),
+                    certified
+                );
+                assert_eq!(trace.path_count("real", "constructor", "zero"), zeros);
+                assert_eq!(trace.path_count("real", "constructor", "one"), ones);
+                assert_eq!(model.to_json().unwrap(), warm.to_json().unwrap());
+            };
+            check(
+                &|| {
+                    builder::rational_bezier_patch(net(0), weights(1))
+                        .unwrap()
+                        .into_model()
+                },
+                319,
+                0,
+                369,
+                137,
+            );
+            check(
+                &|| {
+                    builder::nurbs_patch(2, 1, net(0), weights(1), u(), v())
+                        .unwrap()
+                        .into_model()
+                },
+                527,
+                0,
+                2459,
+                603,
+            );
+            check(&|| sheets(false).unwrap().into_model(), 673, 0, 690, 271);
+            check(&|| sheets(true).unwrap().into_model(), 1087, 0, 4812, 1195);
+            check(&|| batch().unwrap().into_model(), 1413, 0, 3518, 416);
+            let shift = Matrix4::affine_translation([r(10), r(0), r(0)]);
+            let subset = BodySet::from_solid(batch().unwrap().bodies().nth(1).unwrap());
+            let sheet = sheets(true).unwrap();
+            check(
+                &|| subset.transformed(&shift).unwrap().into_model(),
+                65,
+                0,
+                182,
+                103,
+            );
+            check(
+                &|| sheet.transformed(&shift).unwrap().into_model(),
+                125,
+                0,
+                90,
+                67,
+            );
+            check(&|| builder::sphere(r(3)).unwrap().into_model(), 8, 1, 14, 4);
+        })
+        .certified()
+        .unwrap();
+    }
+}

@@ -17,6 +17,9 @@ use hyperlattice::{Point2, Point3, Real, Vector2, Vector3};
 use hyperlimit::{PredicateOutcome, compare_reals, point3_equal};
 
 use crate::geometry::{Curve3ExactData, resolve_planar_classification};
+use crate::reservation::{
+    collect_geometry, copy_slice, geometry_vec, push_geometry, reserved_geometry_buffer,
+};
 use crate::topology::{CertifiedSpherePairKind, NativeLoopCheck, check_native_loop};
 use crate::{
     ArenaModel, ArenaModelBuilder, Axis, BuildError, Curve3, Direction, EdgeId, FaceId,
@@ -33,7 +36,8 @@ pub(crate) use revolution::revolve_curve_region;
 /// Profile checks apply to the supplied operation. For example, a
 /// crossing can invalidate a loft section, a revolution meridian or
 /// an extrusion. Inspect the nested build or validation error for
-/// predicate failures and the affected geometry.
+/// predicate failures and the affected geometry. A refused selection
+/// buffer is reported as numeric exhaustion inside [`BuildError::Geometry`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ConstructionError {
     /// A lower bound equals or exceeds its upper bound on this axis.
@@ -531,51 +535,33 @@ fn revolution_patch_geometry_error(error: GeometryError) -> ConstructionError {
     }
 }
 
-/// Constructs one validated trimmed tensor-product rational Bézier patch.
+/// Build one open tensor-product rational Bézier sheet on the unit square.
 ///
-/// The four boundary edges are exact rational Bézier restrictions of the
-/// surface control net. The returned model contains one open shell and no
-/// solid.
+/// Supply at least two rows of at least two controls each. Column indices
+/// advance in u, row indices in v. The rectangular weight net must match
+/// the controls and have strictly positive entries. The perimeter uses
+/// the extreme rows and columns directly. Invalid data or an unverified
+/// trim fails construction.
 pub fn rational_bezier_patch(
     control_points: Vec<Vec<Point3>>,
     weights: Vec<Vec<Real>>,
 ) -> Result<(ArenaModel, crate::FaceId), ConstructionError> {
     crate::context::strict(|| {
-        let surface = Surface::rational_bezier(control_points.clone(), weights.clone())?;
-        let u_last = control_points[0].len() - 1;
-        let v_last = control_points.len() - 1;
-        let boundaries = [
-            Curve3::rational_bezier(control_points[0].clone(), weights[0].clone())?,
-            Curve3::rational_bezier(
-                control_points
-                    .iter()
-                    .map(|row| row[u_last].clone())
-                    .collect(),
-                weights.iter().map(|row| row[u_last].clone()).collect(),
-            )?,
-            Curve3::rational_bezier(control_points[v_last].clone(), weights[v_last].clone())?,
-            Curve3::rational_bezier(
-                control_points.iter().map(|row| row[0].clone()).collect(),
-                weights.iter().map(|row| row[0].clone()).collect(),
-            )?,
-        ];
-        build_rectangular_face_patch(
-            surface,
-            boundaries,
-            Real::zero(),
-            Real::one(),
-            Real::zero(),
-            Real::one(),
-        )
+        build_single_patch(tensor_patch_build_data(TensorPatch::RationalBezier {
+            control_points,
+            weights,
+        })?)
     })
 }
 
-/// Constructs one validated trimmed finite tensor-product NURBS patch.
+/// Build one open sheet from a clamped tensor-product NURBS patch.
 ///
-/// Each boundary edge retains the corresponding clamped NURBS row or column,
-/// including its authored degree, knot vector, control points, and weights.
-/// The returned model contains one open shell and no solid.
-#[allow(clippy::too_many_arguments)]
+/// Use the same row, column and positive weight convention as
+/// [`rational_bezier_patch`]. On each axis the degree must be positive
+/// and smaller than the control count. Supply a nondecreasing clamped
+/// knot sequence of length `count + degree + 1`. The boundary curves
+/// retain the native knots and degrees. Invalid data, undecided comparisons
+/// or failure to certify the trimmed face aborts construction.
 pub fn nurbs_patch(
     u_degree: usize,
     v_degree: usize,
@@ -585,59 +571,20 @@ pub fn nurbs_patch(
     v_knots: Vec<Real>,
 ) -> Result<(ArenaModel, crate::FaceId), ConstructionError> {
     crate::context::strict(|| {
-        let u_count = control_points.first().map_or(0, Vec::len);
-        let v_count = control_points.len();
-        let surface = Surface::nurbs(
+        build_single_patch(tensor_patch_build_data(TensorPatch::Nurbs {
             u_degree,
             v_degree,
-            control_points.clone(),
-            weights.clone(),
-            u_knots.clone(),
-            v_knots.clone(),
-        )?;
-        let u_last = u_count - 1;
-        let v_last = v_count - 1;
-        let boundaries = [
-            Curve3::nurbs(
-                u_degree,
-                control_points[0].clone(),
-                weights[0].clone(),
-                u_knots.clone(),
-            )?,
-            Curve3::nurbs(
-                v_degree,
-                control_points
-                    .iter()
-                    .map(|row| row[u_last].clone())
-                    .collect(),
-                weights.iter().map(|row| row[u_last].clone()).collect(),
-                v_knots.clone(),
-            )?,
-            Curve3::nurbs(
-                u_degree,
-                control_points[v_last].clone(),
-                weights[v_last].clone(),
-                u_knots.clone(),
-            )?,
-            Curve3::nurbs(
-                v_degree,
-                control_points.iter().map(|row| row[0].clone()).collect(),
-                weights.iter().map(|row| row[0].clone()).collect(),
-                v_knots.clone(),
-            )?,
-        ];
-        build_rectangular_face_patch(
-            surface,
-            boundaries,
-            u_knots[u_degree].clone(),
-            u_knots[u_count].clone(),
-            v_knots[v_degree].clone(),
-            v_knots[v_count].clone(),
-        )
+            control_points,
+            weights,
+            u_knots,
+            v_knots,
+        })?)
     })
 }
 
-/// Builds one validated open shell from exact tensor patches.
+/// Build one validated shell from exact tensor patches. Return the face
+/// IDs in input order. Check both the shell and selection buffers before
+/// publication and discard the arena on failure.
 ///
 /// Match whole boundaries by exact endpoints, allowing reversed traversal.
 /// The curves must share a family and have equal degrees and domains, matching
@@ -652,30 +599,28 @@ pub fn tensor_patch_shell(
         if patches.is_empty() {
             return Err(ConstructionError::EmptyPatchShell);
         }
-        let patches = patches
-            .into_iter()
-            .map(tensor_patch_build_data)
-            .collect::<Result<Vec<_>, _>>()?;
+        let patches = collect_geometry(patches.into_iter().map(tensor_patch_build_data))?;
         let mut builder = ArenaModelBuilder::new();
         let mut vertices = Vec::<(Point3, VertexId)>::new();
         let mut shared_edges = Vec::<StitchedTensorEdge>::new();
-        let mut faces = Vec::with_capacity(patches.len());
+        let mut faces = reserved_geometry_buffer(patches.len())?;
         for patch in patches {
-            let patch_vertices = patch
-                .points
-                .iter()
-                .map(|point| exact_patch_vertex(&mut builder, &mut vertices, point))
-                .collect::<Result<Vec<_>, _>>()?;
+            let patch_vertices = collect_geometry(
+                patch
+                    .points
+                    .iter()
+                    .map(|point| exact_patch_vertex(&mut builder, &mut vertices, point)),
+            )?;
             let surface = builder.surface(patch.surface)?;
             let natural_endpoints = [(0, 1), (1, 2), (3, 2), (0, 3)];
             let face_endpoints = [(0, 1), (1, 2), (2, 3), (3, 0)];
-            let mut edges = Vec::with_capacity(4);
+            let mut edges = reserved_geometry_buffer(4)?;
             for (index, curve) in patch.boundaries.into_iter().enumerate() {
                 let (natural_start, natural_end) = natural_endpoints[index];
                 let start = patch_vertices[natural_start];
                 let end = patch_vertices[natural_end];
                 let mut stitched = None;
-                for existing in &shared_edges {
+                for (slot, existing) in shared_edges.iter().enumerate() {
                     let reversed = if existing.start == start && existing.end == end {
                         false
                     } else if existing.start == end && existing.end == start {
@@ -684,39 +629,40 @@ pub fn tensor_patch_shell(
                         continue;
                     };
                     if exact_tensor_boundary_equal(&curve, &existing.curve, reversed)? {
-                        stitched = Some((existing.edge, existing.domain.clone()));
+                        stitched = Some(slot);
                         break;
                     }
                 }
-                let (edge, domain) = match stitched {
+                let slot = match stitched {
                     Some(stitched) => stitched,
                     None => {
                         let domain = curve.domain().represented_domain()?;
                         let curve_id = builder.curve(curve.clone())?;
                         let edge = builder.edge(start, end, curve_id, (domain.clone()).into())?;
-                        shared_edges.push(StitchedTensorEdge {
-                            start,
-                            end,
-                            curve,
-                            edge,
-                            domain: domain.clone(),
-                        });
-                        (edge, domain)
+                        let slot = shared_edges.len();
+                        push_geometry(
+                            &mut shared_edges,
+                            StitchedTensorEdge {
+                                start,
+                                end,
+                                curve,
+                                edge,
+                                domain,
+                            },
+                        )?;
+                        slot
                     }
                 };
-                edges.push((edge, domain));
+                edges.push(slot);
             }
 
-            let mut uses = Vec::with_capacity(4);
+            let mut uses = reserved_geometry_buffer(4)?;
             for index in 0..4 {
                 let (face_start, face_end) = face_endpoints[index];
                 let desired_start = patch_vertices[face_start];
                 let desired_end = patch_vertices[face_end];
-                let (edge, domain) = &edges[index];
-                let edge_record = shared_edges
-                    .iter()
-                    .find(|candidate| candidate.edge == *edge)
-                    .expect("every stitched edge has one canonical record");
+                let edge_record = &shared_edges[edges[index]];
+                let domain = &edge_record.domain;
                 let direction =
                     if edge_record.start == desired_start && edge_record.end == desired_end {
                         Direction::Forward
@@ -742,21 +688,21 @@ pub fn tensor_patch_shell(
                         domain.end().clone(),
                     )?,
                 };
-                uses.push(builder.edge_use(*edge, direction, pcurve, correspondence)?);
+                uses.push(builder.edge_use(edge_record.edge, direction, pcurve, correspondence)?);
             }
             let wire = builder.wire(uses)?;
             faces.push(builder.face(surface, Orientation::Forward, wire, Vec::new())?);
         }
-        builder.shell(faces.clone())?;
+        builder.shell(copy_slice(&faces)?)?;
         Ok((builder.finish()?, faces))
     })
 }
 
-/// A checked tensor surface with its native perimeter and corresponding
+/// A checked rectangular surface with its native perimeter and corresponding
 /// parameter and spatial corners. Adjacent patches can share a spatial
 /// edge while keeping separate parameter lines.
-struct TensorPatchBuildData {
-    /// Validated rational Bézier or clamped NURBS carrier.
+struct RectangularPatch {
+    /// Carrier on which all four corners have been evaluated.
     surface: Surface,
     /// Bottom, right, top and left restrictions in increasing native
     /// parameter order. The face traverses the last two backwards.
@@ -785,38 +731,22 @@ struct StitchedTensorEdge {
 /// Check the net and knots before indexing its perimeter. Restrict the
 /// first and last rows and columns and evaluate each corner on the
 /// surface. Return the first invalid curve, surface or evaluation error.
-fn tensor_patch_build_data(patch: TensorPatch) -> Result<TensorPatchBuildData, ConstructionError> {
-    let (surface, boundaries, u_start, u_end, v_start, v_end) = match patch {
+fn tensor_patch_build_data(patch: TensorPatch) -> Result<RectangularPatch, ConstructionError> {
+    let surface = match patch {
         TensorPatch::RationalBezier {
             control_points,
             weights,
         } => {
-            let surface = Surface::rational_bezier(control_points.clone(), weights.clone())?;
-            let u_last = control_points[0].len() - 1;
-            let v_last = control_points.len() - 1;
-            let boundaries = [
-                Curve3::rational_bezier(control_points[0].clone(), weights[0].clone())?,
-                Curve3::rational_bezier(
-                    control_points
-                        .iter()
-                        .map(|row| row[u_last].clone())
-                        .collect(),
-                    weights.iter().map(|row| row[u_last].clone()).collect(),
-                )?,
-                Curve3::rational_bezier(control_points[v_last].clone(), weights[v_last].clone())?,
-                Curve3::rational_bezier(
-                    control_points.iter().map(|row| row[0].clone()).collect(),
-                    weights.iter().map(|row| row[0].clone()).collect(),
-                )?,
-            ];
-            (
+            let surface = Surface::rational_bezier(control_points, weights)?;
+            let boundaries = surface.tensor_boundaries()?;
+            return rectangular_patch_data(
                 surface,
                 boundaries,
                 Real::zero(),
                 Real::one(),
                 Real::zero(),
                 Real::one(),
-            )
+            );
         }
         TensorPatch::Nurbs {
             u_degree,
@@ -825,73 +755,48 @@ fn tensor_patch_build_data(patch: TensorPatch) -> Result<TensorPatchBuildData, C
             weights,
             u_knots,
             v_knots,
-        } => {
-            let u_count = control_points.first().map_or(0, Vec::len);
-            let v_count = control_points.len();
-            let surface = Surface::nurbs(
-                u_degree,
-                v_degree,
-                control_points.clone(),
-                weights.clone(),
-                u_knots.clone(),
-                v_knots.clone(),
-            )?;
-            let u_last = u_count - 1;
-            let v_last = v_count - 1;
-            let boundaries = [
-                Curve3::nurbs(
-                    u_degree,
-                    control_points[0].clone(),
-                    weights[0].clone(),
-                    u_knots.clone(),
-                )?,
-                Curve3::nurbs(
-                    v_degree,
-                    control_points
-                        .iter()
-                        .map(|row| row[u_last].clone())
-                        .collect(),
-                    weights.iter().map(|row| row[u_last].clone()).collect(),
-                    v_knots.clone(),
-                )?,
-                Curve3::nurbs(
-                    u_degree,
-                    control_points[v_last].clone(),
-                    weights[v_last].clone(),
-                    u_knots.clone(),
-                )?,
-                Curve3::nurbs(
-                    v_degree,
-                    control_points.iter().map(|row| row[0].clone()).collect(),
-                    weights.iter().map(|row| row[0].clone()).collect(),
-                    v_knots.clone(),
-                )?,
-            ];
-            (
-                surface,
-                boundaries,
-                u_knots[u_degree].clone(),
-                u_knots[u_count].clone(),
-                v_knots[v_degree].clone(),
-                v_knots[v_count].clone(),
-            )
-        }
+        } => Surface::nurbs(
+            u_degree,
+            v_degree,
+            control_points,
+            weights,
+            u_knots,
+            v_knots,
+        )?,
     };
+    let boundaries = surface.tensor_boundaries()?;
+    let u = boundaries[0].domain();
+    let v = boundaries[1].domain();
+    let u_start = u.represented_start()?.clone();
+    let u_end = u.represented_end()?.clone();
+    let v_start = v.represented_start()?.clone();
+    let v_end = v.represented_end()?.clone();
+    rectangular_patch_data(surface, boundaries, u_start, u_end, v_start, v_end)
+}
+
+/// Evaluate the chart corners in positive perimeter order. Use the
+/// supplied UV bounds since a spatial line can have a unit domain even
+/// when the surface interval differs. Stop at the first evaluation error.
+fn rectangular_patch_data(
+    surface: Surface,
+    boundaries: [Curve3; 4],
+    u_start: Real,
+    u_end: Real,
+    v_start: Real,
+    v_end: Real,
+) -> Result<RectangularPatch, ConstructionError> {
     let parameters = [
         CurvePoint2::new(u_start.clone(), v_start.clone()),
         CurvePoint2::new(u_end.clone(), v_start),
         CurvePoint2::new(u_end, v_end.clone()),
         CurvePoint2::new(u_start, v_end),
     ];
-    let points = parameters
-        .iter()
-        .map(|parameter| {
-            surface.evaluate_real(&Point2::new(parameter.x().clone(), parameter.y().clone()))
-        })
-        .collect::<Result<Vec<_>, _>>()?
-        .try_into()
-        .expect("four tensor corners");
-    Ok(TensorPatchBuildData {
+    let evaluate = |index: usize| {
+        let parameter = &parameters[index];
+        surface.evaluate_real(&Point2::new(parameter.x().clone(), parameter.y().clone()))
+    };
+    let points = [evaluate(0)?, evaluate(1)?, evaluate(2)?, evaluate(3)?];
+    Ok(RectangularPatch {
         surface,
         boundaries,
         parameters,
@@ -916,7 +821,7 @@ fn exact_patch_vertex(
         }
     }
     let vertex = builder.vertex((point.clone()).into())?;
-    vertices.push((point.clone(), vertex));
+    push_geometry(vertices, (point.clone(), vertex))?;
     Ok(vertex)
 }
 
@@ -944,37 +849,23 @@ fn exact_tensor_boundary_equal(
     )? {
         return Ok(false);
     }
-    let unpack = |curve: &Curve3| match curve.exact_data() {
-        Curve3ExactData::RationalBezier {
-            control_points,
-            weights,
-        } => Some((control_points, weights, None, None)),
-        Curve3ExactData::Nurbs {
-            degree,
-            control_points,
-            weights,
-            knots,
-        } => Some((control_points, weights, Some(degree), Some(knots))),
-        _ => None,
-    };
-    let Some((candidate_points, candidate_weights, candidate_degree, candidate_knots)) =
-        unpack(&candidate)
-    else {
+    let Some(candidate) = crate::geometry::rational_net(&candidate) else {
         return Ok(false);
     };
-    let Some((existing_points, existing_weights, existing_degree, existing_knots)) =
-        unpack(existing)
-    else {
+    let Some(existing) = crate::geometry::rational_net(existing) else {
         return Ok(false);
     };
-    if candidate_degree != existing_degree
-        || candidate_points.len() != existing_points.len()
+    let candidate_weights = candidate.weights;
+    let existing_weights = existing.weights;
+    if candidate.controls.len() != existing.controls.len()
         || candidate_weights.len() != existing_weights.len()
     {
         return Ok(false);
     }
-    match (candidate_knots.as_ref(), existing_knots.as_ref()) {
-        (Some(candidate), Some(existing)) if candidate.len() == existing.len() => {
+    match (candidate.spline, existing.spline) {
+        (Some((a, candidate)), Some((b, existing)))
+            if a == b && candidate.len() == existing.len() =>
+        {
             for (candidate, existing) in candidate.iter().zip(existing) {
                 if !exact_real_equal(candidate, existing)? {
                     return Ok(false);
@@ -984,7 +875,7 @@ fn exact_tensor_boundary_equal(
         (None, None) => {}
         _ => return Ok(false),
     }
-    for (candidate, existing) in candidate_points.iter().zip(&existing_points) {
+    for (candidate, existing) in candidate.controls.iter().zip(existing.controls) {
         match point3_equal(candidate, existing, crate::STRICT_PREDICATES) {
             PredicateOutcome::Decided { value: true, .. } => {}
             PredicateOutcome::Decided { value: false, .. } => return Ok(false),
@@ -994,7 +885,7 @@ fn exact_tensor_boundary_equal(
         }
     }
     let scale = (&candidate_weights[0] / &existing_weights[0]).map_err(GeometryError::Numeric)?;
-    for (candidate, existing) in candidate_weights.iter().zip(&existing_weights) {
+    for (candidate, existing) in candidate_weights.iter().zip(existing_weights) {
         if !exact_real_equal(candidate, &(existing * &scale))? {
             return Ok(false);
         }
@@ -1029,28 +920,27 @@ fn build_rectangular_face_patch(
     v_start: Real,
     v_end: Real,
 ) -> Result<(ArenaModel, crate::FaceId), ConstructionError> {
-    let parameters = [
-        CurvePoint2::new(u_start.clone(), v_start.clone()),
-        CurvePoint2::new(u_end.clone(), v_start),
-        CurvePoint2::new(u_end, v_end.clone()),
-        CurvePoint2::new(u_start, v_end),
-    ];
-    let points = parameters
-        .iter()
-        .map(|parameter| {
-            surface
-                .evaluate_real(&Point2::new(parameter.x().clone(), parameter.y().clone()))
-                .map_err(ConstructionError::from)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    build_single_patch(rectangular_patch_data(
+        surface, boundaries, u_start, u_end, v_start, v_end,
+    )?)
+}
+
+/// Insert a prepared patch into a fresh open shell. Follow the top
+/// and left edges backwards without reversing the stored curves.
+/// Discard the partial arena on storage, topology or validation failure.
+fn build_single_patch(
+    patch: RectangularPatch,
+) -> Result<(ArenaModel, crate::FaceId), ConstructionError> {
+    let RectangularPatch {
+        surface,
+        boundaries,
+        parameters,
+        points,
+    } = patch;
     let mut builder = ArenaModelBuilder::new();
-    let vertices = points
-        .into_iter()
-        .map(|point| builder.vertex((point).into()))
-        .collect::<Result<Vec<_>, _>>()?;
+    let vertices = collect_geometry(points.into_iter().map(|point| builder.vertex(point.into())))?;
     let surface = builder.surface(surface)?;
-    let mut edges = Vec::with_capacity(4);
-    let mut edge_domains = Vec::with_capacity(4);
+    let mut edges = reserved_geometry_buffer(4)?;
     for (index, curve) in boundaries.into_iter().enumerate() {
         let (start, end) = match index {
             0 => (0, 1),
@@ -1061,18 +951,20 @@ fn build_rectangular_face_patch(
         };
         let domain = curve.domain().clone();
         let curve = builder.curve(curve)?;
-        edges.push(builder.edge(vertices[start], vertices[end], curve, domain.clone())?);
-        edge_domains.push(domain);
+        edges.push((
+            builder.edge(vertices[start], vertices[end], curve, domain.clone())?,
+            domain,
+        ));
     }
     let specs = [
-        (0, edges[0], Direction::Forward, 0, 1),
-        (1, edges[1], Direction::Forward, 1, 2),
-        (2, edges[2], Direction::Reversed, 2, 3),
-        (3, edges[3], Direction::Reversed, 3, 0),
+        (0, Direction::Forward, 0, 1),
+        (1, Direction::Forward, 1, 2),
+        (2, Direction::Reversed, 2, 3),
+        (3, Direction::Reversed, 3, 0),
     ];
-    let mut uses = Vec::with_capacity(4);
-    for (index, edge, direction, start, end) in specs {
-        let edge_domain = &edge_domains[index];
+    let mut uses = reserved_geometry_buffer(4)?;
+    for (index, direction, start, end) in specs {
+        let (edge, edge_domain) = &edges[index];
         let pcurve = builder.pcurve(Pcurve::new(Curve2::from(
             LineSeg2::try_new(parameters[start].clone(), parameters[end].clone())
                 .map_err(GeometryError::from)?,
@@ -1087,11 +979,11 @@ fn build_rectangular_face_patch(
                 edge_domain.represented_end()?.clone(),
             )?,
         };
-        uses.push(builder.edge_use(edge, direction, pcurve, correspondence)?);
+        uses.push(builder.edge_use(*edge, direction, pcurve, correspondence)?);
     }
     let wire = builder.wire(uses)?;
     let face = builder.face(surface, Orientation::Forward, wire, Vec::new())?;
-    builder.shell(vec![face])?;
+    builder.shell(geometry_vec([face])?)?;
     Ok((builder.finish()?, face))
 }
 
@@ -1942,7 +1834,7 @@ pub fn extrude_contour_regions(
             })
             .collect::<Result<Vec<_>, ConstructionError>>()?;
         let mut builder = ArenaModelBuilder::new();
-        let mut solids = Vec::with_capacity(normalized.len());
+        let mut solids = reserved_geometry_buffer(normalized.len())?;
         for (outer, holes) in normalized {
             let mut loops = Vec::with_capacity(holes.len() + 1);
             loops.push(curve_path_from_contour(&outer)?);
@@ -2018,7 +1910,7 @@ pub fn extrude_path_regions(
             })
             .collect::<Result<Vec<_>, ConstructionError>>()?;
         let mut builder = ArenaModelBuilder::new();
-        let mut solids = Vec::with_capacity(normalized.len());
+        let mut solids = reserved_geometry_buffer(normalized.len())?;
         for (outer, holes) in normalized {
             let mut loops = Vec::with_capacity(holes.len() + 1);
             loops.push(outer);
@@ -2047,7 +1939,7 @@ pub(crate) fn extrude_curve_region(
     require_increasing(&z_min, &z_max, Axis::Z)?;
     let components = region.material_components().map_err(GeometryError::from)?;
     let mut builder = ArenaModelBuilder::new();
-    let mut solids = Vec::with_capacity(components.len());
+    let mut solids = reserved_geometry_buffer(components.len())?;
     for component in components {
         // The unified region may retain a native circular image in rational
         // spans. Borrow its certified line/arc view before choosing spatial
@@ -5344,7 +5236,7 @@ pub fn extrude_regions(
     crate::context::strict(|| {
         require_increasing(&z_min, &z_max, Axis::Z)?;
         let mut builder = ArenaModelBuilder::new();
-        let mut solids = Vec::with_capacity(regions.len());
+        let mut solids = reserved_geometry_buffer(regions.len())?;
         for (outer, holes) in regions {
             let outer = normalize_profile(outer, true)?;
             let holes = holes
@@ -5872,6 +5764,7 @@ mod tests {
         Point2::new(Real::from(x), Real::from(y))
     }
 
+    mod publication;
     mod revolution_trim;
     mod shell_admission;
 

@@ -1,11 +1,29 @@
 //! Exact constructors return owned bodies or sheets with bound entity access.
+//!
+//! Each result pairs a validated model with an ordered selection. A refused
+//! selection buffer reports numeric exhaustion through [`ConstructionError::Build`]
+//! and [`crate::BuildError::Geometry`]. No partial selection is published.
+//! This check places no total memory limit on construction or validation.
 
 use super::*;
 /// Specify one enclosed prismatic cavity for [`extrude_with_voids`].
 pub use crate::construction::ExtrusionVoid;
 /// Specify one enclosed spherical cavity for [`sphere_with_voids`].
 pub use crate::construction::SphereVoid;
+use crate::reservation::geometry_vec;
 use hypercurve::{Contour2, CurvePath2, CurveRegion2};
+
+/// Attach the single admitted solid to its own revision. Propagate
+/// any refusal of the result ID buffer before publishing the body.
+fn one_body((model, solid): (ArenaModel, SolidId)) -> Result<BodySet, ConstructionError> {
+    Ok(BodySet::from_parts(model, geometry_vec([solid])?))
+}
+
+/// Select the constructed face without inferring a closed volume.
+/// A refused selection buffer drops the unpublished sheet.
+fn one_sheet((model, face): (ArenaModel, FaceId)) -> Result<SheetSet, ConstructionError> {
+    Ok(SheetSet::from_parts(model, geometry_vec([face])?))
+}
 
 /// Constructs one exact axis-aligned cuboid as a validated canonical model.
 ///
@@ -13,8 +31,7 @@ use hypercurve::{Contour2, CurvePath2, CurveRegion2};
 /// Its twelve topological edges are shared by twenty-four independent face-local
 /// pcurves.
 pub fn cuboid(min: Point3, max: Point3) -> Result<BodySet, ConstructionError> {
-    let (model, solids) = crate::construction::cuboid(min, max)?;
-    Ok(BodySet::from_parts(model, vec![solids]))
+    crate::construction::cuboid(min, max).and_then(one_body)
 }
 
 /// Constructs one exact trimmed planar face in an authored parameter frame.
@@ -39,8 +56,7 @@ pub fn planar_face(
     u: Vector3,
     v: Vector3,
 ) -> Result<SheetSet, ConstructionError> {
-    let (model, faces) = crate::construction::planar_face(outer, holes, origin, u, v)?;
-    Ok(SheetSet::from_parts(model, vec![faces]))
+    crate::construction::planar_face(outer, holes, origin, u, v).and_then(one_sheet)
 }
 
 /// Constructs one finite rectangular patch of an exact extrusion surface.
@@ -58,8 +74,7 @@ pub fn extrusion_patch(
     v_start: Real,
     v_end: Real,
 ) -> Result<SheetSet, ConstructionError> {
-    let (model, faces) = crate::construction::extrusion_patch(profile, direction, v_start, v_end)?;
-    Ok(SheetSet::from_parts(model, vec![faces]))
+    crate::construction::extrusion_patch(profile, direction, v_start, v_end).and_then(one_sheet)
 }
 
 /// Constructs one finite rectangular patch of an exact revolution surface.
@@ -81,29 +96,32 @@ pub fn revolution_patch(
     angle_start: Real,
     angle_end: Real,
 ) -> Result<SheetSet, ConstructionError> {
-    let (model, faces) =
-        crate::construction::revolution_patch(profile, axis_origin, axis, angle_start, angle_end)?;
-    Ok(SheetSet::from_parts(model, vec![faces]))
+    crate::construction::revolution_patch(profile, axis_origin, axis, angle_start, angle_end)
+        .and_then(one_sheet)
 }
 
-/// Constructs one validated trimmed tensor-product rational Bézier patch.
+/// Build one open tensor-product rational Bézier sheet on the unit square.
 ///
-/// The four boundary edges are exact rational Bézier restrictions of the
-/// surface control net. The returned model contains one open shell and no
-/// solid.
+/// Supply at least two rows of at least two controls each. Column indices
+/// advance in u, row indices in v. The rectangular weight net must match
+/// the controls and have strictly positive entries. The perimeter uses
+/// the extreme rows and columns directly. Invalid data or an unverified
+/// trim fails construction.
 pub fn rational_bezier_patch(
     control_points: Vec<Vec<Point3>>,
     weights: Vec<Vec<Real>>,
 ) -> Result<SheetSet, ConstructionError> {
-    let (model, faces) = crate::construction::rational_bezier_patch(control_points, weights)?;
-    Ok(SheetSet::from_parts(model, vec![faces]))
+    crate::construction::rational_bezier_patch(control_points, weights).and_then(one_sheet)
 }
 
 /// Build one open sheet from a clamped tensor-product NURBS patch.
 ///
-/// Boundary curves retain the degree, knots, controls and weights of their
-/// corresponding rows or columns. Invalid surface data or failure to certify
-/// the trimmed face aborts construction.
+/// Use the same row, column and positive weight convention as
+/// [`rational_bezier_patch`]. On each axis the degree must be positive
+/// and smaller than the control count. Supply a nondecreasing clamped
+/// knot sequence of length `count + degree + 1`. The boundary curves
+/// retain the native knots and degrees. Invalid data, undecided comparisons
+/// or failure to certify the trimmed face aborts construction.
 pub fn nurbs_patch(
     u_degree: usize,
     v_degree: usize,
@@ -112,25 +130,26 @@ pub fn nurbs_patch(
     u_knots: Vec<Real>,
     v_knots: Vec<Real>,
 ) -> Result<SheetSet, ConstructionError> {
-    let (model, faces) = crate::construction::nurbs_patch(
+    crate::construction::nurbs_patch(
         u_degree,
         v_degree,
         control_points,
         weights,
         u_knots,
         v_knots,
-    )?;
-    Ok(SheetSet::from_parts(model, vec![faces]))
+    )
+    .and_then(one_sheet)
 }
 
-/// Builds one validated open shell from exact tensor patches.
+/// Build one validated sheet shell and select its faces in patch order.
 ///
 /// Match whole boundaries by exact endpoints, allowing reversed traversal.
 /// The curves must share a family and have equal degrees and domains, matching
 /// knots where applicable, and projectively equal controls up to a common
 /// weight scale. Each face keeps its own pcurve and uses the common edge
 /// in the opposite direction from its neighbor. Unmatched boundaries stay
-/// open. The result must pass shell validation, including connectivity.
+/// open. Empty and disconnected patch lists fail. Matching the perimeter
+/// proves neither global injectivity nor a filled solid.
 pub fn tensor_patch_shell(patches: Vec<TensorPatch>) -> Result<SheetSet, ConstructionError> {
     let (model, faces) = crate::construction::tensor_patch_shell(patches)?;
     Ok(SheetSet::from_parts(model, faces))
@@ -143,8 +162,7 @@ pub fn tensor_patch_shell(patches: Vec<TensorPatch>) -> Result<SheetSet, Constru
 /// each cap, four axial edges, two planar caps, and four trimmed faces sharing
 /// one native cylindrical surface. No polygonal approximation is introduced.
 pub fn cylinder(radius: Real, height: Real) -> Result<BodySet, ConstructionError> {
-    let (model, solids) = crate::construction::cylinder(radius, height)?;
-    Ok(BodySet::from_parts(model, vec![solids]))
+    crate::construction::cylinder(radius, height).and_then(one_body)
 }
 
 /// Constructs one exact sphere centered at the model origin.
@@ -153,8 +171,7 @@ pub fn cylinder(radius: Real, height: Real) -> Result<BodySet, ConstructionError
 /// artificial longitude seam, collapsed pole edge, or tolerance sewing is
 /// introduced.
 pub fn sphere(radius: Real) -> Result<BodySet, ConstructionError> {
-    let (model, solids) = crate::construction::sphere(radius)?;
-    Ok(BodySet::from_parts(model, vec![solids]))
+    crate::construction::sphere(radius).and_then(one_body)
 }
 
 /// Constructs one exact origin-centered sphere with disjoint spherical voids.
@@ -162,8 +179,7 @@ pub fn sphere(radius: Real) -> Result<BodySet, ConstructionError> {
 /// Every boundary is one complete closed-surface face. Void faces are
 /// inward-oriented and must be strictly contained and pairwise non-contacting.
 pub fn sphere_with_voids(radius: Real, voids: &[SphereVoid]) -> Result<BodySet, ConstructionError> {
-    let (model, solids) = crate::construction::sphere_with_voids(radius, voids)?;
-    Ok(BodySet::from_parts(model, vec![solids]))
+    crate::construction::sphere_with_voids(radius, voids).and_then(one_body)
 }
 
 /// Builds a standard z-axis truncated cone with exact circular caps.
@@ -175,8 +191,7 @@ pub fn cone_frustum(
     top_radius: Real,
     height: Real,
 ) -> Result<BodySet, ConstructionError> {
-    let (model, solids) = crate::construction::cone_frustum(base_radius, top_radius, height)?;
-    Ok(BodySet::from_parts(model, vec![solids]))
+    crate::construction::cone_frustum(base_radius, top_radius, height).and_then(one_body)
 }
 
 /// Builds a standard z-axis ring torus centered at the origin.
@@ -185,8 +200,7 @@ pub fn cone_frustum(
 /// analytic torus surface. `major_radius` must be strictly greater than the
 /// positive `minor_radius`.
 pub fn torus(major_radius: Real, minor_radius: Real) -> Result<BodySet, ConstructionError> {
-    let (model, solids) = crate::construction::torus(major_radius, minor_radius)?;
-    Ok(BodySet::from_parts(model, vec![solids]))
+    crate::construction::torus(major_radius, minor_radius).and_then(one_body)
 }
 
 /// Extrudes one exact simple line/arc contour between two z coordinates.
@@ -201,8 +215,7 @@ pub fn extrude_contour(
     z_min: Real,
     z_max: Real,
 ) -> Result<BodySet, ConstructionError> {
-    let (model, solids) = crate::construction::extrude_contour(contour, z_min, z_max)?;
-    Ok(BodySet::from_parts(model, vec![solids]))
+    crate::construction::extrude_contour(contour, z_min, z_max).and_then(one_body)
 }
 
 /// Extrude each line/arc contour region as a separate solid in input order.
@@ -232,8 +245,7 @@ pub fn extrude_path(
     z_min: Real,
     z_max: Real,
 ) -> Result<BodySet, ConstructionError> {
-    let (model, solids) = crate::construction::extrude_path(path, z_min, z_max)?;
-    Ok(BodySet::from_parts(model, vec![solids]))
+    crate::construction::extrude_path(path, z_min, z_max).and_then(one_body)
 }
 
 /// Extrudes one exact [`CurvePath2`] material region with disjoint holes.
@@ -243,8 +255,7 @@ pub fn extrude_path_region(
     z_min: Real,
     z_max: Real,
 ) -> Result<BodySet, ConstructionError> {
-    let (model, solids) = crate::construction::extrude_path_region(outer, holes, z_min, z_max)?;
-    Ok(BodySet::from_parts(model, vec![solids]))
+    crate::construction::extrude_path_region(outer, holes, z_min, z_max).and_then(one_body)
 }
 
 /// Extrude each `CurvePath2` region as a separate solid in input order.
@@ -298,8 +309,7 @@ pub fn extrude_curve_region(
 /// revolution carrier split into four exact angular faces. The periodic seam
 /// shares meridian edges by identity rather than tolerance sewing.
 pub fn revolve(profile: &[Point2]) -> Result<BodySet, ConstructionError> {
-    let (model, solids) = crate::construction::revolve(profile)?;
-    Ok(BodySet::from_parts(model, vec![solids]))
+    crate::construction::revolve(profile).and_then(one_body)
 }
 
 /// Revolves one exact simple radial/axial region around the z axis.
@@ -311,8 +321,7 @@ pub fn revolve_region(
     outer: &[Point2],
     holes: &[Vec<Point2>],
 ) -> Result<BodySet, ConstructionError> {
-    let (model, solids) = crate::construction::revolve_region(outer, holes)?;
-    Ok(BodySet::from_parts(model, vec![solids]))
+    crate::construction::revolve_region(outer, holes).and_then(one_body)
 }
 
 /// Revolves one exact simple line/arc contour around the z axis.
@@ -323,8 +332,7 @@ pub fn revolve_region(
 /// revolution faces. Curved meridians remain native circles; no flattening or
 /// tolerance sewing enters construction.
 pub fn revolve_contour(profile: &Contour2) -> Result<BodySet, ConstructionError> {
-    let (model, solids) = crate::construction::revolve_contour(profile)?;
-    Ok(BodySet::from_parts(model, vec![solids]))
+    crate::construction::revolve_contour(profile).and_then(one_body)
 }
 
 /// Revolves one exact closed curved path around the z axis.
@@ -341,8 +349,7 @@ pub fn revolve_contour(profile: &Contour2) -> Result<BodySet, ConstructionError>
 /// procedural profiles can pass the topology checks even when a volume
 /// integral is unavailable.
 pub fn revolve_path(profile: &CurvePath2) -> Result<BodySet, ConstructionError> {
-    let (model, solids) = crate::construction::revolve_path(profile)?;
-    Ok(BodySet::from_parts(model, vec![solids]))
+    crate::construction::revolve_path(profile).and_then(one_body)
 }
 
 /// Revolves one exact curved-path region with inward profile cavities.
@@ -354,8 +361,7 @@ pub fn revolve_path_region(
     outer: &CurvePath2,
     holes: &[CurvePath2],
 ) -> Result<BodySet, ConstructionError> {
-    let (model, solids) = crate::construction::revolve_path_region(outer, holes)?;
-    Ok(BodySet::from_parts(model, vec![solids]))
+    crate::construction::revolve_path_region(outer, holes).and_then(one_body)
 }
 
 /// Revolves the exact material of a unified radial/axial curve region about z.
@@ -375,8 +381,7 @@ pub fn revolve_contour_region(
     outer: &Contour2,
     holes: &[Contour2],
 ) -> Result<BodySet, ConstructionError> {
-    let (model, solids) = crate::construction::revolve_contour_region(outer, holes)?;
-    Ok(BodySet::from_parts(model, vec![solids]))
+    crate::construction::revolve_contour_region(outer, holes).and_then(one_body)
 }
 
 /// Sweeps one exact simple planar polygon along one exact linear path.
@@ -393,8 +398,7 @@ pub fn sweep(
     v: Vector3,
     path: Vector3,
 ) -> Result<BodySet, ConstructionError> {
-    let (model, solids) = crate::construction::sweep(profile, origin, u, v, path)?;
-    Ok(BodySet::from_parts(model, vec![solids]))
+    crate::construction::sweep(profile, origin, u, v, path).and_then(one_body)
 }
 
 /// Sweeps one exact planar polygonal region with through-holes along a line.
@@ -410,8 +414,7 @@ pub fn sweep_region(
     v: Vector3,
     path: Vector3,
 ) -> Result<BodySet, ConstructionError> {
-    let (model, solids) = crate::construction::sweep_region(outer, holes, origin, u, v, path)?;
-    Ok(BodySet::from_parts(model, vec![solids]))
+    crate::construction::sweep_region(outer, holes, origin, u, v, path).and_then(one_body)
 }
 
 /// Sweeps one exact polygon along a rational Bézier path in a fixed frame.
@@ -436,8 +439,7 @@ pub fn sweep_curve(
     v: Vector3,
     path: Curve3,
 ) -> Result<BodySet, ConstructionError> {
-    let (model, solids) = crate::construction::sweep_curve(profile, u, v, path)?;
-    Ok(BodySet::from_parts(model, vec![solids]))
+    crate::construction::sweep_curve(profile, u, v, path).and_then(one_body)
 }
 
 /// Sweeps one exact polygonal region with through-holes along a rational
@@ -455,8 +457,7 @@ pub fn sweep_curve_region(
     v: Vector3,
     path: Curve3,
 ) -> Result<BodySet, ConstructionError> {
-    let (model, solids) = crate::construction::sweep_curve_region(outer, holes, u, v, path)?;
-    Ok(BodySet::from_parts(model, vec![solids]))
+    crate::construction::sweep_curve_region(outer, holes, u, v, path).and_then(one_body)
 }
 
 /// Sweep a simple polygon using the authored origin and axis paths.
@@ -466,8 +467,7 @@ pub fn sweep_moving_frame(
     profile: &[Point2],
     frame: RationalBezierSweepFrame,
 ) -> Result<BodySet, ConstructionError> {
-    let (model, solids) = crate::construction::sweep_moving_frame(profile, frame)?;
-    Ok(BodySet::from_parts(model, vec![solids]))
+    crate::construction::sweep_moving_frame(profile, frame).and_then(one_body)
 }
 
 /// Sweep an outer polygon and strictly nested, mutually disjoint
@@ -491,8 +491,7 @@ pub fn sweep_moving_frame_region(
     holes: &[Vec<Point2>],
     frame: RationalBezierSweepFrame,
 ) -> Result<BodySet, ConstructionError> {
-    let (model, solids) = crate::construction::sweep_moving_frame_region(outer, holes, frame)?;
-    Ok(BodySet::from_parts(model, vec![solids]))
+    crate::construction::sweep_moving_frame_region(outer, holes, frame).and_then(one_body)
 }
 
 /// Join two or more simple polygons at strictly increasing `z` values.
@@ -517,8 +516,7 @@ pub fn sweep_moving_frame_region(
 /// positive throughout its span. A negative mixed term is allowed when
 /// the minimum is still positive. Even isolated flattening fails the test.
 pub fn loft(sections: &[LoftSection]) -> Result<BodySet, ConstructionError> {
-    let (model, solids) = crate::construction::loft(sections)?;
-    Ok(BodySet::from_parts(model, vec![solids]))
+    crate::construction::loft(sections).and_then(one_body)
 }
 
 /// Extrudes one exact simple polygon between two z coordinates.
@@ -527,8 +525,7 @@ pub fn loft(sections: &[LoftSection]) -> Result<BodySet, ConstructionError> {
 /// repeated adjacent points, zero area, and undecidable ordering are rejected
 /// before any trusted topology is published.
 pub fn extrude(profile: &[Point2], z_min: Real, z_max: Real) -> Result<BodySet, ConstructionError> {
-    let (model, solids) = crate::construction::extrude(profile, z_min, z_max)?;
-    Ok(BodySet::from_parts(model, vec![solids]))
+    crate::construction::extrude(profile, z_min, z_max).and_then(one_body)
 }
 
 /// Extrudes one simple polygon and subtracts closed prismatic cavities.
@@ -542,8 +539,7 @@ pub fn extrude_with_voids(
     z_max: Real,
     voids: &[ExtrusionVoid],
 ) -> Result<BodySet, ConstructionError> {
-    let (model, solids) = crate::construction::extrude_with_voids(profile, z_min, z_max, voids)?;
-    Ok(BodySet::from_parts(model, vec![solids]))
+    crate::construction::extrude_with_voids(profile, z_min, z_max, voids).and_then(one_body)
 }
 
 /// Extrudes one exact planar region with an outer loop and disjoint holes.
@@ -553,8 +549,7 @@ pub fn extrude_region(
     z_min: Real,
     z_max: Real,
 ) -> Result<BodySet, ConstructionError> {
-    let (model, solids) = crate::construction::extrude_region(outer, holes, z_min, z_max)?;
-    Ok(BodySet::from_parts(model, vec![solids]))
+    crate::construction::extrude_region(outer, holes, z_min, z_max).and_then(one_body)
 }
 
 /// Extrude each polygon region as a separate solid in input order.

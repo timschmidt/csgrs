@@ -156,13 +156,6 @@ impl Surface {
     }
 }
 
-/// Copy an authored sequence after checking the exact output layout.
-pub(super) fn copy_slice<T: Clone>(source: &[T]) -> GeometryResult<Vec<T>> {
-    let mut copy = reserved_geometry_buffer(source.len())?;
-    copy.extend_from_slice(source);
-    Ok(copy)
-}
-
 /// Preserve row order and lengths in an owned net. Check both the outer
 /// list and every row, discarding the entire copy if a reservation fails.
 pub(super) fn copy_net<T: Clone>(rows: &[Vec<T>]) -> GeometryResult<Vec<Vec<T>>> {
@@ -182,13 +175,48 @@ pub(super) fn profile(
     axis: TensorAxis,
     spline: Option<&NurbsSurface>,
 ) -> GeometryResult<Curve3> {
+    boundary(points, weights, axis, 0, spline)
+}
+
+impl Surface {
+    /// Extract the four perimeter curves of a validated tensor net in
+    /// bottom, right, top, left order. Bernstein endpoints and clamped
+    /// B-spline endpoints select one complete row or column directly.
+    /// Keep increasing native parameter order even on the top and left.
+    /// Reject other surfaces and propagate storage or curve validation errors.
+    pub(crate) fn tensor_boundaries(&self) -> GeometryResult<[Curve3; 4]> {
+        let (points, weights, spline) = match &self.data.geometry {
+            SurfaceGeometry::RationalBezier(s) => (&s.control_points, &s.weights, None),
+            SurfaceGeometry::Nurbs(s) => (&s.control_points, &s.weights, Some(s)),
+            _ => return Err(GeometryError::UnsupportedSubdivision),
+        };
+        let edge = |axis, fixed| boundary(points, weights, axis, fixed, spline);
+        Ok([
+            edge(TensorAxis::U, 0)?,
+            edge(TensorAxis::V, points[0].len() - 1)?,
+            edge(TensorAxis::U, points.len() - 1)?,
+            edge(TensorAxis::V, 0)?,
+        ])
+    }
+}
+
+/// Restrict a validated tensor to an extreme row or column. The caller
+/// supplies the index on the fixed axis and the corresponding spline,
+/// if any. Copy just the boundary coefficients and varying knots.
+fn boundary(
+    points: &[Vec<Point3>],
+    weights: &[Vec<Real>],
+    axis: TensorAxis,
+    fixed: usize,
+    spline: Option<&NurbsSurface>,
+) -> GeometryResult<Curve3> {
     let (points, weights) = match axis {
-        TensorAxis::U => (copy_slice(&points[0])?, copy_slice(&weights[0])?),
+        TensorAxis::U => (copy_slice(&points[fixed])?, copy_slice(&weights[fixed])?),
         TensorAxis::V => {
             let mut controls = reserved_geometry_buffer(points.len())?;
             let mut factors = reserved_geometry_buffer(weights.len())?;
-            controls.extend(points.iter().map(|row| row[0].clone()));
-            factors.extend(weights.iter().map(|row| row[0].clone()));
+            controls.extend(points.iter().map(|row| row[fixed].clone()));
+            factors.extend(weights.iter().map(|row| row[fixed].clone()));
             (controls, factors)
         }
     };

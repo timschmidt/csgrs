@@ -52482,17 +52482,79 @@ Local evidence branch `rustdoc-boolean-component-storage-20261222` at
 `0d416673fb2527cdf494df443a0d1cf22bffd51a` retains `docs/evidence/2026-12-22-boolean-component-storage`
 (110 files, 17,169,581 bytes, digest `924a842e8eabc84b8bd091b728cbba3e389f18ec35c11014f08445c163e111af`).
 
+## Constructor selections and tensor boundaries (22 December 2026)
+
+At `549aa91b7`, traced P5, P6, P15, P18–P20, P35 and P36 through
+HyperBREP construction and whole-revision transforms. Checked all
+30 singleton and six batch return paths in
+`crates/hyperbrep/src/ownership/builder.rs`. Followed selection order
+and model ownership in `crates/hyperbrep/src/ownership/mod.rs`
+and identity copies in `crates/hyperbrep/src/ownership/boolean.rs`.
+The four parent regression tests failed on missing reservations.
+Refused selection storage now propagates numeric exhaustion through
+the existing geometry or construction errors. The complete backing
+revision can still contain unselected siblings. Only the selected IDs
+are returned in the original order.
+
+In `crates/hyperbrep/src/construction.rs` and
+`crates/hyperbrep/src/construction/revolution.rs`, followed the five
+multi-solid buffers and both lists of faces for a stitched shell.
+Traced rectangular sheet admission through the control net, ordered
+boundary restrictions, UV corners, spatial edge sharing and signed
+pcurve maps. The unit Bézier chart and clamped NURBS domains use the
+same perimeter order. Top and left retain increasing spatial charts.
+Keep independent UV bounds for extrusions and revolutions. Checked
+the common slice copy in `crates/hyperbrep/src/reservation.rs`, native
+row and column extraction in `crates/hyperbrep/src/geometry/tensor.rs`,
+borrowed nets in `crates/hyperbrep/src/geometry/spline.rs` and affected
+callers in `crates/hyperbrep/src/geometry.rs`,
+`crates/hyperbrep/src/geometry/curve_curve.rs` and
+`crates/hyperbrep/src/geometry/rational_span.rs`.
+
+Six regressions in `crates/hyperbrep/src/construction/tests/publication.rs`
+cover singleton and batch publication, transformed subsets, the two
+lists of face IDs, perimeter buffers, retries and dispatch counts.
+Check volume, membership, exact controls and knots, seven edges for
+two faces with one oppositely traversed seam, replay and source
+preservation. Separate optimized allocator probes refused the final
+selection for a sphere, a NURBS sheet and both transformed selections
+under each policy. All eight retained their inputs and retried.
+The first implementation changed scalar construction counts on the
+unit chart. Restored the explicit bounds and pinned those counts.
+Final native bytes and full warmed traces matched the parent.
+See [storage and timing comparisons](feature-tradeoffs.md#constructor-selections-and-tensor-boundaries-22-december-2026).
+
+Passed 228 focused debug and all 605 optimized unit tests, 169
+integration tests in both modes, 55 without defaults, 57 on WASI,
+nine doctests and 21 downstream I/O tests. Passed formatting, Clippy
+with warnings denied, public and private Rustdoc with all features
+and without defaults, fields, HTML and links. Verified 605 documented
+expanded tests and companion coverage for 61 compiler equality checks
+absent from the private pages. In the twelve affected files, 1,332 of
+1,389 declarations have literal prose and 57 resolve to documented
+modules. Repository totals are 99,104 of 100,852 literal declarations
+and all 1,244 block locals. Resolved 1,745 modules to 1,441 files
+and verified three README inclusions. Complete workflows were waived.
+The repository-wide semantic review remains open.
+
+Local evidence branch `rustdoc-constructor-selection-storage-20261222` at
+`70295fbac5f29876c5a94d04ec1792226d6891a5` retains `docs/evidence/2026-12-22-constructor-selection-storage`
+(162 files, 20,582,028 bytes, digest `9d1fbd57e0d7fcb8a55e048289a4adaa93c45708608e429d9a44ffc1b2c983f6`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
 Check private and generated bindings separately from the named item
 inventory.
-Check singleton and multi-body publication in
-`crates/hyperbrep/src/ownership/builder.rs`, selection copies in
-`crates/hyperbrep/src/ownership/mod.rs` and the remaining staging
-arrays, duplicate sets, proof copies and reverse incidence in
+Check face, shell and solid staging, duplicate sets, proof copies
+and reverse incidence in
 `crates/hyperbrep/src/topology/builder.rs`. Review mixed line and curve
 scratch space and replay of sheets with many uses of one edge.
+Review infallible single-solid selection and cloning separately
+from fallible constructors. Measure subset transforms across larger
+models and isolate the small timing increase on two prisms. Separate
+construction from measurement and classification for the cylinder,
+frustum and torus timings.
 Finish the line-by-line pass over embedded construction tests and
 check the cost of Sturm fallback as frame degree increases.
 Review fallback orientation diagnostics outside the certified ring

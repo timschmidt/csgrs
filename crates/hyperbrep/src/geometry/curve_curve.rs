@@ -1253,7 +1253,7 @@ fn intersect_conic_rational(
                 // The curve lies along the conic: an overlap not yet mapped.
                 return Err(GeometryError::UnsupportedIntersection);
             }
-            let roots = curve_implicit::roots(tensor::copy_slice(&numerator)?)?;
+            let roots = curve_implicit::roots(copy_slice(&numerator)?)?;
             if !roots.is_empty() {
                 let parameters = collect_geometry(
                     roots

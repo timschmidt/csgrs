@@ -224,11 +224,13 @@ impl BodySet {
     }
 
     /// Transform the entire backing model and retain this selection of solids
-    /// in its original order. An unsupported carrier can fail the transform.
+    /// in its original order. An unsupported carrier, even on an unselected
+    /// sibling, can fail the transform. Refused storage for the new selection
+    /// reports numeric exhaustion. The original revision remains available.
     pub fn transformed(&self, transform: &Matrix4) -> Result<Self, GeometryError> {
         Ok(Self {
             model: self.model.transformed(transform)?,
-            solids: self.solids.clone(),
+            solids: crate::reservation::copy_slice(&self.solids)?,
         })
     }
 }
@@ -273,10 +275,12 @@ impl SheetSet {
 
     /// Transform the entire backing model and retain the ordered face IDs.
     /// Failure to transport any carrier or chart fails the operation.
+    /// A refused face list reports numeric exhaustion. The original faces
+    /// remain attached to their unmodified revision.
     pub fn transformed(&self, transform: &Matrix4) -> Result<Self, GeometryError> {
         Ok(Self {
             model: self.model.transformed(transform)?,
-            faces: self.faces.clone(),
+            faces: crate::reservation::copy_slice(&self.faces)?,
         })
     }
 }

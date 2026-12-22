@@ -13,7 +13,7 @@ pub(crate) fn revolve_curve_region(
     crate::context::strict(|| {
         let components = region.material_components().map_err(GeometryError::from)?;
         let mut builder = ArenaModelBuilder::new();
-        let mut solids = Vec::with_capacity(components.len());
+        let mut solids = reserved_geometry_buffer(components.len())?;
         for component in components {
             // Hypercurve's component decomposition orders the material boundary
             // first and retains its hole ownership and winding certificates.

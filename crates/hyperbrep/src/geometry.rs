@@ -11,7 +11,7 @@ use hyperlattice::{Aabb, Matrix4, Point2, Point3, Real, Vector2, Vector3};
 use hyperlimit::{PredicateOutcome, compare_reals, point3_equal};
 
 use crate::error::{GeometryError, GeometryResult};
-use crate::reservation::reserved_geometry_buffer;
+use crate::reservation::{copy_slice, reserved_geometry_buffer};
 use crate::{Parameter, ParameterRange};
 
 mod affine_image;
@@ -132,6 +132,8 @@ use rotation::rotation_transform;
 pub use spline::NurbsCurveGeometry;
 /// The control hull encloses the image because the weights are positive.
 pub use spline::RationalBezierCurveGeometry;
+/// Compare native rational boundaries without materializing a second control net.
+pub(crate) use spline::rational_net;
 /// Retain a UV path, parameter correspondence and tensor for exact spatial evaluation.
 pub(crate) use tensor_image::TensorCurve3;
 /// The source parameter selects both UV coordinates for a single tensor evaluation.
@@ -2198,13 +2200,13 @@ impl Curve3 {
             ),
             CurveGeometry3::RationalBezier(curve) => Self::rational_bezier(
                 transform_points(transform, &curve.control_points)?,
-                tensor::copy_slice(&curve.weights)?,
+                copy_slice(&curve.weights)?,
             ),
             CurveGeometry3::Nurbs(curve) => Self::nurbs(
                 curve.degree,
                 transform_points(transform, &curve.control_points)?,
-                tensor::copy_slice(&curve.weights)?,
-                tensor::copy_slice(&curve.knots)?,
+                copy_slice(&curve.weights)?,
+                copy_slice(&curve.knots)?,
             ),
             CurveGeometry3::CircleArc(arc) | CurveGeometry3::EllipseArc(arc) => {
                 let (x, y, scale) = metric.arc_frame(&arc.x, &arc.y)?;
@@ -5763,7 +5765,7 @@ impl Surface {
                 let mut control_points =
                     transform_surface_control_points(transform, &surface.control_points)?;
                 let mut weights = tensor::copy_net(&surface.weights)?;
-                let mut u_knots = tensor::copy_slice(&surface.u_knots)?;
+                let mut u_knots = copy_slice(&surface.u_knots)?;
                 if reflect_parameters {
                     reverse_surface_u(&mut control_points);
                     reverse_surface_u(&mut weights);
@@ -5775,7 +5777,7 @@ impl Surface {
                     control_points,
                     weights,
                     u_knots,
-                    tensor::copy_slice(&surface.v_knots)?,
+                    copy_slice(&surface.v_knots)?,
                 )
             }
         }
@@ -6740,7 +6742,7 @@ fn lift_plane_curve(
         Ok(points)
     };
     let copy_ordered = |source: &[Real]| -> GeometryResult<Vec<Real>> {
-        let mut values = tensor::copy_slice(source)?;
+        let mut values = copy_slice(source)?;
         if reversed {
             values.reverse();
         }
@@ -10371,8 +10373,8 @@ fn decompose_nurbs_into_bezier_segments(
     }
     breaks.push(nurbs.knots[nurbs.control_points.len()].clone());
 
-    let mut controls = tensor::copy_slice(nurbs.homogeneous_controls()?)?;
-    let mut knots = tensor::copy_slice(&nurbs.knots)?;
+    let mut controls = copy_slice(nurbs.homogeneous_controls()?)?;
+    let mut knots = copy_slice(&nurbs.knots)?;
     for knot in &breaks[1..breaks.len() - 1] {
         let mut multiplicity = knot_multiplicity(&knots, knot)?;
         while multiplicity < nurbs.degree {
@@ -10388,7 +10390,7 @@ fn decompose_nurbs_into_bezier_segments(
         let control_end = control_start + nurbs.degree;
         segments.push((
             rational_bezier_from_homogeneous(
-                tensor::copy_slice(&controls[control_start..=control_end])?,
+                copy_slice(&controls[control_start..=control_end])?,
                 None,
             )?,
             ParameterDomain::new(breaks[index].clone(), breaks[index + 1].clone())?,
@@ -10988,7 +10990,7 @@ fn evaluate_tensor_bezier_partials(
 ) -> GeometryResult<SurfacePartials> {
     let u_values = bezier_column(controls, &parameter.x, false)?;
     let mut u_derivatives = bezier_column(controls, &parameter.x, true)?;
-    let mut level = tensor::copy_slice(&u_values)?;
+    let mut level = copy_slice(&u_values)?;
     let value = reduce_homogeneous_bezier(&mut level, &parameter.y)
         .ok_or(GeometryError::InvalidControlNetShape)?;
     let u_derivative = reduce_homogeneous_bezier(&mut u_derivatives, &parameter.y)
@@ -11094,7 +11096,7 @@ fn evaluate_homogeneous_bezier(
     controls: &[HomogeneousPoint3],
     parameter: &Real,
 ) -> GeometryResult<Point3> {
-    reduce_homogeneous_bezier(&mut tensor::copy_slice(controls)?, parameter)
+    reduce_homogeneous_bezier(&mut copy_slice(controls)?, parameter)
         .ok_or(GeometryError::TooFewControlPoints)?
         .project()
 }
@@ -11142,7 +11144,7 @@ fn homogeneous_bezier_jets(
     order: usize,
 ) -> GeometryResult<Vec<HomogeneousPoint3>> {
     let mut jets = derivative_jet_buffer(order)?;
-    let mut differences = tensor::copy_slice(curve.homogeneous_controls()?)?;
+    let mut differences = copy_slice(curve.homogeneous_controls()?)?;
     let mut level = reserved_geometry_buffer(differences.len())?;
     let degree = differences.len() - 1;
     for k in 0..=order {
@@ -11451,7 +11453,7 @@ fn split_homogeneous_bezier(
     controls: &[HomogeneousPoint3],
     parameter: &Real,
 ) -> GeometryResult<(Vec<HomogeneousPoint3>, Vec<HomogeneousPoint3>)> {
-    let mut level = tensor::copy_slice(controls)?;
+    let mut level = copy_slice(controls)?;
     let mut left = reserved_geometry_buffer(controls.len())?;
     let mut right = reserved_geometry_buffer(controls.len())?;
     loop {
@@ -11554,14 +11556,14 @@ fn split_nurbs_surface_u(
             surface.v_degree,
             left,
             left_knots.expect("nonempty control net"),
-            tensor::copy_slice(&surface.v_knots)?,
+            copy_slice(&surface.v_knots)?,
         )?,
         nurbs_surface_from_homogeneous(
             surface.u_degree,
             surface.v_degree,
             right,
             right_knots.expect("nonempty control net"),
-            tensor::copy_slice(&surface.v_knots)?,
+            copy_slice(&surface.v_knots)?,
         )?,
     ))
 }
@@ -11590,14 +11592,14 @@ fn split_nurbs_surface_v(
             surface.u_degree,
             surface.v_degree,
             transpose_homogeneous_grid(&left)?,
-            tensor::copy_slice(&surface.u_knots)?,
+            copy_slice(&surface.u_knots)?,
             left_knots.expect("nonempty control net"),
         )?,
         nurbs_surface_from_homogeneous(
             surface.u_degree,
             surface.v_degree,
             transpose_homogeneous_grid(&right)?,
-            tensor::copy_slice(&surface.u_knots)?,
+            copy_slice(&surface.u_knots)?,
             right_knots.expect("nonempty control net"),
         )?,
     ))
@@ -11688,8 +11690,8 @@ fn split_nurbs_homogeneous(
     }
     let span = find_raw_span(parameter, degree, controls.len(), &knots)?;
     let shared = span - degree;
-    let left_controls = tensor::copy_slice(&controls[..=shared])?;
-    let right_controls = tensor::copy_slice(&controls[shared..])?;
+    let left_controls = copy_slice(&controls[..=shared])?;
+    let right_controls = copy_slice(&controls[shared..])?;
     let mut left_knots = reserved_geometry_buffer(span + 2)?;
     left_knots.extend_from_slice(&knots[..=span]);
     left_knots.push(parameter.clone());
