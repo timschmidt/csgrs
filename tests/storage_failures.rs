@@ -1067,8 +1067,7 @@ fn earcut_split_storage_retries() {
             (6, 0, "count triangle edges"),
             (6, 1, "split triangle edges"),
             (6, 2, "collect conforming triangles"),
-            // The area sign first stores six pairs of rational references.
-            (12, 1, "collect conforming triangles"),
+            (12, 0, "collect conforming triangles"),
         ] {
             refuse_earcut_buffer(
                 run,
@@ -1227,6 +1226,97 @@ fn earcut_directed_storage_retries() {
                 0,
                 "check directed ring edges",
             );
+        }
+    }
+}
+
+/// The normalized split triangle used to allocate six borrowed product
+/// pairs. Also deny the first allocation on a long walk with many live
+/// products, repeated closure, cancellation and reversed traversal.
+#[test]
+fn rational_ring_area_borrows_coordinates_and_products() {
+    use hyperlimit::{Certainty, Escalation, Point2, PredicateOutcome, PredicatePolicy, Sign};
+    let p = |x: i32, y: i32| Point2::new(x.into(), y.into());
+    let mut long: Vec<_> = (1..=129).map(|i| p(i, 1)).collect();
+    long.extend([p(1, 130), p(1, 1)]);
+    let triangle = [p(0, 0), p(3, 0), p(0, 3)];
+    let line = [p(1, 1), p(2, 2), p(3, 3)];
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for (ring, forward, backward) in [
+            (&triangle[..], Sign::Positive, Sign::Negative),
+            (&long, Sign::Positive, Sign::Negative),
+            (&line, Sign::Zero, Sign::Zero),
+        ] {
+            let ids: Vec<_> = (0..ring.len()).rev().collect();
+            let run = || {
+                [
+                    hyperlimit::ring_area_sign(ring, policy),
+                    hyperlimit::indexed_ring_area_sign(ring, &ids, policy),
+                ]
+            };
+            let expected = [forward, backward].map(|sign| {
+                PredicateOutcome::decided(sign, Certainty::Exact, Escalation::Exact)
+            });
+            let (outcomes, refused) = test_allocation::try_refuse(None, 0, run);
+            assert!(refused.is_none());
+            assert_eq!(outcomes, expected);
+            #[cfg(feature = "dispatch-trace")]
+            {
+                use hyperreal::dispatch_trace as trace;
+                trace::reset();
+                assert_eq!(trace::with_recording(run), expected);
+                let rows = trace::take_trace();
+                let path = if ring == triangle {
+                    "single-term-product"
+                } else {
+                    "word-sized"
+                };
+                assert_eq!(
+                    rows.path_count("rational", "product_sum_ordering_slice", path),
+                    2
+                );
+                assert_eq!(rows.layer_count("rational"), 2);
+            }
+        }
+    }
+}
+
+/// A bad index preempts even the short-ring rule. Once scalar subtraction
+/// has initialized, area and turn summaries can share the closed triangle
+/// without allocating a copy of its vertex references.
+#[test]
+fn ring_summaries_validate_indices_before_reading_coordinates() {
+    use hyperlimit::{
+        Escalation, Point2, PredicateOutcome, PredicatePolicy, RefinementNeed, RingConvexity,
+        Sign,
+    };
+    let points = [(0, 0), (3, 0), (0, 3)].map(|(x, y)| Point2::new(x.into(), y.into()));
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let run = || hyperlimit::indexed_ring2_facts(&points, &[0, 2, 1, 0], policy);
+        let _ = &points[0].y - &points[1].x;
+        let (facts, refused) = test_allocation::try_refuse(None, 0, run);
+        assert!(refused.is_none());
+        assert_eq!(facts, run());
+        let facts = facts.unwrap();
+        assert_eq!(facts.vertex_count, 4);
+        assert_eq!(facts.known_degenerate_edges, 1);
+        assert_eq!(facts.signed_area, Some(Sign::Negative));
+        assert_eq!(facts.convexity, RingConvexity::LocallyConvex);
+        for ids in [&[0, 3][..], &[0, 1, 2, 0, 3]] {
+            let ((area, turns, facts), refused) = test_allocation::try_refuse(None, 0, || {
+                (
+                    hyperlimit::indexed_ring_area_sign(&points, ids, policy),
+                    hyperlimit::indexed_ring_convexity(&points, ids, policy),
+                    hyperlimit::indexed_ring2_facts(&points, ids, policy),
+                )
+            });
+            assert!(refused.is_none());
+            assert_eq!(
+                area,
+                PredicateOutcome::unknown(RefinementNeed::Unsupported, Escalation::Undecided)
+            );
+            assert_eq!(turns, None);
+            assert_eq!(facts, None);
         }
     }
 }

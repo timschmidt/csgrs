@@ -11,9 +11,10 @@
 //! retained report fields do not. Structural report validation checks internal
 //! metadata, and source replay compares results without retaining its receipt.
 //! Neither operation upgrades an approximate report into an exact proof.
-//! Even-odd location queries borrow the ring directly. Reports, area sums
-//! and turn analysis can allocate in proportion to ring length. These APIs
-//! have no total resource bound or typed allocation failure for that storage.
+//! All queries borrow the ring. Native rational area sums use constant
+//! auxiliary storage. Wide sums, symbolic expressions, scalar predicates
+//! and explicit edge reports can allocate. These APIs have no total resource
+//! bound or typed allocation failure for that storage.
 
 use crate::predicate::PredicatePolicy;
 use crate::predicates::decision::{DecisionTrace, UnknownDecision, decided};
@@ -239,15 +240,52 @@ impl RingEvenOddReport {
     }
 }
 
+/// Borrow vertices directly or through a validated index slice. Copies
+/// of this view share both slices and preserve every repeated position.
+#[derive(Clone, Copy)]
+struct RingView<'a> {
+    /// Coordinate storage, which may contain unused vertices.
+    points: &'a [Point2],
+    /// Positions in cyclic order, or the entire coordinate slice when absent.
+    indices: Option<&'a [usize]>,
+}
+
+impl<'a> RingView<'a> {
+    /// Visit the entire slice in its original order.
+    fn direct(points: &'a [Point2]) -> Self {
+        Self {
+            points,
+            indices: None,
+        }
+    }
+
+    /// Reject the first invalid reference before any geometric shortcut.
+    fn checked(points: &'a [Point2], indices: Option<&'a [usize]>) -> Option<Self> {
+        if indices.is_some_and(|ring| ring.iter().any(|&i| i >= points.len())) {
+            return None;
+        }
+        Some(Self { points, indices })
+    }
+
+    /// Raw number of positions, including any explicit closing vertices.
+    fn len(self) -> usize {
+        self.indices.map_or(self.points.len(), <[usize]>::len)
+    }
+
+    /// Borrow a vertex at a position strictly below the raw length.
+    fn vertex(self, i: usize) -> &'a Point2 {
+        &self.points[self.indices.map_or(i, |ring| ring[i])]
+    }
+}
+
 /// Build structural facts for a closed polygonal ring with an explicit policy.
 ///
-/// Copies vertex references, evaluates signed area and local turns, then counts
+/// Borrows vertices, evaluates signed area and local turns, then counts
 /// raw cyclic-edge structural patterns. Retains a repeated closing vertex in
 /// counts but omits one structurally equal closing vertex from the turn scan.
 /// The returned area/turn fields discard decision receipts; see [`Ring2Facts`].
 pub fn ring2_facts_with_policy(points: &[Point2], policy: PredicatePolicy) -> Ring2Facts {
-    let refs: Vec<_> = points.iter().collect();
-    ring2_facts_refs(&refs, policy)
+    ring2_facts_view(RingView::direct(points), policy)
 }
 
 /// Build structural facts for an indexed closed polygonal ring with an explicit
@@ -259,22 +297,24 @@ pub fn indexed_ring2_facts_with_policy(
     ring: &[usize],
     policy: PredicatePolicy,
 ) -> Option<Ring2Facts> {
-    let refs = indexed_ring_refs(points, ring)?;
-    Some(ring2_facts_refs(&refs, policy))
+    Some(ring2_facts_view(
+        RingView::checked(points, Some(ring))?,
+        policy,
+    ))
 }
 
 /// Builds summaries before scanning raw cyclic edge differences for structural zeros.
 /// Area is projected with `.value()` and turns return a bare enum, losing their
 /// qualification. Fewer than two vertices has no counted edges; unknown-zero
 /// status is distinct from degenerate, axis-aligned and known diagonal edges.
-fn ring2_facts_refs(points: &[&Point2], policy: PredicatePolicy) -> Ring2Facts {
+fn ring2_facts_view(points: RingView<'_>, policy: PredicatePolicy) -> Ring2Facts {
     let mut facts = Ring2Facts {
         vertex_count: points.len(),
         known_degenerate_edges: 0,
         known_axis_aligned_edges: 0,
         unknown_edge_zero_status: 0,
-        signed_area: ring_area_sign_refs(points, policy).value(),
-        convexity: ring_convexity_refs(points, policy),
+        signed_area: ring_area_sign_view(points, policy).value(),
+        convexity: ring_convexity_view(points, policy),
     };
 
     if points.len() < 2 {
@@ -282,8 +322,8 @@ fn ring2_facts_refs(points: &[&Point2], policy: PredicatePolicy) -> Ring2Facts {
     }
 
     for index in 0..points.len() {
-        let current = points[index];
-        let next = points[(index + 1) % points.len()];
+        let current = points.vertex(index);
+        let next = points.vertex((index + 1) % points.len());
         let dx = sub_ref(&next.x, &current.x);
         let dy = sub_ref(&next.y, &current.y);
 
@@ -311,8 +351,7 @@ fn ring2_facts_refs(points: &[&Point2], policy: PredicatePolicy) -> Ring2Facts {
 /// simplicity or global convexity test. Child certainty/stage is discarded,
 /// so approximate-policy labels are not unqualified geometric proofs.
 pub fn ring_convexity_with_policy(points: &[Point2], policy: PredicatePolicy) -> RingConvexity {
-    let refs: Vec<_> = points.iter().collect();
-    ring_convexity_refs(&refs, policy)
+    ring_convexity_view(RingView::direct(points), policy)
 }
 
 /// Classify local turn consistency for an indexed closed polygonal ring with a
@@ -324,8 +363,10 @@ pub fn indexed_ring_convexity_with_policy(
     ring: &[usize],
     policy: PredicatePolicy,
 ) -> Option<RingConvexity> {
-    let refs = indexed_ring_refs(points, ring)?;
-    Some(ring_convexity_refs(&refs, policy))
+    Some(ring_convexity_view(
+        RingView::checked(points, Some(ring))?,
+        policy,
+    ))
 }
 
 /// Return the sign of twice the signed area of a closed polygonal ring.
@@ -341,12 +382,13 @@ pub fn indexed_ring_convexity_with_policy(
 /// Fewer than three vertices gives Exact/Structural Zero. Other rational
 /// inputs use Exact/Exact accumulation; symbolic fallback may remain Unknown
 /// or return an Approximate sign. The outcome receipt must be retained.
+/// Native rational reduction borrows coordinates without a term buffer.
+/// Wide arithmetic and symbolic fallback can allocate with ring length.
 pub fn ring_area_sign_with_policy(
     points: &[Point2],
     policy: PredicatePolicy,
 ) -> PredicateOutcome<Sign> {
-    let refs: Vec<_> = points.iter().collect();
-    ring_area_sign_refs(&refs, policy)
+    ring_area_sign_view(RingView::direct(points), policy)
 }
 
 /// Return the sign of twice the signed area of an indexed closed polygonal ring
@@ -358,17 +400,17 @@ pub fn indexed_ring_area_sign_with_policy(
     ring: &[usize],
     policy: PredicatePolicy,
 ) -> PredicateOutcome<Sign> {
-    let Some(refs) = indexed_ring_refs(points, ring) else {
+    let Some(view) = RingView::checked(points, Some(ring)) else {
         return PredicateOutcome::unknown(RefinementNeed::Unsupported, Escalation::Undecided);
     };
-    ring_area_sign_refs(&refs, policy)
+    ring_area_sign_view(view, policy)
 }
 
 /// Handles short rings, then tries rational accumulation before a Real shoelace sum.
 /// Retains positive/negative products for the signed-term filter in cyclic
 /// order. The symbolic path has no separate exact callback and uses the policy
 /// resolver; allocation and scalar costs are not bounded by a total-work budget.
-fn ring_area_sign_refs(points: &[&Point2], policy: PredicatePolicy) -> PredicateOutcome<Sign> {
+fn ring_area_sign_view(points: RingView<'_>, policy: PredicatePolicy) -> PredicateOutcome<Sign> {
     if points.len() < 3 {
         return PredicateOutcome::decided(
             Sign::Zero,
@@ -385,8 +427,8 @@ fn ring_area_sign_refs(points: &[&Point2], policy: PredicatePolicy) -> Predicate
 
     for index in 0..points.len() {
         let next = (index + 1) % points.len();
-        let positive = mul_ref(&points[index].x, &points[next].y);
-        let negative = mul_ref(&points[index].y, &points[next].x);
+        let positive = mul_ref(&points.vertex(index).x, &points.vertex(next).y);
+        let negative = mul_ref(&points.vertex(index).y, &points.vertex(next).x);
         let wedge = sub_ref(&positive, &negative);
         terms.push((positive, Sign::Positive));
         terms.push((negative, Sign::Negative));
@@ -412,19 +454,27 @@ fn ring_area_sign_refs(points: &[&Point2], policy: PredicatePolicy) -> Predicate
 /// Compares one rational signed product sum with zero without materializing its value.
 /// Requires every visited coordinate to have rational storage; None declines
 /// that path, without proving irrationality or a zero area. Success is Exact/Exact.
-fn exact_rational_ring_area_sign(points: &[&Point2]) -> Option<PredicateOutcome<Sign>> {
-    let mut signs = Vec::with_capacity(points.len() * 2);
-    let mut terms = Vec::<[&Rational; 2]>::with_capacity(points.len() * 2);
+fn exact_rational_ring_area_sign(points: RingView<'_>) -> Option<PredicateOutcome<Sign>> {
+    // Check the entire domain before entering scalar dispatch. A symbolic
+    // coordinate anywhere must send the original ring to the Real resolver.
     for index in 0..points.len() {
-        let next = (index + 1) % points.len();
-        let x = points[index].x.exact_rational_ref()?;
-        let y = points[index].y.exact_rational_ref()?;
-        let next_x = points[next].x.exact_rational_ref()?;
-        let next_y = points[next].y.exact_rational_ref()?;
-        signs.extend([true, false]);
-        terms.extend([[x, next_y], [y, next_x]]);
+        let point = points.vertex(index);
+        point.x.exact_rational_ref()?;
+        point.y.exact_rational_ref()?;
     }
-    let sign = match Rational::signed_product_sum2_ordering_slice(&signs, &terms) {
+    let coordinates = |i| {
+        let p = points.vertex(i);
+        [&p.x, &p.y].map(|v| {
+            v.exact_rational_ref()
+                .expect("checked rational coordinates")
+        })
+    };
+    let products = (0..points.len()).flat_map(|index| {
+        let [x, y] = coordinates(index);
+        let [next_x, next_y] = coordinates((index + 1) % points.len());
+        [(true, [x, next_y]), (false, [y, next_x])]
+    });
+    let sign = match Rational::signed_product_sum2_ordering_iter(products) {
         Ordering::Less => Sign::Negative,
         Ordering::Equal => Sign::Zero,
         Ordering::Greater => Sign::Positive,
@@ -536,10 +586,10 @@ fn even_odd_location(
     policy: PredicatePolicy,
     mut report: Option<&mut RingEvenOddReport>,
 ) -> PredicateOutcome<RingPointLocation> {
-    if indices.is_some_and(|ring| ring.iter().any(|&i| i >= points.len())) {
+    let Some(view) = RingView::checked(points, indices) else {
         return PredicateOutcome::unknown(RefinementNeed::Unsupported, Escalation::Undecided);
-    }
-    let len = indices.map_or(points.len(), <[usize]>::len);
+    };
+    let len = view.len();
     if len < 3 {
         return PredicateOutcome::decided(
             RingPointLocation::Outside,
@@ -561,10 +611,9 @@ fn even_odd_location(
     };
     let mut trace = DecisionTrace::default();
     let mut inside = false;
-    let vertex = |i: usize| &points[indices.map_or(i, |ring| ring[i])];
     for index in 0..len {
-        let a = vertex(index);
-        let b = vertex((index + 1) % len);
+        let a = view.vertex(index);
+        let b = view.vertex((index + 1) % len);
 
         // The orientation is needed both for the complete point/segment report
         // and, on y-straddling edges, for crossing parity. Decide it once and
@@ -693,12 +742,6 @@ pub fn point_in_indexed_ring_even_odd_with_policy(
     }
 }
 
-/// Collects checked vertex references in index order; any invalid index gives None.
-/// Repeated indices are retained and no topology or coordinate equality is tested.
-fn indexed_ring_refs<'a>(points: &'a [Point2], ring: &[usize]) -> Option<Vec<&'a Point2>> {
-    ring.iter().map(|&index| points.get(index)).collect()
-}
-
 /// Checks boundary/straddle metadata shape and the stored crossing truth table.
 ///
 /// Boundary labels require absent ray metadata; non-boundaries require above
@@ -747,7 +790,7 @@ fn validate_even_odd_edge_report(
 /// Summarizes local turn signs, stopping on Unknown or both nonzero sign classes.
 /// Drops orientation receipts via `.value()`; zero-only/short rings are Degenerate.
 /// It does not test simplicity, and a terminal-qualified sign loses its receipt.
-fn ring_convexity_refs(points: &[&Point2], policy: PredicatePolicy) -> RingConvexity {
+fn ring_convexity_view(points: RingView<'_>, policy: PredicatePolicy) -> RingConvexity {
     let len = open_ring_len(points);
     if len < 3 {
         return RingConvexity::Degenerate;
@@ -756,9 +799,9 @@ fn ring_convexity_refs(points: &[&Point2], policy: PredicatePolicy) -> RingConve
     let mut saw_positive = false;
     let mut saw_negative = false;
     for index in 0..len {
-        let previous = points[(index + len - 1) % len];
-        let current = points[index];
-        let next = points[(index + 1) % len];
+        let previous = points.vertex((index + len - 1) % len);
+        let current = points.vertex(index);
+        let next = points.vertex((index + 1) % len);
         let Some(sign) = orient2d_with_policy(previous, current, next, policy).value() else {
             return RingConvexity::Unknown;
         };
@@ -784,9 +827,9 @@ fn ring_convexity_refs(points: &[&Point2], policy: PredicatePolicy) -> RingConve
 /// Omits one final vertex only when it is structurally equal to the first.
 /// Uses point PartialEq, not policy-decided mathematical coordinate equality;
 /// no interior duplicates or additional repeated closing vertices are removed.
-fn open_ring_len(points: &[&Point2]) -> usize {
+fn open_ring_len(points: RingView<'_>) -> usize {
     let mut len = points.len();
-    if len > 1 && points[0] == points[len - 1] {
+    if len > 1 && points.vertex(0) == points.vertex(len - 1) {
         len -= 1;
     }
     len

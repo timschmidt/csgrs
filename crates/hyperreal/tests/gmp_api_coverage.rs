@@ -133,6 +133,9 @@ const SEPARATELY_CLASSIFIED_NAMES: &[&str] = &[
     "representation_size",
     "shared_denominator_kind",
     "sign_pattern",
+    // Both input forms use the same exact dynamic kernel. Its native and
+    // wide schedules have separate arithmetic and ring consumer tests.
+    "signed_product_sum2_ordering_iter",
     "signed_product_sum2_ordering_slice",
     "signed_product_sum_known_dyadic",
     "structural_facts",
@@ -461,4 +464,37 @@ fn beta_reference_checks_shapes_and_argument() {
         gmp_regularized_beta_integer(u32::MAX, 1, one.clone()),
         Some(one)
     );
+}
+
+/// Compare every prefix with an independently materialized GMP sum. Vary
+/// signs, zeros and denominators through a wide LCM, then cancel the same
+/// products in reverse order to recover exact equality.
+#[test]
+fn dynamic_product_ordering_matches_gmp_through_cancellation() {
+    let mut sum = GmpRational::from(0);
+    let mut terms = Vec::new();
+    for (i, undo) in (1_i64..=80)
+        .map(|i| (i, false))
+        .chain((1..=80).rev().map(|i| (i, true)))
+    {
+        let x = (i % 11 - 5, (2 * i + 1) as u64);
+        let y = (i % 13 - 6, (3 * i + 2) as u64);
+        let add = (i % 3 == 0) ^ undo;
+        let product = GmpRational::from(x) * GmpRational::from(y);
+        if add {
+            sum += product;
+        } else {
+            sum -= product;
+        }
+        terms.push((
+            add,
+            Rational::fraction(x.0, x.1).unwrap(),
+            Rational::fraction(y.0, y.1).unwrap(),
+        ));
+        let actual = Rational::signed_product_sum2_ordering_iter(
+            terms.iter().map(|(add, x, y)| (*add, [x, y])),
+        );
+        assert_eq!(actual, sum.cmp0(), "prefix {}", terms.len());
+    }
+    assert_eq!(sum, 0);
 }

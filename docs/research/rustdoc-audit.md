@@ -53896,6 +53896,122 @@ Local evidence branch `rustdoc-earcut-ring-storage-20261222` at
 `1ca5a22912babfa0a31bf10a4d8e0f5674238757` retains `docs/evidence/2026-12-22-earcut-ring-storage`
 (195 files, 2,418,945 bytes, digest `a24fb7977151dabd8e2d6fcb911fbd8d2677e6f6651423700943a88e2a85ae99`).
 
+## Rational ring area without native term buffers (22 December 2026)
+
+**Scope.** Followed the [Earcut allocation failure](#earcut-storage-and-borrowed-ring-queries-22-december-2026)
+through Hyperlimit and Hyperreal on `32f25a013`. Rechecked the
+edited paths and their callers against P1, P4–P6, P8–P11, P17–P20,
+P27, P30 and P35–P37. The domain is a finite cyclic walk over
+stored 2D coordinates, possibly repeated, self-intersecting or
+indexed. The sign belongs to the algebraic shoelace sum. It
+cannot establish simplicity or the area of the filled set.
+
+The previous 18 ring tests and dynamic ordering test passed, yet
+refusing the fourth request in the normalized split case aborted
+the process. Six pairs of coordinate references took 96 bytes on
+this host. Across seven Earcut inputs and both policies, 116 such
+refusals of temporary ring or scalar storage aborted the parent.
+The new runs omitted all 116 requests. The 150 remaining targeted
+Hypertri reservations still returned their typed causes on refusal
+and produced identical results on retry.
+
+- In `crates/hyperlimit/src/predicates/ring.rs`, the borrowed view
+  checks all indices before a short-ring, boundary or turn shortcut.
+  Raw fact counts include the closing vertex. Turn tests omit one
+  structurally repeated closure. The area path checks every coordinate
+  for rational storage before entering scalar dispatch. A symbolic
+  coordinate sends the whole walk through the existing Real resolver.
+  The rational path passes the original positive then negative
+  products of each cyclic edge to Hyperreal.
+- In `crates/hyperreal/src/rational/arithmetic/aggregate_products.rs`,
+  the slice API retains its length check. The new iterator input
+  requires independent replay of the same finite terms. The empty
+  and single-product decisions need only signs. Otherwise, for old
+  denominator D, product denominator d and g = gcd(D,d), multiply
+  both unsigned totals by d/g and the incoming magnitude by D/g.
+  Each prefix LCM divides the final one. Since the subtotals never
+  subtract, an overflowing prefix would also overflow at final scale.
+  A decline discards all native totals and restarts from the original
+  live terms. The wide path keeps the GCD decision and skips scaling
+  the LCM when the multiplier would be one.
+- In `crates/hyperreal/src/rational/arithmetic/tests.rs`, new cases
+  cover mismatched lengths, sign-only decisions, lazy fractions,
+  native rescaling, LCM and subtotal overflow, and cancellation
+  with a residual after late promotion. The tests check dispatch
+  as well as ordering. In `crates/hyperreal/tests/gmp_api_coverage.rs`
+  an independent GMP sum checks each of 160 prefixes through complete
+  reverse cancellation. The catalog groups the iterator and slice
+  APIs under the same separately tested kernel.
+- In `tests/storage_failures.rs`, the first 96-byte request now
+  belongs to conforming triangles. Its refusal still checks the
+  operation, modeling category, collection cause and retry. The
+  new tests arm the allocator for the first request while signing a
+  triangle, a closed 131-position walk and a collinear walk, directly
+  and in reverse index order. They check exact receipts, dispatch
+  counts, invalid short and late indices and closed-triangle facts.
+  First-call fact summaries also performed five scalar allocations,
+  reproduced by a single subtraction. The summary test initializes
+  subtraction alone. The area test runs without this preparation.
+
+All 216 area, turn and summary comparisons and 150 parity comparisons
+matched the parent on outcomes and warm traces, including wide and
+symbolic area examples. Earcut checks covered exact signed area,
+directed boundary cancellation, interior pairing, triangle order,
+diagnostics and certainty. Both caps of a reloaded perforated prism
+matched on all 20 mesh settings, including UV and XYZ data, triangle
+orientation, archive bytes and warm traces. All 56 targeted failures
+through HyperBREP preserved the nested collection cause and retry.
+See [measured tradeoffs](feature-tradeoffs.md#rational-ring-area-22-december-2026).
+
+**Limits.** Wide reduction retains live terms and big integers.
+Symbolic sums, explicit edge reports and the projected 3D ring can
+still allocate proportional to ring length. These allocations and
+fresh scalar storage can still abort on refusal. No total budget
+or cancellation guarantee follows. Bare turn and fact summaries
+still discard child qualification.
+
+**Documentation and validation.** Checked public and private Rustdoc,
+fields, ordinary derived members and public links for minimal and
+all-feature Hyperreal, Hyperlimit and Hypertri, plus Earcut and
+runtime CDT. Hyperreal's separate `crates/hyperreal/src/main.rs`
+was absent from the library inventory. Reviewed the calculator,
+checked all three binary items and four pages in an isolated
+directory, and exercised exact history across a rejected expression.
+Cargo warns about same-name targets. Reusing the binary output
+directory produced a stale local link to `Real`. Two fresh renders
+passed link checks and matched byte for byte on JSON and HTML.
+
+Expanded tests had prose for all 1,175 Hyperreal, 277 Hyperlimit,
+155 Hypertri, 12 GMP and 25 storage cases. Hidden test builds lacked
+inline prose on 51 of 358, 78 of 416 and 44 of 305 library derived
+members respectively. Verified supplementary links and annotations
+for all 173 compiler-generated Eq field checks. The GMP test has
+no derived members. The storage test's one derived method has prose.
+Of 645 declarations in the five edited Rust files, 644 have literal
+documentation and one resolves to the documented allocator module.
+The repository scan found literal prose on 99,316 of 101,067
+declarations and all 1,247 block locals. The other declarations
+resolve to 1,444 documented files through 1,748 module declarations
+and three README inclusions. Repository-wide semantic review remains
+open.
+
+Passed 232 Hyperreal rational arithmetic and 12 GMP cases, three
+minimal scalar cases, 439 Hyperlimit and 269 Hypertri all-feature
+cases, 69 Earcut, four minimal Hypertri, 97 runtime CDT and 18
+minimal ring cases. WASI passed 69 Earcut and 18 ring cases.
+Host storage passed 25 focused and 26 all-feature cases. Both new
+storage tests also passed in isolation. Release passed 264 Hypertri,
+18 ring, 25 storage and three scalar cases. Downstream runs passed
+13 HyperBREP meshing, 26 integration and seven atlas cases, ten
+Hypercurve triangulation and 94 Hypermesh arrangement and subdivision
+cases. Workspace formatting, diff checks and Clippy with warnings
+denied for all three libraries and tests and the focused storage
+target passed. Full workflows were waived.
+
+Local evidence branch `rustdoc-rational-ring-area-20261222` at
+`705f8bc42e779b2671b9fda1db98f51112afad0c` retains `docs/evidence/2026-12-22-rational-ring-area`
+(193 files, 3,425,938 bytes, digest `142aff5875a44a3314a8ce6e391bb225444ced76684127ce20534d515c677186`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -53929,14 +54045,12 @@ queries and whether complete injectivity proofs can avoid repeated
 work on matching spline charts. Review spline decomposition storage
 and the remaining geometric buffers in shell assembly.
 Check projected extrema on more faces with overlapping shared edges.
-Follow the remaining allocation failures in
-`crates/hyperlimit/src/predicates/ring.rs`. A normalized triangle
-requested 96 bytes for rational shoelace terms on this host.
-Check signed product accumulation, indexed reference copies and
-explicit parity reports without confusing a storage failure with
-predicate uncertainty. Recheck the retained Earcut and HyperBREP
-fixtures. Review the binary64 lift and the runtime CDT point and
-constraint arrays separately.
+Follow symbolic product and sign storage and explicit parity reports in
+`crates/hyperlimit/src/predicates/ring.rs`. Check wide term retention in
+`crates/hyperreal/src/rational/arithmetic/aggregate_products.rs` and
+projected vertices in `crates/hyperlimit/src/predicates/coplanar.rs`.
+Keep storage failures distinct from predicate uncertainty. Review the
+binary64 lift and the runtime CDT point and constraint arrays separately.
 Follow storage in tensor graph
 orders, sweep sections and prism profile reconstruction. Check
 the cap area fallbacks in `crates/hyperbrep/src/topology/measure.rs`

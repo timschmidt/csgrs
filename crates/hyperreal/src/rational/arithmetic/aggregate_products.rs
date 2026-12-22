@@ -6494,23 +6494,12 @@ impl Rational {
         Self::signed_product_sum_ordering_fallback(terms, signs)
     }
 
-    /// Compare a dynamically sized signed sum of two-factor products with zero exactly.
+    /// Compare a signed sum of rational products with zero using parallel slices.
     ///
-    /// Requires one polarity per term and panics on a length mismatch before any
-    /// empty/all-zero shortcut. True adds and false subtracts. Empty or all-zero
-    /// input is Equal; one live product is decided from its structural sign.
-    /// Valid unreduced storage is accepted without mandatory input reduction.
-    ///
-    /// Allocates the complete sign vector, then for multiple live terms attempts
-    /// checked native products, denominator LCM, scaling and unsigned subtotals.
-    /// Any decline restarts from the original terms with BigUint denominator and
-    /// magnitude schedules. Compares positive/negative totals directly, avoiding an
-    /// output Rational and final fraction reduction; LCM construction still uses
-    /// GCDs. This path serves data-dependent sums such as polygon area.
-    ///
-    /// Even native success can allocate vectors proportional to term count.
-    /// General coefficient growth, work, memory and cancellation have no local
-    /// budget; compact overflow does not weaken the exact ordering result.
+    /// Panics on a length mismatch, even for empty or all-zero input. True adds
+    /// the corresponding product and false subtracts it. See
+    /// [`Self::signed_product_sum2_ordering_iter`] for the exact reduction and
+    /// its storage costs.
     pub fn signed_product_sum2_ordering_slice(
         positive_terms: &[bool],
         terms: &[[&Self; 2]],
@@ -6520,90 +6509,51 @@ impl Rational {
             terms.len(),
             "each rational product term must have a sign"
         );
+        Self::signed_product_sum2_ordering_iter(
+            positive_terms.iter().copied().zip(terms.iter().copied()),
+        )
+    }
 
-        let signs: Vec<_> = positive_terms
-            .iter()
-            .zip(terms)
-            .map(|(&positive, &term)| Self::product_term_sign(positive, term))
-            .collect();
-        let mut nonzero = signs
-            .iter()
-            .copied()
-            .enumerate()
-            .filter(|(_, sign)| *sign != NoSign);
-        let Some((_first_index, first_sign)) = nonzero.next() else {
+    /// Compare a replayable sequence of signed rational products with zero exactly.
+    ///
+    /// Each `(add, [x, y])` contributes `x*y` if `add` and `-x*y` otherwise.
+    /// A clone must yield the same finite terms independently. Empty and all-zero
+    /// sequences compare equal. One nonzero product needs only its sign, even
+    /// for wide or unreduced factors.
+    ///
+    /// With multiple live products the reducer keeps two unsigned subtotals
+    /// and a shared denominator in native words, without allocating term arrays.
+    /// On overflow it discards those totals and replays the original products
+    /// with arbitrary precision. That path retains one denominator and the
+    /// borrowed factors per live term. Iterator costs, coefficient growth,
+    /// allocation and work have no local budget or cancellation check.
+    pub fn signed_product_sum2_ordering_iter<'a>(
+        terms: impl Iterator<Item = (bool, [&'a Self; 2])> + Clone,
+    ) -> Ordering {
+        let mut live = terms.filter_map(|(positive, term)| {
+            let sign = Self::product_term_sign(positive, term);
+            (sign != NoSign).then_some((sign, term))
+        });
+        let Some(first) = live.next() else {
             crate::trace_dispatch!("rational", "product_sum_ordering_slice", "all-zero");
             return Ordering::Equal;
         };
-        if nonzero.next().is_none() {
+        let Some(second) = live.next() else {
             crate::trace_dispatch!(
                 "rational",
                 "product_sum_ordering_slice",
                 "single-term-product"
             );
-            return match first_sign {
+            return match first.0 {
                 Minus => Ordering::Less,
                 Plus => Ordering::Greater,
                 NoSign => unreachable!("the retained product term is nonzero"),
             };
-        }
-
-        let mut word_terms = Vec::with_capacity(terms.len());
-        let mut word_common_denominator = 1_u128;
-        let mut word_path = true;
-        for (&sign, &term) in signs.iter().zip(terms) {
-            if sign == NoSign {
-                word_terms.push((0_u128, 1_u128));
-                continue;
-            }
-            let Some((magnitude, denominator)) = Self::product_term_words(term) else {
-                word_path = false;
-                break;
-            };
-            let divisor = Self::gcd_word(word_common_denominator, denominator);
-            let Some(common) =
-                word_common_denominator.checked_mul(denominator / divisor)
-            else {
-                word_path = false;
-                break;
-            };
-            word_common_denominator = common;
-            word_terms.push((magnitude, denominator));
-        }
-        if word_path {
-            let mut positive = 0_u128;
-            let mut negative = 0_u128;
-            for ((magnitude, denominator), sign) in
-                word_terms.into_iter().zip(signs.iter().copied())
-            {
-                if sign == NoSign {
-                    continue;
-                }
-                let Some(scaled) =
-                    magnitude.checked_mul(word_common_denominator / denominator)
-                else {
-                    word_path = false;
-                    break;
-                };
-                let total = match sign {
-                    Plus => &mut positive,
-                    Minus => &mut negative,
-                    NoSign => unreachable!("zero terms were skipped"),
-                };
-                let Some(next) = total.checked_add(scaled) else {
-                    word_path = false;
-                    break;
-                };
-                *total = next;
-            }
-            if word_path {
-                crate::trace_dispatch!(
-                    "rational",
-                    "product_sum_ordering_slice",
-                    "word-sized"
-                );
-                return positive.cmp(&negative);
-            }
+        };
+        let products = [first, second].into_iter().chain(live);
+        if let Some(ordering) = Self::compare_word_products(products.clone()) {
+            crate::trace_dispatch!("rational", "product_sum_ordering_slice", "word-sized");
+            return ordering;
         }
 
         crate::trace_dispatch!(
@@ -6611,28 +6561,23 @@ impl Rational {
             "product_sum_ordering_slice",
             "arbitrary-precision"
         );
-        let mut denominators = Vec::with_capacity(terms.len());
-        let mut common_denominator = BigUint::one();
-        for (&sign, &term) in signs.iter().zip(terms) {
-            if sign == NoSign {
-                denominators.push(BigUint::one());
-                continue;
-            }
+        let mut retained = Vec::new();
+        let mut common = BigUint::one();
+        for (sign, term) in products {
             let denominator = Self::product_term_denominator(term);
-            let divisor =
-                Self::gcd_magnitudes_with_mixed_width_fast_path(&common_denominator, &denominator);
-            common_denominator *= &denominator / &divisor;
-            denominators.push(denominator);
+            let divisor = Self::gcd_magnitudes_with_mixed_width_fast_path(&common, &denominator);
+            // When the LCM already contains this denominator, the scale is one.
+            if divisor != denominator {
+                common *= &denominator / &divisor;
+            }
+            retained.push((sign, term, denominator));
         }
         let mut positive = BigUint::ZERO;
         let mut negative = BigUint::ZERO;
-        for ((&sign, &term), denominator) in signs.iter().zip(terms).zip(&denominators) {
-            if sign == NoSign {
-                continue;
-            }
+        for (sign, term, denominator) in retained {
             let mut magnitude = Self::product_term_magnitude(term);
-            if denominator != &common_denominator {
-                magnitude *= &common_denominator / denominator;
+            if denominator != common {
+                magnitude *= &common / denominator;
             }
             match sign {
                 Plus => positive += magnitude,
@@ -6641,6 +6586,36 @@ impl Rational {
             }
         }
         positive.cmp(&negative)
+    }
+
+    /// Compare the two subtotals of nonzero products over the running LCM.
+    ///
+    /// Each prefix denominator divides the final LCM. Rescaling a nonnegative
+    /// subtotal can only increase it, so a checked overflow also rules out the
+    /// final word schedule. Return None for any such decline, including when
+    /// the two wide subtotals would ultimately cancel.
+    fn compare_word_products<'a>(
+        products: impl Iterator<Item = (Sign, [&'a Self; 2])>,
+    ) -> Option<Ordering> {
+        let (mut positive, mut negative, mut common) = (0_u128, 0_u128, 1_u128);
+        for (sign, term) in products {
+            let (mut magnitude, denominator) = Self::product_term_words(term)?;
+            if denominator != common {
+                let divisor = Self::gcd_word(common, denominator);
+                let scale = denominator / divisor;
+                magnitude = magnitude.checked_mul(common / divisor)?;
+                common = common.checked_mul(scale)?;
+                positive = positive.checked_mul(scale)?;
+                negative = negative.checked_mul(scale)?;
+            }
+            let total = match sign {
+                Plus => &mut positive,
+                Minus => &mut negative,
+                NoSign => unreachable!("zero terms were skipped"),
+            };
+            *total = total.checked_add(magnitude)?;
+        }
+        Some(positive.cmp(&negative))
     }
 
     /// Return the exact sum of N pairwise rational products with delayed reduction.

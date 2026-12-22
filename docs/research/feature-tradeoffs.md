@@ -14,6 +14,51 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Rational ring area (22 December 2026)
+
+Keep the [borrowed walk and shared rational reducer](rustdoc-audit.md#rational-ring-area-without-native-term-buffers-22-december-2026).
+Refusing temporary storage during an ordinary integer winding
+decision previously aborted the caller. The native reducer uses
+constant auxiliary space. The wide reducer still stores live terms.
+
+Optimized Linux x86-64 probes with Rust 1.95.0 and all Hypertri
+features measured the same heap changes under both policies.
+Inputs, dispatch recording, stack and allocator overhead are
+excluded. The table shows requested bytes including reallocations.
+
+| Warm call | Requests before → after | Total bytes before → after | Peak live increase before → after |
+| --- | ---: | ---: | ---: |
+| Direct triangle area sign | 4 → 0 | 132 → 0 | 132 → 0 |
+| Reversed 130-site area sign | 10 → 0 | 8,744 → 0 | 6,728 → 0 |
+| Wide four-site area sign | 42 → 30 | 1,200 → 1,088 | 792 → 544 |
+| Earcut with two collinear repairs | 13 → 9 | 551 → 411 | 180 → 152 |
+| Earcut with a rectangular hole | 17 → 7 | 1,672 → 808 | 808 → 808 |
+| Earcut with two holes | 168 → 153 | 8,592 → 7,296 | 1,344 → 1,344 |
+
+All 20 HyperBREP cap runs saved ten requests and 864 cumulative
+bytes on both first and warm calls. Peak and retained bytes stayed
+equal. The development triangulation probe grew by 2,776 file bytes
+and 1,792 text bytes. The ring probe grew by 2,072 and 1,124
+respectively. These probes do not measure shipped artifacts.
+
+Reject the initial wide schedule. Its warm indexed four-site
+median rose from 1,649 to 1,893 ns under strict policy. Skipping
+identity scaling brought it to 1,610 ns against 1,632 in the
+trial and 1,695 against 1,655 during parallel builds. Under the
+approximate policy those final builds measured 1,703 against
+1,686 ns. Each comparison used 12 alternating process pairs.
+
+After the builds, 32 alternating pairs measured 1,631 → 1,635 ns
+under strict policy and 1,660 → 1,635 under approximate policy for
+the same wide walk. These samples do not establish a wide-case
+speedup. The translated 130-site walk with many live products
+measured 15,682 → 8,290 and 15,718 → 8,291 ns respectively.
+All timings include checking the exact receipt and exclude input
+construction. They describe the warm reversed-index fixtures.
+
+Recheck wide denominators, iterator costs and consumer storage on
+changes to product scheduling or ring traversal and at release.
+
 ### Earcut storage and borrowed ring queries (22 December 2026)
 
 Keep the [checked buffers and borrowed parity walk](rustdoc-audit.md#earcut-storage-and-borrowed-ring-queries-22-december-2026)

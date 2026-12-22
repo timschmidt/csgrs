@@ -7389,6 +7389,86 @@ mod tests {
         );
     }
 
+    /// A missing polarity is a contract violation even when there are no products.
+    #[test]
+    #[should_panic(expected = "each rational product term must have a sign")]
+    fn dynamic_signed_product_sum_rejects_mismatched_slices() {
+        Rational::signed_product_sum2_ordering_slice(&[true], &[]);
+    }
+
+    /// Check running LCM rescaling and replay after native overflow. Cancellation
+    /// must preserve the tiny residual even when each unsigned subtotal is wide.
+    #[test]
+    fn dynamic_signed_product_sum_replays_every_live_term() {
+        let one = Rational::one();
+        let zero = Rational::zero();
+        let half = Rational::from_parts_raw_unreduced(Plus, 3_u8.into(), 6_u8.into());
+        let third = Rational::new(-1) / Rational::new(3);
+        let sixth = Rational::new(1) / Rational::new(6);
+        let max = Rational::from_parts_raw(Plus, u128::MAX.into(), BigUint::one());
+        let tiny = Rational::from_parts_raw(Plus, BigUint::one(), BigUint::one() << 127_usize);
+        let wide = Rational::from_parts_raw(Plus, BigUint::one() << 320_usize, BigUint::one());
+        let check = |terms: &[(bool, &Rational)], expected, _path: &str| {
+            let run = || {
+                Rational::signed_product_sum2_ordering_iter(
+                    terms.iter().map(|&(add, x)| (add, [x, &one])),
+                )
+            };
+            assert_eq!(run(), expected);
+            #[cfg(feature = "dispatch-trace")]
+            {
+                use crate::dispatch_trace as trace;
+                trace::reset();
+                assert_eq!(trace::with_recording(run), expected);
+                let rows = trace::take_trace();
+                assert_eq!(
+                    rows.path_count("rational", "product_sum_ordering_slice", _path),
+                    1
+                );
+                assert_eq!(
+                    rows.operation_count("rational", "product_sum_ordering_slice"),
+                    1
+                );
+            }
+        };
+        check(&[], Ordering::Equal, "all-zero");
+        check(
+            &[(true, &zero), (false, &wide)],
+            Ordering::Less,
+            "single-term-product",
+        );
+        check(
+            &[(true, &half), (true, &third), (false, &sixth)],
+            Ordering::Equal,
+            "word-sized",
+        );
+        check(
+            &[(false, &third), (false, &half), (true, &sixth)],
+            Ordering::Equal,
+            "word-sized",
+        );
+        check(
+            &[(true, &max), (true, &one), (false, &max)],
+            Ordering::Greater,
+            "arbitrary-precision",
+        );
+        check(
+            &[(false, &max), (true, &half), (true, &max)],
+            Ordering::Greater,
+            "arbitrary-precision",
+        );
+        check(
+            &[(true, &tiny), (true, &third), (false, &tiny)],
+            Ordering::Less,
+            "arbitrary-precision",
+        );
+        check(
+            &[(true, &one), (false, &half), (false, &wide), (true, &wide)],
+            Ordering::Greater,
+            "arbitrary-precision",
+        );
+    }
+
     /// Compare runtime-slice ordering with fixed-shape materialized sums.
     ///
     /// Uses three small non-dyadic products and two wide raw-fraction products
