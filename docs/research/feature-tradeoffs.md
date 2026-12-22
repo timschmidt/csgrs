@@ -14,6 +14,22 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Selected circle tangent directions (21 December 2026)
+
+Keep the [matched contact point](rustdoc-audit.md#selected-circle-tangent-directions-21-december-2026)
+for the direction test. It supplies the radius of a selected circle
+endpoint without a general coordinate projection. The cross and dot
+predicates still check the contact independently.
+
+Six pairs of fresh Linux processes alternated revisions and ran the
+same eight named tests serially. Median elapsed time was 953 ms at
+`937367863` and 962 ms after the change. Maximum RSS was 46,100 and
+47,000 KiB respectively. The all-feature development test executable
+grew by 33,344 bytes on disk and 24,760 bytes in text, including the
+two new tests. The revised concentric case recomputes the expected
+points for stronger assertions. That extra arithmetic and concurrent
+builds limit the timing comparison. No shipped size or speed claim.
+
 ### Quadratic point incidence (21 December 2026)
 
 Keep the [shared residual decisions and fallible root lists](rustdoc-audit.md#quadratic-point-incidence-21-december-2026).

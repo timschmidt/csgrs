@@ -73,8 +73,10 @@ pub(crate) enum CurveTangent2 {
 }
 
 impl CurveTangent2 {
-    /// Rotate the center-to-point vector according to traversal when both coordinates are available.
-    pub(super) fn circular_represented_direction(&self) -> Option<(Real, Real)> {
+    /// Rotate the radius according to traversal. Prefer the stored coordinates.
+    /// For a selected point the caller may supply a contact already proved
+    /// equal to it. Without either representation this route declines.
+    pub(super) fn circular_direction(&self, witness: Option<&Point2>) -> Option<(Real, Real)> {
         let Self::CircularPoint {
             point,
             circle,
@@ -83,17 +85,18 @@ impl CurveTangent2 {
         else {
             return None;
         };
-        let (x, y) = point.coordinates()?.delta_from(&circle.center);
+        let (x, y) = point.coordinates().or(witness)?.delta_from(&circle.center);
         Some(if *clockwise { (y, -x) } else { (-y, x) })
     }
 
-    /// Test the circle’s retained contact witness against the supplied parallel and parameter.
-    /// A missing witness leaves the relation unproved.
-    pub(super) fn has_circle_parallel_tangent_contact(
+    /// Return the represented circle point for a proved direction match
+    /// with a retained parallel. Other pairs or missing evidence decline.
+    /// Preserve refusal of the comparison for both tangent predicates.
+    pub(super) fn circle_parallel_tangent_witness(
         &self,
         other: &Self,
         policy: &CurveContext,
-    ) -> bool {
+    ) -> Classification<Option<Point2>> {
         match (self, other) {
             (
                 Self::CircularPoint { point, circle, .. },
@@ -102,8 +105,8 @@ impl CurveTangent2 {
                     parameter,
                     ..
                 },
-            ) => circle.has_parallel_tangent_direction_contact(point, parallel, parameter, policy),
-            _ => false,
+            ) => circle.parallel_tangent_direction_witness(point, parallel, parameter, policy),
+            _ => Classification::Decided(None),
         }
     }
 

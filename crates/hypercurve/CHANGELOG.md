@@ -2,6 +2,11 @@
 
 ## [0.4.0] - Unreleased
 
+- Tangent comparisons can now determine the direction of a circle at a
+  selected algebraic endpoint when a retained contact proves the point.
+  Refused storage during the match reaches the caller through both
+  parallelism and direction checks.
+
 - Rational quadratic point queries now preserve uncertainty when a
   constant coordinate cannot be proved equal or unequal. A second
   coordinate can still exclude the point. Direct root, parameter,

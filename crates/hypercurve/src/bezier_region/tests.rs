@@ -279,18 +279,16 @@ fn shared_line_vertices_keep_support_offset_and_traversal() {
     }
 }
 
-/// Transport a parabola’s tangent through signed concentric scaling and similarities.
-/// Only the parallel at distance 1 minus the scale inherits the double contact. Check
-/// direction separately on both sides of normal reversal and through a native arc
-/// offset.
-#[test]
-fn concentric_circle_contacts_keep_directions_without_false_incidence() {
+/// R(t)=(t,t²) touches the unit circle about (0,1) at t=0 with
+/// multiplicity two. Supply that construction evidence to its consumers.
+fn parabola_circle_contact() -> (
+    BezierParallel2,
+    Arc<crate::rational_bezier::RationalQuadraticCircle2>,
+) {
     use crate::rational_bezier::{
         RationalQuadraticCircle2, RationalQuadraticCircleTangentContact2 as Contact,
         RationalQuadraticParallelCircleContact2,
     };
-    use crate::test_support::decided;
-    // R(t) = (t, t^2), tangent to the unit circle about (0, 1) at t = 0.
     let source = QuadraticBezier2::new(p(0, 0), Point2::new(q(1, 2), Real::zero()), p(1, 1));
     let parallel = source.parallel_left(Real::zero()).unwrap();
     let circle = Arc::new(RationalQuadraticCircle2 {
@@ -305,6 +303,161 @@ fn concentric_circle_contacts_keep_directions_without_false_incidence() {
             },
         )])),
     });
+    (parallel, circle)
+}
+
+/// Encode the radial image (0, 1−s) without storing scalar coordinates.
+/// The positive root u of 2u²−1 selects x=2u²−1=0, with denominator one.
+fn selected_radial_image(scale: &Real) -> CurvePoint2 {
+    let root = crate::test_support::sqrt_half_parameter();
+    let representation =
+        crate::bezier_algebraic_image::parameter_representation(&root, &CurveContext::STRICT);
+    crate::RationalBezierAlgebraicPointImage2::from_retained_expression(
+        root,
+        representation,
+        vec![r!(-1), r!(0), r!(2)],
+        vec![Real::one() - scale],
+        vec![r!(1)],
+        "radial image of the tangent at the parabola vertex",
+    )
+    .into()
+}
+
+/// Pair the circle at its transported contact with the incident normal
+/// parallel. The selected short source range stays on one regular sheet.
+fn selected_circle_tangents(
+    scale: &Real,
+    clockwise: bool,
+    direction: RealSign,
+) -> (CurveTangent2, CurveTangent2) {
+    let (parallel, circle) = parabola_circle_contact();
+    let point = selected_radial_image(scale);
+    assert!(point.coordinates().is_none());
+    let circular = CurveTangent2::CircularPoint {
+        point,
+        circle: circle.concentric_image(scale),
+        clockwise,
+    };
+    let tangent = CurveTangent2::RetainedParallel {
+        parallel: parallel.with_distance(Real::one() - scale),
+        source_parallel: parallel,
+        source_range: CurveParameterRange2::new_validated(r!(0).into(), r!(1 / 8).into()),
+        parameter: BezierParameter2::Exact(r!(0)),
+        selected_source_parameter: None,
+        source_direction: direction,
+    };
+    (circular, tangent)
+}
+
+/// Refuse the three-term x or constant y comparison, including on the
+/// second lookup for opposition. Both operand orders and the downstream
+/// filled-left turn must preserve the refusal and allow a fresh retry.
+#[test]
+fn selected_circle_contact_storage_refusal_reaches_turn_order() {
+    use crate::storage::with_refused_workspace;
+    use UncertaintyReason::StorageUnavailable;
+    let scale = r!(3 / 4);
+    let (circle, tangent) = selected_circle_tangents(&scale, false, RealSign::Positive);
+    let down = CurveTangent2::RepresentedDirection((r!(0), -r!(1)));
+    let point = selected_radial_image(&scale);
+    let target = Point2::new(r!(0), r!(1 / 4)).into();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let lookup = || circle.circle_parallel_tangent_witness(&tangent, &policy);
+        crate::test_support::after_denial(|| {
+            assert_eq!(
+                lookup(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+        });
+        for slots in [3, 1] {
+            assert_eq!(
+                with_refused_workspace(slots, 0, lookup),
+                Classification::Uncertain(StorageUnavailable)
+            );
+            assert_eq!(
+                lookup(),
+                Classification::Decided(Some(Point2::new(r!(0), r!(1 / 4))))
+            );
+            let equality = || point.same_point(&target, &policy);
+            assert_eq!(
+                with_refused_workspace(slots, 0, equality),
+                Classification::Uncertain(StorageUnavailable)
+            );
+            assert_eq!(equality(), Classification::Decided(true));
+            for (a, b) in [(&circle, &tangent), (&tangent, &circle)] {
+                let cross = || curve_tangent_cross_sign(a, b, &policy);
+                let opposite = || curve_tangents_are_opposite(a, b, &policy);
+                assert_eq!(
+                    with_refused_workspace(slots, 0, cross),
+                    Classification::Uncertain(StorageUnavailable)
+                );
+                assert_eq!(
+                    with_refused_workspace(slots, 0, opposite),
+                    Classification::Uncertain(StorageUnavailable)
+                );
+                assert_eq!(cross(), Classification::Decided(RealSign::Zero));
+                assert_eq!(opposite(), Classification::Decided(false));
+            }
+            for (first, second, order) in [
+                (&circle, &down, Ordering::Less),
+                (&down, &circle, Ordering::Greater),
+            ] {
+                let turn = || tangent.compare_filled_left_turn(first, second, &policy);
+                assert_eq!(
+                    with_refused_workspace(slots, 0, turn),
+                    Classification::Uncertain(StorageUnavailable)
+                );
+                assert_eq!(
+                    with_refused_workspace(slots, 1, turn),
+                    Classification::Uncertain(StorageUnavailable)
+                );
+                assert_eq!(turn(), Classification::Decided(order));
+            }
+        }
+    }
+}
+
+/// The counterclockwise tangent is (s, 0) at the radial image (0, 1−s).
+/// Reversing either traversal negates the dot sign. The cross remains
+/// zero even when the circle point has no stored Cartesian coordinates.
+#[test]
+fn selected_circle_contact_reuses_witness_for_opposition() {
+    for scale in [r!(1), r!(3 / 4), -r!(3 / 4)] {
+        for clockwise in [false, true] {
+            for direction in [RealSign::Positive, RealSign::Negative] {
+                let (circle, tangent) = selected_circle_tangents(&scale, clockwise, direction);
+                let reversed =
+                    (scale == -r!(3 / 4)) ^ clockwise ^ (direction == RealSign::Negative);
+                for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+                    crate::evaluate_under(policy.predicate_policy(), || {
+                        for (a, b) in [(&circle, &tangent), (&tangent, &circle)] {
+                            assert_eq!(
+                                curve_tangent_cross_sign(a, b, &policy),
+                                Classification::Decided(RealSign::Zero)
+                            );
+                            assert_eq!(
+                                curve_tangents_are_opposite(a, b, &policy),
+                                Classification::Decided(reversed)
+                            );
+                        }
+                    })
+                    .certified()
+                    .unwrap();
+                }
+            }
+        }
+    }
+}
+
+/// Transport a parabola’s tangent through signed concentric scaling and similarities.
+/// Only the parallel at distance 1 minus the scale inherits the double contact. Check
+/// direction separately on both sides of normal reversal and through a native arc
+/// offset.
+#[test]
+fn concentric_circle_contacts_keep_directions_without_false_incidence() {
+    use crate::rational_bezier::RationalQuadraticCircleTangentContact2 as Contact;
+    use crate::test_support::decided;
+    let (parallel, circle) = parabola_circle_contact();
     let policy = &CurveContext::STRICT;
     for scale in [q(3, 4), q(-3, 4), Real::one()] {
         let image = circle.concentric_image(&scale);
@@ -364,28 +517,37 @@ fn concentric_circle_contacts_keep_directions_without_false_incidence() {
                     }
                 }
             }
-            assert!(!image.has_parallel_tangent_direction_contact(
-                &point.clone().into(),
-                &query,
-                &BezierParameter2::Exact(q(1, 2)),
-                policy,
-            ));
+            assert_eq!(
+                decided(image.parallel_tangent_direction_witness(
+                    &point.clone().into(),
+                    &query,
+                    &BezierParameter2::Exact(q(1, 2)),
+                    policy,
+                )),
+                None
+            );
             let changed = QuadraticBezier2::new(p(0, 0), Point2::new(q(1, 2), q(1, 2)), p(1, 2))
                 .parallel_left(q(1, 8))
                 .unwrap();
-            assert!(!image.has_parallel_tangent_direction_contact(
-                &point.clone().into(),
-                &changed,
-                &BezierParameter2::Exact(Real::zero()),
-                policy,
-            ));
+            assert_eq!(
+                decided(image.parallel_tangent_direction_witness(
+                    &point.clone().into(),
+                    &changed,
+                    &BezierParameter2::Exact(Real::zero()),
+                    policy,
+                )),
+                None
+            );
             let distinct_point = image.center.translated(scale.clone(), Real::zero());
-            assert!(!image.has_parallel_tangent_direction_contact(
-                &distinct_point.into(),
-                &query,
-                &BezierParameter2::Exact(Real::zero()),
-                policy,
-            ));
+            assert_eq!(
+                decided(image.parallel_tangent_direction_witness(
+                    &distinct_point.into(),
+                    &query,
+                    &BezierParameter2::Exact(Real::zero()),
+                    policy,
+                )),
+                None
+            );
             for entries in [[3, -4, 4, 3, 7, -2], [3, 4, 4, -3, 1, 5]] {
                 let [a, b, c, d, x, y] = entries.map(Real::from);
                 let transform = crate::Similarity2::try_from_real_affine(a, b, c, d, x, y).unwrap();
@@ -398,12 +560,15 @@ fn concentric_circle_contacts_keep_directions_without_false_incidence() {
                 };
                 assert_eq!(mapped_contact.point, transform.transform_point(&point));
                 assert_eq!(mapped_contact.parameter, Real::zero());
-                assert!(transformed.has_parallel_tangent_direction_contact(
-                    &transform.transform_point(&point).into(),
-                    &query.transform_similarity(&transform).unwrap(),
-                    &BezierParameter2::Exact(Real::zero()),
-                    policy,
-                ));
+                assert_eq!(
+                    decided(transformed.parallel_tangent_direction_witness(
+                        &transform.transform_point(&point).into(),
+                        &query.transform_similarity(&transform).unwrap(),
+                        &BezierParameter2::Exact(Real::zero()),
+                        policy,
+                    )),
+                    Some(transform.transform_point(&point))
+                );
             }
         }
     }
@@ -415,12 +580,15 @@ fn concentric_circle_contacts_keep_directions_without_false_incidence() {
     };
     assert!(Arc::ptr_eq(source, &circle));
     assert_eq!(scale, &q(-3, 2));
-    assert!(repeated.has_parallel_tangent_direction_contact(
-        &Point2::new(Real::zero(), q(5, 2)).into(),
-        &parallel,
-        &BezierParameter2::Exact(Real::zero()),
-        policy,
-    ));
+    assert_eq!(
+        decided(repeated.parallel_tangent_direction_witness(
+            &Point2::new(Real::zero(), q(5, 2)).into(),
+            &parallel,
+            &BezierParameter2::Exact(Real::zero()),
+            policy,
+        )),
+        Some(Point2::new(Real::zero(), q(5, 2)))
+    );
 
     let arc = CircularArc2::new_with_certified_radius(
         p(0, 0),
@@ -448,12 +616,15 @@ fn concentric_circle_contacts_keep_directions_without_false_incidence() {
         point.coordinates(),
         Some(&Point2::new(Real::zero(), q(1, 4)))
     );
-    assert!(circle.has_parallel_tangent_direction_contact(
-        &point,
-        &parallel,
-        &BezierParameter2::Exact(Real::zero()),
-        policy
-    ));
+    assert_eq!(
+        decided(circle.parallel_tangent_direction_witness(
+            &point,
+            &parallel,
+            &BezierParameter2::Exact(Real::zero()),
+            policy
+        )),
+        point.coordinates().cloned()
+    );
 }
 
 /// Check exact normalization of the sine and cosine square identity, then

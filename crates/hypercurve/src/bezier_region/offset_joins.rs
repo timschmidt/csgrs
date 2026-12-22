@@ -1908,7 +1908,7 @@ pub(super) fn exact_offset_retained_tangent_support(
     if let Classification::Uncertain(reason) = crate::policy::decided_after_work(()) {
         return Some(Ok(Classification::Uncertain(reason)));
     }
-    if let Some(direction) = tangent.circular_represented_direction() {
+    if let Some(direction) = tangent.circular_direction(None) {
         return exact_offset_retained_tangent_support(
             &CurveTangent2::RepresentedDirection(direction),
             endpoint,
@@ -3003,6 +3003,7 @@ pub(super) fn exact_offset_tangent_relation_is_opposite(
 /// Use stored tangency, represented radial rotations and family-specific
 /// chord or selected-parameter evidence. Swapping arguments negates
 /// the cross. Parallelism alone does not distinguish a reversal.
+/// A refusal while matching retained contact evidence blocks the turn.
 pub(super) fn curve_tangent_cross_sign(
     first: &CurveTangent2,
     second: &CurveTangent2,
@@ -3014,19 +3015,19 @@ pub(super) fn curve_tangent_cross_sign(
             decided!(chord.consume_policy(policy));
         }
     }
-    if first.has_circle_parallel_tangent_contact(second, policy)
-        || second.has_circle_parallel_tangent_contact(first, policy)
+    if decided!(first.circle_parallel_tangent_witness(second, policy)).is_some()
+        || decided!(second.circle_parallel_tangent_witness(first, policy)).is_some()
     {
         return Classification::Decided(RealSign::Zero);
     }
-    if let Some(direction) = first.circular_represented_direction() {
+    if let Some(direction) = first.circular_direction(None) {
         return curve_tangent_cross_sign(
             &CurveTangent2::RepresentedDirection(direction),
             second,
             policy,
         );
     }
-    if let Some(direction) = second.circular_represented_direction() {
+    if let Some(direction) = second.circular_direction(None) {
         return curve_tangent_cross_sign(
             first,
             &CurveTangent2::RepresentedDirection(direction),
@@ -3601,6 +3602,8 @@ pub(super) fn curve_tangent_cross_sign(
 /// senses. A certified transverse pair needs no further dot test. Shared
 /// contacts and some parallel kernels supply a joint relation. Unsupported
 /// pairs or a missing direction proof can leave the decision uncertain.
+/// A matched circle point supplies a radius even for a selected endpoint.
+/// A refused witness or dot test blocks the decision before fallback.
 pub(super) fn curve_tangents_are_opposite(
     first: &CurveTangent2,
     second: &CurveTangent2,
@@ -3608,8 +3611,8 @@ pub(super) fn curve_tangents_are_opposite(
 ) -> Classification<bool> {
     decided!(crate::policy::decided_after_work(()));
     for (circle, other) in [(first, second), (second, first)] {
-        if circle.has_circle_parallel_tangent_contact(other, policy)
-            && let Some((x, y)) = circle.circular_represented_direction()
+        if let Some(witness) = decided!(circle.circle_parallel_tangent_witness(other, policy))
+            && let Some((x, y)) = circle.circular_direction(Some(&witness))
             && let CurveTangent2::RetainedParallel {
                 parallel,
                 parameter,
@@ -3617,36 +3620,31 @@ pub(super) fn curve_tangents_are_opposite(
                 ..
             } = other
         {
-            match parallel.vector_source_tangent_cross_dot_linear_combination_sign(
+            let dot = parallel.vector_source_tangent_cross_dot_linear_combination_sign(
                 &CurveParameter2::from(parameter.clone()),
                 &x,
                 &y,
                 &Real::zero(),
                 &Real::one(),
                 policy,
-            ) {
-                Ok(Classification::Decided(sign)) => {
-                    return match exact_sign_product(sign, *source_direction) {
-                        RealSign::Positive => Classification::Decided(false),
-                        RealSign::Negative => Classification::Decided(true),
-                        RealSign::Zero => Classification::Uncertain(UncertaintyReason::Boundary),
-                    };
-                }
-                Ok(Classification::Uncertain(reason)) if reason.is_resource_failure() => {
-                    return Classification::Uncertain(reason);
-                }
-                Ok(Classification::Uncertain(_)) | Err(_) => {}
+            );
+            if let Some(sign) = decided!(crate::policy::optional_coordinate_proof(dot)) {
+                return match exact_sign_product(sign, *source_direction) {
+                    RealSign::Positive => Classification::Decided(false),
+                    RealSign::Negative => Classification::Decided(true),
+                    RealSign::Zero => Classification::Uncertain(UncertaintyReason::Boundary),
+                };
             }
         }
     }
-    if let Some(direction) = first.circular_represented_direction() {
+    if let Some(direction) = first.circular_direction(None) {
         return curve_tangents_are_opposite(
             &CurveTangent2::RepresentedDirection(direction),
             second,
             policy,
         );
     }
-    if let Some(direction) = second.circular_represented_direction() {
+    if let Some(direction) = second.circular_direction(None) {
         return curve_tangents_are_opposite(
             first,
             &CurveTangent2::RepresentedDirection(direction),

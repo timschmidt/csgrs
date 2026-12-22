@@ -253,21 +253,24 @@ impl RationalQuadraticCircle2 {
         })
     }
 
-    /// Look up a retained contact with the same parameterized parallel source,
-    /// scalar parameter and point, transporting the point through any retained
-    /// concentric scaling. All comparisons use the strict counterpart of the
-    /// policy. A miss leaves tangency unproved.
-    pub(crate) fn has_parallel_tangent_direction_contact(
+    /// Recover the circle point that proves parallel tangent directions.
+    /// Match the parameterized source and scalar parameter under the strict
+    /// counterpart policy, then prove equality with the transported point.
+    /// This proves no incidence with a parallel at a different distance.
+    /// A missing proof leaves other methods available. Work or storage
+    /// refusal stops the search, including during selected-point comparison.
+    pub(crate) fn parallel_tangent_direction_witness(
         &self,
         point: &crate::CurvePoint2,
         parallel: &crate::BezierParallel2,
         parameter: &crate::BezierParameter2,
         policy: &CurveContext,
-    ) -> bool {
-        let strict = policy.strict_counterpart();
-        let policy = &strict;
+    ) -> Classification<Option<Point2>> {
+        use crate::policy::{decided_after_work, optional_predicate};
+
+        let policy = &policy.strict_counterpart();
         let Some(parameter) = parameter.scalar() else {
-            return false;
+            return decided_after_work(None);
         };
         let (source, scale) = match self.tangent_contacts.as_deref() {
             Some([RationalQuadraticCircleTangentContact2::Concentric { source, scale }]) => {
@@ -275,31 +278,36 @@ impl RationalQuadraticCircle2 {
             }
             _ => (self, None),
         };
-        source.tangent_contacts.as_deref().is_some_and(|contacts| {
-            contacts.iter().any(|contact| {
-                let RationalQuadraticCircleTangentContact2::Parallel(contact) = contact else {
-                    return false;
-                };
-                if !parallel
-                    .with_distance(Real::zero())
-                    .shares_parameterized_curve_evidence(
-                        &contact.parallel.with_distance(Real::zero()),
-                    )
-                    || crate::classify::compare_reals(parameter, &contact.parameter, policy)
-                        != Some(std::cmp::Ordering::Equal)
-                {
-                    return false;
+        for witness in source.tangent_contacts.as_deref().unwrap_or_default() {
+            decided!(decided_after_work(()));
+            let RationalQuadraticCircleTangentContact2::Parallel(contact) = witness else {
+                continue;
+            };
+            if !parallel
+                .with_distance(Real::zero())
+                .shares_parameterized_curve_evidence(&contact.parallel.with_distance(Real::zero()))
+            {
+                continue;
+            }
+            let order = crate::classify::compare_reals(parameter, &contact.parameter, policy);
+            if decided!(decided_after_work(order)) != Some(std::cmp::Ordering::Equal) {
+                continue;
+            }
+            let image = match scale {
+                Some(scale) => {
+                    let (x, y) = contact.point.delta_from(&self.center);
+                    self.center.translated(x * scale, y * scale)
                 }
-                let image = match scale {
-                    Some(scale) => {
-                        let (x, y) = contact.point.delta_from(&self.center);
-                        self.center.translated(x * scale, y * scale)
-                    }
-                    None => contact.point.clone(),
-                };
-                point.same_point(&image.into(), policy) == Classification::Decided(true)
-            })
-        })
+                None => contact.point.clone(),
+            };
+            if decided!(optional_predicate(
+                point.same_point(&image.clone().into(), policy)
+            )) == Some(true)
+            {
+                return Classification::Decided(Some(image));
+            }
+        }
+        decided_after_work(None)
     }
 
     /// Expand the supporting circle equation in the order x², xy, y², x, y, 1.

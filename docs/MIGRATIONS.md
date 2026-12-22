@@ -5,6 +5,18 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercurve selected circle directions (2026-12-21)
+
+Offset joins and filled-face traversal can now resolve a turn between a
+circle and a retained parallel when the circle endpoint has no stored
+Cartesian coordinates. A matching contact supplies the radius vector
+after an exact point comparison. A parallel at a different distance can
+share the tangent direction without passing through the contact.
+
+If the point comparison reports `StorageUnavailable`, retry when storage
+is available. Previously this refusal could appear as `Unsupported`.
+Public signatures and saved geometry formats are unchanged.
+
 ## Hypercurve quadratic point incidence (2026-12-21)
 
 `RationalQuadraticBezier2::parameters_for_point` could return an empty

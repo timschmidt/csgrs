@@ -48824,6 +48824,65 @@ Local evidence branch `rustdoc-quadratic-point-incidence-20261221` at
 `280c475920440fa46118d19bcbe2f3e20c1119a4` retains `docs/evidence/2026-12-21-quadratic-point-incidence`
 (84 files, 502,124 bytes, digest `1859e5d942f88b9ef2237387e143d131c8a7939fe671ab18468888541ece6eda`).
 
+## Selected circle tangent directions (21 December 2026)
+
+Reviewed the contact lookup in `crates/hypercurve/src/rational_bezier.rs`,
+the circle radius and filled-left turn comparison in
+`crates/hypercurve/src/bezier_region/offset_spans.rs`, the cross and
+opposition predicates and their join consumers in
+`crates/hypercurve/src/bezier_region/offset_joins.rs` under P6, P14,
+P17–P20 and P35–P37. Traced selected point equality through
+`curve_point.rs`, `bezier_offset.rs` and `bezier_algebraic_image.rs`
+to the coordinate workspace. Checked the strict comparison and optional
+proof rules in `policy.rs`.
+
+At `937367863` a refused x comparison surfaced as `Unsupported`.
+With storage available the same pair proved a zero cross product but
+could not decide opposition. The Boolean lookup lost both the reason
+for refusal and the point that could supply the radius. The strict
+lookup now returns the matched point, permits other proofs on a miss
+and passes a resource refusal through either tangent predicate. With
+the transported point proved equal, a match on source and parameter
+permits the direction comparison at a different distance. Incidence
+still needs its own proof.
+
+In `crates/hypercurve/src/bezier_region/tests.rs`, the parabola
+`(t,t²)` touches the unit circle centered at `(0,1)` at the origin.
+Signed radial scale `s` sends the point to `(0,1−s)` with counterclockwise
+tangent `(s,0)`. The tests give x as `2u²−1` at the positive root,
+with no stored coordinate pair. Check the sign against the source
+direction for three scales, both traversals and both operand orders
+under both policies. Keep the nonincident cases, similarity transforms,
+repeated scaling and native offset checks. Refuse x and y separately
+on each lookup in a turn, deny work and check fresh retries.
+
+All 40 injected refusals reached the intended coordinate workspace.
+The stronger concentric assertions changed 11 arithmetic counters.
+Using the original assertions and a test adapter requiring a decided
+match, all 524 dispatch rows agreed across eight test cases.
+
+Formatting, all-feature library and test Clippy, 85 all-feature tests,
+ten default tests each on native and WASI, and three doctests passed.
+All 265 cases in the twelve Hypercurve integration suites passed across
+the two profiles. The release runs covered the three ignored stroke
+cases and all 109 promotion cases. Stopped the duplicate debug
+promotion run after 107 successes with the two trim-or-extend fillet
+tests outstanding. Another 61 Hyperpath and 19 HyperBREP tests passed.
+
+Public and private Rustdoc passed with warnings denied. Checked
+674 derived methods on 240 public pages and 2,324 on 994 private
+pages. The library and test builds respectively covered 3,442 and
+3,455 local fields. All 2,965 expanded library tests had documentation,
+including the two regressions. The test view accounted for the 91
+paths absent in ordinary JSON. The direct-text inventories lack
+1,780 and 1,783 derived members respectively. The wider line review
+remains open. See the [development measurements](feature-tradeoffs.md#selected-circle-tangent-directions-21-december-2026).
+Full workflows waived. No push.
+
+Local evidence branch `rustdoc-selected-circle-tangent-directions-20261221` at
+`a075739d5eafa1b2ff1c735573ad378075be305d` retains `docs/evidence/2026-12-21-selected-circle-tangent-directions`
+(83 files, 412,230 bytes, digest `9e999c33275b42bf5d4a08e2163fa8e1f4518b3a907709370fdc62beac9ddd61`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -49100,11 +49159,10 @@ selection. Check allocation of selected image polynomials in
 `crates/hypercurve/src/bezier_offset/parallel_construction.rs`.
 In `crates/hypercurve/src/rational_bezier.rs`, check reservations
 when transforming a circle's contact list and collecting candidates
-for point inversion. Reproduce a refusal inside `CurvePoint2::same_point`
-when `has_parallel_tangent_direction_contact` tests a retained image.
-Check the Boolean comparison with `Decided(true)` through
-`crates/hypercurve/src/bezier_region/offset_spans.rs` and both the cross
-and opposition paths in `crates/hypercurve/src/bezier_region/offset_joins.rs`.
+for point inversion. In `crates/hypercurve/src/bezier_region/offset_spans.rs`,
+check the final merge in `exact_offset_spans_from_source_singular_parallel`.
+Reproduce refusals in endpoint and one-sided tangent comparisons
+separately from a genuine reversal at a stationary parameter.
 Review the lazy affine control cache
 and the retained circle contact buffer in
 `crates/hypercurve/src/rational_bezier_general.rs`. Follow storage growth
