@@ -1163,8 +1163,19 @@ impl FaceRef<'_> {
     /// overlaps retain a coverage proof. Interior traces may split singly or
     /// form an open chain, a closed loop or a boundary-component bridge.
     /// A junction on the face boundary separates adjacent cuts even
-    /// when the traces together form a closed polygon. An interior loop
-    /// instead creates a hole and an enclosed face.
+    /// when the traces together form a closed polygon. A detached simple
+    /// interior loop creates a hole and an enclosed face.
+    ///
+    /// For uncrossed pieces meeting at interior endpoints, the planner
+    /// starts with the first eligible trace in canonical order. It seeks
+    /// a shortest continuation by piece count, breaking ties by contact
+    /// order. Each cut exposes its junctions for later cuts. If several
+    /// descendants share both anchors, the first interior junction of a
+    /// chain must select a unique face. The resulting wires still undergo
+    /// validation. A dangling arm or unresolved attachment fails the edit.
+    /// Refused reservations for the contact graph, split parameters or
+    /// descendant list propagate as numeric exhaustion.
+    ///
     /// Unresolved incidence, unsupported geometry and ambiguous attachment
     /// propagate through the edit error. Isolated contacts and incomplete
     /// reports do not certify boundary coverage. Refusal of either overlap

@@ -24,6 +24,15 @@ pub(crate) fn geometry_vec<T, const N: usize>(records: [T; N]) -> GeometryResult
 /// Append one geometry record when the final count depends on discovery.
 /// Grow only at capacity and leave all earlier entries intact on failure.
 pub(crate) fn push_geometry<T>(values: &mut Vec<T>, value: T) -> GeometryResult<()> {
+    reserve_geometry_slot(values)?;
+    values.push(value);
+    Ok(())
+}
+
+/// Make room for one append or ordered insertion without moving any
+/// record within the sequence. Report an impossible minimum layout as
+/// out of range and a refused growth request as exhaustion.
+pub(crate) fn reserve_geometry_slot<T>(values: &mut Vec<T>) -> GeometryResult<()> {
     if values.len() == values.capacity() {
         let count = values
             .len()
@@ -34,7 +43,6 @@ pub(crate) fn push_geometry<T>(values: &mut Vec<T>, value: T) -> GeometryResult<
             .try_reserve(1)
             .map_err(|_| GeometryError::Numeric(hyperreal::Problem::Exhausted))?;
     }
-    values.push(value);
     Ok(())
 }
 

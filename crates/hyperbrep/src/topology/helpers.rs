@@ -1765,7 +1765,8 @@ pub(super) fn real_values_equal(left: &Real, right: &Real) -> Result<bool, Build
 }
 
 /// Insert a represented or selected cut into increasing parameter order,
-/// discarding a proved duplicate. A failed comparison leaves the list intact.
+/// discarding a proved duplicate. A failed comparison or reservation leaves the
+/// list intact.
 pub(super) fn insert_exact_split_parameter(
     parameters: &mut Vec<Parameter>,
     candidate: Parameter,
@@ -1781,6 +1782,7 @@ pub(super) fn insert_exact_split_parameter(
             std::cmp::Ordering::Greater => {}
         }
     }
+    crate::reservation::reserve_geometry_slot(parameters)?;
     parameters.insert(insertion, candidate);
     Ok(())
 }

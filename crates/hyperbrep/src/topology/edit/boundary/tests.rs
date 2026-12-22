@@ -595,7 +595,8 @@ fn enclosed_face_cannot_inherit_a_hole_crossing_its_outer_wire() {
 }
 
 /// Refuse both collecting and ordering the two overlaps of a backwards
-/// trace. Neither attempt may turn a boundary proof into an ordinary cut.
+/// trace, then storing the proof and the assembled partition. No refusal
+/// may turn a boundary proof into an ordinary cut.
 #[test]
 fn boundary_reservation_retry() {
     let (source, face) = fixture();
@@ -615,9 +616,14 @@ fn boundary_reservation_retry() {
             SurfaceIntersectionOperand::First,
         )
     };
-    for skip in 0..2 {
-        let result =
-            crate::reservation::with_refused_reservation::<ArenaBoundaryTraceOverlap, _>(skip, run);
+    use crate::reservation::with_refused_reservation;
+    for result in [
+        with_refused_reservation::<ArenaBoundaryTraceOverlap, _>(0, run),
+        with_refused_reservation::<ArenaBoundaryTraceOverlap, _>(1, run),
+        with_refused_reservation::<Curve3, _>(0, run),
+        with_refused_reservation::<ArenaFaceTracePartition, _>(0, run),
+        with_refused_reservation::<ArenaFaceTracePartition, _>(1, run),
+    ] {
         assert!(matches!(
             result,
             Err(TopologyEditError::Geometry(GeometryError::Numeric(
@@ -1240,4 +1246,288 @@ fn retained_diamond_respects_rim_junctions() {
         }
     }
     assert_eq!(source.to_json().unwrap(), original);
+}
+
+/// Lift the segment endpoints to exact lines for the square network tests.
+fn check_cut_network(lines: &[[(i32, i32); 2]], regions: &[(i32, i32, i32)]) {
+    let curves = lines
+        .iter()
+        .map(|&[(x, y), (u, v)]| Curve3::line(p(x, y, 0), p(u, v, 0)).unwrap());
+    check_curve_network(curves, regions);
+}
+
+/// Partition an eight-unit square in both trace orders. Match every shared
+/// edge to the requested endpoints and each independent interior witness to
+/// a different face with the expected area, including after archive replay.
+fn check_curve_network(curves: impl IntoIterator<Item = Curve3>, regions: &[(i32, i32, i32)]) {
+    let (source, face) = crate::construction::planar_face(
+        &path(&[(0, 0), (8, 0), (8, 8), (0, 8)]),
+        &[],
+        p(0, 0, 0),
+        Vector3::x(),
+        Vector3::y(),
+    )
+    .unwrap();
+    let original = source.to_json().unwrap();
+    let plane = source
+        .surface(source.face(face).unwrap().surface())
+        .unwrap();
+    let mut pieces = curves
+        .into_iter()
+        .map(|curve| SurfaceIntersectionCurve::on_plane(curve, plane).unwrap())
+        .collect::<Vec<_>>();
+    let mut previous = None;
+    for reverse in [false, true] {
+        if reverse {
+            pieces.reverse();
+            for piece in &mut pieces {
+                *piece = piece.reversed().unwrap();
+            }
+        }
+        let (cut, part) = source
+            .split_face_by_surface_curves(face, &pieces, SurfaceIntersectionOperand::First)
+            .unwrap();
+        assert_eq!(part.faces.len(), regions.len());
+        assert_eq!(part.traces.len(), pieces.len());
+        let mut edges = Vec::new();
+        for piece in &part.traces {
+            let id = match piece.splits.as_slice() {
+                [ArenaSurfaceCurveFaceSplit::Open(split)] => split.face.edge,
+                [ArenaSurfaceCurveFaceSplit::ChainMember(member)] => {
+                    member.chain.edges[member.chain_index]
+                }
+                _ => panic!("expected one open cut per trace"),
+            };
+            assert!(!edges.contains(&id));
+            edges.push(id);
+            let [a, b] = cut.uses_of_edge(id).unwrap() else {
+                panic!("shared edge")
+            };
+            assert_ne!(
+                cut.edge_use(*a).unwrap().direction(),
+                cut.edge_use(*b).unwrap().direction()
+            );
+            let edge = cut.edge(id).unwrap();
+            let requested = pieces[piece.source_index].curve();
+            let ends = [requested.start().unwrap(), requested.end().unwrap()];
+            for vertex in [edge.start(), edge.end()] {
+                assert!(ends.contains(cut.vertex(vertex).unwrap().represented_point().unwrap()));
+            }
+        }
+        let json = cut.to_json().unwrap();
+        assert_eq!(previous.get_or_insert_with(|| json.clone()), &json);
+        let replay =
+            crate::persistence::ImportedModel::from_json(&json, &crate::ArchiveLimits::default())
+                .unwrap()
+                .validate()
+                .unwrap();
+        assert_eq!(replay.to_json().unwrap(), json);
+        for model in [&cut, &replay] {
+            let mut seen = Vec::new();
+            for &(x, y, area) in regions {
+                let mut owners = part.faces.iter().copied().filter(|id| {
+                    model.classify_point_on_face(*id, &p(x, y, 0)).unwrap()
+                        == Classification::Decided(ContourPointLocation::Inside)
+                });
+                let owner = owners.next().unwrap();
+                assert!(owners.next().is_none());
+                assert!(!seen.contains(&owner));
+                seen.push(owner);
+                assert!(model.face(owner).unwrap().inner().is_empty());
+                assert_eq!(model.face_area(owner).unwrap(), Real::from(area));
+            }
+        }
+    }
+    assert_eq!(source.to_json().unwrap(), original);
+}
+
+/// Three paths between the same boundary points enclose two triangles.
+/// The two interior bends identify different sides of the straight cut.
+#[test]
+fn shared_anchors_use_the_interior_chain_junction() {
+    check_cut_network(
+        &[
+            [(0, 4), (4, 2)],
+            [(4, 2), (8, 4)],
+            [(0, 4), (4, 6)],
+            [(4, 6), (8, 4)],
+            [(0, 4), (8, 4)],
+        ],
+        &[(4, 1, 24), (4, 3, 8), (4, 5, 8), (4, 7, 24)],
+    );
+}
+
+/// With no straight cut between the anchors, the first chain exposes
+/// both anchors to the second. Its bend lies inside only one descendant.
+#[test]
+fn two_bent_paths_share_their_anchors() {
+    check_cut_network(
+        &[
+            [(0, 4), (4, 2)],
+            [(4, 2), (8, 4)],
+            [(0, 4), (4, 6)],
+            [(4, 6), (8, 4)],
+        ],
+        &[(4, 1, 24), (4, 4, 16), (4, 7, 24)],
+    );
+}
+
+/// The left arm follows y = 4 + 6t(1-t) at x = 4t. The integral of
+/// its rise adds four units to the lower face. The point (2, 5) would
+/// belong to the upper left face if the arm were replaced by its chord.
+#[test]
+fn curved_arm_keeps_its_image_at_a_three_way_junction() {
+    check_curve_network(
+        [
+            Curve3::rational_bezier(
+                vec![p(0, 4, 0), p(2, 7, 0), p(4, 4, 0)],
+                vec![Real::one(); 3],
+            )
+            .unwrap(),
+            Curve3::line(p(4, 4, 0), p(8, 4, 0)).unwrap(),
+            Curve3::line(p(4, 4, 0), p(4, 8, 0)).unwrap(),
+        ],
+        &[(2, 5, 36), (2, 7, 12), (6, 6, 16)],
+    );
+}
+
+/// Four rays arriving at an interior point create four squares sharing
+/// one vertex even when no two rays arrive as a single spanning trace.
+#[test]
+fn four_rays_share_a_partition_vertex() {
+    check_cut_network(
+        &[
+            [(0, 4), (4, 4)],
+            [(4, 4), (4, 0)],
+            [(4, 4), (8, 4)],
+            [(4, 8), (4, 4)],
+        ],
+        &[(2, 2, 16), (2, 6, 16), (6, 2, 16), (6, 6, 16)],
+    );
+}
+
+/// Two three-way junctions give two full-height side strips and a
+/// divided center strip. The horizontal piece ends on both new cuts.
+#[test]
+fn adjacent_three_way_partition_junctions() {
+    check_cut_network(
+        &[
+            [(2, 0), (2, 4)],
+            [(2, 4), (2, 8)],
+            [(6, 0), (6, 4)],
+            [(6, 4), (6, 8)],
+            [(2, 4), (6, 4)],
+        ],
+        &[(1, 4, 16), (4, 2, 16), (4, 6, 16), (7, 4, 16)],
+    );
+}
+
+/// The inner square meets four spokes. Its sides separate the four
+/// trapezoids from the center and cannot be consumed as a detached loop.
+#[test]
+fn spokes_connect_an_interior_cycle_to_the_boundary() {
+    check_cut_network(
+        &[
+            [(2, 2), (6, 2)],
+            [(6, 2), (6, 6)],
+            [(6, 6), (2, 6)],
+            [(2, 6), (2, 2)],
+            [(0, 0), (2, 2)],
+            [(8, 0), (6, 2)],
+            [(8, 8), (6, 6)],
+            [(0, 8), (2, 6)],
+        ],
+        &[(4, 4, 16), (4, 1, 12), (7, 4, 12), (4, 7, 12), (1, 4, 12)],
+    );
+}
+
+/// A dangling arm cannot publish the first complete cut alone. Extend it
+/// to the top rim, then deny graph planning and the final snapshot.
+/// The full T must remain available on retry.
+#[test]
+fn branch_plan_retry() {
+    use crate::reservation::with_refused_reservation;
+    let (model, face) = fixture();
+    let original = model.to_json().unwrap();
+    let mut pieces = [
+        trace(&model, face, p(0, 6, 0), p(4, 6, 0)),
+        trace(&model, face, p(4, 6, 0), p(8, 6, 0)),
+        trace(&model, face, p(4, 6, 0), p(4, 7, 0)),
+    ];
+    let operand = SurfaceIntersectionOperand::First;
+    assert!(matches!(
+        model.split_face_by_surface_curves(face, &pieces, operand),
+        Err(TopologyEditError::FaceSplitTraceNotInSingleRegion { .. })
+    ));
+    pieces[2] = trace(&model, face, p(4, 6, 0), p(4, 8, 0));
+    let run = || model.split_face_by_surface_curves(face, &pieces, operand);
+    let check = |failure| {
+        assert_eq!(
+            failure,
+            TopologyEditError::Geometry(GeometryError::Numeric(hyperreal::Problem::Exhausted))
+        );
+        assert_eq!(model.to_json().unwrap(), original);
+    };
+    check(with_refused_reservation::<OrderedSurfaceCurveTrace, _>(0, run).unwrap_err());
+    check(with_refused_reservation::<[bool; 2], _>(0, run).unwrap_err());
+    check(with_refused_reservation::<Option<usize>, _>(0, run).unwrap_err());
+    check(with_refused_reservation::<Vec<usize>, _>(0, run).unwrap_err());
+    check(with_refused_reservation::<ArenaFaceTracePartition, _>(0, run).unwrap_err());
+    check(with_refused_reservation::<(ArenaModel, ArenaModel), _>(2, run).unwrap_err());
+    let (cut, partition) = run().unwrap();
+    assert_eq!(partition.traces.len(), 3);
+    assert_eq!(partition.faces.len(), 3);
+    let mut areas = partition
+        .faces
+        .iter()
+        .map(|id| cut.face_area(*id).unwrap())
+        .collect::<Vec<_>>();
+    let bottom = areas.iter().position(|a| *a == Real::from(44)).unwrap();
+    assert_eq!(cut.face(partition.faces[bottom]).unwrap().inner().len(), 1);
+    areas.remove(bottom);
+    assert_eq!(areas, [Real::from(8), Real::from(8)]);
+}
+
+/// Two crossing segments require a third trim parameter on the later
+/// trace. A refused insertion or face list growth cannot lose a quadrant.
+#[test]
+fn crossing_trace_storage_retry() {
+    use crate::reservation::with_refused_reservation;
+    let (model, face) = fixture();
+    let original = model.to_json().unwrap();
+    let pieces = [
+        trace(&model, face, p(0, 6, 0), p(8, 6, 0)),
+        trace(&model, face, p(6, 0, 0), p(6, 8, 0)),
+    ];
+    let run =
+        || model.split_face_by_surface_curves(face, &pieces, SurfaceIntersectionOperand::First);
+    for failure in [
+        with_refused_reservation::<Parameter, _>(2, run),
+        with_refused_reservation::<FaceId, _>(1, run),
+        with_refused_reservation::<ArenaSurfaceCurveFaceSplit, _>(1, run),
+    ] {
+        assert_eq!(
+            failure.unwrap_err(),
+            TopologyEditError::Geometry(GeometryError::Numeric(hyperreal::Problem::Exhausted))
+        );
+        assert_eq!(model.to_json().unwrap(), original);
+    }
+    let (cut, partition) = run().unwrap();
+    assert_eq!(partition.faces.len(), 4);
+    assert_eq!(
+        partition
+            .traces
+            .iter()
+            .map(|t| t.splits.len())
+            .sum::<usize>(),
+        3
+    );
+    let areas = partition
+        .faces
+        .iter()
+        .map(|id| cut.face_area(*id).unwrap())
+        .collect::<Vec<_>>();
+    assert!(areas.contains(&Real::from(32)));
+    assert!(areas.contains(&Real::from(4)));
+    assert_eq!(areas.iter().filter(|a| **a == Real::from(12)).count(), 2);
 }

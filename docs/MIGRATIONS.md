@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperBREP branched surface partitions (2026-12-22)
+
+`FaceRef::split_by_surface_curves` can now accept four sections
+meeting at the center of a square. The first path cuts the square
+in two and exposes the junction for the remaining cuts. The result
+has four faces. A cycle connected to the rim by spokes can likewise
+contribute to several open cuts. When two paths share both anchors,
+the first interior junction can select the face for the next path.
+
+Inputs that returned `FaceSplitTraceNotInSingleRegion` or
+`FaceSplitTraceAmbiguous` can therefore succeed. Use each record's
+`source_index()` to find the input. An individual split can follow a
+chain in the same partition. A dangling arm still fails the edit.
+There is no general search over all possible path orders. Graph or
+split record allocation refusal can return numeric exhaustion.
+
 ## HyperBREP boundary junction loops (2026-12-22)
 
 A polygon of retained surface sections can divide several faces.

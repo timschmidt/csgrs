@@ -2,8 +2,12 @@
 //! traces. Each retained split has its own before and after snapshots. Shared
 //! endpoints can join traces into a single edit with one record per piece.
 
-use crate::reservation::{geometry_vec, push_geometry, reserved_geometry_buffer};
+mod chains;
+use crate::reservation::{
+    geometry_vec, push_geometry, reserve_geometry_slot, reserved_geometry_buffer,
+};
 use crate::topology::*;
+use chains::{Incidence, TraceEnd, closed_trace_chains, open_trace_chains};
 
 /// A segment or chain can attach only if both endpoints belong to this
 /// descendant. A proved miss rules it out even if the other endpoint is
@@ -30,6 +34,25 @@ fn endpoints_attach(
     }
 }
 
+impl ArenaFaceTracePartition {
+    /// Record one untrimmed path member against the two revisions of its
+    /// edit. All three result buffers must be available before publication.
+    fn single(
+        trace: &OrderedSurfaceCurveTrace,
+        split: ArenaSurfaceCurveFaceSplit,
+        before: ArenaModel,
+        after: ArenaModel,
+    ) -> Result<Self, GeometryError> {
+        Ok(Self {
+            source_index: trace.source_index,
+            segments: geometry_vec([trace.intersection.curve().clone()])?,
+            splits: geometry_vec([split])?,
+            boundary: None,
+            snapshots: geometry_vec([(before, after)])?,
+        })
+    }
+}
+
 impl ArenaModel {
     /// Deterministically partitions one face by retained exact
     /// surface-intersection curves.
@@ -42,6 +65,11 @@ impl ArenaModel {
     /// retain their proof revision without splitting. The selected operand pcurve is
     /// materialized without inverse fitting, and every new edge remains
     /// identity-shared by its descendants.
+    ///
+    /// At interior endpoint branches, propose connected paths in trace
+    /// order and expose each validated path to later cuts. A shared pair
+    /// of endpoints can require chart classification at a chain junction.
+    /// This does not admit an arbitrary graph with no boundary attachments.
     ///
     /// An incomplete intersection preserves a planar reason, preferring
     /// resource failure over geometric uncertainty. A failed reservation
@@ -59,18 +87,21 @@ impl ArenaModel {
                     index: face_id.index(),
                 })?;
             let mut boundary_traces = Vec::new();
-            let mut ordered = Vec::with_capacity(curves.len());
+            let mut ordered = reserved_geometry_buffer(curves.len())?;
             for (source_index, intersection) in curves.iter().enumerate() {
                 if let Some(boundary) =
                     self.retained_surface_trace_on_boundary(face_id, intersection, operand)?
                 {
-                    boundary_traces.push(ArenaFaceTracePartition {
-                        source_index,
-                        segments: vec![intersection.curve().clone()],
-                        splits: Vec::new(),
-                        boundary: Some(boundary),
-                        snapshots: Vec::new(),
-                    });
+                    push_geometry(
+                        &mut boundary_traces,
+                        ArenaFaceTracePartition {
+                            source_index,
+                            segments: geometry_vec([intersection.curve().clone()])?,
+                            splits: Vec::new(),
+                            boundary: Some(boundary),
+                            snapshots: Vec::new(),
+                        },
+                    )?;
                     continue;
                 }
                 let reversed = intersection.reversed()?;
@@ -117,21 +148,24 @@ impl ArenaModel {
             // Every trace keeps its source chart, including selected ends
             // and selected interior crossings. Native intervals still use
             // their established rebased subdivision when represented.
-            let mut split_parameters = ordered
-                .iter()
-                .map(|trace| {
-                    let domain = trace.intersection.curve().domain();
-                    vec![domain.start().clone(), domain.end().clone()]
-                })
-                .collect::<Vec<_>>();
-            let mut endpoint_adjacency =
-                vec![[Vec::<usize>::new(), Vec::<usize>::new()]; ordered.len()];
-            let mut no_interior_contacts = vec![true; ordered.len()];
-            let mut boundary_junctions = vec![[false; 2]; ordered.len()];
-            let materialized = ordered
-                .iter()
-                .map(|trace| trace.intersection.pcurve(operand).materialize())
-                .collect::<Result<Vec<_>, _>>()?;
+            let mut split_parameters = reserved_geometry_buffer(ordered.len())?;
+            for trace in &ordered {
+                let domain = trace.intersection.curve().domain();
+                split_parameters.push(geometry_vec([
+                    domain.start().clone(),
+                    domain.end().clone(),
+                ])?);
+            }
+            let mut endpoint_adjacency = reserved_geometry_buffer(ordered.len())?;
+            endpoint_adjacency.resize_with(ordered.len(), Incidence::default);
+            let mut no_interior_contacts = reserved_geometry_buffer(ordered.len())?;
+            no_interior_contacts.resize(ordered.len(), true);
+            let mut boundary_junctions = reserved_geometry_buffer(ordered.len())?;
+            boundary_junctions.resize(ordered.len(), [false; 2]);
+            let mut materialized = reserved_geometry_buffer(ordered.len())?;
+            for trace in &ordered {
+                materialized.push(trace.intersection.pcurve(operand).materialize()?);
+            }
             for first_index in 0..ordered.len() {
                 for second_index in (first_index + 1)..ordered.len() {
                     let relation = materialized[first_index]
@@ -206,17 +240,20 @@ impl ArenaModel {
                                 .point_at(&first_spatial)?;
                             match self.classify_surface_parameter_on_face(face_id, &uv)? {
                                 Classification::Decided(ContourPointLocation::Inside) => {
-                                    if !endpoint_adjacency[first_index][first_end]
-                                        .contains(&second_index)
-                                    {
-                                        endpoint_adjacency[first_index][first_end]
-                                            .push(second_index);
-                                    }
-                                    if !endpoint_adjacency[second_index][second_end]
-                                        .contains(&first_index)
-                                    {
-                                        endpoint_adjacency[second_index][second_end]
-                                            .push(first_index);
+                                    let a = TraceEnd {
+                                        trace: first_index,
+                                        side: first_end,
+                                    };
+                                    let b = TraceEnd {
+                                        trace: second_index,
+                                        side: second_end,
+                                    };
+                                    for (here, peer) in [(a, b), (b, a)] {
+                                        let neighbors =
+                                            &mut endpoint_adjacency[here.trace][here.side];
+                                        if !neighbors.contains(&peer) {
+                                            push_geometry(neighbors, peer)?;
+                                        }
                                     }
                                 }
                                 // Existing boundary junctions delimit separate
@@ -265,63 +302,42 @@ impl ArenaModel {
             // Defer uncrossed chains until individual support traces have
             // partitioned the face. Their interior junctions are retained
             // together rather than required to be pre-existing boundaries.
-            let uncrossed = (0..ordered.len())
-                .filter(|index| split_parameters[*index].len() == 2)
-                .collect::<Vec<_>>();
-            let chains = closed_trace_chains(&ordered, &uncrossed, &boundary_junctions)?;
-            let mut deferred = chains.iter().flatten().copied().collect::<Vec<_>>();
-            let open_candidates = uncrossed
-                .iter()
-                .copied()
-                .filter(|index| !deferred.contains(index) && no_interior_contacts[*index])
-                .collect::<Vec<_>>();
-            // A support cut through a junction creates a boundary before the
-            // deferred chain runs. Keep that incidence: each side must attach
-            // separately rather than span two descendant material regions.
-            for (sides, crossings) in endpoint_adjacency.iter_mut().zip(boundary_junctions) {
-                for (neighbors, crossed) in sides.iter_mut().zip(crossings) {
-                    if crossed {
-                        neighbors.clear();
-                    }
-                }
+            let mut uncrossed = reserved_geometry_buffer(ordered.len())?;
+            uncrossed
+                .extend((0..ordered.len()).filter(|&index| split_parameters[index].len() == 2));
+            let loops = closed_trace_chains(
+                &ordered,
+                &uncrossed,
+                &boundary_junctions,
+                &endpoint_adjacency,
+            )?;
+            let mut deferred = reserved_geometry_buffer(ordered.len())?;
+            deferred.resize(ordered.len(), false);
+            for &index in loops.iter().flatten() {
+                deferred[index] = true;
             }
-            let open_chains = open_trace_chains(&endpoint_adjacency, &open_candidates);
-            deferred.extend(open_chains.iter().flatten().copied());
-            let open_chains = open_chains
-                .iter()
-                .map(|chain| {
-                    chain
-                        .iter()
-                        .map(|index| ordered[*index].clone())
-                        .collect::<Vec<_>>()
-                })
-                .collect::<Vec<_>>();
-            let loops = chains
-                .iter()
-                .map(|chain| {
-                    chain
-                        .iter()
-                        .map(|index| ordered[*index].clone())
-                        .collect::<Vec<_>>()
-                })
-                .collect::<Vec<_>>();
-            let (ordered, split_parameters): (Vec<_>, Vec<_>) = ordered
-                .into_iter()
-                .zip(split_parameters)
-                .enumerate()
-                .filter(|(index, _)| !deferred.contains(index))
-                .map(|(_, pair)| pair)
-                .unzip();
+            uncrossed.retain(|&index| !deferred[index] && no_interior_contacts[index]);
+            let open_chains =
+                open_trace_chains(endpoint_adjacency, &uncrossed, &boundary_junctions)?;
+            for &index in open_chains.iter().flatten() {
+                deferred[index] = true;
+            }
+
             let mut staged = self.clone();
-            let mut faces = vec![face_id];
-            let mut traces = Vec::with_capacity(ordered.len());
-            for (trace, parameters) in ordered.into_iter().zip(split_parameters) {
-                let segments = parameters
-                    .windows(2)
-                    .map(|range| trace.intersection.trimmed_interval(&range[0], &range[1]))
-                    .collect::<Result<Vec<_>, _>>()?;
-                let mut splits = Vec::with_capacity(segments.len());
-                let mut snapshots = Vec::with_capacity(segments.len());
+            let mut faces = geometry_vec([face_id])?;
+            // Every original trace has one record, even when several
+            // records share one edit or one trace needs several cuts.
+            let mut traces = reserved_geometry_buffer(curves.len())?;
+            for (index, (trace, parameters)) in ordered.iter().zip(split_parameters).enumerate() {
+                if deferred[index] {
+                    continue;
+                }
+                let mut segments = reserved_geometry_buffer(parameters.len() - 1)?;
+                for range in parameters.windows(2) {
+                    segments.push(trace.intersection.trimmed_interval(&range[0], &range[1])?);
+                }
+                let mut splits = reserved_geometry_buffer(segments.len())?;
+                let mut snapshots = reserved_geometry_buffer(segments.len())?;
                 let whole_closed_trace = if segments.len() == 1 {
                     let (start, end) = retained_curve_endpoints(segments[0].curve())?;
                     start.coincides_with(&end)?
@@ -333,7 +349,7 @@ impl ArenaModel {
                     let mut candidates = Vec::new();
                     for (index, candidate) in faces.iter().copied().enumerate() {
                         match staged.split_face_by_surface_curve(candidate, segment, operand) {
-                            Ok(result) => candidates.push((index, result)),
+                            Ok(result) => push_geometry(&mut candidates, (index, result))?,
                             Err(TopologyEditError::ClosedFaceSplitNotInMaterial { .. }) => {}
                             Err(error) => return Err(error),
                         }
@@ -358,6 +374,7 @@ impl ArenaModel {
                     snapshots.push((staged.clone(), next.clone()));
                     staged = next;
                     faces[face_index] = split.first_face();
+                    reserve_geometry_slot(&mut faces)?;
                     faces.insert(face_index + 1, split.second_face());
                     splits.push(split);
                 }
@@ -365,166 +382,99 @@ impl ArenaModel {
                     if whole_closed_trace {
                         break;
                     }
-                    let curve = segment.curve();
-                    let (start, end) = retained_curve_endpoints(curve)?;
-                    let mut candidates = Vec::new();
-                    for (index, candidate) in faces.iter().copied().enumerate() {
-                        let start_location = staged.locate_surface_curve_split_endpoint(
-                            candidate,
-                            Endpoint::Start,
-                            &start,
-                            segment,
-                            operand,
-                        );
-                        let end_location = staged.locate_surface_curve_split_endpoint(
-                            candidate,
-                            Endpoint::End,
-                            &end,
-                            segment,
-                            operand,
-                        );
-                        if endpoints_attach(start_location, end_location)? {
-                            push_geometry(&mut candidates, (index, candidate))?;
-                        }
-                    }
-                    if candidates.len() > 1 {
-                        let midpoint = ((curve.domain().represented_start()?
-                            + curve.domain().represented_end()?)
-                            / Real::from(2))
-                        .map_err(GeometryError::Numeric)?;
-                        let witness = segment.pcurve(operand).point_at(&midpoint.into())?;
-                        let mut interior_candidates = reserved_geometry_buffer(candidates.len())?;
-                        for (index, candidate) in candidates {
-                            match staged.classify_surface_parameter_on_face(candidate, &witness)? {
-                                Classification::Decided(ContourPointLocation::Inside) => {
-                                    interior_candidates.push((index, candidate));
-                                }
-                                Classification::Decided(ContourPointLocation::Outside) => {}
-                                Classification::Decided(ContourPointLocation::Boundary) => {
-                                    return Err(TopologyEditError::FaceSplitTraceAmbiguous {
-                                        face: face_id,
-                                        trace: trace.source_index,
-                                        segment: segment_index,
-                                    });
-                                }
-                                Classification::Uncertain(reason) => {
-                                    return Err(GeometryError::PlanarClassificationUnresolved(
-                                        reason,
-                                    )
-                                    .into());
-                                }
-                            }
-                        }
-                        candidates = interior_candidates;
-                    }
-                    let (face_index, candidate) = match candidates.as_slice() {
-                        [(index, candidate)] => (*index, *candidate),
-                        [] => {
-                            return Err(TopologyEditError::FaceSplitTraceNotInSingleRegion {
-                                face: face_id,
-                                trace: trace.source_index,
-                                segment: segment_index,
-                            });
-                        }
-                        _ => {
-                            return Err(TopologyEditError::FaceSplitTraceAmbiguous {
-                                face: face_id,
-                                trace: trace.source_index,
-                                segment: segment_index,
-                            });
-                        }
-                    };
+                    let ends = retained_curve_endpoints(segment.curve())?;
+                    let (face_index, candidate) = staged.open_partition_face(
+                        face_id,
+                        &faces,
+                        (trace.source_index, segment_index),
+                        std::slice::from_ref(segment),
+                        std::slice::from_ref(&ends),
+                        operand,
+                    )?;
                     let (next, split) =
                         staged.split_face_by_surface_curve(candidate, segment, operand)?;
                     snapshots.push((staged.clone(), next.clone()));
                     staged = next;
                     faces[face_index] = split.first_face();
+                    reserve_geometry_slot(&mut faces)?;
                     faces.insert(face_index + 1, split.second_face());
                     splits.push(split);
                 }
+                let mut curves = reserved_geometry_buffer(segments.len())?;
+                curves.extend(segments.into_iter().map(|segment| segment.curve().clone()));
                 traces.push(ArenaFaceTracePartition {
                     source_index: trace.source_index,
-                    segments: segments
-                        .into_iter()
-                        .map(|segment| segment.curve().clone())
-                        .collect(),
+                    segments: curves,
                     splits,
                     boundary: None,
                     snapshots,
                 });
             }
             for chain in open_chains {
-                let pieces = chain
-                    .iter()
-                    .map(|trace| trace.intersection.clone())
-                    .collect::<Vec<_>>();
+                let mut pieces = reserved_geometry_buffer(chain.len())?;
+                pieces.extend(
+                    chain
+                        .iter()
+                        .map(|&index| ordered[index].intersection.clone()),
+                );
                 let (oriented, ends) =
                     staged.orient_surface_curve_chain(face_id, &pieces, operand)?;
-                let mut candidates = Vec::new();
-                for (index, candidate) in faces.iter().copied().enumerate() {
-                    let start = staged.locate_surface_curve_split_endpoint(
-                        candidate,
-                        Endpoint::Start,
-                        &ends[0].0,
-                        &oriented[0],
-                        operand,
-                    );
-                    let end = staged.locate_surface_curve_split_endpoint(
-                        candidate,
-                        Endpoint::End,
-                        &ends[ends.len() - 1].1,
-                        &oriented[oriented.len() - 1],
-                        operand,
-                    );
-                    if endpoints_attach(start, end)? {
-                        push_geometry(&mut candidates, (index, candidate))?;
-                    }
+                let (face_index, candidate) = staged.open_partition_face(
+                    face_id,
+                    &faces,
+                    (ordered[chain[0]].source_index, 0),
+                    &oriented,
+                    &ends,
+                    operand,
+                )?;
+                // A prior chain can expose both ends of one remaining
+                // segment. Its evidence is a single cut in that revision.
+                if let [piece] = pieces.as_slice() {
+                    let (next, split) =
+                        staged.split_face_by_surface_curve(candidate, piece, operand)?;
+                    faces[face_index] = split.first_face();
+                    reserve_geometry_slot(&mut faces)?;
+                    faces.insert(face_index + 1, split.second_face());
+                    traces.push(ArenaFaceTracePartition::single(
+                        &ordered[chain[0]],
+                        split,
+                        staged,
+                        next.clone(),
+                    )?);
+                    staged = next;
+                    continue;
                 }
-                let [(face_index, candidate)] = candidates.as_slice() else {
-                    return Err(if candidates.is_empty() {
-                        TopologyEditError::FaceSplitTraceNotInSingleRegion {
-                            face: face_id,
-                            trace: chain[0].source_index,
-                            segment: 0,
-                        }
-                    } else {
-                        TopologyEditError::FaceSplitTraceAmbiguous {
-                            face: face_id,
-                            trace: chain[0].source_index,
-                            segment: 0,
-                        }
-                    });
-                };
                 let (next, split) =
-                    staged.split_face_by_surface_curve_chain(*candidate, &pieces, operand)?;
+                    staged.split_face_by_surface_curve_chain(candidate, &pieces, operand)?;
                 let shared_split = Arc::new(split);
-                for (chain_index, trace) in chain.iter().enumerate() {
-                    traces.push(ArenaFaceTracePartition {
-                        source_index: trace.source_index,
-                        segments: vec![trace.intersection.curve().clone()],
-                        splits: vec![ArenaSurfaceCurveFaceSplit::ChainMember(
-                            ArenaChainMemberCurveSplit {
-                                chain_index,
-                                chain: shared_split.clone(),
-                            },
-                        )],
-                        boundary: None,
-                        snapshots: vec![(staged.clone(), next.clone())],
-                    });
+                for (chain_index, &index) in chain.iter().enumerate() {
+                    let trace = &ordered[index];
+                    traces.push(ArenaFaceTracePartition::single(
+                        trace,
+                        ArenaSurfaceCurveFaceSplit::ChainMember(ArenaChainMemberCurveSplit {
+                            chain_index,
+                            chain: shared_split.clone(),
+                        }),
+                        staged.clone(),
+                        next.clone(),
+                    )?);
                 }
-                faces[*face_index] = shared_split.face.first_face;
-                faces.insert(*face_index + 1, shared_split.face.second_face);
+                faces[face_index] = shared_split.face.first_face;
+                reserve_geometry_slot(&mut faces)?;
+                faces.insert(face_index + 1, shared_split.face.second_face);
                 staged = next;
             }
             for chain in loops {
-                let pieces = chain
-                    .iter()
-                    .map(|trace| trace.intersection.clone())
-                    .collect::<Vec<_>>();
+                let mut pieces = reserved_geometry_buffer(chain.len())?;
+                pieces.extend(
+                    chain
+                        .iter()
+                        .map(|&index| ordered[index].intersection.clone()),
+                );
                 let mut accepted = Vec::new();
                 for candidate in faces.iter().copied() {
                     match staged.split_face_by_surface_curve_loop(candidate, &pieces, operand) {
-                        Ok(result) => accepted.push(result),
+                        Ok(result) => push_geometry(&mut accepted, result)?,
                         Err(TopologyEditError::ClosedFaceSplitNotInMaterial { .. }) => {}
                         Err(error) => return Err(error),
                     }
@@ -533,33 +483,31 @@ impl ArenaModel {
                     if candidates.is_empty() {
                         TopologyEditError::FaceSplitTraceNotInSingleRegion {
                             face: face_id,
-                            trace: chain[0].source_index,
+                            trace: ordered[chain[0]].source_index,
                             segment: 0,
                         }
                     } else {
                         TopologyEditError::FaceSplitTraceAmbiguous {
                             face: face_id,
-                            trace: chain[0].source_index,
+                            trace: ordered[chain[0]].source_index,
                             segment: 0,
                         }
                     }
                 })?;
                 let split = Arc::new(split);
-                for (loop_index, trace) in chain.iter().enumerate() {
-                    traces.push(ArenaFaceTracePartition {
-                        source_index: trace.source_index,
-                        segments: vec![trace.intersection.curve().clone()],
-                        splits: vec![ArenaSurfaceCurveFaceSplit::LoopMember(
-                            ArenaLoopMemberCurveSplit {
-                                loop_index,
-                                face: split.clone(),
-                            },
-                        )],
-                        boundary: None,
-                        snapshots: vec![(staged.clone(), next.clone())],
-                    });
+                for (loop_index, &index) in chain.iter().enumerate() {
+                    let trace = &ordered[index];
+                    traces.push(ArenaFaceTracePartition::single(
+                        trace,
+                        ArenaSurfaceCurveFaceSplit::LoopMember(ArenaLoopMemberCurveSplit {
+                            loop_index,
+                            face: split.clone(),
+                        }),
+                        staged.clone(),
+                        next.clone(),
+                    )?);
                 }
-                faces.push(split.second_face);
+                push_geometry(&mut faces, split.second_face)?;
                 staged = next;
             }
             traces.extend(boundary_traces);
@@ -572,6 +520,89 @@ impl ArenaModel {
                 },
             ))
         })
+    }
+
+    /// Locate a nonempty oriented path among current descendants. Both
+    /// endpoints must attach. If several faces share them, use the first
+    /// interior junction, or the parameter midpoint of a single segment,
+    /// in the selected chart. A boundary witness leaves the choice
+    /// ambiguous. Full validation still checks the entire proposed cut.
+    fn open_partition_face(
+        &self,
+        face_id: FaceId,
+        faces: &[FaceId],
+        (source_index, segment_index): (usize, usize),
+        pieces: &[SurfaceIntersectionCurve],
+        ends: &[(GeometricPoint3, GeometricPoint3)],
+        operand: SurfaceIntersectionOperand,
+    ) -> Result<(usize, FaceId), TopologyEditError> {
+        let first = &pieces[0];
+        let last = &pieces[pieces.len() - 1];
+        let mut candidates = Vec::new();
+        for (index, candidate) in faces.iter().copied().enumerate() {
+            let start_location = self.locate_surface_curve_split_endpoint(
+                candidate,
+                Endpoint::Start,
+                &ends[0].0,
+                first,
+                operand,
+            );
+            let end_location = self.locate_surface_curve_split_endpoint(
+                candidate,
+                Endpoint::End,
+                &ends[ends.len() - 1].1,
+                last,
+                operand,
+            );
+            if endpoints_attach(start_location, end_location)? {
+                push_geometry(&mut candidates, (index, candidate))?;
+            }
+        }
+        if candidates.len() > 1 {
+            let curve = first.curve();
+            let witness = if pieces.len() == 1 {
+                let midpoint = ((curve.domain().represented_start()?
+                    + curve.domain().represented_end()?)
+                    / Real::from(2))
+                .map_err(GeometryError::Numeric)?;
+                first.pcurve(operand).point_at(&midpoint.into())?
+            } else {
+                first.pcurve(operand).point_at(curve.domain().end())?
+            };
+            let mut interior_candidates = reserved_geometry_buffer(candidates.len())?;
+            for (index, candidate) in candidates {
+                match self.classify_surface_parameter_on_face(candidate, &witness)? {
+                    Classification::Decided(ContourPointLocation::Inside) => {
+                        interior_candidates.push((index, candidate));
+                    }
+                    Classification::Decided(ContourPointLocation::Outside) => {}
+                    Classification::Decided(ContourPointLocation::Boundary) => {
+                        return Err(TopologyEditError::FaceSplitTraceAmbiguous {
+                            face: face_id,
+                            trace: source_index,
+                            segment: segment_index,
+                        });
+                    }
+                    Classification::Uncertain(reason) => {
+                        return Err(GeometryError::PlanarClassificationUnresolved(reason).into());
+                    }
+                }
+            }
+            candidates = interior_candidates;
+        }
+        match candidates.as_slice() {
+            [(index, candidate)] => Ok((*index, *candidate)),
+            [] => Err(TopologyEditError::FaceSplitTraceNotInSingleRegion {
+                face: face_id,
+                trace: source_index,
+                segment: segment_index,
+            }),
+            _ => Err(TopologyEditError::FaceSplitTraceAmbiguous {
+                face: face_id,
+                trace: source_index,
+                segment: segment_index,
+            }),
+        }
     }
 
     /// Deterministically partitions one planar face by exact line fragments.
@@ -1316,125 +1347,4 @@ impl ArenaModel {
             },
         )))
     }
-}
-
-/// Maximal unbranched open chains among uncrossed traces. Every joining
-/// vertex must have exactly one continuation; a branch is not an invitation
-/// to choose a path. Closed components are handled by the loop census.
-fn open_trace_chains(adjacency: &[[Vec<usize>; 2]], candidates: &[usize]) -> Vec<Vec<usize>> {
-    // These incidences were proved by the complete original pcurve-pair
-    // contacts. Keep them instead of rediscovering unrelated 3D point fields.
-    let adjacency = adjacency
-        .iter()
-        .map(|sides| {
-            sides.clone().map(|neighbors| {
-                neighbors
-                    .into_iter()
-                    .filter(|index| candidates.contains(index))
-                    .collect::<Vec<_>>()
-            })
-        })
-        .collect::<Vec<_>>();
-    let mut used = vec![false; adjacency.len()];
-    let mut result = Vec::new();
-    for &start in candidates {
-        if used[start] || !adjacency[start].iter().any(Vec::is_empty) {
-            continue;
-        }
-        let mut chain = vec![start];
-        let mut previous = None;
-        let mut current = start;
-        loop {
-            if adjacency[current].iter().any(|side| side.len() > 1) {
-                break;
-            }
-            let next = adjacency[current]
-                .iter()
-                .flatten()
-                .copied()
-                .find(|next| Some(*next) != previous);
-            let Some(next) = next else {
-                if chain.len() > 1 {
-                    for index in &chain {
-                        used[*index] = true;
-                    }
-                    result.push(chain);
-                }
-                break;
-            };
-            if used[next] || chain.contains(&next) {
-                break;
-            }
-            chain.push(next);
-            previous = Some(current);
-            current = next;
-        }
-    }
-    result
-}
-
-/// Walk exact spatial endpoints in candidate order. A loop edit must
-/// lie inside a descendant. Exclude pieces meeting an existing boundary
-/// or a cut that will become one before deferred chains run. They remain
-/// eligible for individual cuts and open chains. At other junctions the
-/// first unused match wins and loop validation can still reject the walk.
-fn closed_trace_chains(
-    traces: &[OrderedSurfaceCurveTrace],
-    candidates: &[usize],
-    boundary_junctions: &[[bool; 2]],
-) -> Result<Vec<Vec<usize>>, TopologyEditError> {
-    let ends = traces
-        .iter()
-        .map(|trace| retained_curve_endpoints(trace.intersection.curve()))
-        .collect::<Result<Vec<_>, GeometryError>>()?;
-    let equal = |a: &GeometricPoint3, b: &GeometricPoint3| -> Result<bool, TopologyEditError> {
-        Ok(a.coincides_with(b)?)
-    };
-    let mut used = vec![false; traces.len()];
-    let mut chains = Vec::new();
-    let interior = candidates
-        .iter()
-        .copied()
-        .filter(|&index| !boundary_junctions[index].contains(&true));
-    for first in interior.clone() {
-        if used[first] {
-            continue;
-        }
-        let mut chain = vec![first];
-        let mut tail = ends[first].1.clone();
-        let mut closed = false;
-        loop {
-            if chain.len() >= 2 && equal(&tail, &ends[first].0)? {
-                closed = true;
-                break;
-            }
-            let mut next = None;
-            for index in interior.clone() {
-                if used[index] || chain.contains(&index) {
-                    continue;
-                }
-                let (start, end) = &ends[index];
-                if equal(start, &tail)? {
-                    next = Some((index, end.clone()));
-                    break;
-                }
-                if equal(end, &tail)? {
-                    next = Some((index, start.clone()));
-                    break;
-                }
-            }
-            let Some((index, new_tail)) = next else {
-                break;
-            };
-            chain.push(index);
-            tail = new_tail;
-        }
-        if closed {
-            for index in &chain {
-                used[*index] = true;
-            }
-            chains.push(chain);
-        }
-    }
-    Ok(chains)
 }

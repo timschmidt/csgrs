@@ -50233,6 +50233,76 @@ Local evidence branch `rustdoc-boundary-junction-loops-20261222` at
 `1ba48580f5229f3151fde75626d5b7bf6510325d` retains `docs/evidence/2026-12-22-boundary-junction-loops`
 (80 files, 1,840,716 bytes, digest `0c98fecc6664149ab08051ce40adad340daf3586d770ad1c49fd0da52c1a489e`).
 
+## Branched surface partitions (22 December 2026)
+
+At `6d72b7f15`, paths sharing both anchors failed as ambiguous
+and branched cuts failed to find a single descendant. Reviewed the
+retained contact pass, ordering and partition records in
+`crates/hyperbrep/src/topology/edit/partition.rs` against endpoint
+orientation in `crates/hyperbrep/src/topology/edit/surface_loop.rs`.
+Checked the public contract in `crates/hyperbrep/src/ownership/changes.rs`
+and the new and extended cases in
+`crates/hyperbrep/src/topology/edit/boundary/tests.rs`.
+This pass concerns P4–P6, P8–P10, P13–P20, P30 and P35–P37.
+
+Reviewed both walks in
+`crates/hyperbrep/src/topology/edit/partition/chains.rs`.
+The closed walk excludes branch points before following spatial
+endpoints. The open walk keeps both incident end indices and searches
+from the first available piece to an exposed end in breadth-first
+order. Subsequent paths can meet the planned cuts. Each edit must
+still attach to a validated descendant. When two faces share a
+chain's anchors, classify its first internal junction in the selected
+chart. Keep the existing midpoint test for single segments.
+The search does not backtrack over path orders or solve arbitrary
+networks detached from the boundary.
+
+Checked ordered insertion in `crates/hyperbrep/src/topology/helpers.rs`
+and growth in `crates/hyperbrep/src/reservation.rs`. A simulated
+refusal at the third crossing parameter missed the old unchecked
+insertion. The new slot check also protects descendant insertions.
+Denied trace, contact, path, parameter, face, split, boundary proof
+and snapshot storage. Checked explicit exhaustion, unchanged source
+and retry. The dangling arm failed even though a subset could split
+the face. These checks cover selected reservations. They do not
+bound all allocations, proof work or retained revisions.
+
+Six new layouts cover two and three paths with shared anchors, four
+rays, adjacent three-way junctions, a square joined to the rim by
+spokes and a quadratic Bézier arm. Checked separate shared edges
+with opposite uses, exact areas, distinct face witnesses and native
+replay in both directions. The curved arm adds four units of area
+below it and changes the owner of (2, 5) relative to its chord.
+Public plane and extrusion clients reproduced all six failures and
+then completed 24 cases over direction and ambient policy. A fresh
+process validated those archives and 12 polygon controls. The controls
+and 16 line and bridge cases kept their bytes and dispatch counts.
+See the [measurements](feature-tradeoffs.md#branched-surface-partitions-22-december-2026).
+
+Passed 93 focused native tests, 33 without defaults, 60 on WASI,
+120 HyperBREP and six HyperBREP IO release integration tests and
+nine doctests. Formatting, all-feature library and test Clippy,
+scope, register, property, field and evidence checks passed. The
+first scope run caught the pending migration digest update. Repeated
+it after reviewing the new entries.
+
+Warning-denied public and private Rustdoc builds passed with all
+features and without defaults. Link checks covered 427 and 399 public
+pages. Checked 1,638 and 1,609 local fields respectively. Verified
+1,210 derived methods on 503 private pages and 404
+on 159 public pages. The final executable list included two additional
+cases since the first listing. All 482 registered unit tests had prose
+after expansion. The test inventory included all 16 source paths
+absent from the library. Only derived members lacked JSON prose
+(867 library, 871 test). The hidden test view still lacks prose on
+61 equality field checks. Verified the supplemental descriptions
+separately. The inventory and targeted runs leave the wider semantic
+audit open.
+
+Local evidence branch `rustdoc-branched-surface-partitions-20261222` at
+`78f97e71d383029a6d4a18918c7a148e5f45c6d8` retains `docs/evidence/2026-12-22-branched-surface-partitions`
+(98 files, 2,194,289 bytes, digest `f822d2f2d0f7e550c242f06af271a49e7f988c6ceb2959620bf0cffc3f5e44e0`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -50248,20 +50318,19 @@ Beyond the two-hole revolution tests, check disconnected angular
 spans at a common profile level and shifted seams on curved meridians.
 Follow the remaining direct conversions to unresolved trims in
 `crates/hyperbrep/src/boolean_kernel.rs` through graph aggregation.
-Check ambiguous interior continuations in the greedy
-closed-chain walk in `crates/hyperbrep/src/topology/edit/partition.rs`.
-Review mixed branches through the open-chain adjacency filter and
-allocation of the remaining incidence tables, boundary paths and
-shared topology. Check the cyclic paths and chain arrays in
-`crates/hyperbrep/src/topology/edit/face.rs`. Account for cloning
-and growing staged arenas separately from scratch storage.
+Check interior networks without rim anchors, coincident spatial
+points on different charts, and cuts combining interior crossings
+with endpoint branches. Review the cyclic paths and chain arrays in
+`crates/hyperbrep/src/topology/edit/face.rs`. Account for shared
+topology, cloned revisions and growing staged arenas separately
+from scratch storage.
 Check the temporary vectors in exterior winding probes and the
 algebraic ray control subdivision buffers. Follow resource refusals
 from `retained_loop_query_bounds` during algebraic point location
 in `crates/hypercurve/src/bezier_region/point_location.rs`.
-Check the trace and segment vectors
-in `crates/hyperbrep/src/topology/edit/partition.rs` for reservation
-failure before and after collecting boundary proofs. In Hypercurve,
+Review the separate planar line partition buffers in
+`crates/hyperbrep/src/topology/edit/partition.rs` and boundary
+coverage in the presence of bridge cycles. In Hypercurve,
 trace signals on knots, weights and control coordinates through spline
 evaluation. Check interruption during range creation and scalar cuts on
 retained fragments. Compare the parameter contracts of represented

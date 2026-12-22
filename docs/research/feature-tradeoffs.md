@@ -14,6 +14,32 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Branched surface partitions (22 December 2026)
+
+Keep the [interior junction changes](rustdoc-audit.md#branched-surface-partitions-22-december-2026).
+Six new partitions succeeded under both ambient policies and
+directions. The 28 previously successful comparisons retained
+certified results, archive bytes and dispatch counts. Relative
+to `6d72b7f15`, the linked development client shrank by 3,224
+bytes and the all-feature unit executable grew by 86,936 bytes.
+Reusing trace indices reduced requested bytes on the inner, rim
+and subdivided diamonds by 10,760, 16,528 and 24,872 respectively
+in the forward strict run. The four-spoke example requested
+523,100 bytes across 2,956 allocations. Peak use remains unmeasured.
+
+| Warm edit | Previous median (µs) | Current median (µs) |
+| --- | ---: | ---: |
+| Straight | 380.68 | 383.84 |
+| Crossing | 1,114.52 | 1,126.55 |
+| Two bridges | 608.09 | 616.13 |
+| Three bridges | 1,093.31 | 1,116.81 |
+
+Each median pools 48 groups of 20 validated edits pinned to one
+CPU during concurrent builds. Serialization and replay ran separately.
+Recheck the higher medians and linked size at the next release.
+Measure longer branched paths separately as the searches repeat
+and snapshots retain successive model revisions.
+
 ### Boundary junction loops (22 December 2026)
 
 Keep the [boundary junction change](rustdoc-audit.md#boundary-junction-loops-22-december-2026).
