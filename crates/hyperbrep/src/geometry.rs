@@ -977,6 +977,19 @@ impl Curve3 {
         )
     }
 
+    /// Sufficient proof that a point has at most one visit in the open
+    /// parameter interval. Lines and translations have nonzero displacement.
+    /// Regular angular carriers span at most one turn, so only the closed
+    /// endpoints can coincide. An invertible affine image preserves this
+    /// property. Other families need a separate inverse or comparison.
+    pub(crate) fn has_unique_interior_visits(&self) -> bool {
+        match &self.data.geometry {
+            CurveGeometry3::Line(_) | CurveGeometry3::Translation(_) => true,
+            CurveGeometry3::AffineImage(image) => image.source.has_unique_interior_visits(),
+            _ => self.has_regular_angular_period(),
+        }
+    }
+
     /// Recognize a common parameter map by shared evidence or strict
     /// equality of native conic family, center, axes, radii, traversal
     /// sign and phase at parameter zero. Compare the unwrapped phase
@@ -985,6 +998,7 @@ impl Curve3 {
     ///
     /// Only a positive result permits transferring a visit. Check the
     /// target domain separately, including both ends at a periodic seam.
+    /// A transferred visit alone cannot exclude other preimages on a retrace.
     /// A negative result never proves distinct images or excludes a point.
     pub(crate) fn has_certified_same_parameterization(&self, other: &Self) -> bool {
         if self.shares_parameterization(other) {

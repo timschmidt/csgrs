@@ -565,8 +565,13 @@ impl SolidIntersectionGraph {
             .and_then(|data| FaceSelection::from_parts(&self.second, data))
     }
     /// Select both operands, split shared edges at retained visits and
-    /// assemble validated solids, possibly empty. Unresolved ownership,
-    /// failed transfers or uncertified shell nesting block publication.
+    /// assemble validated solids, possibly empty. On a retraced edge,
+    /// one endpoint can require several cuts. Even a known parameter
+    /// can require an inverse query to find the other visits. A continuous
+    /// interval of visits inside the trim returns
+    /// [`GeometryError::UnsupportedIntersection`].
+    /// Inverse failures, unresolved ownership, failed transfers and
+    /// uncertified shell nesting also block publication.
     /// Refused storage for retained visits or ordered cuts propagates as
     /// numeric exhaustion through the geometry error. All edits use staged
     /// revisions and leave the graph intact for retry.

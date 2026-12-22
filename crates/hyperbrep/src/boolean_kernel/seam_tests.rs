@@ -1499,3 +1499,145 @@ fn planar_face_union_query_retry() {
     }
     assert_eq!(solid.classify_point(&p(1, 1, 5)).unwrap(), Outside);
 }
+
+/// The lower extrusion edge visits the origin twice. Its first span
+/// has x = 2u − 1, its second has x = 5 − 4u. The UV wire is a rectangle.
+pub(crate) fn retraced_patch() -> (ArenaModel, FaceId, crate::EdgeId, [crate::Parameter; 2]) {
+    let profile = Curve3::nurbs(
+        1,
+        vec![p(-1, 0, 0), p(1, 0, 0), p(-3, 0, 0)],
+        vec![Real::one(); 3],
+        [0, 0, 1, 2, 2].map(Real::from).into(),
+    )
+    .unwrap();
+    let (model, face) =
+        crate::construction::extrusion_patch(profile, Vector3::z(), 0.into(), 1.into()).unwrap();
+    let edge = model.edges().next().unwrap().0;
+    let visits = [(1, 2), (5, 4)]
+        .map(|(n, d)| crate::Parameter::from_real((Real::from(n) / Real::from(d)).unwrap()));
+    let curve = model.curve(model.edge(edge).unwrap().curve()).unwrap();
+    for visit in &visits {
+        assert!(
+            curve
+                .point_at(visit)
+                .unwrap()
+                .coincides_with(&Point3::origin().into())
+                .unwrap()
+        );
+    }
+    (model, face, edge, visits)
+}
+
+/// An endpoint donated by a later span must also split an earlier
+/// straight trim of the same spline at the other preimage.
+#[test]
+fn stitch_retraced_trim() {
+    let (model, _, edge, [first, second]) = retraced_patch();
+    let (mut model, _) = model.split_edge(edge, Real::one().into()).unwrap();
+    let curve = model
+        .curve(model.edge(edge).unwrap().curve())
+        .unwrap()
+        .clone();
+    let point = AtomicPoint {
+        point: Point3::origin().into(),
+        curve_parameters: vec![(curve, second)],
+    };
+    atomize_edge(&mut model, edge, &[point]).unwrap();
+    assert_eq!(
+        model
+            .edge(edge)
+            .unwrap()
+            .domain()
+            .end()
+            .compare(&first)
+            .unwrap(),
+        Ordering::Equal
+    );
+    let replay = crate::ImportedModel::from_json(
+        &model.to_json().unwrap(),
+        &crate::ArchiveLimits::default(),
+    )
+    .unwrap()
+    .validate()
+    .unwrap();
+    assert_eq!(replay.counts().edges, 6);
+}
+
+/// One in-trim witness cannot rule out a second in-trim visit. Check
+/// that both cuts survive and repeated evidence causes no extra split.
+#[test]
+fn stitch_retraced_visits() {
+    let (mut model, _, edge, visits) = retraced_patch();
+    let curve = model
+        .curve(model.edge(edge).unwrap().curve())
+        .unwrap()
+        .clone();
+    let point = AtomicPoint {
+        point: Point3::origin().into(),
+        curve_parameters: vec![(curve.clone(), visits[0].clone())],
+    };
+    let split = |model: &mut ArenaModel| atomize_edge(model, edge, std::slice::from_ref(&point));
+    let before = model.counts();
+    assert!(matches!(
+        crate::reservation::with_refused_reservation::<crate::Parameter, _>(1, || split(
+            &mut model
+        )),
+        Err(BooleanError::Geometry(GeometryError::Numeric(
+            hyperreal::Problem::Exhausted
+        )))
+    ));
+    assert_eq!(model.counts(), before);
+    split(&mut model).unwrap();
+    let mut ranges = model
+        .edges()
+        .filter(|(_, piece)| model.curve(piece.curve()).unwrap().shares_identity(&curve))
+        .map(|(_, piece)| piece.domain())
+        .collect::<Vec<_>>();
+    ranges.sort_by(|a, b| a.start().compare(b.start()).unwrap());
+    assert_eq!(ranges.len(), 3);
+    let [first, second] = visits;
+    for (piece, pair) in ranges
+        .iter()
+        .zip([Real::zero().into(), first, second, Real::from(2).into()].windows(2))
+    {
+        assert_eq!(piece.start().compare(&pair[0]).unwrap(), Ordering::Equal);
+        assert_eq!(piece.end().compare(&pair[1]).unwrap(), Ordering::Equal);
+    }
+}
+
+/// A constant span at the origin starts at u = 2. Its interval
+/// prevents finite subdivision there, but the first span still has
+/// an isolated cut at u = 1/2.
+#[test]
+fn stitch_retraced_plateau() {
+    let profile = Curve3::nurbs(
+        1,
+        vec![p(-1, 0, 0), p(1, 0, 0), p(0, 0, 0), p(0, 0, 0), p(-3, 0, 0)],
+        vec![Real::one(); 5],
+        [0, 0, 1, 2, 3, 4, 4].map(Real::from).into(),
+    )
+    .unwrap();
+    let (mut model, _) =
+        crate::construction::extrusion_patch(profile, Vector3::z(), 0.into(), 1.into()).unwrap();
+    let edge = model.edges().next().unwrap().0;
+    let curve = model
+        .curve(model.edge(edge).unwrap().curve())
+        .unwrap()
+        .clone();
+    let points = [AtomicPoint {
+        point: Point3::origin().into(),
+        curve_parameters: vec![(curve, Real::from(2).into())],
+    }];
+    assert!(matches!(
+        atomize_edge(&mut model, edge, &points),
+        Err(BooleanError::Geometry(
+            GeometryError::UnsupportedIntersection
+        ))
+    ));
+    let (mut model, _) = model.split_edge(edge, Real::one().into()).unwrap();
+    atomize_edge(&mut model, edge, &points).unwrap();
+    assert_eq!(
+        model.edge(edge).unwrap().domain().end().try_real(),
+        Some(&(Real::one() / Real::from(2)).unwrap())
+    );
+}

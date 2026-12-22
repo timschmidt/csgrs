@@ -215,7 +215,9 @@ pub enum TopologyEditError {
         /// Endpoint with the mismatched image.
         endpoint: Endpoint,
     },
-    /// One curve endpoint has more than one strict outer-edge location.
+    /// A split endpoint has multiple boundary locations, including
+    /// distinct interior parameters on one edge. A unique incident vertex
+    /// takes precedence over interior visits.
     FaceSplitEndpointAmbiguous {
         /// Face being split.
         face: FaceId,
@@ -327,7 +329,7 @@ impl fmt::Display for TopologyEditError {
             Self::FaceSplitEndpointAmbiguous { face, endpoint } => {
                 write!(
                     formatter,
-                    "{endpoint:?} endpoint is ambiguous on face {face:?}'s outer boundary"
+                    "{endpoint:?} endpoint is ambiguous on the boundary of face {face:?}"
                 )
             }
             Self::ClosedFaceSplitNotInMaterial { face } => {

@@ -273,8 +273,9 @@ impl ArenaModel {
     }
 
     /// Match each contact against the original spatial carrier and current
-    /// trim. Prefer a unique boundary vertex, then a unique wire/edge hit
-    /// with its first split witness. Keep only the first owner of each
+    /// trim. Prefer a unique boundary vertex, then a unique wire, edge
+    /// and interior parameter. Repeated evidence for one visit retains
+    /// the first split witness. Keep only the first owner of each
     /// kind and whether a distinct owner was seen. Finish the comparisons
     /// even after ambiguity so an error still stops the edit. Reserve the
     /// witness only for a unique edge after excluding vertex hits.
@@ -286,9 +287,9 @@ impl ArenaModel {
         contacts: &[SurfaceIntersectionBoundaryContact],
     ) -> Result<(WireId, FaceSplitEndpointLocation), TopologyEditError> {
         let mut vertex = None;
-        let mut interior = None;
+        let mut interior: Option<(_, _, &SurfaceIntersectionBoundaryContact)> = None;
         let mut multiple_vertices = false;
-        let mut multiple_edges = false;
+        let mut multiple_visits = false;
         for &wire_id in wires {
             let wire = self.wire(wire_id).expect("validated face boundary wire");
             for use_id in wire.edge_uses() {
@@ -307,8 +308,14 @@ impl ArenaModel {
                             Ordering::Equal => edge.end,
                             Ordering::Less if start_order == Ordering::Greater => {
                                 let owner = (wire_id, edge_use.edge);
-                                let first = interior.get_or_insert((owner, *use_id, contact));
-                                multiple_edges |= first.0 != owner;
+                                if let Some((previous, _, first)) = interior {
+                                    multiple_visits |= previous != owner
+                                        || (!curve.has_unique_interior_visits()
+                                            && first.parameter().compare(contact.parameter())?
+                                                != Ordering::Equal);
+                                } else {
+                                    interior = Some((owner, *use_id, contact));
+                                }
                                 continue;
                             }
                             _ => continue,
@@ -319,7 +326,7 @@ impl ArenaModel {
                 }
             }
         }
-        if multiple_vertices || (vertex.is_none() && multiple_edges) {
+        if multiple_vertices || (vertex.is_none() && multiple_visits) {
             return Err(TopologyEditError::FaceSplitEndpointAmbiguous {
                 face: face_id,
                 endpoint,
@@ -439,4 +446,49 @@ fn retained_contact_owners() {
     assert!(
         matches!(find(&[]), Err(TopologyEditError::FaceSplitEndpointNotOnOuterBoundary { face: id, endpoint: Endpoint::Start }) if id==face)
     );
+}
+
+/// Two different parameters of one validated edge reach the same
+/// point. Their exact UV coordinates distinguish the split witnesses.
+#[cfg(test)]
+#[test]
+fn retained_contact_retraced_edge() {
+    let (model, face, edge, visits) = crate::boolean_kernel::seam_tests::retraced_patch();
+    let wire = model.face(face).unwrap().outer().unwrap();
+    let usage = model.wire(wire).unwrap().edge_uses()[0];
+    assert_eq!(model.edge_use(usage).unwrap().edge(), edge);
+    let curve = model.curve(model.edge(edge).unwrap().curve()).unwrap();
+    let mut contacts = visits.map(|parameter| {
+        let local = model.pcurve_parameter_at(usage, &parameter).unwrap();
+        let uv = model
+            .pcurve(model.edge_use(usage).unwrap().pcurve())
+            .unwrap()
+            .point_at(&local)
+            .unwrap();
+        SurfaceIntersectionBoundaryContact::new(
+            curve.clone(),
+            parameter,
+            None,
+            uv,
+            Point3::origin().into(),
+        )
+    });
+    let locate =
+        |hits: &[_]| model.locate_retained_contact_endpoint(face, Endpoint::Start, &[wire], hits);
+    for _ in 0..2 {
+        let repeated = [contacts[0].clone(), contacts[0].clone()];
+        let (_, FaceSplitEndpointLocation::Edge { parameter, .. }) = locate(&repeated).unwrap()
+        else {
+            panic!("one interior visit")
+        };
+        assert_eq!(
+            parameter.compare(contacts[0].parameter()).unwrap(),
+            Ordering::Equal
+        );
+        assert!(matches!(
+            locate(&contacts),
+            Err(TopologyEditError::FaceSplitEndpointAmbiguous { face: id, endpoint: Endpoint::Start }) if id == face
+        ));
+        contacts.reverse();
+    }
 }

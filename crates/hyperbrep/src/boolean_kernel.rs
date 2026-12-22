@@ -408,6 +408,11 @@ impl ArenaSolidIntersectionGraph {
 
     /// Partitions, selects, and identity-stitches all transferable result
     /// faces into validated connected solids.
+    ///
+    /// Matching parameter charts supply exact visits. Stitching also
+    /// searches for additional visits on potentially retraced edges.
+    /// An inverse failure or a continuous interval of visits inside
+    /// the trim stops the edit before any result is published.
     pub fn stitch_selected_faces(
         &self,
         operation: BooleanOperation,
@@ -1534,8 +1539,9 @@ fn push_atomic_point(
 }
 
 /// Split retained edges at strict interior visits from either operand. Reuse
-/// parameters on matching charts, otherwise query the curve for preimages. Refuse
-/// component sets and ignore absent or whole-domain locations. Lift angular visits to
+/// matching chart parameters first. Query the inverse when no chart
+/// matches or the carrier can revisit a point in its interior. Refuse
+/// continuous visits inside the trim. Lift native conic visits to
 /// every relevant turn before comparing cuts. Apply cuts from high to
 /// low so the original edge keeps the remaining lower interval. Discard
 /// the staged selection on a failed decision, reservation or edit.
@@ -1575,73 +1581,114 @@ fn atomize_selected_edges(
     }
     edge_ids.sort_unstable();
     for edge_id in edge_ids {
-        let edge = selection
-            .model
-            .edge(edge_id)
-            .expect("validated selected edge")
-            .clone();
-        let curve = selection
-            .model
-            .curve(edge.curve())
-            .expect("validated selected curve");
-        let mut cuts = Vec::new();
-        for point in points {
-            let mut parameters = Vec::new();
-            for (source, parameter) in &point.curve_parameters {
-                if source.has_certified_same_parameterization(curve) {
-                    push_geometry(&mut parameters, parameter.clone())?;
-                }
-            }
-            let parameters = if parameters.is_empty() {
-                let location = curve.parameters_of(&point.point)?;
-                match location {
-                    crate::CurveParameterLocation::Parameters(parameters) => parameters,
-                    crate::CurveParameterLocation::Components(_) => {
-                        return Err(GeometryError::UnsupportedIntersection.into());
-                    }
-                    _ => continue,
-                }
-            } else {
-                parameters
-            };
-            let parameters = if matches!(
-                curve.kind(),
-                crate::Curve3Kind::CircleArc | crate::Curve3Kind::EllipseArc
-            ) {
-                // A retained source preimage may use another turn of the same
-                // exact angular chart. Keep every equivalent target preimage
-                // before testing the edge interval; otherwise a coalesced arc
-                // crossing the seam can miss a required atomic subdivision.
-                let mut lifted = Vec::new();
-                for parameter in parameters {
-                    let visits = crate::geometry::angular_parameter_lifts(
-                        parameter
-                            .try_real()
-                            .ok_or(GeometryError::UnrepresentableParameter)?,
-                        &edge.domain().represented_domain()?,
-                    )?;
-                    for value in visits.values() {
-                        push_geometry(&mut lifted, crate::Parameter::from_real(value))?;
-                    }
-                }
-                lifted
-            } else {
-                parameters
-            };
-            for parameter in parameters {
-                if parameter.compare(edge.domain().start())? == Ordering::Greater
-                    && parameter.compare(edge.domain().end())? == Ordering::Less
-                {
-                    insert_descending_parameter(&mut cuts, parameter)?;
-                }
-            }
-        }
-        for cut in cuts {
-            let (model, _) = selection.model.split_edge(edge_id, cut)?;
-            selection.model = model;
-        }
+        atomize_edge(&mut selection.model, edge_id, points)?;
     }
     Ok(())
+}
+
+/// Collect strict interior cuts on one retained edge. Each high-to-low
+/// split keeps the original ID on the lower interval. The caller must
+/// discard the staged model if any comparison, allocation or split fails.
+fn atomize_edge(
+    model: &mut ArenaModel,
+    edge_id: crate::EdgeId,
+    points: &[AtomicPoint],
+) -> Result<(), BooleanError> {
+    let edge = model
+        .edge(edge_id)
+        .expect("validated selected edge")
+        .clone();
+    let curve = model.curve(edge.curve()).expect("validated selected curve");
+    let mut cuts = Vec::new();
+    let unique = curve.has_unique_interior_visits();
+    for point in points {
+        let mut parameters = Vec::new();
+        for (source, parameter) in &point.curve_parameters {
+            if source.has_certified_same_parameterization(curve) {
+                push_geometry(&mut parameters, parameter.clone())?;
+            }
+        }
+        if parameters.is_empty() || !unique {
+            // Keep donated representatives first on proved equality.
+            append_edge_visits(
+                &mut parameters,
+                curve.parameters_of(&point.point)?,
+                edge.domain(),
+            )?;
+        }
+        let parameters = if matches!(
+            curve.kind(),
+            crate::Curve3Kind::CircleArc | crate::Curve3Kind::EllipseArc
+        ) {
+            // A retained source preimage may use another turn of the same
+            // exact angular chart. Keep every equivalent target preimage
+            // before testing the edge interval; otherwise a coalesced arc
+            // crossing the seam can miss a required atomic subdivision.
+            let mut lifted = Vec::new();
+            for parameter in parameters {
+                let visits = crate::geometry::angular_parameter_lifts(
+                    parameter
+                        .try_real()
+                        .ok_or(GeometryError::UnrepresentableParameter)?,
+                    &edge.domain().represented_domain()?,
+                )?;
+                for value in visits.values() {
+                    push_geometry(&mut lifted, crate::Parameter::from_real(value))?;
+                }
+            }
+            lifted
+        } else {
+            parameters
+        };
+        for parameter in parameters {
+            if parameter.compare(edge.domain().start())? == Ordering::Greater
+                && parameter.compare(edge.domain().end())? == Ordering::Less
+            {
+                insert_descending_parameter(&mut cuts, parameter)?;
+            }
+        }
+    }
+    for cut in cuts {
+        let (split, _) = model.split_edge(edge_id, cut)?;
+        *model = split;
+    }
+    Ok(())
+}
+
+/// Append candidates for a finite edge split. Keep isolated visits for
+/// the caller's strict trim and equality tests. Clip mixed components
+/// first so a constant span elsewhere on the carrier cannot block a cut.
+/// An interval surviving the clip has no finite list of cuts. Discard
+/// the staged list on that error or on failed comparison or allocation.
+fn append_edge_visits(
+    parameters: &mut Vec<crate::Parameter>,
+    location: crate::CurveParameterLocation,
+    domain: &crate::ParameterRange,
+) -> Result<(), GeometryError> {
+    use crate::CurveParameterLocation;
+    match location {
+        CurveParameterLocation::None => Ok(()),
+        CurveParameterLocation::Parameters(visits) => append_geometry(parameters, visits),
+        CurveParameterLocation::EntireDomain => Err(GeometryError::UnsupportedIntersection),
+        CurveParameterLocation::Components(components) => {
+            let clip = hypercurve::CurveParameterRange2::try_new(
+                domain.start().curve_parameter(),
+                domain.end().curve_parameter(),
+            )?;
+            for component in components {
+                let Some(hit) =
+                    component.affine_image_restricted(&Real::one(), &Real::zero(), &clip)?
+                else {
+                    continue;
+                };
+                let hypercurve::CurveParameterSet2::Single(parameter) = hit.parameters()? else {
+                    return Err(GeometryError::UnsupportedIntersection);
+                };
+                push_geometry(parameters, parameter.into())?;
+            }
+            Ok(())
+        }
+    }
 }
 
 /// Insert a selected or scalar cut in descending order, preserving the existing

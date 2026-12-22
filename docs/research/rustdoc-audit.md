@@ -52269,6 +52269,61 @@ Local evidence branch `rustdoc-selected-contact-ownership-20261222` at
 `2b6b64eb2875796d0bde4c63e2de0e03f2b1d164` retains `docs/evidence/2026-12-22-selected-contact-ownership`
 (134 files, 15,270,118 bytes, digest `269e0285efe98d3ee260e891ff89fa64056eb6fc89a17fc92f722eb902e870ec`).
 
+## Retraced edge visits (22 December 2026)
+
+At `87c6fb450`, checked P6, P15, P19, P20 and P35 at the
+HyperBREP boundary between spatial inversion and edge subdivision.
+The open extrusion patch in
+`crates/hyperbrep/src/boolean_kernel/seam_tests.rs` validates a
+rectangular UV wire. Its lower degree-one NURBS has x = 2u − 1
+on [0,1] and x = 5 − 4u on [1,2]. Both 1/2 and 5/4 reach the
+origin. Isolating the existing single-edge loop reproduced a missed
+cut on [0,1] when a matching source supplied 5/4. The same patch
+also reproduced acceptance of the first of two different interior
+parameters during attachment. This is an open-face witness for the
+shared edge logic. It establishes no solid admission for a folded shell.
+
+Reviewed parameter identity in `crates/hyperbrep/src/geometry.rs`,
+angular sweep and affine restrictions, the inverse span handling in
+`crates/hyperbrep/src/geometry/location.rs` and the split consumer in
+`crates/hyperbrep/src/topology/edit/edge.rs`. Nonzero straight sweeps,
+regular angular carriers of at most one turn and their nonsingular
+affine images have at most one interior visit. Preserve native conic
+lifts. For other carriers, `crates/hyperbrep/src/boolean_kernel.rs`
+keeps matching representatives first and also asks for the inverse.
+Clip mixed components to the edge. A surviving interval blocks finite
+subdivision. A constant span elsewhere no longer hides a singleton.
+Propagate failed inversions and failed reservations. Document these
+limits in `crates/hyperbrep/src/ownership/boolean.rs`.
+
+In `crates/hyperbrep/src/topology/edit/attachment.rs` keep vertex
+priority. With no vertex, distinguish two supplied interior visits
+on one potentially retraced edge by exact parameter comparison.
+Document the ambiguity in `crates/hyperbrep/src/topology/error.rs`.
+Test both orders and repeated evidence, three exact subranges,
+mixed loci, allocation refusal followed by retry and trim replay.
+The [stitch measurements](feature-tradeoffs.md#retraced-edge-visits-22-december-2026)
+include the increased inverse work. Sphere and box partition
+archives, allocation rows and traces matched, as did the spatial
+contact probes and both graph orders.
+
+Passed 144 unit and 135 integration tests in debug and release,
+including the ownership child check, 17 units without defaults,
+nine doctests, 21 downstream I/O tests and 16 focused WASI cases.
+The first Rustdoc pass rejected a redundant explicit link. After
+correction, checked formatting, warning-denied Clippy on the library
+and tests, public and private Rustdoc with all features and without
+defaults, HTML, fields, links and all 583 expanded unit tests.
+Verified the companion for 61 hidden equality checks. Literal source
+coverage reached 99,059 of 100,806 declarations and all 1,254 block
+locals. Resolved 1,744 module entries to 1,440 files with inner
+prose and the remaining three to README inclusions. Repository-wide
+semantic review remains open. The owner waived the full workflows.
+
+Local evidence branch `rustdoc-retraced-edge-visits-20261222` at
+`51d998717ee9394fe84a8066b97bf2d4a6c3e341` retains `docs/evidence/2026-12-22-retraced-edge-visits`
+(94 files, 12,185,621 bytes, digest `3f19d24ee5c252b2dbea5bf7fce2969e1f07bb189dc1f61e1e18f777892896a8`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -52276,9 +52331,7 @@ Check private and generated bindings separately from the named item
 inventory.
 Follow conic fragment grouping in the Boolean kernel and the
 incident use, chart subdivision and expanded wire buffers in
-`crates/hyperbrep/src/topology/edit/edge.rs`. Check whether a
-validated boundary edge can carry distinct interior visits at one
-attachment point.
+`crates/hyperbrep/src/topology/edit/edge.rs`.
 Finish the line-by-line pass over embedded construction tests and
 check the cost of Sturm fallback as frame degree increases.
 Review fallback orientation diagnostics outside the certified ring
@@ -52286,9 +52339,10 @@ torus grid. Check longer spherical band chains and measure repeated
 cap validation for distinct spheres sharing a rim.
 Beyond the two-hole revolution tests, check disconnected angular
 spans at a common profile level and shifted seams on curved meridians.
-Check for additional visits on retraced nonconic curves when
-a matching source chart already supplies a preimage. Review
-spline decomposition storage and the shell assembly buffers.
+Check reservation failures in retained planar and tensor inverse
+queries and whether complete injectivity proofs can avoid repeated
+work on matching spline charts. Review spline decomposition storage
+and the shell assembly buffers.
 Follow traversal dependence through projected scalar extrema
 and overlapping shared edges. Check hash set storage in planar
 validation, convex group arrays and the vertex and bounds buffers

@@ -14,6 +14,25 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Retraced edge visits (22 December 2026)
+
+Keep [complete visit checks](rustdoc-audit.md#retraced-edge-visits-22-december-2026)
+for stitching and distinct split witnesses for attachment. In the
+contained prism with a weighted quadratic NURBS edge, the exact
+volume stayed 48. Model archives matched on both policies. Finding
+additional preimages raised warm exact rational comparisons from
+1,601 to 1,671. The first and second calls each added 108 allocation
+requests and 29,248 requested bytes. Peak and net requested growth
+matched. The development stitch executable grew by 3,720 bytes.
+
+During concurrent builds, alternating pairs on CPU 17 gave median
+changes of +3.30% and +26.32% over eight warm samples per policy,
+then −22.67% and −19.82% over 64. After compilation, 128 samples
+per policy gave −0.26% and −0.10%. These results support no speed
+claim. Shipped size, stack and RSS remain unmeasured. Reconsider
+the cost with a reusable proof of injectivity for complete spline
+charts. A matching parameter alone cannot establish uniqueness.
+
 ### Selected contact ownership (22 December 2026)
 
 Keep [checked attachment](rustdoc-audit.md#selected-contact-ownership-22-december-2026).
