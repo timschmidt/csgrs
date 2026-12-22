@@ -14,6 +14,39 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Planar partition provenance (22 December 2026)
+
+Keep the [line partition fixes](rustdoc-audit.md#planar-partition-provenance-22-december-2026).
+Eight additional line networks complete in both directions under
+both ambient policies. The straight, crossing, bridge and rim
+controls retained their archive bytes relative to `3521c79cc`.
+The linked development caller grew 8,328 bytes and the all-feature
+unit executable grew 132,664 bytes. Recheck linked size at release.
+
+| Warm edit | Previous median (µs) | Current median (µs) | Change in requested bytes |
+| --- | ---: | ---: | ---: |
+| Straight | 387.57 | 382.15 | −128 |
+| Crossing | 1,134.83 | 1,118.01 | −272 |
+| Two bridges | 614.81 | 608.81 | −1,432 |
+| Three bridges | 1,114.29 | 1,098.81 | −5,808 |
+
+Each median pools 48 groups of 20 validated edits pinned to one CPU
+after the builds finished. During concurrent compilation the two
+bridge medians were 659.13 and 859.98 µs, in the opposite order.
+Serialization and replay ran separately. Byte deltas cover the
+forward strict call. Peak memory and a general speedup remain
+unmeasured. A failed attachment can require planning again from the
+source. Four cuts followed by four rays required 8,766 allocation
+requests totaling 1,784,052 bytes for the warm forward strict edit.
+
+The new plane proof computes one normal and checks two endpoints
+per bridge. Recording that proof independently accounts for all
+66 and 92 additional dispatch events on the two bridge workloads.
+Straight and crossing counts matched. The rim control matched when
+run first in each process. Running the newly supported interior loop
+first changed subsequent rational cache paths. The ownership test
+pins strict rational comparison counts for each direction separately.
+
 ### Branched surface partitions (22 December 2026)
 
 Keep the [interior junction changes](rustdoc-audit.md#branched-surface-partitions-22-december-2026).

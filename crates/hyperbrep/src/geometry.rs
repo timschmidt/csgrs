@@ -6599,7 +6599,7 @@ fn swapped_curve_intersection(
 
 /// Check incidence of each affine control with a plane of known nonzero
 /// normal. A nonzero residual excludes the net. Undecided signs propagate.
-fn controls_in_plane<'a>(
+pub(crate) fn controls_in_plane<'a>(
     controls: impl IntoIterator<Item = &'a Point3>,
     origin: &Point3,
     normal: &Vector3,

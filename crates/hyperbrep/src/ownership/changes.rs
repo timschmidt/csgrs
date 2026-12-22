@@ -779,6 +779,17 @@ impl<'a> ClosedSurfaceCurveFaceSplitRef<'a> {
     }
 }
 
+/// Revisions that own one input trace's evidence. A covered trace
+/// borrows its wire uses from the proof revision. An interior trace
+/// can span multiple edits with distinct before and after revisions.
+#[derive(Clone, Debug)]
+struct TraceRevisions {
+    /// One pair in the same order as the trace's split records.
+    snapshots: Vec<(Model, Model)>,
+    /// Owner of the overlap records for a boundary-covered trace.
+    boundary: Option<Model>,
+}
+
 /// A face partition with its final descendants and the history of individual trace edits.
 #[derive(Clone, Debug)]
 pub struct FacePartition {
@@ -788,51 +799,45 @@ pub struct FacePartition {
     source: Model,
     /// Source face, final face slots and ordered trace records with their spatial pieces.
     data: ArenaFacePartition,
-    /// Before and after snapshots indexed by trace and then by split step.
-    trace_models: Vec<Vec<(Model, Model)>>,
-    /// Proof revision for each boundary-covered trace, in trace order.
-    boundary_models: Vec<Option<Model>>,
+    /// One entry per input trace in partition order.
+    revisions: Vec<TraceRevisions>,
 }
 
 impl FacePartition {
-    /// Bind the validated edit records to the input snapshot and the arena that owns the output.
+    /// Bind each validated record to the revision that owns it. Refused
+    /// history storage stops publication of the complete partition.
     pub(super) fn from_parts(
         source: &Model,
         model: ArenaModel,
         mut data: ArenaFacePartition,
-    ) -> Self {
-        let trace_models = data
-            .traces
-            .iter_mut()
-            .map(|trace| {
-                assert_eq!(
-                    trace.splits.len(),
-                    trace.snapshots.len(),
-                    "each split retains its revisions"
-                );
-                std::mem::take(&mut trace.snapshots)
-                    .into_iter()
-                    .map(|(before, after)| (Model::from_arena(before), Model::from_arena(after)))
-                    .collect()
-            })
-            .collect();
-        let boundary_models = data
-            .traces
-            .iter()
-            .map(|trace| {
-                trace
-                    .boundary
-                    .as_ref()
-                    .map(|boundary| Model::from_arena(boundary.source.clone()))
-            })
-            .collect();
-        Self {
+    ) -> GeometryResult<Self> {
+        let mut revisions = crate::reservation::reserved_geometry_buffer(data.traces.len())?;
+        for trace in &mut data.traces {
+            assert_eq!(
+                trace.splits.len(),
+                trace.snapshots.len(),
+                "each split retains its revisions"
+            );
+            let mut snapshots =
+                crate::reservation::reserved_geometry_buffer(trace.snapshots.len())?;
+            for (before, after) in std::mem::take(&mut trace.snapshots) {
+                snapshots.push((Model::from_arena(before), Model::from_arena(after)));
+            }
+            let boundary = trace
+                .boundary
+                .as_ref()
+                .map(|proof| Model::from_arena(proof.source.clone()));
+            revisions.push(TraceRevisions {
+                snapshots,
+                boundary,
+            });
+        }
+        Ok(Self {
             model: Model::from_arena(model),
             source: source.clone(),
             data,
-            trace_models,
-            boundary_models,
-        }
+            revisions,
+        })
     }
     /// Borrows the resulting immutable revision.
     pub fn model(&self) -> &Model {
@@ -848,8 +853,7 @@ impl FacePartition {
             model: &self.model,
             source: &self.source,
             data: &self.data,
-            trace_models: &self.trace_models,
-            boundary_models: &self.boundary_models,
+            revisions: &self.revisions,
         }
     }
     /// Consumes the operation result and returns the resulting model.
@@ -867,10 +871,8 @@ pub struct FacePartitionRef<'a> {
     source: &'a Model,
     /// Source and descendant slots and the trace records aligned with the revision tables.
     data: &'a ArenaFacePartition,
-    /// Before and after snapshots indexed by trace and then by split step.
-    trace_models: &'a [Vec<(Model, Model)>],
-    /// Proof revision for each boundary-covered trace, in trace order.
-    boundary_models: &'a [Option<Model>],
+    /// Edit and coverage revisions aligned with the partition records.
+    revisions: &'a [TraceRevisions],
 }
 impl<'a> FacePartitionRef<'a> {
     /// Returns the resulting revision.
@@ -901,17 +903,14 @@ impl<'a> FacePartitionRef<'a> {
         self.data
             .traces
             .iter()
-            .zip(self.trace_models)
-            .zip(self.boundary_models)
-            .map(
-                move |((data, snapshots), boundary_source)| FaceTracePartitionRef {
-                    model: self.model,
-                    source: self.source,
-                    data,
-                    snapshots,
-                    boundary_source: boundary_source.as_ref(),
-                },
-            )
+            .zip(self.revisions)
+            .map(move |(data, revisions)| FaceTracePartitionRef {
+                model: self.model,
+                source: self.source,
+                data,
+                snapshots: &revisions.snapshots,
+                boundary_source: revisions.boundary.as_ref(),
+            })
     }
 }
 
@@ -1093,14 +1092,19 @@ impl FaceRef<'_> {
     }
     /// Partition a trimmed plane face by exact spatial line segments.
     /// Later lines split at crossings with earlier cuts. An empty slice
-    /// retains the source face. Duplicate, overlapping or ambiguously
-    /// attached traces return a topology edit error. A resource failure
-    /// locating either endpoint stops the entire partition. Lines joining
-    /// different boundary wires can form a complete bridge cycle through
-    /// holes. The same rules as [`Self::split_by_surface_curves`] apply.
+    /// retains the source face. More than one line can form a chain,
+    /// loop or branch. When a segment cannot attach on its own, the
+    /// edit can restart on the original plane using the junction rules
+    /// of [`Self::split_by_surface_curves`]. Lines connecting different
+    /// boundary wires can form a bridge cycle through holes.
+    ///
+    /// Duplicate, overlapping or ambiguously attached cuts fail. Trace
+    /// indices in records and diagnostics refer to the caller's slice.
+    /// A resource failure during attachment, arrangement or reservation
+    /// of the public history stops the partition. Retry on this face.
     pub fn split_by_curves(self, curves: &[Curve3]) -> Result<FacePartition, TopologyEditError> {
         let (model, data) = self.model.inner.split_face_by_curves(self.id, curves)?;
-        Ok(FacePartition::from_parts(self.model, model, data))
+        FacePartition::from_parts(self.model, model, data).map_err(Into::into)
     }
     /// Cut with the spatial curve and the pcurve of the selected operand.
     /// Open traces attach to the outer boundary. Supported closed traces
@@ -1189,8 +1193,8 @@ impl FaceRef<'_> {
     /// each crossed wire twice at distinct vertices. Untouched holes keep
     /// their exact curves, including Bézier trims. Each must belong to one
     /// validated descendant. Refused reservations for wire compaction
-    /// or per-trace snapshots return a geometry error. The source is
-    /// unchanged on failure.
+    /// or per-trace snapshots, including the public revision history,
+    /// return a geometry error. The source is unchanged on failure.
     pub fn split_by_surface_curves(
         self,
         curves: &[SurfaceIntersectionCurve],
@@ -1200,7 +1204,7 @@ impl FaceRef<'_> {
             .model
             .inner
             .split_face_by_surface_curves(self.id, curves, operand)?;
-        Ok(FacePartition::from_parts(self.model, model, data))
+        FacePartition::from_parts(self.model, model, data).map_err(Into::into)
     }
 }
 
@@ -1213,6 +1217,7 @@ mod tests {
     /// Partition a cap by a two-piece crosscut, an enclosed triangle and an
     /// already covered side. Each source piece must select its own edge even
     /// when pieces arrive out of order and a later edit changes the face.
+    /// Refusing the public revision table must leave all pieces retryable.
     #[test]
     fn chain_and_loop_members_identify_their_edges_in_the_edit_revision() {
         let point = |(x, y): (i32, i32)| Point3::new(x.into(), y.into(), Real::one());
@@ -1241,9 +1246,14 @@ mod tests {
             )
             .unwrap()
         });
-        let partition = cap
-            .split_by_surface_curves(&traces, SurfaceIntersectionOperand::First)
-            .unwrap();
+        let run = || cap.split_by_surface_curves(&traces, SurfaceIntersectionOperand::First);
+        let error =
+            crate::reservation::with_refused_reservation::<TraceRevisions, _>(0, run).unwrap_err();
+        assert_eq!(
+            error,
+            TopologyEditError::Geometry(GeometryError::Numeric(hyperreal::Problem::Exhausted))
+        );
+        let partition = run().unwrap();
         assert_eq!(partition.details().source_face(), cap);
         assert_eq!(partition.details().faces().len(), 3);
         let mut seen = [false; 6];
@@ -1309,5 +1319,57 @@ mod tests {
             [a.end(), b.end(), c.end()],
             [b.start(), c.start(), a.start()]
         );
+    }
+
+    /// A pair of overlapping boxes partitions three faces of each solid.
+    /// A refused public revision table must abort both graph partitioning
+    /// and face selection. The same graph remains usable for a full retry.
+    #[test]
+    fn partition_publication_retry() {
+        use crate::reservation::with_refused_reservation;
+        let point = |n: i32| Point3::new(n.into(), n.into(), n.into());
+        let a = builder::cuboid(point(0), point(4)).unwrap();
+        let b = builder::cuboid(point(2), point(6)).unwrap();
+        let before = a.model().to_json().unwrap();
+        let graph =
+            boolean::intersection_graph(a.bodies().next().unwrap(), b.bodies().next().unwrap())
+                .unwrap();
+        let first = || graph.partition_first_faces();
+        let run = || graph.select_first_faces(boolean::BooleanOperation::Intersection);
+        let check = |error| {
+            assert!(
+                matches!(
+                    error,
+                    boolean::BooleanError::Geometry(GeometryError::Numeric(
+                        hyperreal::Problem::Exhausted
+                    ))
+                ),
+                "{error:?}"
+            )
+        };
+        check(with_refused_reservation::<FacePartition, _>(0, first).unwrap_err());
+        check(with_refused_reservation::<(Model, Model), _>(1, first).unwrap_err());
+        check(with_refused_reservation::<FacePartition, _>(0, run).unwrap_err());
+        let selection = run().unwrap();
+        assert_eq!(a.model().to_json().unwrap(), before);
+        let result = first().unwrap();
+        assert!(result.source_model().same_revision(a.model()));
+        assert_eq!(result.partitions().len(), 3);
+        assert_eq!(
+            result.model().solids().next().unwrap().volume().unwrap(),
+            Real::from(64)
+        );
+        assert_eq!(
+            result.model().to_json().unwrap(),
+            selection.partitioned().model().to_json().unwrap()
+        );
+        for part in result.partitions() {
+            assert!(part.model().same_revision(result.model()));
+            assert!(part.source_model().same_revision(a.model()));
+            assert!(part.traces().len() > 0);
+            for trace in part.traces() {
+                assert_eq!(trace.splits().len() == 0, trace.boundary().is_some());
+            }
+        }
     }
 }

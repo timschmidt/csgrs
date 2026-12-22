@@ -6,6 +6,9 @@ Changes since 0.20.1; versions 0.21 and 0.22 were not published. Caller-facing
 migrations, including changed serialized output, are listed in
 [docs/MIGRATIONS.md](docs/MIGRATIONS.md).
 
+- HyperBREP [planar line partitions](docs/MIGRATIONS.md#hyperbrep-planar-partition-provenance-2026-12-22)
+  accept connected cuts and report the caller's line indices on failure.
+
 - HyperBREP [branched surface partitions](docs/MIGRATIONS.md#hyperbrep-branched-surface-partitions-2026-12-22)
   can split a face along paths sharing interior junctions or both endpoints.
 

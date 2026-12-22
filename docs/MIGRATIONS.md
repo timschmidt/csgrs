@@ -5,6 +5,29 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperBREP planar partition provenance (2026-12-22)
+
+`FaceRef::split_by_curves` can now use the retained surface planner
+when a line needs other lines to reach the boundary. For example,
+four rays meeting at the center of a square can partition it into
+four faces. Inspect each trace's splits for individual cuts, chain
+members and loop members. A dangling ray still fails. The network
+route checks both spatial endpoints against the plane before using
+their projections.
+
+Use the line indices in topology errors directly with the original
+input slice. The bridge route previously reported sorted positions
+for overlapping or unattached cuts. Two overlapping lines on the
+rim could also escape overlap detection when both received boundary
+proofs. The planar API now reports `OverlappingFaceSplitTraces`
+for that pair. A shared endpoint alone is allowed.
+
+Refusal of storage for public partition histories can now return
+`TopologyEditError::Geometry` on face edits or `BooleanError::Geometry`
+during graph partitioning and selection. A refused reservation carries
+`GeometryError::Numeric(Problem::Exhausted)`. Retry on the source face
+or the existing graph after restoring resources.
+
 ## HyperBREP branched surface partitions (2026-12-22)
 
 `FaceRef::split_by_surface_curves` can now accept four sections

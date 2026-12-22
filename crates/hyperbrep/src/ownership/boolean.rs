@@ -252,7 +252,8 @@ pub fn intersect_faces(
 /// partition the original face and retain its input revision.
 /// `Ok(None)` means the containment or trace construction was inapplicable
 /// or produced no split. A failed predicate or topology edit returns an error.
-/// Work and storage refusals during clipped span extraction propagate
+/// Work and storage refusals during clipped span extraction or
+/// allocation of the public partition history propagate
 /// through [`BooleanError::Geometry`].
 pub fn partition_contained_face_by_plane_region(
     contained: FaceRef<'_>,
@@ -263,10 +264,10 @@ pub fn partition_contained_face_by_plane_region(
         contained.id,
         &plane.model.inner,
         plane.id,
-    )
-    .map(|result| {
-        result.map(|(model, data)| FacePartition::from_parts(contained.model, model, data))
-    })
+    )?
+    .map(|(model, data)| FacePartition::from_parts(contained.model, model, data))
+    .transpose()
+    .map_err(Into::into)
 }
 
 /// An owned model partitioned by retained face-intersection traces.
@@ -283,19 +284,20 @@ pub struct PartitionedModel {
 impl PartitionedModel {
     /// Bind original face indices to the operand and all final descendants to
     /// the common output, retaining each trace's intermediate edit revisions.
+    /// Report a refused history reservation before exposing any records.
     fn from_parts(
         source: &Model,
         (model, partitions): (ArenaModel, Vec<ArenaFacePartition>),
-    ) -> Self {
-        let partitions = partitions
-            .into_iter()
-            .map(|data| FacePartition::from_parts(source, model.clone(), data))
-            .collect();
-        Self {
+    ) -> Result<Self, BooleanError> {
+        let mut records = crate::reservation::reserved_geometry_buffer(partitions.len())?;
+        for data in partitions {
+            records.push(FacePartition::from_parts(source, model.clone(), data)?);
+        }
+        Ok(Self {
             model: Model::from_arena(model),
             source: source.clone(),
-            partitions,
-        }
+            partitions: records,
+        })
     }
     /// Borrows the resulting revision.
     pub fn model(&self) -> &Model {
@@ -328,13 +330,13 @@ pub struct FaceSelection {
 
 impl FaceSelection {
     /// Preserve the partition history and bind each classified fragment to its
-    /// output solid in the same revision.
-    fn from_parts(source: &Model, result: ArenaFaceSelection) -> Self {
-        Self {
-            partitioned: PartitionedModel::from_parts(source, (result.model, result.partitions)),
+    /// output solid in the same revision. Propagate history allocation failure.
+    fn from_parts(source: &Model, result: ArenaFaceSelection) -> Result<Self, BooleanError> {
+        Ok(Self {
+            partitioned: PartitionedModel::from_parts(source, (result.model, result.partitions))?,
             solid: result.solid,
             faces: result.faces,
-        }
+        })
     }
     /// Borrows the partitioned model and exact partition evidence.
     pub fn partitioned(&self) -> &PartitionedModel {
@@ -479,19 +481,20 @@ impl SolidIntersectionGraph {
     /// Partition the first operand's planes using available straight cuts
     /// and coplanar edge supports. This diagnostic pass skips nonplanes
     /// and unresolved trims. Unusable coincident cuts or failed edits
-    /// can still return an error. Use [full partitioning](Self::partition_first_faces)
+    /// can still return an error. A refused partition history reservation
+    /// gives [`BooleanError::Geometry`]. Use [full partitioning](Self::partition_first_faces)
     /// before relying on a complete set of face fragments.
     pub fn partition_first_planar_faces(&self) -> Result<PartitionedModel, BooleanError> {
         self.inner
             .partition_first_planar_faces()
-            .map(|parts| PartitionedModel::from_parts(&self.first, parts))
+            .and_then(|parts| PartitionedModel::from_parts(&self.first, parts))
     }
     /// Apply the [planar diagnostic pass](Self::partition_first_planar_faces)
     /// to the second operand, with the same omissions and failure conditions.
     pub fn partition_second_planar_faces(&self) -> Result<PartitionedModel, BooleanError> {
         self.inner
             .partition_second_planar_faces()
-            .map(|parts| PartitionedModel::from_parts(&self.second, parts))
+            .and_then(|parts| PartitionedModel::from_parts(&self.second, parts))
     }
     /// Partition the first operand using straight cuts and retained surface
     /// charts. Unresolved trims, unsupported carriers and missing required
@@ -504,19 +507,20 @@ impl SolidIntersectionGraph {
     pub fn partition_first_faces(&self) -> Result<PartitionedModel, BooleanError> {
         self.inner
             .partition_first_faces()
-            .map(|parts| PartitionedModel::from_parts(&self.first, parts))
+            .and_then(|parts| PartitionedModel::from_parts(&self.first, parts))
     }
     /// Apply [full partitioning](Self::partition_first_faces) to the
     /// second operand using its charts, with the same failure conditions.
     pub fn partition_second_faces(&self) -> Result<PartitionedModel, BooleanError> {
         self.inner
             .partition_second_faces()
-            .map(|parts| PartitionedModel::from_parts(&self.second, parts))
+            .and_then(|parts| PartitionedModel::from_parts(&self.second, parts))
     }
     /// Partition and classify first-operand faces against the second solid.
     /// A finite search for an interior witness can fail even for a valid
     /// face. A planar work or storage refusal during the search stops selection
     /// with [`BooleanError::Geometry`], even if another probe could succeed.
+    /// A refused reservation for the partition history also stops selection.
     /// Inspect [boundary actions](FaceSelectionAction::BoundaryNeedsResolution)
     /// before treating a selection as a resolved result.
     pub fn select_first_faces(
@@ -525,7 +529,7 @@ impl SolidIntersectionGraph {
     ) -> Result<FaceSelection, BooleanError> {
         self.inner
             .select_first_faces(operation)
-            .map(|data| FaceSelection::from_parts(&self.first, data))
+            .and_then(|data| FaceSelection::from_parts(&self.first, data))
     }
     /// Classify the second operand as in [first-face selection](Self::select_first_faces).
     /// For difference an inside fragment from this operand must be reversed.
@@ -535,7 +539,7 @@ impl SolidIntersectionGraph {
     ) -> Result<FaceSelection, BooleanError> {
         self.inner
             .select_second_faces(operation)
-            .map(|data| FaceSelection::from_parts(&self.second, data))
+            .and_then(|data| FaceSelection::from_parts(&self.second, data))
     }
     /// Select both operands, split shared edges at retained visits and
     /// assemble validated solids, possibly empty. Unresolved ownership,

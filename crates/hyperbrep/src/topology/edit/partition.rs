@@ -3,6 +3,7 @@
 //! endpoints can join traces into a single edit with one record per piece.
 
 mod chains;
+mod planar;
 use crate::reservation::{
     geometry_vec, push_geometry, reserve_geometry_slot, reserved_geometry_buffer,
 };
@@ -80,6 +81,19 @@ impl ArenaModel {
         curves: &[SurfaceIntersectionCurve],
         operand: SurfaceIntersectionOperand,
     ) -> Result<(Self, ArenaFacePartition), TopologyEditError> {
+        self.split_indexed_surface_curves(face_id, &mut curves.iter().enumerate(), operand)
+    }
+
+    /// Carry caller positions through both successes and diagnostics.
+    /// A planar adapter may already have sorted and oriented the curves.
+    /// Its iteration order controls discovery while the supplied indices
+    /// continue to identify the original inputs.
+    fn split_indexed_surface_curves(
+        &self,
+        face_id: FaceId,
+        curves: &mut dyn ExactSizeIterator<Item = (usize, &SurfaceIntersectionCurve)>,
+        operand: SurfaceIntersectionOperand,
+    ) -> Result<(Self, ArenaFacePartition), TopologyEditError> {
         crate::context::strict(|| {
             self.face(face_id)
                 .ok_or(TopologyEditError::InvalidReference {
@@ -87,8 +101,9 @@ impl ArenaModel {
                     index: face_id.index(),
                 })?;
             let mut boundary_traces = Vec::new();
-            let mut ordered = reserved_geometry_buffer(curves.len())?;
-            for (source_index, intersection) in curves.iter().enumerate() {
+            let count = curves.len();
+            let mut ordered = reserved_geometry_buffer(count)?;
+            for (source_index, intersection) in curves {
                 if let Some(boundary) =
                     self.retained_surface_trace_on_boundary(face_id, intersection, operand)?
                 {
@@ -327,7 +342,7 @@ impl ArenaModel {
             let mut faces = geometry_vec([face_id])?;
             // Every original trace has one record, even when several
             // records share one edit or one trace needs several cuts.
-            let mut traces = reserved_geometry_buffer(curves.len())?;
+            let mut traces = reserved_geometry_buffer(count)?;
             for (index, (trace, parameters)) in ordered.iter().zip(split_parameters).enumerate() {
                 if deferred[index] {
                     continue;
@@ -603,193 +618,6 @@ impl ArenaModel {
                 segment: segment_index,
             }),
         }
-    }
-
-    /// Deterministically partitions one planar face by exact line fragments.
-    ///
-    /// Trace direction and caller order do not affect the resulting topology:
-    /// unordered endpoint pairs are sorted by certified lexicographic point
-    /// order. Every later trace is subdivided at exact crossings with earlier
-    /// traces, then every arranged segment must attach to exactly one current
-    /// descendant face. Duplicates, positive-length overlaps, and ambiguous
-    /// descendant attachment are typed errors. Traces incident on a hole use
-    /// the retained-surface arrangement, including complete bridge cycles
-    /// between boundary wires. A proved miss eliminates a descendant,
-    /// but cannot hide a resource failure at the opposite endpoint.
-    pub fn split_face_by_curves(
-        &self,
-        face_id: FaceId,
-        curves: &[Curve3],
-    ) -> Result<(Self, ArenaFacePartition), TopologyEditError> {
-        crate::context::strict(|| {
-            let face = self
-                .face(face_id)
-                .ok_or(TopologyEditError::InvalidReference {
-                    kind: EntityKind::Face,
-                    index: face_id.index(),
-                })?;
-            let Some(_) = face.outer() else {
-                return Err(TopologyEditError::WholeSurfaceFace(face_id));
-            };
-            let surface = self
-                .surface(face.surface)
-                .expect("validated face surface ID");
-            if surface.kind() != SurfaceKind::Plane {
-                return Err(TopologyEditError::UnsupportedFaceSplitSurface(
-                    surface.kind(),
-                ));
-            }
-
-            let mut traces = Vec::with_capacity(curves.len());
-            for (source_index, curve) in curves.iter().enumerate() {
-                if curve.kind() != Curve3Kind::Line {
-                    return Err(TopologyEditError::UnsupportedFaceSplitCurve(curve.kind()));
-                }
-                let start = curve.start()?;
-                let end = curve.end()?;
-                let (lower, upper) =
-                    if exact_point_order(&start, &end)? == std::cmp::Ordering::Greater {
-                        (end, start)
-                    } else {
-                        (start, end)
-                    };
-                let trace = OrderedFaceSplitTrace {
-                    source_index,
-                    curve: Curve3::line(lower.clone(), upper.clone())?,
-                    lower,
-                    upper,
-                };
-                let mut insertion = traces.len();
-                while insertion > 0
-                    && compare_ordered_face_split_traces(&trace, &traces[insertion - 1])?
-                        == std::cmp::Ordering::Less
-                {
-                    insertion -= 1;
-                }
-                if insertion > 0
-                    && compare_ordered_face_split_traces(&trace, &traces[insertion - 1])?
-                        == std::cmp::Ordering::Equal
-                {
-                    return Err(TopologyEditError::DuplicateFaceSplitTrace {
-                        first: traces[insertion - 1].source_index,
-                        second: source_index,
-                    });
-                }
-                if insertion < traces.len()
-                    && compare_ordered_face_split_traces(&trace, &traces[insertion])?
-                        == std::cmp::Ordering::Equal
-                {
-                    return Err(TopologyEditError::DuplicateFaceSplitTrace {
-                        first: traces[insertion].source_index,
-                        second: source_index,
-                    });
-                }
-                traces.insert(insertion, trace);
-            }
-
-            if traces.len() >= 2 && !face.inner().is_empty() {
-                let mut touches_inner = false;
-                'traces: for trace in &traces {
-                    for (endpoint, point) in [
-                        (Endpoint::Start, &trace.lower),
-                        (Endpoint::End, &trace.upper),
-                    ] {
-                        match self.locate_face_boundary_split_endpoint(face_id, endpoint, point) {
-                            Ok((wire, _)) if face.inner().contains(&wire) => {
-                                touches_inner = true;
-                                break 'traces;
-                            }
-                            Ok(_)
-                            | Err(TopologyEditError::FaceSplitEndpointNotOnOuterBoundary {
-                                ..
-                            }) => {}
-                            Err(error) => return Err(error),
-                        }
-                    }
-                }
-                if touches_inner {
-                    let retained = traces
-                        .iter()
-                        .map(|trace| {
-                            SurfaceIntersectionCurve::on_plane(trace.curve.clone(), surface)
-                        })
-                        .collect::<Result<Vec<_>, _>>()?;
-                    let (model, mut partition) = self.split_face_by_surface_curves(
-                        face_id,
-                        &retained,
-                        SurfaceIntersectionOperand::First,
-                    )?;
-                    for trace in &mut partition.traces {
-                        trace.source_index = traces[trace.source_index].source_index;
-                    }
-                    return Ok((model, partition));
-                }
-            }
-
-            let mut staged = self.clone();
-            let mut faces = vec![face_id];
-            let mut prior_lines = Vec::with_capacity(traces.len());
-            let mut partitioned_traces = Vec::with_capacity(traces.len());
-            for trace in traces {
-                let planar = projected_face_split_line(surface, &trace)?;
-                let segments = arranged_face_split_segments(&trace, &planar, &prior_lines)?;
-                let mut trace_splits = Vec::with_capacity(segments.len());
-                let mut snapshots = Vec::with_capacity(segments.len());
-                for (segment_index, segment) in segments.iter().enumerate() {
-                    let start = segment.start()?;
-                    let end = segment.end()?;
-                    let mut candidates = Vec::new();
-                    for (index, candidate) in faces.iter().copied().enumerate() {
-                        let start_location =
-                            staged.locate_face_split_endpoint(candidate, Endpoint::Start, &start);
-                        let end_location =
-                            staged.locate_face_split_endpoint(candidate, Endpoint::End, &end);
-                        if endpoints_attach(start_location, end_location)? {
-                            push_geometry(&mut candidates, (index, candidate))?;
-                        }
-                    }
-                    let (face_index, candidate) = match candidates.as_slice() {
-                        [(index, candidate)] => (*index, *candidate),
-                        [] => {
-                            return Err(TopologyEditError::FaceSplitTraceNotInSingleRegion {
-                                face: face_id,
-                                trace: trace.source_index,
-                                segment: segment_index,
-                            });
-                        }
-                        _ => {
-                            return Err(TopologyEditError::FaceSplitTraceAmbiguous {
-                                face: face_id,
-                                trace: trace.source_index,
-                                segment: segment_index,
-                            });
-                        }
-                    };
-                    let (next, split) = staged.split_face_by_curve(candidate, segment)?;
-                    snapshots.push((staged.clone(), next.clone()));
-                    staged = next;
-                    faces[face_index] = split.face.first_face;
-                    faces.insert(face_index + 1, split.face.second_face);
-                    trace_splits.push(ArenaSurfaceCurveFaceSplit::Open(split));
-                }
-                prior_lines.push((trace.source_index, planar));
-                partitioned_traces.push(ArenaFaceTracePartition {
-                    source_index: trace.source_index,
-                    segments,
-                    splits: trace_splits,
-                    boundary: None,
-                    snapshots,
-                });
-            }
-            Ok((
-                staged,
-                ArenaFacePartition {
-                    source_face: face_id,
-                    faces,
-                    traces: partitioned_traces,
-                },
-            ))
-        })
     }
 
     /// Recognize a connected cycle crossing the outer wire and one or more holes.

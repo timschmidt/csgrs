@@ -50303,6 +50303,90 @@ Local evidence branch `rustdoc-branched-surface-partitions-20261222` at
 `78f97e71d383029a6d4a18918c7a148e5f45c6d8` retains `docs/evidence/2026-12-22-branched-surface-partitions`
 (98 files, 2,194,289 bytes, digest `f822d2f2d0f7e550c242f06af271a49e7f988c6ceb2959620bf0cffc3f5e44e0`).
 
+## Planar partition provenance (22 December 2026)
+
+At `3521c79cc`, planar bridge cuts could report sorted indices 2
+and 3 for overlapping inputs 0 and 2. A second pair escaped overlap
+detection when both lines had complete rim coverage. Five networks
+that passed through the retained surface API failed at the planar
+entry point. A denied trace array and a denied public partition
+table missed their reservations. Reproduced these failures against
+P4–P6, P8–P10, P13–P20, P30 and P35–P37.
+
+Reviewed the line partitioner and moved its single-use helpers from
+`crates/hyperbrep/src/topology/helpers.rs` to
+`crates/hyperbrep/src/topology/edit/partition/planar.rs`.
+The ordered cut pass uses the existing Gram projection. It streams
+the intervals between sorted cuts into a checked segment buffer.
+A missing descendant on a multi-line edit can require a chain, loop
+or branch. Drop the partial edit and run the surface planner from
+the original face. Attachment ambiguity, validation and resource
+failures still propagate. This does not search all possible cut orders.
+
+The network route proves both endpoints against a common normal
+using `controls_in_plane` in `crates/hyperbrep/src/geometry.rs`.
+A line between them then lies on the plane. Checked the proof
+against the image precondition of `SurfaceIntersectionCurve::on_plane`.
+The indexed input to `crates/hyperbrep/src/topology/edit/partition.rs`
+carries caller positions through errors and receipts. Checked
+coverage removal in `crates/hyperbrep/src/topology/edit/boundary.rs`.
+Before returning a planar partition, compare omitted pairs involving
+a covered line with the same overlap predicate used for ordinary cuts.
+
+Reviewed publication of revision histories and propagation into
+graph partitions and face selection in
+`crates/hyperbrep/src/ownership/changes.rs` and
+`crates/hyperbrep/src/ownership/boolean.rs`. Each trace now has one
+history record with step snapshots and an optional proof owner.
+Tested refusals during graph publication, selection and snapshot
+conversion, followed by successful retry with the same graph.
+A release allocator probe separately denied requests 1,078 through
+1,080 of the warm two-bridge call. Each returned numeric exhaustion
+and a successful retry with identical bytes. These tests cover
+specific allocations. Cloning and growing staged arenas still
+require separate review.
+
+Checked the revised cases in
+`crates/hyperbrep/src/topology/edit/boundary/tests.rs` and
+`crates/hyperbrep/tests/ownership.rs`. Verified caller indices,
+off-plane refusal, opposite edge uses, boundary proof ownership,
+areas, step revisions and native replay. A separate process validated
+36 line archives across nine layouts, both directions and both
+ambient policies. Eight layouts previously failed. In the longest case,
+four cuts preceded the four rays. Verified all eight distinct
+rectangles, each of area eight. An independent bridge proof probe
+accounted for the added dispatch counts. Repeated the rim
+control first after differing earlier workloads changed rational
+cache paths. See the [cost evidence](feature-tradeoffs.md#planar-partition-provenance-22-december-2026).
+
+Passed 98 focused native tests, 39 without defaults, 65 on WASI,
+157 HyperBREP and six HyperBREP IO release integration tests and
+nine doctests. Clippy identified a needless lifetime on the private
+indexed iterator. Elided it and repeated the affected checks. Only
+the signature changed in the expansion. The inventory, public
+archive bytes, dispatch counts and allocation records matched.
+Reran the ownership target after extending its dispatch test.
+Its expansion matched all 12 test descriptions and the private
+HTML passed the link check. Formatting, all-feature
+library and test Clippy, property, register, scope, field and
+evidence checks passed. The first patch comparison omitted the
+integration test directory. Repeated it over the entire crate.
+
+Public and private Rustdoc builds with warnings denied passed with
+all features and without defaults. Checked 427 and 399 public pages
+and 1,638 and 1,609 local fields respectively. Verified 1,212
+derived methods on 504 private pages and 404 on 159 public pages.
+All 487 registered unit tests had prose after expansion. The test
+inventory included the 16 paths absent from the library. Only
+derived methods lacked JSON prose (869 library, 873 test).
+Verified supplemental descriptions for the 61 generated equality
+field checks missing prose in the hidden test view. The inventory
+does not establish semantic review of unrelated items.
+
+Local evidence branch `rustdoc-planar-partition-provenance-20261222` at
+`70971c68178f8d890016b3d6bb9d8a7742b096e1` retains `docs/evidence/2026-12-22-planar-partition-provenance`
+(202 files, 5,321,080 bytes, digest `9c93361a9e4f757a4106e1f31af83f3af3280e54b1fcd19d5e297a25e6c49a28`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -50328,9 +50412,13 @@ Check the temporary vectors in exterior winding probes and the
 algebraic ray control subdivision buffers. Follow resource refusals
 from `retained_loop_query_bounds` during algebraic point location
 in `crates/hypercurve/src/bezier_region/point_location.rs`.
-Review the separate planar line partition buffers in
-`crates/hyperbrep/src/topology/edit/partition.rs` and boundary
-coverage in the presence of bridge cycles. In Hypercurve,
+Check the bridge incidence maps, boundary path vectors and
+topology growth in `crates/hyperbrep/src/topology/edit/partition.rs`.
+Follow planar graph trace collection and partition tables through
+`crates/hyperbrep/src/boolean_kernel.rs`. Check cycles sharing only
+one vertex and cuts following a covered edge before branching into
+the interior.
+In Hypercurve,
 trace signals on knots, weights and control coordinates through spline
 evaluation. Check interruption during range creation and scalar cuts on
 retained fragments. Compare the parameter contracts of represented

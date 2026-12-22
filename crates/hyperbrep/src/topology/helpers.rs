@@ -2686,19 +2686,6 @@ pub(super) fn compare_vector3(
     Ok(std::cmp::Ordering::Equal)
 }
 
-/// Order straight cuts by their canonical lower and then upper
-/// endpoints independently of the supplied traversal.
-pub(super) fn compare_ordered_face_split_traces(
-    left: &OrderedFaceSplitTrace,
-    right: &OrderedFaceSplitTrace,
-) -> Result<std::cmp::Ordering, GeometryError> {
-    let lower = exact_point_order(&left.lower, &right.lower)?;
-    if lower != std::cmp::Ordering::Equal {
-        return Ok(lower);
-    }
-    exact_point_order(&left.upper, &right.upper)
-}
-
 /// Compare retained trace keys for partition insertion. Keep source
 /// order on an unresolved predicate or an unavailable comparison between
 /// two planar images or two tensor images. Pairwise intersections still
@@ -2733,118 +2720,6 @@ pub(super) fn compare_ordered_surface_curve_traces(
         }
         Err(error) => Err(error),
     }
-}
-
-/// Solve the plane Gram system at the ordered endpoints of an incident
-/// trace. The caller has verified the planar support. Numeric failure
-/// or a degenerate local segment prevents the split.
-pub(super) fn projected_face_split_line(
-    surface: &Surface,
-    trace: &OrderedFaceSplitTrace,
-) -> Result<LineSeg2, TopologyEditError> {
-    let project = |point: &Point3| {
-        let origin = surface
-            .plane_origin()
-            .expect("face-split projection prevalidates a plane");
-        let (u, v) = surface
-            .plane_directions()
-            .expect("face-split projection prevalidates a plane");
-        let displacement = point - origin;
-        let uu = u.dot(u);
-        let uv = u.dot(v);
-        let vv = v.dot(v);
-        let du = displacement.dot(u);
-        let dv = displacement.dot(v);
-        let determinant = &uu * &vv - &uv * &uv;
-        Ok::<_, GeometryError>(CurvePoint2::new(
-            ((&du * &vv - &dv * &uv) / &determinant).map_err(GeometryError::Numeric)?,
-            ((&dv * &uu - &du * &uv) / determinant).map_err(GeometryError::Numeric)?,
-        ))
-    };
-    LineSeg2::try_new(project(&trace.lower)?, project(&trace.upper)?)
-        .map_err(GeometryError::from)
-        .map_err(TopologyEditError::from)
-}
-
-/// Intersect a projected straight cut with each earlier line and
-/// subdivide its spatial source at distinct interior crossings. Reject
-/// overlap with both source indices and preserve uncertain intersections.
-/// Return the pieces in increasing unit parameter order.
-pub(super) fn arranged_face_split_segments(
-    trace: &OrderedFaceSplitTrace,
-    planar: &LineSeg2,
-    prior_lines: &[(usize, LineSeg2)],
-) -> Result<Vec<Curve3>, TopologyEditError> {
-    let mut cuts = Vec::new();
-    for (prior_source, prior) in prior_lines {
-        match planar.intersect_line(prior).map_err(GeometryError::from)? {
-            LineLineIntersection::None => {}
-            LineLineIntersection::Point { a_param, .. } => {
-                insert_face_split_cut(&mut cuts, a_param)?;
-            }
-            LineLineIntersection::Overlap { .. } => {
-                return Err(TopologyEditError::OverlappingFaceSplitTraces {
-                    first: *prior_source,
-                    second: trace.source_index,
-                });
-            }
-            LineLineIntersection::Uncertain { reason } => {
-                return Err(GeometryError::PlanarClassificationUnresolved(reason).into());
-            }
-        }
-    }
-
-    let mut boundaries = Vec::with_capacity(cuts.len() + 2);
-    boundaries.push(Real::zero());
-    boundaries.extend(cuts);
-    boundaries.push(Real::one());
-    boundaries
-        .windows(2)
-        .map(|range| {
-            Curve3::line(
-                trace.curve.evaluate_real(&range[0])?,
-                trace.curve.evaluate_real(&range[1])?,
-            )
-            .map_err(TopologyEditError::from)
-        })
-        .collect()
-}
-
-/// Keep only distinct, strictly interior unit parameters in increasing
-/// order. Ignore endpoint hits and propagate unresolved comparisons.
-pub(super) fn insert_face_split_cut(
-    cuts: &mut Vec<Real>,
-    parameter: Real,
-) -> Result<(), TopologyEditError> {
-    if decided_model_order(compare_reals(
-        &parameter,
-        &Real::zero(),
-        crate::STRICT_PREDICATES,
-    ))? != std::cmp::Ordering::Greater
-        || decided_model_order(compare_reals(
-            &parameter,
-            &Real::one(),
-            crate::STRICT_PREDICATES,
-        ))? != std::cmp::Ordering::Less
-    {
-        return Ok(());
-    }
-    for index in 0..cuts.len() {
-        match decided_model_order(compare_reals(
-            &parameter,
-            &cuts[index],
-            crate::STRICT_PREDICATES,
-        ))? {
-            std::cmp::Ordering::Less => {
-                cuts.insert(index, parameter);
-                return Ok(());
-            }
-            std::cmp::Ordering::Equal => return Ok(()),
-            std::cmp::Ordering::Greater => {}
-        }
-    }
-    cuts.push(parameter);
-    Ok(())
 }
 
 /// Prefer an already certified native endpoint, while retaining the exact

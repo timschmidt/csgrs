@@ -1256,8 +1256,9 @@ fn check_cut_network(lines: &[[(i32, i32); 2]], regions: &[(i32, i32, i32)]) {
     check_curve_network(curves, regions);
 }
 
-/// Partition an eight-unit square in both trace orders. Match every shared
-/// edge to the requested endpoints and each independent interior witness to
+/// Partition an eight-unit square in both trace orders. Check the line
+/// entry point on straight networks. Match every shared edge to the
+/// requested endpoints and each independent interior witness to
 /// a different face with the expected area, including after archive replay.
 fn check_curve_network(curves: impl IntoIterator<Item = Curve3>, regions: &[(i32, i32, i32)]) {
     let (source, face) = crate::construction::planar_face(
@@ -1313,6 +1314,17 @@ fn check_curve_network(curves: impl IntoIterator<Item = Curve3>, regions: &[(i32
             for vertex in [edge.start(), edge.end()] {
                 assert!(ends.contains(cut.vertex(vertex).unwrap().represented_point().unwrap()));
             }
+        }
+        if pieces.iter().all(|t| t.curve().kind() == Curve3Kind::Line) {
+            let lines = pieces.iter().map(|t| t.curve().clone()).collect::<Vec<_>>();
+            let (from_lines, details) = source.split_face_by_curves(face, &lines).unwrap();
+            assert_eq!(from_lines.to_json().unwrap(), cut.to_json().unwrap());
+            assert_eq!(details.faces, part.faces);
+            for (a, b) in details.traces.iter().zip(&part.traces) {
+                assert_eq!(a.source_index, b.source_index);
+                assert_eq!(a.splits.len(), b.splits.len());
+            }
+            assert_eq!(details.traces.len(), part.traces.len());
         }
         let json = cut.to_json().unwrap();
         assert_eq!(previous.get_or_insert_with(|| json.clone()), &json);
@@ -1530,4 +1542,161 @@ fn crossing_trace_storage_retry() {
     assert!(areas.contains(&Real::from(32)));
     assert!(areas.contains(&Real::from(4)));
     assert_eq!(areas.iter().filter(|a| **a == Real::from(12)).count(), 2);
+}
+
+/// Reordering the planar cuts for a bridge must not renumber the
+/// bad pair or the unattachable arm in an error. The covered rim is
+/// present in the input even when it needs no topology edit.
+#[test]
+fn planar_bridge_errors_name_the_callers_lines() {
+    let (model, face) = fixture();
+    let before = model.to_json().unwrap();
+    let line = |a, b| Curve3::line(a, b).unwrap();
+    let right = line(p(8, 3, 0), p(4, 3, 0));
+    let left = line(p(2, 3, 0), p(0, 3, 0));
+    let rim = line(p(0, 0, 0), p(8, 0, 0));
+    let short = line(p(5, 3, 0), p(6, 3, 0));
+    let dangling = line(p(5, 6, 0), p(8, 6, 0));
+    for reverse in [false, true] {
+        let order = |mut lines: [Curve3; 4]| {
+            if reverse {
+                lines.reverse();
+                for c in &mut lines {
+                    *c = c.reversed().unwrap();
+                }
+            }
+            lines
+        };
+        let overlap = order([right.clone(), rim.clone(), short.clone(), left.clone()]);
+        let result = model.split_face_by_curves(face, &overlap);
+        let (first, second) = if reverse { (3, 1) } else { (0, 2) };
+        assert_eq!(
+            result.unwrap_err(),
+            TopologyEditError::OverlappingFaceSplitTraces { first, second }
+        );
+        let arms = order([dangling.clone(), right.clone(), rim.clone(), left.clone()]);
+        let result = model.split_face_by_curves(face, &arms);
+        let err = result.unwrap_err();
+        let TopologyEditError::FaceSplitTraceNotInSingleRegion { trace, .. } = err else {
+            panic!("{err:?}")
+        };
+        // Without a complete bridge cycle the first left bridge has no
+        // second outer-boundary attachment.
+        assert_eq!(trace, if reverse { 0 } else { 3 });
+        let valid = [right.clone(), rim.clone(), left.clone()];
+        let run = || model.split_face_by_curves(face, &valid);
+        for err in [
+            crate::reservation::with_refused_reservation::<SurfaceIntersectionCurve, _>(0, run),
+            crate::reservation::with_refused_reservation::<(usize, LineSeg2), _>(0, run),
+        ] {
+            assert_eq!(
+                err.unwrap_err(),
+                TopologyEditError::Geometry(GeometryError::Numeric(hyperreal::Problem::Exhausted))
+            );
+            assert_eq!(model.to_json().unwrap(), before);
+        }
+        let (cut, part) = run().unwrap();
+        assert_eq!(part.faces.len(), 2);
+        assert_eq!(part.traces.len(), 3);
+        let mut seen = [false; 3];
+        for t in &part.traces {
+            assert!(!std::mem::replace(&mut seen[t.source_index], true));
+            if t.source_index == 1 {
+                let proof = t.boundary.as_ref().unwrap();
+                assert!(proof.source.same_snapshot(&model));
+                assert_eq!(proof.overlaps.len(), 1);
+                assert!(t.splits.is_empty());
+            } else {
+                assert!(matches!(
+                    t.splits.as_slice(),
+                    [ArenaSurfaceCurveFaceSplit::Bridge(_)]
+                ));
+                assert!(t.boundary.is_none());
+            }
+        }
+        let areas = part
+            .faces
+            .iter()
+            .map(|id| cut.face_area(*id).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(areas.len(), 2);
+        assert!(areas.contains(&Real::from(22)));
+        assert!(areas.contains(&Real::from(38)));
+        assert_eq!(model.to_json().unwrap(), before);
+    }
+}
+
+/// A crossing requires growing the descendants and retaining two splits
+/// for the later trace. Deny the scratch and publication buffers in turn.
+#[test]
+fn planar_crossing_storage_retry() {
+    use crate::reservation::with_refused_reservation;
+    let (model, face) = fixture();
+    let before = model.to_json().unwrap();
+    let curves = [
+        Curve3::line(p(6, 0, 0), p(6, 8, 0)).unwrap(),
+        Curve3::line(p(8, 6, 0), p(0, 6, 0)).unwrap(),
+    ];
+    let run = || model.split_face_by_curves(face, &curves);
+    let check = |error| {
+        assert_eq!(
+            error,
+            TopologyEditError::Geometry(GeometryError::Numeric(hyperreal::Problem::Exhausted))
+        );
+        assert_eq!(model.to_json().unwrap(), before);
+    };
+    check(with_refused_reservation::<OrderedFaceSplitTrace, _>(0, run).unwrap_err());
+    check(with_refused_reservation::<FaceId, _>(0, run).unwrap_err());
+    check(with_refused_reservation::<FaceId, _>(1, run).unwrap_err());
+    check(with_refused_reservation::<(usize, LineSeg2), _>(0, run).unwrap_err());
+    check(with_refused_reservation::<ArenaFaceTracePartition, _>(0, run).unwrap_err());
+    check(with_refused_reservation::<Curve3, _>(1, run).unwrap_err());
+    check(with_refused_reservation::<Real, _>(0, run).unwrap_err());
+    check(with_refused_reservation::<ArenaSurfaceCurveFaceSplit, _>(1, run).unwrap_err());
+    check(with_refused_reservation::<(ArenaModel, ArenaModel), _>(1, run).unwrap_err());
+    let (cut, part) = run().unwrap();
+    let [first, second] = part.traces.as_slice() else {
+        panic!("two cuts")
+    };
+    assert_eq!((first.source_index, second.source_index), (1, 0));
+    assert_eq!((first.splits.len(), second.splits.len()), (1, 2));
+    assert_eq!((first.snapshots.len(), second.snapshots.len()), (1, 2));
+    assert_eq!(part.faces.len(), 4);
+    assert_eq!(second.segments[0].end().unwrap(), p(6, 6, 0));
+    assert_eq!(second.segments[1].start().unwrap(), p(6, 6, 0));
+    assert!(first.snapshots[0].0.same_snapshot(&model));
+    assert!(second.snapshots[1].1.same_snapshot(&cut));
+    assert_eq!(model.to_json().unwrap(), before);
+}
+
+/// Plane projection must not manufacture a junction by flattening
+/// a lifted vertex. Overlaps between two fully covered traces still
+/// count against the planar line API's distinct-cut requirement.
+#[test]
+fn planar_network_rejects_lifted_and_overlapping_inputs() {
+    let (model, face) = fixture();
+    let original = model.to_json().unwrap();
+    let lifted = [
+        Curve3::line(p(4, 6, 1), p(8, 6, 0)).unwrap(),
+        Curve3::line(p(0, 6, 0), p(4, 6, 1)).unwrap(),
+    ];
+    assert!(matches!(
+        model.split_face_by_curves(face, &lifted),
+        Err(TopologyEditError::FaceSplitTraceNotInSingleRegion { trace: 1, .. })
+    ));
+    let lines = [
+        Curve3::line(p(4, 3, 0), p(8, 3, 0)).unwrap(),
+        Curve3::line(p(0, 0, 0), p(8, 0, 0)).unwrap(),
+        Curve3::line(p(0, 3, 0), p(2, 3, 0)).unwrap(),
+        Curve3::line(p(2, 0, 0), p(5, 0, 0)).unwrap(),
+    ];
+    let result = model.split_face_by_curves(face, &lines);
+    assert!(matches!(
+        result,
+        Err(TopologyEditError::OverlappingFaceSplitTraces {
+            first: 1,
+            second: 3
+        })
+    ));
+    assert_eq!(model.to_json().unwrap(), original);
 }

@@ -608,12 +608,10 @@ fn partition_snapshots_keep_keys_only_for_the_published_revision() {
     ));
 }
 
-#[test]
-/// Partition a square by two parallel lines and check that each intermediate
-/// face is queried in the revision that created it.
-fn multi_trace_details_borrow_each_split_revision_instead_of_the_final_arena() {
-    let points = [(0, 0), (4, 0), (4, 4), (0, 4)];
-    let path = CurvePath2::try_new(
+/// Close four coplanar corners in the supplied order. Clockwise
+/// traversal describes a hole in the planar partition fixtures.
+fn quadrilateral(points: [(i32, i32); 4]) -> CurvePath2 {
+    CurvePath2::try_new(
         (0..4)
             .map(|i| {
                 let (x, y) = points[i];
@@ -628,7 +626,15 @@ fn multi_trace_details_borrow_each_split_revision_instead_of_the_final_arena() {
             })
             .collect(),
     )
-    .unwrap();
+    .unwrap()
+}
+
+#[test]
+/// Partition a square by two parallel lines and check that each intermediate
+/// face is queried in the revision that created it.
+fn multi_trace_details_borrow_each_split_revision_instead_of_the_final_arena() {
+    let points = [(0, 0), (4, 0), (4, 4), (0, 4)];
+    let path = quadrilateral(points);
     let sheets =
         builder::planar_face(&path, &[], Point3::origin(), Vector3::x(), Vector3::y()).unwrap();
     let source = sheets.faces().next().unwrap();
@@ -793,4 +799,113 @@ fn chordal_allocation_refusal_is_typed_and_retryable() {
     .unwrap();
     assert_eq!(retry.source_face(), face);
     assert_eq!(retry.triangles().len(), 8);
+}
+
+/// Pin strict comparisons for a line, crossing, bridge and four rays
+/// with and without four earlier cuts. Warm each edit before recording
+/// partitioning. Check areas, revision ownership, caller indices and
+/// serialization separately under both ambient policies.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn planar_partition_dispatch_and_ownership() {
+    use hypercurve::PredicatePolicy;
+    use hyperreal::dispatch_trace;
+    let outer = quadrilateral([(0, 0), (8, 0), (8, 8), (0, 8)]);
+    let hole = quadrilateral([(2, 2), (2, 4), (4, 4), (4, 2)]);
+    let sheet = |holes: &[CurvePath2]| {
+        builder::planar_face(&outer, holes, Point3::origin(), Vector3::x(), Vector3::y()).unwrap()
+    };
+    let plain = sheet(&[]);
+    let holed = sheet(&[hole]);
+    let line = |x, y, u, v| Curve3::line(point(x, y, 0), point(u, v, 0)).unwrap();
+    for (source, mut lines, expected_areas, counts) in [
+        (&holed, vec![line(0, 6, 8, 6)], &[44, 16][..], [474, 474]),
+        (
+            &holed,
+            vec![line(0, 6, 8, 6), line(6, 0, 6, 8)],
+            &[32, 12, 12, 4],
+            [1534, 1534],
+        ),
+        (
+            &holed,
+            vec![line(0, 3, 2, 3), line(4, 3, 8, 3)],
+            &[22, 38],
+            [1150, 1150],
+        ),
+        (
+            &plain,
+            vec![
+                line(0, 4, 4, 4),
+                line(4, 4, 8, 4),
+                line(4, 0, 4, 4),
+                line(4, 4, 4, 8),
+            ],
+            &[16; 4],
+            [1232, 1228],
+        ),
+        // Four full cuts precede the first unattached segment. The
+        // network retry must publish the four strips only once.
+        (
+            &plain,
+            vec![
+                line(0, 1, 8, 1),
+                line(0, 2, 8, 2),
+                line(0, 3, 8, 3),
+                line(0, 4, 8, 4),
+                line(0, 6, 4, 6),
+                line(4, 6, 8, 6),
+                line(4, 4, 4, 6),
+                line(4, 6, 4, 8),
+            ],
+            &[8; 8],
+            [5738, 5758],
+        ),
+    ] {
+        let face = source.faces().next().unwrap();
+        let mut expected = None;
+        for comparisons in counts {
+            for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+                let receipt = hypercurve::evaluate_under(policy, || {
+                    let warm = face.split_by_curves(&lines).unwrap();
+                    dispatch_trace::reset();
+                    let result =
+                        dispatch_trace::with_recording(|| face.split_by_curves(&lines).unwrap());
+                    let trace = dispatch_trace::take_trace();
+                    assert_eq!(
+                        trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                        comparisons
+                    );
+                    let details = result.details();
+                    assert_eq!(details.source_face(), face);
+                    let mut areas = details
+                        .faces()
+                        .map(|f| f.area().unwrap())
+                        .collect::<Vec<_>>();
+                    assert_eq!(areas.len(), expected_areas.len());
+                    for &area in expected_areas {
+                        let i = areas.iter().position(|a| *a == Real::from(area)).unwrap();
+                        areas.swap_remove(i);
+                    }
+                    let mut seen = vec![false; lines.len()];
+                    assert_eq!(details.traces().len(), lines.len());
+                    for record in details.traces() {
+                        assert!(!std::mem::replace(&mut seen[record.source_index()], true));
+                        assert!(record.source_model().same_revision(source.model()));
+                        assert!(record.model().same_revision(result.model()));
+                        assert!(record.boundary().is_none());
+                        assert_eq!(record.splits().len(), record.segments().len());
+                    }
+                    let json = result.model().to_json().unwrap();
+                    assert_eq!(warm.model().to_json().unwrap(), json);
+                    json
+                });
+                let json = receipt.certified().unwrap();
+                assert_eq!(expected.get_or_insert_with(|| json.clone()), &json);
+            }
+            lines.reverse();
+            for piece in &mut lines {
+                *piece = piece.reversed().unwrap();
+            }
+        }
+    }
 }
