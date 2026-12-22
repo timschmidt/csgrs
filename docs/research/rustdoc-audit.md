@@ -49664,6 +49664,82 @@ Local evidence branch `rustdoc-mapped-polynomial-point-bounds-20261222` at
 `27b076e142f0853c8551f24f83e0506eaa499447` retains `docs/evidence/2026-12-22-mapped-polynomial-point-bounds`
 (150 files, 2,156,254 bytes, digest `b86af7a6a6cb444ed0e171845e457dbc26f5cd40423ca92753e8a4d57d56c855`).
 
+## HyperBREP wire contact diagnostics (22 December 2026)
+
+At `d656af754`, checked the planar pair reports behind
+`crates/hyperbrep/src/topology/validation/wire.rs` and
+`crates/hyperbrep/src/topology/edit/boundary.rs`. Followed them
+through face construction, nesting, partition and the borrowed
+overlap views in `crates/hyperbrep/src/ownership/changes.rs`.
+Reviewed the corresponding errors in
+`crates/hyperbrep/src/topology/error.rs` and the new cases and
+their helpers in `crates/hyperbrep/src/topology/validation/wire_tests.rs`
+and `crates/hyperbrep/src/topology/edit/boundary/tests.rs`.
+This is a targeted pass over these consumers and tests.
+
+A quadratic spline returned to the base at its middle knot. The
+exact parameters were 1/2 on the line and 1 on the spline. An
+unresolved sign on the other span hid the self-contact in all
+three cyclic orders and both directions. Check the single visit
+against the required seam before returning the pair's blocker.
+Only a complete report can prove a missing seam. Under both
+`STRICT` and `APPROXIMATE_512`, the illegal visit now fails simplicity while
+the legal seam control retains the curve and span indices and
+`RealSign`. The regular control replays with exact area 8/3.
+
+For distinct wires, two side crossings invalidate disjointness
+with the unresolved pair on either side in path order. With no
+crossing, the report retains the first blocked pair in the
+current path order, including after rotation of the outer wire. In the edit path a semicircle
+meeting one quadratic span while two pairings on the next span
+remain blocked supplies no coverage proof. These two consumers
+already handled the mixed reports correctly.
+
+Three refusal tests first failed to reach the reservation hook.
+Checked path storage, the reassembly scratch vector in
+`crates/hyperbrep/src/topology/wire_geometry.rs` and both overlap
+buffers through `crates/hyperbrep/src/reservation.rs`. Oversized
+minimum layouts and refused allocations stay distinct. The tests
+retry the same staged wire, join split parallels both ways and
+check increasing trace ranges paired with decreasing boundary
+ranges. These checks do not cover every nested allocation.
+
+A separately linked consumer intersected the two planar caps of
+a cylinder with their counterparts in a validated reload. Each
+cap had four boundary traces and no split. Verified both ends
+of every overlap, source ownership and identical model bytes
+over three attempts per cap. Allocation counts and requested
+bytes matched the base per attempt. Refusing the first allocation of
+3,136 or 784 bytes aligned to eight bytes on each cap returned
+`Geometry(Numeric(Exhausted))` and allowed the same retries.
+The host debug consumer grew by 1,872 bytes. No shipped artifact
+or performance qualification follows from this probe.
+
+Extended `scripts/test-hyperbrep-rustdoc.py` to compare all 151
+named nonmodule root exports with their rendered introductions.
+It and the generic checker found the same 77 joined paragraphs.
+Separated those summaries in `crates/hyperbrep/src/lib.rs`.
+Both export checks passed with all features and with defaults
+disabled. Checked public and private warnings-denied Rustdoc,
+427 and 399 public pages for links, 1,636 fields in each all-feature
+inventory, and documentation on all 463 registered unit tests.
+The test build covers all 16 files absent from the library inventory.
+The remaining direct prose gaps are 864 and 868 derived members.
+Rendered checks passed on 1,208 private and 404 public derived
+method occurrences. These counts do not establish semantic review
+of every generated binding.
+
+Passed the 37 focused tests on the host with both feature sets
+and on WASI with all features, 26 no-default integration cases,
+nine doctests, 183 release integration cases plus one nested
+ownership run, and 22 release HyperBREP IO cases. Formatting,
+focused Clippy, source scope, fields, expansion, properties and
+archive checks passed. Full workflow checks were waived.
+
+Local evidence branch `rustdoc-wire-contact-diagnostics-20261222` at
+`4540a313cdd12687a00a745f24f0b70cbf6d6956` retains `docs/evidence/2026-12-22-wire-contact-diagnostics`
+(90 files, 1,268,978 bytes, digest `57344db19867b51eb0108d112311c9c1a89dde67b9c818ca843d1d5c5c49916e`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -49679,10 +49755,12 @@ Beyond the two-hole revolution tests, check disconnected angular
 spans at a common profile level and shifted seams on curved meridians.
 Follow the remaining direct conversions to unresolved trims in
 `crates/hyperbrep/src/boolean_kernel.rs` through graph aggregation.
-Check mixed contact and blocker reports in
-`crates/hyperbrep/src/topology/validation/wire.rs` and
-`crates/hyperbrep/src/topology/edit/boundary.rs` against the
-published diagnostic precedence and pair ordering. In Hypercurve,
+Follow the [mixed wire cases](#hyperbrep-wire-contact-diagnostics-22-december-2026)
+through path preparation. Check whether a resource error in
+`crates/hypercurve/src/curve_path_intersection.rs` during the optional
+bounds filter survives as a typed failure. Check the trace and segment vectors
+in `crates/hyperbrep/src/topology/edit/partition.rs` for reservation
+failure before and after collecting boundary proofs. In Hypercurve,
 trace signals on knots, weights and control coordinates through spline
 evaluation. Check interruption during range creation and scalar cuts on
 retained fragments. Compare the parameter contracts of represented

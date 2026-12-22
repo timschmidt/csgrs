@@ -1001,7 +1001,8 @@ impl<'a> BoundarySurfaceTraceRef<'a> {
         self.data.operand
     }
 
-    /// Iterates over native overlaps covering the complete trace parameter interval.
+    /// Iterates by increasing trace interval start, preserving boundary
+    /// encounter order for ties. The intervals together cover the trace.
     pub fn overlaps(self) -> impl ExactSizeIterator<Item = BoundaryTraceOverlapRef<'a>> {
         self.data
             .overlaps
@@ -1018,7 +1019,7 @@ impl<'a> BoundarySurfaceTraceRef<'a> {
 pub struct BoundaryTraceOverlapRef<'a> {
     /// Revision whose directed edge uses established the overlap.
     source: &'a Model,
-    /// Directed use, paired public-chart intervals and any retained circular span witness.
+    /// Directed use, paired public-chart intervals and any retained native span witness.
     data: &'a crate::topology::ArenaBoundaryTraceOverlap,
 }
 
@@ -1038,6 +1039,8 @@ impl<'a> BoundaryTraceOverlapRef<'a> {
     }
 
     /// Returns the paired interval in the boundary pcurve's public chart.
+    /// The endpoints correspond to those of [the trace interval](Self::trace_range)
+    /// in order, so this interval can descend.
     pub fn boundary_range(self) -> &'a hypercurve::ParamRange {
         &self.data.boundary_range
     }
@@ -1151,7 +1154,9 @@ impl FaceRef<'_> {
     /// overlaps retain a coverage proof. Interior traces may split singly or
     /// form an open chain, a closed loop or a boundary-component bridge.
     /// Unresolved incidence, unsupported geometry and ambiguous attachment
-    /// propagate through the edit error.
+    /// propagate through the edit error. Isolated contacts and incomplete
+    /// reports do not certify boundary coverage. Refusal of either overlap
+    /// buffer stops the edit with a numeric exhaustion error.
     pub fn split_by_surface_curves(
         self,
         curves: &[SurfaceIntersectionCurve],

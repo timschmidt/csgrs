@@ -34,7 +34,7 @@ def check(root):
 
 
 def check_bindings(report, pages):
-    """Verify ownership forwarding by target ID and compare the public introductions."""
+    """Verify ownership forwarding by target ID and every named item introduction."""
     coverage = item_coverage(report, set())
     if coverage["crate"] != "hyperbrep":
         raise ValueError("expected the HyperBREP library inventory")
@@ -72,8 +72,6 @@ def check_bindings(report, pages):
         name = binding["name"]
         if name in expected and expected[name] == binding["id"]:
             del expected[name]
-        if not binding["source"].startswith(("ownership::", "topology::")):
-            continue
         kind = report["paths"][str(binding["id"])]["kind"]
         if kind == "module":
             continue

@@ -518,14 +518,19 @@ pub enum BuildError {
         /// Wire associated with the failed latitude or band check.
         WireId,
     ),
-    /// A face wire crosses or overlaps itself.
+    /// A face wire violates simplicity. A certified contact away from
+    /// the permitted seam suffices even if the same curve pair has an
+    /// unresolved span. A complete report missing a required seam also
+    /// fails this check.
     SelfIntersectingWire(
         /// Boundary wire rejected by the simplicity check.
         WireId,
     ),
     /// The planar intersection solver could not complete a span pair needed
-    /// for wire simplicity or disjointness. Repeated wire IDs indicate a
-    /// comparison within one loop.
+    /// for wire simplicity or disjointness. A known seam contact alone
+    /// cannot rule out additional visits. Repeated wire IDs indicate a
+    /// comparison within one loop. Simplicity checks stop at the first
+    /// failing curve pair in path order.
     IncompleteWireIntersection {
         /// Wires supplying the first and second operands.
         wires: [WireId; 2],
@@ -536,6 +541,8 @@ pub enum BuildError {
         blocker: hypercurve::CurveIntersectionPairBlocker2,
     },
     /// Two face boundary wires have a certified shared point or arc.
+    /// This witness takes precedence over geometric blockers elsewhere
+    /// in the same path intersection report.
     IntersectingFaceWires {
         /// First conflicting wire.
         first: WireId,

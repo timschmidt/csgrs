@@ -1,5 +1,6 @@
 //! Complete boundary incidence for retained surface traces.
 
+use crate::reservation::{push_geometry, reserved_geometry_buffer};
 use crate::topology::*;
 
 impl ArenaModel {
@@ -8,7 +9,10 @@ impl ArenaModel {
     /// overlaps carry paired ranges. Supported circular and polynomial-branch
     /// overlaps retain their native span proofs. A gap, incomplete overlap
     /// evidence or inapplicable chart yields no proof. Failed strict
-    /// comparisons and image validation errors propagate.
+    /// comparisons and image validation errors propagate. Collect witnesses
+    /// in wire order, then stably order them by increasing trace parameter.
+    /// Both buffers grow with overlap count. A refused reservation stops the
+    /// edit before it can try an ordinary cut.
     pub(in crate::topology) fn retained_surface_trace_on_boundary(
         &self,
         face_id: FaceId,
@@ -49,12 +53,15 @@ impl ArenaModel {
                         LineLineIntersection::Overlap {
                             a_range, b_range, ..
                         } => {
-                            overlaps.push(ArenaBoundaryTraceOverlap {
-                                edge_use: edge_use_id,
-                                trace_range: a_range,
-                                boundary_range: b_range,
-                                native_overlap: None,
-                            });
+                            push_geometry(
+                                &mut overlaps,
+                                ArenaBoundaryTraceOverlap {
+                                    edge_use: edge_use_id,
+                                    trace_range: a_range,
+                                    boundary_range: b_range,
+                                    native_overlap: None,
+                                },
+                            )?;
                         }
                         LineLineIntersection::None | LineLineIntersection::Point { .. } => {}
                         // A missing overlap certificate is not evidence of
@@ -107,17 +114,20 @@ impl ArenaModel {
                             a = hypercurve::ParamRange::new(a.end().clone(), a.start().clone());
                             b = hypercurve::ParamRange::new(b.end().clone(), b.start().clone());
                         }
-                        overlaps.push(ArenaBoundaryTraceOverlap {
-                            edge_use: edge_use_id,
-                            trace_range: a,
-                            boundary_range: b,
-                            native_overlap: Some(overlap.clone()),
-                        });
+                        push_geometry(
+                            &mut overlaps,
+                            ArenaBoundaryTraceOverlap {
+                                edge_use: edge_use_id,
+                                trace_range: a,
+                                boundary_range: b,
+                                native_overlap: Some(overlap.clone()),
+                            },
+                        )?;
                     }
                 }
             }
         }
-        let mut ordered = Vec::<ArenaBoundaryTraceOverlap>::with_capacity(overlaps.len());
+        let mut ordered = reserved_geometry_buffer::<ArenaBoundaryTraceOverlap>(overlaps.len())?;
         for overlap in overlaps {
             let mut index = ordered.len();
             while index > 0

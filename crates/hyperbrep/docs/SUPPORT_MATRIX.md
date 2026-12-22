@@ -17,6 +17,20 @@ The [integration record](https://github.com/timschmidt/csgrs-evidence/blob/b2000
 retains current checks and open composition/delivery gates; no whole-stack or
 released-package qualification is inferred from the carrier inventory.
 
+## Partial wire intersections
+
+Native wire simplicity examines curve pairs in assembled path order.
+An overlap or an extra visit invalidates a pair. For neighbors the
+parameters must identify their shared traversal endpoint, or both
+seams of a two-piece loop. A proved visit elsewhere invalidates that
+pair even if another span is unresolved. A matching seam alone leaves
+an incomplete pair unresolved. Between distinct wires, any proved
+contact in the path report rules out disjointness.
+
+A retained surface trace needs complete interval coverage and spatial
+image validation to count as an existing boundary. Isolated contacts
+cannot establish coverage. See the [mixed span tests](../../../docs/research/rustdoc-audit.md#hyperbrep-wire-contact-diagnostics-22-december-2026).
+
 ## Periodic shell validation
 
 | Geometry | Certified cases | Limits |

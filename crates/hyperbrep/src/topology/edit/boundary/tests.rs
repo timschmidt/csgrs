@@ -593,3 +593,50 @@ fn enclosed_face_cannot_inherit_a_hole_crossing_its_outer_wire() {
         );
     }
 }
+
+/// Refuse both collecting and ordering the two overlaps of a backwards
+/// trace. Neither attempt may turn a boundary proof into an ordinary cut.
+#[test]
+fn boundary_reservation_retry() {
+    let (source, face) = fixture();
+    let wire = source.face(face).unwrap().outer().unwrap();
+    let edge = source
+        .edge_use(source.wire(wire).unwrap().edge_uses()[0])
+        .unwrap()
+        .edge();
+    let half = (Real::one() / Real::from(2)).unwrap();
+    let (model, _) = source.split_edge(edge, half.clone().into()).unwrap();
+    let original = model.to_json().unwrap();
+    let trace = trace(&model, face, p(8, 0, 0), p(0, 0, 0));
+    let run = || {
+        model.split_face_by_surface_curves(
+            face,
+            std::slice::from_ref(&trace),
+            SurfaceIntersectionOperand::First,
+        )
+    };
+    for skip in 0..2 {
+        let result =
+            crate::reservation::with_refused_reservation::<ArenaBoundaryTraceOverlap, _>(skip, run);
+        assert!(matches!(
+            result,
+            Err(TopologyEditError::Geometry(GeometryError::Numeric(
+                hyperreal::Problem::Exhausted
+            )))
+        ));
+        assert_eq!(model.to_json().unwrap(), original);
+        let (unchanged, partition) = run().unwrap();
+        assert_eq!(unchanged.to_json().unwrap(), original);
+        assert!(partition.traces[0].splits.is_empty());
+        let proof = partition.traces[0].boundary.as_ref().unwrap();
+        let [first, second] = proof.overlaps.as_slice() else {
+            panic!("two halves")
+        };
+        assert_eq!(first.trace_range.end(), &half);
+        assert_eq!(second.trace_range.start(), &half);
+        for overlap in &proof.overlaps {
+            assert_eq!(overlap.boundary_range.start(), &Real::one());
+            assert_eq!(overlap.boundary_range.end(), &Real::zero());
+        }
+    }
+}

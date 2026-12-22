@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperBREP wire contact diagnostics (2026-12-22)
+
+During face validation, a known contact away from the required
+seam of adjacent curves now yields `BuildError::SelfIntersectingWire`
+even if another span of the same pair is unresolved. A contact at
+the seam alone leaves `IncompleteWireIntersection` in force. Treat
+the former as a failed simplicity check and retain the latter's
+curve positions and span blocker when reporting an incomplete proof.
+
+If the validation path, restriction reassembly or boundary overlap
+buffers cannot reserve memory, handle `GeometryError::Numeric` with
+`Problem::Exhausted` through the enclosing build or edit error.
+An impossible layout gives `Problem::OutOfRange`. Retry a refused
+reservation with the original input once memory is available.
+
 ## Mapped polynomial point bounds (2026-12-22)
 
 When a native polynomial fiber carries rational maps,

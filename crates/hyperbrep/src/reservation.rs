@@ -5,11 +5,86 @@ use crate::{GeometryError, GeometryResult};
 /// Reserve one empty array for a known number of geometry records. An
 /// impossible byte layout is out of range. A refused reservation is exhausted.
 pub(crate) fn reserved_geometry_buffer<T>(count: usize) -> GeometryResult<Vec<T>> {
-    std::alloc::Layout::array::<T>(count)
-        .map_err(|_| GeometryError::Numeric(hyperreal::Problem::OutOfRange))?;
+    check_layout::<T>(count)?;
     let mut values = Vec::new();
     values
         .try_reserve_exact(count)
         .map_err(|_| GeometryError::Numeric(hyperreal::Problem::Exhausted))?;
     Ok(values)
+}
+
+/// Append one geometry record when the final count depends on discovery.
+/// Grow only at capacity and leave all earlier entries intact on failure.
+pub(crate) fn push_geometry<T>(values: &mut Vec<T>, value: T) -> GeometryResult<()> {
+    if values.len() == values.capacity() {
+        let count = values
+            .len()
+            .checked_add(1)
+            .ok_or(GeometryError::Numeric(hyperreal::Problem::OutOfRange))?;
+        check_layout::<T>(count)?;
+        values
+            .try_reserve(1)
+            .map_err(|_| GeometryError::Numeric(hyperreal::Problem::Exhausted))?;
+    }
+    values.push(value);
+    Ok(())
+}
+
+/// Reject an unaddressable minimum layout before requesting memory.
+/// Tests can simulate an allocator refusal after this check.
+fn check_layout<T>(count: usize) -> GeometryResult<()> {
+    std::alloc::Layout::array::<T>(count)
+        .map_err(|_| GeometryError::Numeric(hyperreal::Problem::OutOfRange))?;
+    #[cfg(test)]
+    if count != 0
+        && let Some((name, skip)) = REFUSAL.get()
+        && name == std::any::type_name::<T>()
+    {
+        if skip == 0 {
+            REFUSAL.set(None);
+            return Err(GeometryError::Numeric(hyperreal::Problem::Exhausted));
+        }
+        REFUSAL.set(Some((name, skip - 1)));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Element type and matching reservations to skip before simulating a refusal on this thread.
+    static REFUSAL: std::cell::Cell<Option<(&'static str, usize)>> = const { std::cell::Cell::new(None) };
+}
+
+/// Deny one nonempty geometry reservation for T. Require the query
+/// to reach it and leave subsequent attempts available for retry.
+#[cfg(test)]
+pub(crate) fn with_refused_reservation<T, R>(skip: usize, run: impl FnOnce() -> R) -> R {
+    assert!(
+        REFUSAL
+            .replace(Some((std::any::type_name::<T>(), skip)))
+            .is_none()
+    );
+    let result = run();
+    assert_eq!(REFUSAL.take(), None, "missing reservation");
+    result
+}
+
+/// Exercise growth after filling an existing buffer, retry without
+/// dropping its prefix and distinguish an unaddressable request.
+#[cfg(test)]
+#[test]
+fn geometry_buffer_growth_retry() {
+    let mut values = vec![1_u64, 2];
+    let result = with_refused_reservation::<u64, _>(0, || push_geometry(&mut values, 3));
+    assert_eq!(
+        result,
+        Err(GeometryError::Numeric(hyperreal::Problem::Exhausted))
+    );
+    assert_eq!(values, [1, 2]);
+    push_geometry(&mut values, 3).unwrap();
+    assert_eq!(values, [1, 2, 3]);
+    assert_eq!(
+        reserved_geometry_buffer::<u64>(usize::MAX),
+        Err(GeometryError::Numeric(hyperreal::Problem::OutOfRange))
+    );
 }

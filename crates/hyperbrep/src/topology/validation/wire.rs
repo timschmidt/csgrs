@@ -790,7 +790,10 @@ impl ArenaModelBuilder {
     /// Check that neighbors meet only at their paired traversal endpoints,
     /// including both ends of a two-piece loop, and that nonadjacent pieces
     /// are disjoint. Then check each nonprimitive piece for repeated visits.
-    /// An incomplete intersection carries the solver's blocked span pair.
+    /// Within each pair, a certified visit away from the seam proves
+    /// self-contact even if another span is unresolved. A matching seam
+    /// or no known contact leaves the first span blocker in force.
+    /// Only a complete report can establish that a required seam is missing.
     pub(in crate::topology) fn validate_curve_path_simplicity(
         &self,
         wire: WireId,
@@ -877,6 +880,40 @@ impl ArenaModelBuilder {
                 {
                     return Err(BuildError::SelfIntersectingWire(wire));
                 }
+                if adjacent && let [contact] = relation.contacts() {
+                    let (expected_first, expected_second) = if second_index == first_index + 1 {
+                        (
+                            curves[first_index].parameter_endpoints().1,
+                            curves[second_index].parameter_endpoints().0,
+                        )
+                    } else {
+                        (
+                            curves[first_index].parameter_endpoints().0,
+                            curves[second_index].parameter_endpoints().1,
+                        )
+                    };
+                    let first_parameter = resolve_planar_classification(
+                        crate::error::classified(contact.first().parameter())
+                            .map_err(GeometryError::from)?,
+                    )?;
+                    let second_parameter = resolve_planar_classification(
+                        crate::error::classified(contact.second().parameter())
+                            .map_err(GeometryError::from)?,
+                    )?;
+                    if !resolve_planar_classification(
+                        crate::error::classified(first_parameter.compare(expected_first))
+                            .map_err(GeometryError::from)?,
+                    )?
+                    .is_eq()
+                        || !resolve_planar_classification(
+                            crate::error::classified(second_parameter.compare(expected_second))
+                                .map_err(GeometryError::from)?,
+                        )?
+                        .is_eq()
+                    {
+                        return Err(BuildError::SelfIntersectingWire(wire));
+                    }
+                }
                 if let Some(blocker) = relation.blockers().first() {
                     return Err(BuildError::IncompleteWireIntersection {
                         wires: [wire, wire],
@@ -884,43 +921,7 @@ impl ArenaModelBuilder {
                         blocker: blocker.clone(),
                     });
                 }
-                if !adjacent {
-                    continue;
-                }
-                let (expected_first, expected_second) = if second_index == first_index + 1 {
-                    (
-                        curves[first_index].parameter_endpoints().1,
-                        curves[second_index].parameter_endpoints().0,
-                    )
-                } else {
-                    (
-                        curves[first_index].parameter_endpoints().0,
-                        curves[second_index].parameter_endpoints().1,
-                    )
-                };
-                if relation.contacts().len() != 1 {
-                    return Err(BuildError::SelfIntersectingWire(wire));
-                }
-                let contact = &relation.contacts()[0];
-                let first_parameter = resolve_planar_classification(
-                    crate::error::classified(contact.first().parameter())
-                        .map_err(GeometryError::from)?,
-                )?;
-                let second_parameter = resolve_planar_classification(
-                    crate::error::classified(contact.second().parameter())
-                        .map_err(GeometryError::from)?,
-                )?;
-                if !resolve_planar_classification(
-                    crate::error::classified(first_parameter.compare(expected_first))
-                        .map_err(GeometryError::from)?,
-                )?
-                .is_eq()
-                    || !resolve_planar_classification(
-                        crate::error::classified(second_parameter.compare(expected_second))
-                            .map_err(GeometryError::from)?,
-                    )?
-                    .is_eq()
-                {
+                if adjacent && relation.contacts().is_empty() {
                     return Err(BuildError::SelfIntersectingWire(wire));
                 }
             }
@@ -937,20 +938,16 @@ impl ArenaModelBuilder {
         Ok(CurvePath2::try_new(self.wire_validation_curves(wire)?).map_err(GeometryError::from)?)
     }
 
-    /// Reassemble contiguous restrictions only for a boundary proof. The model
-    /// keeps every edge, selected vertex, source chart and incidence unchanged.
+    /// Reserve one curve per directed edge use before reassembling contiguous
+    /// restrictions. A failed reservation stops validation. The model keeps
+    /// every edge, selected vertex, source chart and incidence unchanged.
     fn wire_validation_curves(&self, wire: WireId) -> Result<Vec<Curve2>, BuildError> {
-        let curves = self
-            .wire_ref(wire)?
-            .edge_uses
-            .iter()
-            .map(|edge_use| {
-                Ok(self
-                    .pcurve_ref(self.edge_use_ref(*edge_use)?.pcurve)?
-                    .curve()
-                    .clone())
-            })
-            .collect::<Result<Vec<_>, BuildError>>()?;
+        let uses = &self.wire_ref(wire)?.edge_uses;
+        let mut curves = crate::reservation::reserved_geometry_buffer(uses.len())?;
+        for &edge_use in uses {
+            let pcurve = self.edge_use_ref(edge_use)?.pcurve;
+            curves.push(self.pcurve_ref(pcurve)?.curve().clone());
+        }
         Ok(crate::topology::wire_geometry::coalesce_restrictions(
             curves,
         )?)

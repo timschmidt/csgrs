@@ -6,6 +6,10 @@ Changes since 0.20.1; versions 0.21 and 0.22 were not published. Caller-facing
 migrations, including changed serialized output, are listed in
 [docs/MIGRATIONS.md](docs/MIGRATIONS.md).
 
+- HyperBREP reports a proven off-seam wire contact even when the
+  pair has an unresolved span. Wire and boundary checks propagate
+  [buffer reservation failures](docs/MIGRATIONS.md#hyperbrep-wire-contact-diagnostics-2026-12-22).
+
 - Hypercurve avoids repeated substitution of constant weights on
   polynomial points and reports refused traversal storage when
   computing their [bounds](docs/MIGRATIONS.md#mapped-polynomial-point-bounds-2026-12-22).

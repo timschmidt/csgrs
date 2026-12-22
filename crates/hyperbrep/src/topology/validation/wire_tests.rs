@@ -565,3 +565,303 @@ fn same_side_tensor_trim_orientation_follows_the_return_path() {
         }
     }
 }
+
+/// Join two unit-weight quadratics at their shared middle control
+/// using a double knot at parameter one.
+fn quadratic_pair(points: [Point3; 5]) -> Curve3 {
+    Curve3::nurbs(
+        2,
+        points.into(),
+        vec![Real::one(); 5],
+        [0, 0, 0, 1, 1, 2, 2, 2].map(Real::from).to_vec(),
+    )
+    .unwrap()
+}
+
+/// Trace two quadratic spans from (4,0) to (0,1). A small positive
+/// height lifts the first span above its chord or puts the second
+/// span's minimum just above the base.
+fn mixed_spline_loop(returns: bool, height: Real) -> Vec<Curve3> {
+    let (a, b, c) = if returns {
+        (
+            Point3::new(3.into(), height, 0.into()),
+            point(2, 0),
+            point(1, 1),
+        )
+    } else {
+        (
+            point(3, 1),
+            point(2, 1),
+            Point3::new(1.into(), height - Real::one(), 0.into()),
+        )
+    };
+    vec![
+        Curve3::line(point(0, 0), point(4, 0)).unwrap(),
+        quadratic_pair([point(4, 0), a, b, c, point(0, 1)]),
+        Curve3::line(point(0, 1), point(0, 0)).unwrap(),
+    ]
+}
+
+/// The base and spline have one known contact and one unresolved pair.
+/// Move them across the closing seam and exchange their operand order.
+/// A visit at the interior knot proves self-contact. A visit at the
+/// designated endpoint leaves the span blocker in its original charts.
+#[test]
+fn adjacent_return_with_unresolved_span() {
+    for returns in [false, true] {
+        for reverse in [false, true] {
+            let mut curves = mixed_spline_loop(returns, unresolved_positive_difference());
+            if reverse {
+                curves = curves.iter().rev().map(|c| c.reversed().unwrap()).collect();
+            }
+            for _ in 0..3 {
+                let mut builder = ArenaModelBuilder::new();
+                let plane = Surface::plane(point(0, 0), Vector3::x(), Vector3::y()).unwrap();
+                let wire = native_wire(&mut builder, &plane, &curves).unwrap();
+                let path = builder.build_wire_curve_path(wire).unwrap();
+                let spline = curves
+                    .iter()
+                    .position(|c| c.kind() == Curve3Kind::Nurbs)
+                    .unwrap();
+                let line = (spline + if reverse { 1 } else { 2 }) % 3;
+                let (a, b) = (spline.min(line), spline.max(line));
+                let report = path.curves()[a].intersect_curve(&path.curves()[b]).unwrap();
+                assert!(report.overlaps().is_empty() && report.parameter_components().is_empty());
+                let [contact] = report.contacts() else {
+                    panic!("expected one certified contact")
+                };
+                let [blocker] = report.blockers() else {
+                    panic!("expected one blocked span pair")
+                };
+                let (base_at, spline_at, base_span, spline_span) = if line < spline {
+                    (
+                        contact.first(),
+                        contact.second(),
+                        blocker.first_span_index(),
+                        blocker.second_span_index(),
+                    )
+                } else {
+                    (
+                        contact.second(),
+                        contact.first(),
+                        blocker.second_span_index(),
+                        blocker.first_span_index(),
+                    )
+                };
+                let (u, v) = if returns {
+                    ((Real::one() / Real::from(2)).unwrap(), Real::one())
+                } else if reverse {
+                    (Real::zero(), Real::from(2))
+                } else {
+                    (Real::one(), Real::zero())
+                };
+                assert_eq!(base_at.parameter().unwrap().scalar(), Some(&u));
+                assert_eq!(spline_at.parameter().unwrap().scalar(), Some(&v));
+                assert_eq!(base_span, 0);
+                assert_eq!(spline_span, usize::from(returns == reverse));
+                assert_eq!(
+                    blocker.kind(),
+                    &hypercurve::CurveIntersectionPairBlockerKind2::Uncertain(
+                        hypercurve::UncertaintyReason::RealSign
+                    )
+                );
+                let expected = if returns {
+                    BuildError::SelfIntersectingWire(wire)
+                } else {
+                    BuildError::IncompleteWireIntersection {
+                        wires: [wire, wire],
+                        curves: [a, b],
+                        blocker: blocker.clone(),
+                    }
+                };
+                for policy in [
+                    hypercurve::PredicatePolicy::STRICT,
+                    hypercurve::PredicatePolicy::APPROXIMATE_512,
+                ] {
+                    let outcome = hypercurve::evaluate_under(policy, || {
+                        native_sheet(curves.clone()).unwrap_err()
+                    });
+                    assert_eq!(outcome.certified().unwrap(), expected);
+                }
+                assert_eq!(builder.validate_curve_path_simplicity(wire), Err(expected));
+                curves.rotate_left(1);
+            }
+        }
+    }
+    // At height one each span has width two and mean ordinate 2/3.
+    let simple = native_sheet(mixed_spline_loop(false, Real::one())).unwrap();
+    replay_area(&simple, &(Real::from(8) / Real::from(3)).unwrap());
+}
+
+/// Two opposed quadratics approach the outer rectangle at their midpoints.
+/// With a lower ceiling the sides cross it, even though the bottom pair
+/// remains unresolved. Without a crossing the first blocked pair wins.
+#[test]
+fn nesting_contact_and_blocker_order() {
+    let mut builder = ArenaModelBuilder::new();
+    let plane = Surface::plane(point(0, 0), Vector3::x(), Vector3::y()).unwrap();
+    let h = unresolved_positive_difference();
+    let arch = |from, to, y| {
+        Curve3::rational_bezier(
+            vec![from, Point3::new(2.into(), y, 0.into()), to],
+            vec![Real::one(); 3],
+        )
+        .unwrap()
+    };
+    let inner = native_wire(
+        &mut builder,
+        &plane,
+        &[
+            Curve3::line(point(1, 1), point(1, 3)).unwrap(),
+            arch(point(1, 3), point(3, 3), Real::from(5) - &h),
+            Curve3::line(point(3, 3), point(3, 1)).unwrap(),
+            arch(point(3, 1), point(1, 1), h - Real::one()),
+        ],
+    )
+    .unwrap();
+    for top in [4, 2] {
+        let corners = [point(0, 0), point(4, 0), point(4, top), point(0, top)];
+        let mut sides = (0..4)
+            .map(|i| Curve3::line(corners[i].clone(), corners[(i + 1) % 4].clone()).unwrap())
+            .collect::<Vec<_>>();
+        for bottom in [0, 2] {
+            let outer = native_wire(&mut builder, &plane, &sides).unwrap();
+            let relation = builder
+                .build_wire_curve_path(outer)
+                .unwrap()
+                .intersect_path(&builder.build_wire_curve_path(inner).unwrap())
+                .unwrap();
+            let indices = relation
+                .blockers()
+                .iter()
+                .map(|b| [b.first_curve_index(), b.second_curve_index()])
+                .collect::<Vec<_>>();
+            let expected = if top == 2 {
+                assert_eq!(relation.contacts().len(), 2);
+                assert_eq!(indices, [[bottom, 3]]);
+                let contacts = relation
+                    .contacts()
+                    .iter()
+                    .map(|c| [c.first_curve_index(), c.second_curve_index()])
+                    .collect::<Vec<_>>();
+                assert_eq!(contacts, [[2 - bottom, 0], [2 - bottom, 2]]);
+                BuildError::IntersectingFaceWires {
+                    first: outer,
+                    second: inner,
+                }
+            } else {
+                assert!(relation.contacts().is_empty());
+                assert_eq!(
+                    indices,
+                    if bottom == 0 {
+                        [[0, 3], [2, 1]]
+                    } else {
+                        [[0, 1], [2, 3]]
+                    }
+                );
+                BuildError::IncompleteWireIntersection {
+                    wires: [outer, inner],
+                    curves: indices[0],
+                    blocker: relation.blockers()[0].blocker().clone(),
+                }
+            };
+            assert_eq!(
+                builder.validate_wire_nesting(outer, &[inner]),
+                Err(expected)
+            );
+            sides.rotate_left(2);
+        }
+    }
+}
+
+/// A failed path reservation must leave both the staged wire and
+/// its ownership available for a second face construction.
+#[test]
+fn wire_path_reservation_retry() {
+    let mut builder = ArenaModelBuilder::new();
+    let plane = Surface::plane(point(0, 0), Vector3::x(), Vector3::y()).unwrap();
+    let surface = builder.surface(plane.clone()).unwrap();
+    let curves = mixed_spline_loop(false, Real::one());
+    let wire = native_wire(&mut builder, &plane, &curves).unwrap();
+    let mut build = || builder.face(surface, Orientation::Forward, wire, vec![]);
+    let result = crate::reservation::with_refused_reservation::<Curve2, _>(0, &mut build);
+    assert_eq!(
+        result,
+        Err(BuildError::Geometry(GeometryError::Numeric(
+            hyperreal::Problem::Exhausted
+        )))
+    );
+    let face = build().unwrap();
+    builder.shell(vec![face]).unwrap();
+    replay_area(
+        &builder.finish().unwrap(),
+        &(Real::from(8) / Real::from(3)).unwrap(),
+    );
+}
+
+/// The upper semicircle meets the first span and comes arbitrarily
+/// close to the second. Isolated contacts cannot certify coverage.
+#[test]
+fn boundary_mixed_evidence() {
+    let h = unresolved_positive_difference();
+    let spline = quadratic_pair([
+        point(4, -1),
+        point(3, -5),
+        point(2, 1),
+        Point3::new(1.into(), h - Real::one(), 0.into()),
+        point(0, 1),
+    ]);
+    let plane = Surface::plane(point(0, 0), Vector3::x(), Vector3::y()).unwrap();
+    let trace = SurfaceIntersectionCurve::on_plane(
+        Curve3::circle_arc(
+            point(1, -2),
+            Vector3::x(),
+            Vector3::y(),
+            2.into(),
+            Real::zero(),
+            Real::pi(),
+        )
+        .unwrap(),
+        &plane,
+    )
+    .unwrap();
+    let other = SurfaceIntersectionCurve::on_plane(spline.clone(), &plane).unwrap();
+    let report = trace
+        .first_pcurve()
+        .materialize()
+        .unwrap()
+        .curve()
+        .intersect_curve(other.first_pcurve().materialize().unwrap().curve())
+        .unwrap();
+    assert_eq!(report.contacts().len(), 1);
+    assert_eq!(report.contacts()[0].second().span_index(), 0);
+    assert!(report.overlaps().is_empty() && report.parameter_components().is_empty());
+    assert_eq!(report.blockers().len(), 2);
+    for (i, blocker) in report.blockers().iter().enumerate() {
+        assert_eq!(
+            (blocker.first_span_index(), blocker.second_span_index()),
+            (i, 1)
+        );
+        assert_eq!(
+            blocker.kind(),
+            &hypercurve::CurveIntersectionPairBlockerKind2::Uncertain(
+                hypercurve::UncertaintyReason::RealSign
+            )
+        );
+    }
+    let model = native_sheet(vec![
+        spline,
+        Curve3::line(point(0, 1), point(0, -6)).unwrap(),
+        Curve3::line(point(0, -6), point(4, -6)).unwrap(),
+        Curve3::line(point(4, -6), point(4, -1)).unwrap(),
+    ])
+    .unwrap();
+    let face = model.faces().next().unwrap().0;
+    assert!(
+        model
+            .retained_surface_trace_on_boundary(face, &trace, SurfaceIntersectionOperand::First)
+            .unwrap()
+            .is_none()
+    );
+    assert!(!report.is_complete());
+}

@@ -54,6 +54,8 @@ pub(super) fn planar_wire_six_volume(
 /// Join compatible consecutive restrictions in traversal order, including
 /// across the last-to-first seam. The returned sequence is for validation or
 /// measurement. The model keeps its original edge uses and their identities.
+/// Paths with restrictions or parallels require a second buffer of up to
+/// one curve per input. Reservation failure propagates before any joins.
 pub(super) fn coalesce_restrictions(input: Vec<Curve2>) -> Result<Vec<Curve2>, GeometryError> {
     if !input
         .iter()
@@ -61,7 +63,7 @@ pub(super) fn coalesce_restrictions(input: Vec<Curve2>) -> Result<Vec<Curve2>, G
     {
         return Ok(input);
     }
-    let mut curves = Vec::with_capacity(input.len());
+    let mut curves = crate::reservation::reserved_geometry_buffer(input.len())?;
     for curve in input {
         if let Some(last) = curves.last_mut()
             && let Some(joined) = join_source_restrictions(last, &curve)?
@@ -205,7 +207,7 @@ mod tests {
         assert!(line.elevated_to_degree(2).is_ok());
     }
 
-    /// Join a split regular parallel in both directions and keep mismatched traversals separate.
+    /// Retry a refused join buffer in both directions and keep mismatched traversals separate.
     #[test]
     fn parallel_reassembly_preserves_direction_source_and_adjacency() {
         let parallel = hypercurve::QuadraticBezier2::new(
@@ -227,7 +229,13 @@ mod tests {
         for curve in [curve.clone(), curve.reversed().unwrap()] {
             let half = (Real::one() / Real::from(2)).unwrap();
             let (a, b) = curve.split_at(half.into()).unwrap();
-            let joined = coalesce_restrictions(vec![a.clone(), b.clone()]).unwrap();
+            let retry = || coalesce_restrictions(vec![a.clone(), b.clone()]);
+            let refused = crate::reservation::with_refused_reservation::<Curve2, _>(0, retry);
+            assert!(matches!(
+                refused,
+                Err(GeometryError::Numeric(hyperreal::Problem::Exhausted))
+            ));
+            let joined = retry().unwrap();
             assert_eq!(joined.len(), 1);
             assert_eq!(
                 joined[0].analytic_parallel().unwrap().parallel(),
