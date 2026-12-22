@@ -54,6 +54,34 @@ impl NurbsSurface {
 }
 
 impl Surface {
+    /// Borrow the four row-major corners of a bilinear Bézier patch.
+    /// Construction already proved a rectangular net and positive weights.
+    /// Equal weights cancel from the interpolation. Other carriers, sizes
+    /// and unequal weights decline this test. Unresolved comparisons propagate.
+    pub(crate) fn bilinear_corners(&self) -> GeometryResult<Option<[&Point3; 4]>> {
+        let SurfaceGeometry::RationalBezier(patch) = &self.data.geometry else {
+            return Ok(None);
+        };
+        let points = &patch.control_points;
+        if points.len() != 2 || points[0].len() != 2 {
+            return Ok(None);
+        }
+        let first = &patch.weights[0][0];
+        for weight in patch.weights.iter().flatten().skip(1) {
+            if decided_order(compare_reals(weight, first, crate::STRICT_PREDICATES))?
+                != Ordering::Equal
+            {
+                return Ok(None);
+            }
+        }
+        Ok(Some([
+            &points[0][0],
+            &points[0][1],
+            &points[1][0],
+            &points[1][1],
+        ]))
+    }
+
     /// Extract an exact tensor-product iso-curve. [`SurfaceIsoAxis::U`]
     /// varies u at fixed v. [`SurfaceIsoAxis::V`] varies v at fixed u.
     ///
@@ -230,4 +258,37 @@ fn boundary(
         }
         None => Curve3::rational_bezier(points, weights),
     }
+}
+
+/// The same corner positions can define a rational wall with a different
+/// interpolation. Only equal weights on a two-by-two net certify the
+/// bilinear formula. Preserve the u-fast order even off the plane.
+#[cfg(test)]
+#[test]
+fn loft_bilinear_corner_evidence() {
+    let p = |x: i32, y: i32| Point3::new(x.into(), y.into(), (x * y).into());
+    let controls = vec![vec![p(0, 0), p(1, 0)], vec![p(0, 1), p(1, 1)]];
+    let mut weights = vec![vec![Real::from(3); 2]; 2];
+    let wall = Surface::rational_bezier(controls.clone(), weights.clone()).unwrap();
+    assert_eq!(
+        wall.bilinear_corners().unwrap().unwrap(),
+        [&p(0, 0), &p(1, 0), &p(0, 1), &p(1, 1)]
+    );
+    weights[1][1] = Real::from(4);
+    assert!(
+        Surface::rational_bezier(controls, weights)
+            .unwrap()
+            .bilinear_corners()
+            .unwrap()
+            .is_none()
+    );
+    let wide = Surface::rational_bezier(
+        vec![
+            vec![p(0, 0), p(1, 0), p(2, 0)],
+            vec![p(0, 1), p(1, 1), p(2, 1)],
+        ],
+        vec![vec![Real::one(); 3]; 2],
+    )
+    .unwrap();
+    assert!(wide.bilinear_corners().unwrap().is_none());
 }

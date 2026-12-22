@@ -14,7 +14,7 @@ use hypercurve::{
     Aabb2, CircularArc2, Classification, Contour2, ContourPointLocation, Curve2, CurveGeometry2,
     CurvePath2, CurveRegion2, LineSeg2, Point2 as CurvePoint2, RationalBezier2, Segment2,
 };
-use hyperlattice::{Point2, Point3, Real, Vector2, Vector3};
+use hyperlattice::{Point2, Point3, Real, Vector3};
 use hyperlimit::{PredicateOutcome, compare_reals, point3_equal};
 
 use crate::geometry::{Curve3ExactData, resolve_planar_classification};
@@ -29,8 +29,10 @@ use crate::{
     ValidationReport, VertexId,
 };
 
+mod loft;
 mod patches;
 mod revolution;
+pub(crate) use loft::loft;
 pub(crate) use revolution::revolve_curve_region;
 
 /// Failure to construct a sheet, solid or group of solids.
@@ -2666,10 +2668,7 @@ pub fn revolve_region(
 ) -> Result<(ArenaModel, SolidId), ConstructionError> {
     crate::context::strict(|| {
         let outer = normalize_profile(outer, true)?;
-        let holes = holes
-            .iter()
-            .map(|hole| normalize_profile(hole, true))
-            .collect::<Result<Vec<_>, _>>()?;
+        let holes = collect_geometry(holes.iter().map(|hole| normalize_profile(hole, true)))?;
         validate_revolution_profile_radius(&outer)?;
         for hole in &holes {
             validate_revolution_profile_radius(hole)?;
@@ -2988,15 +2987,7 @@ fn sweep_rational_bezier_frame_region(
     weights: Vec<Real>,
     walls: Option<TranslationWalls>,
 ) -> Result<(ArenaModel, SolidId), ConstructionError> {
-    let outer = normalize_profile(outer, true)?;
-    let holes = holes
-        .iter()
-        .map(|hole| normalize_profile(hole, false))
-        .collect::<Result<Vec<_>, _>>()?;
-    validate_profile_nesting(&outer, &holes)?;
-    let mut loops = Vec::with_capacity(holes.len() + 1);
-    loops.push(outer);
-    loops.extend(holes);
+    let loops = normalized_polygon_loops(outer, holes)?;
     let (normal, _) = certify_sweep_frame(&origins, &u_axes, &v_axes, &weights)?;
     let straight_image =
         match crate::topology::certified_sweep_progress(&origins, &weights, &normal)? {
@@ -3469,349 +3460,6 @@ fn place_linear_sweep(
         Real::one(),
     ]);
     Ok((model.transformed(&transform)?, solid))
-}
-
-/// Lofts two or more exactly corresponding polygon sections.
-///
-/// Sections use one common x/y chart, strictly increasing `z`, and one
-/// vertex-for-vertex correspondence. Every adjacent span is certified
-/// independently. Positive homothetic spans retain planar ruled sides.
-/// Otherwise both endpoints and the complete interpolation must pass the
-/// sufficient exact strictly-convex certificate; each side is then one native
-/// bilinear rational Bézier patch. Intermediate section rings are
-/// identity-shared C⁰ seams, not hidden continuity assumptions. No
-/// nearest-vertex correspondence, sampling, or tolerance sewing is used.
-/// Exact solid volume and classification cover every span; exact area of a
-/// general bilinear side remains unsupported.
-///
-/// For the convex case, each quadratic corner turn must stay strictly
-/// positive throughout its span. A negative mixed term is allowed when
-/// the minimum is still positive. Even isolated flattening fails the test.
-pub fn loft(sections: &[LoftSection]) -> Result<(ArenaModel, SolidId), ConstructionError> {
-    build_single_shell(|builder| {
-        if sections.len() < 2 {
-            return Err(ConstructionError::LoftNeedsAtLeastTwoSections);
-        }
-        for pair in sections.windows(2) {
-            require_increasing(&pair[0].z, &pair[1].z, Axis::Z)?;
-        }
-        let profiles = sections
-            .iter()
-            .map(|section| normalize_profile(&section.profile, true))
-            .collect::<Result<Vec<_>, _>>()?;
-        let count = profiles[0].len();
-        if profiles.iter().any(|profile| profile.len() != count) {
-            return Err(ConstructionError::IncompatibleLoftSections);
-        }
-        let span_scales = profiles
-            .windows(2)
-            .map(|pair| match certified_loft_scale(&pair[0], &pair[1]) {
-                Ok(scale) => Ok(Some(scale)),
-                Err(ConstructionError::IncompatibleLoftSections) => {
-                    certify_convex_loft_correspondence(&pair[0], &pair[1])?;
-                    Ok(None)
-                }
-                Err(error) => Err(error),
-            })
-            .collect::<Result<Vec<_>, ConstructionError>>()?;
-
-        let mut vertices = reserved_geometry_buffer(sections.len())?;
-        for (section, profile) in sections.iter().zip(&profiles) {
-            let mut ring = reserved_geometry_buffer(count)?;
-            for point in profile {
-                ring.push(builder.vertex(
-                    (Point3::new(point.x.clone(), point.y.clone(), section.z.clone())).into(),
-                )?);
-            }
-            vertices.push(ring);
-        }
-
-        let mut rings = reserved_geometry_buffer(sections.len())?;
-        for (section_index, profile) in profiles.iter().enumerate() {
-            let mut ring = reserved_geometry_buffer(count)?;
-            for index in 0..count {
-                let next = (index + 1) % count;
-                let curve = builder.curve(Curve3::line(
-                    Point3::new(
-                        profile[index].x.clone(),
-                        profile[index].y.clone(),
-                        sections[section_index].z.clone(),
-                    ),
-                    Point3::new(
-                        profile[next].x.clone(),
-                        profile[next].y.clone(),
-                        sections[section_index].z.clone(),
-                    ),
-                )?)?;
-                ring.push(builder.edge(
-                    vertices[section_index][index],
-                    vertices[section_index][next],
-                    curve,
-                    (ParameterDomain::unit()).into(),
-                )?);
-            }
-            rings.push(ring);
-        }
-
-        let mut connectors = reserved_geometry_buffer(sections.len() - 1)?;
-        for span in 0..sections.len() - 1 {
-            let mut span_connectors = reserved_geometry_buffer(count)?;
-            for index in 0..count {
-                let curve = builder.curve(Curve3::line(
-                    Point3::new(
-                        profiles[span][index].x.clone(),
-                        profiles[span][index].y.clone(),
-                        sections[span].z.clone(),
-                    ),
-                    Point3::new(
-                        profiles[span + 1][index].x.clone(),
-                        profiles[span + 1][index].y.clone(),
-                        sections[span + 1].z.clone(),
-                    ),
-                )?)?;
-                span_connectors.push(builder.edge(
-                    vertices[span][index],
-                    vertices[span + 1][index],
-                    curve,
-                    (ParameterDomain::unit()).into(),
-                )?);
-            }
-            connectors.push(span_connectors);
-        }
-
-        let cap_surface = |builder: &mut ArenaModelBuilder, z: &Real| {
-            builder.surface(Surface::plane(
-                Point3::new(Real::zero(), Real::zero(), z.clone()),
-                Vector3::x(),
-                Vector3::y(),
-            )?)
-        };
-        let bottom_surface = cap_surface(builder, &sections[0].z)?;
-        let top_surface = cap_surface(builder, &sections[sections.len() - 1].z)?;
-        let mut bottom_uses = reserved_geometry_buffer(count)?;
-        for index in (0..count).rev() {
-            let next = (index + 1) % count;
-            let pcurve = builder.pcurve(Pcurve::new(Curve2::from(
-                LineSeg2::try_new(
-                    curve_point(&profiles[0][next]),
-                    curve_point(&profiles[0][index]),
-                )
-                .map_err(GeometryError::from)?,
-            )))?;
-            bottom_uses.push(builder.edge_use(
-                rings[0][index],
-                Direction::Reversed,
-                pcurve,
-                ParameterCorrespondence::affine(-Real::one(), Real::one())?,
-            )?);
-        }
-        let bottom_wire = builder.wire(bottom_uses)?;
-        let bottom_face = builder.face(
-            bottom_surface,
-            Orientation::Reversed,
-            bottom_wire,
-            Vec::new(),
-        )?;
-        let mut top_uses = reserved_geometry_buffer(count)?;
-        let top = profiles.len() - 1;
-        for index in 0..count {
-            let next = (index + 1) % count;
-            let pcurve = builder.pcurve(Pcurve::new(Curve2::from(
-                LineSeg2::try_new(
-                    curve_point(&profiles[top][index]),
-                    curve_point(&profiles[top][next]),
-                )
-                .map_err(GeometryError::from)?,
-            )))?;
-            top_uses.push(builder.edge_use(
-                rings[top][index],
-                Direction::Forward,
-                pcurve,
-                ParameterCorrespondence::identity(),
-            )?);
-        }
-        let top_wire = builder.wire(top_uses)?;
-        let top_face = builder.face(top_surface, Orientation::Forward, top_wire, Vec::new())?;
-
-        let walls = count
-            .checked_mul(sections.len() - 1)
-            .ok_or(GeometryError::Numeric(hyperreal::Problem::OutOfRange))?;
-        let mut faces = capped_faces(bottom_face, top_face, walls)?;
-        for span in 0..sections.len() - 1 {
-            for index in 0..count {
-                let next = (index + 1) % count;
-                let point = |section: usize, vertex: usize| {
-                    Point3::new(
-                        profiles[section][vertex].x.clone(),
-                        profiles[section][vertex].y.clone(),
-                        sections[section].z.clone(),
-                    )
-                };
-                let lower_start = point(span, index);
-                let lower_end = point(span, next);
-                let upper_start = point(span + 1, index);
-                let upper_end = point(span + 1, next);
-                let (side_surface, parameter_points) = if let Some(scale) = &span_scales[span] {
-                    (
-                        Surface::plane(
-                            lower_start.clone(),
-                            &lower_end - &lower_start,
-                            &upper_start - &lower_start,
-                        )?,
-                        [
-                            CurvePoint2::new(Real::zero(), Real::zero()),
-                            CurvePoint2::new(Real::one(), Real::zero()),
-                            CurvePoint2::new(scale.clone(), Real::one()),
-                            CurvePoint2::new(Real::zero(), Real::one()),
-                        ],
-                    )
-                } else {
-                    (
-                        Surface::rational_bezier(
-                            vec![vec![lower_start, lower_end], vec![upper_start, upper_end]],
-                            vec![vec![Real::one(), Real::one()]; 2],
-                        )?,
-                        [
-                            CurvePoint2::new(Real::zero(), Real::zero()),
-                            CurvePoint2::new(Real::one(), Real::zero()),
-                            CurvePoint2::new(Real::one(), Real::one()),
-                            CurvePoint2::new(Real::zero(), Real::one()),
-                        ],
-                    )
-                };
-                let side_surface = builder.surface(side_surface)?;
-                let side_specs = [
-                    (rings[span][index], Direction::Forward, 0, 1),
-                    (connectors[span][next], Direction::Forward, 1, 2),
-                    (rings[span + 1][index], Direction::Reversed, 2, 3),
-                    (connectors[span][index], Direction::Reversed, 3, 0),
-                ];
-                let mut uses = reserved_geometry_buffer(4)?;
-                for (edge, direction, start, end) in side_specs {
-                    let pcurve = builder.pcurve(Pcurve::new(Curve2::from(
-                        LineSeg2::try_new(
-                            parameter_points[start].clone(),
-                            parameter_points[end].clone(),
-                        )
-                        .map_err(GeometryError::from)?,
-                    )))?;
-                    uses.push(builder.edge_use(
-                        edge,
-                        direction,
-                        pcurve,
-                        match direction {
-                            Direction::Forward => ParameterCorrespondence::identity(),
-                            Direction::Reversed => {
-                                ParameterCorrespondence::affine(-Real::one(), Real::one())?
-                            }
-                        },
-                    )?);
-                }
-                let wire = builder.wire(uses)?;
-                faces.push(builder.face(side_surface, Orientation::Forward, wire, Vec::new())?);
-            }
-        }
-        Ok(faces)
-    })
-}
-
-/// Recover a positive uniform scale from the first nonzero edge
-/// component of a validated polygon. Compare every vertex relative to
-/// the first to allow translation. Only incompatible sections permit
-/// the caller to try the convex interpolation proof.
-fn certified_loft_scale(lower: &[Point2], upper: &[Point2]) -> Result<Real, ConstructionError> {
-    if lower.len() != upper.len() {
-        return Err(ConstructionError::IncompatibleLoftSections);
-    }
-    let lower_delta = &lower[1] - &lower[0];
-    let upper_delta = &upper[1] - &upper[0];
-    let lower_x_is_zero =
-        match compare_reals(&lower_delta.0[0], &Real::zero(), crate::STRICT_PREDICATES) {
-            PredicateOutcome::Decided { value, .. } => value == std::cmp::Ordering::Equal,
-            PredicateOutcome::Unknown { needed, stage } => {
-                return Err(BuildError::Geometry(GeometryError::PredicateUnresolved {
-                    needed,
-                    stage,
-                })
-                .into());
-            }
-        };
-    let scale = if lower_x_is_zero {
-        (&upper_delta.0[1] / &lower_delta.0[1]).map_err(GeometryError::Numeric)?
-    } else {
-        (&upper_delta.0[0] / &lower_delta.0[0]).map_err(GeometryError::Numeric)?
-    };
-    match compare_reals(&scale, &Real::zero(), crate::STRICT_PREDICATES) {
-        PredicateOutcome::Decided {
-            value: std::cmp::Ordering::Greater,
-            ..
-        } => {}
-        PredicateOutcome::Decided { .. } => {
-            return Err(ConstructionError::IncompatibleLoftSections);
-        }
-        PredicateOutcome::Unknown { needed, stage } => {
-            return Err(
-                BuildError::Geometry(GeometryError::PredicateUnresolved { needed, stage }).into(),
-            );
-        }
-    }
-    for index in 0..lower.len() {
-        let lower_delta = &lower[index] - &lower[0];
-        let upper_delta = &upper[index] - &upper[0];
-        for (actual, expected) in [
-            (&upper_delta.0[0], &scale * &lower_delta.0[0]),
-            (&upper_delta.0[1], &scale * &lower_delta.0[1]),
-        ] {
-            match compare_reals(actual, &expected, crate::STRICT_PREDICATES) {
-                PredicateOutcome::Decided {
-                    value: std::cmp::Ordering::Equal,
-                    ..
-                } => {}
-                PredicateOutcome::Decided { .. } => {
-                    return Err(ConstructionError::IncompatibleLoftSections);
-                }
-                PredicateOutcome::Unknown { needed, stage } => {
-                    return Err(BuildError::Geometry(GeometryError::PredicateUnresolved {
-                        needed,
-                        stage,
-                    })
-                    .into());
-                }
-            }
-        }
-    }
-    Ok(scale)
-}
-
-/// Require positive turns throughout linear interpolation of two
-/// simple counterclockwise polygons. Each turn is a quadratic in
-/// height fraction. Strict positivity preserves the initial convex
-/// turning number through the span. Unresolved signs propagate.
-fn certify_convex_loft_correspondence(
-    lower: &[Point2],
-    upper: &[Point2],
-) -> Result<(), ConstructionError> {
-    if lower.len() != upper.len() {
-        return Err(ConstructionError::IncompatibleLoftSections);
-    }
-    let edge =
-        |points: &[Point2], index: usize| &points[(index + 1) % points.len()] - &points[index];
-    let cross =
-        |first: &Vector2, second: &Vector2| &first.0[0] * &second.0[1] - &first.0[1] * &second.0[0];
-    for index in 0..lower.len() {
-        let next = (index + 1) % lower.len();
-        let lower_edge = edge(lower, index);
-        let lower_next = edge(lower, next);
-        let upper_edge = edge(upper, index);
-        let upper_next = edge(upper, next);
-        let lower_turn = cross(&lower_edge, &lower_next);
-        let upper_turn = cross(&upper_edge, &upper_next);
-        let mixed_turn = cross(&lower_edge, &upper_next) + cross(&upper_edge, &lower_next);
-        if !crate::geometry::positive_loft_turn(&lower_turn, &mixed_turn, &upper_turn)? {
-            return Err(ConstructionError::IncompatibleLoftSections);
-        }
-    }
-    Ok(())
 }
 
 /// Pass a decided comparison through or preserve the needed precision
@@ -5056,15 +4704,7 @@ pub fn extrude_region(
 ) -> Result<(ArenaModel, SolidId), ConstructionError> {
     crate::context::strict(|| {
         require_increasing(&z_min, &z_max, Axis::Z)?;
-        let profile = normalize_profile(outer, true)?;
-        let holes = holes
-            .iter()
-            .map(|hole| normalize_profile(hole, false))
-            .collect::<Result<Vec<_>, _>>()?;
-        validate_profile_nesting(&profile, &holes)?;
-        let mut loops = Vec::with_capacity(holes.len() + 1);
-        loops.push(profile);
-        loops.extend(holes);
+        let loops = normalized_polygon_loops(outer, holes)?;
         extrude_normalized_loops(&loops, z_min, z_max)
     })
 }
@@ -5086,15 +4726,7 @@ pub fn extrude_regions(
         let mut builder = ArenaModelBuilder::new();
         let mut solids = reserved_geometry_buffer(regions.len())?;
         for (outer, holes) in regions {
-            let outer = normalize_profile(outer, true)?;
-            let holes = holes
-                .iter()
-                .map(|hole| normalize_profile(hole, false))
-                .collect::<Result<Vec<_>, _>>()?;
-            validate_profile_nesting(&outer, &holes)?;
-            let mut loops = Vec::with_capacity(holes.len() + 1);
-            loops.push(outer);
-            loops.extend(holes);
+            let loops = normalized_polygon_loops(outer, holes)?;
             solids.push(add_normalized_extrusion(
                 &mut builder,
                 &loops,
@@ -5117,16 +4749,7 @@ fn normalize_profile(
     if profile.len() < 3 {
         return Err(ConstructionError::ProfileTooSmall);
     }
-    let mut profile = profile.to_vec();
-    let mut contour_segments = Vec::with_capacity(profile.len());
-    for index in 0..profile.len() {
-        let next = (index + 1) % profile.len();
-        contour_segments.push(Segment2::Line(
-            LineSeg2::try_new(curve_point(&profile[index]), curve_point(&profile[next]))
-                .map_err(GeometryError::from)?,
-        ));
-    }
-    let contour = Contour2::try_new(contour_segments).map_err(GeometryError::from)?;
+    let contour = contour_from_profile(profile)?;
     if !contour
         .intersect_self()
         .map_err(GeometryError::from)?
@@ -5138,27 +4761,35 @@ fn normalize_profile(
         .signed_area()
         .map_err(GeometryError::from)?
         .ok_or(ConstructionError::DegenerateProfile)?;
-    match compare_reals(&signed_area, &Real::zero(), crate::STRICT_PREDICATES) {
-        PredicateOutcome::Decided {
-            value: std::cmp::Ordering::Greater,
-            ..
-        } if counterclockwise => {}
-        PredicateOutcome::Decided {
-            value: std::cmp::Ordering::Less,
-            ..
-        } if !counterclockwise => {}
-        PredicateOutcome::Decided {
-            value: std::cmp::Ordering::Greater | std::cmp::Ordering::Less,
-            ..
-        } => profile.reverse(),
-        PredicateOutcome::Decided { .. } => return Err(ConstructionError::DegenerateProfile),
-        PredicateOutcome::Unknown { needed, stage } => {
-            return Err(
-                BuildError::Geometry(GeometryError::PredicateUnresolved { needed, stage }).into(),
-            );
-        }
+    let winding = decided_construction_order(compare_reals(
+        &signed_area,
+        &Real::zero(),
+        crate::STRICT_PREDICATES,
+    ))?;
+    if winding == std::cmp::Ordering::Equal {
+        return Err(ConstructionError::DegenerateProfile);
+    }
+    drop(contour);
+    let mut profile = copy_slice(profile)?;
+    if (winding == std::cmp::Ordering::Greater) != counterclockwise {
+        profile.reverse();
     }
     Ok(profile)
+}
+
+/// Build one ordered list for a polygon extrusion or sweep. Normalize
+/// the outer boundary first and the holes clockwise in input order.
+/// Only return the loops once their separation and nesting are proved.
+fn normalized_polygon_loops(
+    outer: &[Point2],
+    holes: &[Vec<Point2>],
+) -> Result<Vec<Vec<Point2>>, ConstructionError> {
+    let loops = collect_geometry(
+        std::iter::once_with(|| normalize_profile(outer, true))
+            .chain(holes.iter().map(|hole| normalize_profile(hole, false))),
+    )?;
+    validate_profile_nesting(&loops[0], &loops[1..])?;
+    Ok(loops)
 }
 
 /// Check the boundaries of normalized polygons for contact and use an exact
@@ -5170,10 +4801,7 @@ fn validate_profile_nesting(
     holes: &[Vec<Point2>],
 ) -> Result<(), ConstructionError> {
     let outer_contour = contour_from_profile(outer)?;
-    let hole_contours = holes
-        .iter()
-        .map(|hole| contour_from_profile(hole))
-        .collect::<Result<Vec<_>, _>>()?;
+    let hole_contours = collect_geometry(holes.iter().map(|hole| contour_from_profile(hole)))?;
     for (hole, contour) in holes.iter().zip(&hole_contours) {
         if !outer_contour
             .intersect_contour(contour)

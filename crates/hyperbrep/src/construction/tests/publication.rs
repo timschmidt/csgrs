@@ -487,7 +487,7 @@ fn shell_storage_cavity() {
         )
     };
     #[cfg(feature = "dispatch-trace")]
-    check_shell_dispatch(run, 1838, 0, Some(1164));
+    check_shell_dispatch(run, 1838, 0, Some(1164), None);
     for body in [
         retry_buffer::<crate::ShellId, _>(1, 0, run),
         retry_buffer::<FaceId, _>(6, 0, run),
@@ -563,9 +563,9 @@ fn shell_storage_revolutions() {
     let curved = || builder::revolve_path_region(&path, std::slice::from_ref(&inner));
     #[cfg(feature = "dispatch-trace")]
     {
-        check_shell_dispatch(polygon, 8922, 4760, None);
-        check_shell_dispatch(contour, 8948, 4760, None);
-        check_shell_dispatch(curved, 8988, 4760, None);
+        check_shell_dispatch(polygon, 8922, 4760, None, None);
+        check_shell_dispatch(contour, 8948, 4760, None, None);
+        check_shell_dispatch(curved, 8988, 4760, None, None);
     }
     for run in [&polygon as &dyn Fn() -> _, &contour, &curved] {
         for body in [
@@ -618,6 +618,7 @@ fn check_shell_dispatch(
     rational: u64,
     certified: u64,
     dyadic: Option<u64>,
+    unit_constructors: Option<u64>,
 ) {
     use hypercurve::PredicatePolicy;
     use hyperreal::dispatch_trace;
@@ -635,6 +636,9 @@ fn check_shell_dispatch(
                 trace.path_count("hyperlimit", "compare_reals", "certified-real-ordering"),
                 certified
             );
+            if let Some(expected) = unit_constructors {
+                assert_eq!(trace.path_count("real", "constructor", "one"), expected);
+            }
             if let Some(expected) = dyadic {
                 assert_eq!(
                     trace.path_count("rational", "comparison", "dyadic-borrowed-digits"),
@@ -687,4 +691,129 @@ fn shell_storage_contour_orientation() {
         check_shell(body, 6, 0, r(12));
     }
     assert_eq!(source.signed_area().unwrap(), Some(r(-4)));
+}
+
+/// The first span translates a rectangle, the next rotates it by a
+/// quarter turn. At height fraction t the latter scales area by
+/// (1−t)² + t². Each span is three units high, giving 60 + 40.
+fn mixed_loft_sections() -> [LoftSection; 3] {
+    [0, 1, 2].map(|i| LoftSection {
+        z: r(3 * i),
+        profile: [(-5, -1), (5, -1), (5, 1), (-5, 1)]
+            .map(|(x, y)| if i == 2 { p2(i - y, x) } else { p2(i + x, y) })
+            .to_vec(),
+    })
+}
+
+/// Lose neither the last profile nor the last span on a refused table.
+/// A retry must still retain both wall families and the interior seam.
+#[test]
+fn loft_storage_profiles() {
+    let sections = mixed_loft_sections();
+    let run = || builder::loft(&sections);
+    #[cfg(feature = "dispatch-trace")]
+    check_shell_dispatch(run, 1758, 0, Some(8), Some(550));
+    for body in [
+        retry_buffer::<Vec<Point2>, _>(3, 0, run),
+        retry_buffer::<Option<Real>, _>(2, 0, run),
+        retry_buffer::<Point2, _>(4, 2, run),
+        retry_buffer::<Segment2, _>(4, 2, run),
+    ] {
+        assert_eq!(
+            body.model()
+                .solids()
+                .next()
+                .unwrap()
+                .classify_point(&p(1, 0, 3))
+                .unwrap(),
+            crate::SolidPointLocation::Inside
+        );
+        check_shell(body, 10, 0, r(100));
+    }
+}
+
+/// Both rows of every bilinear wall must store their own controls
+/// and unit weights. Refuse the final wall before publication.
+#[test]
+fn loft_storage_walls() {
+    let sections = mixed_loft_sections();
+    let run = || builder::loft(&sections);
+    for body in [
+        retry_buffer::<Vec<Point3>, _>(2, 3, run),
+        retry_buffer::<Vec<Real>, _>(2, 3, run),
+        retry_buffer::<Point3, _>(2, 7, run),
+        retry_buffer::<Real, _>(2, 7, run),
+    ] {
+        check_shell(body, 10, 0, r(100));
+    }
+}
+
+/// Heights precede profile validation. Every profile is normalized
+/// before comparing counts, and the first failed span needs no scale
+/// table. A retry after refusal must still report a later bad span.
+#[test]
+fn loft_storage_error_order() {
+    let mut sections = mixed_loft_sections();
+    sections[1].profile.pop();
+    sections[2].profile.clear();
+    sections[2].z = r(3);
+    assert_eq!(
+        builder::loft(&sections).unwrap_err(),
+        ConstructionError::InvalidBounds(Axis::Z)
+    );
+    sections[2].z = r(6);
+    assert_eq!(
+        builder::loft(&sections).unwrap_err(),
+        ConstructionError::ProfileTooSmall
+    );
+    sections[2] = mixed_loft_sections()[2].clone();
+    assert_eq!(
+        builder::loft(&sections).unwrap_err(),
+        ConstructionError::IncompatibleLoftSections
+    );
+    let mut sections = mixed_loft_sections();
+    sections[2].profile = sections[1].profile.clone();
+    sections[2].profile.rotate_left(2);
+    // Both calls would reserve the same one-slot table. Only the
+    // valid first span reaches that reservation.
+    let exhausted = ConstructionError::Build(BuildError::Geometry(GeometryError::Numeric(
+        hyperreal::Problem::Exhausted,
+    )));
+    let first = crate::reservation::with_refused_layout::<Option<Real>, _>(Some(1), 0, || {
+        assert_eq!(
+            builder::loft(&sections[1..]).unwrap_err(),
+            ConstructionError::IncompatibleLoftSections
+        );
+        builder::loft(&sections[..2])
+    });
+    assert_eq!(first.unwrap_err(), exhausted);
+    let both = crate::reservation::with_refused_layout::<Option<Real>, _>(Some(2), 0, || {
+        builder::loft(&sections)
+    });
+    assert_eq!(both.unwrap_err(), exhausted);
+    assert_eq!(
+        builder::loft(&sections).unwrap_err(),
+        ConstructionError::IncompatibleLoftSections
+    );
+}
+
+/// Reuse a clockwise polygon across a failed through-hole extrusion
+/// and revolution. The same point order gives opposite hole winding
+/// for the two constructions. Neither operation may mutate the input.
+#[test]
+fn loft_storage_shared_polygons() {
+    let outer = [p2(1, 5), p2(5, 5), p2(5, 1), p2(1, 1)];
+    let holes = [vec![p2(2, 2), p2(4, 2), p2(4, 4), p2(2, 4)]];
+    let original = (outer.clone(), holes.clone());
+    let prism = || builder::extrude_region(&outer, &holes, r(0), r(4));
+    let revolution = || builder::revolve_region(&outer, &holes);
+    check_shell(retry_buffer::<Vec<Point2>, _>(2, 0, prism), 10, 0, r(48));
+    check_shell(retry_buffer::<Contour2, _>(1, 0, prism), 10, 0, r(48));
+    check_shell(
+        retry_buffer::<Vec<Point2>, _>(1, 0, revolution),
+        16,
+        1,
+        r(72) * Real::pi(),
+    );
+    assert_eq!((outer, holes), original);
 }

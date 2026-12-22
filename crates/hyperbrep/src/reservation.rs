@@ -28,6 +28,28 @@ pub(crate) fn reserved_geometry_set<T: Eq + std::hash::Hash>(
     Ok(set)
 }
 
+/// Insert an identity into a growing set. A duplicate requires no
+/// capacity even in a full set. Check the minimum element layout before
+/// asking for another bucket, preserving range and exhaustion failures.
+pub(crate) fn insert_geometry<T: Eq + std::hash::Hash>(
+    set: &mut std::collections::HashSet<T>,
+    value: T,
+) -> GeometryResult<bool> {
+    if set.len() == set.capacity() {
+        if set.contains(&value) {
+            return Ok(false);
+        }
+        let count = set
+            .len()
+            .checked_add(1)
+            .ok_or(GeometryError::Numeric(hyperreal::Problem::OutOfRange))?;
+        check_layout::<T>(count)?;
+        set.try_reserve(1)
+            .map_err(|_| GeometryError::Numeric(hyperreal::Problem::Exhausted))?;
+    }
+    Ok(set.insert(value))
+}
+
 /// An impossible array of key-value pairs is out of range. Failure
 /// to reserve buckets for `count` pairs, including overhead, is exhaustion.
 pub(crate) fn reserved_geometry_map<K: Eq + std::hash::Hash, V>(
@@ -221,4 +243,25 @@ fn geometry_buffer_growth_retry() {
         reserved_geometry_buffer::<u64>(usize::MAX),
         Err(GeometryError::Numeric(hyperreal::Problem::OutOfRange))
     );
+}
+
+/// A repeated incidence at capacity must leave the refusal for the
+/// first new ID. Both the existing IDs and the vacant slot survive.
+#[cfg(test)]
+#[test]
+fn geometry_set_growth_retry() {
+    let mut ids = reserved_geometry_set::<usize>(1).unwrap();
+    let next = ids.capacity();
+    ids.extend(0..next);
+    let refused = with_refused_reservation::<usize, _>(0, || {
+        assert!(!insert_geometry(&mut ids, 0).unwrap());
+        insert_geometry(&mut ids, next)
+    });
+    assert_eq!(
+        refused,
+        Err(GeometryError::Numeric(hyperreal::Problem::Exhausted))
+    );
+    assert_eq!(ids.len(), next);
+    assert!((0..next).all(|i| ids.contains(&i)));
+    assert!(insert_geometry(&mut ids, next).unwrap());
 }

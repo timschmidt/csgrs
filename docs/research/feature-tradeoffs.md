@@ -14,6 +14,63 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Loft section storage and replay (22 December 2026)
+
+Keep the [checked profile and span tables](rustdoc-audit.md#loft-section-storage-and-replay-22-december-2026).
+The parent aborted on selected refusals. The new paths report
+numeric exhaustion through the builder or replay error and allow
+retry. Borrowing the cap frame and wall corners also avoids
+copying complete supports during recognition.
+
+The Linux x86-64 release comparison against `f9c539cd0` matched
+native bytes and dispatch counts for 16 inputs in both enclosing
+policies. Savings per construction agreed on first and repeated
+calls. Each row lists section counts in the order measured.
+Bytes are requested sizes summed over the call, excluding allocator
+overhead, validation by the probe and serialization.
+
+| Input | Sections | Fewer allocation calls | Fewer requested bytes |
+| --- | --- | ---: | ---: |
+| Translation | 2, 3, 9 | 82, 533, 1,852 | 3,864, 25,380, 88,644 |
+| Quarter turns | 2, 3, 9 | 102, 240, 839 | 6,968, 16,092, 59,388 |
+| Alternating scales | 2, 3, 9 | 138, 761, 25,168 | 6,480, 35,988, 1,164,660 |
+| Translation and turns | 4, 9 | 296, 743 | 18,444, 46,204 |
+| Cavity | — | 95 | 3,900 |
+| Prism | — | 167 | 7,680 |
+| Sweep | — | 24 | 1,332 |
+| Revolution | — | 0 | 240 |
+| Cylinder | — | 41 | 1,836 |
+
+Net live bytes at return were unchanged with the model still live.
+Peak growth fell 88 bytes for nine turning sections and 72 bytes
+for revolution. Other peaks were unchanged. On a strict 2 MiB
+worker including input preparation and drop, the deepest modified
+stack position fell by up to 4,176 bytes or stayed unchanged.
+
+The first four paired runs of 32 warm constructions with drop
+per input and policy gave a median change of −1.52% across 32
+rows (−9.95% to +9.77%). Six more pairs gave −1.40% (−10.43%
+to +0.92%). The largest initial slowdown was the second policy
+on nine scaling sections. On repeat, revolution was slowest
+relative to the parent. Other validation was running concurrently.
+
+All 66 Cargo kernel checksums and nine similarity outcomes and
+receipts matched in two runs on exchanged cores. Kernel median
+times changed by −0.22% and −0.84%, similarity by −0.11% and
+−0.72%. The three loft construction, measurement and classification
+cases took 1.81–2.98% less time. Individual kernel cases ranged
+from −37.37% to +4.00%. Recheck under controlled load before
+making a general speed claim.
+
+Net Rust source grew by 229 lines including tests and documentation.
+The three probes gained 4,112–4,224 text bytes, 523–530 disassembled
+instructions and 1,016–1,136 file bytes. Kernel gained 3,820 text
+bytes and 856 file bytes. Similarity lost 4,232 text bytes and
+8,608 file bytes under Cargo (8,632 file bytes with direct linkage).
+Direct builds gained 477 kernel instructions and lost 1,211 similarity
+instructions. These are development executables. Shipped binary
+size remains unmeasured here.
+
 ### Model transform storage and sweep evidence (22 December 2026)
 
 Keep [checked arena transport](rustdoc-audit.md#model-transform-storage-and-sweep-evidence-22-december-2026).

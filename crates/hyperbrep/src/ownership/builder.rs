@@ -510,8 +510,12 @@ pub fn sweep_moving_frame_region(
 /// uses bilinear rational Bézier walls. Adjacent spans share a ring
 /// with positional continuity only.
 ///
-/// Returns an error for invalid profiles, incompatible correspondence,
-/// unresolved predicates or failed shell validation. The solid supports
+/// Checks heights before normalizing profiles, then compares vertex
+/// counts before testing spans in order. An undecided scale does not
+/// permit a convex fallback. A refused section, span or wall buffer
+/// reports numeric exhaustion through the build error. Invalid profiles,
+/// incompatible spans and failed shell validation remain distinct.
+/// No total work or memory bound is implied. The solid supports
 /// exact volume and point classification. A general twisted wall can
 /// lack an exact area query.
 ///

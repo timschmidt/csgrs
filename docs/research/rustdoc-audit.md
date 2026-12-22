@@ -52976,14 +52976,90 @@ Local evidence branch `rustdoc-model-transform-storage-20261222` at
 `b4cfc07a828b8b4234654376207b047e48f01238` retains `docs/evidence/2026-12-22-model-transform-storage`
 (580 files, 88,071,873 bytes, digest `bf99dd48700cb069a318ae7881ea7833063b4b04479d637187e6b064990178fe`).
 
+## Loft section storage and replay (22 December 2026)
+
+Reviewed P5, P6, P15, P17–P20 and P35–P37 at `f9c539cd0` for
+polygon sections at increasing heights, shared profile normalization
+and recognition of two or more rings during native validation. Three
+focused unit tests and seven integration cases passed on the parent.
+Five new refusal cases failed. The first checked wall code also
+constructed eight extra unit scalars on the mixed fixture. The
+regression now requires the original 550. Copying one fixed pair
+into separately reserved rows restored that count.
+
+Reviewed the entire loft builder in
+`crates/hyperbrep/src/construction/loft.rs`, cap recognition in
+`crates/hyperbrep/src/topology/validation/loft.rs` and the tensor
+accessors in `crates/hyperbrep/src/geometry/tensor.rs`. Reviewed
+the affected construction, ownership, reservation, prism incidence
+and publication test paths. The builder checks heights first, then
+normalizes all profiles before comparing vertex counts. It decides
+the first correspondence before reserving the span table. Only
+a proved mismatch permits the strictly convex fallback. Unknown
+comparisons propagate. Each quadratic turn must remain positive
+throughout the interpolation. The public builder signature is
+unchanged. General bilinear wall area remains unsupported.
+
+The validator borrows plane directions and equal-weight two-by-two
+Bézier corners. It preserves the row order and tests wall symmetries.
+For consecutive layers of equal size, every lower vertex must have
+one connector image in the upper layer. Distinct images then cover
+the entire upper layer. Each wall must match both rings and both
+connectors. The retained spans take ownership of section data, with
+a checked copy for a shared intermediate convex section. Set growth
+distinguishes a duplicate at capacity from a new incidence.
+
+Seven new tests cover typed refusal and retry, the order of invalid
+input diagnostics, final wall rows, shared polygons and hole winding,
+bilinear corner eligibility, set growth and replay. The mixed loft
+has a translating span of volume 60 and a turning span of volume 40.
+It checks the interior seam and native replay. Two and three turning
+sections round trip with exact volume 40 per span after failed raw
+validation. Separate allocator probes aborted on 25 selected parent
+requests. On the retained build 57 selected requests in each policy
+gave 114 numeric exhaustions. Each retry on the same input reproduced
+the expected native bytes. The request positions differ by build.
+
+[Resource comparisons](feature-tradeoffs.md#loft-section-storage-and-replay-22-december-2026)
+cover 16 inputs under `STRICT` and `APPROXIMATE_512`. Topology
+remains strict. Exact volume, face and void counts and two uses per
+edge were checked. Native bytes and traces matched the parent with
+the same call history. For four mixed sections, 32 extra constructions
+before a policy switch changed the next arithmetic trace on both
+revisions. The three-section scaling probe also showed variable
+bucket growth order with identical request sizes as a multiset.
+Fixed-index refusals used other inputs with stable prefixes.
+Scalar work, shared owners, profile intersections and other proof
+allocations still need separate review. No total memory bound follows.
+
+Passed 655 unit tests in debug and release, 738 release integration
+cases in 87 targets, 66 debug integration cases in eight targets,
+204 focused cases without defaults, 170 WASI cases, nine doctests
+and 81 downstream I/O cases. Formatting and HyperBREP library and
+test Clippy with warnings denied passed. Checked links, fields,
+public and private docs and all 655 expanded tests. All 404 public
+derived methods rendered. Of 870 private derived methods, 61
+compiler equality checks still need the separately verified companion.
+
+Of 405 declarations across eight touched files, 399 have literal
+prose and six modules use file docs. The repository inventory found
+99,236 of 100,987 literal declarations and all 1,247 block locals.
+The 1,748 external module paths resolve to 1,444 documented files.
+Three further modules include README text. Full workflows were
+waived. The repository-wide semantic and generated review continues.
+
+Local evidence branch `rustdoc-loft-section-storage-20261222` at
+`d6dce55083c976b65989e1247ab84a014bce178d` retains `docs/evidence/2026-12-22-loft-section-storage`
+(262 files, 73,810,983 bytes, digest `8e272f3c2e5a0bfd8830dc41c581e71cdb9f5897ee636fb42ef55e552583f1f3`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
 Check private and generated bindings separately from the named item
 inventory.
 Review the extra scalar allocations during mixed face partition.
-Review the remaining construction profile and span arrays for
-lofts, including failure precedence on incompatible sections.
+Measure reserving loft edge sets once layer sizes are known,
+including the cost of rejecting invalid cap pairs.
 Check how a heavily shared edge affects
 many small shell queries over the same staging arena.
 Review infallible single-solid selection and cloning separately

@@ -1,6 +1,46 @@
 //! Recover corresponding polygon sections from a staged shell.
 
+use crate::reservation::{
+    collect_geometry, copy_slice, geometry_table, geometry_vec, insert_geometry, push_geometry,
+    reserve_geometry_slot, reserved_geometry_buffer, reserved_geometry_map, reserved_geometry_set,
+};
 use crate::topology::*;
+
+/// Precompute the Gram matrix for one admitted plane basis. Project
+/// each section relative to its moving origin, retaining shear and
+/// nonunit scale. Propagate any failure to divide by the determinant.
+fn loft_projection<'a>(
+    lower_u: &'a Vector3,
+    lower_v: &'a Vector3,
+) -> impl Fn(&Point3, &Point3) -> Result<CurvePoint2, BuildError> + 'a {
+    let uu = lower_u.dot(lower_u);
+    let uv = lower_u.dot(lower_v);
+    let vv = lower_v.dot(lower_v);
+    let determinant = &uu * &vv - &uv * &uv;
+    move |point: &Point3, origin: &Point3| -> Result<CurvePoint2, BuildError> {
+        let displacement = point - origin;
+        let du = displacement.dot(lower_u);
+        let dv = displacement.dot(lower_v);
+        Ok(CurvePoint2::new(
+            ((&du * &vv - &dv * &uv) / &determinant).map_err(GeometryError::Numeric)?,
+            ((&dv * &uu - &du * &uv) / &determinant).map_err(GeometryError::Numeric)?,
+        ))
+    }
+}
+
+/// Close a projected ring in its certified cyclic order. A segment
+/// failure aborts the proof before checking the signed area.
+fn loft_contour(points: &[CurvePoint2]) -> Result<Contour2, BuildError> {
+    let segments = collect_geometry((0..points.len()).map(|index| {
+        LineSeg2::try_new(
+            points[index].clone(),
+            points[(index + 1) % points.len()].clone(),
+        )
+        .map(Segment2::Line)
+        .map_err(GeometryError::from)
+    }))?;
+    Ok(Contour2::try_new(segments).map_err(GeometryError::from)?)
+}
 
 impl ArenaModelBuilder {
     /// Seek a pair of oppositely oriented cap charts among hole-free
@@ -115,26 +155,18 @@ impl ArenaModelBuilder {
         if count < 3 || upper_wire.edge_uses.len() != count {
             return Ok(None);
         }
-        let SurfaceExactData::Plane {
-            u: lower_u,
-            v: lower_v,
-            ..
-        } = self.surface_ref(lower_face.surface)?.exact_data()
+        let Some((lower_u, lower_v)) = self.surface_ref(lower_face.surface)?.plane_directions()
         else {
             return Ok(None);
         };
-        let SurfaceExactData::Plane {
-            u: upper_u,
-            v: upper_v,
-            ..
-        } = self.surface_ref(upper_face.surface)?.exact_data()
+        let Some((upper_u, upper_v)) = self.surface_ref(upper_face.surface)?.plane_directions()
         else {
             return Ok(None);
         };
         if decided_model_order(compare_reals(
             &lower_u
-                .cross(&lower_v)
-                .cross(&upper_u.cross(&upper_v))
+                .cross(lower_v)
+                .cross(&upper_u.cross(upper_v))
                 .norm_squared(),
             &Real::zero(),
             crate::STRICT_PREDICATES,
@@ -159,7 +191,7 @@ impl ArenaModelBuilder {
         let reference_point = self.vertex_ref(reference)?.represented_point()?.clone();
         let upper_height_reference =
             self.vertex_ref(*upper_vertices.iter().min().expect("loft cap has vertices"))?;
-        let normal = lower_u.cross(&lower_v);
+        let normal = lower_u.cross(lower_v);
         let height_denominator =
             normal.dot(&(upper_height_reference.represented_point()? - &reference_point));
         if decided_model_order(compare_reals(
@@ -171,8 +203,8 @@ impl ArenaModelBuilder {
             return Ok(None);
         }
 
-        let mut sorted_vertices = shell_vertices.iter().copied().collect::<Vec<_>>();
-        sorted_vertices.sort_by_key(|vertex| vertex.index());
+        let mut sorted_vertices = geometry_table(shell_vertices.iter().copied())?;
+        sorted_vertices.sort_unstable_by_key(|vertex| vertex.index());
         let mut layers = Vec::<(Real, Vec<VertexId>)>::new();
         for vertex in sorted_vertices {
             let height = (normal
@@ -200,12 +232,13 @@ impl ArenaModelBuilder {
                     crate::STRICT_PREDICATES,
                 ))? {
                     std::cmp::Ordering::Equal => {
-                        layers[index].1.push(vertex);
+                        push_geometry(&mut layers[index].1, vertex)?;
                         inserted = true;
                         break;
                     }
                     std::cmp::Ordering::Less => {
-                        layers.insert(index, (height.clone(), vec![vertex]));
+                        reserve_geometry_slot(&mut layers)?;
+                        layers.insert(index, (height.clone(), geometry_vec([vertex])?));
                         inserted = true;
                         break;
                     }
@@ -213,7 +246,7 @@ impl ArenaModelBuilder {
                 }
             }
             if !inserted {
-                layers.push((height, vec![vertex]));
+                push_geometry(&mut layers, (height, geometry_vec([vertex])?))?;
             }
         }
         if layers.len() < 3
@@ -232,22 +265,22 @@ impl ArenaModelBuilder {
             return Ok(None);
         }
 
-        let mut vertex_layer = HashMap::with_capacity(shell_vertices.len());
+        let mut vertex_layer = reserved_geometry_map(shell_vertices.len())?;
         for (layer, (_, vertices)) in layers.iter().enumerate() {
             for vertex in vertices {
                 vertex_layer.insert(*vertex, layer);
             }
         }
-        let mut ring_edges = vec![HashSet::new(); layers.len()];
-        let mut connector_edges = vec![HashSet::new(); layers.len() - 1];
+        let mut ring_edges = geometry_table((0..layers.len()).map(|_| HashSet::new()))?;
+        let mut connector_edges = geometry_table((1..layers.len()).map(|_| HashSet::new()))?;
         for edge_id in &shell_edges {
             let edge = self.edge_ref(*edge_id)?;
             let first = vertex_layer[&edge.start];
             let second = vertex_layer[&edge.end];
             if first == second {
-                ring_edges[first].insert(*edge_id);
+                insert_geometry(&mut ring_edges[first], *edge_id)?;
             } else if first.abs_diff(second) == 1 {
-                connector_edges[first.min(second)].insert(*edge_id);
+                insert_geometry(&mut connector_edges[first.min(second)], *edge_id)?;
             } else {
                 return Ok(None);
             }
@@ -261,21 +294,23 @@ impl ArenaModelBuilder {
             return Ok(None);
         }
 
-        let mut first_order = lower_wire
-            .edge_uses
-            .iter()
-            .map(|use_id| self.directed_vertices(*use_id).map(|vertices| vertices.0))
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut first_order = collect_geometry(
+            lower_wire
+                .edge_uses
+                .iter()
+                .map(|use_id| self.directed_vertices(*use_id).map(|vertices| vertices.0)),
+        )?;
         first_order.reverse();
         let reference_position = first_order
             .iter()
             .position(|vertex| *vertex == reference)
             .expect("lower cap order contains every lower vertex");
         first_order.rotate_left(reference_position);
-        let mut ordered_layers = vec![first_order];
-        let mut correspondences = Vec::with_capacity(layers.len() - 1);
+        let mut ordered_layers = reserved_geometry_buffer(layers.len())?;
+        ordered_layers.push(first_order);
+        let mut correspondences = reserved_geometry_buffer(layers.len() - 1)?;
         for span in 0..layers.len() - 1 {
-            let mut correspondence = HashMap::with_capacity(count);
+            let mut correspondence = reserved_geometry_map(count)?;
             for edge_id in &connector_edges[span] {
                 let edge = self.edge_ref(*edge_id)?;
                 let (lower, upper) = if vertex_layer[&edge.start] == span {
@@ -288,27 +323,19 @@ impl ArenaModelBuilder {
                     return Ok(None);
                 }
             }
-            if correspondence.len() != count
-                || correspondence
-                    .values()
-                    .copied()
-                    .collect::<HashSet<_>>()
-                    .len()
-                    != count
-            {
-                return Ok(None);
-            }
-            let Some(next_order) = ordered_layers[span]
-                .iter()
-                .map(|vertex| correspondence.get(vertex).copied())
-                .collect::<Option<Vec<_>>>()
-            else {
-                return Ok(None);
-            };
-            if next_order.iter().copied().collect::<HashSet<_>>()
-                != layers[span + 1].1.iter().copied().collect::<HashSet<_>>()
-            {
-                return Ok(None);
+            // Each connector joins adjacent layers. Requiring one image
+            // for every ordered source and distinct images covers the
+            // next layer, whose cardinality is already known.
+            let mut next_order = reserved_geometry_buffer(count)?;
+            let mut images = reserved_geometry_set(count)?;
+            for vertex in &ordered_layers[span] {
+                let Some(&image) = correspondence.get(vertex) else {
+                    return Ok(None);
+                };
+                if !images.insert(image) {
+                    return Ok(None);
+                }
+                next_order.push(image);
             }
             for index in 0..count {
                 let first = next_order[index];
@@ -324,18 +351,17 @@ impl ArenaModelBuilder {
             ordered_layers.push(next_order);
             correspondences.push(correspondence);
         }
-        if ordered_layers
+        if !ordered_layers
             .last()
             .expect("loft has an upper layer")
             .iter()
-            .copied()
-            .collect::<HashSet<_>>()
-            != upper_vertices
+            .all(|v| upper_vertices.contains(v))
         {
             return Ok(None);
         }
 
-        let mut represented_lower_edges = vec![HashSet::new(); layers.len() - 1];
+        let mut represented_lower_edges =
+            geometry_table((1..layers.len()).map(|_| HashSet::new()))?;
         for face_id in &self.shell_ref(shell)?.faces {
             if *face_id == lower_face_id || *face_id == upper_face_id {
                 continue;
@@ -348,39 +374,29 @@ impl ArenaModelBuilder {
             if edges.len() != 4 {
                 return Ok(None);
             }
-            let ring_hits = ring_edges
-                .iter()
-                .enumerate()
-                .flat_map(|(layer, ring)| {
-                    edges
-                        .intersection(ring)
-                        .copied()
-                        .map(move |edge| (layer, edge))
-                })
-                .collect::<Vec<_>>();
-            let connector_hits = connector_edges
-                .iter()
-                .enumerate()
-                .flat_map(|(span, connectors)| {
-                    edges
-                        .intersection(connectors)
-                        .copied()
-                        .map(move |edge| (span, edge))
-                })
-                .collect::<Vec<_>>();
-            if ring_hits.len() != 2
-                || connector_hits.len() != 2
-                || ring_hits[1].0 != ring_hits[0].0 + 1
-                || connector_hits
-                    .iter()
-                    .any(|(span, _)| *span != ring_hits[0].0)
-            {
+            // Four distinct edges leave room for exactly two ring edges
+            // and two connectors. Search rings in ascending layer order.
+            let mut rings = ring_edges.iter().enumerate().flat_map(|(layer, ring)| {
+                edges
+                    .intersection(ring)
+                    .copied()
+                    .map(move |edge| (layer, edge))
+            });
+            let (Some((span, lower_edge_id)), Some((next, upper_edge_id)), None) =
+                (rings.next(), rings.next(), rings.next())
+            else {
+                return Ok(None);
+            };
+            if next != span + 1 {
                 return Ok(None);
             }
-            let span = ring_hits[0].0;
-            let lower_edge_id = ring_hits[0].1;
-            let upper_edge_id = ring_hits[1].1;
-            if !represented_lower_edges[span].insert(lower_edge_id) {
+            let mut connectors = edges.intersection(&connector_edges[span]).copied();
+            let (Some(a), Some(b), None) =
+                (connectors.next(), connectors.next(), connectors.next())
+            else {
+                return Ok(None);
+            };
+            if !insert_geometry(&mut represented_lower_edges[span], lower_edge_id)? {
                 return Ok(None);
             }
             let lower_edge = self.edge_ref(lower_edge_id)?;
@@ -396,7 +412,7 @@ impl ArenaModelBuilder {
                 (lower_edge.start, mapped_start),
                 (lower_edge.end, mapped_end),
             ] {
-                if !connector_hits.iter().any(|(_, edge_id)| {
+                if ![a, b].into_iter().any(|edge_id| {
                     let edge = &self.edges[edge_id.index()];
                     (edge.start == lower && edge.end == upper)
                         || (edge.start == upper && edge.end == lower)
@@ -431,40 +447,16 @@ impl ArenaModelBuilder {
         let mapped_reference = ordered_layers.last().expect("loft has an upper layer")[0];
         let height_axis =
             self.vertex_ref(mapped_reference)?.represented_point()? - &reference_point;
-        let uu = lower_u.dot(&lower_u);
-        let uv = lower_u.dot(&lower_v);
-        let vv = lower_v.dot(&lower_v);
-        let determinant = &uu * &vv - &uv * &uv;
-        let project = |point: &Point3, origin: &Point3| -> Result<CurvePoint2, BuildError> {
-            let displacement = point - origin;
-            let du = displacement.dot(&lower_u);
-            let dv = displacement.dot(&lower_v);
-            Ok(CurvePoint2::new(
-                ((&du * &vv - &dv * &uv) / &determinant).map_err(GeometryError::Numeric)?,
-                ((&dv * &uu - &du * &uv) / &determinant).map_err(GeometryError::Numeric)?,
-            ))
-        };
-        let mut profiles = Vec::with_capacity(layers.len());
-        let mut contours = Vec::with_capacity(layers.len());
+        let project = loft_projection(lower_u, lower_v);
+        let mut profiles = reserved_geometry_buffer(layers.len())?;
+        let mut contours = reserved_geometry_buffer(layers.len())?;
         for (layer, ordered) in ordered_layers.iter().enumerate() {
             let baseline = reference_point.clone() + height_axis.clone() * &layers[layer].0;
-            let points = ordered
-                .iter()
-                .map(|vertex| project(self.vertex_ref(*vertex)?.represented_point()?, &baseline))
-                .collect::<Result<Vec<_>, _>>()?;
-            let contour = Contour2::try_new(
-                (0..points.len())
-                    .map(|index| {
-                        LineSeg2::try_new(
-                            points[index].clone(),
-                            points[(index + 1) % points.len()].clone(),
-                        )
-                        .map(Segment2::Line)
-                        .map_err(GeometryError::from)
-                    })
-                    .collect::<Result<Vec<_>, _>>()?,
-            )
-            .map_err(GeometryError::from)?;
+            let points =
+                collect_geometry(ordered.iter().map(|vertex| {
+                    project(self.vertex_ref(*vertex)?.represented_point()?, &baseline)
+                }))?;
+            let contour = loft_contour(&points)?;
             let area = contour
                 .signed_area()
                 .map_err(GeometryError::from)?
@@ -480,32 +472,42 @@ impl ArenaModelBuilder {
             profiles.push(points);
             contours.push(contour);
         }
-        let mut spans = Vec::with_capacity(layers.len() - 1);
+        let mut spans = reserved_geometry_buffer(layers.len() - 1)?;
         let mut parameter_volume = Real::zero();
-        for span in 0..layers.len() - 1 {
-            let lower_points = &profiles[span];
-            let upper_points = &profiles[span + 1];
-            let interpolation =
-                if let Some(scale) = certified_homothetic_loft_scale(lower_points, upper_points)? {
-                    let translation = CurvePoint2::new(
-                        upper_points[0].x() - &scale * lower_points[0].x(),
-                        upper_points[0].y() - &scale * lower_points[0].y(),
-                    );
-                    CertifiedLoftInterpolation::Homothetic {
-                        profile: contours[span].clone(),
-                        scale,
-                        translation,
-                    }
-                } else {
-                    if !certified_convex_loft_interpolation(lower_points, upper_points)? {
-                        return Ok(None);
-                    }
-                    CertifiedLoftInterpolation::ConvexCorresponding {
-                        lower: lower_points.clone(),
-                        upper: upper_points.clone(),
-                    }
-                };
-            let area_integral = loft_parameter_area_integral(lower_points, upper_points)?;
+        // A lower ring is consumed once. Only a shared intermediate
+        // upper ring can still be needed by a later span.
+        for (span, profile) in contours.into_iter().take(layers.len() - 1).enumerate() {
+            let lower = std::mem::take(&mut profiles[span]);
+            let upper = &profiles[span + 1];
+            let scale = certified_homothetic_loft_scale(&lower, upper)?;
+            if scale.is_none() && !certified_convex_loft_interpolation(&lower, upper)? {
+                return Ok(None);
+            }
+            let interpolation = if let Some(scale) = scale {
+                let translation = CurvePoint2::new(
+                    upper[0].x() - &scale * lower[0].x(),
+                    upper[0].y() - &scale * lower[0].y(),
+                );
+                Some(CertifiedLoftInterpolation::Homothetic {
+                    profile,
+                    scale,
+                    translation,
+                })
+            } else {
+                None
+            };
+            let area_integral = loft_parameter_area_integral(&lower, upper)?;
+            let interpolation = match interpolation {
+                Some(homothetic) => homothetic,
+                None => CertifiedLoftInterpolation::ConvexCorresponding {
+                    lower,
+                    upper: if span + 2 == layers.len() {
+                        std::mem::take(&mut profiles[span + 1])
+                    } else {
+                        copy_slice(upper)?
+                    },
+                },
+            };
             let width = &layers[span + 1].0 - &layers[span].0;
             parameter_volume += &width * area_integral;
             spans.push(CertifiedLoftSpan {
@@ -524,8 +526,8 @@ impl ArenaModelBuilder {
         }
         Ok(Some(CertifiedLoftShell {
             origin: reference_point,
-            u: lower_u,
-            v: lower_v,
+            u: lower_u.clone(),
+            v: lower_v.clone(),
             height_axis,
             spans,
             parameter_volume,
@@ -561,26 +563,18 @@ impl ArenaModelBuilder {
         if count < 3 || upper_wire.edge_uses.len() != count {
             return Ok(None);
         }
-        let SurfaceExactData::Plane {
-            u: lower_u,
-            v: lower_v,
-            ..
-        } = self.surface_ref(lower_face.surface)?.exact_data()
+        let Some((lower_u, lower_v)) = self.surface_ref(lower_face.surface)?.plane_directions()
         else {
             return Ok(None);
         };
-        let SurfaceExactData::Plane {
-            u: upper_u,
-            v: upper_v,
-            ..
-        } = self.surface_ref(upper_face.surface)?.exact_data()
+        let Some((upper_u, upper_v)) = self.surface_ref(upper_face.surface)?.plane_directions()
         else {
             return Ok(None);
         };
         if decided_model_order(compare_reals(
             &lower_u
-                .cross(&lower_v)
-                .cross(&upper_u.cross(&upper_v))
+                .cross(lower_v)
+                .cross(&upper_u.cross(upper_v))
                 .norm_squared(),
             &Real::zero(),
             crate::STRICT_PREDICATES,
@@ -600,41 +594,35 @@ impl ArenaModelBuilder {
         let lower_edges = self.wire_edge_set(lower_wire_id)?;
         let upper_edges = self.wire_edge_set(upper_wire_id)?;
         let shell_edges = self.shell_edge_set(&self.shell_ref(shell)?.faces)?;
-        let cross_edges = shell_edges
-            .iter()
-            .filter_map(|edge_id| {
-                let edge = &self.edges[edge_id.index()];
-                ((lower_vertices.contains(&edge.start) && upper_vertices.contains(&edge.end))
-                    || (lower_vertices.contains(&edge.end) && upper_vertices.contains(&edge.start)))
-                .then_some(*edge_id)
-            })
-            .collect::<HashSet<_>>();
-        if cross_edges.len() != count
-            || shell_edges.len() != lower_edges.len() + upper_edges.len() + cross_edges.len()
-            || self.shell_ref(shell)?.faces.len() != count + 2
+        // A single span has exactly one connector per vertex.
+        if self.shell_ref(shell)?.faces.len() != count + 2
+            || shell_edges.len() != lower_edges.len() + upper_edges.len() + count
         {
             return Ok(None);
         }
-        let mut correspondence = HashMap::with_capacity(count);
-        for edge_id in &cross_edges {
+        let mut cross_edges = reserved_geometry_set(count)?;
+        let mut correspondence = reserved_geometry_map(count)?;
+        let mut images = reserved_geometry_set(count)?;
+        for edge_id in &shell_edges {
             let edge = self.edge_ref(*edge_id)?;
-            let (lower, upper) = if lower_vertices.contains(&edge.start) {
+            let (lower, upper) = if lower_vertices.contains(&edge.start)
+                && upper_vertices.contains(&edge.end)
+            {
                 (edge.start, edge.end)
-            } else {
+            } else if lower_vertices.contains(&edge.end) && upper_vertices.contains(&edge.start) {
                 (edge.end, edge.start)
+            } else {
+                continue;
             };
-            if correspondence.insert(lower, upper).is_some() {
+            if correspondence.len() == count
+                || correspondence.insert(lower, upper).is_some()
+                || !images.insert(upper)
+            {
                 return Ok(None);
             }
+            cross_edges.insert(*edge_id);
         }
-        if correspondence.len() != count
-            || correspondence
-                .values()
-                .copied()
-                .collect::<HashSet<_>>()
-                .len()
-                != count
-        {
+        if correspondence.len() != count {
             return Ok(None);
         }
         for face_id in &self.shell_ref(shell)?.faces {
@@ -685,14 +673,16 @@ impl ArenaModelBuilder {
                 SurfaceKind::Plane => {}
                 SurfaceKind::RationalBezier => {
                     let wire = self.wire_ref(face.outer().expect("loft side has an outer wire"))?;
-                    let lower_edge_id = wire
-                        .edge_uses
-                        .iter()
-                        .map(|use_id| self.edge_use_ref(*use_id).map(|edge_use| edge_use.edge))
-                        .collect::<Result<Vec<_>, _>>()?
-                        .into_iter()
-                        .find(|edge| lower_edges.contains(edge))
-                        .expect("certified loft side has one lower edge");
+                    let mut lower_edge_id = None;
+                    for id in &wire.edge_uses {
+                        let edge = self.edge_use_ref(*id)?.edge;
+                        if lower_edges.contains(&edge) {
+                            lower_edge_id = Some(edge);
+                            break;
+                        }
+                    }
+                    let lower_edge_id =
+                        lower_edge_id.expect("certified loft side has one lower edge");
                     let lower_edge = self.edge_ref(lower_edge_id)?;
                     let expected = [
                         self.vertex_ref(lower_edge.start)?.represented_point()?,
@@ -710,57 +700,28 @@ impl ArenaModelBuilder {
             }
         }
 
-        let uu = lower_u.dot(&lower_u);
-        let uv = lower_u.dot(&lower_v);
-        let vv = lower_v.dot(&lower_v);
-        let determinant = &uu * &vv - &uv * &uv;
-        let project = |point: &Point3, origin: &Point3| -> Result<CurvePoint2, BuildError> {
-            let displacement = point - origin;
-            let du = displacement.dot(&lower_u);
-            let dv = displacement.dot(&lower_v);
-            Ok(CurvePoint2::new(
-                ((&du * &vv - &dv * &uv) / &determinant).map_err(GeometryError::Numeric)?,
-                ((&dv * &uu - &du * &uv) / &determinant).map_err(GeometryError::Numeric)?,
-            ))
-        };
-        let mut ordered_vertices = lower_wire
-            .edge_uses
-            .iter()
-            .map(|use_id| self.directed_vertices(*use_id).map(|vertices| vertices.0))
-            .collect::<Result<Vec<_>, _>>()?;
+        let project = loft_projection(lower_u, lower_v);
+        let mut ordered_vertices = collect_geometry(
+            lower_wire
+                .edge_uses
+                .iter()
+                .map(|use_id| self.directed_vertices(*use_id).map(|vertices| vertices.0)),
+        )?;
         ordered_vertices.reverse();
-        let lower_points = ordered_vertices
-            .iter()
-            .map(|vertex| {
-                project(
-                    self.vertex_ref(*vertex)?.represented_point()?,
-                    &reference_point,
-                )
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let upper_points = ordered_vertices
-            .iter()
-            .map(|vertex| {
-                project(
-                    self.vertex_ref(correspondence[vertex])?
-                        .represented_point()?,
-                    &mapped_reference_point,
-                )
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let profile = Contour2::try_new(
-            (0..lower_points.len())
-                .map(|index| {
-                    LineSeg2::try_new(
-                        lower_points[index].clone(),
-                        lower_points[(index + 1) % lower_points.len()].clone(),
-                    )
-                    .map(Segment2::Line)
-                    .map_err(GeometryError::from)
-                })
-                .collect::<Result<Vec<_>, _>>()?,
-        )
-        .map_err(GeometryError::from)?;
+        let lower_points = collect_geometry(ordered_vertices.iter().map(|vertex| {
+            project(
+                self.vertex_ref(*vertex)?.represented_point()?,
+                &reference_point,
+            )
+        }))?;
+        let upper_points = collect_geometry(ordered_vertices.iter().map(|vertex| {
+            project(
+                self.vertex_ref(correspondence[vertex])?
+                    .represented_point()?,
+                &mapped_reference_point,
+            )
+        }))?;
+        let profile = loft_contour(&lower_points)?;
         let area = profile
             .signed_area()
             .map_err(GeometryError::from)?
@@ -773,23 +734,23 @@ impl ArenaModelBuilder {
         {
             return Ok(None);
         }
-        let interpolation =
-            if let Some(scale) = certified_homothetic_loft_scale(&lower_points, &upper_points)? {
-                CertifiedLoftInterpolation::Homothetic {
-                    profile,
-                    scale,
-                    translation: CurvePoint2::new(Real::zero(), Real::zero()),
-                }
-            } else {
-                if !certified_convex_loft_interpolation(&lower_points, &upper_points)? {
-                    return Ok(None);
-                }
-                CertifiedLoftInterpolation::ConvexCorresponding {
-                    lower: lower_points.clone(),
-                    upper: upper_points.clone(),
-                }
-            };
+        let scale = certified_homothetic_loft_scale(&lower_points, &upper_points)?;
+        if scale.is_none() && !certified_convex_loft_interpolation(&lower_points, &upper_points)? {
+            return Ok(None);
+        }
         let parameter_area_integral = loft_parameter_area_integral(&lower_points, &upper_points)?;
+        let interpolation = if let Some(scale) = scale {
+            CertifiedLoftInterpolation::Homothetic {
+                profile,
+                scale,
+                translation: CurvePoint2::new(Real::zero(), Real::zero()),
+            }
+        } else {
+            CertifiedLoftInterpolation::ConvexCorresponding {
+                lower: lower_points,
+                upper: upper_points,
+            }
+        };
         if decided_model_order(compare_reals(
             &parameter_area_integral,
             &Real::zero(),
@@ -800,14 +761,14 @@ impl ArenaModelBuilder {
         }
         Ok(Some(CertifiedLoftShell {
             origin: reference_point,
-            u: lower_u,
-            v: lower_v,
+            u: lower_u.clone(),
+            v: lower_v.clone(),
             height_axis: extrusion,
-            spans: vec![CertifiedLoftSpan {
+            spans: geometry_vec([CertifiedLoftSpan {
                 start: Real::zero(),
                 end: Real::one(),
                 interpolation,
-            }],
+            }])?,
             parameter_volume: parameter_area_integral,
         }))
     }
@@ -821,37 +782,9 @@ impl ArenaModelBuilder {
         surface_id: SurfaceId,
         expected: [&Point3; 4],
     ) -> Result<bool, BuildError> {
-        let SurfaceExactData::RationalBezier {
-            control_points,
-            weights,
-        } = self.surface_ref(surface_id)?.exact_data()
-        else {
+        let Some(controls) = self.surface_ref(surface_id)?.bilinear_corners()? else {
             return Ok(false);
         };
-        if control_points.len() != 2
-            || control_points.iter().any(|row| row.len() != 2)
-            || weights.len() != 2
-            || weights.iter().any(|row| row.len() != 2)
-        {
-            return Ok(false);
-        }
-        let reference_weight = &weights[0][0];
-        for weight in weights.iter().flatten().skip(1) {
-            if decided_model_order(compare_reals(
-                weight,
-                reference_weight,
-                crate::STRICT_PREDICATES,
-            ))? != std::cmp::Ordering::Equal
-            {
-                return Ok(false);
-            }
-        }
-        let controls = [
-            &control_points[0][0],
-            &control_points[0][1],
-            &control_points[1][0],
-            &control_points[1][1],
-        ];
         /// Swap the two chart axes and independently reverse either one.
         const SYMMETRIES: [[usize; 4]; 8] = [
             [0, 1, 2, 3],
@@ -876,5 +809,84 @@ impl ArenaModelBuilder {
             }
         }
         Ok(false)
+    }
+}
+
+/// Refusing a certificate during archive replay is a build error.
+/// No other optional shell proof may silently take its place. Retry
+/// the same bytes and recover every span and its exact volume.
+#[cfg(test)]
+#[test]
+fn loft_storage_replay() {
+    use crate::{ArchiveLimits, LoftSection, PersistenceError, RawModel, builder};
+    let sections = [0, 1, 2].map(|i| LoftSection {
+        z: (3 * i).into(),
+        profile: [(-5, -1), (5, -1), (5, 1), (-5, 1)]
+            .map(|(x, y)| {
+                let (x, y) = match i {
+                    0 => (x, y),
+                    1 => (-y, x),
+                    _ => (-x, -y),
+                };
+                Point2::new(x.into(), y.into())
+            })
+            .to_vec(),
+    });
+    for count in [2, 3] {
+        let archive = builder::loft(&sections[..count])
+            .unwrap()
+            .model()
+            .to_json()
+            .unwrap();
+        let replay = || {
+            RawModel::from_json(&archive, &ArchiveLimits::default())
+                .unwrap()
+                .validate()
+        };
+        use crate::reservation::{with_refused_layout, with_refused_reservation};
+        let check = |failure: Result<crate::Model, PersistenceError>| {
+            assert!(
+                matches!(
+                    failure,
+                    Err(PersistenceError::Build(BuildError::Geometry(
+                        GeometryError::Numeric(hyperreal::Problem::Exhausted)
+                    )))
+                ),
+                "{:?}",
+                failure.err()
+            );
+        };
+        check(with_refused_layout::<CertifiedLoftSpan, _>(
+            Some(count - 1),
+            0,
+            replay,
+        ));
+        check(with_refused_reservation::<(VertexId, VertexId), _>(
+            0, replay,
+        ));
+        check(with_refused_layout::<CurvePoint2, _>(Some(4), 0, replay));
+        if count == 3 {
+            check(with_refused_layout::<Vec<CurvePoint2>, _>(
+                Some(count),
+                0,
+                replay,
+            ));
+            check(with_refused_layout::<Contour2, _>(Some(count), 0, replay));
+            check(with_refused_layout::<HashSet<EdgeId>, _>(
+                Some(count - 1),
+                1,
+                replay,
+            ));
+            check(with_refused_reservation::<(VertexId, usize), _>(0, replay));
+            // Project all three rings before copying the shared middle
+            // section into the first of the two convex spans.
+            check(with_refused_layout::<CurvePoint2, _>(Some(4), 3, replay));
+        }
+        let model = replay().unwrap();
+        assert_eq!(model.to_json().unwrap(), archive);
+        assert_eq!(
+            model.solids().next().unwrap().volume().unwrap(),
+            Real::from(40 * (count as i32 - 1))
+        );
     }
 }

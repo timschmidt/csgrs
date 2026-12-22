@@ -1,5 +1,6 @@
 //! Cap groups, wall connectivity and orientation witnesses for closed shells.
 
+use crate::reservation::{insert_geometry, reserved_geometry_set};
 use crate::topology::*;
 
 /// A nonbranching chain between the first and second cap boundaries.
@@ -732,11 +733,12 @@ impl ArenaModelBuilder {
         &self,
         wire: WireId,
     ) -> Result<HashSet<VertexId>, BuildError> {
-        self.wire_ref(wire)?
-            .edge_uses
-            .iter()
-            .map(|edge_use| self.directed_vertices(*edge_use).map(|vertices| vertices.0))
-            .collect()
+        let uses = &self.wire_ref(wire)?.edge_uses;
+        let mut vertices = reserved_geometry_set(uses.len())?;
+        for id in uses {
+            vertices.insert(self.directed_vertices(*id)?.0);
+        }
+        Ok(vertices)
     }
 
     /// Collect distinct vertex IDs from the outer loop and every hole.
@@ -745,10 +747,23 @@ impl ArenaModelBuilder {
         face: &Face,
     ) -> Result<HashSet<VertexId>, BuildError> {
         let mut vertices = HashSet::new();
-        for wire in face.boundary_wires() {
-            vertices.extend(self.wire_vertex_set(*wire)?);
-        }
+        self.include_face_vertices(face, &mut vertices)?;
         Ok(vertices)
+    }
+
+    /// Traverse every wire once. Grow the caller's union only for new
+    /// directed starts, including vertices on the inner boundaries.
+    fn include_face_vertices(
+        &self,
+        face: &Face,
+        vertices: &mut HashSet<VertexId>,
+    ) -> Result<(), BuildError> {
+        for wire in face.boundary_wires() {
+            for id in &self.wire_ref(*wire)?.edge_uses {
+                insert_geometry(vertices, self.directed_vertices(*id)?.0)?;
+            }
+        }
+        Ok(())
     }
 
     /// Discard traversal and multiplicity to identify shared wire edges.
@@ -756,11 +771,12 @@ impl ArenaModelBuilder {
         &self,
         wire: WireId,
     ) -> Result<HashSet<EdgeId>, BuildError> {
-        self.wire_ref(wire)?
-            .edge_uses
-            .iter()
-            .map(|edge_use| self.edge_use_ref(*edge_use).map(|edge_use| edge_use.edge))
-            .collect()
+        let uses = &self.wire_ref(wire)?.edge_uses;
+        let mut edges = reserved_geometry_set(uses.len())?;
+        for id in uses {
+            edges.insert(self.edge_use_ref(*id)?.edge);
+        }
+        Ok(edges)
     }
 
     /// Union edge identities on all boundary wires of the supplied faces,
@@ -773,7 +789,9 @@ impl ArenaModelBuilder {
         for face in faces {
             let face = self.face_ref(*face)?;
             for wire in face.boundary_wires() {
-                edges.extend(self.wire_edge_set(*wire)?);
+                for id in &self.wire_ref(*wire)?.edge_uses {
+                    insert_geometry(&mut edges, self.edge_use_ref(*id)?.edge)?;
+                }
             }
         }
         Ok(edges)
@@ -787,7 +805,7 @@ impl ArenaModelBuilder {
     ) -> Result<HashSet<VertexId>, BuildError> {
         let mut vertices = HashSet::new();
         for face_id in &self.shell_ref(shell)?.faces {
-            vertices.extend(self.face_boundary_vertex_set(self.face_ref(*face_id)?)?);
+            self.include_face_vertices(self.face_ref(*face_id)?, &mut vertices)?;
         }
         Ok(vertices)
     }
