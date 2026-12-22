@@ -14,6 +14,21 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Verified path offset receipts (21 December 2026)
+
+Keep the [checked vector growth and leaf totals](rustdoc-audit.md#verified-path-offset-receipts-21-december-2026).
+The builder reserves room for a complete fitted run before attaching
+its receipts. An exact component requires one slot. Separate shared
+objects and scalar allocations remain outside these checks.
+
+Six pairs of fresh Linux processes alternated revisions and ran the
+same seven offset and replay tests serially. Median elapsed time was
+258.2 ms at `1c0c9e9b9` and 257.3 ms after the change. Maximum RSS was
+33,596 and 33,280 KiB respectively. Including nine new tests, the
+all-feature development test executable grew by 144,952 bytes on disk
+and 102,480 bytes in text. Concurrent builds limit the timing comparison.
+These measurements establish no general performance or shipped size claim.
+
 ### Retained parallel offset runs (21 December 2026)
 
 Keep the [checked cusp and span lists](rustdoc-audit.md#retained-parallel-offset-runs-21-december-2026).

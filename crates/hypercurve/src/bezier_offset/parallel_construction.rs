@@ -1,10 +1,16 @@
 //! Exact parallel construction: hodograph offsets, singularities and spans.
 
+#[cfg(test)]
+/// Resource denial, retry and evidence transfer through verified offsets.
+mod tests;
+
 use super::*;
 use crate::curve::{
     ParallelFidelityConstruction2, ParallelFidelityConstructionData2, ParallelFidelityReceipt2,
     ParallelFidelitySource2,
 };
+use crate::policy::{decided_after_work, optional_predicate};
+use crate::storage::reserve_for_append;
 
 /// Exact rational parallel certified from a homogeneous Pythagorean hodograph.
 #[derive(Clone, Debug, PartialEq)]
@@ -453,6 +459,8 @@ impl QuadraticBezier2 {
 
     /// Construct and verify Blend2D quadratic spans on the source interval.
     /// A certified zero distance returns the original quadratic in one span.
+    /// A geometric decline permits bisection within the depth limit. Denied
+    /// work or storage stops construction without returning a prefix.
     pub fn approximate_parallel_blend2d_certified(
         &self,
         distance: Real,
@@ -577,6 +585,10 @@ impl CubicBezier2 {
     /// Fit and verify an endpoint-tangent cubic first, then try Blend2D
     /// quadratic candidates on the original cubic’s halves if needed.
     /// A certified zero distance returns the source cubic in one span.
+    /// A candidate whose scalar proof runs out of precision can give
+    /// way to another fit. Explicit cancellation, denied shared work
+    /// or refused span storage stops the whole construction.
+    /// Every reduced candidate is verified against the original cubic.
     pub fn approximate_parallel_blend2d_certified(
         &self,
         distance: Real,
@@ -685,14 +697,24 @@ impl RationalBezier2 {
 }
 
 impl CurvePath2 {
-    /// Constructs a connected certified left parallel for supported smooth paths.
+    /// Construct the connected left parallel of an ordered path.
     ///
-    /// Native lines/arcs and polynomial or rational PH offsets remain exact.
-    /// General quadratic/cubic spans use the adaptive Blend2D construction
-    /// followed by the conservative verifier. If adjacent primitive parallels do not meet
-    /// exactly (the usual case at an authored corner), this returns
-    /// `Unsupported`; selecting a miter, round, or bevel join belongs to the
-    /// region/string offset layer.
+    /// A zero distance returns the original path with its existing receipts.
+    /// For nonzero distances, native lines and arcs stay exact. Bézier
+    /// sources must be regular and the parallel cusp-free. A certified
+    /// Pythagorean hodograph yields an exact rational image. Other polynomial
+    /// quadratics and cubics may use verified fits within the requested
+    /// tolerance. Other rational spans, splines and retained restrictions
+    /// have no fitting fallback here.
+    ///
+    /// Adjacent output endpoints must coincide under strict predicates.
+    /// A closed input also requires a closed output under the active policy.
+    /// A proved gap returns `Unsupported`. This method adds no corner joins.
+    /// Denied work, unavailable output slots or an unrepresentable verifier
+    /// count prevent publication of the complete path. Retry the construction
+    /// on the original path after restoring resources. Checked reservations
+    /// cover the output vectors. Shared receipt objects and their scalar
+    /// data can require additional allocations.
     pub fn approximate_parallel_blend2d_certified(
         &self,
         distance: Real,
@@ -720,7 +742,7 @@ impl CurvePath2 {
         }
         let source_curve_count = self.curves().len();
         if real_sign(&distance, policy) == Some(RealSign::Zero) {
-            return Ok(Classification::Decided(CertifiedCurvePathParallel2 {
+            return Ok(decided_after_work(CertifiedCurvePathParallel2 {
                 path: self.clone(),
                 max_parallel_error: Real::zero(),
                 source_curve_count,
@@ -731,7 +753,9 @@ impl CurvePath2 {
             }));
         }
         if real_sign(&distance, policy).is_none() {
-            return Ok(Classification::Uncertain(UncertaintyReason::RealSign));
+            return Ok(crate::policy::classification_after_work(
+                Classification::Uncertain(UncertaintyReason::RealSign),
+            ));
         }
 
         let fidelity_construction =
@@ -746,6 +770,7 @@ impl CurvePath2 {
         let mut approximated_source_curve_count = 0;
         let mut verification_leaf_count = 0;
         for (index, source) in self.curves().iter().enumerate() {
+            decided!(decided_after_work(()), Ok);
             let fidelity_source = Arc::new(ParallelFidelitySource2 {
                 construction: fidelity_construction.clone(),
                 index,
@@ -753,13 +778,17 @@ impl CurvePath2 {
             match source.geometry() {
                 None => return Ok(Classification::Uncertain(UncertaintyReason::Unsupported)),
                 Some(CurveGeometry2::Line(line)) => {
-                    output.push(exact_parallel_fidelity(
-                        Curve2::from(
-                            line.offset_left(distance.clone())
-                                .map_err(|cause| parallel_path_error(source, cause))?,
+                    decided!(
+                        append_exact_parallel(
+                            &mut output,
+                            Curve2::from(
+                                line.offset_left(distance.clone())
+                                    .map_err(|cause| parallel_path_error(source, cause))?,
+                            ),
+                            &fidelity_source,
                         ),
-                        &fidelity_source,
-                    ));
+                        Ok
+                    );
                     exact_source_curve_count += 1;
                 }
                 Some(CurveGeometry2::CircularArc(arc)) => {
@@ -768,10 +797,10 @@ impl CurvePath2 {
                             .map_err(|cause| parallel_path_error(source, cause))?,
                         Ok
                     );
-                    output.push(exact_parallel_fidelity(
-                        Curve2::from(offset),
-                        &fidelity_source,
-                    ));
+                    decided!(
+                        append_exact_parallel(&mut output, Curve2::from(offset), &fidelity_source,),
+                        Ok
+                    );
                     exact_source_curve_count += 1;
                 }
                 Some(CurveGeometry2::QuadraticBezier(curve)) => {
@@ -837,7 +866,10 @@ impl CurvePath2 {
                     )
                     .map_err(|cause| parallel_path_error(source, cause))?
                     {
-                        Classification::Decided(()) => exact_source_curve_count += 1,
+                        Classification::Decided(true) => exact_source_curve_count += 1,
+                        Classification::Decided(false) => {
+                            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+                        }
                         Classification::Uncertain(reason) => {
                             return Ok(Classification::Uncertain(reason));
                         }
@@ -854,7 +886,10 @@ impl CurvePath2 {
                     )
                     .map_err(|cause| parallel_path_error(source, cause))?
                     {
-                        Classification::Decided(()) => exact_source_curve_count += 1,
+                        Classification::Decided(true) => exact_source_curve_count += 1,
+                        Classification::Decided(false) => {
+                            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+                        }
                         Classification::Uncertain(reason) => {
                             return Ok(Classification::Uncertain(reason));
                         }
@@ -866,9 +901,7 @@ impl CurvePath2 {
             }
         }
 
-        if !parallel_curves_are_connected(&output) {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        }
+        decided!(verify_parallel_junctions(&output), Ok);
         let source_closed = self.start().same_point(&self.end(), policy);
         let output_closed = output
             .first()
@@ -876,16 +909,7 @@ impl CurvePath2 {
             .map_or(Classification::Decided(false), |(first, last)| {
                 first.start().same_point(&last.end(), policy)
             });
-        match (source_closed, output_closed) {
-            (Classification::Decided(true), Classification::Decided(false)) => {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            }
-            (Classification::Decided(true), Classification::Uncertain(_))
-            | (Classification::Uncertain(_), _) => {
-                return Ok(Classification::Uncertain(UncertaintyReason::RealSign));
-            }
-            _ => {}
-        }
+        decided!(verify_parallel_closure(source_closed, output_closed), Ok);
         let output_curve_count = output.len();
         let path = CurvePath2::try_new(output)?;
         if hypersolve::work_budget::exhaustion().is_some() {
@@ -910,10 +934,16 @@ impl CurvePath2 {
     }
 }
 
-/// Attach the exact-image receipt for a complete authored segment, with zero displacement error
-/// and no verifier leaves.
-fn exact_parallel_fidelity(curve: Curve2, source: &Arc<ParallelFidelitySource2>) -> Curve2 {
-    curve.with_parallel_fidelity(ParallelFidelityReceipt2 {
+/// Reserve one path slot before attaching the unit-chart receipt.
+/// Exact primitives and rational offsets add no verification leaves.
+fn append_exact_parallel(
+    output: &mut Vec<Curve2>,
+    curve: Curve2,
+    source: &Arc<ParallelFidelitySource2>,
+) -> Classification<()> {
+    decided!(decided_after_work(()));
+    decided!(reserve_for_append(output, 1));
+    output.push(curve.with_parallel_fidelity(ParallelFidelityReceipt2 {
         source: Arc::clone(source),
         source_range: crate::ParamRange::new(Real::zero(), Real::one()),
         metric: crate::CurveParallelFidelityMetric2::ExactImage,
@@ -921,18 +951,20 @@ fn exact_parallel_fidelity(curve: Curve2, source: &Arc<ParallelFidelitySource2>)
         verification_leaf_count: 0,
         #[cfg(feature = "svg")]
         candidate: None,
-    })
+    }));
+    Classification::Decided(())
 }
 
-/// Append an exact PH component only after ruling out source singularities and parallel cusps
-/// on the unit interval. Return a boundary, unsupported or undecided classification when that
-/// proof fails.
-pub(super) fn append_exact_rational_parallel(
+/// Check the entire unit interval before trying the exact rational
+/// construction. Return true after appending its image. False means
+/// a regular cusp-free input lacks a recognized PH certificate. Only
+/// polynomial callers may then try fitting. A refusal blocks both paths.
+fn append_exact_rational_parallel(
     parallel: BezierParallel2,
     policy: &CurveContext,
     output: &mut Vec<Curve2>,
     fidelity_source: &Arc<ParallelFidelitySource2>,
-) -> CurveResult<Classification<()>> {
+) -> CurveResult<Classification<bool>> {
     let singularities = decided!(
         parallel.singularity_analysis_with_policy(&CurveParameterRange2::unit(), policy)?,
         Ok
@@ -940,24 +972,22 @@ pub(super) fn append_exact_rational_parallel(
     if !singularities.source_is_regular() || !singularities.parallel_is_cusp_free() {
         return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
     }
-    match parallel.exact_pythagorean_hodograph_offset_with_policy(policy)? {
-        Classification::Decided(Some(exact)) => {
-            output.push(exact_parallel_fidelity(
-                Curve2::from(exact.curve().clone()),
-                fidelity_source,
-            ));
-            Ok(Classification::Decided(()))
-        }
-        Classification::Decided(None) => {
-            Ok(Classification::Uncertain(UncertaintyReason::Unsupported))
-        }
-        Classification::Uncertain(reason) => Ok(Classification::Uncertain(reason)),
-    }
+    let Some(exact) = decided!(
+        parallel.exact_pythagorean_hodograph_offset_with_policy(policy)?,
+        Ok
+    ) else {
+        return Ok(decided_after_work(false));
+    };
+    Ok(
+        append_exact_parallel(output, Curve2::from(exact.curve().clone()), fidelity_source)
+            .map(|()| true),
+    )
 }
 
 /// Try exact PH materialization on a regular cusp-free chart first. Otherwise call the fitter
 /// and attach its source intervals, bounds and leaf counts. Return true for an exact component
-/// and false for verified fitted spans.
+/// and false for verified fitted spans. Check count width and reserve
+/// the whole fitted run before changing the output or the leaf total.
 pub(super) fn append_polynomial_parallel<F>(
     parallel: BezierParallel2,
     approximate: F,
@@ -969,26 +999,18 @@ pub(super) fn append_polynomial_parallel<F>(
 where
     F: FnOnce() -> CurveResult<Classification<CertifiedBezierParallelPath2>>,
 {
-    let singularities = decided!(
-        parallel.singularity_analysis_with_policy(&CurveParameterRange2::unit(), policy)?,
+    if decided!(
+        append_exact_rational_parallel(parallel, policy, output, fidelity_source)?,
         Ok
-    );
-    if !singularities.source_is_regular() || !singularities.parallel_is_cusp_free() {
-        return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
-    }
-    match parallel.exact_pythagorean_hodograph_offset_with_policy(policy)? {
-        Classification::Decided(Some(exact)) => {
-            output.push(exact_parallel_fidelity(
-                Curve2::from(exact.curve().clone()),
-                fidelity_source,
-            ));
-            return Ok(Classification::Decided(true));
-        }
-        Classification::Decided(None) => {}
-        Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
+    ) {
+        return Ok(Classification::Decided(true));
     }
     let fitted = decided!(approximate()?, Ok);
-    *verification_leaf_count += fitted.verification_leaf_count();
+    let total = decided!(
+        combined_leaf_count(*verification_leaf_count, fitted.verification_leaf_count()),
+        Ok
+    );
+    decided!(reserve_for_append(output, fitted.spans().len()), Ok);
     output.extend(fitted.spans().iter().map(|span| {
         let curve = match span.approximation().curve() {
             BezierParallelApproximationCurve2::Quadratic(curve) => Curve2::from(curve.clone()),
@@ -1007,18 +1029,42 @@ where
             candidate: None,
         })
     }));
+    *verification_leaf_count = total;
     Ok(Classification::Decided(false))
 }
 
-/// Require definite endpoint equality under STRICT for each adjacent pair. Empty and singleton
-/// slices have no junctions to test.
-pub(super) fn parallel_curves_are_connected(curves: &[Curve2]) -> bool {
-    curves.windows(2).all(|pair| {
-        pair[0]
-            .end()
-            .same_point(&pair[1].start(), &CurveContext::STRICT)
-            == Classification::Decided(true)
-    })
+/// Prove each interior junction under strict predicates in traversal
+/// order. A proved gap needs a join. An inconclusive equality retains
+/// its original reason. Empty and singleton slices have no junctions.
+fn verify_parallel_junctions(curves: &[Curve2]) -> Classification<()> {
+    for pair in curves.windows(2) {
+        if !decided!(
+            pair[0]
+                .end()
+                .same_point(&pair[1].start(), &CurveContext::STRICT)
+        ) {
+            return Classification::Uncertain(UncertaintyReason::Unsupported);
+        }
+    }
+    decided_after_work(())
+}
+
+/// Require closure only for a closed input. Both seam comparisons
+/// have already run. Work or storage denial on either one must survive
+/// even if the input is open and output closure is immaterial.
+fn verify_parallel_closure(
+    source: Classification<bool>,
+    output: Classification<bool>,
+) -> Classification<()> {
+    if source == Classification::Decided(false) && !output.is_resource_failure() {
+        return decided_after_work(());
+    }
+    let (closed, joined) = decided!(crate::policy::classification_after_work(source.zip(output)));
+    if closed && !joined {
+        Classification::Uncertain(UncertaintyReason::Unsupported)
+    } else {
+        Classification::Decided(())
+    }
 }
 
 /// Attribute a per-element construction error to the offset operation and the original curve
@@ -1255,6 +1301,47 @@ pub(super) struct ParallelPathConstructionTrace {
     pub(in crate::bezier_offset) verification_leaf_count: usize,
 }
 
+impl ParallelPathConstructionTrace {
+    /// Commit one verified span and its leaf count together. A blocked
+    /// append leaves the accepted prefix intact for the caller to drop.
+    fn accept(
+        &mut self,
+        source_start: Real,
+        source_end: Real,
+        approximation: CertifiedBezierParallelApproximation2,
+    ) -> Classification<()> {
+        let total = decided!(combined_leaf_count(
+            self.verification_leaf_count,
+            approximation.leaf_count()
+        ));
+        decided!(crate::storage::push(
+            &mut self.spans,
+            CertifiedBezierParallelSpan2 {
+                source_start,
+                source_end,
+                approximation
+            }
+        ));
+        self.verification_leaf_count = total;
+        Classification::Decided(())
+    }
+}
+
+/// A scalar `Problem::Exhausted` can mean the sign search for this
+/// candidate was inconclusive. Permit a fresh, independently verified
+/// fit only while the shared work scope remains available. Preserve
+/// explicit cancellation, resource refusals and structural errors.
+fn optional_cubic_fit<T>(
+    attempt: CurveResult<Classification<T>>,
+) -> CurveResult<Classification<Option<T>>> {
+    match attempt {
+        Ok(result) => Ok(optional_predicate(result)),
+        Err(error @ CurveError::Scalar(hyperreal::Problem::Cancelled)) => Err(error),
+        Err(CurveError::Real(_) | CurveError::Scalar(_)) => Ok(decided_after_work(None)),
+        Err(error) => Err(error),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 /// Verify the Blend2D candidate on this source cell. If the fit cannot be certified, bisect the
 /// source and its original parameter interval, visiting the left child first. A depth cutoff
@@ -1270,24 +1357,22 @@ pub(super) fn construct_quadratic_parallel_spans(
     trace: &mut ParallelPathConstructionTrace,
 ) -> CurveResult<Classification<()>> {
     trace.maximum_depth = trace.maximum_depth.max(depth);
-    if let Classification::Decided(candidate) =
-        source.blend2d_offset_left_candidate_with_policy(distance.clone(), policy)?
-    {
+    if let Some(candidate) = decided!(
+        optional_predicate(
+            source.blend2d_offset_left_candidate_with_policy(distance.clone(), policy)?
+        ),
+        Ok
+    ) {
         let parallel = source.parallel_left(distance.clone())?;
-        if let Classification::Decided(approximation) = parallel
-            .verify_polynomial_candidate_with_policy(
+        if let Some(approximation) = decided!(
+            optional_predicate(parallel.verify_polynomial_candidate_with_policy(
                 candidate.curve().clone().into(),
                 options,
                 policy,
-            )?
-        {
-            trace.verification_leaf_count += approximation.leaf_count();
-            trace.spans.push(CertifiedBezierParallelSpan2 {
-                source_start,
-                source_end,
-                approximation,
-            });
-            return Ok(Classification::Decided(()));
+            )?),
+            Ok
+        ) {
+            return Ok(trace.accept(source_start, source_end, approximation));
         }
     }
     if hypersolve::work_budget::exhaustion().is_some() {
@@ -1342,32 +1427,18 @@ pub(super) fn construct_cubic_parallel_spans(
 ) -> CurveResult<Classification<()>> {
     trace.maximum_depth = trace.maximum_depth.max(depth);
     let parallel = source.parallel_left(distance.clone())?;
-    let candidate = match parallel.levien_cubic_candidate_with_policy(policy) {
-        Ok(Classification::Decided(candidate)) => Some(candidate),
-        Ok(Classification::Uncertain(_)) | Err(CurveError::Real(_) | CurveError::Scalar(_)) => None,
-        Err(error) => return Err(error),
-    };
-    if let Some(candidate) = candidate {
-        let approximation = match parallel.verify_polynomial_candidate_with_policy(
+    if let Some(candidate) = decided!(
+        optional_cubic_fit(parallel.levien_cubic_candidate_with_policy(policy))?,
+        Ok
+    ) && let Some(approximation) = decided!(
+        optional_cubic_fit(parallel.verify_polynomial_candidate_with_policy(
             candidate.curve().clone().into(),
             options,
             policy,
-        ) {
-            Ok(Classification::Decided(approximation)) => Some(approximation),
-            Ok(Classification::Uncertain(_)) | Err(CurveError::Real(_) | CurveError::Scalar(_)) => {
-                None
-            }
-            Err(error) => return Err(error),
-        };
-        if let Some(approximation) = approximation {
-            trace.verification_leaf_count += approximation.leaf_count();
-            trace.spans.push(CertifiedBezierParallelSpan2 {
-                source_start,
-                source_end,
-                approximation,
-            });
-            return Ok(Classification::Decided(()));
-        }
+        ))?,
+        Ok
+    ) {
+        return Ok(trace.accept(source_start, source_end, approximation));
     }
     if hypersolve::work_budget::exhaustion().is_some() {
         return Ok(Classification::Uncertain(
@@ -1423,34 +1494,22 @@ pub(super) fn construct_cubic_reduced_half(
     trace: &mut ParallelPathConstructionTrace,
 ) -> CurveResult<Classification<()>> {
     trace.maximum_depth = trace.maximum_depth.max(depth);
-    let candidate = match reduced
-        .blend2d_offset_left_candidate_with_policy(distance.clone(), policy)
-    {
-        Ok(Classification::Decided(candidate)) => Some(candidate),
-        Ok(Classification::Uncertain(_)) | Err(CurveError::Real(_) | CurveError::Scalar(_)) => None,
-        Err(error) => return Err(error),
-    };
-    if let Some(candidate) = candidate {
+    if let Some(candidate) = decided!(
+        optional_cubic_fit(
+            reduced.blend2d_offset_left_candidate_with_policy(distance.clone(), policy)
+        )?,
+        Ok
+    ) {
         let parallel = source.parallel_left(distance.clone())?;
-        let approximation = match parallel.verify_polynomial_candidate_with_policy(
-            candidate.curve().clone().into(),
-            options,
-            policy,
+        if let Some(approximation) = decided!(
+            optional_cubic_fit(parallel.verify_polynomial_candidate_with_policy(
+                candidate.curve().clone().into(),
+                options,
+                policy,
+            ))?,
+            Ok
         ) {
-            Ok(Classification::Decided(approximation)) => Some(approximation),
-            Ok(Classification::Uncertain(_)) | Err(CurveError::Real(_) | CurveError::Scalar(_)) => {
-                None
-            }
-            Err(error) => return Err(error),
-        };
-        if let Some(approximation) = approximation {
-            trace.verification_leaf_count += approximation.leaf_count();
-            trace.spans.push(CertifiedBezierParallelSpan2 {
-                source_start,
-                source_end,
-                approximation,
-            });
-            return Ok(Classification::Decided(()));
+            return Ok(trace.accept(source_start, source_end, approximation));
         }
     }
     if hypersolve::work_budget::exhaustion().is_some() {

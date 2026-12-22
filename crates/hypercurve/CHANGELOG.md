@@ -2,6 +2,11 @@
 
 ## [0.4.0] - Unreleased
 
+- Verified path offsets now stop when verification runs out of work,
+  a span or receipt cannot be stored in the output vector, or a leaf
+  count overflows. Endpoint comparisons preserve the reason for an
+  inconclusive result. A proved gap still needs a separate join.
+
 - Repeated offsets now report unavailable storage for cusp events,
   regular parameter ranges, spans and fragments. A denied endpoint
   promotion stops the offset or fillet. A bounded projection that

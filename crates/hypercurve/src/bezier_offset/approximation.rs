@@ -235,11 +235,12 @@ pub struct CertifiedBezierParallelPath2 {
 
 /// Certified primitive-parallel image of an ordered top-level curve path.
 ///
-/// Lines, circular arcs, and Pythagorean-hodograph Beziers remain exact. Other
-/// regular polynomial Beziers can yield verified quadratic or cubic spans.
-/// Construction succeeds only when all produced primitive endpoints are
-/// exactly connected; authored corners therefore remain a higher-level join
-/// decision instead of being silently bridged.
+/// Zero displacement preserves the original path and earlier receipts.
+/// At nonzero distance each output carries a receipt for its immediate
+/// source. Native lines, arcs and recognized Pythagorean hodographs use
+/// exact images. Fitted spans carry a same-parameter Euclidean bound.
+/// The bound describes this displacement only. It provides no guarantee
+/// about self-intersections, winding or error accumulated in prior edits.
 #[derive(Clone, Debug)]
 pub struct CertifiedCurvePathParallel2 {
     /// Connected exact primitives and fitted polynomials in traversal order, with applicable
@@ -305,6 +306,7 @@ impl CertifiedCurvePathParallel2 {
 impl CertifiedBezierParallelPath2 {
     /// Certify the identity map over the entire source interval in one leaf.
     /// The caller has proved that the signed displacement is zero.
+    /// Even this identity certificate requires one available span slot.
     pub(super) fn from_unchanged_source(
         curve: BezierParallelApproximationCurve2,
         distance: Real,
@@ -321,11 +323,11 @@ impl CertifiedBezierParallelPath2 {
             distance,
         };
         Classification::Decided(Self {
-            spans: vec![CertifiedBezierParallelSpan2 {
+            spans: decided!(crate::storage::singleton(CertifiedBezierParallelSpan2 {
                 source_start: Real::zero(),
                 source_end: Real::one(),
                 approximation,
-            }],
+            })),
             error_bound: options.max_error.clone(),
             construction_maximum_depth: 0,
             verification_leaf_count: 1,
@@ -518,6 +520,16 @@ impl PolynomialBezierNode2 {
     }
 }
 
+/// Preserve an exact leaf count across verification cells, fitted spans
+/// and path components. A count outside the receipt's storage width is
+/// unrepresentable even when each individual proof completed.
+pub(super) fn combined_leaf_count(previous: usize, additional: usize) -> Classification<usize> {
+    match previous.checked_add(additional) {
+        Some(total) => crate::policy::decided_after_work(total),
+        None => Classification::Uncertain(UncertaintyReason::StorageUnavailable),
+    }
+}
+
 /// Accumulates verification work across a single depth-first candidate proof.
 #[derive(Default)]
 pub(super) struct ParallelVerificationTrace {
@@ -586,6 +598,9 @@ pub(super) fn verify_parallel_node(
                 );
             }
             Classification::Uncertain(reason) => {
+                if reason.is_resource_failure() {
+                    return Ok(Classification::Uncertain(reason));
+                }
                 if depth >= options.max_depth {
                     trace.depth_limit_reached = true;
                     return Ok(Classification::Uncertain(reason));
@@ -611,7 +626,7 @@ pub(super) fn verify_parallel_node(
     let leaf_error_upper = midpoint_error + (error_derivative_upper / Real::from(2_i8))?;
     match compare_reals(&leaf_error_upper, &options.max_error, policy) {
         Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal) => {
-            trace.leaf_count += 1;
+            trace.leaf_count = decided!(combined_leaf_count(trace.leaf_count, 1), Ok);
             Ok(Classification::Decided(()))
         }
         Some(std::cmp::Ordering::Greater) if depth < options.max_depth => {

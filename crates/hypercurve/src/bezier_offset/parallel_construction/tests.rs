@@ -1,0 +1,499 @@
+//! Check failure and retry at each transfer from an offset proof
+//! to a fitted span, a connected path or a retained source receipt.
+
+use super::*;
+use crate::test_support::{assert_same_point, decided_ok};
+use crate::{CurveCertainty, CurveParallelFidelityMetric2};
+
+/// Use the public error channel so that a failed push cannot turn into
+/// a partial success or a claim about the shape of the source.
+#[track_caller]
+fn refused<T>(value: ExactCurveResult<T>) {
+    assert!(matches!(value, Err(ExactCurveError::Blocked(blocker))
+        if blocker.operation() == CurveOperation2::Offset
+            && blocker.reason() == UncertaintyReason::StorageUnavailable));
+}
+
+/// Every exact family contributes one receipt. Check its unit chart,
+/// zero bound and provenance on the original path after refusal.
+#[test]
+fn exact_receipt_slots() {
+    let line = LineSeg2::try_new(pt!(0, 0), pt!(2, 0)).unwrap();
+    let arc = crate::CircularArc2::try_from_center(pt!(2, 0), pt!(0, 2), pt!(0, 0), false).unwrap();
+    let cubic = CubicBezier2::new(pt!(0, 0), pt!(1, 0), pt!(2, 1), pt!(2, 3));
+    let rational =
+        RationalQuadraticBezier2::try_new(pt!(1, 0), pt!(1, 1), pt!(0, 1), r!(1), r!(1), r!(2))
+            .unwrap();
+    let options = BezierParallelVerificationOptions::try_new(r!(1 / 20), 12).unwrap();
+    for (source, start) in [
+        (Curve2::from(line), Point2::new(r!(0), r!(1 / 2))),
+        (Curve2::from(arc), Point2::new(r!(3 / 2), r!(0))),
+        (Curve2::from(cubic), Point2::new(r!(0), r!(1 / 2))),
+        (Curve2::from(rational), Point2::new(r!(1 / 2), r!(0))),
+    ] {
+        let path = CurvePath2::try_new(vec![source]).unwrap();
+        let query = || path.approximate_parallel_blend2d_certified(r!(1 / 2), &options);
+        refused(crate::storage::with_refused_workspace(1, 0, query));
+        let retry = query().unwrap();
+        assert_eq!(retry.output_curve_count(), 1);
+        assert_eq!(retry.exact_source_curve_count(), 1);
+        assert_eq!(retry.approximated_source_curve_count(), 0);
+        assert_eq!(retry.verification_leaf_count(), 0);
+        assert_eq!(retry.max_parallel_error(), &r!(1 / 20));
+        let piece = &retry.path().curves()[0];
+        assert_same_point(&piece.start(), &start.into(), &CurveContext::STRICT);
+        let receipt = piece.parallel_fidelity().unwrap();
+        assert_eq!(receipt.source_curve_index(), 0);
+        assert_eq!(
+            receipt.source_curve().geometry(),
+            path.curves()[0].geometry()
+        );
+        assert_eq!(receipt.construction_source_range().start(), &r!(0));
+        assert_eq!(receipt.construction_source_range().end(), &r!(1));
+        assert_eq!(receipt.construction_certainty(), CurveCertainty::Certified);
+        assert_eq!(receipt.metric(), CurveParallelFidelityMetric2::ExactImage);
+        assert_eq!(receipt.error_bound(), r!(0));
+        assert_eq!(receipt.verification_leaf_count(), 0);
+        assert!(
+            receipt
+                .source_parameter_at(&r!(1 / 2).into())
+                .unwrap()
+                .is_none()
+        );
+    }
+}
+
+/// Identity on a polynomial returns one span. Identity on an entire
+/// path retains the input and its previous receipts without fitting.
+#[test]
+fn unchanged_polynomial_storage() {
+    let quadratic = QuadraticBezier2::new(pt!(0, 0), pt!(0, 0), pt!(1, 0));
+    let cubic = CubicBezier2::new(pt!(0, 0), pt!(0, 0), pt!(1, 0), pt!(1, 0));
+    let options = BezierParallelVerificationOptions::try_new(r!(1 / 20), 2).unwrap();
+    for is_cubic in [false, true] {
+        let query = || {
+            if is_cubic {
+                cubic.approximate_parallel_blend2d_certified(r!(0), &options)
+            } else {
+                quadratic.approximate_parallel_blend2d_certified(r!(0), &options)
+            }
+        };
+        refused(crate::storage::with_refused_workspace(1, 0, query));
+        let retry = query().unwrap();
+        assert_eq!(retry.verification_leaf_count(), 1);
+        assert_eq!(retry.construction_maximum_depth(), 0);
+        let [span] = retry.spans() else {
+            panic!("one identity span")
+        };
+        assert_eq!(span.source_start(), &r!(0));
+        assert_eq!(span.source_end(), &r!(1));
+        let expected: BezierParallelApproximationCurve2 = if is_cubic {
+            cubic.clone().into()
+        } else {
+            quadratic.clone().into()
+        };
+        assert_eq!(span.approximation().curve(), &expected);
+    }
+}
+
+/// For (t,t²) the squared cusp equation at distance −√2 still
+/// selects t=1/2 as a candidate. Its sign rules it out. Denial in
+/// the verifier's root inventory must not trigger subdivision.
+#[test]
+fn quadratic_verification_refusal() {
+    let source = QuadraticBezier2::new(pt!(0, 0), Point2::new(r!(1 / 2), r!(0)), pt!(1, 1));
+    let options = BezierParallelVerificationOptions::try_new(r!(8), 4).unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let query = || {
+            source.approximate_parallel_blend2d_certified_with_policy(
+                -r!(2).sqrt().unwrap(),
+                &options,
+                &policy,
+            )
+        };
+        for skip in 0..2 {
+            assert!(matches!(
+                crate::storage::with_refused_workspace(1, skip, query),
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable
+                ))
+            ));
+        }
+        let fit = decided_ok(query());
+        assert_eq!(fit.spans().len(), 1);
+        assert_eq!(fit.construction_maximum_depth(), 0);
+    }
+}
+
+/// A straight cubic and its exact quadratic reduction both have unit
+/// tangent direction (1,0). Each needs one accepted span with one leaf.
+/// Denial must leave the trace empty, including its accounting.
+#[test]
+fn accepted_span_storage() {
+    let cubic = CubicBezier2::new(pt!(0, 0), pt!(2, 0), pt!(4, 0), pt!(6, 0));
+    let quadratic = QuadraticBezier2::new(pt!(0, 0), pt!(3, 0), pt!(6, 0));
+    let options = BezierParallelVerificationOptions::try_new(r!(1 / 20), 2).unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for family in 0..3 {
+            let mut trace = ParallelPathConstructionTrace::default();
+            let query = |trace: &mut ParallelPathConstructionTrace| match family {
+                0 => construct_quadratic_parallel_spans(
+                    quadratic.clone(),
+                    r!(0),
+                    r!(1),
+                    &r!(1),
+                    &options,
+                    &policy,
+                    0,
+                    trace,
+                ),
+                1 => construct_cubic_parallel_spans(
+                    cubic.clone(),
+                    r!(0),
+                    r!(1),
+                    &r!(1),
+                    &options,
+                    &policy,
+                    0,
+                    trace,
+                ),
+                _ => construct_cubic_reduced_half(
+                    cubic.clone(),
+                    quadratic.clone(),
+                    r!(0),
+                    r!(1),
+                    &r!(1),
+                    &options,
+                    &policy,
+                    1,
+                    trace,
+                ),
+            };
+            assert!(matches!(
+                crate::storage::with_refused_workspace(1, 0, || query(&mut trace)),
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable
+                ))
+            ));
+            assert!(trace.spans.is_empty());
+            assert_eq!(trace.verification_leaf_count, 0);
+            decided_ok(query(&mut trace));
+            assert_eq!(trace.spans.len(), 1);
+            assert_eq!(trace.verification_leaf_count, 1);
+            let curve = trace.spans[0].approximation().curve();
+            match curve {
+                BezierParallelApproximationCurve2::Quadratic(q) => {
+                    assert_eq!(q.control(), &pt!(3, 1))
+                }
+                BezierParallelApproximationCurve2::Cubic(c) => assert_eq!(c.end(), &pt!(6, 1)),
+            }
+        }
+    }
+}
+
+/// A multi-span quadratic is appended after an exact line. Refusing the
+/// whole fitted run must leave its predecessor and leaf count untouched.
+/// On retry the receipts cover contiguous intervals of the original chart.
+#[test]
+fn fitted_run_storage() {
+    let quadratic = QuadraticBezier2::new(pt!(0, 0), pt!(1, 1), pt!(2, 0));
+    let line = LineSeg2::try_new(pt!(-1, -1), pt!(0, 0)).unwrap();
+    let path = CurvePath2::try_new(vec![line.clone().into(), quadratic.clone().into()]).unwrap();
+    let options = BezierParallelVerificationOptions::try_new(r!(1 / 100), 16).unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let fitted = decided_ok(
+            quadratic.approximate_parallel_blend2d_certified_with_policy(
+                r!(1 / 4),
+                &options,
+                &policy,
+            ),
+        );
+        let count = fitted.spans().len();
+        assert!(count >= 2);
+        let source = Arc::new(ParallelFidelitySource2 {
+            construction: ParallelFidelityConstruction2::new(ParallelFidelityConstructionData2 {
+                path: path.clone(),
+                distance: r!(1 / 4),
+                max_verification_depth: options.max_depth(),
+                qualified: std::sync::OnceLock::new(),
+            }),
+            index: 1,
+        });
+        let first = Curve2::from(line.offset_left(r!(1 / 4)).unwrap());
+        let mut output = vec![first.clone()];
+        let mut leaves = 0;
+        let append = |output: &mut Vec<Curve2>, leaves: &mut usize| {
+            append_polynomial_parallel(
+                quadratic.parallel_left(r!(1 / 4)).unwrap(),
+                || Ok(Classification::Decided(fitted.clone())),
+                &policy,
+                output,
+                leaves,
+                &source,
+            )
+        };
+        assert!(matches!(
+            crate::storage::with_refused_workspace(count, 0, || append(&mut output, &mut leaves)),
+            Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        ));
+        assert_eq!(output.len(), 1);
+        assert_eq!(output[0].geometry(), first.geometry());
+        assert_eq!(leaves, 0);
+        let mut full = usize::MAX;
+        assert!(matches!(
+            append(&mut output, &mut full),
+            Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        ));
+        assert_eq!(full, usize::MAX);
+        assert_eq!(output.len(), 1);
+        assert!(!decided_ok(append(&mut output, &mut leaves)));
+        assert_eq!(output.len(), count + 1);
+        assert_eq!(leaves, fitted.verification_leaf_count());
+        let retry = path
+            .approximate_parallel_blend2d_certified_with_policy(r!(1 / 4), &options, &policy)
+            .unwrap();
+        let retry = crate::test_support::decided(retry);
+        assert_eq!(retry.source_curve_count(), 2);
+        assert_eq!(retry.output_curve_count(), count + 1);
+        assert_eq!(retry.exact_source_curve_count(), 1);
+        assert_eq!(retry.approximated_source_curve_count(), 1);
+        assert_eq!(retry.verification_leaf_count(), leaves);
+        let identity = retry
+            .path()
+            .approximate_parallel_blend2d_certified(r!(0), &options)
+            .unwrap();
+        assert_eq!(identity.max_parallel_error(), &r!(0));
+        assert_eq!(identity.verification_leaf_count(), 0);
+        assert_eq!(identity.output_curve_count(), count + 1);
+        let mut next = r!(0);
+        for piece in &identity.path().curves()[1..] {
+            let receipt = piece.parallel_fidelity().unwrap();
+            assert_eq!(
+                receipt.metric(),
+                CurveParallelFidelityMetric2::SameParameterEuclidean
+            );
+            assert_eq!(receipt.source_curve_index(), 1);
+            assert_eq!(receipt.error_bound(), r!(1 / 100));
+            let range = receipt.construction_source_range();
+            assert_eq!(range.start(), &next);
+            next = range.end().clone();
+            let reversed = piece.reversed().unwrap();
+            let mapped = reversed
+                .parallel_fidelity()
+                .unwrap()
+                .source_parameter_at(&r!(0).into())
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                mapped.compare(&next.clone().into()).unwrap(),
+                std::cmp::Ordering::Equal
+            );
+        }
+        assert_eq!(next, r!(1));
+    }
+}
+
+/// Elevate (t,t²) to a cubic without changing the curve. A rejected
+/// squared cusp candidate must still be isolated in the verifier.
+/// Refusal there cannot select the other construction method.
+#[test]
+fn cubic_verification_refusal() {
+    let source = CubicBezier2::new(
+        pt!(0, 0),
+        Point2::new(r!(1 / 3), r!(0)),
+        Point2::new(r!(2 / 3), r!(1 / 3)),
+        pt!(1, 1),
+    );
+    let reduced = QuadraticBezier2::new(pt!(0, 0), Point2::new(r!(1 / 2), r!(0)), pt!(1, 1));
+    let distance = -r!(2).sqrt().unwrap();
+    let options = BezierParallelVerificationOptions::try_new(r!(8), 4).unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for reduction in [false, true] {
+            let mut trace = ParallelPathConstructionTrace::default();
+            let query = |trace: &mut ParallelPathConstructionTrace| {
+                if reduction {
+                    construct_cubic_reduced_half(
+                        source.clone(),
+                        reduced.clone(),
+                        r!(0),
+                        r!(1),
+                        &distance,
+                        &options,
+                        &policy,
+                        1,
+                        trace,
+                    )
+                } else {
+                    construct_cubic_parallel_spans(
+                        source.clone(),
+                        r!(0),
+                        r!(1),
+                        &distance,
+                        &options,
+                        &policy,
+                        0,
+                        trace,
+                    )
+                }
+            };
+            assert!(matches!(
+                crate::storage::with_refused_workspace(1, 0, || query(&mut trace)),
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable
+                ))
+            ));
+            assert!(trace.spans.is_empty());
+            assert_eq!(trace.verification_leaf_count, 0);
+            decided_ok(query(&mut trace));
+            assert_eq!(trace.spans.len(), 1);
+            assert_eq!(trace.maximum_depth, usize::from(reduction));
+            assert_eq!(
+                matches!(
+                    trace.spans[0].approximation().curve(),
+                    BezierParallelApproximationCurve2::Quadratic(_)
+                ),
+                reduction
+            );
+        }
+    }
+}
+
+/// A scalar precision cutoff can decline an individual cubic candidate.
+/// Denied shared work and explicit cancellation still stop the fitter,
+/// even if a fresh candidate could otherwise be verified.
+#[test]
+fn cubic_fallback_reasons() {
+    use hyperreal::Problem;
+    assert!(matches!(
+        optional_cubic_fit::<()>(Err(CurveError::Scalar(Problem::Cancelled))),
+        Err(CurveError::Scalar(Problem::Cancelled))
+    ));
+    let cutoff = || optional_cubic_fit::<()>(Err(CurveError::Scalar(Problem::Exhausted)));
+    assert_eq!(decided_ok(cutoff()), None);
+    crate::test_support::after_denial(|| {
+        assert_eq!(
+            cutoff().unwrap(),
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        );
+    });
+    assert_eq!(decided_ok(cutoff()), None);
+    for reason in [
+        UncertaintyReason::StorageUnavailable,
+        UncertaintyReason::BudgetExhausted,
+    ] {
+        assert_eq!(
+            optional_cubic_fit::<()>(Ok(Classification::Uncertain(reason))).unwrap(),
+            Classification::Uncertain(reason)
+        );
+    }
+    assert_eq!(
+        decided_ok(optional_cubic_fit::<()>(Ok(Classification::Uncertain(
+            UncertaintyReason::Boundary
+        )))),
+        None
+    );
+    assert_eq!(
+        decided_ok(optional_cubic_fit::<()>(Err(CurveError::Scalar(
+            Problem::UnknownZero
+        )))),
+        None
+    );
+}
+
+/// A closed source requires a joined seam. An open source can have
+/// an unresolved output seam, but neither seam may lose a refusal.
+#[test]
+fn seam_and_junction_reasons() {
+    use Classification::{Decided, Uncertain};
+    use UncertaintyReason::{Boundary, BudgetExhausted, StorageUnavailable, Unsupported};
+    let line = |x: i32| {
+        Curve2::from(
+            LineSeg2::try_new(Point2::from_values(x, 0), Point2::from_values(x + 1, 0)).unwrap(),
+        )
+    };
+    let connected = [line(0), line(1)];
+    assert_eq!(verify_parallel_junctions(&connected), Decided(()));
+    assert_eq!(
+        verify_parallel_junctions(&[line(0), line(2)]),
+        Uncertain(Unsupported)
+    );
+    crate::test_support::after_denial(|| {
+        assert_eq!(
+            verify_parallel_junctions(&connected),
+            Uncertain(BudgetExhausted)
+        );
+        assert_eq!(verify_parallel_junctions(&[]), Uncertain(BudgetExhausted));
+        assert_eq!(
+            verify_parallel_closure(Decided(false), Decided(false)),
+            Uncertain(BudgetExhausted)
+        );
+    });
+    assert_eq!(
+        verify_parallel_closure(Decided(true), Decided(false)),
+        Uncertain(Unsupported)
+    );
+    assert_eq!(
+        verify_parallel_closure(Decided(true), Decided(true)),
+        Decided(())
+    );
+    assert_eq!(
+        verify_parallel_closure(Decided(false), Uncertain(Boundary)),
+        Decided(())
+    );
+    assert_eq!(
+        verify_parallel_closure(Decided(true), Uncertain(Boundary)),
+        Uncertain(Boundary)
+    );
+    for reason in [StorageUnavailable, BudgetExhausted] {
+        for other in [Decided(true), Decided(false), Uncertain(Boundary)] {
+            assert_eq!(
+                verify_parallel_closure(other, Uncertain(reason)),
+                Uncertain(reason)
+            );
+            assert_eq!(
+                verify_parallel_closure(Uncertain(reason), other),
+                Uncertain(reason)
+            );
+        }
+    }
+    assert_eq!(
+        verify_parallel_closure(Uncertain(StorageUnavailable), Uncertain(BudgetExhausted)),
+        Uncertain(BudgetExhausted)
+    );
+}
+
+/// Seed a verifier at its final count slot so a one-leaf proof
+/// exercises both sides of the storage-width boundary on every target.
+#[test]
+fn verifier_leaf_width() {
+    let options = BezierParallelVerificationOptions::try_new(r!(1), 1).unwrap();
+    let source =
+        PolynomialBezierNode2::Quadratic(QuadraticBezier2::new(pt!(0, 0), pt!(1, 0), pt!(2, 0)));
+    let mut trace = ParallelVerificationTrace {
+        leaf_count: usize::MAX - 1,
+        ..Default::default()
+    };
+    let query = |trace: &mut ParallelVerificationTrace| {
+        verify_parallel_node(
+            source.clone(),
+            source.clone(),
+            None,
+            &options,
+            &CurveContext::STRICT,
+            0,
+            trace,
+        )
+    };
+    decided_ok(query(&mut trace));
+    assert_eq!(trace.leaf_count, usize::MAX);
+    assert_eq!(
+        query(&mut trace).unwrap(),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    assert_eq!(trace.leaf_count, usize::MAX);
+    assert!(!trace.depth_limit_reached);
+}

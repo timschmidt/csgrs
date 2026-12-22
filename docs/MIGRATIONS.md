@@ -5,6 +5,25 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercurve verified path offsets (2026-12-21)
+
+When calling `approximate_parallel_blend2d_certified`, handle a
+resource refusal separately from a request for a different fit or
+corner join. If a scalar check reaches its precision limit, the cubic
+fitter can still try a different candidate and verify it independently.
+Subdivision stops on shared work denial, explicit cancellation or
+storage refusal. A path can also return `StorageUnavailable` when
+its span vector cannot grow or
+the total number of verification leaves cannot fit in `usize`.
+Retry from the source after restoring capacity or work. A count that
+exceeds the platform width still cannot be represented.
+
+A proved gap between consecutive parallel segments still returns
+`Unsupported`. An undecided endpoint comparison now preserves its
+reason. An open path need not close, but a resource refusal during
+either closure check stops construction. Public signatures and
+serialized receipts are unchanged.
+
 ## Hypercurve retained parallel offsets (2026-12-21)
 
 `BezierParallel2::singularity_analysis` can report `StorageUnavailable`

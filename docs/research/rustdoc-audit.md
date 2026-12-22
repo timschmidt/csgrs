@@ -49067,6 +49067,78 @@ Local evidence branch `rustdoc-retained-parallel-offset-runs-20261221` at
 `20676d2c6978f6f949031c2c0d392c55744949bc` retains `docs/evidence/2026-12-21-retained-parallel-offset-runs`
 (102 files, 1,627,508 bytes, digest `7520b3c5aaa37303938a8ec1f9f91a8695adcaa901136150bb925d6fdcc17bf5`).
 
+## Verified path offset receipts (21 December 2026)
+
+Reviewed the verifier and zero-distance span in
+`crates/hypercurve/src/bezier_offset/approximation.rs` and followed
+candidate selection, verification, exact and fitted appends and seam
+checks in `crates/hypercurve/src/bezier_offset/parallel_construction.rs`.
+Read the new regressions in
+`crates/hypercurve/src/bezier_offset/parallel_construction/tests.rs`
+in full. Traced the source chart through `curve.rs`, `curve_fidelity.rs`,
+`curve_point.rs` and `svg/exact/graph/fidelity.rs` and checked the
+resource rules in `storage.rs` and `policy.rs`. This review covers
+P6, P14–P20 and P35–P37.
+
+The first five regressions failed at `1c0c9e9b9`. Refusal probes
+missed unchecked output growth. A denied root inventory could trigger
+another candidate or subdivision. For (t,t²) at distance −√2, the
+squared cusp equation has a root at 1/2 on the wrong sheet. The
+verification must isolate and reject it or carry the refusal. Tested
+this quadratic, its degree elevation and its reduction under both
+policies. Traced 22 refusals in the nine regressions. Eight reached
+root isolation, six reached accepted spans, two reached identity
+spans and six reached exact or fitted output reservations.
+
+An initial patch stopped a previously successful adaptive cubic
+in `crates/hypercurve/tests/hypercurve_bezier_fit_offset.rs`. Reproduced
+`Scalar(Exhausted)` in isolation. The midpoint norm on each cubic half exhausted
+its scalar decision schedule. The four quarter intervals admitted
+verified fits with 23, 7, 5 and 8 leaves. As documented in
+`crates/hyperreal/src/problem.rs`, a local scalar schedule can end
+without exhausting shared work. An inconclusive cubic fit can still
+give way to an independently verified candidate. Explicit cancellation,
+shared work denial and storage refusal stop the fit. Tested the same
+scalar outcome before, during and after denial. Repeated the original
+integration test unchanged.
+
+Checked unit charts and zero error on exact lines, arcs and PH images.
+The fitted quadratic after a line needs four output slots in the probe.
+Refused growth leaves the line and leaf total intact. Retry, a subsequent
+zero-distance operation and reversal preserve the source intervals.
+Tested the last representable leaf count and overflow, proved junction
+gaps and open and closed seam outcomes. Checked reservations cover the
+output vectors. Shared receipt and scalar allocations still have no
+total memory bound. A same-parameter bound for one step gives no
+topology or cumulative error guarantee.
+
+The [paired comparison](feature-tradeoffs.md#verified-path-offset-receipts-21-december-2026)
+matched 591 rows across seven existing tests. Formatting, Clippy
+with warnings denied on the all-feature library and tests, 120 focused
+native tests, 11 default tests each on native and WASI and 12 doctests
+passed. Five release integrations passed 92 cases including the
+extended fixtures. Downstream checks passed 28 HyperBREP and
+61 Hyperpath cases.
+
+Public and private all-feature Rustdoc passed with warnings denied.
+Checked 606 public pages for links, 268 root summaries, 674 derived
+methods on 240 public pages and 2,324 on 994 private pages. Checked
+3,442 ordinary and 3,455 test fields. Test JSON covered all 92 sources
+absent from library JSON. Direct prose omissions were confined to
+1,780 library and 1,783 test derived members. All 2,993 expanded test
+registrations matched the executable and had documentation.
+`scripts/test-hypercurve-rustdoc.py` now requires the new test source
+in the expansion and checks authored items in the three reviewed
+modules. Checked both guards by changing the registered source path
+and removing the helper's documentation in memory. The 115 integration digests matched. Of 5,158 tracked paths,
+3,441 are Rust. Only the three audit volumes lack exact path references.
+These inventories leave semantic review open. Full workflows waived.
+No push.
+
+Local evidence branch `rustdoc-verified-path-offset-receipts-20261221` at
+`26a716fb845417ed1e0661cca17d7bda27ba0e63` retains `docs/evidence/2026-12-21-verified-path-offset-receipts`
+(100 files, 953,296 bytes, digest `6defda67dc24be0d1b391d64df2159a63ad869ee52fcc62c702d020fd5893679`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -49343,11 +49415,14 @@ selection. Check allocation of selected image polynomials in
 `crates/hypercurve/src/bezier_offset/parallel_construction.rs`.
 In `crates/hypercurve/src/rational_bezier.rs`, check reservations
 when transforming a circle's contact list and collecting candidates
-for point inversion. In `crates/hypercurve/src/bezier_offset/parallel_construction.rs`,
-check fitted output and fidelity receipt storage in `append_polynomial_parallel`
-alongside the exact path in `append_exact_rational_parallel`. Check failures
-from `parallel_curves_are_connected` and the two closure predicates before
-publishing a verified path. In `crates/hypercurve/src/curve_fillet.rs`,
+for point inversion. Extend the output storage checks in
+`crates/hypercurve/src/bezier_offset/parallel_construction/tests.rs`
+to the replay consumer in `crates/hypercurve/src/svg/exact/graph/fidelity.rs`.
+Check the reference and curve lists and the single-source exact proof.
+In `crates/hypercurve/src/curve_fidelity.rs`, examine shared receipt
+and edit allocation, the image transform list and the degree-one
+pullback used to compose affine maps.
+In `crates/hypercurve/src/curve_fillet.rs`,
 check the bounded source regularity proof before accepting a selected
 center constraint. In
 `crates/hypercurve/src/bezier_region/offset_joins.rs`, follow projection
