@@ -50738,6 +50738,118 @@ Local evidence branch `rustdoc-face-witness-storage-20261222` at
 `7fbcc1ba142c0181d77c39b4ad0d8321d5291c18` retains `docs/evidence/2026-12-22-face-witness-storage`
 (115 files, 1,549,820 bytes, digest `b6e6059c351a4f00b537438d6115779776b3e19a1e0d536448dd847e8173694a`).
 
+## Spatial visit storage (22 December 2026)
+
+Reviewed P4, P6, P8–P10, P19, P20, P30 and P35–P37 from
+`8c024b45e` for exact spatial preimages, conic sections and
+the edge cuts consumed by stitching. Read
+`crates/hyperbrep/src/geometry/location.rs` and
+`crates/hyperbrep/src/geometry/location/tests.rs` in full.
+Checked the selected line and translation paths in
+`crates/hyperbrep/src/geometry/point_queries.rs` and
+`crates/hyperbrep/src/geometry/translation.rs` and the
+shared conic and rotation helpers in
+`crates/hyperbrep/src/geometry.rs`.
+
+A shared token certifies preservation of a parameter law through
+restriction. Independent native conics can also prove the same
+law by matching family, center, frame, radii, direction and phase
+at zero. The phase comparison uses the unwrapped value. Uncertainty
+loses that shortcut. It cannot disprove coincidence. Tested two
+disjoint restrictions of independent equal circles, a reversal
+and a center displacement below the strict comparison schedule.
+Traced the uses in split and restriction, affine map recovery,
+periodic wire checks in `crates/hyperbrep/src/topology/helpers.rs`
+and `crates/hyperbrep/src/topology/validation/torus.rs`, and
+retained preimages in `crates/hyperbrep/src/boolean_kernel.rs`.
+The strict point and frame tests expose predicate uncertainty.
+Found no explicit storage error at those comparisons.
+
+A closed angular domain at most one turn wide admits zero, one
+or two visits to a phase. Two require a full turn and supply
+both domain limits. The internal result keeps those alternatives
+inline. Direct lifting uses the certified integer ceiling. The
+existing endpoint proof by sine and cosine can still settle an
+unresolved lift or a scalar ceiling that exhausted its decision
+schedule. Output storage is requested outside that fallback.
+The xz plane through a full xy circle gives three simple visits
+in chart order, at zero, half a turn and a full turn.
+
+Checked growth for projected controls and weights, accepted
+parameters, constant spans, mixed components, conic phases
+and isolated section contacts. The spline fixture keeps the
+constant interval [2, 5] and incident visits at 5 and 11.
+The selected line recovers a quintic root without extracting
+a scalar. The projected arch and spline retain 18 and 65
+exact rational comparisons respectively under both policies.
+
+Stitching merges endpoint images while retaining all source
+visits. Verified 24 visits at seven distinct points of the
+selected cube faces. The staged edge list, transferred
+parameters, periodic lifts and descending cuts check growth.
+Complete lifting precedes comparison of the cuts. Equality
+keeps the previous representative. Either insertion direction
+preserves the prefix on refusal. Checked retry in
+`crates/hyperbrep/src/boolean_kernel/seam_tests.rs` and
+reviewed publication in `crates/hyperbrep/src/ownership/boolean.rs`.
+These checks leave deep copies, spline decomposition, nested
+scalar work and topology growth outside the measured bounds.
+
+Seven regression tests missed the required reservations on
+the parent. In a separate Linux release process, refusing the
+one 56-byte allocation of a line query caused an abort on the
+parent. The revised query reported numeric exhaustion and
+recovered on the original line under both `STRICT` and
+`APPROXIMATE_512`. The permanent tests identify element types
+and growth steps independently of machine layout.
+
+The [cost record](feature-tradeoffs.md#spatial-visit-storage-22-december-2026)
+covers 28 paired cases. All compared output bytes and dispatch
+counts matched. Interior circle and rotation queries each saved
+one allocation. All 66 kernel benchmark checksums matched twice.
+The paired union times rose. The isolated loop on one CPU did
+not reproduce a comparable increase.
+
+An additional union of two cubes with coincident cap planes
+returned one solid of volume 14 with identical native bytes
+through validation and replay. Independent Linux processes
+disagreed on dispatch counts. Six more processes per revision
+also differed within each revision, with 40,066–40,092 exact
+rational comparisons on the parent and 40,057–40,122 after
+the change. The convex shell check in
+`crates/hyperbrep/src/topology/validation/planar.rs` visits a
+hash set until it finds an outside vertex. Other traversal order
+effects remain possible. For five successive hash states, forked
+sibling processes from the same parent and loaded one revision
+in each. All dispatch counts matched within each pair for both
+policies. This establishes agreement for those initial states
+only. It leaves reproducibility between independent runs open.
+
+Passed formatting and Clippy for the library and tests with all
+features and with defaults disabled. Passed 68 focused debug
+tests, 522 all-feature and 507 minimal release unit tests,
+312 integration tests across 26 suites, nine doctests and
+six HyperBREP IO tests. Node ran 80 focused WASI unit tests and
+two public inverse cases. Full workspace checks were waived.
+
+Checked public and private Rustdoc with all features and with
+defaults disabled. Matched all 522 unit and 17 ownership test
+descriptions. Of 6,133 library items and 6,350 test items, only
+derived members lacked local JSON prose (865 and 869 respectively).
+The test build supplied all 17 source paths absent from the
+library inventory. Checked 1,634 local fields with all features,
+1,605 without defaults, 1,208 derived methods on 502 private pages
+and 404 on 159 public pages. Verified the generated supplement
+for 61 hidden equality methods. Checked links across 1,641 private
+test pages, 427 public pages and 399 minimal public pages. The
+five flagged pages among 1,440 private item pages were macro
+redirects with documented targets. The wider semantic review
+continues.
+
+Local evidence branch `rustdoc-spatial-visit-storage-20261222` at
+`cb5d65d4ef757281aff3e618dff0eb77c49457a7` retains `docs/evidence/2026-12-22-spatial-visit-storage`
+(161 files, 1,991,592 bytes, digest `206c4446558edffbd7eeb8da0fe04ada09a1f4629ad2d06c3c2b3ad749ecdf63`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -50751,9 +50863,11 @@ torus grid. Check longer spherical band chains and measure repeated
 cap validation for distinct spheres sharing a rim.
 Beyond the two-hole revolution tests, check disconnected angular
 spans at a common profile level and shifted seams on curved meridians.
-Follow the positive-only point and conic
-frame comparisons through `has_certified_same_parameterization`
-and their uses in source preimage transfer and chart lifting.
+Check for additional visits on retraced nonconic curves when
+a matching source chart already supplies a preimage. Review
+spline decomposition storage and the shell assembly buffers.
+Trace dispatch variation through hash set traversal in planar
+validation, including convexity rejection and line material.
 Check interior networks without rim anchors, coincident spatial
 points on different charts, and cuts combining interior crossings
 with endpoint branches. Review the cyclic paths and chain arrays in

@@ -6543,6 +6543,26 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#face-witness-storage-22-december-2026",
       "limits": "A finite search can miss a valid face. Checked witness arrays do not bound nested geometry, topology or exact scalar allocations."
+    },
+    {
+      "id": "spatial-visit-storage",
+      "source_base_revision": "8c024b45e",
+      "properties": ["P4", "P6", "P8", "P9", "P10", "P19", "P20", "P30", "P35", "P36", "P37"],
+      "change": "Check projection, visit, component and cut storage in spatial inverse queries, conic sections and edge stitching. Preserve both visits to a full conic seam.",
+      "source": "../src/geometry/location.rs",
+      "regressions": [
+        "linear_visit_storage_retry",
+        "selected_line_visit_storage_retry",
+        "angular_visit_storage_retry",
+        "mixed_visit_storage_retry",
+        "projected_visit_storage_retry",
+        "plane_visit_storage_retry",
+        "stitch_visit_storage_retry",
+        "ordered_cut_storage_retry",
+        "conic_parameterization_requires_a_proved_match"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#spatial-visit-storage-22-december-2026",
+      "limits": "The inline lift assumes a closed angular chart spanning at most one turn. Nested decomposition, exact arithmetic and staged topology storage remain separate."
     }
   ],
   "work_packages": [

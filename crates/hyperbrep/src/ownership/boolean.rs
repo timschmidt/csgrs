@@ -567,7 +567,9 @@ impl SolidIntersectionGraph {
     /// Select both operands, split shared edges at retained visits and
     /// assemble validated solids, possibly empty. Unresolved ownership,
     /// failed transfers or uncertified shell nesting block publication.
-    /// All edits use staged revisions and leave the graph intact.
+    /// Refused storage for retained visits or ordered cuts propagates as
+    /// numeric exhaustion through the geometry error. All edits use staged
+    /// revisions and leave the graph intact for retry.
     pub fn stitch_selected_faces(
         &self,
         operation: BooleanOperation,

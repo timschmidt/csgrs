@@ -6,6 +6,9 @@ Changes since 0.20.1; versions 0.21 and 0.22 were not published. Caller-facing
 migrations, including changed serialized output, are listed in
 [docs/MIGRATIONS.md](docs/MIGRATIONS.md).
 
+- HyperBREP now reports [storage failures in spatial inverse queries and stitching](docs/MIGRATIONS.md#hyperbrep-spatial-visit-storage-2026-12-22).
+  Full conic seams retain both parameter visits.
+
 - HyperBREP reports [face witness storage failures](docs/MIGRATIONS.md#hyperbrep-face-witness-storage-2026-12-22)
   before publishing a selection. Coincident cylinder checks preserve
   undefined quotients and resource refusals.

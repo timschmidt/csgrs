@@ -14,6 +14,52 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Spatial visit storage (22 December 2026)
+
+Keep [checked spatial visits and cuts](rustdoc-audit.md#spatial-visit-storage-22-december-2026).
+Refusing a line result now permits recovery. In the 28 paired
+cases the interior circle and rotation queries each saved one
+48-byte request under both ambient policies. Other request
+counts and totals matched `8c024b45e`. All net and peak requested
+bytes above warm entry matched. These figures exclude stack
+and allocator overhead. Median process peaks across four runs
+were 12,140 KiB for both inverse clients and 20,350 → 20,304
+KiB for the graph client including replay.
+
+| Warm inverse | Previous median (µs) | Current median (µs) |
+| --- | ---: | ---: |
+| Circle seam | 7.195 | 7.291 |
+| Circle antipode | 11.027 | 11.260 |
+| Rotation seam | 21.696 | 21.359 |
+| Rotation antipode | 24.705 | 24.231 |
+| Line | 0.977 | 0.959 |
+| Translation | 0.980 | 0.959 |
+| Quadratic arch | 83.119 | 81.879 |
+| Mixed spline | 31.273 | 31.326 |
+
+The table pools 24 batches of 2,000 calls on CPU 17 across
+both policies, including destruction. The circle antipode was
+slower even with fewer allocations. Review that path on larger
+sets of distinct charts. Earlier CPU 14 runs overlapped other
+builds and showed larger variation. In five-call batches there
+the median intersection stitch took 48.73 → 49.20 ms.
+
+Two paired kernel runs with the CPU assignments swapped showed
+union stitching at 113.87 → 120.55 and 109.80 → 117.80 ms.
+The extracted workload on one CPU gave median process CPU
+time of 111.67 → 110.83 ms per call in eight batches of 12
+per revision, including startup, graph construction and volume.
+This leaves the wall-time difference unresolved. All 66
+benchmark checksums matched in both pairs. With matched hash
+state the union returned identical native bytes and dispatch
+counts across five paired runs under both policies.
+
+Release development executables grew by 3,800 bytes for the
+graph client, 5,320 for the inverse client and 3,816 for the
+kernel benchmark. The debug unit executable grew by 146,544
+bytes. Recheck shipped size and repeat the union timings on a
+quiet host before drawing broader conclusions.
+
 ### Face witness storage (22 December 2026)
 
 Keep [checked face probes](rustdoc-audit.md#face-witness-storage-22-december-2026).

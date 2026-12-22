@@ -957,7 +957,9 @@ impl Curve3 {
         self
     }
 
-    /// Check for a shared parameter map witness. The retained intervals may differ.
+    /// A shared token proves an unchanged parameter law across copies and
+    /// chart-preserving restrictions. Independent tokens say nothing about
+    /// equality of the maps. The active intervals may differ.
     pub(crate) fn shares_parameterization(&self, other: &Self) -> bool {
         Arc::ptr_eq(
             &self.parameterization_identity,
@@ -965,9 +967,15 @@ impl Curve3 {
         )
     }
 
-    /// Recognize a common parameter map by shared evidence or strict equality of
-    /// native conic frames, radii, signed speeds and phase intercepts. Unproved
-    /// equality declines this shortcut. Compare domains separately.
+    /// Recognize a common parameter map by shared evidence or strict
+    /// equality of native conic family, center, axes, radii, traversal
+    /// sign and phase at parameter zero. Compare the unwrapped phase
+    /// directly. A different frame, a whole-turn shift of the phase
+    /// or an undecided comparison can miss an equivalent map.
+    ///
+    /// Only a positive result permits transferring a visit. Check the
+    /// target domain separately, including both ends at a periodic seam.
+    /// A negative result never proves distinct images or excludes a point.
     pub(crate) fn has_certified_same_parameterization(&self, other: &Self) -> bool {
         if self.shares_parameterization(other) {
             return true;
@@ -2054,6 +2062,12 @@ impl Curve3 {
     /// varying coordinate with two scalar views. If neither this nor an
     /// endpoint or constant-coordinate proof decides the query, an unresolved
     /// predicate or unsupported parameter location remains an error.
+    ///
+    /// Native line, conic, Bézier and NURBS queries and retained
+    /// translations and rotations report refused visit buffers as
+    /// [`GeometryError::Numeric`] with `Problem::Exhausted`. Discard the
+    /// failed attempt and retry on the original curve. This does not
+    /// bound storage inside exact scalar or spline operations.
     pub fn parameters_of(
         &self,
         point: impl Into<GeometricPoint3>,
@@ -5320,6 +5334,8 @@ impl Surface {
     /// completion.
     /// Finite lines against rational Bézier tensors intersect the pullbacks of
     /// two planes through the line and keep selected rational-form parameters.
+    /// A refused phase or contact buffer in a scalar conic section
+    /// returns numeric exhaustion before publishing any contacts.
     /// Unsupported curve/surface pairs fail with
     /// [`GeometryError::UnsupportedIntersection`].
     pub fn intersect_curve(&self, curve: &Curve3) -> GeometryResult<CurveSurfaceIntersection> {
@@ -6193,6 +6209,8 @@ fn intersect_transverse_circle_arc_radius(
 /// A constant equation gives containment or no contact. Otherwise compare
 /// `c²` with `a² + b²` to distinguish no root, a repeated root or two
 /// simple roots per period. Return every admitted lift in parameter order.
+/// Failure to reserve phases or grow the list of distinct parameters
+/// aborts the entire section with numeric exhaustion.
 fn intersect_ellipse_arc_scalar_equation(
     curve: &Curve3,
     arc: &EllipseArc3,
@@ -6233,9 +6251,9 @@ fn intersect_ellipse_arc_scalar_equation(
     let ratio = ((-center_value) / amplitude).map_err(GeometryError::Numeric)?;
     let offset = ratio.acos().map_err(GeometryError::Numeric)?;
     let angles = if relation == Ordering::Equal {
-        vec![phase + offset]
+        crate::reservation::geometry_vec([phase + offset])?
     } else {
-        vec![&phase + &offset, phase - offset]
+        crate::reservation::geometry_vec([&phase + &offset, phase - offset])?
     };
     let kind = if relation == Ordering::Equal {
         CurveSurfaceContactKind::Repeated
@@ -6248,10 +6266,7 @@ fn intersect_ellipse_arc_scalar_equation(
             + arc.x.clone() * (&arc.x_radius * angle.clone().cos())
             + arc.y.clone() * (&arc.y_radius * angle.clone().sin());
         let parameters = ellipse_arc_parameters_at_angle(curve, arc, angle)?;
-        if parameters.is_empty() {
-            continue;
-        }
-        for parameter in parameters {
+        for parameter in parameters.values() {
             let mut duplicate = false;
             for existing in &points {
                 if existing.parameter.compare(&parameter.clone().into())? == Ordering::Equal {
@@ -6262,11 +6277,14 @@ fn intersect_ellipse_arc_scalar_equation(
             if duplicate {
                 continue;
             }
-            points.push(CurveSurfacePoint {
-                parameter: parameter.into(),
-                point: point.clone().into(),
-                kind,
-            });
+            crate::reservation::push_geometry(
+                &mut points,
+                CurveSurfacePoint {
+                    parameter: parameter.into(),
+                    point: point.clone().into(),
+                    kind,
+                },
+            )?;
         }
     }
     for index in 1..points.len() {
@@ -6291,11 +6309,14 @@ fn intersect_ellipse_arc_scalar_equation(
 /// Map a phase through the signed unit-speed chart and retain every lift.
 /// If direct lifting cannot settle a boundary, exact equality of both
 /// trigonometric coordinates can recover the endpoint and its seam mate.
+/// The scalar ceiling can exhaust its integer decision schedule. This
+/// fallback runs before collecting output, so it never retries a refused
+/// visit buffer. Cancellation and invalid arithmetic propagate.
 fn ellipse_arc_parameters_at_angle(
     curve: &Curve3,
     arc: &EllipseArc3,
     angle: Real,
-) -> GeometryResult<Vec<Real>> {
+) -> GeometryResult<AngularLifts> {
     let delta = if arc.direction < 0 {
         &arc.angle_at_start - &angle
     } else {
@@ -6350,7 +6371,38 @@ fn spans_one_period(start: &Real, end: &Real, period: &Real) -> GeometryResult<b
     ))? == Ordering::Equal)
 }
 
-/// All equivalent unit-speed conic parameters in a validated at-most-one-turn
+/// Visits to one phase in a closed angular interval of width at most
+/// one turn. Keep the two possible limits inline until the caller
+/// knows whether it needs a list of public parameters.
+pub(crate) enum AngularLifts {
+    /// No representative belongs to the interval.
+    Empty,
+    /// The only representative, possibly a single endpoint.
+    Single(
+        /// Parameter in the target chart.
+        Real,
+    ),
+    /// Both endpoints of a complete turn, in ascending parameter order.
+    Seam(
+        /// Lower and upper limits with distinct parameter identities.
+        [Real; 2],
+    ),
+}
+
+impl AngularLifts {
+    /// Consume the zero, one or two parameters in chart order.
+    pub(crate) fn values(self) -> impl Iterator<Item = Real> {
+        match self {
+            Self::Empty => [None, None],
+            Self::Single(value) => [Some(value), None],
+            Self::Seam(pair) => pair.map(Some),
+        }
+        .into_iter()
+        .flatten()
+    }
+}
+
+/// All equivalent unit-speed angular parameters in a validated at-most-one-turn
 /// domain. The integer quotient selects the first possible lift directly, so
 /// enumeration does not grow with the chart's turn number. Scalar quotient and
 /// coefficient costs retain their existing resource contract.
@@ -6358,7 +6410,7 @@ fn spans_one_period(start: &Real, end: &Real, period: &Real) -> GeometryResult<b
 pub(crate) fn angular_parameter_lifts(
     parameter: &Real,
     domain: &ParameterDomain,
-) -> GeometryResult<Vec<Real>> {
+) -> GeometryResult<AngularLifts> {
     let tau = Real::tau();
     // Reuse these certified orders for both membership and endpoint identity.
     let endpoint_orderings = |value: &Real| {
@@ -6387,20 +6439,23 @@ pub(crate) fn angular_parameter_lifts(
         (first, from_start, to_end)
     };
     if from_start == Ordering::Less || to_end == Ordering::Greater {
-        return Ok(Vec::new());
+        return Ok(AngularLifts::Empty);
     }
     let at_start = from_start == Ordering::Equal;
     let at_end = to_end == Ordering::Equal;
     if (at_start || at_end) && spans_one_period(domain.start(), domain.end(), &tau)? {
-        return Ok(vec![domain.start().clone(), domain.end().clone()]);
+        return Ok(AngularLifts::Seam([
+            domain.start().clone(),
+            domain.end().clone(),
+        ]));
     }
-    Ok(vec![if at_start {
+    Ok(AngularLifts::Single(if at_start {
         domain.start().clone()
     } else if at_end {
         domain.end().clone()
     } else {
         first
-    }])
+    }))
 }
 
 /// Describe a radian chart with canonical start zero. Evaluation accepts every real lift.

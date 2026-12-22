@@ -167,7 +167,7 @@ impl Curve3 {
             &(-direction.dot(&Vector3::from(line.start.clone())) * inverse),
         )?;
         Ok(if self.domain().contains(&parameter)? {
-            CurveParameterLocation::Parameters(vec![parameter])
+            CurveParameterLocation::Parameters(crate::reservation::geometry_vec([parameter])?)
         } else {
             CurveParameterLocation::None
         })
@@ -218,11 +218,47 @@ impl Curve3 {
 mod tests {
     use super::*;
 
+    /// Positive by monotonicity of exp, below the strict comparison schedule.
+    fn unresolved_displacement() -> Real {
+        let tiny: Real = "1e-2000".parse().unwrap();
+        (Real::pi() + &tiny + &tiny).exp().unwrap() - (Real::pi() + tiny).exp().unwrap()
+    }
+
+    /// A shared chart can cover disjoint restrictions. A reversed traversal
+    /// or an unresolved center match cannot certify the identity map.
+    #[test]
+    fn conic_parameterization_requires_a_proved_match() {
+        let circle = |z: Real| {
+            Curve3::circle_arc(
+                Point3::new(0.into(), 0.into(), z),
+                Vector3::x(),
+                Vector3::y(),
+                2.into(),
+                Real::zero(),
+                Real::tau(),
+            )
+            .unwrap()
+        };
+        let source = circle(Real::zero());
+        let other = circle(Real::zero());
+        let first = source.subcurve(&Real::zero(), &Real::one()).unwrap();
+        let last = other.subcurve(&Real::from(2), &Real::from(3)).unwrap();
+        assert!(first.has_certified_same_parameterization(&last));
+        let shifted = Point3::new(0.into(), 0.into(), unresolved_displacement());
+        assert_eq!(
+            point3_equal(&Point3::origin(), &shifted, crate::STRICT_PREDICATES).value(),
+            None
+        );
+        for target in [circle(shifted.z.clone()), other.reversed().unwrap()] {
+            assert!(!source.has_certified_same_parameterization(&target));
+            assert!(source.affine_parameter_map_to(&target).unwrap().is_none());
+        }
+    }
+
     /// A unit z displacement excludes a common supporting line even when the tilt is undecided.
     #[test]
     fn separate_line_supports_with_unresolved_direction_order() {
-        let tiny: Real = "1e-2000".parse().unwrap();
-        let dy = (Real::pi() + &tiny + &tiny).exp().unwrap() - (Real::pi() + tiny).exp().unwrap();
+        let dy = unresolved_displacement();
         let target =
             Curve3::line(Point3::origin(), Point3::new(1.into(), 0.into(), 0.into())).unwrap();
         for z in [0, 1] {

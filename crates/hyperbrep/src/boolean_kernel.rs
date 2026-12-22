@@ -1457,8 +1457,8 @@ struct AtomicPoint {
 }
 
 /// Gather both trim endpoints from each retained edge use in source curve order.
-/// Merge coincident points without discarding parameter visits. Propagate failed
-/// point comparisons.
+/// Merge coincident points without discarding parameter visits. A failed
+/// comparison or reservation discards the staged endpoints.
 fn selected_edge_endpoints(
     selection: &ArenaFaceSelection,
 ) -> Result<Vec<AtomicPoint>, BooleanError> {
@@ -1508,7 +1508,7 @@ fn selected_edge_endpoints(
                                 .expect("validated selected vertex")
                                 .point()
                                 .clone(),
-                            curve_parameters: vec![(curve.clone(), parameter.clone())],
+                            curve_parameters: geometry_vec([(curve.clone(), parameter.clone())])?,
                         },
                     )?;
                 }
@@ -1520,28 +1520,25 @@ fn selected_edge_endpoints(
 
 /// Append all source visits to the first proved coincident point. Keep distinct
 /// points separate. A failed comparison leaves the list unchanged.
+/// Discard the staging list if storage fails partway through a batch.
 fn push_atomic_point(
     points: &mut Vec<AtomicPoint>,
-    mut candidate: AtomicPoint,
+    candidate: AtomicPoint,
 ) -> Result<(), GeometryError> {
     for point in points.iter_mut() {
         if point.point.coincides_with(&candidate.point)? {
-            point
-                .curve_parameters
-                .append(&mut candidate.curve_parameters);
-            return Ok(());
+            return append_geometry(&mut point.curve_parameters, candidate.curve_parameters);
         }
     }
-    points.push(candidate);
-    Ok(())
+    push_geometry(points, candidate)
 }
 
 /// Split retained edges at strict interior visits from either operand. Reuse
 /// parameters on matching charts, otherwise query the curve for preimages. Refuse
 /// component sets and ignore absent or whole-domain locations. Lift angular visits to
-/// every relevant turn. Apply cuts from high to low so the original edge keeps the
-/// remaining lower interval. Discard the staged selection if a later edit or decision
-/// fails.
+/// every relevant turn before comparing cuts. Apply cuts from high to
+/// low so the original edge keeps the remaining lower interval. Discard
+/// the staged selection on a failed decision, reservation or edit.
 fn atomize_selected_edges(
     selection: &mut ArenaFaceSelection,
     points: &[AtomicPoint],
@@ -1571,7 +1568,7 @@ fn atomize_selected_edges(
                     .expect("validated selected use")
                     .edge();
                 if !edge_ids.contains(&edge) {
-                    edge_ids.push(edge);
+                    push_geometry(&mut edge_ids, edge)?;
                 }
             }
         }
@@ -1589,15 +1586,12 @@ fn atomize_selected_edges(
             .expect("validated selected curve");
         let mut cuts = Vec::new();
         for point in points {
-            let parameters = point
-                .curve_parameters
-                .iter()
-                .filter_map(|(source, parameter)| {
-                    source
-                        .has_certified_same_parameterization(curve)
-                        .then_some(parameter.clone())
-                })
-                .collect::<Vec<_>>();
+            let mut parameters = Vec::new();
+            for (source, parameter) in &point.curve_parameters {
+                if source.has_certified_same_parameterization(curve) {
+                    push_geometry(&mut parameters, parameter.clone())?;
+                }
+            }
             let parameters = if parameters.is_empty() {
                 let location = curve.parameters_of(&point.point)?;
                 match location {
@@ -1618,21 +1612,19 @@ fn atomize_selected_edges(
                 // exact angular chart. Keep every equivalent target preimage
                 // before testing the edge interval; otherwise a coalesced arc
                 // crossing the seam can miss a required atomic subdivision.
-                parameters
-                    .into_iter()
-                    .map(|parameter| {
-                        crate::geometry::angular_parameter_lifts(
-                            parameter
-                                .try_real()
-                                .ok_or(GeometryError::UnrepresentableParameter)?,
-                            &edge.domain().represented_domain()?,
-                        )
-                    })
-                    .collect::<Result<Vec<_>, GeometryError>>()?
-                    .into_iter()
-                    .flatten()
-                    .map(crate::Parameter::from_real)
-                    .collect()
+                let mut lifted = Vec::new();
+                for parameter in parameters {
+                    let visits = crate::geometry::angular_parameter_lifts(
+                        parameter
+                            .try_real()
+                            .ok_or(GeometryError::UnrepresentableParameter)?,
+                        &edge.domain().represented_domain()?,
+                    )?;
+                    for value in visits.values() {
+                        push_geometry(&mut lifted, crate::Parameter::from_real(value))?;
+                    }
+                }
+                lifted
             } else {
                 parameters
             };
@@ -1653,8 +1645,8 @@ fn atomize_selected_edges(
 }
 
 /// Insert a selected or scalar cut in descending order, preserving the existing
-/// representative on proved equality. Propagate undecided comparisons before mutating
-/// the sequence.
+/// representative on proved equality. A failed comparison or growth
+/// leaves the ordered prefix unchanged. Duplicate visits need no storage.
 fn insert_descending_parameter(
     values: &mut Vec<crate::Parameter>,
     candidate: crate::Parameter,
@@ -1663,14 +1655,14 @@ fn insert_descending_parameter(
         match candidate.compare(value)? {
             Ordering::Equal => return Ok(()),
             Ordering::Greater => {
+                reserve_geometry_slot(values)?;
                 values.insert(index, candidate);
                 return Ok(());
             }
             Ordering::Less => {}
         }
     }
-    values.push(candidate);
-    Ok(())
+    push_geometry(values, candidate)
 }
 
 /// Transfer one retained face into the destination arena. Share surfaces by operand
@@ -3997,8 +3989,8 @@ fn retained_spatial_parameter(
                             .ok_or(GeometryError::UnrepresentableParameter)?,
                         &spatial_curve.domain().represented_domain()?,
                     )?;
-                    if let [lift] = lifts.as_slice() {
-                        return Ok(lift.clone().into());
+                    if let crate::geometry::AngularLifts::Single(lift) = lifts {
+                        return Ok(lift.into());
                     }
                 }
             }

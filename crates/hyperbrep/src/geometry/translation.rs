@@ -104,7 +104,7 @@ impl TranslationCurve3 {
         let d = &self.displacement;
         let verify = |t: Real| -> GeometryResult<CurveParameterLocation> {
             if domain.contains_real(&t)? && self.point_at(&t)?.coincides_with(point)? {
-                Ok(Parameters(vec![t.into()]))
+                Ok(Parameters(crate::reservation::geometry_vec([t.into()])?))
             } else {
                 Ok(Outside)
             }

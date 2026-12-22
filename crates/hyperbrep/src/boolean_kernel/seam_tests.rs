@@ -1169,3 +1169,81 @@ fn graph_refusal_at_line_trim() {
     assert_eq!(graph.unresolved_trim_pairs(), 0);
     assert_eq!(graph.trimmed_curve_fragments(), 6);
 }
+
+/// Refuse storage at the first endpoint, while merging visits, and
+/// while collecting the selected edge identities and transferred cuts.
+#[test]
+fn stitch_visit_storage_retry() {
+    use crate::reservation::with_refused_reservation;
+    let (a, left) = crate::construction::cuboid(p(0, 0, 0), p(2, 2, 2)).unwrap();
+    let (b, right) = crate::construction::cuboid(p(1, 1, 1), p(3, 3, 3)).unwrap();
+    let graph = intersection_graph(&a, left, &b, right).unwrap();
+    let selection = graph
+        .select_first_faces(BooleanOperation::Intersection)
+        .unwrap();
+    let run = || selected_edge_endpoints(&selection);
+    let exhausted = |result: Result<Vec<AtomicPoint>, BooleanError>| {
+        assert!(matches!(
+            result,
+            Err(BooleanError::Geometry(GeometryError::Numeric(
+                hyperreal::Problem::Exhausted
+            )))
+        ));
+    };
+    exhausted(with_refused_reservation::<AtomicPoint, _>(0, run));
+    for skip in [0, 2] {
+        exhausted(with_refused_reservation::<(Curve3, crate::Parameter), _>(
+            skip, run,
+        ));
+    }
+    let points = run().unwrap();
+    assert_eq!(points.len(), 7);
+    assert_eq!(
+        points
+            .iter()
+            .map(|p| p.curve_parameters.len())
+            .sum::<usize>(),
+        24
+    );
+    let split = || atomize_selected_edges(&mut selection.clone(), &points);
+    for result in [
+        with_refused_reservation::<crate::EdgeId, _>(0, split),
+        with_refused_reservation::<crate::Parameter, _>(0, split),
+    ] {
+        assert!(matches!(
+            result,
+            Err(BooleanError::Geometry(GeometryError::Numeric(
+                hyperreal::Problem::Exhausted
+            )))
+        ));
+    }
+    split().unwrap();
+    let ArenaBooleanResult::Solid { model, solid } = graph
+        .stitch_selected_faces(BooleanOperation::Intersection)
+        .unwrap()
+    else {
+        panic!("unit intersection")
+    };
+    assert_eq!(model.solid_volume(solid).unwrap(), Real::one());
+}
+
+/// Preserve previously ordered cuts on failed insertion or extension.
+/// A repeated visit at an existing cut needs no new storage.
+#[test]
+fn ordered_cut_storage_retry() {
+    use crate::reservation::with_refused_reservation;
+    for new in [1, 3] {
+        let mut cuts = vec![crate::Parameter::from_real(2.into())];
+        let insert = |cuts: &mut Vec<_>| insert_descending_parameter(cuts, Real::from(new).into());
+        assert_eq!(
+            with_refused_reservation::<crate::Parameter, _>(0, || insert(&mut cuts)),
+            Err(GeometryError::Numeric(hyperreal::Problem::Exhausted))
+        );
+        assert_eq!(cuts.len(), 1);
+        assert_eq!(cuts[0].try_real(), Some(&Real::from(2)));
+        insert(&mut cuts).unwrap();
+        insert(&mut cuts).unwrap();
+        assert_eq!(cuts.len(), 2);
+        assert_eq!(cuts[0].compare(&cuts[1]).unwrap(), Ordering::Greater);
+    }
+}

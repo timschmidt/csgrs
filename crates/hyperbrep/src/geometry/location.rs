@@ -1,10 +1,11 @@
 //! Exact inverse queries on spatial curves, including selected roots.
 
 use super::{
-    AngleChart, Curve3, CurveParameterLocation, EllipseArc3, Line3, NurbsCurve3, RationalBezier3,
-    any_proved, control_coordinate, decided_order, decompose_nurbs_into_bezier_segments,
-    ellipse_arc_parameters_at_angle, points_equal,
+    AngleChart, AngularLifts, Curve3, CurveParameterLocation, EllipseArc3, Line3, NurbsCurve3,
+    RationalBezier3, any_proved, control_coordinate, decided_order,
+    decompose_nurbs_into_bezier_segments, ellipse_arc_parameters_at_angle, points_equal,
 };
+use crate::reservation::{geometry_vec, push_geometry, reserved_geometry_buffer};
 use crate::{GeometricPoint3, GeometryError, GeometryResult, Parameter, Point3, Real, Vector3};
 use hypercurve::{
     Curve2, CurveLocation2, CurvePointLocations2, Point2 as CurvePoint2, RationalBezier2,
@@ -42,7 +43,9 @@ pub(super) fn locate_line_parameter(
         }
     }
     incidence?;
-    Ok(CurveParameterLocation::Parameters(vec![parameter.into()]))
+    Ok(CurveParameterLocation::Parameters(geometry_vec([
+        parameter.into(),
+    ])?))
 }
 
 /// Select the first certified nonzero component. If no component supplies a chart,
@@ -197,11 +200,14 @@ fn verify_bezier_locations(
                 .coincides_with(&query.into())?
         };
         if incident {
-            parameters.push(if let Some(native) = parameter.as_bezier_parameter() {
-                Parameter::from_bezier(native.clone())
-            } else {
-                Parameter::from_curve(parameter)?
-            });
+            push_geometry(
+                &mut parameters,
+                if let Some(native) = parameter.as_bezier_parameter() {
+                    Parameter::from_bezier(native.clone())
+                } else {
+                    Parameter::from_curve(parameter)?
+                },
+            )?;
         }
     }
     if parameters.is_empty() {
@@ -212,21 +218,20 @@ fn verify_bezier_locations(
 }
 
 /// Project the two selected control coordinates with the original positive weights and unit chart.
-fn project_bezier(rational: &RationalBezier3, axes: (usize, usize)) -> GeometryResult<Curve2> {
-    let controls = rational
-        .control_points
-        .iter()
-        .map(|control| {
-            CurvePoint2::new(
-                control_coordinate(control, axes.0).clone(),
-                control_coordinate(control, axes.1).clone(),
-            )
-        })
-        .collect();
-    Ok(Curve2::from(RationalBezier2::try_new(
-        controls,
-        rational.weights.clone(),
-    )?))
+fn project_bezier(
+    rational: &RationalBezier3,
+    (first_axis, second_axis): (usize, usize),
+) -> GeometryResult<Curve2> {
+    let mut controls = reserved_geometry_buffer(rational.control_points.len())?;
+    controls.extend(rational.control_points.iter().map(|control| {
+        CurvePoint2::new(
+            control_coordinate(control, first_axis).clone(),
+            control_coordinate(control, second_axis).clone(),
+        )
+    }));
+    let mut weights = reserved_geometry_buffer(rational.weights.len())?;
+    weights.extend_from_slice(&rational.weights);
+    Ok(Curve2::from(RationalBezier2::try_new(controls, weights)?))
 }
 
 /// Map each Bézier preimage into its knot span and deduplicate isolated seam parameters.
@@ -266,11 +271,11 @@ pub(super) fn locate_nurbs_parameters(
                         }
                     }
                     if !duplicate {
-                        parameters.push(global);
+                        push_geometry(&mut parameters, global)?;
                     }
                 }
             }
-            CurveParameterLocation::EntireDomain => constant_spans.push(index),
+            CurveParameterLocation::EntireDomain => push_geometry(&mut constant_spans, index)?,
             CurveParameterLocation::Components(_) => {
                 return Err(GeometryError::UnsupportedParameterLocation);
             }
@@ -280,14 +285,16 @@ pub(super) fn locate_nurbs_parameters(
         let mut components = Vec::new();
         for (index, (_, domain)) in segments.iter().enumerate() {
             let mut append = |local| -> GeometryResult<()> {
-                components.push(hypercurve::CurveLocationComponent2::from_span_parameters(
-                    index,
-                    domain.start().clone(),
-                    domain.end().clone(),
-                    local,
-                    [true, true],
-                )?);
-                Ok(())
+                push_geometry(
+                    &mut components,
+                    hypercurve::CurveLocationComponent2::from_span_parameters(
+                        index,
+                        domain.start().clone(),
+                        domain.end().clone(),
+                        local,
+                        [true, true],
+                    )?,
+                )
             };
             if constant_spans.contains(&index) {
                 append(hypercurve::CurveParameterSet2::Range(
@@ -344,15 +351,15 @@ fn angular_endpoint_parameters(
         )?,
         _ => false,
     };
-    Ok(if both {
-        vec![domain.start().clone(), domain.end().clone()]
+    if both {
+        geometry_vec([domain.start().clone(), domain.end().clone()])
     } else if start == Some(true) {
-        vec![domain.start().clone()]
+        geometry_vec([domain.start().clone()])
     } else if end == Some(true) {
-        vec![domain.end().clone()]
+        geometry_vec([domain.end().clone()])
     } else {
-        Vec::new()
-    })
+        Ok(Vec::new())
+    }
 }
 
 /// Recover an orbit's visits without normalizing the radial frame. Endpoint
@@ -409,10 +416,10 @@ pub(super) fn locate_rotation_parameters(
     // proves a unit axis and r² > 0, so the common factor preserves phase.
     let angle = AngleChart::Periodic.atan2(tangent.dot(&b), tangent.dot(&rotated_tangent))?;
     let parameter = Real::from(rotation.angle_direction) * (angle - &rotation.angle_offset);
-    Ok(angular_visits(super::angular_parameter_lifts(
+    angular_visits(super::angular_parameter_lifts(
         &parameter,
         &rotation.domain,
-    )?))
+    )?)
 }
 
 /// Check endpoints first, then certify the plane and normalized ellipse equation
@@ -494,15 +501,19 @@ fn ellipse_arc_parameters_at_point(
     normalized_y: Real,
 ) -> GeometryResult<CurveParameterLocation> {
     let angle = AngleChart::Periodic.atan2(normalized_y, normalized_x)?;
-    Ok(angular_visits(ellipse_arc_parameters_at_angle(
-        curve, arc, angle,
-    )?))
+    angular_visits(ellipse_arc_parameters_at_angle(curve, arc, angle)?)
 }
 
-/// Publish every ordered angular lift, distinguishing an excluded phase from isolated visits.
-fn angular_visits(parameters: Vec<Real>) -> CurveParameterLocation {
-    if parameters.is_empty() {
-        return CurveParameterLocation::None;
-    }
-    CurveParameterLocation::Parameters(parameters.into_iter().map(Parameter::from_real).collect())
+/// Reserve exactly the isolated visits proved by the phase calculation.
+/// A refused buffer cannot become a missing phase or a partial seam.
+fn angular_visits(parameters: AngularLifts) -> GeometryResult<CurveParameterLocation> {
+    let visits = match parameters {
+        AngularLifts::Empty => return Ok(CurveParameterLocation::None),
+        AngularLifts::Single(value) => geometry_vec([Parameter::from_real(value)])?,
+        AngularLifts::Seam(pair) => geometry_vec(pair.map(Parameter::from_real))?,
+    };
+    Ok(CurveParameterLocation::Parameters(visits))
 }
+
+#[cfg(test)]
+mod tests;

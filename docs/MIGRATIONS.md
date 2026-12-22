@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperBREP spatial visit storage (2026-12-22)
+
+`Curve3::parameters_of` can return
+`GeometryError::Numeric(Problem::Exhausted)` if it cannot reserve
+a projection, visit or component buffer. The same error applies
+to phase and contact buffers in scalar conic sections computed by
+`Surface::intersect_curve`. A full turn can return both endpoint
+parameters for the same point. Keep both visits when splitting
+a curve or comparing its domain.
+
+`stitch_selected_faces` wraps geometry errors in
+`BooleanError::Geometry`, including refused endpoint, edge,
+visit and cut storage. Retry with the same graph when storage
+is available. No partial result is published. These checks
+cover the named buffers only.
+
 ## HyperBREP face witness storage (2026-12-22)
 
 Containment probes, face selection and stitching can now return
