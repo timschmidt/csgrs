@@ -781,7 +781,8 @@ impl ArenaModelBuilder {
 
     /// Traverse every wire once. Grow the caller's union only for new
     /// directed starts, including vertices on the inner boundaries.
-    fn include_face_vertices(
+    /// On a failed lookup or reservation, discard the partial union.
+    pub(super) fn include_face_vertices(
         &self,
         face: &Face,
         vertices: &mut HashSet<VertexId>,

@@ -53605,6 +53605,100 @@ Local evidence branch `rustdoc-cavity-proof-storage-20261222` at
 `2960131cab4378ccf81bdd387133ae4cd3eb0ec1` retains `docs/evidence/2026-12-22-cavity-proof-storage`
 (169 files, 4,801,771 bytes, digest `e31e665bf2f2bb567aab96d0d36fb2d2dcd2de19c76d5db1fe51fe5183a4c5cf`).
 
+## Convex shell storage (22 December 2026)
+
+HyperBREP owns strict planar solid admission and native proof replay
+(P5, P6, P17–P20, P35–P37). On `28539a7ba` both existing partitioned
+cover tests passed. Both new storage tests failed. In isolated debug
+processes the allocator refused one request at a time. All 24 parent
+runs aborted. All 26 revised runs returned numeric exhaustion and
+then certified the original shell on retry. The ordinary vertex union
+now grows three times on this host instead of twice, with no per-face
+temporary sets. The tested requests include all six exposed polygons,
+each grouped vertex growth and the support table under each ambient
+policy. The allocator stayed available for diagnostics.
+
+Read the three validation files in full and followed the relevant
+paths through the solid builder, native validation, partitioning,
+reservation helpers and strict decisions. Supporting reads are partial.
+
+- `crates/hyperbrep/src/topology/validation/planar.rs` checks each
+  single-loop face's straight contour and consistent turns before
+  merging its vertices. A selected point can still supply a linear
+  form without independently represented coordinates. A proved
+  outside vertex can defeat a plane after an undecided side test.
+- `crates/hyperbrep/src/topology/validation/prism_topology.rs` now
+  shares its checked vertex traversal within validation. A directed
+  start represents each boundary vertex on a closed wire. Discard the
+  partial union on failure. Cap assembly still cancels internal edges
+  by identity and visits exposed loops from the least remaining use.
+- `crates/hyperbrep/src/topology/validation/convex_groups.rs` borrows
+  the representative origin of each support and the points on its
+  remaining loop. Opposite internal uses may be curved. Each plane
+  still requires one straight convex exposed loop, distinct represented
+  points and a consistently oriented cover. Only the exposed vertices
+  enter the final half-space tests. A failed reservation stops the
+  search before the builder claims the shell.
+
+The two `convex_storage_` tests exercise a 2 × 3 × 4 box and a
+20 × 40 × 25 box partitioned by a radius-five cylinder. They check
+vertex storage, 72 and 576 strict rational comparisons respectively,
+and refusal during solid admission and archive validation on the
+partitioned box. The two mutation cases now require a use count of
+one or three on an edge incident to the changed face. The external
+probe compared full warm dispatch traces, exact volumes 24 and 20,000,
+certified outcomes and archive bytes after reconstruction and reload
+under both policies. See the [storage comparison](feature-tradeoffs.md#convex-shell-storage-22-december-2026).
+The ordinary box reaches a prism certificate during solid admission,
+so its convex proof was also exercised directly.
+
+For a public replay that reaches the ordinary proof, imported
+`crates/hyperbrep-io/tests/fixtures/faceted-tetrahedron.step`.
+A temporary test recorded both vertex reservations in that proof
+during validation. Refusing either through the test hook produced
+`PersistenceError::Build` with numeric exhaustion under both ambient
+policies. Each retry matched the archive, classified the point with
+all coordinates 1/2000 m inside and recovered volume 12/10⁹ m³.
+
+This work provides no total memory, arithmetic work or cancellation
+bound. The polygon test still performs quadratic work in the number
+of exposed sides.
+
+**Validation.** Passed 671 debug and release unit tests, 738 release
+integration cases in 87 targets, seven example tests,
+234 selected no-default cases,
+231 WASI cases, nine doctests and 81 downstream HyperBREP I/O cases.
+Workspace formatting, all-feature library and test Clippy with
+warnings denied and diff checks passed. Full workflows were waived.
+
+Built public and private library Rustdoc with warnings denied for all
+eight combinations of tessellation, interval ranges and dispatch
+tracing. Checked rendered introductions, links, forwarding and fields.
+The named source items with prose and their visibility agreed across
+trace settings. The base inventory contained 5,076 such entries,
+tessellation added 78 and interval ranges added 40. The two optional
+geometry modules contributed the same declarations alone and together.
+These checks compare source locations, names, item kinds, prose and
+visibility. They leave signature and semantic equivalence open. Checked the three edited methods and both new
+helpers in private HTML. All 671 expanded unit tests had documentation.
+
+The library and test inventories had no missing authored prose. The
+test inventory accounted for all 23 source files the library omitted.
+Ordinary all-feature renderings passed 1,209 private and 404 public
+derived-method checks. In the private test build including hidden
+items, 61 of 870 generated methods still lack inline prose. Verified
+the supplementary entries and individual targets for all 61 hidden
+`Eq::assert_fields_are_eq` checks. All 57 parsed declarations in
+the changed files have literal documentation. The repository scan
+found 99,279 of 101,030 with literal prose, plus all 1,247 block
+locals. Another 1,748 module paths resolve to 1,444 files with inner
+documentation. Three modules include README text. Repository-wide
+semantic and configuration review remains open.
+
+Local evidence branch `rustdoc-convex-shell-storage-20261222` at
+`6c449404c61da335429e1c404b363705e99db5f7` retains `docs/evidence/2026-12-22-convex-shell-storage`
+(99 files, 2,568,674 bytes, digest `08946b5fe94810684384fc88c816393e9b99f9b269474da0791a2b37314a8b2a`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -53638,9 +53732,9 @@ queries and whether complete injectivity proofs can avoid repeated
 work on matching spline charts. Review spline decomposition storage
 and the remaining geometric buffers in shell assembly.
 Check projected extrema on more faces with overlapping shared edges.
-Check hash set storage in planar validation. Exercise refused planes,
-polygon points and vertex insertion on the partitioned box in
-`crates/hyperbrep/src/topology/validation/convex_groups.rs`.
+Check planar and chordal triangulation in `crates/hyperbrep/src/meshing.rs`.
+Exercise refused hole indices, HyperTRI input points, returned triangle
+copies, incidence counts and reinsertion of omitted boundary samples.
 Follow storage in tensor graph
 orders, sweep sections and prism profile reconstruction. Check
 the cap area fallbacks in `crates/hyperbrep/src/topology/measure.rs`

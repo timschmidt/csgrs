@@ -14,6 +14,29 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Convex shell storage (22 December 2026)
+
+Keep the [checked convex proofs](rustdoc-audit.md#convex-shell-storage-22-december-2026)
+for typed failure and reuse of represented points. On Linux x86-64
+with Rust 1.95.0 and all features, five alternating pairs per box
+and policy gave the same requested heap counts in every pair. The
+warm ordinary proof fell from 38 requests to 27 and from 576 to
+520 peak live bytes. The warm partitioned proof fell from 1,243
+requests to 1,242 and from 4,432 to 2,256 peak live bytes.
+First calls saved the same peak bytes. Neither proof retained
+additional bytes. Measurements exclude the staged input, allocator
+overhead and stack.
+
+For the partitioned box, admitting and finishing a staged shell
+requested 5,944 fewer bytes in total, as did decoding and validating
+the archive. Peak and retained bytes stayed equal at each stage.
+The ordinary box takes the prism path and both stages matched.
+The optimized development test probe used identical test sources.
+GNU text decreased by 27,696 bytes to 37,551,786, data grew by
+2,016 and BSS decreased by 2,976. No shipped-size or timing claim.
+Recheck at the next release or after changes to plane grouping
+or point storage.
+
 ### Cavity proof storage (22 December 2026)
 
 Keep [checked cavity proof storage](rustdoc-audit.md#cavity-proof-storage-22-december-2026)

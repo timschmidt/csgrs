@@ -167,6 +167,9 @@ impl ArenaModelBuilder {
     /// each outward plane. Selected points use their retained linear forms
     /// when independent coordinates are unavailable. A proved outside
     /// vertex rules out this plane even after an undecided side test.
+    /// Accumulate the distinct boundary vertices as each face passes
+    /// the turn test. A refused insertion stops admission before any
+    /// plane can be certified against an incomplete vertex set.
     pub(in crate::topology) fn certify_convex_planar_shell(
         &self,
         shell: ShellId,
@@ -218,7 +221,7 @@ impl ArenaModelBuilder {
             if turn.is_none() {
                 return Ok(false);
             }
-            vertices.extend(self.face_boundary_vertex_set(face)?);
+            self.include_face_vertices(face, &mut vertices)?;
         }
         for face_id in faces {
             let face = self.face_ref(*face_id)?;
