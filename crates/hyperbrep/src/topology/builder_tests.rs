@@ -456,7 +456,9 @@ fn transfer_disjoint_union_storage_retry() {
 }
 
 /// A wire must reserve both its slot and its face back-reference
-/// before taking ownership of any use. Retry with the same cycle.
+/// before taking ownership of any use. Retry with the same cycle
+/// while denying the next pcurve allocation. Only an actual addition
+/// to the chart table may consume that refusal.
 #[test]
 fn transfer_wire_storage_retry() {
     use crate::reservation::with_refused_reservation;
@@ -477,7 +479,6 @@ fn transfer_wire_storage_retry() {
         with_refused_reservation::<EdgeUseId, _>(0, &mut run),
         with_refused_reservation::<Wire, _>(0, &mut run),
         with_refused_reservation::<Option<FaceId>, _>(0, &mut run),
-        with_refused_reservation::<Pcurve, _>(0, &mut run),
     ] {
         assert_eq!(
             result,
@@ -493,10 +494,22 @@ fn transfer_wire_storage_retry() {
             .iter()
             .all(|id| builder.edge_use_wire[id.index()].is_none())
     );
-    let id = builder
-        .wire_with_simplicity_certificate(wire.edge_uses, true)
-        .unwrap();
-    assert_eq!(id.index(), count);
+    builder.pcurves.shrink_to_fit();
+    let before = builder.pcurves.clone();
+    refuse_slot::<Pcurve, _>(|| {
+        let id = builder
+            .wire_with_simplicity_certificate(wire.edge_uses, true)
+            .unwrap();
+        assert_eq!(id.index(), count);
+        builder.pcurve(before[0].clone())
+    });
+    assert_eq!(builder.pcurves.len(), before.len());
+    for (old, current) in before.iter().zip(&builder.pcurves) {
+        assert!(std::ptr::eq(
+            old.line_segment().unwrap(),
+            current.line_segment().unwrap()
+        ));
+    }
     builder.wire_face[count] = owner;
     assert_eq!(
         builder.finish().unwrap().to_json().unwrap(),

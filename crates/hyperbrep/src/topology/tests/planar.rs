@@ -538,17 +538,28 @@ fn staging_periodic_retry() {
     assert!(model.uses_of_edge(edge).unwrap().is_empty());
 }
 
-/// A single curved chart makes line stitching inapplicable, even if
-/// earlier uses are straight. Deny the next eligible wire's scratch space.
+/// Release only the last unowned fixture wire so its original chart
+/// uses can exercise the certified admission path on the same builder.
+fn unstage_wire(builder: &mut ArenaModelBuilder, id: WireId) -> Vec<EdgeUseId> {
+    let uses = builder.wires.pop().unwrap().edge_uses;
+    assert_eq!(id.index(), builder.wires.len());
+    assert_eq!(builder.wire_face.pop(), Some(None));
+    for usage in &uses {
+        assert_eq!(builder.edge_use_wire[usage.index()].take(), Some(id));
+    }
+    uses
+}
+
+/// Neither a mixed nor an all-line wire needs replacement curves.
+/// Refuse the second duplicate check, retry without claiming any use
+/// twice and leave a pending chart allocation failure for insertion.
 #[test]
 fn staging_mixed_wire_retry() {
     let mut builder = ArenaModelBuilder::new();
     let mixed = add_planar_wire(&mut builder, &[(0, 0), (2, 0), (0, 2)]);
     let straight = add_planar_wire(&mut builder, &[(4, 0), (6, 0), (4, 2)]);
-    let lines = builder.wires.pop().unwrap().edge_uses;
-    let uses = builder.wires.pop().unwrap().edge_uses;
-    builder.wire_face.clear();
-    builder.edge_use_wire.fill(None);
+    let lines = unstage_wire(&mut builder, straight);
+    let uses = unstage_wire(&mut builder, mixed);
 
     // Elevate the last side without changing its image or linear parameter.
     let last = builder.edge_uses[uses[2].index()].pcurve;
@@ -557,6 +568,26 @@ fn staging_mixed_wire_retry() {
         uv(0, 1),
         uv(0, 0),
     )));
+    exhausted(with_refused_reservation::<EdgeUseId, _>(1, || {
+        assert_eq!(
+            builder
+                .wire_with_simplicity_certificate(uses.clone(), true)
+                .unwrap(),
+            mixed
+        );
+        builder.wire_with_simplicity_certificate(lines.clone(), true)
+    }));
+    assert!(
+        lines
+            .iter()
+            .all(|id| builder.edge_use_wire[id.index()].is_none())
+    );
+    assert!(
+        uses.iter()
+            .all(|id| builder.edge_use_wire[id.index()] == Some(mixed))
+    );
+    assert_eq!(unstage_wire(&mut builder, mixed), uses);
+    builder.pcurves.shrink_to_fit();
     exhausted(with_refused_reservation::<Pcurve, _>(0, || {
         assert_eq!(
             builder
@@ -564,31 +595,24 @@ fn staging_mixed_wire_retry() {
                 .unwrap(),
             mixed
         );
-        builder.wire_with_simplicity_certificate(lines.clone(), true)
+        assert_eq!(
+            builder
+                .wire_with_simplicity_certificate(lines, true)
+                .unwrap(),
+            straight
+        );
+        builder.pcurve(builder.pcurves[last.index()].clone())
     }));
     assert!(builder.pcurves[last.index()].line_segment().is_none());
-    assert!(
-        lines
-            .iter()
-            .all(|id| builder.edge_use_wire[id.index()].is_none())
-    );
-    assert_eq!(
-        builder
-            .wire_with_simplicity_certificate(lines, true)
-            .unwrap(),
-        straight
-    );
 }
 
-/// Inject an inconsistent private certificate with a collapsed last
+/// Inject an inconsistent private certificate with a collapsed final
 /// line. Even the first carrier must retain its original proof object.
 #[test]
 fn staging_wire_rewrite_retry() {
     let mut builder = ArenaModelBuilder::new();
     let id = add_planar_wire(&mut builder, &[(0, 0), (2, 0), (0, 2)]);
-    let uses = builder.wires.pop().unwrap().edge_uses;
-    builder.wire_face.clear();
-    builder.edge_use_wire.fill(None);
+    let uses = unstage_wire(&mut builder, id);
     let last = builder.edge_uses[uses[2].index()].pcurve;
     let original = std::mem::replace(
         &mut builder.pcurves[last.index()],
@@ -625,4 +649,163 @@ fn staging_wire_rewrite_retry() {
     builder.shell(vec![face]).unwrap();
     let model = builder.finish().unwrap();
     assert_eq!(model.face_area(face).unwrap(), r(2));
+}
+
+/// The first two sides are native restrictions of one longer line.
+/// Keep each original carrier (including its support and parameter
+/// lineage) through admission and in-memory replay. Check an independent
+/// cut and its area again after raw geometry validation.
+#[test]
+fn staging_line_fragment_evidence() {
+    let mut builder = ArenaModelBuilder::new();
+    let original = add_planar_wire(&mut builder, &[(0, 0), (2, 0), (4, 0), (0, 3)]);
+    let uses = unstage_wire(&mut builder, original);
+
+    let source = Curve2::from(LineSeg2::try_new(uv(0, 0), uv(4, 0)).unwrap());
+    let half = (Real::one() / r(2)).unwrap();
+    let (first, second) = source.split_at(half.clone().into()).unwrap();
+    let fragments = [first, second];
+    let charts = [0, 1].map(|i| builder.edge_uses[uses[i].index()].pcurve);
+    let edge = builder.edge_uses[uses[0].index()].edge;
+    for (chart, curve) in charts.iter().zip(&fragments) {
+        builder.pcurves[chart.index()] = Pcurve::new(curve.clone());
+    }
+    let wire = builder
+        .wire_with_simplicity_certificate(uses, true)
+        .unwrap();
+    assert_eq!(wire, original);
+    let surface = builder
+        .surface(Surface::plane(p(0, 0, 0), Vector3::x(), Vector3::y()).unwrap())
+        .unwrap();
+    let face = builder
+        .face(surface, Orientation::Forward, wire, Vec::new())
+        .unwrap();
+    builder.shell(vec![face]).unwrap();
+    let model = builder.finish().unwrap();
+    let replay = model.revalidated().unwrap();
+    for revision in [&model, &replay] {
+        assert_eq!(revision.face_area(face).unwrap(), r(6));
+        for (i, chart) in charts.iter().enumerate() {
+            let curve = revision.pcurve(*chart).unwrap().curve();
+            let point = curve.point_at(&half.clone().into()).unwrap();
+            assert_eq!(point.coordinates(), Some(&uv(1 + 2 * i as i32, 0)));
+            assert!(std::ptr::eq(
+                curve.geometry().unwrap(),
+                fragments[i].geometry().unwrap()
+            ));
+        }
+    }
+    let (cut, _) = replay.split_edge(edge, half.into()).unwrap();
+    let decoded = cut.to_raw().unwrap().validate().unwrap();
+    assert_eq!(decoded.to_json().unwrap(), cut.to_json().unwrap());
+    assert_eq!(decoded.counts().edges, 5);
+    assert_eq!(decoded.face_area(face).unwrap(), r(6));
+}
+
+/// The next side's start cannot repair a collapsed interior chart.
+/// Refuse an inconsistent private proof before any wire is claimed.
+#[test]
+fn staging_collapsed_interior_line() {
+    let mut builder = ArenaModelBuilder::new();
+    let wire = add_planar_wire(&mut builder, &[(0, 0), (2, 0), (0, 2)]);
+    let uses = unstage_wire(&mut builder, wire);
+    let chart = builder.edge_uses[uses[0].index()].pcurve;
+    let original = std::mem::replace(
+        &mut builder.pcurves[chart.index()],
+        Pcurve::new(Curve2::from(LineSeg2::new_unchecked(uv(0, 0), uv(0, 0)))),
+    );
+    assert_eq!(
+        builder.wire_with_simplicity_certificate(uses.clone(), true),
+        Err(BuildError::Geometry(
+            GeometryError::PlanarCurveConstruction(hypercurve::CurveError::ZeroLengthLine)
+        ))
+    );
+    assert!(builder.wires.is_empty() && builder.wire_face.is_empty());
+    assert!(builder.edge_use_wire.iter().all(Option::is_none));
+    let line = builder.pcurves[chart.index()].line_segment().unwrap();
+    assert_eq!(line.start(), line.end());
+    builder.pcurves[chart.index()] = original;
+    assert_eq!(
+        builder
+            .wire_with_simplicity_certificate(uses, true)
+            .unwrap(),
+        wire
+    );
+}
+
+/// Certifying a native triangle must retain its unit charts without
+/// creating new scalar endpoint pairs under either enclosing policy.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn staging_original_chart_dispatch() {
+    use hyperreal::dispatch_trace;
+    for policy in [
+        hypercurve::PredicatePolicy::STRICT,
+        hypercurve::PredicatePolicy::APPROXIMATE_512,
+    ] {
+        hypercurve::evaluate_under(policy, || {
+            let mut builder = ArenaModelBuilder::new();
+            let wire = add_planar_wire(&mut builder, &[(0, 0), (2, 0), (0, 2)]);
+            let uses = unstage_wire(&mut builder, wire);
+            dispatch_trace::reset();
+            let restored = dispatch_trace::with_recording(|| {
+                builder.wire_with_simplicity_certificate(uses, true)
+            });
+            let trace = dispatch_trace::take_trace();
+            assert_eq!(restored.unwrap(), wire);
+            // The two axis-aligned length checks each use one zero.
+            assert_eq!(trace.path_count("real", "constructor", "rational"), 7);
+            assert_eq!(trace.path_count("real", "constructor", "zero"), 2);
+            assert_eq!(trace.path_count("real", "constructor", "one"), 0);
+        })
+        .certified()
+        .unwrap();
+    }
+}
+
+/// A triangular prism has two triangular caps and three rectangular wall
+/// charts. Each wall must reuse its four mapped points around the whole
+/// cycle, including the seam. Check volume independently of sharing.
+#[test]
+fn staging_wall_chart_corners() {
+    let corners = [uv(0, 0), uv(4, 0), uv(0, 3)];
+    let path = CurvePath2::try_new(
+        (0..3)
+            .map(|i| {
+                Curve2::from(
+                    LineSeg2::try_new(corners[i].clone(), corners[(i + 1) % 3].clone()).unwrap(),
+                )
+            })
+            .collect(),
+    )
+    .unwrap();
+    let (model, solid) = crate::construction::extrude_path(&path, r(-2), r(3)).unwrap();
+    let replay = model.revalidated().unwrap();
+    for revision in [&model, &replay] {
+        assert_eq!(revision.solid_volume(solid).unwrap(), r(30));
+        let line = |id: EdgeUseId| {
+            revision
+                .pcurve(revision.edge_use(id).unwrap().pcurve())
+                .unwrap()
+                .line_segment()
+                .unwrap()
+        };
+        let mut walls = 0;
+        for (_, wire) in revision.wires() {
+            let uses = wire.edge_uses();
+            if uses.len() == 3 {
+                continue;
+            }
+            assert_eq!(uses.len(), 4);
+            for i in 0..4 {
+                let a = line(uses[i]).end();
+                let b = line(uses[(i + 1) % 4]).start();
+                assert_eq!(a, b);
+                assert!(std::ptr::eq(a.x(), b.x()) && std::ptr::eq(a.y(), b.y()));
+            }
+            walls += 1;
+        }
+        assert_eq!(walls, 3);
+    }
+    assert_eq!(model.to_json().unwrap(), replay.to_json().unwrap());
 }

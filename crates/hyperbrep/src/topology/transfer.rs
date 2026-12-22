@@ -20,6 +20,30 @@ pub(super) struct EdgeRecords<'a> {
     pub(super) replacements: &'a [(WireId, Wire)],
 }
 
+impl EdgeRecords<'_> {
+    /// Reserve the complete subdivision tables and their reverse links
+    /// for a full replay. Existing buffers can contain earlier components
+    /// or capacity from a previous attempt. Leave those buffers in place.
+    fn prepare_full_replay(&self, builder: &mut ArenaModelBuilder) -> Result<(), BuildError> {
+        /// Only a fresh destination can use the source count as its final size.
+        fn prepare<T>(table: &mut Vec<T>, count: usize) -> crate::GeometryResult<()> {
+            if table.capacity() == 0 {
+                *table = reserved_geometry_buffer(count)?;
+            }
+            Ok(())
+        }
+
+        prepare(&mut builder.vertices, self.vertices.len())?;
+        prepare(&mut builder.vertex_edges, self.vertices.len())?;
+        prepare(&mut builder.pcurves, self.pcurves.len())?;
+        prepare(&mut builder.edges, self.edges.len())?;
+        prepare(&mut builder.edge_uses_by_edge, self.edges.len())?;
+        prepare(&mut builder.edge_uses, self.edge_uses.len())?;
+        prepare(&mut builder.edge_use_wire, self.edge_uses.len())?;
+        Ok(())
+    }
+}
+
 impl ArenaModel {
     /// Borrow the original incidence for ordinary transfers.
     fn edge_records(&self) -> EdgeRecords<'_> {
@@ -86,6 +110,9 @@ impl ArenaModel {
         records: EdgeRecords<'_>,
     ) -> Result<Mapped<SolidId>, BuildError> {
         let mut map = Relocation::new(self, &records, solids)?;
+        if solids.is_none() {
+            records.prepare_full_replay(builder)?;
+        }
         map.vertices.copy(records.vertices, |_, vertex| {
             builder.vertex(vertex.point.clone())
         })?;
@@ -374,4 +401,47 @@ fn transfer_table_storage_retry() {
         target.finish().unwrap().to_json().unwrap(),
         source.to_json().unwrap()
     );
+}
+
+/// Each full replay knows the sizes of the subdivision tables. Deny
+/// the second allocation of each element type. The first complete
+/// revision must fit, the next must fail and a retry must replay it.
+#[cfg(test)]
+#[test]
+fn transfer_incidence_reservations() {
+    /// An allocation inside the first replay would consume the refusal
+    /// too early. Verify the error layer as well as the retry bytes.
+    fn check<T>(model: &ArenaModel) {
+        let archive = model.to_json().unwrap();
+        let first = crate::reservation::with_refused_reservation::<T, _>(1, || {
+            let first = model.revalidated().unwrap();
+            let report = first.revalidated().unwrap_err();
+            assert_eq!(
+                report.errors(),
+                &[BuildError::Geometry(GeometryError::Numeric(
+                    hyperreal::Problem::Exhausted
+                ))]
+            );
+            first
+        });
+        assert_eq!(model.to_json().unwrap(), archive);
+        assert_eq!(first.to_json().unwrap(), archive);
+        assert_eq!(first.revalidated().unwrap().to_json().unwrap(), archive);
+    }
+    let (source, solid) =
+        crate::construction::cuboid(Point3::origin(), Point3::new(2.into(), 3.into(), 4.into()))
+            .unwrap();
+    let edge = source.edges().next().unwrap().0;
+    let (cut, _) = source
+        .split_edge(edge, (Real::one() / Real::from(2)).unwrap().into())
+        .unwrap();
+    assert_eq!(cut.solid_volume(solid).unwrap(), Real::from(24));
+    assert_eq!(cut.counts().edge_uses, 26);
+    check::<Vertex>(&cut);
+    check::<Vec<EdgeId>>(&cut);
+    check::<Edge>(&cut);
+    check::<Vec<EdgeUseId>>(&cut);
+    check::<Pcurve>(&cut);
+    check::<EdgeUse>(&cut);
+    check::<Option<WireId>>(&cut);
 }

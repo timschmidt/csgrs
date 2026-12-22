@@ -52673,15 +52673,83 @@ Local evidence branch `rustdoc-topology-incidence-storage-20261222` at
 `f4095358fee4dcc976aff52c48734721e1309b2a` retains `docs/evidence/2026-12-22-topology-incidence-storage`
 (235 files, 35,175,856 bytes, digest `688104c625a1e18a5848823f8715db0edf3a650664e3931a9c06c0d7cfca44d2`).
 
+## Certified wire charts and wall corners (22 December 2026)
+
+At `71154706b`, reviewed HyperBREP P5, P6, P15, P18–P20, P35
+and P36 for certified native lines, extrusion walls and full arena
+replay. In `crates/hyperbrep/src/topology/builder.rs`, rebuilding
+a line from its start and the next start accepted a collapsed
+interior line under an inconsistent private certificate. Even a
+valid half of a split line lost its retained geometry. Reproduced
+both before changing the builder.
+
+Check each native line against its own endpoints before claiming
+uses, including mixed cycles and shared curves. Keep the original
+pcurve and its parameter lineage. This removes the search for
+other owners and the replacement array. The constructor rejects
+known zero length. An inconclusive zero test proves no separation.
+The trusted caller still supplies simplicity, orientation and
+nesting. Ordinary wire admission is unchanged.
+
+Reviewed the tests in `crates/hyperbrep/src/topology/tests/planar.rs`
+for failed wire admission, retry, native fragments and chart
+dispatch. A split triangle retains both restrictions in memory.
+Its midpoints and area are checked independently. A further cut
+survives raw validation with five edges, area six and stable native
+bytes. Storage identity checks apply only in memory. In
+`crates/hyperbrep/src/construction.rs`, reviewed the two wall
+branches of `add_persistent_curve_region`. Map the scalar endpoints
+once per wall and share all four corners, including the closing
+seam. Keep the spatial correspondence and the separate selected
+coordinate path. Checked all three walls of a prism of volume 30
+before and after in-memory validation.
+
+Reviewed full and selected transfer through wire replay in
+`crates/hyperbrep/src/topology/transfer.rs`. Seven primary and
+reverse tables reserve their full counts when starting without
+capacity. Existing buffers and solid subsets retain incremental
+growth. Denying a second reservation now allows one subdivided
+box replay, rejects the next and allows a byte-identical retry.
+In `crates/hyperbrep/src/topology/builder_tests.rs` and
+`crates/hyperbrep/src/topology/edit/boundary/tests.rs`, checked
+that refusals reach the next real chart insertion and the original
+compaction boundary. All 24 optimized public allocation refusals
+allowed retry with the expected incidence, area and archive.
+
+This changes validation and retained evidence. The new triangle
+test pins seven rational, two zero and no one constructor calls
+under each policy. Scalar counts changed on eight of 23 probes
+and all four profile sizes. Verified identical deltas across the
+policies and unchanged Hyperlimit counts on those paths. See the
+[measurements and remaining costs](feature-tradeoffs.md#certified-wire-charts-and-wall-corners-22-december-2026).
+
+Passed 625 unit tests in debug and release, 738 distinct optimized
+integration cases across all 87 HyperBREP targets, 169 of them
+also in debug, 80 focused cases without defaults, 100 on WASI,
+nine doctests and 81 downstream I/O cases. Excluded repeated
+child results. Formatting, Clippy with warnings denied, public and
+private Rustdoc with all features and without defaults, field
+checks and links passed. Verified all 625 expanded test docs and
+reviewed the five new descriptions. The ordinary private pages
+omit prose on 61 derived equality checks. Verified the companion
+for these separately. Of 430 declarations in six changed files,
+425 have literal prose and five modules use file documentation.
+The repository scan found 99,137 of 100,885 literal declarations
+and all 1,247 block locals. Verified 1,745 module paths to 1,441
+documented files and three README inclusions. Complete workflows
+were waived. Repository-wide semantic review remains open.
+
+Local evidence branch `rustdoc-topology-chart-retention-20261222` at
+`320d83925ec75f9dc2787e32698cc53f9c3ce656` retains `docs/evidence/2026-12-22-topology-chart-retention`
+(331 files, 46,309,380 bytes, digest `6f5b822bfc32d138fbe35f4d2d38a0fa446778e2efc3f314d734428cae844cfd`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
 Check private and generated bindings separately from the named item
 inventory.
-Review the cost of checking chart sharing in
-`crates/hyperbrep/src/topology/builder.rs` over many small wires.
-Follow retained line support and parameter lineage across certified
-joint reconstruction. Check proof copies from borrowed
+Review the extra scalar allocations during mixed face partition.
+Check proof copies from borrowed
 source models in `crates/hyperbrep/src/topology/transfer.rs` and
 construction-side shell lists. Check how a heavily shared edge affects
 many small shell queries over the same staging arena.

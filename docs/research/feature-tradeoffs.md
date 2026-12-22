@@ -14,6 +14,57 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Certified wire charts and wall corners (22 December 2026)
+
+Keep [original line restrictions](rustdoc-audit.md#certified-wire-charts-and-wall-corners-22-december-2026)
+in HyperBREP. Validating a certified loop no longer replaces a
+collapsed endpoint with the next start or loses split lineage.
+Eliminating replacement also removes a scan of every staged use per
+line. Reserve seven fresh incidence tables from full replay counts.
+Create four shared scalar corners per extrusion wall at construction.
+
+Compared with `71154706b` on Linux x86-64, optimized with all features
+under both enclosing policies. Complete native bytes matched.
+Peak and retained columns measure growth relative to entry, with
+the result live at return. Positive numbers are savings. Counts
+exclude allocator overhead, stack and RSS.
+
+| Operation | Allocation calls | Requested bytes | Peak bytes | Retained bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Multi-body union | 204 | 44,160 | 1,920 | 960 |
+| Difference | 570 | 138,432 | 22,052 | 2,880 |
+| Intersection | 312 | 77,568 | 18,432 | 1,920 |
+| Stitch | 36 | 11,136 | 1,744 | 1,744 |
+| Face partition, first call | −449 | 31,160 | 96 | 96 |
+| Face partition, warm | −359 | 44,696 | 12,600 | 12,600 |
+| Box subdivision | 39 | 17,056 | 9,328 | 6,064 |
+| Cylinder subdivision | 28 | 13,576 | 5,888 | 4,432 |
+| Torus subdivision | 51 | 53,312 | 22,544 | 19,232 |
+
+The other 15 workloads matched on these measures. The first
+line retention patch increased first-call partition retention by
+2,328 bytes. Exact reservation addressed this. Wall corner sharing
+removed remaining increases in all three box Booleans. Warm
+extrusions at 4, 16, 64 and 128 sides saved at least 5,520 requested
+bytes and 928 retained bytes per side. The 128-side case saved
+722,520 requested bytes. Median elapsed time fell by 3.91% to
+7.52% across these extrusions and by 1.58% to 5.17% across the
+box operations. Partition changed by less than 0.15%. Revisit
+allocation counts on longer chains of mixed face partitions.
+
+The scalar traces changed with chart preservation and sharing.
+Every measured Hyperlimit path count matched. The 64 kernel
+checksums and nine analytic similarity results and receipts
+matched. The clipped void matrix saved 8,272,512 requested bytes.
+Linked text for ten probes changed by −3,568 to +392 bytes.
+Each benchmark saved 2,800 bytes of text. These are development
+binaries. Across 22 constructor comparisons the median change was
++0.62% with allocation counting and +0.19% without it. The
+paired kernel median changed by −36.36% and +0.02% on the first
+two runs during other work. After compilation finished, repeating
+with the same core exchange gave −0.69% and −0.55%. Treat these
+as local timings. Recheck on the release workloads.
+
 ### Topology incidence and certified line wires (22 December 2026)
 
 Keep [checked carrier staging and atomic wire construction](rustdoc-audit.md#topology-incidence-and-certified-line-wires-22-december-2026).

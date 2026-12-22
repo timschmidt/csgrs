@@ -2122,7 +2122,8 @@ fn add_curve_path_region(
 
 /// Lift nonempty, simple, consistently wound loops to two increasing
 /// heights. Reuse the supplied junction and simplicity proofs for the cap
-/// uses. Share each vertical connector with its neighboring walls. Selected
+/// uses. Share each vertical connector with its neighboring walls and
+/// each UV corner between the two incident sides of that wall. Selected
 /// endpoints use coordinate correspondences. An optional normalized region
 /// supplies the material proof and an optional area, with the conic cap
 /// integral preferred when available. A failed lift or admission leaves the
@@ -2302,7 +2303,7 @@ fn add_persistent_curve_region(
         let domain = &domains[index];
         let carrier = native_extrusion_carrier(&bottom_curves[index])?;
         let surface = builder.surface(carrier.surface)?;
-        if domain.try_real_endpoints().is_none() {
+        let Some((start, end)) = domain.try_real_endpoints() else {
             let point = |u: &crate::Parameter,
                          v: &Real|
              -> Result<hypercurve::CurvePoint2, ConstructionError> {
@@ -2375,53 +2376,46 @@ fn add_persistent_curve_region(
             let wire = builder.wire_with_simplicity_certificate(uses, true)?;
             side_faces.push(builder.face(surface, carrier.orientation, wire, Vec::new())?);
             continue;
-        }
+        };
+        // Each joint has one representation in this wall's UV chart.
+        // Parameter correspondence still refers to the spatial edge,
+        // including when a circular carrier reverses either chart axis.
+        let u0 = start * &carrier.u_scale + &carrier.u_offset;
+        let u1 = end * &carrier.u_scale + &carrier.u_offset;
+        let v = &height * &carrier.v_scale;
+        let corners = [
+            CurvePoint2::new(u0.clone(), Real::zero()),
+            CurvePoint2::new(u1.clone(), Real::zero()),
+            CurvePoint2::new(u1, v.clone()),
+            CurvePoint2::new(u0, v),
+        ];
         let specs = [
             (
                 bottom_edges[index],
                 Direction::Forward,
-                CurvePoint2::new(domain.represented_start()?.clone(), Real::zero()),
-                CurvePoint2::new(domain.represented_end()?.clone(), Real::zero()),
-                ParameterCorrespondence::affine(
-                    domain.represented_end()? - domain.represented_start()?,
-                    domain.represented_start()?.clone(),
-                )?,
+                ParameterCorrespondence::affine(end - start, start.clone())?,
             ),
             (
                 axial_edges[next],
                 Direction::Forward,
-                CurvePoint2::new(domain.represented_end()?.clone(), Real::zero()),
-                CurvePoint2::new(domain.represented_end()?.clone(), height.clone()),
                 ParameterCorrespondence::identity(),
             ),
             (
                 top_edges[index],
                 Direction::Reversed,
-                CurvePoint2::new(domain.represented_end()?.clone(), height.clone()),
-                CurvePoint2::new(domain.represented_start()?.clone(), height.clone()),
-                ParameterCorrespondence::affine(
-                    domain.represented_start()? - domain.represented_end()?,
-                    domain.represented_end()?.clone(),
-                )?,
+                ParameterCorrespondence::affine(start - end, end.clone())?,
             ),
             (
                 axial_edges[index],
                 Direction::Reversed,
-                CurvePoint2::new(domain.represented_start()?.clone(), height.clone()),
-                CurvePoint2::new(domain.represented_start()?.clone(), Real::zero()),
                 ParameterCorrespondence::affine(-Real::one(), Real::one())?,
             ),
         ];
         let mut uses = Vec::with_capacity(4);
-        for (edge, direction, start, end, correspondence) in specs {
-            let mapped = |point: CurvePoint2| {
-                CurvePoint2::new(
-                    point.x() * &carrier.u_scale + &carrier.u_offset,
-                    point.y() * &carrier.v_scale,
-                )
-            };
+        for (i, (edge, direction, correspondence)) in specs.into_iter().enumerate() {
             let pcurve = builder.pcurve(Pcurve::new(Curve2::from(
-                LineSeg2::try_new(mapped(start), mapped(end)).map_err(GeometryError::from)?,
+                LineSeg2::try_new(corners[i].clone(), corners[(i + 1) % 4].clone())
+                    .map_err(GeometryError::from)?,
             )))?;
             uses.push(builder.edge_use_with_image_certificate(
                 edge,

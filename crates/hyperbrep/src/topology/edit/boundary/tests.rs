@@ -1125,10 +1125,10 @@ fn bridge_record_reservation_retry() {
     };
     check(with_refused_reservation::<(WireId, WireId), _>(0, run).unwrap_err());
     check(with_refused_reservation::<WireId, _>(0, run).unwrap_err());
-    // Each of six subdivisions grows the use owners at 1, 5 and 9
-    // entries. The last four also reach 17 before wire compaction.
-    check_replay_refusals::<Option<WireId>, _>(&model, 0..22, run);
-    check(with_refused_reservation::<Option<WireId>, _>(22, run).unwrap_err());
+    // Each of six subdivisions reserves the complete owner table once.
+    // The next reservation still belongs to wire compaction.
+    check_replay_refusals::<Option<WireId>, _>(&model, 0..6, run);
+    check(with_refused_reservation::<Option<WireId>, _>(6, run).unwrap_err());
     // Subdivisions replay wire storage before compaction.
     check_replay_refusals::<Wire, _>(&model, 0..6, run);
     check(with_refused_reservation::<Wire, _>(6, run).unwrap_err());

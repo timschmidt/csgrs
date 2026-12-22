@@ -231,58 +231,11 @@ impl ArenaModelBuilder {
         crate::context::strict(|| self.wire_with_simplicity_certificate(edge_uses, false))
     }
 
-    /// Reuse the next start at each internal joint of a proven cycle.
-    /// Keep the final endpoint in its original chart. The caller has
-    /// checked the use IDs and must know each joint coincides in UV.
-    /// A mixed cycle or any shared pcurve keeps all its original carriers.
-    /// Validate every chord before replacing the first one.
-    fn join_certified_lines(&mut self, uses: &[EdgeUseId]) -> Result<(), BuildError> {
-        let pcurve = |id: &EdgeUseId| self.edge_uses[id.index()].pcurve;
-        for id in uses {
-            if self.pcurve_ref(pcurve(id))?.line_segment().is_none() {
-                return Ok(());
-            }
-        }
-        for id in uses {
-            let key = pcurve(id);
-            if self
-                .edge_uses
-                .iter()
-                .filter(|usage| usage.pcurve == key)
-                .nth(1)
-                .is_some()
-            {
-                return Ok(());
-            }
-        }
-
-        let line = |id: &EdgeUseId| {
-            self.pcurves[pcurve(id).index()]
-                .line_segment()
-                .expect("checked line")
-        };
-        let mut joined = reserved_geometry_buffer(uses.len())?;
-        for (index, id) in uses.iter().enumerate() {
-            let current = line(id);
-            let end = uses
-                .get(index + 1)
-                .map_or_else(|| current.end(), |next| line(next).start());
-            let segment = LineSeg2::try_new(current.start().clone(), end.clone())
-                .map_err(GeometryError::from)?;
-            joined.push(Pcurve::new(Curve2::from(segment)));
-        }
-        for (id, replacement) in uses.iter().zip(joined) {
-            self.pcurves[pcurve(id).index()] = replacement;
-        }
-        Ok(())
-    }
-
     /// Check ownership and directed connectivity even for a proven loop.
-    /// A trusted caller must establish the chart orientation and simplicity
-    /// and, for an outer loop, nesting of its holes. Joining unshared
-    /// line pcurves relies on a proof of coincident chart endpoints.
-    /// Storage or line construction failure leaves the original chart
-    /// curves intact and every candidate use unclaimed.
+    /// A trusted caller must establish chart simplicity, orientation and,
+    /// for an outer loop, nesting. Check each native line against its own
+    /// endpoints before claiming any uses. Preserve the original pcurves,
+    /// including their parameter lineage and any retained support.
     pub(crate) fn wire_with_simplicity_certificate(
         &mut self,
         edge_uses: Vec<EdgeUseId>,
@@ -320,7 +273,13 @@ impl ArenaModelBuilder {
         reserve_geometry_slot(&mut self.wires)?;
         reserve_geometry_slot(&mut self.wire_face)?;
         if simplicity_certificate {
-            self.join_certified_lines(&edge_uses)?;
+            for id in &edge_uses {
+                let pcurve = self.edge_uses[id.index()].pcurve;
+                if let Some(line) = self.pcurve_ref(pcurve)?.line_segment() {
+                    LineSeg2::try_new(line.start().clone(), line.end().clone())
+                        .map_err(GeometryError::from)?;
+                }
+            }
         }
 
         for edge_use in &edge_uses {
