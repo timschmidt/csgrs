@@ -852,3 +852,90 @@ fn surface_chain_junction_retry() {
     );
     assert_eq!(model.to_json().unwrap(), original);
 }
+
+/// A miss on one end must not consume an allocation failure at the
+/// other. Check both orders on the two half cuts, then the valid full
+/// cut, through line, retained-segment and two-piece chain routing.
+#[test]
+fn partition_endpoint_refusal_retry() {
+    use crate::reservation::with_refused_reservation;
+    let (model, face) = fixture();
+    let original = model.to_json().unwrap();
+    let operand = SurfaceIntersectionOperand::First;
+    for (x, y) in [(0, 4), (4, 8), (0, 8)] {
+        let a = p(x, 6, 0);
+        let b = p(y, 6, 0);
+        let traces = [trace(&model, face, a.clone(), b.clone())];
+        let pieces = [
+            trace(&model, face, a.clone(), p(3, 7, 0)),
+            trace(&model, face, p(3, 7, 0), b.clone()),
+        ];
+        let line = Curve3::line(a, b).unwrap();
+        let planar = || model.split_face_by_curves(face, std::slice::from_ref(&line));
+        let retained = || model.split_face_by_surface_curves(face, &traces, operand);
+        let chain = || model.split_face_by_surface_curves(face, &pieces, operand);
+        let cases: [&dyn Fn() -> Result<_, TopologyEditError>; 3] = [&planar, &retained, &chain];
+        for (i, run) in cases.into_iter().enumerate() {
+            for skip in 0..2 {
+                let failure = with_refused_reservation::<VertexId, _>(skip, run).unwrap_err();
+                assert_eq!(
+                    failure,
+                    TopologyEditError::Geometry(GeometryError::Numeric(
+                        hyperreal::Problem::Exhausted
+                    )),
+                    "x={x} y={y} entry={i} skip={skip}"
+                );
+                assert_eq!(model.to_json().unwrap(), original);
+                if x == 4 || y == 4 {
+                    assert!(
+                        matches!(run(), Err(TopologyEditError::FaceSplitTraceNotInSingleRegion{face:f,segment:0,..}) if f == face)
+                    );
+                    continue;
+                }
+                let (cut, partition) = run().unwrap();
+                let [a, b] = partition.faces.as_slice() else {
+                    panic!("two descendants")
+                };
+                let area = cut.face_area(*a).unwrap();
+                let other = cut.face_area(*b).unwrap();
+                let upper = Real::from(if i == 2 { 12 } else { 16 });
+                assert!(area == upper || other == upper);
+                assert_eq!(&area + &other, Real::from(60));
+                assert_eq!(partition.traces.len(), if i == 2 { 2 } else { 1 });
+            }
+        }
+    }
+}
+
+/// Locate a corner and a strict edge interior. Check refusal while listing
+/// edges, collecting a matched vertex or parameter, and retaining the
+/// descendant. The cut must still isolate the eight-unit triangle on retry.
+#[test]
+fn partition_candidate_storage_retry() {
+    use crate::reservation::with_refused_reservation;
+    let (model, face) = fixture();
+    let original = model.to_json().unwrap();
+    let line = Curve3::line(p(0, 8, 0), p(8, 6, 0)).unwrap();
+    let run = || model.split_face_by_curves(face, std::slice::from_ref(&line));
+    let check = |failure| {
+        assert_eq!(
+            failure,
+            TopologyEditError::Geometry(GeometryError::Numeric(hyperreal::Problem::Exhausted))
+        );
+        assert_eq!(model.to_json().unwrap(), original);
+        let (cut, partition) = run().unwrap();
+        let [a, b] = partition.faces.as_slice() else {
+            panic!("two descendants")
+        };
+        let areas = [cut.face_area(*a).unwrap(), cut.face_area(*b).unwrap()];
+        assert!(areas.contains(&Real::from(8)) && areas.contains(&Real::from(52)));
+        assert_eq!(
+            cut.face(*a).unwrap().inner().len() + cut.face(*b).unwrap().inner().len(),
+            1
+        );
+    };
+    check(with_refused_reservation::<EdgeId, _>(0, run).unwrap_err());
+    check(with_refused_reservation::<VertexId, _>(1, run).unwrap_err());
+    check(with_refused_reservation::<(EdgeId, Real), _>(0, run).unwrap_err());
+    check(with_refused_reservation::<(usize, FaceId), _>(0, run).unwrap_err());
+}

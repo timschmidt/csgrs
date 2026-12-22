@@ -2,7 +2,33 @@
 //! traces. Each retained split has its own before and after snapshots. Shared
 //! endpoints can join traces into a single edit with one record per piece.
 
+use crate::reservation::push_geometry;
 use crate::topology::*;
+
+/// A segment or chain can attach only if both endpoints belong to this
+/// descendant. A proved miss rules it out even if the other endpoint is
+/// geometrically ambiguous. Work and storage failures at either end must
+/// reach the caller before a different descendant can be considered.
+fn endpoints_attach(
+    start: Result<FaceSplitEndpointLocation, TopologyEditError>,
+    end: Result<FaceSplitEndpointLocation, TopologyEditError>,
+) -> Result<bool, TopologyEditError> {
+    let stopped = |error: &TopologyEditError| {
+        matches!(
+            error,
+            TopologyEditError::Geometry(cause) | TopologyEditError::Build(BuildError::Geometry(cause))
+                if cause.is_resource_failure()
+        )
+    };
+    match (start, end) {
+        (Ok(_), Ok(_)) => Ok(true),
+        (Err(error), _) if stopped(&error) => Err(error),
+        (_, Err(error)) if stopped(&error) => Err(error),
+        (Err(TopologyEditError::FaceSplitEndpointNotOnOuterBoundary { .. }), _)
+        | (_, Err(TopologyEditError::FaceSplitEndpointNotOnOuterBoundary { .. })) => Ok(false),
+        (Err(error), _) | (_, Err(error)) => Err(error),
+    }
+}
 
 impl ArenaModel {
     /// Deterministically partitions one face by retained exact
@@ -16,6 +42,10 @@ impl ArenaModel {
     /// retain their proof revision without splitting. The selected operand pcurve is
     /// materialized without inverse fitting, and every new edge remains
     /// identity-shared by its descendants.
+    ///
+    /// An incomplete intersection preserves a planar reason, preferring
+    /// resource failure over geometric uncertainty. A failed reservation
+    /// in endpoint selection stops the partition before publication.
     pub fn split_face_by_surface_curves(
         &self,
         face_id: FaceId,
@@ -108,8 +138,8 @@ impl ArenaModel {
                         .curve()
                         .intersect_curve(materialized[second_index].curve())
                         .map_err(GeometryError::from)?;
-                    if !relation.is_complete() {
-                        return Err(GeometryError::UnsupportedIntersection.into());
+                    if let Some(error) = GeometryError::from_intersection_blockers(&relation) {
+                        return Err(error.into());
                     }
                     if !relation.overlaps().is_empty() {
                         return Err(TopologyEditError::OverlappingFaceSplitTraces {
@@ -347,21 +377,8 @@ impl ArenaModel {
                             segment,
                             operand,
                         );
-                        match (start_location, end_location) {
-                            (Ok(_), Ok(_)) => candidates.push((index, candidate)),
-                            (
-                                Err(TopologyEditError::FaceSplitEndpointNotOnOuterBoundary {
-                                    ..
-                                }),
-                                _,
-                            )
-                            | (
-                                _,
-                                Err(TopologyEditError::FaceSplitEndpointNotOnOuterBoundary {
-                                    ..
-                                }),
-                            ) => {}
-                            (Err(error), _) | (_, Err(error)) => return Err(error),
+                        if endpoints_attach(start_location, end_location)? {
+                            push_geometry(&mut candidates, (index, candidate))?;
                         }
                     }
                     if candidates.len() > 1 {
@@ -370,7 +387,8 @@ impl ArenaModel {
                             / Real::from(2))
                         .map_err(GeometryError::Numeric)?;
                         let witness = segment.pcurve(operand).point_at(&midpoint.into())?;
-                        let mut interior_candidates = Vec::with_capacity(candidates.len());
+                        let mut interior_candidates =
+                            crate::reservation::reserved_geometry_buffer(candidates.len())?;
                         for (index, candidate) in candidates {
                             match staged.classify_surface_parameter_on_face(candidate, &witness)? {
                                 Classification::Decided(ContourPointLocation::Inside) => {
@@ -453,12 +471,8 @@ impl ArenaModel {
                         &oriented[oriented.len() - 1],
                         operand,
                     );
-                    match (start, end) {
-                        (Ok(_), Ok(_)) => candidates.push((index, candidate)),
-                        (Err(TopologyEditError::FaceSplitEndpointNotOnOuterBoundary { .. }), _)
-                        | (_, Err(TopologyEditError::FaceSplitEndpointNotOnOuterBoundary { .. })) =>
-                            {}
-                        (Err(error), _) | (_, Err(error)) => return Err(error),
+                    if endpoints_attach(start, end)? {
+                        push_geometry(&mut candidates, (index, candidate))?;
                     }
                 }
                 let [(face_index, candidate)] = candidates.as_slice() else {
@@ -564,7 +578,8 @@ impl ArenaModel {
     /// descendant face. Duplicates, positive-length overlaps, and ambiguous
     /// descendant attachment are typed errors. Traces incident on a hole use
     /// the retained-surface arrangement, including complete bridge cycles
-    /// between boundary wires.
+    /// between boundary wires. A proved miss eliminates a descendant,
+    /// but cannot hide a resource failure at the opposite endpoint.
     pub fn split_face_by_curves(
         &self,
         face_id: FaceId,
@@ -693,21 +708,8 @@ impl ArenaModel {
                             staged.locate_face_split_endpoint(candidate, Endpoint::Start, &start);
                         let end_location =
                             staged.locate_face_split_endpoint(candidate, Endpoint::End, &end);
-                        match (start_location, end_location) {
-                            (Ok(_), Ok(_)) => candidates.push((index, candidate)),
-                            (
-                                Err(TopologyEditError::FaceSplitEndpointNotOnOuterBoundary {
-                                    ..
-                                }),
-                                _,
-                            )
-                            | (
-                                _,
-                                Err(TopologyEditError::FaceSplitEndpointNotOnOuterBoundary {
-                                    ..
-                                }),
-                            ) => {}
-                            (Err(error), _) | (_, Err(error)) => return Err(error),
+                        if endpoints_attach(start_location, end_location)? {
+                            push_geometry(&mut candidates, (index, candidate))?;
                         }
                     }
                     let (face_index, candidate) = match candidates.as_slice() {

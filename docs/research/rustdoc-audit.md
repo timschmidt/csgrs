@@ -50020,6 +50020,73 @@ Local evidence branch `rustdoc-surface-loop-proof-failures-20261222` at
 `17fd82bacc85f651cf5826630955c39647ca7fb1` retains `docs/evidence/2026-12-22-surface-loop-proof-failures`
 (79 files, 1,620,971 bytes, digest `0d738f7a9774aaff98615e6b0ad2b4ea4aa9562b28cc982488cedc137c6e5710`).
 
+## Partition endpoint diagnostics (22 December 2026)
+
+At `f3728885f`, followed the [paired endpoint failures](#surface-loop-proof-failures-22-december-2026)
+under P4–P6, P8–P10, P13–P20, P30 and P35–P37. Read
+`crates/hyperbrep/src/topology/edit/face.rs` in full. A represented
+outer vertex takes precedence over interior edge preimages. The latter
+require exact coincidence and strict inclusion in the edge domain.
+An attached line retains its source and projected affine correspondence.
+A chain uses existing boundary vertices and one new vertex per interior
+junction. Validation checks both completed paths and hole assignment.
+The change covers the outer endpoint search. The separate search across
+all wires, growing paths and arena copies remain to be checked.
+
+Revisited the paired searches, pair reports and descendant lists in
+`crates/hyperbrep/src/topology/edit/partition.rs` and the fixtures in
+`crates/hyperbrep/src/topology/edit/boundary/tests.rs`. Checked
+the forwarding calls in `crates/hyperbrep/src/ownership/changes.rs`,
+the represented-point fallback in
+`crates/hyperbrep/src/topology/edit/attachment.rs` and the mixed
+spline and circle test in
+`crates/hyperbrep/src/topology/validation/wire_tests.rs`.
+These are targeted reads.
+
+The interval from x = 0 to x = 4 at y = 6 starts on the outer
+boundary but ends inside the sheet. The other half ends at x = 8.
+With a checked vertex buffer, refusing the boundary end previously
+gave the ordinary no-descendant diagnostic. The three searches now
+preserve resource failures before discarding geometric misses.
+The fixture denies both ends independently on a line, a retained
+segment and two pieces joined at (3, 7). The half cuts still have
+no admissible descendant on retry. A full cut leaves 16 or 12
+square units above it and 60 in total. A corner-to-edge cut checks
+four more buffers and leaves eight square units in the triangle
+and the only hole on the sheet. The [release comparison](feature-tradeoffs.md#partition-endpoint-diagnostics-22-december-2026)
+also checks shared traces, validation, replay and refusal.
+
+On a larger sheet an upper semicircle meets one span of a quadratic
+spline. The two chart pairs against its other span have undecided
+signs. The old partition result gave unsupported intersection. Both
+orders now give the original `RealSign` reason. The existing report
+conversion checks all blockers for resource refusal first. This is
+a reason-level diagnostic. It does not identify both source spans.
+
+Formatting, all-feature HyperBREP library and test Clippy with
+warnings denied, 66 focused unit tests, 18 minimal unit tests, nine
+doctests and 43 WASI tests passed. Release integrations passed 108
+HyperBREP tests and six HyperBREP IO tests, including tensor splits,
+fresh-process cap recuts, selected planar images, work
+budgets, coplanar export and STEP pcurves.
+
+Private and public documentation built with warnings denied at both
+feature selections. Checked 1,636 all-feature fields and 1,607 minimal
+fields, 427 and 399 public pages for links, and 1,208 private and 404
+public derived methods with all features. Expansion matched all 469
+registered unit tests to documentation. The test inventory included
+the 16 paths absent from the library and checked 1,636 fields.
+Only derived members lacked JSON prose (864 library, 868 test).
+The ordinary public test rendering passed the 404 derived method
+checks. The hidden test view retained 60 unannotated compiler
+field checks on derived equality implementations. Verified each
+supplemental description against the linked signature. These checks
+leave the broader Rustdoc audit open.
+
+Local evidence branch `rustdoc-partition-endpoint-diagnostics-20261222` at
+`d291872fb0980d0770f5de26d7e59c1d4ea410da` retains `docs/evidence/2026-12-22-partition-endpoint-diagnostics`
+(62 files, 1,545,317 bytes, digest `1a28613d99e9a6b0c134ee1de31d5cc5a3d66f17b93bcf29a00d537c5e50320c`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -50035,13 +50102,14 @@ Beyond the two-hole revolution tests, check disconnected angular
 spans at a common profile level and shifted seams on curved meridians.
 Follow the remaining direct conversions to unresolved trims in
 `crates/hyperbrep/src/boolean_kernel.rs` through graph aggregation.
-In `crates/hyperbrep/src/topology/edit/partition.rs`, reproduce a
-resource failure on one endpoint when the other is off the outer
-boundary. Check both orders on open chains, retained segments and
-planar cuts. Check the incomplete intersection report before converting
-it to unsupported geometry. Follow wire compaction and the shared
-snapshots through allocation failures in bridge cycles. Check growth
-of staged arenas independently from scratch storage.
+Check compaction and the shared bridge snapshots in
+`crates/hyperbrep/src/topology/edit/partition.rs`. Test ambiguous
+continuations in the greedy closed-chain walk and mixed branches
+through the open-chain adjacency filter. Check allocation of vertex
+and edge pairs in `locate_face_boundary_split_endpoint` and the cyclic
+paths and chain arrays in `split_face_with_chain` in
+`crates/hyperbrep/src/topology/edit/face.rs`. Account for cloning
+and growing staged arenas separately from scratch storage.
 Check the temporary vectors in exterior winding probes and the
 algebraic ray control subdivision buffers. Follow resource refusals
 from `retained_loop_query_bounds` during algebraic point location

@@ -1094,7 +1094,8 @@ impl FaceRef<'_> {
     /// Partition a trimmed plane face by exact spatial line segments.
     /// Later lines split at crossings with earlier cuts. An empty slice
     /// retains the source face. Duplicate, overlapping or ambiguously
-    /// attached traces return a topology edit error.
+    /// attached traces return a topology edit error. A resource failure
+    /// locating either endpoint stops the entire partition.
     pub fn split_by_curves(self, curves: &[Curve3]) -> Result<FacePartition, TopologyEditError> {
         let (model, data) = self.model.inner.split_face_by_curves(self.id, curves)?;
         Ok(FacePartition::from_parts(self.model, model, data))
@@ -1163,6 +1164,10 @@ impl FaceRef<'_> {
     /// propagate through the edit error. Isolated contacts and incomplete
     /// reports do not certify boundary coverage. Refusal of either overlap
     /// buffer stops the edit with a numeric exhaustion error.
+    ///
+    /// Incomplete planar intersections retain their uncertainty reason.
+    /// A resource failure during endpoint selection aborts the partition,
+    /// even when the other end rules out that particular descendant.
     pub fn split_by_surface_curves(
         self,
         curves: &[SurfaceIntersectionCurve],

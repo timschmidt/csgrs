@@ -5,6 +5,23 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperBREP partition endpoint diagnostics (2026-12-22)
+
+`FaceRef::split_by_curves` and `FaceRef::split_by_surface_curves`
+check both ends of a candidate cut. A resource failure at either end
+now stops the partition even if the opposite endpoint misses that
+face. Preserve the nested error. A refused endpoint or candidate
+buffer gives `TopologyEditError::Geometry` with
+`GeometryError::Numeric(Problem::Exhausted)`. Restore resources
+before retrying on the source revision.
+
+For retained surface traces, an incomplete pcurve intersection now
+reports `GeometryError::PlanarClassificationUnresolved(reason)`
+in place of the generic `UnsupportedIntersection`. A resource reason
+on any span pair takes priority. Otherwise the first blocker supplies
+the reason. For example, `RealSign` means a sign remained undecided.
+Isolated contacts in a partial report do not establish all splits.
+
 ## HyperBREP surface loop proof failures (2026-12-22)
 
 `FaceRef::split_by_surface_curve_loop` and partitions that use it

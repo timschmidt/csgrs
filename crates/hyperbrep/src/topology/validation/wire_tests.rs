@@ -864,4 +864,27 @@ fn boundary_mixed_evidence() {
             .is_none()
     );
     assert!(!report.is_complete());
+
+    // On a larger sheet neither trace is a boundary. The same pair of
+    // pcurves must carry its undecided sign through partition selection.
+    let sheet = native_sheet(vec![
+        Curve3::line(point(-2, -8), point(6, -8)).unwrap(),
+        Curve3::line(point(6, -8), point(6, 2)).unwrap(),
+        Curve3::line(point(6, 2), point(-2, 2)).unwrap(),
+        Curve3::line(point(-2, 2), point(-2, -8)).unwrap(),
+    ])
+    .unwrap();
+    let face = sheet.faces().next().unwrap().0;
+    let first = SurfaceIntersectionOperand::First;
+    for pair in [[trace.clone(), other.clone()], [other, trace]] {
+        let failure = sheet
+            .split_face_by_surface_curves(face, &pair, first)
+            .unwrap_err();
+        assert_eq!(
+            failure,
+            TopologyEditError::Geometry(GeometryError::PlanarClassificationUnresolved(
+                hypercurve::UncertaintyReason::RealSign
+            ))
+        );
+    }
 }

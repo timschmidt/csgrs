@@ -2,6 +2,7 @@
 //! creates opposite uses of each new edge. Both resulting outer wires and
 //! their assigned holes undergo validation before the result is published.
 
+use crate::reservation::push_geometry;
 use crate::topology::*;
 
 impl ArenaModel {
@@ -206,6 +207,8 @@ impl ArenaModel {
     /// Locate the unique outer vertex or strictly interior edge preimage.
     /// A failed coincidence, inverse or required trim comparison propagates.
     /// Either certified trim bound can independently exclude a preimage.
+    /// Candidate buffers grow with distinct boundary IDs and matching
+    /// preimages. Refused growth aborts the search even after a match.
     pub(in crate::topology) fn locate_face_split_endpoint(
         &self,
         face_id: FaceId,
@@ -226,11 +229,11 @@ impl ArenaModel {
             let edge = self.edge(edge_use.edge).expect("validated canonical edge");
             for vertex in [edge.start, edge.end] {
                 if !boundary_vertices.contains(&vertex) {
-                    boundary_vertices.push(vertex);
+                    push_geometry(&mut boundary_vertices, vertex)?;
                 }
             }
             if !boundary_edges.contains(&edge_use.edge) {
-                boundary_edges.push(edge_use.edge);
+                push_geometry(&mut boundary_edges, edge_use.edge)?;
             }
         }
         let mut matching_vertices = Vec::new();
@@ -241,7 +244,7 @@ impl ArenaModel {
                 .point
                 .coincides_with(&point.clone().into())?
             {
-                matching_vertices.push(vertex);
+                push_geometry(&mut matching_vertices, vertex)?;
             }
         }
         match matching_vertices.as_slice() {
@@ -297,7 +300,7 @@ impl ArenaModel {
                 ) {
                     (Ok(std::cmp::Ordering::Less | std::cmp::Ordering::Equal), _)
                     | (_, Ok(std::cmp::Ordering::Greater | std::cmp::Ordering::Equal)) => {}
-                    (Ok(_), Ok(_)) => locations.push((edge_id, parameter)),
+                    (Ok(_), Ok(_)) => push_geometry(&mut locations, (edge_id, parameter))?,
                     (Err(error), _) | (_, Err(error)) => return Err(error.into()),
                 }
             }

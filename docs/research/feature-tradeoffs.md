@@ -14,6 +14,30 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Partition endpoint diagnostics (22 December 2026)
+
+Keep the [partition checks](rustdoc-audit.md#partition-endpoint-diagnostics-22-december-2026).
+Compared with `f3728885f`, the linked development caller grew 3,176
+bytes and the all-feature unit executable grew 46,184 bytes. On an
+eight-by-eight sheet with a square hole, each of three planar edits
+kept the same native archive, trace count, dispatch counts, allocation
+count and cumulative requested bytes in both directions under both
+ambient policies. All 12 results validated after reload. Edits run
+strict. Seven targeted allocation refusals on the first cut now return
+a typed error and allow a clean retry.
+
+| Edit | Allocations | Requested bytes | Before (µs) | Revised (µs) |
+| --- | ---: | ---: | ---: | ---: |
+| Straight cut | 851 | 152,560 | 374.59 | 376.74 |
+| Two crossing cuts | 2,440 | 456,928 | 1,098.27 | 1,107.34 |
+| Two bridges to a hole | 1,089 | 224,298 | 596.14 | 607.00 |
+
+All three observed medians rose. Recheck these costs at the next
+release. The table pools both directions and ambient policies over
+four pairs of processes on one pinned CPU with concurrent builds.
+Each of 48 samples per edit and build timed 20 warm cuts with
+validation. Serialization and reimport were checked separately.
+
 ### Surface loop proof failures (22 December 2026)
 
 Keep the [surface loop checks](rustdoc-audit.md#surface-loop-proof-failures-22-december-2026).
