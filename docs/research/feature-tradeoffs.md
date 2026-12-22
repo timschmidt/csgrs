@@ -14,6 +14,54 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Ring turn receipts (22 December 2026)
+
+Keep the [qualified ring view](rustdoc-audit.md#ring-turn-receipts-22-december-2026).
+The atlas now records the weakest turn certainty and the highest
+stage reached. All 33 measured final resource rows carried an
+Exact note. The 26 binary64 and rational rows had depth two and
+the seven symbolic rows depth three. One symbolic row reached the
+timing ceiling before measurement and five were skipped. On the
+parent another rational row reached the ceiling. The 32 shared
+measurements agreed on heap requests, bytes, peak, retention and
+residue. The warm closed integer triangle report allocated nothing.
+
+Rust 1.95.0, Linux x86-64, optimized probes, all Hypertri features.
+The columns show nanoseconds per strict call, medians from twelve
+process triples in balanced order on CPU 18. Every timed iteration
+compares the full result with its expected value. The first two
+columns use the original summaries. The third retains qualification,
+including independent area and turn decisions for reports.
+
+| Walk and query | Parent | Current summary | Qualified |
+| --- | ---: | ---: | ---: |
+| Rectangle, turns | 181.4 | 178.6 | 186.2 |
+| Rectangle, reversed indexed turns | 198.3 | 189.2 | 195.4 |
+| Rectangle, report | 828.2 | 826.4 | 824.0 |
+| 130 positions, turns | 22,880.5 | 22,521.7 | 22,441.3 |
+| 130 positions, report | 38,612.2 | 38,182.4 | 38,087.4 |
+| Opposing turns, report | 987.6 | 1,045.2 | 965.3 |
+| Refined triangle, turns | 26,014.2 | 26,470.5 | 27,425.5 |
+| Refined triangle, report | 40,114.3 | 40,959.5 | 42,620.6 |
+
+Under APPROXIMATE_512 the opposing-turn report took 986.6, 1,045.7
+and 965.3 ns respectively. The refined report took 40,156.0,
+40,998.9 and 42,587.9 ns. Recheck both regressions at release
+and when revisiting symbolic orientation. The original modulo
+loop cost more on small integer turns with the new bookkeeping.
+Inlining increased code size. Carrying two vertices helped some
+turn scans but increased some full-report times. The retained
+edge iterator shares one wrap rule between both scans and improved
+the long and reversed integer cases in these probes.
+
+Development text grew by 2,064 bytes in the trace probe, 2,012
+in the timing probe calling the old API and 13,960 in the debug
+atlas. The qualified timing probe adds 1,956 bytes relative to
+the revised summary probe. The two final timing binaries matched
+the corresponding experimental builds byte for byte. Small samples,
+link layout and the different result types limit comparisons.
+Shipped size and general speed remain unmeasured.
+
 ### Wide rational product storage (22 December 2026)
 
 Keep the [running rational subtotals](rustdoc-audit.md#wide-rational-product-storage-22-december-2026).

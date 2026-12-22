@@ -1302,6 +1302,28 @@ fn ring_summaries_validate_indices_before_reading_coordinates() {
         assert_eq!(facts.known_degenerate_edges, 1);
         assert_eq!(facts.signed_area, Some(Sign::Negative));
         assert_eq!(facts.convexity, RingConvexity::LocallyConvex);
+        let (report, refused) = test_allocation::try_refuse(None, 0, || {
+            hyperlimit::RingView::indexed(&points, &[0, 2, 1, 0])
+                .unwrap()
+                .report(policy)
+        });
+        assert!(refused.is_none());
+        assert_eq!(
+            report.signed_area,
+            PredicateOutcome::decided(
+                Sign::Negative,
+                hyperlimit::Certainty::Exact,
+                Escalation::Exact
+            )
+        );
+        assert_eq!(
+            report.convexity,
+            PredicateOutcome::decided(
+                RingConvexity::LocallyConvex,
+                hyperlimit::Certainty::Exact,
+                Escalation::Exact
+            )
+        );
         for ids in [&[0, 3][..], &[0, 1, 2, 0, 3]] {
             let ((area, turns, facts), refused) = test_allocation::try_refuse(None, 0, || {
                 (
@@ -1503,6 +1525,36 @@ fn symbolic_area_refusal_survives_triangulation_and_modeling() {
                     Certainty::Exact,
                     Escalation::Refined
                 )
+            );
+        }
+        // Turn determinants have the same positive sign as the area.
+        // Refusing only the area buffer must leave their own receipt intact.
+        for view in [
+            hyperlimit::RingView::direct(&triangle),
+            hyperlimit::RingView::indexed(&triangle, &[0, 1, 2]).unwrap(),
+        ] {
+            let report = || view.report(policy);
+            let refused = refuse(Some(layout), 0, report);
+            assert_eq!(
+                refused.signed_area,
+                PredicateOutcome::unknown(request.needed, request.stage)
+            );
+            assert_eq!(
+                refused.convexity,
+                PredicateOutcome::decided(
+                    hyperlimit::RingConvexity::LocallyConvex,
+                    Certainty::Exact,
+                    Escalation::Refined,
+                )
+            );
+            let retry = report();
+            assert_eq!(retry.signed_area, direct());
+            assert_eq!(
+                retry,
+                hyperlimit::Ring2Report {
+                    signed_area: direct(),
+                    ..refused
+                }
             );
         }
         // Repeating the origin adds zero wedges. Use a distinct length

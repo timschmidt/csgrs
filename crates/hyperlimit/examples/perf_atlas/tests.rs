@@ -278,9 +278,7 @@ fn measured_supporting_line_meets_require_a_point() {
         Some("lines have no unique intersection")
     );
     sites[2] = point(0, 0);
-    sites[3].y = (Real::e() + Real::one()).sin()
-        - Real::e().sin() * Real::one().cos()
-        - Real::e().cos() * Real::one().sin();
+    sites[3].y = angle_addition_zero();
     assert!(matches!(
         measured_line_intersection(&sites, STRICT).value,
         Staged::Predicate(PredicateOutcome::Unknown { .. })
@@ -291,4 +289,49 @@ fn measured_supporting_line_meets_require_a_point() {
             .as_deref(),
         Some("approximately zero direction determinant")
     );
+}
+
+/// Keep the angle-addition identity symbolic to exercise a genuinely
+/// unresolved strict turn and the policy-authorized terminal.
+fn angle_addition_zero() -> Real {
+    (Real::e() + Real::one()).sin()
+        - Real::e().sin() * Real::one().cos()
+        - Real::e().cos() * Real::one().sin()
+}
+
+/// An approximate zero on the bottom edge of a rectangle must change
+/// the measurement receipt. A line fails the expected geometry check.
+#[test]
+fn measured_turns_retain_qualification_and_failure_depth() {
+    let point = |x: i32, y: i32| Point2::new(x.into(), y.into());
+    let mut sites = [
+        point(0, 0),
+        point(1, 0),
+        point(2, 0),
+        point(2, 2),
+        point(0, 2),
+    ];
+    let exact = measured_ring_convexity(&sites, PredicatePolicy::APPROXIMATE_512);
+    assert!(exact.succeeded());
+    assert_eq!(exact.success_note().as_deref(), Some("Exact"));
+    assert_eq!(exact.shape().unwrap().depth, 2);
+    sites[2].y = angle_addition_zero();
+    let unknown = measured_ring_convexity(&sites, STRICT);
+    assert!(!unknown.succeeded());
+    assert_eq!(
+        unknown.reason().as_deref(),
+        Some("RealRefinement at Undecided")
+    );
+    assert_eq!(unknown.shape().unwrap().depth, 4);
+    let qualified = measured_ring_convexity(&sites, PredicatePolicy::APPROXIMATE_512);
+    assert!(qualified.succeeded());
+    assert_eq!(qualified.success_note().as_deref(), Some("Approximate"));
+    assert_eq!(qualified.shape().unwrap().depth, 3);
+    let line = measured_ring_convexity(&sites[..3], PredicatePolicy::APPROXIMATE_512);
+    assert!(!line.succeeded());
+    assert_eq!(
+        line.reason().as_deref(),
+        Some("degenerate ring (Approximate at Refined)")
+    );
+    assert_eq!(line.shape().unwrap().depth, 3);
 }

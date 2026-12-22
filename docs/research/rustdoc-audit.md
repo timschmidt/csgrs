@@ -54211,6 +54211,94 @@ Local evidence branch `rustdoc-wide-product-storage-20261222` at
 `c2e6d42578e77a2a3cc263003fa096873860629f` retains `docs/evidence/2026-12-22-wide-product-storage`
 (464 files, 3,691,540 bytes, digest `34f4223b589f5053f2da694b71bf69b43c3101789bbf08fb89ac69e86f2b3759`).
 
+## Ring turn receipts (22 December 2026)
+
+Reviewed direct and indexed finite walks under P8–P11, P35–P37
+and P39. On `ad4d3f4f6`, 21 ring and 14 atlas tests passed.
+A five-position rectangle with an angle-addition zero on its
+bottom edge had exact positive signed area under both policies.
+The second turn needed RealRefinement under STRICT. Under
+APPROXIMATE_512 it consumed the terminal for a zero turn. The
+bare summary was indistinguishable from an exact uniform-turn
+result. All 32 measured parent atlas rows lacked a certainty note
+and predicate shape.
+
+The only caller of the bare turn summary found outside tests
+and the predicate module was the Hyperlimit performance example.
+Hypertri's Earcut and CDT consumers use the qualified point
+membership decision via `crates/hypertri/src/predicates.rs`.
+No algorithm consuming the bare edge counts was found.
+The original summaries and their public field types remain
+available for compatibility.
+
+- In `crates/hyperlimit/src/predicates/ring.rs`, `RingView::direct`
+  borrows a coordinate slice and `RingView::indexed` validates
+  every reference before returning a view. Both preserve raw
+  order and repetitions. The cyclic edge iterator serves two
+  scans. Only the turn scan excludes a single structurally
+  repeated closing vertex. It visits triples starting at position
+  zero in the original order and stops at the first unresolved
+  turn or opposing nonzero signs.
+- `RingView::turns` uses the shared trace in
+  `crates/hyperlimit/src/predicates/decision.rs` for the weakest
+  certainty and highest stage, including zero turns. On failure
+  it forwards the child's need and stage. The old Unknown label
+  appears only in the bare projection. `RingView::report` evaluates
+  area first, then turns, then edge counts. `Ring2Report` keeps
+  the two outcomes independent. Public fields do not bind or
+  validate the source. Uniform turns do not certify simplicity.
+  Scalar work and storage remain unbounded locally.
+- `crates/hyperlimit/src/classify.rs`, `crates/hyperlimit/src/lib.rs`,
+  `crates/hyperlimit/README.md` and `crates/hyperlimit/CHANGELOG.md`
+  describe the qualified path. The reversed triangle in the new
+  doctest checks the exact negative sign.
+- `crates/hyperlimit/examples/perf_atlas.rs` now reports the turn
+  certainty and depth. Unexpected geometry retains its stage and
+  qualification in the failure diagnostic. The measurement still
+  requires local consistency. `crates/hyperlimit/examples/perf_atlas/tests.rs`
+  distinguishes exact and terminal decisions, unknown orientation
+  and failed geometry. In `tests/storage_failures.rs`, refusal of the
+  area buffer leaves certified turns and all counts available.
+  The direct and indexed retries recover the refined area sign.
+
+**Evidence.** The fixtures check strict retry, a zero turn followed
+by exact turns, a mixed exit after a terminal, an unresolved suffix
+after opposing signs, the all-zero case, invalid indices, raw closure
+counts and dispatch counts. An independent integer determinant and
+edge-count probe enumerated every ordered walk of length zero
+through five on a 3 by 3 grid. All 66,430 walks matched on both
+policies and both input forms, including degeneracies and
+self-intersections. Two WASI builds passed the same check through
+length four, 7,381 walks each. The parent and retained summary
+paths matched on 216 outcomes, traces and warm heap readings.
+See the [atlas and timing evidence](feature-tradeoffs.md#ring-turn-receipts-22-december-2026).
+
+**Documentation.** A private module link initially failed and
+now uses the crate root. Public and private Hyperlimit pages,
+fields, derived members and public links passed for all features,
+no defaults and std alone. Checked the new methods and fields in
+both HTML trees. Expanded tests covered 285 Hyperlimit, 15 atlas
+and 29 storage cases. Verified annotated supplements for 79 hidden
+Eq checks in the library and two in the atlas. Of 614 parsed
+declarations in six edited Rust files, 612 have literal docs and
+two point to documented test modules. Across the repository,
+99,356 of 101,107 declarations and 1,247 of 1,247 block locals
+have literal docs. Another 1,748 declarations resolve to 1,444
+documented module files and three use README inclusions.
+Repository-wide semantic and configuration review continues.
+
+**Checks.** Passed 449 Hyperlimit all-feature tests including
+doctests, 23 minimal ring, 15 minimal atlas and three minimal
+doctests. Release passed 24 ring and 15 atlas cases. WASI passed
+23 ring and 15 atlas cases. Downstream checks passed 264
+Hypertri cases, 69 Earcut cases on each of host and WASI, and
+29 modeling storage cases. Formatting, focused Clippy with
+warnings denied and diff checks passed. Full workflows were waived.
+
+Local evidence branch `rustdoc-ring-turn-receipts-20261222` at
+`f731c57d2bc8061408ec05668f2902c6eededb89` retains `docs/evidence/2026-12-22-ring-turn-receipts`
+(129 files, 2,430,526 bytes, digest `875079f4d596768eee7352b41f37a5989447ed8abca8158f83966a7807a95d98`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -54247,7 +54335,10 @@ Check projected extrema on more faces with overlapping shared edges.
 Check BigUint scratch and result storage for scalar products and
 wedge construction, including denominator growth in
 `crates/hyperreal/src/rational/arithmetic/aggregate_products.rs`.
-Trace optional use of bare summaries that drop failure reasons.
+Review the certainty of parity report replay and lifted planar
+coordinates in `crates/hyperlimit/src/predicates/ring.rs` and
+`crates/hypertri/src`. Check the two measured summary slowdowns
+when revisiting symbolic orientation and structural edge counts.
 Review the binary64 lift and the runtime CDT point and constraint
 arrays separately.
 Follow storage in tensor graph

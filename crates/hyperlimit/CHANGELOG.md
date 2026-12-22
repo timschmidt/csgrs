@@ -2,6 +2,11 @@
 
 ## [0.5.0] - Unreleased
 
+- Added `RingView::turns` and `RingView::report` for direct and indexed
+  walks. `Ring2Report` preserves separate area and local turn outcomes.
+  The existing summary functions retain their original return types.
+  The performance atlas now records the turn decision's qualification.
+
 - Added `PredicateRefinement` to carry the capability and stage of a
   single unknown predicate into errors and serialized reports.
 

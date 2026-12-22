@@ -151,10 +151,21 @@ as the plain predicates.
 | Point on segment | `classify_point_segment`, `classify_point_segment3`, `point_on_segment`, `point_on_segment3` |
 | Segment intersection | `classify_segment_intersection`, `classify_segment3_intersection`, `intersect_supporting_lines2` (unique point and denominator receipt) |
 | Reuse 2D facts | `point2_displacement_facts`, `segment2_facts`, `triangle2_facts`, `classify_point_segment_with_facts`, `classify_segment_intersection_with_facts` |
-| Ring structure | `ring2_facts`, `indexed_ring2_facts`, `ring_area_sign`, `indexed_ring_area_sign`, `ring_convexity`, `indexed_ring_convexity` |
+| Ring area | `ring_area_sign`, `indexed_ring_area_sign` |
+| Local turns and edge counts | `RingView::direct` or `RingView::indexed`, then `turns` or `report` |
 | Point in ring | `classify_point_ring_even_odd`, `classify_point_indexed_ring_even_odd`, `point_in_ring_even_odd`, `point_in_indexed_ring_even_odd` |
 | Replay ring decisions | `classify_point_ring_even_odd_report`, `classify_point_indexed_ring_even_odd_report` |
 | Convex containment | `classify_point_convex_polygon2`, `classify_point_convex_planes3` |
+
+Use `view.turns(policy)` to check local turn consistency. Use
+`view.report(policy)` when you also need structural edge counts and
+signed area. Inspect `signed_area` and `convexity` separately. An exact
+area can accompany a turn that needs refinement. A refused area buffer
+can accompany certified turns. Local consistency alone cannot establish
+that a ring is simple.
+
+The older summaries `ring2_facts`, `indexed_ring2_facts`, `ring_convexity`
+and `indexed_ring_convexity` discard certainty, stages and failure reasons.
 
 ### AABBs, distances, circles, and spheres
 

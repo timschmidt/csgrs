@@ -553,9 +553,9 @@ impl RingPointLocation {
 /// Local turn consistency for a polygonal ring under the producer's policy.
 ///
 /// This summarizes cyclic orientation signs, not polygon validity or absence
-/// of self-intersections. The current ring classifier extracts child values
-/// without retaining their certainty in this enum, so a result obtained under
-/// an approximate policy is not by itself a certified turn-consistency proof.
+/// of self-intersections. [`crate::RingView::turns`] carries the qualification
+/// separately. A bare label under an approximate policy cannot establish
+/// that all consumed turns were certified.
 /// Later visibility, containment and intersection still need their predicates.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RingConvexity {
@@ -566,7 +566,8 @@ pub enum RingConvexity {
     LocallyConvex,
     /// Visited nonzero turns contain both signs; the scan can stop before later turns.
     MixedTurns,
-    /// A visited local turn remained unresolved under the requested policy.
+    /// A bare summary lost the reason a visited turn remained unresolved.
+    /// Qualified queries return the outer [`crate::PredicateOutcome::Unknown`].
     Unknown,
 }
 

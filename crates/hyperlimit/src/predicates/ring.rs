@@ -7,8 +7,9 @@
 //! explicit policy controls whether an unresolved decision may use a qualified
 //! approximate terminal.
 //!
-//! Predicate outcomes carry local certainty/stage; bare fact summaries and
-//! retained report fields do not. Structural report validation checks internal
+//! [Ring reports](crate::Ring2Report) preserve separate area and turn outcomes.
+//! Bare fact summaries and even-odd edge records lack those receipts.
+//! Structural validation of parity reports checks internal
 //! metadata, and source replay compares results without retaining its receipt.
 //! Neither operation upgrades an approximate report into an exact proof.
 //! All queries borrow the ring. Native rational area sums use constant
@@ -31,7 +32,45 @@ use crate::real::{add_ref, mul_ref, sub_ref};
 use crate::resolve::{resolve_real_sign, signed_term_filter_iter};
 use hyperreal::{Rational, Real, ZeroKnowledge};
 
+/// Independent shoelace and turn decisions plus structural edge counts.
+///
+/// Produced by [`RingView::report`]. Each decision carries its own certainty
+/// and stage or the reason it stopped. A caller using both must consume both
+/// receipts. The counts only describe structural zero knowledge. The report
+/// neither binds the source nor establishes simplicity or material side.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Ring2Report {
+    /// Raw position count, including any explicit closing vertices.
+    pub vertex_count: usize,
+    /// Cyclic edges with two structurally zero coordinate differences.
+    pub known_degenerate_edges: usize,
+    /// Edges with one structurally zero and one known nonzero difference.
+    pub known_axis_aligned_edges: usize,
+    /// Edges with at least one unresolved coordinate difference.
+    pub unknown_edge_zero_status: usize,
+    /// Sign of the algebraic shoelace sum, including any storage failure.
+    pub signed_area: PredicateOutcome<Sign>,
+    /// Local consistency of visited turns, including zero-turn receipts.
+    pub convexity: PredicateOutcome<RingConvexity>,
+}
+
+impl Ring2Report {
+    /// Drop both receipts for the original summary APIs only.
+    fn into_facts(self) -> Ring2Facts {
+        Ring2Facts {
+            vertex_count: self.vertex_count,
+            known_degenerate_edges: self.known_degenerate_edges,
+            known_axis_aligned_edges: self.known_axis_aligned_edges,
+            unknown_edge_zero_status: self.unknown_edge_zero_status,
+            signed_area: self.signed_area.value(),
+            convexity: self.convexity.value().unwrap_or(RingConvexity::Unknown),
+        }
+    }
+}
+
 /// Structural edge counts and policy-decided summaries for one cyclic ring.
+///
+/// Use [`RingView::report`] to retain each decision and its qualification.
 ///
 /// These facts are summaries over exact `Real` coordinates. They are
 /// useful for algorithm selection, but they are not topology certificates:
@@ -250,10 +289,25 @@ impl RingEvenOddReport {
     }
 }
 
-/// Borrow vertices directly or through a validated index slice. Copies
-/// of this view share both slices and preserve every repeated position.
+/// A borrowed planar walk in slice order or validated index order.
+///
+/// Both forms preserve repetitions and close the walk cyclically. Empty,
+/// short and self-intersecting walks are valid inputs. Copying the view
+/// shares the slices without caching any decisions or selecting a policy.
+///
+/// ```
+/// use hyperlimit::{Point2, PredicateOutcome, PredicatePolicy, RingView, Sign};
+/// let points = [Point2::new(0.into(), 0.into()), Point2::new(3.into(), 0.into()),
+///               Point2::new(0.into(), 2.into())];
+/// let ring = RingView::indexed(&points, &[2, 1, 0]).unwrap();
+/// let report = ring.report(PredicatePolicy::STRICT);
+/// assert!(matches!(report.signed_area, PredicateOutcome::Decided {
+///     value: Sign::Negative, certainty: hyperlimit::Certainty::Exact, ..
+/// }));
+/// assert_eq!(report.convexity, ring.turns(PredicatePolicy::STRICT));
+/// ```
 #[derive(Clone, Copy)]
-struct RingView<'a> {
+pub struct RingView<'a> {
     /// Coordinate storage, which may contain unused vertices.
     points: &'a [Point2],
     /// Positions in cyclic order, or the entire coordinate slice when absent.
@@ -262,11 +316,131 @@ struct RingView<'a> {
 
 impl<'a> RingView<'a> {
     /// Visit the entire slice in its original order.
-    fn direct(points: &'a [Point2]) -> Self {
+    pub fn direct(points: &'a [Point2]) -> Self {
         Self {
             points,
             indices: None,
         }
+    }
+
+    /// Visit only the supplied indices, in order. Return `None` on any
+    /// out-of-range index, even for a walk too short to have a turn.
+    pub fn indexed(points: &'a [Point2], indices: &'a [usize]) -> Option<Self> {
+        Self::checked(points, Some(indices))
+    }
+
+    /// Classify local turn consistency without computing area or edge counts.
+    ///
+    /// Omit one structurally equal closing vertex. Fewer than three remaining
+    /// positions give exact structural degeneracy. Otherwise visit cyclic
+    /// triples starting at the first position. Stop on the first unknown or
+    /// once both nonzero signs occur. Zero turns count toward the weakest
+    /// certainty and highest stage even though they supply no direction.
+    /// All zero turns give degeneracy. Uniform turns do not prove simplicity.
+    ///
+    /// Unresolved orientations return [`PredicateOutcome::Unknown`] with
+    /// their reason and stage, never a decided [`RingConvexity::Unknown`].
+    /// The scan uses constant state. Scalar operations can allocate and
+    /// have no cumulative work or memory limit here.
+    pub fn turns(self, policy: PredicatePolicy) -> PredicateOutcome<RingConvexity> {
+        let len = open_ring_len(self);
+        if len < 3 {
+            return PredicateOutcome::decided(
+                RingConvexity::Degenerate,
+                Certainty::Exact,
+                Escalation::Structural,
+            );
+        }
+
+        let mut trace = DecisionTrace::default();
+        let mut saw_positive = false;
+        let mut saw_negative = false;
+        let mut previous = self.vertex(len - 1);
+        for (current, next) in self.edges(len) {
+            let sign = match decided(
+                orient2d_with_policy(previous, current, next, policy),
+                &mut trace,
+            ) {
+                Ok(sign) => sign,
+                Err(unknown) => return unknown.into_outcome(),
+            };
+
+            match sign {
+                Sign::Positive => saw_positive = true,
+                Sign::Negative => saw_negative = true,
+                Sign::Zero => {}
+            }
+
+            if saw_positive && saw_negative {
+                return PredicateOutcome::decided(
+                    RingConvexity::MixedTurns,
+                    trace.certainty,
+                    trace.stage,
+                );
+            }
+            previous = current;
+        }
+
+        let value = if saw_positive || saw_negative {
+            RingConvexity::LocallyConvex
+        } else {
+            RingConvexity::Degenerate
+        };
+        PredicateOutcome::decided(value, trace.certainty, trace.stage)
+    }
+
+    /// Evaluate area, then local turns, then structural edge counts.
+    ///
+    /// A refused symbolic area buffer leaves the area unknown with
+    /// [`RefinementNeed::StorageUnavailable`]. Turns and counts are still
+    /// evaluated independently. Counts use all raw edges, including a
+    /// repeated closing vertex, and are zero below two positions. A known
+    /// diagonal contributes to none of the three counters.
+    ///
+    /// The scans borrow the vertices. Scalar work, limb storage
+    /// and symbolic expressions can grow without a local budget. Only the
+    /// symbolic area table has a checked reservation.
+    pub fn report(self, policy: PredicatePolicy) -> Ring2Report {
+        let mut facts = Ring2Report {
+            vertex_count: self.len(),
+            known_degenerate_edges: 0,
+            known_axis_aligned_edges: 0,
+            unknown_edge_zero_status: 0,
+            signed_area: ring_area_sign_view(self, policy),
+            convexity: self.turns(policy),
+        };
+
+        if self.len() < 2 {
+            return facts;
+        }
+
+        for (current, next) in self.edges(self.len()) {
+            let dx = sub_ref(&next.x, &current.x);
+            let dy = sub_ref(&next.y, &current.y);
+
+            match (dx.structural_facts().zero, dy.structural_facts().zero) {
+                (ZeroKnowledge::Zero, ZeroKnowledge::Zero) => facts.known_degenerate_edges += 1,
+                (ZeroKnowledge::Zero, ZeroKnowledge::NonZero)
+                | (ZeroKnowledge::NonZero, ZeroKnowledge::Zero) => {
+                    facts.known_axis_aligned_edges += 1;
+                }
+                (ZeroKnowledge::Unknown, _) | (_, ZeroKnowledge::Unknown) => {
+                    facts.unknown_edge_zero_status += 1;
+                }
+                (ZeroKnowledge::NonZero, ZeroKnowledge::NonZero) => {}
+            }
+        }
+
+        facts
+    }
+
+    /// Visit the cyclic edges of a prefix of the walk. Turn scans can
+    /// omit one closing vertex while edge counts use every position.
+    fn edges(self, len: usize) -> impl Iterator<Item = (&'a Point2, &'a Point2)> {
+        (0..len).map(move |i| {
+            let next = if i + 1 == len { 0 } else { i + 1 };
+            (self.vertex(i), self.vertex(next))
+        })
     }
 
     /// Reject the first invalid reference before any geometric shortcut.
@@ -295,7 +469,7 @@ impl<'a> RingView<'a> {
 /// counts but omits one structurally equal closing vertex from the turn scan.
 /// The returned area/turn fields discard decision receipts; see [`Ring2Facts`].
 pub fn ring2_facts_with_policy(points: &[Point2], policy: PredicatePolicy) -> Ring2Facts {
-    ring2_facts_view(RingView::direct(points), policy)
+    RingView::direct(points).report(policy).into_facts()
 }
 
 /// Build structural facts for an indexed closed polygonal ring with an explicit
@@ -307,50 +481,7 @@ pub fn indexed_ring2_facts_with_policy(
     ring: &[usize],
     policy: PredicatePolicy,
 ) -> Option<Ring2Facts> {
-    Some(ring2_facts_view(
-        RingView::checked(points, Some(ring))?,
-        policy,
-    ))
-}
-
-/// Builds summaries before scanning raw cyclic edge differences for structural zeros.
-/// Area is projected with `.value()` and turns return a bare enum, losing their
-/// qualification. Fewer than two vertices has no counted edges; unknown-zero
-/// status is distinct from degenerate, axis-aligned and known diagonal edges.
-fn ring2_facts_view(points: RingView<'_>, policy: PredicatePolicy) -> Ring2Facts {
-    let mut facts = Ring2Facts {
-        vertex_count: points.len(),
-        known_degenerate_edges: 0,
-        known_axis_aligned_edges: 0,
-        unknown_edge_zero_status: 0,
-        signed_area: ring_area_sign_view(points, policy).value(),
-        convexity: ring_convexity_view(points, policy),
-    };
-
-    if points.len() < 2 {
-        return facts;
-    }
-
-    for index in 0..points.len() {
-        let current = points.vertex(index);
-        let next = points.vertex((index + 1) % points.len());
-        let dx = sub_ref(&next.x, &current.x);
-        let dy = sub_ref(&next.y, &current.y);
-
-        match (dx.structural_facts().zero, dy.structural_facts().zero) {
-            (ZeroKnowledge::Zero, ZeroKnowledge::Zero) => facts.known_degenerate_edges += 1,
-            (ZeroKnowledge::Zero, ZeroKnowledge::NonZero)
-            | (ZeroKnowledge::NonZero, ZeroKnowledge::Zero) => {
-                facts.known_axis_aligned_edges += 1;
-            }
-            (ZeroKnowledge::Unknown, _) | (_, ZeroKnowledge::Unknown) => {
-                facts.unknown_edge_zero_status += 1;
-            }
-            (ZeroKnowledge::NonZero, ZeroKnowledge::NonZero) => {}
-        }
-    }
-
-    facts
+    Some(RingView::indexed(points, ring)?.report(policy).into_facts())
 }
 
 /// Classify local turn consistency for a closed polygonal ring with a policy.
@@ -360,23 +491,29 @@ fn ring2_facts_view(points: RingView<'_>, policy: PredicatePolicy) -> Ring2Facts
 /// or fewer than three effective vertices gives Degenerate. This is not a
 /// simplicity or global convexity test. Child certainty/stage is discarded,
 /// so approximate-policy labels are not unqualified geometric proofs.
+/// Use [`RingView::turns`] for a qualified decision.
 pub fn ring_convexity_with_policy(points: &[Point2], policy: PredicatePolicy) -> RingConvexity {
-    ring_convexity_view(RingView::direct(points), policy)
+    RingView::direct(points)
+        .turns(policy)
+        .value()
+        .unwrap_or(RingConvexity::Unknown)
 }
 
 /// Classify local turn consistency for an indexed closed polygonal ring with a
 /// policy.
 /// None means an invalid vertex index; Some may contain RingConvexity::Unknown.
-/// Valid indices preserve the bare enum's loss of child certainty receipts.
+/// Use [`RingView::indexed`] and [`RingView::turns`] to keep the receipt.
 pub fn indexed_ring_convexity_with_policy(
     points: &[Point2],
     ring: &[usize],
     policy: PredicatePolicy,
 ) -> Option<RingConvexity> {
-    Some(ring_convexity_view(
-        RingView::checked(points, Some(ring))?,
-        policy,
-    ))
+    Some(
+        RingView::indexed(points, ring)?
+            .turns(policy)
+            .value()
+            .unwrap_or(RingConvexity::Unknown),
+    )
 }
 
 /// Return the sign of twice the signed area of a closed polygonal ring.
@@ -834,43 +971,6 @@ fn validate_even_odd_edge_report(
     }
 }
 
-/// Summarizes local turn signs, stopping on Unknown or both nonzero sign classes.
-/// Drops orientation receipts via `.value()`; zero-only/short rings are Degenerate.
-/// It does not test simplicity, and a terminal-qualified sign loses its receipt.
-fn ring_convexity_view(points: RingView<'_>, policy: PredicatePolicy) -> RingConvexity {
-    let len = open_ring_len(points);
-    if len < 3 {
-        return RingConvexity::Degenerate;
-    }
-
-    let mut saw_positive = false;
-    let mut saw_negative = false;
-    for index in 0..len {
-        let previous = points.vertex((index + len - 1) % len);
-        let current = points.vertex(index);
-        let next = points.vertex((index + 1) % len);
-        let Some(sign) = orient2d_with_policy(previous, current, next, policy).value() else {
-            return RingConvexity::Unknown;
-        };
-
-        match sign {
-            Sign::Positive => saw_positive = true,
-            Sign::Negative => saw_negative = true,
-            Sign::Zero => {}
-        }
-
-        if saw_positive && saw_negative {
-            return RingConvexity::MixedTurns;
-        }
-    }
-
-    if saw_positive || saw_negative {
-        RingConvexity::LocallyConvex
-    } else {
-        RingConvexity::Degenerate
-    }
-}
-
 /// Omits one final vertex only when it is structurally equal to the first.
 /// Uses point PartialEq, not policy-decided mathematical coordinate equality;
 /// no interior duplicates or additional repeated closing vertices are removed.
@@ -1303,6 +1403,169 @@ mod tests {
             ring_convexity_with_policy(&unresolved, PredicatePolicy::STRICT),
             RingConvexity::Unknown
         );
+    }
+
+    /// The five-site rectangle has one collinear triple. Only that
+    /// orientation depends on an unresolved zero. Its qualification must
+    /// survive later exact turns, including an early mixed-turn exit.
+    #[test]
+    fn turn_receipts_include_zero_turns_and_remain_separate_from_area() {
+        let mut points = vec![
+            p2(0, 0),
+            p2(1, 0),
+            Point2::new(2.into(), terminal_zero()),
+            p2(2, 2),
+            p2(0, 2),
+        ];
+        let strict = PredicatePolicy::STRICT;
+        let unresolved =
+            PredicateOutcome::unknown(RefinementNeed::RealRefinement, Escalation::Undecided);
+        for (len, expected) in [
+            (5, RingConvexity::LocallyConvex),
+            (6, RingConvexity::MixedTurns),
+        ] {
+            if len == 6 {
+                points.insert(3, p2(1, 1));
+            }
+            let ids: Vec<_> = (0..len).collect();
+            for view in [
+                RingView::direct(&points),
+                RingView::indexed(&points, &ids).unwrap(),
+            ] {
+                let report = view.report(strict);
+                assert!(matches!(
+                    report.signed_area,
+                    PredicateOutcome::Decided {
+                        value: Sign::Positive,
+                        certainty: Certainty::Exact,
+                        ..
+                    }
+                ));
+                assert_eq!(report.convexity, unresolved);
+                let qualified = view.report(APPROX);
+                assert_eq!(qualified.signed_area, report.signed_area);
+                assert_eq!(
+                    qualified.convexity,
+                    PredicateOutcome::decided(
+                        expected,
+                        Certainty::Approximate,
+                        Escalation::Refined
+                    )
+                );
+                assert_eq!(view.turns(APPROX), qualified.convexity);
+                assert_eq!(view.turns(strict), unresolved);
+                assert_eq!(view.report(strict), report);
+            }
+        }
+        // Restricting to the first three sites makes both decisions
+        // depend on the same unresolved identity.
+        let view = RingView::direct(&points[..3]);
+        assert_eq!(
+            view.report(strict).signed_area,
+            PredicateOutcome::unknown(RefinementNeed::RealRefinement, Escalation::Undecided)
+        );
+        let report = view.report(APPROX);
+        assert_eq!(
+            report.signed_area,
+            PredicateOutcome::decided(Sign::Zero, Certainty::Approximate, Escalation::Refined)
+        );
+        assert_eq!(
+            report.convexity,
+            PredicateOutcome::decided(
+                RingConvexity::Degenerate,
+                Certainty::Approximate,
+                Escalation::Refined
+            )
+        );
+    }
+
+    /// A reversed explicitly closed square has four negative turns and
+    /// one collapsed edge. Invalid and short walks have distinct contracts.
+    #[test]
+    fn indexed_report_preserves_raw_counts_and_effective_turns() {
+        let points = [p2(0, 0), p2(2, 0), p2(2, 2), p2(0, 2)];
+        assert!(RingView::indexed(&points, &[0, 4]).is_none());
+        for policy in [PredicatePolicy::STRICT, APPROX] {
+            let short = RingView::indexed(&points, &[0, 1, 0]).unwrap();
+            assert_eq!(
+                short.turns(policy),
+                PredicateOutcome::decided(
+                    RingConvexity::Degenerate,
+                    Certainty::Exact,
+                    Escalation::Structural
+                )
+            );
+            let view = RingView::indexed(&points, &[0, 3, 2, 1, 0]).unwrap();
+            let expected = Ring2Report {
+                vertex_count: 5,
+                known_degenerate_edges: 1,
+                known_axis_aligned_edges: 4,
+                unknown_edge_zero_status: 0,
+                signed_area: PredicateOutcome::decided(
+                    Sign::Negative,
+                    Certainty::Exact,
+                    Escalation::Exact,
+                ),
+                convexity: PredicateOutcome::decided(
+                    RingConvexity::LocallyConvex,
+                    Certainty::Exact,
+                    Escalation::Exact,
+                ),
+            };
+            assert_eq!(view.report(policy), expected);
+            #[cfg(feature = "dispatch-trace")]
+            {
+                use hyperreal::dispatch_trace as trace;
+                trace::reset();
+                assert_eq!(trace::with_recording(|| view.report(policy)), expected);
+                let rows = trace::take_trace();
+                assert_eq!(
+                    rows.path_count("hyperlimit", "orient2d", "certified-real-det2-filter"),
+                    4
+                );
+                assert_eq!(rows.path_count("hyperlimit", "real_op", "sub-ref"), 10);
+                assert_eq!(rows.layer_count("hyperlimit"), 14);
+                assert_eq!(
+                    rows.path_count("rational", "product_sum_ordering_slice", "word-sized"),
+                    1
+                );
+            }
+        }
+    }
+
+    /// Two opposing turns suffice before reaching a later symbolic zero.
+    /// The unvisited triple would block strict classification if scanned.
+    #[test]
+    fn mixed_turns_stop_before_an_unresolved_suffix() {
+        let points = [
+            p2(0, 0),
+            p2(1, 0),
+            p2(2, -1),
+            p2(3, 0),
+            Point2::new(4.into(), terminal_zero()),
+            p2(5, 0),
+            p2(0, 2),
+        ];
+        assert!(matches!(
+            crate::orient2(&points[3], &points[4], &points[5], PredicatePolicy::STRICT),
+            PredicateOutcome::Unknown { .. }
+        ));
+        for policy in [PredicatePolicy::STRICT, APPROX] {
+            let run = || RingView::direct(&points).turns(policy);
+            let expected = PredicateOutcome::decided(
+                RingConvexity::MixedTurns,
+                Certainty::Exact,
+                Escalation::Exact,
+            );
+            assert_eq!(run(), expected);
+            #[cfg(feature = "dispatch-trace")]
+            {
+                use hyperreal::dispatch_trace as trace;
+                trace::reset();
+                assert_eq!(trace::with_recording(run), expected);
+                assert_eq!(trace::take_trace().layer_count("hyperlimit"), 2);
+            }
+        }
     }
 
     #[test]

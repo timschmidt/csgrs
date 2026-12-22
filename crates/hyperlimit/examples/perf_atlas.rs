@@ -54,8 +54,7 @@ use hyperlimit::{
     incircle2_evidence, incircle2_with_evidence, insphere_d, insphere3, insphere3_evidence,
     insphere3_with_evidence, intersect_segment_with_plane, intersect_supporting_lines2,
     intersect_three_planes, line2_orientation, orient_d, orient2, orient2_batch, orient3,
-    oriented_plane3_evidence, reciprocal_real, ring_area_sign, ring_convexity,
-    support_dop3_from_points,
+    oriented_plane3_evidence, reciprocal_real, ring_area_sign, support_dop3_from_points,
 };
 #[cfg(feature = "parallel")]
 use hyperlimit::{insphere3_batch_parallel, orient2_batch_parallel};
@@ -85,6 +84,15 @@ enum Staged<T> {
         /// Explanation displayed for this point.
         &'static str,
     ),
+    /// A decided predicate failed the expected geometry check.
+    Unexpected {
+        /// Which expected property the result contradicts.
+        reason: &'static str,
+        /// Qualification of the unexpected decision.
+        certainty: Certainty,
+        /// Highest stage used for that decision.
+        stage: Escalation,
+    },
     /// Scalar construction failed before it could return a predicate outcome.
     ScalarError(
         /// Native scalar failure, such as division by zero.
@@ -151,6 +159,11 @@ impl<T> Outcome for Staged<T> {
             Self::Predicate(PredicateOutcome::Unknown { needed, stage }) => {
                 Some(format!("{needed:?} at {stage:?}"))
             }
+            Self::Unexpected {
+                reason,
+                certainty,
+                stage,
+            } => Some(format!("{reason} ({certainty:?} at {stage:?})")),
             Self::Missed(reason) => Some((*reason).to_owned()),
             Self::ScalarError(error) => Some(format!("{error:?}")),
             _ => None,
@@ -159,12 +172,14 @@ impl<T> Outcome for Staged<T> {
 
     /// Count one predicate and its stopping stage. Unstaged calls supply no predicate depth.
     fn shape(&self) -> Option<perf_atlas::Shape> {
-        let Self::Predicate(outcome) = self else {
-            return None;
+        let stage = match self {
+            Self::Predicate(outcome) => outcome_stage(outcome),
+            Self::Unexpected { stage, .. } => *stage,
+            _ => return None,
         };
         Some(perf_atlas::Shape {
             nodes: 1,
-            depth: stage_depth(outcome_stage(outcome)),
+            depth: stage_depth(stage),
             bits: 0,
         })
     }
@@ -3740,11 +3755,39 @@ fn convex_planes(kind: Kind, n: usize, rng: &mut Rng) -> In3 {
     })
 }
 
+/// Require consistent nonzero local turns, allowing collinear sites.
+/// Keep the receipt on success, explain an unexpected classification
+/// with its qualification, and forward the first unresolved orientation.
+fn measured_ring_convexity(ring: &[Point2], policy: PredicatePolicy) -> Staged<()> {
+    use hyperlimit::RingConvexity;
+    let outcome = hyperlimit::RingView::direct(ring).turns(policy);
+    let PredicateOutcome::Decided {
+        value,
+        certainty,
+        stage,
+    } = outcome
+    else {
+        return outcome.decided();
+    };
+    let reason = match value {
+        RingConvexity::LocallyConvex => return outcome.decided(),
+        RingConvexity::Degenerate => "degenerate ring",
+        RingConvexity::MixedTurns => "mixed turns",
+        RingConvexity::Unknown => unreachable!("unresolved turns carry a refinement need"),
+    };
+    Staged::Unexpected {
+        reason,
+        certainty,
+        stage,
+    }
+}
+
 /// Register ring, halfspace, and support-envelope size sweeps for F64, Rational, and Transcendental.
 ///
 /// Four ring operations use powers of two from 4 to 16384 vertices. Area sign and
 /// both membership rows check only decision presence; ring_convexity alone checks
-/// LocallyConvex. Each row gets its own label/operation-derived input stream, not
+/// LocallyConvex. All four preserve decision certainty and escalation.
+/// Each row gets its own label/operation-derived input stream, not
 /// one shared polygon. Rounded-lattice geometry is authoritative, and no independent
 /// exact convexity, containment, area, or analytic-circle fidelity test is made.
 ///
@@ -3773,13 +3816,8 @@ fn polygons(atlas: &mut Atlas) {
         ),
         (
             "ring_convexity",
-            "Local convexity of the same n-gon (one orientation per vertex).",
-            |ring, _, pol| match ring_convexity(ring, pol) {
-                hyperlimit::RingConvexity::LocallyConvex => Staged::Plain(()),
-                hyperlimit::RingConvexity::Degenerate => Staged::Missed("degenerate ring"),
-                hyperlimit::RingConvexity::MixedTurns => Staged::Missed("mixed turns"),
-                hyperlimit::RingConvexity::Unknown => Staged::Missed("unknown convexity"),
-            },
+            "Local turn consistency of a rounded lattice ring, stopping on mixed or unresolved turns.",
+            |ring, _, pol| measured_ring_convexity(ring, pol),
         ),
         (
             "classify_point_ring_even_odd",

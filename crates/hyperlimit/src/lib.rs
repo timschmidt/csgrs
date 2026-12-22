@@ -820,6 +820,9 @@ pub use predicates::order::reciprocal_real_with_policy as reciprocal_real;
 /// Summarizes cyclic edge structure alongside area and turn information.
 ///
 pub use predicates::ring::Ring2Facts;
+/// Separates shoelace and local turn outcomes from structural counts.
+///
+pub use predicates::ring::Ring2Report;
 /// Records boundary and crossing decisions for one visited ring edge.
 ///
 pub use predicates::ring::RingEvenOddEdgeReport;
@@ -829,6 +832,9 @@ pub use predicates::ring::RingEvenOddReport;
 /// Identifies inconsistent parity metadata or a mismatch on source replay.
 ///
 pub use predicates::ring::RingEvenOddValidationError;
+/// Borrows a cyclic walk for qualified turn decisions and structural reports.
+///
+pub use predicates::ring::RingView;
 /// Checks indices before retaining the edge decisions for a parity query.
 ///
 pub use predicates::ring::classify_point_indexed_ring_even_odd_report_with_policy as classify_point_indexed_ring_even_odd_report;
