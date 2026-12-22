@@ -120,10 +120,26 @@ impl<'a> RingRecognition<'a> {
             matches!(
                 self.atoms[usize::from(id)].internal.approximation,
                 Approximation::PrescaledSin(_)
-            )
+            ) || matches!(self.rational_trig_coordinate(id), Some((true, _)))
         };
         let sine = is_sine(id);
         let exchanged = sine != is_sine(previous);
+        if let (Some((_, a)), Some((_, b))) = (
+            self.rational_trig_coordinate(id),
+            self.rational_trig_coordinate(previous),
+        ) {
+            // Two rational angles can differ or sum to kπ/2 only at k = 0.
+            // Compare magnitudes directly so an unsuccessful subtraction
+            // cannot exceed the coefficient cap before a matching sum.
+            if exchanged || !a.compare_magnitude(b).is_eq() {
+                return None;
+            }
+            return Some(if sine && a.sign() != b.sign() {
+                Rational::from(-1)
+            } else {
+                Rational::one()
+            });
+        }
         for reflected in [false, true] {
             self.charge()?;
             let offset = if reflected {
@@ -167,44 +183,87 @@ impl<'a> RingRecognition<'a> {
         None
     }
 
-    /// After direct projection declines, consume the ordinary congruence
-    /// attempt's admitted argument table. Each signed replacement refers
-    /// to an earlier atom and has denominator one. The triangular reducer
-    /// applies it to both sides of the quotient under the original divisor
-    /// guards. Scans, arithmetic and substitution share the remaining work.
-    /// Discard local state on refusal, including any partial matches.
-    fn project_quarter_turns(&mut self, value: RingQuotient) -> Option<Rational> {
-        let arguments = self.trig_arguments.take()?;
-        if arguments.len() < 2 {
-            return None;
+    /// Return the coordinate kind (true for sine) and its rational angle
+    /// in radians. Complement kernels store r, so cos(π/2 − r) belongs
+    /// with sin(r) and sin(π/2 − r) with cos(r). Any outer sign remains
+    /// in the polynomial. The caller checks coefficient size before use.
+    fn rational_trig_coordinate(&self, index: u8) -> Option<(bool, &Rational)> {
+        match &self.atoms[usize::from(index)].internal.approximation {
+            Approximation::PrescaledSinRational(r)
+            | Approximation::SinLargeRational(r)
+            | Approximation::PrescaledCosHalfPiMinusRational(r) => Some((true, r)),
+            Approximation::PrescaledCosRational(r)
+            | Approximation::CosLargeRational(r)
+            | Approximation::PrescaledSinHalfPiMinusRational(r) => Some((false, r)),
+            _ => None,
         }
-        // Expansion is complete. The argument table and output own all
-        // quotients needed by the proof, including their original guards.
+    }
+
+    /// After direct projection declines, try signed quarter turns between
+    /// admitted argument quotients. Only after that attempt declines, spend
+    /// remaining work on pairs involving specialized rational leaves. Include
+    /// mixed pairs because a reflected angle can use a different kernel.
+    ///
+    /// Keep IDs in ascending order. Each replacement names an earlier atom,
+    /// so both quotient sides can be reduced under the original divisor
+    /// guards. Neither pass changes the stored recipes. Discard local state
+    /// on refusal, including any partial matches.
+    fn project_quarter_turns(&mut self, mut value: RingQuotient) -> Option<Rational> {
+        let mut arguments = self.trig_arguments.take()?;
+        // Expansion is complete. All original denominator guards still apply.
         self.quotients = Default::default();
-        for (i, current) in arguments.iter().enumerate().skip(1) {
-            for previous in &arguments[..i] {
-                self.charge()?;
-                let Some(scale) = self.quarter_turn_scale(current, previous) else {
-                    continue;
-                };
-                self.relations.resize(self.atoms.len(), None);
-                self.relations[usize::from(current.0)] = Some(NativeRingRelation {
-                    power: 1,
-                    value: RingQuotient::polynomial(RingPolynomial {
-                        terms: vec![(vec![previous.0], scale)],
-                    }),
-                    root_sign: None,
-                });
-                self.trig_congruence_used = true;
-                break;
+        for include_rationals in [false, true] {
+            if include_rationals {
+                let original = arguments.len();
+                for index in 0..self.atoms.len() {
+                    self.charge()?;
+                    let id = index as u8;
+                    if let Some((_, angle)) = self.rational_trig_coordinate(id)
+                        && Self::coefficient_fits(angle)
+                    {
+                        let constant = Self::constant(angle.clone())?;
+                        arguments.push((id, RingQuotient::polynomial(constant)));
+                    }
+                }
+                if arguments.len() == original {
+                    return None;
+                }
+                // At most MAX_ATOMS entries, one per admitted coordinate.
+                arguments.sort_unstable_by_key(|(id, _)| *id);
+            }
+            for (i, current) in arguments.iter().enumerate().skip(1) {
+                for previous in &arguments[..i] {
+                    self.charge()?;
+                    if include_rationals
+                        && self.rational_trig_coordinate(current.0).is_none()
+                        && self.rational_trig_coordinate(previous.0).is_none()
+                    {
+                        continue;
+                    }
+                    let Some(scale) = self.quarter_turn_scale(current, previous) else {
+                        continue;
+                    };
+                    self.relations.resize(self.atoms.len(), None);
+                    self.relations[usize::from(current.0)] = Some(NativeRingRelation {
+                        power: 1,
+                        value: RingQuotient::polynomial(RingPolynomial {
+                            terms: vec![(vec![previous.0], scale)],
+                        }),
+                        root_sign: None,
+                    });
+                    self.trig_congruence_used = true;
+                    break;
+                }
+            }
+            if !self.relations.is_empty() {
+                value = self.reduce_native_relations(value)?;
+                if let Some(result) = self.project_quotient(&value) {
+                    return Some(result);
+                }
+                self.relations.clear();
             }
         }
-        if self.relations.is_empty() {
-            return None;
-        }
-        drop(arguments);
-        let reduced = self.reduce_native_relations(value)?;
-        self.project_quotient(&reduced)
+        None
     }
 }
 

@@ -2652,7 +2652,15 @@ impl Real {
         Some((orientation, Self::irrational_from_computable(argument)))
     }
 
-    /// The sine of this Real.
+    /// Return the sine of this angle in radians.
+    ///
+    /// Preserve recognized exact values and inverse identities. An integer
+    /// multiple of π plus a rational residual can use the residual directly,
+    /// with a sign change for an odd multiple. Reflection about zero negates sine.
+    /// Rational radian inputs can retain a specialized computable expression.
+    /// [Exact projection](Self::exact_rational_normal_form) can prove selected
+    /// angle identities within its work limits. Other expressions may still
+    /// need refinement and equality can remain undecided.
     pub fn sin(self) -> Real {
         if self.definitely_zero() {
             crate::trace_dispatch!("real", "sin", "exact-zero");
@@ -2760,7 +2768,15 @@ impl Real {
         (self * Self::pi()).sin()
     }
 
-    /// The cosine of this Real.
+    /// Return the cosine of this angle in radians.
+    ///
+    /// Preserve recognized exact values and inverse identities. An integer
+    /// multiple of π plus a rational residual can use the residual directly,
+    /// with a sign change for an odd multiple. Reflection about zero preserves cosine.
+    /// Rational radian inputs can retain a specialized computable expression.
+    /// [Exact projection](Self::exact_rational_normal_form) can prove selected
+    /// angle identities within its work limits. Other expressions may still
+    /// need refinement and equality can remain undecided.
     pub fn cos(self) -> Real {
         if self.definitely_zero() {
             crate::trace_dispatch!("real", "cos", "exact-zero-one");

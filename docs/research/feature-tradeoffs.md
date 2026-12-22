@@ -14,6 +14,28 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Rational angle reflections (22 December 2026)
+
+Keep the [signed projection](rustdoc-audit.md#rational-angle-reflections-22-december-2026).
+It completes strict checks for the mirrored latitude fixtures and
+preserves compact rational angle kernels. Relative to `8b3b66f07`,
+linked text in the x86-64 Linux development probe grew by 16,660
+bytes (3,046,802 to 3,063,462). Shipped image sizes were unmeasured.
+
+On three repetitions after startup, both revisions certified the
+two coordinates at τ − 1 using three allocations, 152 requested
+bytes, 144 peak bytes and no residue. At τ + t for t = 1/3, 6/7,
+8 and 1 both certified the two coordinates without allocating.
+
+For τ − t at 1/3, 6/7 and 8, only the new proof completed. The two
+comparisons requested 85,169, 97,281 and 108,783 bytes respectively.
+Peak live growth was 2,637, 2,637 and 4,282 bytes. Input objects
+remained live with 576, 576 and 1,200 bytes of growth after dropping
+the results. These figures exclude construction and final input
+destruction. The prior undecided runs provide no comparable completion
+time. Revisit the charged pair scan for many distinct coordinates
+at the next release or change to the recognition limits.
+
 ### Prism cap storage and replay (22 December 2026)
 
 Keep the [checked cap and connector tables](rustdoc-audit.md#prism-cap-storage-and-replay-22-december-2026).

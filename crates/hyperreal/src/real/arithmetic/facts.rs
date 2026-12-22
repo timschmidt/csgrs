@@ -157,6 +157,12 @@ impl Real {
     /// proved for the sum or difference of two admitted arguments can identify
     /// their sine or cosine coordinates up to sign. This uses the same work
     /// allowance and requires the exact coordinate swap and quadrant signs.
+    /// If projection still declines, the same quarter-turn rule can pair
+    /// a small, complementary or deferred large rational kernel with another
+    /// admitted angle. Complementary kernels exchange sine and cosine to use
+    /// their stored rational angle. Two rational arguments can only use the zero turn.
+    /// Equal magnitudes give equal cosines and the relative sign of the
+    /// sines. Coefficient limits and remaining work still apply.
     /// Unresolved pairs remain distinct.
     /// The ordinary relation attempt also admits nonnegative rational square-root radicands
     /// and the built-in `pi * inv_pi = 1` relation. Radicand admission, relation

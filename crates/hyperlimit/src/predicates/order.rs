@@ -662,6 +662,44 @@ mod tests {
         );
     }
 
+    /// Mirrored rational chart angles must agree under either policy,
+    /// while an angular perturbation of 10⁻⁵⁰ changes both coordinates.
+    #[test]
+    fn reflected_rational_angles_retain_exact_receipts() {
+        let gap: Real = "1e-50".parse().unwrap();
+        for policy in [PredicatePolicy::STRICT, APPROX] {
+            for (n, d) in [(1, 3), (-1, 4), (2, 3), (5, 7), (6, 7), (8, 1), (-25, 3)] {
+                let phase = Real::new(Rational::fraction(n, d).unwrap());
+                let angle = Real::tau() - &phase;
+                for (coordinate, expected) in [
+                    (Real::sin as fn(Real) -> Real, -phase.clone().sin()),
+                    (Real::cos, phase.cos()),
+                ] {
+                    let same = coordinate(angle.clone());
+                    let near = coordinate(&angle + &gap);
+                    for request in [policy, PredicatePolicy::STRICT] {
+                        assert!(matches!(
+                            compare_reals_with_policy(&expected, &same, request),
+                            PredicateOutcome::Decided {
+                                value: Ordering::Equal,
+                                certainty: Certainty::Exact,
+                                ..
+                            }
+                        ));
+                        assert!(matches!(
+                            compare_reals_with_policy(&expected, &near, request),
+                            PredicateOutcome::Decided {
+                                value: Ordering::Less | Ordering::Greater,
+                                certainty: Certainty::Exact,
+                                ..
+                            }
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
     /// Compare both coordinates after positive and negative whole turns.
     /// For nonzero algebraic a and δ here, a + δ/2 cannot be a multiple
     /// of π/2, so neither coordinate can coincide after the perturbation.

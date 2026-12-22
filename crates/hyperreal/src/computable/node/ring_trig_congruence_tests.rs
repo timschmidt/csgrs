@@ -281,4 +281,111 @@ mod ring_trig_congruence_tests {
             Some(Rational::zero())
         );
     }
+
+    /// Rational sine is odd and cosine is even. Combine both residues
+    /// with a quarter turn on a separate symbolic argument before division.
+    #[test]
+    fn rational_reflections_compose_with_quarter_turns() {
+        let angle = raw(Approximation::Sqrt(number(2)));
+        let quarter = add(
+            function(false, add(angle.clone(), Computable::pi().shift_right(1))),
+            negate(function(true, angle)),
+        );
+        for r in [Rational::fraction(1, 3).unwrap(), Rational::from(8)] {
+            let sine = add(
+                Computable::sin_rational(-&r),
+                Computable::sin_rational(r.clone()),
+            );
+            let cosine = add(
+                Computable::cos_rational(r.clone()),
+                negate(Computable::cos_rational(-&r)),
+            );
+            let residual = add(add(quarter.clone(), sine), cosine);
+            let value = multiply(
+                add(number(7), residual),
+                raw(Approximation::Inverse(number(3))),
+            );
+            assert_eq!(
+                value.bounded_trig_congruence_rational(),
+                Some(Rational::fraction(7, 3).unwrap())
+            );
+            assert!(value.cached().is_none());
+        }
+    }
+
+    /// A near reflection, a function mismatch, a wrong sign, an oversized
+    /// angle or an unproved inverse cannot publish a zero certificate.
+    #[test]
+    fn rational_reflections_require_exact_matching_leaves() {
+        let r = Rational::fraction(1, 3).unwrap();
+        let gap = Rational::fraction(1, 1_000_000_000_000_u64).unwrap();
+        let huge = Rational::from_bigint(BigInt::one() << 4096_usize);
+        let sine = Computable::sin_rational(r.clone());
+        let reflected = Computable::sin_rational(-&r);
+        for value in [
+            add(sine.clone(), Computable::sin_rational(&gap - &r)),
+            add(sine.clone(), Computable::cos_rational(-&r)),
+            add(sine.clone(), negate(reflected.clone())),
+            add(
+                Computable::sin_rational(-&huge),
+                Computable::sin_rational(huge),
+            ),
+            multiply(add(sine, reflected), raw(Approximation::Inverse(number(0)))),
+        ] {
+            assert_eq!(value.bounded_trig_congruence_rational(), None);
+            assert!(matches!(
+                value.internal.facts.exact_sign(),
+                ExactSignCache::Invalid
+            ));
+        }
+    }
+
+    /// Refuse a spent query and a stopped attempt without poisoning a
+    /// later retry. Only the completed projection may publish a sign.
+    #[test]
+    fn rational_reflections_share_work_and_allow_retry() {
+        let r = Rational::fraction(5, 7).unwrap();
+        let mut value = add(Computable::sin_rational(-&r), Computable::sin_rational(r));
+        let mut recognition = RingRecognition::new(&value);
+        recognition.trig_arguments = Some(Vec::new());
+        let quotient = recognition
+            .expand_quotient(&value, RingRecognition::MAX_DEPTH)
+            .unwrap();
+        recognition.operations_left = 1;
+        assert_eq!(recognition.project_quarter_turns(quotient), None);
+        let signal = Arc::new(AtomicBool::new(true));
+        value.abort(signal.clone());
+        assert_eq!(value.bounded_trig_congruence_rational(), None);
+        assert!(matches!(
+            value.internal.facts.exact_sign(),
+            ExactSignCache::Invalid
+        ));
+        signal.store(false, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(
+            value.bounded_trig_congruence_rational(),
+            Some(Rational::zero())
+        );
+        assert!(matches!(
+            value.internal.facts.exact_sign(),
+            ExactSignCache::Valid(Sign::NoSign)
+        ));
+    }
+
+    /// Opposite angles at the coefficient limit must cancel even though
+    /// subtracting them first would overflow the admitted bit length.
+    #[test]
+    fn rational_reflections_do_not_double_the_boundary_coefficient() {
+        let angle = Rational::from_bigint(BigInt::one() << 4094_usize);
+        assert!(RingRecognition::coefficient_fits(&angle));
+        assert!(!RingRecognition::coefficient_fits(&(&angle + &angle)));
+        let value = add(
+            Computable::sin_rational(-&angle),
+            Computable::sin_rational(angle),
+        );
+        assert_eq!(
+            value.bounded_trig_congruence_rational(),
+            Some(Rational::zero())
+        );
+        assert!(value.cached().is_none());
+    }
 }

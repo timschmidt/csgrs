@@ -11887,8 +11887,8 @@ mod tests {
     /// A native circle and a constant-v trace on these surfaces both have
     /// the form C + A cos(t) + B sin(t) when u = τ − t. Values at 0 and π
     /// determine C and A, then π/2 determines B. Compare those coefficients
-    /// through strict point checks. Direct comparison of sin(τ − t) with
-    /// −sin(t) can remain undecided, so the sample is a separate numerical check.
+    /// through strict point checks. Require the same certificate at the
+    /// non-cardinal sample using the retained rational angle.
     #[track_caller]
     fn assert_mirrored_circle(
         surface: &Surface,
@@ -11940,15 +11940,21 @@ mod tests {
         ] {
             assert_points_equal(&on_surface(&t), &curve.evaluate_real(&t).unwrap());
         }
-        assert_eq!(
+        let actual = on_surface(sample);
+        let expected = curve.evaluate_real(sample).unwrap();
+        assert_points_equal(&actual, &expected);
+        assert!(matches!(
             point3_equal(
-                &on_surface(sample),
-                &curve.evaluate_real(sample).unwrap(),
+                &actual,
+                &expected,
                 hyperlimit::PredicatePolicy::APPROXIMATE_512
-            )
-            .value(),
-            Some(true)
-        );
+            ),
+            PredicateOutcome::Decided {
+                value: true,
+                certainty: hyperlimit::Certainty::Exact | hyperlimit::Certainty::Filtered,
+                ..
+            }
+        ));
     }
 
     /// Check the oriented integral about the conic center on full and partial arcs, invalid bounds and a clipped line.

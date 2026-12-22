@@ -53204,6 +53204,86 @@ Local evidence branch `rustdoc-strict-test-predicates-20261222` at
 `bd5a3a3b011278addf858bc79723cb79e1be95eb` retains `docs/evidence/2026-12-22-strict-test-predicates`
 (139 files, 5,346,892 bytes, digest `e2d8e4ab0dc3d2a46cf700bfa075f209b7ecd84320234e811374b6362182719e`).
 
+## Rational angle reflections (22 December 2026)
+
+**Reproduction.** At `8b3b66f07`, direct strict equality failed at
+the seven [mirrored circle sites](#rational-angle-reflections-and-mirrored-circles-22-december-2026).
+Whole-turn addition worked. After reflection, independent evaluations
+of both coordinates at 1/3, 1/4, 2/3, 5/7 and 6/7 radians were
+undecided. Independent JSON decode also left a rational projection
+unproved. The original geometry checks passed with the explicit
+finite terminal. The scalar probe certified 38 of 80 comparisons.
+
+**Review and proof.** P1–P6, P8–P10, P18–P20 and P35–P37 apply.
+Read the argument admission and signed substitution code and tests in
+`crates/hyperreal/src/computable/node/ring_trig_congruence.rs`
+and `crates/hyperreal/src/computable/node/ring_trig_congruence_tests.rs`,
+plus `crates/hyperreal/tests/periodic_endpoint_congruence.rs`.
+Traced the affected branches in `exp_trig.rs`, primitive constructors,
+the coefficient guard, quotient projection and native reduction.
+Reviewed `Real::sin`, `Real::cos`, integer-π offsets and the normal
+form contract in `real/arithmetic`, Hyperlimit ordering tests and
+HyperBREP's mirrored latitude checks. These are partial source reviews
+outside the three named files.
+
+The ordinary argument table omitted specialized rational kernels.
+Keep its projection first. If it declines, include small, complementary
+and deferred large sine and cosine arguments under the same work and
+coefficient limits. For the stored parameter r, cos(π/2 − r) is sin(r)
+and sin(π/2 − r) is cos(r). Keep outer signs. Two rational angles can
+sum or differ by kπ/2 only for k = 0. Compare magnitudes directly
+and negate sine for opposite signs. This avoids doubling a coefficient
+at the 4,096-bit limit. Mixed pairs use the existing signed permutation
+proof. At eight radians the shifted argument can retain the expression
+2π − 8 while its partner uses a deferred rational node.
+
+Sort at most 32 coordinates by atom ID. Substitute only toward earlier
+IDs on both sides of the admitted quotient, preserving original inverse
+guards. The extra scan and pair comparisons use the remaining work.
+A decline gives no sign. Keep the exact root publication and final
+cancellation check. No recipe, wire format or public signature changed.
+These caps do not bound total bytes or the cost of rational internals.
+
+**Regressions.** Keep a mixed 7/3 result, false matches, a zero
+divisor, oversized and boundary coefficients, spent work, cancellation,
+retry, one dispatch event, both comparison directions after replay
+and an exact 10⁻¹² residual. Check the non-cardinal surface points
+under strict and approximate policies with certified receipts.
+The initial specialized proof missed the eight-radian chart. The
+next version missed eight of 216 signed quarter-turn coordinates
+because one radian used complementary nodes. The final probes certified
+all 80 original comparisons and all 288 coordinates on the expanded
+grid. All 288 perturbations of 10⁻⁵⁰ radians remained distinct.
+See the [tradeoff record](feature-tradeoffs.md#rational-angle-reflections-22-december-2026).
+
+**Checks.** With all features the native library suites passed 1,167
+Hyperreal, 277 Hyperlimit and 664 HyperBREP tests. Three existing
+multi-billion-bit allocation tests were ignored. Passed 66 integration
+tests across eight harnesses, 57 doctests, 18 focused release
+tests, affected Clippy, formatting and diff checks. WASI passed 13
+HyperBREP tests, one Hyperlimit test and six replay tests. Hyperreal's
+standard WASI test build was blocked by wait-timeout and Criterion's
+Rayon dependency. Compiled the replay source directly against the
+WASI libraries. Hyperreal's unit harness ran on the native host.
+Full workflows were waived.
+
+All-feature public and private library Rustdoc built with warnings
+denied. Link checks passed across 1,200 public pages. Ordinary HTML
+passed 885 public and 2,303 private derived method checks. Hidden
+builds still lack inline prose on 51, 78 and 61 compiler-generated
+`Eq::assert_fields_are_eq` methods respectively. Verified all 190
+supplementary notes and exact link targets. The three expanded library
+harnesses and the replay harness matched 2,117 documented tests.
+Of 1,197 parsed declarations in the edited files, 1,153 have direct
+literal documentation and the other 44 resolve to file prose. Repository
+inventory found 99,250 of 101,001 direct and all 1,247 block locals
+documented. No new unresolved declaration appeared. Semantic review
+of other files and configurations remains open.
+
+Local evidence branch `rustdoc-rational-angle-reflections-20261222` at
+`27157384dea81d04691f67a230b99c9219cdc44b` retains `docs/evidence/2026-12-22-rational-angle-reflections`
+(126 files, 3,284,302 bytes, digest `c0151f4bac06905b2d51afc0755955be09cbfd537570cc477212b5e172e9efa6`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -53222,9 +53302,8 @@ reflected spheres and spline patches across linked clients.
 Separate construction
 from measurement and classification for the cylinder, frustum
 and torus timings.
-Trace strict comparisons of mirrored longitude through Hyperreal's
-trigonometric reductions. Check that a certified angular relation can
-survive a non-cardinal chart lift without relying on a finite terminal.
+Measure the remaining work used by the signed projection when many
+unrelated rational and symbolic angles share a query.
 Check the cost of Sturm fallback as frame degree increases.
 Review fallback orientation diagnostics outside the certified ring
 torus grid. Check longer spherical band chains and measure repeated
