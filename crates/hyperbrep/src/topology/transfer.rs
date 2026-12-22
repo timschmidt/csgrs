@@ -1,6 +1,7 @@
 //! Copy complete arenas or reachable solid records into a builder while preserving shared incidence.
 
 use super::*;
+use crate::reservation::{collect_geometry, reserved_geometry_buffer};
 use std::ops::Index;
 
 /// Record families that an exact edge subdivision can change. All
@@ -53,263 +54,280 @@ impl ArenaModel {
         &self,
         builder: &mut ArenaModelBuilder,
     ) -> Result<Vec<SolidId>, BuildError> {
-        Ok(self
-            .append_records(builder, None, self.edge_records())?
-            .0
-            .into_iter()
-            .flatten()
-            .collect())
+        let mapped = self.append_records(builder, None, self.edge_records())?;
+        collect_geometry((0..self.data.solids.len()).map(|i| Ok(mapped[i])))
     }
 
-    /// Copies only the selected solids and their reachable topology. Curve-image
-    /// points and retained certificates are cloned, never reconstructed numerically.
+    /// Copy each reachable record once in arena order. Return IDs in request
+    /// order, including duplicates. Preserve curve-image points and valid proofs.
+    /// An empty request stages nothing. An invalid ID fails before staging.
+    /// Discard the destination on a later build or reservation failure.
     pub(crate) fn append_solids_to_builder(
         &self,
         builder: &mut ArenaModelBuilder,
         solids: &[SolidId],
     ) -> Result<Vec<SolidId>, BuildError> {
-        let selection = Selection::for_solids(self, solids)?;
-        let mapped = self.append_records(builder, Some(&selection), self.edge_records())?;
-        Ok(solids.iter().map(|id| mapped[id.index()]).collect())
+        if solids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mapped = self.append_records(builder, Some(solids), self.edge_records())?;
+        collect_geometry(solids.iter().map(|id| Ok(mapped[id.index()])))
     }
 
-    /// Copy selected records in dependency order, relocating each reference to
-    /// the new arena. Reuse still-valid local and solid certificates. The
-    /// selection, when supplied, must include every referenced dependency
-    /// and use the original records. A subdivision always transfers the
-    /// full arena and substitutes only the affected wire cycles.
+    /// Relocate dependencies before their consumers. A subdivision always
+    /// transfers the full arena with only the affected wire cycles replaced.
+    /// Selection and relocation share one checked slot per source record.
+    /// An impossible layout reports numeric range failure and a refused
+    /// reservation reports exhaustion through BuildError::Geometry.
     fn append_records(
         &self,
         builder: &mut ArenaModelBuilder,
-        selection: Option<&Selection>,
+        solids: Option<&[SolidId]>,
         records: EdgeRecords<'_>,
     ) -> Result<Mapped<SolidId>, BuildError> {
-        let vertices = copy_records(
-            records.vertices,
-            selection.map(|s| s.vertices.as_slice()),
-            |vertex| builder.vertex(vertex.point.clone()),
-        )?;
-        let curves = copy_records(
-            &self.data.curves,
-            selection.map(|s| s.curves.as_slice()),
-            |curve| builder.curve(curve.clone()),
-        )?;
-        let pcurves = copy_records(
-            records.pcurves,
-            selection.map(|s| s.pcurves.as_slice()),
-            |pcurve| builder.pcurve(pcurve.clone()),
-        )?;
-        let surfaces = copy_records(
-            &self.data.surfaces,
-            selection.map(|s| s.surfaces.as_slice()),
-            |surface| builder.surface(surface.clone()),
-        )?;
-        let edges = copy_records(
-            records.edges,
-            selection.map(|s| s.edges.as_slice()),
-            |edge| {
-                builder.edge_with_endpoint_certificate(
-                    vertices[edge.start.index()],
-                    vertices[edge.end.index()],
-                    curves[edge.curve.index()],
-                    edge.domain.clone(),
-                    edge.endpoint_certificate,
-                )
-            },
-        )?;
-        let edge_uses = copy_records(
-            records.edge_uses,
-            selection.map(|s| s.edge_uses.as_slice()),
-            |edge_use| {
-                builder.edge_use_with_image_certificate(
-                    edges[edge_use.edge.index()],
-                    edge_use.direction,
-                    pcurves[edge_use.pcurve.index()],
-                    edge_use.parameter_correspondence.clone(),
-                    edge_use.image_certificate,
-                )
-            },
-        )?;
-        let wires = copy_records_indexed(
-            &self.data.wires,
-            selection.map(|s| s.wires.as_slice()),
-            |index, original| {
-                let wire = records
-                    .replacements
-                    .iter()
-                    .find(|(id, _)| id.index() == index)
-                    .map_or(original, |(_, replacement)| replacement);
-                builder.wire_with_simplicity_certificate(
+        let mut map = Relocation::new(self, &records, solids)?;
+        map.vertices.copy(records.vertices, |_, vertex| {
+            builder.vertex(vertex.point.clone())
+        })?;
+        map.curves
+            .copy(&self.data.curves, |_, curve| builder.curve(curve.clone()))?;
+        map.pcurves
+            .copy(records.pcurves, |_, pcurve| builder.pcurve(pcurve.clone()))?;
+        map.surfaces.copy(&self.data.surfaces, |_, surface| {
+            builder.surface(surface.clone())
+        })?;
+        map.edges.copy(records.edges, |_, edge| {
+            builder.edge_with_endpoint_certificate(
+                map.vertices[edge.start.index()],
+                map.vertices[edge.end.index()],
+                map.curves[edge.curve.index()],
+                edge.domain.clone(),
+                edge.endpoint_certificate,
+            )
+        })?;
+        map.edge_uses.copy(records.edge_uses, |_, edge_use| {
+            builder.edge_use_with_image_certificate(
+                map.edges[edge_use.edge.index()],
+                edge_use.direction,
+                map.pcurves[edge_use.pcurve.index()],
+                edge_use.parameter_correspondence.clone(),
+                edge_use.image_certificate,
+            )
+        })?;
+        map.wires.copy(&self.data.wires, |index, original| {
+            let wire = records
+                .replacements
+                .iter()
+                .find(|(id, _)| id.index() == index)
+                .map_or(original, |(_, replacement)| replacement);
+            builder.wire_with_simplicity_certificate(
+                collect_geometry::<_, BuildError>(
                     wire.edge_uses
                         .iter()
-                        .map(|edge_use| edge_uses[edge_use.index()])
-                        .collect(),
-                    wire.simplicity_certificate,
-                )
-            },
-        )?;
-        let faces = copy_records(
-            &self.data.faces,
-            selection.map(|s| s.faces.as_slice()),
-            |face| match &face.boundary {
+                        .map(|edge_use| Ok(map.edge_uses[edge_use.index()])),
+                )?,
+                wire.simplicity_certificate,
+            )
+        })?;
+        map.faces
+            .copy(&self.data.faces, |_, face| match &face.boundary {
                 FaceBoundary::WholeSurface => {
-                    builder.whole_face(surfaces[face.surface.index()], face.orientation)
+                    builder.whole_face(map.surfaces[face.surface.index()], face.orientation)
                 }
                 FaceBoundary::Trimmed { outer, inner } => builder.face(
-                    surfaces[face.surface.index()],
+                    map.surfaces[face.surface.index()],
                     face.orientation,
-                    wires[outer.index()],
-                    inner.iter().map(|wire| wires[wire.index()]).collect(),
+                    map.wires[outer.index()],
+                    collect_geometry::<_, BuildError>(
+                        inner.iter().map(|wire| Ok(map.wires[wire.index()])),
+                    )?,
                 ),
-            },
-        )?;
-        let shells = copy_records(
-            &self.data.shells,
-            selection.map(|s| s.shells.as_slice()),
-            |shell| builder.shell(shell.faces.iter().map(|face| faces[face.index()]).collect()),
-        )?;
-        copy_records_indexed(
-            &self.data.solids,
-            selection.map(|s| s.solids.as_slice()),
-            |index, solid| {
-                let outer = shells[solid.outer.index()];
-                let voids = solid
+            })?;
+        map.shells.copy(&self.data.shells, |_, shell| {
+            builder.shell(collect_geometry::<_, BuildError>(
+                shell.faces.iter().map(|face| Ok(map.faces[face.index()])),
+            )?)
+        })?;
+        map.solids.copy(&self.data.solids, |index, solid| {
+            let outer = map.shells[solid.outer.index()];
+            let voids = collect_geometry::<_, BuildError>(
+                solid
                     .voids
                     .iter()
-                    .map(|shell| shells[shell.index()])
-                    .collect();
-                if self.data.solid_certificates_valid[index] {
-                    builder.solid_with_retained_certificate(
-                        outer,
-                        voids,
-                        CertifiedSolid {
-                            cylinder: self.data.certified_cylinders[index].clone(),
-                            sphere: self.data.certified_spheres[index].clone(),
-                            sphere_pair: self.data.certified_sphere_pairs[index].clone(),
-                            cone_frustum: self.data.certified_cone_frustums[index].clone(),
-                            torus: self.data.certified_tori[index].clone(),
-                            revolution: self.data.certified_revolutions[index].clone(),
-                            loft: self.data.certified_lofts[index].clone(),
-                            curve_sweep: self.data.certified_curve_sweeps[index].clone(),
-                            prism: self.data.certified_prisms[index].clone(),
-                            axial: self.data.certified_axial_shells[index].clone(),
-                            tensor_graph: self.data.certified_tensor_graphs[index].clone(),
-                        },
-                    )
-                } else {
-                    builder.solid(outer, voids)
-                }
-            },
-        )
+                    .map(|shell| Ok(map.shells[shell.index()])),
+            )?;
+            if self.data.solid_certificates_valid[index] {
+                builder.solid_with_retained_certificate(
+                    outer,
+                    voids,
+                    CertifiedSolid {
+                        cylinder: self.data.certified_cylinders[index].clone(),
+                        sphere: self.data.certified_spheres[index].clone(),
+                        sphere_pair: self.data.certified_sphere_pairs[index].clone(),
+                        cone_frustum: self.data.certified_cone_frustums[index].clone(),
+                        torus: self.data.certified_tori[index].clone(),
+                        revolution: self.data.certified_revolutions[index].clone(),
+                        loft: self.data.certified_lofts[index].clone(),
+                        curve_sweep: self.data.certified_curve_sweeps[index].clone(),
+                        prism: self.data.certified_prisms[index].clone(),
+                        axial: self.data.certified_axial_shells[index].clone(),
+                        tensor_graph: self.data.certified_tensor_graphs[index].clone(),
+                    },
+                )
+            } else {
+                builder.solid(outer, voids)
+            }
+        })?;
+        Ok(map.solids)
     }
 }
 
-/// Destination IDs indexed by source slot for one family of copied records.
+/// Each source slot starts omitted or pending. Store the builder ID
+/// in that same slot once its dependencies have been copied.
+#[derive(Clone, Copy)]
+enum Slot<T> {
+    /// Outside the requested closure.
+    Omitted,
+    /// Selected for the next pass over this record family.
+    Pending,
+    /// Staged successfully and available to dependents.
+    Copied(
+        /// Destination ID in the builder's own numbering.
+        T,
+    ),
+}
+
+/// Source-indexed selection and destination IDs for one record family.
 struct Mapped<T>(
-    /// Each omitted record leaves an empty slot to preserve source indexing.
-    Vec<Option<T>>,
+    /// Exactly one slot per source record, including subdivision additions.
+    Vec<Slot<T>>,
 );
+
+impl<T: Copy> Mapped<T> {
+    /// Select all records for a full replay or start with an empty selection.
+    fn new(count: usize, all: bool) -> Result<Self, BuildError> {
+        let mut slots = reserved_geometry_buffer(count)?;
+        slots.resize(count, if all { Slot::Pending } else { Slot::Omitted });
+        Ok(Self(slots))
+    }
+
+    /// Mark a dependency during traversal. Return true on its first visit.
+    fn select(&mut self, index: usize) -> bool {
+        let slot = &mut self.0[index];
+        if matches!(slot, Slot::Omitted) {
+            *slot = Slot::Pending;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Copy each selected record in source order. Supply its original
+    /// index so the caller can look up replacements and associated proofs.
+    fn copy<R>(
+        &mut self,
+        records: &[R],
+        mut copy: impl FnMut(usize, &R) -> Result<T, BuildError>,
+    ) -> Result<(), BuildError> {
+        assert_eq!(records.len(), self.0.len());
+        for (index, slot) in self.0.iter_mut().enumerate() {
+            if matches!(slot, Slot::Pending) {
+                *slot = Slot::Copied(copy(index, &records[index])?);
+            }
+        }
+        Ok(())
+    }
+}
+
 impl<T> Index<usize> for Mapped<T> {
     /// Destination ID for a selected source record.
     type Output = T;
-    /// Resolve a dependency already marked by selection. An absent slot violates the traversal invariant.
+
+    /// Resolve an already copied dependency. Missing or pending records
+    /// would violate reachability or dependency order in the transfer.
     fn index(&self, index: usize) -> &T {
-        self.0[index]
-            .as_ref()
-            .expect("selected topology has all its dependencies")
+        match &self.0[index] {
+            Slot::Copied(id) => id,
+            _ => unreachable!("selected topology has all its dependencies"),
+        }
     }
 }
-/// Visit the selected source records in arena order and retain their destination IDs.
-fn copy_records<T, U>(
-    records: &[T],
-    selection: Option<&[bool]>,
-    mut copy: impl FnMut(&T) -> Result<U, BuildError>,
-) -> Result<Mapped<U>, BuildError> {
-    copy_records_indexed(records, selection, |_, record| copy(record))
-}
-/// Supply the source index as well as the record so associated proof tables can be read.
-fn copy_records_indexed<T, U>(
-    records: &[T],
-    selection: Option<&[bool]>,
-    mut copy: impl FnMut(usize, &T) -> Result<U, BuildError>,
-) -> Result<Mapped<U>, BuildError> {
-    records
-        .iter()
-        .enumerate()
-        .map(|(i, record)| {
-            if selection.is_none_or(|selected| selected[i]) {
-                copy(i, record).map(Some)
-            } else {
-                Ok(None)
-            }
-        })
-        .collect::<Result<Vec<_>, _>>()
-        .map(Mapped)
-}
 
-/// Reachability masks indexed by source arena slots. Shared records are copied once.
-struct Selection {
+/// Reachability and destination IDs for a single transfer.
+struct Relocation {
     /// Endpoints of reachable spatial edges.
-    vertices: Vec<bool>,
+    vertices: Mapped<VertexId>,
     /// Spatial carriers of reachable edges.
-    curves: Vec<bool>,
+    curves: Mapped<Curve3Id>,
     /// Face-local carriers of reachable directed uses.
-    pcurves: Vec<bool>,
+    pcurves: Mapped<PcurveId>,
     /// Supports of reachable whole or trimmed faces.
-    surfaces: Vec<bool>,
+    surfaces: Mapped<SurfaceId>,
     /// Shared spatial edges used by the selected boundaries.
-    edges: Vec<bool>,
+    edges: Mapped<EdgeId>,
     /// Directed uses belonging to selected face wires.
-    edge_uses: Vec<bool>,
+    edge_uses: Mapped<EdgeUseId>,
     /// Outer and inner boundary wires of reachable faces.
-    wires: Vec<bool>,
+    wires: Mapped<WireId>,
     /// Faces of the selected shells.
-    faces: Vec<bool>,
+    faces: Mapped<FaceId>,
     /// Exterior and cavity shells referenced by the requested solids.
-    shells: Vec<bool>,
+    shells: Mapped<ShellId>,
     /// Original solid slots requested for transfer.
-    solids: Vec<bool>,
+    solids: Mapped<SolidId>,
 }
-impl Selection {
+impl Relocation {
     /// Trace each requested solid through its outer shell and cavities down to
     /// spatial endpoints and chart geometry. An out-of-range solid slot
-    /// fails before copying starts. The masks have one entry per source record.
-    fn for_solids(model: &ArenaModel, solids: &[SolidId]) -> Result<Self, BuildError> {
+    /// fails before copying starts.
+    fn new(
+        model: &ArenaModel,
+        records: &EdgeRecords<'_>,
+        solids: Option<&[SolidId]>,
+    ) -> Result<Self, BuildError> {
+        let all = solids.is_none();
         let mut selected = Self {
-            vertices: vec![false; model.data.vertices.len()],
-            curves: vec![false; model.data.curves.len()],
-            pcurves: vec![false; model.data.pcurves.len()],
-            surfaces: vec![false; model.data.surfaces.len()],
-            edges: vec![false; model.data.edges.len()],
-            edge_uses: vec![false; model.data.edge_uses.len()],
-            wires: vec![false; model.data.wires.len()],
-            faces: vec![false; model.data.faces.len()],
-            shells: vec![false; model.data.shells.len()],
-            solids: vec![false; model.data.solids.len()],
+            vertices: Mapped::new(records.vertices.len(), all)?,
+            curves: Mapped::new(model.data.curves.len(), all)?,
+            pcurves: Mapped::new(records.pcurves.len(), all)?,
+            surfaces: Mapped::new(model.data.surfaces.len(), all)?,
+            edges: Mapped::new(records.edges.len(), all)?,
+            edge_uses: Mapped::new(records.edge_uses.len(), all)?,
+            wires: Mapped::new(model.data.wires.len(), all)?,
+            faces: Mapped::new(model.data.faces.len(), all)?,
+            shells: Mapped::new(model.data.shells.len(), all)?,
+            solids: Mapped::new(model.data.solids.len(), all)?,
+        };
+        let Some(solids) = solids else {
+            return Ok(selected);
         };
         for &id in solids {
             let solid = model.solid(id).ok_or(BuildError::InvalidReference {
                 kind: EntityKind::Solid,
                 index: id.index(),
             })?;
-            selected.solids[id.index()] = true;
+            if !selected.solids.select(id.index()) {
+                continue;
+            }
             for shell in std::iter::once(solid.outer).chain(solid.voids.iter().copied()) {
-                selected.shells[shell.index()] = true;
+                selected.shells.select(shell.index());
                 for &face in &model.data.shells[shell.index()].faces {
-                    selected.faces[face.index()] = true;
+                    selected.faces.select(face.index());
                     let face = &model.data.faces[face.index()];
-                    selected.surfaces[face.surface.index()] = true;
+                    selected.surfaces.select(face.surface.index());
                     for wire in face.outer().into_iter().chain(face.inner().iter().copied()) {
-                        selected.wires[wire.index()] = true;
+                        selected.wires.select(wire.index());
                         for &edge_use in &model.data.wires[wire.index()].edge_uses {
-                            selected.edge_uses[edge_use.index()] = true;
+                            selected.edge_uses.select(edge_use.index());
                             let edge_use = &model.data.edge_uses[edge_use.index()];
-                            selected.pcurves[edge_use.pcurve.index()] = true;
-                            selected.edges[edge_use.edge.index()] = true;
+                            selected.pcurves.select(edge_use.pcurve.index());
+                            if !selected.edges.select(edge_use.edge.index()) {
+                                continue;
+                            }
                             let edge = &model.data.edges[edge_use.edge.index()];
-                            selected.curves[edge.curve.index()] = true;
-                            selected.vertices[edge.start.index()] = true;
-                            selected.vertices[edge.end.index()] = true;
+                            selected.curves.select(edge.curve.index());
+                            selected.vertices.select(edge.start.index());
+                            selected.vertices.select(edge.end.index());
                         }
                     }
                 }
@@ -317,4 +335,43 @@ impl Selection {
         }
         Ok(selected)
     }
+}
+
+/// Reject every relocation table in turn before staging geometry.
+/// Check the last table on full replay as well as selected transfer.
+#[cfg(test)]
+#[test]
+fn transfer_table_storage_retry() {
+    use crate::reservation::with_refused_reservation;
+    let (source, solid) =
+        crate::construction::cuboid(Point3::origin(), Point3::new(1.into(), 2.into(), 3.into()))
+            .unwrap();
+    let mut target = ArenaModelBuilder::new();
+    let mut run = || source.append_solids_to_builder(&mut target, &[solid]);
+    for result in [
+        with_refused_reservation::<Slot<VertexId>, _>(0, &mut run),
+        with_refused_reservation::<Slot<Curve3Id>, _>(0, &mut run),
+        with_refused_reservation::<Slot<PcurveId>, _>(0, &mut run),
+        with_refused_reservation::<Slot<SurfaceId>, _>(0, &mut run),
+        with_refused_reservation::<Slot<EdgeId>, _>(0, &mut run),
+        with_refused_reservation::<Slot<EdgeUseId>, _>(0, &mut run),
+        with_refused_reservation::<Slot<WireId>, _>(0, &mut run),
+        with_refused_reservation::<Slot<FaceId>, _>(0, &mut run),
+        with_refused_reservation::<Slot<ShellId>, _>(0, &mut run),
+        with_refused_reservation::<Slot<SolidId>, _>(0, &mut run),
+        with_refused_reservation::<Slot<SolidId>, _>(0, || source.append_to_builder(&mut target)),
+    ] {
+        assert_eq!(
+            result,
+            Err(BuildError::Geometry(GeometryError::Numeric(
+                hyperreal::Problem::Exhausted
+            )))
+        );
+    }
+    assert!(target.vertices.is_empty());
+    assert_eq!(source.append_to_builder(&mut target).unwrap(), [solid]);
+    assert_eq!(
+        target.finish().unwrap().to_json().unwrap(),
+        source.to_json().unwrap()
+    );
 }

@@ -13,6 +13,19 @@ pub(crate) fn reserved_geometry_buffer<T>(count: usize) -> GeometryResult<Vec<T>
     Ok(values)
 }
 
+/// Prepare a set for at most `count` distinct records. Reject an
+/// unaddressable element array before asking the table for its buckets.
+/// A failure to reserve the table, including overhead, is exhaustion.
+pub(crate) fn reserved_geometry_set<T: Eq + std::hash::Hash>(
+    count: usize,
+) -> GeometryResult<std::collections::HashSet<T>> {
+    check_layout::<T>(count)?;
+    let mut set = std::collections::HashSet::new();
+    set.try_reserve(count)
+        .map_err(|_| GeometryError::Numeric(hyperreal::Problem::Exhausted))?;
+    Ok(set)
+}
+
 /// Collect in traversal order, dropping the partial array on failure.
 /// Read the first result before reserving so an immediately unsupported
 /// representation needs no buffer. Reserve the iterator's lower bound

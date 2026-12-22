@@ -52373,15 +52373,68 @@ Local evidence branch `rustdoc-edge-subdivision-storage-20261222` at
 `cafbba7ab61b21a653345e1db797385a18b0c903` retains `docs/evidence/2026-12-22-edge-subdivision-storage`
 (87 files, 13,892,532 bytes, digest `eb6c4933c7fd8529e69d71275a492be412604eda48b11b1842438d2abfd10579`).
 
+## Solid transfer storage (22 December 2026)
+
+At `2b5a29985`, checked HyperBREP transfer against P5, P6, P15,
+P18–P20, P35 and P36. Covered whole arenas, selected solids and
+edge subdivision replay. Reviewed `crates/hyperbrep/src/topology/transfer.rs`
+through its consumers in `boolean_kernel.rs` and the disjoint path
+in `ownership/boolean.rs`. Followed key resolution from the generated
+construction keys in `ownership/staging.rs` and reviewed wire staging
+in `topology/builder.rs` with `reservation.rs`.
+
+Two new regressions exposed unchecked wire and directed-use buffers.
+Reserve all ten relocation tables before staging. Track selection and
+the copied ID in each slot, visit shared edges once and keep every
+directed use and chart. Source order determines destination numbering.
+The returned sequence preserves caller order and duplicates. Check
+relocated lists and disjoint result storage. A failed transfer can leave
+a prefix in the private builder. Its callers discard that destination.
+Wire staging reserves the duplicate set, record, reverse incidence
+and optional line scratch before rewriting charts or claiming uses.
+An error in actual line construction can still require discarding the
+staged charts.
+
+The six new tests cover every relocation table, scoped key resolution,
+wire and union retries, ordering, free and omitted geometry, a spherical
+cavity, exact volumes, cold archive validation and warm union dispatch.
+The parent and result use 493 rational comparisons for the two separated
+boxes under both policies. An allocator probe refused 39 positions
+per policy and confirmed unchanged inputs and identical retries.
+Three existing boundary tests intercepted the new validation allocations
+before reaching their intended buffers. Assert all 19 intervening
+validation failures, then require the original direct exhaustion at
+compaction or partition list growth. See the
+[allocation and timing comparisons](feature-tradeoffs.md#solid-transfer-storage-22-december-2026).
+
+Passed 184 focused debug and all 593 optimized unit tests, 169 integration
+tests in each mode, 33 without defaults, 34 on WASI, nine doctests and
+21 downstream I/O tests. Passed formatting, warning-denied Clippy for
+the library and tests, public and private Rustdoc with all features and
+without defaults, fields, HTML and links. Verified all 593 expanded
+test descriptions and the companion for 61 hidden equality checks.
+Of 639 declarations in the eight touched files, 629 have literal
+prose and ten module declarations resolve to documented files.
+Repository totals are 99,077 of 100,824 literal declarations and all
+1,244 block locals. Resolved 1,744 module entries to 1,440 distinct
+files with inner documentation and checked three README inclusions.
+The owner waived full workflows. Semantic review and storage checks
+outside these buffers remain open.
+
+Local evidence branch `rustdoc-solid-transfer-storage-20261222` at
+`f34a83b6248c4461b7c7402464a354a8f115fe0a` retains `docs/evidence/2026-12-22-solid-transfer-storage`
+(108 files, 14,673,294 bytes, digest `f53089066330cec436fec0979b3a717f601f38b9298efef145fd3c81c982354c`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
 Check private and generated bindings separately from the named item
 inventory.
-Follow conic fragment grouping in the Boolean kernel. Check
-selection masks and relocation buffers in
-`crates/hyperbrep/src/topology/transfer.rs`, builder wire storage
-and replay of sheets with many uses of one edge.
+Follow conic fragment grouping in the Boolean kernel and component buffers
+in `crates/hyperbrep/src/boolean_kernel/sets.rs`. Check the remaining
+builder arrays, duplicate sets, proof copies and reverse incidence in
+`crates/hyperbrep/src/topology/builder.rs`. Review mixed line and curve
+scratch space and replay of sheets with many uses of one edge.
 Finish the line-by-line pass over embedded construction tests and
 check the cost of Sturm fallback as frame degree increases.
 Review fallback orientation diagnostics outside the certified ring

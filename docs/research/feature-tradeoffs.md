@@ -14,6 +14,38 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Solid transfer storage (22 December 2026)
+
+Keep [checked solid transfer](rustdoc-audit.md#solid-transfer-storage-22-december-2026).
+One source-indexed table per record family serves both reachability
+and relocation. A staged wire takes the caller’s directed uses by move.
+Selection still requires space proportional to the source arena.
+
+Measured the following savings per call on x86-64 Linux. Timing
+columns give the percent change in median elapsed time. Negative
+values mean faster completion on these fixtures.
+
+| Operation | Fewer requests | Fewer requested bytes | Strict % | Approximate 512 % |
+| --- | ---: | ---: | ---: | ---: |
+| Disjoint box union | 60 | 2,504 | −4.20 | −4.09 |
+| Cuboid edge split | 23 | 1,576 | −1.64 | −1.44 |
+| Cylinder edge split | 21 | 1,368 | −1.10 | −0.93 |
+| Torus edge split | 42 | 5,136 | −1.83 | −1.71 |
+
+The first two calls agreed on the allocation savings under both
+policies. Peak and retained net growth matched. The sphere and box
+partition saved 93 requests, 5,656 requested bytes and 64 peak bytes.
+The NURBS prism stitch saved six requests and 96 bytes. Neither changed
+retained growth. Serialized models and warmed dispatch traces matched.
+Sixteen alternating pairs on CPU 17 yielded 256 timings per policy
+and fixture during other checks. These timings give no general bound.
+
+The union and split development executables shrank by 5,496 and 3,248
+bytes respectively. Four related probes shrank by 1,752 to 2,128 bytes.
+Shipped size, stack and RSS remain unmeasured. Revisit sparse selections
+on large arenas and mixed curves where an initial line can reserve
+scratch space for a full wire before the first nonlinear segment.
+
 ### Edge subdivision storage (22 December 2026)
 
 Keep [checked subdivision](rustdoc-audit.md#edge-subdivision-storage-22-december-2026).

@@ -61,7 +61,10 @@ pub fn symmetric_difference(first: &BodySet, second: &BodySet) -> Result<BodySet
 /// [`BodySet::bodies`] to consume just the result.
 ///
 /// A failed constituent operation fails the whole call without changing
-/// either input. Multi-body operations use the same single-solid kernels
+/// either input. A refused reservation while relocating disjoint solids
+/// reports numeric exhaustion through the construction error. Allocating
+/// the result ID list can report it through [`BooleanError::Geometry`].
+/// Multi-body operations use the same single-solid kernels
 /// and inherit their geometric restrictions.
 /// Certified full-turn revolutions of strictly positive-radius profiles use
 /// the same Hypercurve filled-region operation when their exact axis lines

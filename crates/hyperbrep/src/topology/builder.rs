@@ -1,5 +1,6 @@
 //! Stage exact geometry and incidence in dependency order, then publish an immutable revision.
 
+use crate::reservation::{reserve_geometry_slot, reserved_geometry_buffer, reserved_geometry_set};
 use crate::topology::*;
 
 impl ArenaModelBuilder {
@@ -190,6 +191,8 @@ impl ArenaModelBuilder {
     /// pcurves, reuse the next start at each internal joint. This relies on
     /// the caller's proof that the endpoints coincide. A line construction
     /// error can leave earlier pcurves rewritten in this staging arena.
+    /// Reserve the wire and its reverse incidence before any rewrite.
+    /// Refused staging buffers leave every use unclaimed.
     pub(crate) fn wire_with_simplicity_certificate(
         &mut self,
         edge_uses: Vec<EdgeUseId>,
@@ -198,7 +201,7 @@ impl ArenaModelBuilder {
         if edge_uses.is_empty() {
             return Err(BuildError::EmptyWire);
         }
-        let mut unique = HashSet::with_capacity(edge_uses.len());
+        let mut unique = reserved_geometry_set(edge_uses.len())?;
         for edge_use in &edge_uses {
             self.edge_use_ref(*edge_use)?;
             if !unique.insert(*edge_use) {
@@ -221,16 +224,23 @@ impl ArenaModelBuilder {
             return Err(BuildError::OpenWire);
         }
 
+        let id = WireId::from_index(self.wires.len())
+            .ok_or(BuildError::CapacityExceeded(EntityKind::Wire))?;
+        reserve_geometry_slot(&mut self.wires)?;
+        reserve_geometry_slot(&mut self.wire_face)?;
         if simplicity_certificate {
-            let line_pcurves = edge_uses
-                .iter()
-                .map(|edge_use| {
-                    let pcurve = self.edge_use_ref(*edge_use)?.pcurve;
-                    let line = self.pcurve_ref(pcurve)?.line_segment();
-                    Ok(line.map(|line| (pcurve, line.start().clone(), line.end().clone())))
-                })
-                .collect::<Result<Option<Vec<_>>, BuildError>>()?;
-            if let Some(line_pcurves) = line_pcurves {
+            let mut line_pcurves = Vec::new();
+            for &edge_use in &edge_uses {
+                let pcurve = self.edge_use_ref(edge_use)?.pcurve;
+                let Some(line) = self.pcurve_ref(pcurve)?.line_segment() else {
+                    break;
+                };
+                if line_pcurves.is_empty() {
+                    line_pcurves = reserved_geometry_buffer(edge_uses.len())?;
+                }
+                line_pcurves.push((pcurve, line.start().clone(), line.end().clone()));
+            }
+            if line_pcurves.len() == edge_uses.len() {
                 let uniquely_owned = line_pcurves.iter().all(|(pcurve, _, _)| {
                     self.edge_uses
                         .iter()
@@ -252,16 +262,14 @@ impl ArenaModelBuilder {
             }
         }
 
-        let id = WireId::from_index(self.wires.len())
-            .ok_or(BuildError::CapacityExceeded(EntityKind::Wire))?;
+        for edge_use in &edge_uses {
+            self.edge_use_wire[edge_use.index()] = Some(id);
+        }
         self.wires.push(Wire {
-            edge_uses: edge_uses.clone(),
+            edge_uses,
             simplicity_certificate,
         });
         self.wire_face.push(None);
-        for edge_use in edge_uses {
-            self.edge_use_wire[edge_use.index()] = Some(id);
-        }
         Ok(id)
     }
 

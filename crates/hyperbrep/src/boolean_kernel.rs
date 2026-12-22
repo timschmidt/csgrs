@@ -6815,7 +6815,7 @@ fn merge_owned_solids(
     sources: Vec<(ArenaModel, SolidId)>,
 ) -> Result<ArenaBooleanResult, BooleanError> {
     let mut builder = ArenaModelBuilder::new();
-    let mut solids = Vec::with_capacity(sources.len());
+    let mut solids = reserved_geometry_buffer(sources.len())?;
     for (model, solid) in sources {
         let remapped = model
             .append_solids_to_builder(&mut builder, &[solid])
@@ -7062,7 +7062,7 @@ fn disjoint_boolean(
             let model = builder.finish().map_err(ConstructionError::from)?;
             ArenaBooleanResult::Solids {
                 model,
-                solids: vec![first, second],
+                solids: geometry_vec([first, second])?,
             }
         }
         BooleanOp::Xor => unreachable!("not exposed by HyperBREP"),

@@ -1074,6 +1074,30 @@ fn bridge_endpoint_reservation_retry() {
     }
 }
 
+/// Refuse each matching allocation in intermediate validation before
+/// reaching the partition buffer. Every replay must report the single
+/// numeric failure and leave the source revision unchanged.
+fn check_replay_refusals<T, R>(
+    model: &ArenaModel,
+    skips: std::ops::Range<usize>,
+    run: impl Fn() -> Result<R, TopologyEditError>,
+) {
+    let before = model.to_json().unwrap();
+    for skip in skips {
+        let result = crate::reservation::with_refused_reservation::<T, _>(skip, &run);
+        let Err(TopologyEditError::Validation(report)) = result else {
+            panic!("expected a replay failure at reservation {skip}");
+        };
+        assert_eq!(
+            report.errors(),
+            &[BuildError::Geometry(GeometryError::Numeric(
+                hyperreal::Problem::Exhausted
+            ))]
+        );
+        assert_eq!(model.to_json().unwrap(), before);
+    }
+}
+
 /// Discard the staged subdivision even when compaction or recording
 /// the last bridge fails. A retry must share a single complete split.
 #[test]
@@ -1093,13 +1117,17 @@ fn bridge_record_reservation_retry() {
     check(with_refused_reservation::<(WireId, WireId), _>(0, run).unwrap_err());
     check(with_refused_reservation::<WireId, _>(0, run).unwrap_err());
     check(with_refused_reservation::<Option<WireId>, _>(0, run).unwrap_err());
-    check(with_refused_reservation::<Wire, _>(0, run).unwrap_err());
+    // Subdivisions replay wire storage before compaction.
+    check_replay_refusals::<Wire, _>(&model, 0..6, run);
+    check(with_refused_reservation::<Wire, _>(6, run).unwrap_err());
     check(with_refused_reservation::<[EdgeUseId; 2], _>(0, run).unwrap_err());
     check(with_refused_reservation::<ArenaFaceTracePartition, _>(0, run).unwrap_err());
     check(with_refused_reservation::<Curve3, _>(2, run).unwrap_err());
     check(with_refused_reservation::<ArenaSurfaceCurveFaceSplit, _>(2, run).unwrap_err());
     check(with_refused_reservation::<(ArenaModel, ArenaModel), _>(2, run).unwrap_err());
-    check(with_refused_reservation::<FaceId, _>(0, run).unwrap_err());
+    // Shell replay precedes the final face list.
+    check_replay_refusals::<FaceId, _>(&model, 0..7, run);
+    check(with_refused_reservation::<FaceId, _>(7, run).unwrap_err());
     let (cut, result) = run().unwrap();
     let json = cut.to_json().unwrap();
     assert_eq!(result.traces.len(), 3);
@@ -1513,9 +1541,11 @@ fn crossing_trace_storage_retry() {
     ];
     let run =
         || model.split_face_by_surface_curves(face, &pieces, SurfaceIntersectionOperand::First);
+    // The initial face list grows after three shell replays.
+    check_replay_refusals::<FaceId, _>(&model, 1..4, run);
     for failure in [
         with_refused_reservation::<Parameter, _>(2, run),
-        with_refused_reservation::<FaceId, _>(1, run),
+        with_refused_reservation::<FaceId, _>(4, run),
         with_refused_reservation::<ArenaSurfaceCurveFaceSplit, _>(1, run),
     ] {
         assert_eq!(
@@ -1647,7 +1677,8 @@ fn planar_crossing_storage_retry() {
     };
     check(with_refused_reservation::<OrderedFaceSplitTrace, _>(0, run).unwrap_err());
     check(with_refused_reservation::<FaceId, _>(0, run).unwrap_err());
-    check(with_refused_reservation::<FaceId, _>(1, run).unwrap_err());
+    check_replay_refusals::<FaceId, _>(&model, 1..4, run);
+    check(with_refused_reservation::<FaceId, _>(4, run).unwrap_err());
     check(with_refused_reservation::<(usize, LineSeg2), _>(0, run).unwrap_err());
     check(with_refused_reservation::<ArenaFaceTracePartition, _>(0, run).unwrap_err());
     check(with_refused_reservation::<Curve3, _>(1, run).unwrap_err());

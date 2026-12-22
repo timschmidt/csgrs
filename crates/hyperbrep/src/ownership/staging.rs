@@ -60,6 +60,9 @@ construction_key!(SolidKey, SolidId, Solid);
 ///
 /// Foreign keys are rejected before any staging mutation. Finishing consumes
 /// the builder and publishes an immutable model after complete validation.
+/// When resolving a slice of construction keys, a refused ID buffer
+/// reports numeric exhaustion through [`BuildError::Geometry`] before
+/// any ownership changes.
 #[derive(Debug)]
 pub struct ModelBuilder {
     /// Mutable arenas and validation state used to stage geometry and topology.
@@ -93,6 +96,12 @@ impl ModelBuilder {
                 GeometryReferenceError::ForeignBuilder { kind: K::KIND },
             ))
         }
+    }
+
+    /// Resolve the entire sequence before staging. Preserve repeated
+    /// keys so the owning operation can diagnose duplicate references.
+    fn resolve_keys<K: ConstructionKey>(&self, keys: &[K]) -> Result<Vec<K::Id>, BuildError> {
+        crate::reservation::collect_geometry(keys.iter().map(|key| self.resolve(key)))
     }
 
     /// Adds an exact vertex.
@@ -204,12 +213,11 @@ impl ModelBuilder {
     }
     /// Claim distinct, unowned uses in traversal order. Consecutive vertex
     /// keys must match around the entire nonempty cycle. Face construction
-    /// checks the chart geometry, orientation and nesting.
+    /// checks the chart geometry, orientation and nesting. Failure to
+    /// reserve the duplicate check, wire or owner slot leaves all uses
+    /// available for retry and reports [`BuildError::Geometry`].
     pub fn wire(&mut self, edge_uses: &[EdgeUseKey]) -> Result<WireKey, BuildError> {
-        let edge_uses = edge_uses
-            .iter()
-            .map(|key| self.resolve(key))
-            .collect::<Result<Vec<_>, _>>()?;
+        let edge_uses = self.resolve_keys(edge_uses)?;
         self.inner.wire(edge_uses).map(|id| WireKey {
             scope: self.scope.clone(),
             id,
@@ -227,10 +235,7 @@ impl ModelBuilder {
         inner: &[WireKey],
     ) -> Result<FaceKey, BuildError> {
         let (surface, outer) = (self.resolve(surface)?, self.resolve(outer)?);
-        let inner = inner
-            .iter()
-            .map(|key| self.resolve(key))
-            .collect::<Result<Vec<_>, _>>()?;
+        let inner = self.resolve_keys(inner)?;
         self.inner
             .face(surface, orientation, outer, inner)
             .map(|id| FaceKey {
@@ -257,10 +262,7 @@ impl ModelBuilder {
     /// shared edges. A single face suffices. Shells may remain open sheets
     /// until submitted for volume validation with [`Self::solid`].
     pub fn shell(&mut self, faces: &[FaceKey]) -> Result<ShellKey, BuildError> {
-        let faces = faces
-            .iter()
-            .map(|key| self.resolve(key))
-            .collect::<Result<Vec<_>, _>>()?;
+        let faces = self.resolve_keys(faces)?;
         self.inner.shell(faces).map(|id| ShellKey {
             scope: self.scope.clone(),
             id,
@@ -294,10 +296,7 @@ impl ModelBuilder {
     /// volume formula.
     pub fn solid(&mut self, outer: &ShellKey, voids: &[ShellKey]) -> Result<SolidKey, BuildError> {
         let outer = self.resolve(outer)?;
-        let voids = voids
-            .iter()
-            .map(|key| self.resolve(key))
-            .collect::<Result<Vec<_>, _>>()?;
+        let voids = self.resolve_keys(voids)?;
         self.inner.solid(outer, voids).map(|id| SolidKey {
             scope: self.scope.clone(),
             id,
@@ -311,4 +310,34 @@ impl ModelBuilder {
         self.scope.publish(&inner);
         Ok(Model::from_arena(inner))
     }
+}
+
+/// Check scope and reservation errors independently. Resolution must
+/// preserve duplicates and input order on retry.
+#[cfg(test)]
+#[test]
+fn transfer_key_storage_retry() {
+    let mut builder = ModelBuilder::new();
+    let a = builder.vertex(crate::Point3::origin().into()).unwrap();
+    let b = builder.vertex(crate::Point3::origin().into()).unwrap();
+    let foreign = ModelBuilder::new()
+        .vertex(crate::Point3::origin().into())
+        .unwrap();
+    let keys = [b.clone(), a.clone(), b.clone()];
+    let run = || builder.resolve_keys(&keys);
+    assert_eq!(
+        crate::reservation::with_refused_reservation::<VertexId, _>(0, run),
+        Err(BuildError::Geometry(crate::GeometryError::Numeric(
+            hyperreal::Problem::Exhausted
+        )))
+    );
+    assert!(matches!(
+        builder.resolve_keys(&[a.clone(), foreign]),
+        Err(BuildError::Reference(
+            GeometryReferenceError::ForeignBuilder {
+                kind: EntityKind::Vertex
+            }
+        ))
+    ));
+    assert_eq!(run().unwrap(), [b.id, a.id, b.id]);
 }

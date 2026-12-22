@@ -347,3 +347,190 @@ fn generic_point_classification_rejects_uncertified_curved_faces() {
         SolidPointLocation::Inside
     );
 }
+
+/// Copy a cavity and a box in source order, retaining the caller's
+/// duplicate IDs in request order. Leave free geometry and an unrelated
+/// solid behind even when copying into a nonempty destination.
+#[test]
+fn transfer_selected_dependencies_and_replay() {
+    let (sphere, _) = construction::sphere_with_voids(
+        5.into(),
+        &[SphereVoid {
+            center: Point3::origin(),
+            radius: Real::one(),
+        }],
+    )
+    .unwrap();
+    let (cuboid, _) = construction::cuboid(point(10, 0, 0), point(12, 3, 4)).unwrap();
+    let mut source = ArenaModelBuilder::new();
+    source.vertex(point(50, 0, 0).into()).unwrap();
+    cuboid.append_to_builder(&mut source).unwrap();
+    let a = sphere.append_to_builder(&mut source).unwrap()[0];
+    let b = cuboid.append_to_builder(&mut source).unwrap()[0];
+    let source = source.finish().unwrap();
+    let mut target = ArenaModelBuilder::new();
+    let (prefix, _) = construction::sphere(2.into()).unwrap();
+    prefix.append_to_builder(&mut target).unwrap();
+    assert!(
+        source
+            .append_solids_to_builder(&mut target, &[])
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        source.append_solids_to_builder(&mut target, &[b, SolidId(3)]),
+        Err(BuildError::InvalidReference {
+            kind: EntityKind::Solid,
+            index: 3
+        })
+    );
+    assert!(target.vertices.is_empty());
+    assert_eq!(target.solids.len(), 1);
+    let ids = source
+        .append_solids_to_builder(&mut target, &[b, a, b])
+        .unwrap();
+    assert_eq!(ids, [SolidId(2), SolidId(1), SolidId(2)]);
+    let model = target.finish().unwrap();
+    let json = model.to_json().unwrap();
+    let replay = crate::ImportedModel::from_json(&json, &crate::ArchiveLimits::default())
+        .unwrap()
+        .validate()
+        .unwrap();
+    for model in [&model, &replay] {
+        assert_eq!(model.data.vertices.len(), 8);
+        assert_eq!(model.data.shells.len(), 4);
+        assert_eq!(model.data.solids.len(), 3);
+        exact(model.solid_volume(ids[0]).unwrap(), Real::from(24));
+        exact(
+            model.solid_volume(ids[1]).unwrap(),
+            (Real::from(496) * Real::pi() / Real::from(3)).unwrap(),
+        );
+        assert_eq!(
+            model.classify_point(ids[1], &Point3::origin()).unwrap(),
+            SolidPointLocation::Outside
+        );
+        assert_eq!(
+            model.classify_point(ids[1], &point(2, 0, 0)).unwrap(),
+            SolidPointLocation::Inside
+        );
+        assert_eq!(model.to_json().unwrap(), json);
+    }
+}
+
+/// Refuse a wire, a shell and the returned IDs during disjoint union.
+/// Neither operand nor its proofs may be consumed by a failed attempt.
+#[test]
+fn transfer_disjoint_union_storage_retry() {
+    use crate::reservation::with_refused_reservation;
+    let a = crate::builder::cuboid(point(0, 0, 0), point(2, 3, 4)).unwrap();
+    let b = crate::builder::cuboid(point(10, 0, 0), point(11, 1, 1)).unwrap();
+    let run = || crate::boolean::union(&a, &b);
+    for result in [
+        with_refused_reservation::<EdgeUseId, _>(0, run),
+        with_refused_reservation::<FaceId, _>(0, run),
+        with_refused_reservation::<SolidId, _>(0, run),
+    ] {
+        assert!(matches!(
+            result,
+            Err(crate::boolean::BooleanError::Construction(
+                construction::ConstructionError::Build(BuildError::Geometry(
+                    GeometryError::Numeric(hyperreal::Problem::Exhausted)
+                ))
+            ))
+        ));
+    }
+    assert!(matches!(
+        with_refused_reservation::<SolidId, _>(2, run),
+        Err(crate::boolean::BooleanError::Geometry(
+            GeometryError::Numeric(hyperreal::Problem::Exhausted)
+        ))
+    ));
+    let result = run().unwrap();
+    let mut bodies = result.bodies();
+    assert_eq!(bodies.len(), 2);
+    exact(bodies.next().unwrap().volume().unwrap(), 24.into());
+    exact(bodies.next().unwrap().volume().unwrap(), 1.into());
+}
+
+/// A wire must reserve both its slot and its face back-reference
+/// before taking ownership of any use. Retry with the same cycle.
+#[test]
+fn transfer_wire_storage_retry() {
+    use crate::reservation::with_refused_reservation;
+    let (cuboid, _) = construction::cuboid(point(0, 0, 0), point(2, 3, 4)).unwrap();
+    let mut builder = ArenaModelBuilder::new();
+    cuboid.append_to_builder(&mut builder).unwrap();
+    let wire = builder.wires.pop().unwrap();
+    let owner = builder.wire_face.pop().unwrap();
+    for id in &wire.edge_uses {
+        builder.edge_use_wire[id.index()] = None;
+    }
+    builder.wires.shrink_to_fit();
+    builder.wire_face.shrink_to_fit();
+    let count = builder.wires.len();
+    // Refuse in allocation order because earlier buffers can keep their capacity.
+    let mut run = || builder.wire_with_simplicity_certificate(wire.edge_uses.clone(), true);
+    for result in [
+        with_refused_reservation::<EdgeUseId, _>(0, &mut run),
+        with_refused_reservation::<Wire, _>(0, &mut run),
+        with_refused_reservation::<Option<FaceId>, _>(0, &mut run),
+        with_refused_reservation::<(PcurveId, CurvePoint2, CurvePoint2), _>(0, &mut run),
+    ] {
+        assert_eq!(
+            result,
+            Err(BuildError::Geometry(GeometryError::Numeric(
+                hyperreal::Problem::Exhausted
+            )))
+        );
+    }
+    assert_eq!(builder.wires.len(), count);
+    assert_eq!(builder.wire_face.len(), count);
+    assert!(
+        wire.edge_uses
+            .iter()
+            .all(|id| builder.edge_use_wire[id.index()].is_none())
+    );
+    let id = builder
+        .wire_with_simplicity_certificate(wire.edge_uses, true)
+        .unwrap();
+    assert_eq!(id.index(), count);
+    builder.wire_face[count] = owner;
+    assert_eq!(
+        builder.finish().unwrap().to_json().unwrap(),
+        cuboid.to_json().unwrap()
+    );
+}
+
+/// Keep the strict comparison path for disjoint selection and replay
+/// under either enclosing policy after warming the operand caches.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn transfer_disjoint_union_dispatch() {
+    use hypercurve::PredicatePolicy;
+    use hyperreal::dispatch_trace;
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        hypercurve::evaluate_under(policy, || {
+            let a = crate::builder::cuboid(point(0, 0, 0), point(2, 3, 4)).unwrap();
+            let b = crate::builder::cuboid(point(10, 0, 0), point(11, 1, 1)).unwrap();
+            let run = || crate::boolean::union(&a, &b).unwrap();
+            let warm = run();
+            dispatch_trace::reset();
+            let result = dispatch_trace::with_recording(run);
+            let trace = dispatch_trace::take_trace();
+            assert_eq!(
+                trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                493
+            );
+            assert_eq!(
+                trace.path_count("hyperlimit", "compare_reals", "certified-real-ordering"),
+                0
+            );
+            assert_eq!(
+                result.model().to_json().unwrap(),
+                warm.model().to_json().unwrap()
+            );
+        })
+        .certified()
+        .unwrap();
+    }
+}
