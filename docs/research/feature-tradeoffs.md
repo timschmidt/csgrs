@@ -14,6 +14,50 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Face witness storage (22 December 2026)
+
+Keep [checked face probes](rustdoc-audit.md#face-witness-storage-22-december-2026).
+The parent process aborted when the allocator refused the whole
+sphere witness. The new path reports exhaustion and allows a retry.
+Taking the first spatial point directly from the completed pairs
+also removes an intermediate collection in planar containment.
+
+| Warm public call | Previous median (µs) | Current median (µs) |
+| --- | ---: | ---: |
+| Overlapping cubes, first operand selection | 12,563.01 | 12,559.73 |
+| Overlapping cubes, intersection stitch | 26,777.56 | 26,803.07 |
+| Identical cubes, first selection | 6,695.62 | 6,630.90 |
+| Identical cubes, second selection | 6,694.18 | 6,616.00 |
+| Identical cylinders, first selection | 30,326.13 | 30,225.27 |
+| Identical cylinders, second selection | 30,382.97 | 30,221.89 |
+| Nested spheres, outer selection | 6.50 | 6.65 |
+| Nested spheres, inner selection | 6.85 | 6.88 |
+
+Medians pool 24 batches on one CPU across both ambient policies.
+Batches include five calls and result destruction. Sphere rows
+use the longer repeat with 2,000 calls per batch. The initial
+five-call medians rose from 6.24 to 6.38 µs and from 6.46 to
+6.64 µs. Revisit the small sphere cost when profiling repeated
+whole-face selection. The single paired kernel benchmark on two
+cores measured 14.12 → 14.19 ms for planar selection and
+109.90 → 110.14 ms for stitch union. Concurrent build activity
+limits timing comparisons.
+
+Across 24 cases allocation counts, cumulative requested bytes and
+net bytes retained on return matched `cd3a2c417`. Peak requested
+bytes above the warmed entry level fell from 560 to 392 in all four
+nested sphere cases and matched elsewhere. These counts exclude
+stack and allocator overhead. Median peak process memory over four
+runs per revision, including construction and replay, changed from
+20,284 to 20,522 KiB for graph calls and 19,754 to 19,768 KiB for
+ownership. The ranges overlapped in both comparisons.
+
+Release development executables grew by 9,136 bytes for the graph
+caller, 8,656 for ownership and 11,240 for the kernel benchmark.
+The debug unit executable grew by 56,912 bytes. Check shipped
+size and measure many-hole witness searches before extending
+these observations beyond the measured fixtures.
+
 ### Periodic clip storage (22 December 2026)
 
 Keep the [checked interval and lift buffers](rustdoc-audit.md#periodic-clip-storage-22-december-2026).

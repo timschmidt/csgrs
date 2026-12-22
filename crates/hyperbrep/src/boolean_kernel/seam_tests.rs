@@ -49,6 +49,138 @@ fn planar_refusal_at_witness_classification() {
     check_face_probes(Query::Witness);
 }
 
+/// Refuse a witness array, then reuse the same face. Every recovered
+/// chart parameter must still evaluate to its paired spatial point.
+fn witness_storage(model: &ArenaModel, expected: usize, attempts: usize) {
+    use crate::reservation::with_refused_reservation;
+    let face = model.faces().next().unwrap().0;
+    let run = || face_interior_parameter_witnesses(model, face);
+    for skip in 0..attempts {
+        assert!(matches!(
+            with_refused_reservation::<(Point3, crate::Point2), _>(skip, run),
+            Err(BooleanError::Geometry(GeometryError::Numeric(
+                hyperreal::Problem::Exhausted
+            )))
+        ));
+    }
+    let pairs = run().unwrap();
+    assert_eq!(pairs.len(), expected);
+    for (point, uv) in pairs {
+        assert_eq!(face_surface(model, face).evaluate_real(&uv).unwrap(), point);
+    }
+}
+
+/// One whole sphere needs just one UV representative.
+#[test]
+fn whole_witness_storage_retry() {
+    let (model, _) = crate::construction::sphere(2.into()).unwrap();
+    witness_storage(&model, 1, 1);
+}
+
+/// Each spherical lens cap has four witnesses at the same interior latitude.
+#[test]
+fn cap_witness_storage_retry() {
+    let (model, _) = sphere_pair_boolean(
+        p(0, 0, 0),
+        2.into(),
+        p(0, 0, 2),
+        2.into(),
+        CertifiedSpherePairKind::Intersection,
+    )
+    .unwrap();
+    witness_storage(&model, 4, 1);
+}
+
+/// Reject both the first four probes and growth after four successful
+/// classifications. A partial set cannot stand in for the requested search.
+#[test]
+fn grid_witness_storage_retry() {
+    let (model, _) = crate::construction::cuboid(p(0, 0, 0), p(2, 2, 2)).unwrap();
+    witness_storage(&model, 8, 2);
+}
+
+/// Check both the represented vertices and the grid candidate table.
+/// The first witness is the square's center, strictly inside the face.
+#[test]
+fn grid_candidate_storage_retry() {
+    let (model, _) = crate::construction::cuboid(p(0, 0, 0), p(2, 2, 2)).unwrap();
+    let face = model.faces().next().unwrap().0;
+    let run = || planar_face_interior_witness(&model, face);
+    for skip in 0..2 {
+        assert!(matches!(
+            crate::reservation::with_refused_reservation::<hypercurve::Point2, _>(skip, run),
+            Err(BooleanError::Geometry(GeometryError::Numeric(
+                hyperreal::Problem::Exhausted
+            )))
+        ));
+    }
+    let point = run().unwrap();
+    assert_eq!(
+        [point.x, point.y, point.z]
+            .iter()
+            .filter(|x| **x == Real::one())
+            .count(),
+        2
+    );
+}
+
+/// The early cylinder test may ask for another proof only on a
+/// geometric miss. Exercise the Boolean diagnostic directly, including
+/// resource reasons currently caught earlier by the planar classifier.
+#[test]
+fn cylinder_ownership_fallback_reasons() {
+    use UncertaintyReason::*;
+    for reason in [BudgetExhausted, StorageUnavailable, Boundary] {
+        assert!(matches!(
+            optional_cylinder_ownership(Err(BooleanError::Unresolved(reason))),
+            Err(BooleanError::Unresolved(found)) if found == reason
+        ));
+    }
+    for reason in [Predicate, RealSign, Ordering, Unsupported] {
+        assert_eq!(
+            optional_cylinder_ownership(Err(BooleanError::Unresolved(reason))).unwrap(),
+            FaceSelectionAction::BoundaryNeedsResolution
+        );
+    }
+}
+
+/// Two independently built cylinders share every patch. Transfer a
+/// witness at π/4, z = 2. Neither another chart nor a spatial query can
+/// erase a failed lift. The first operand owns the shared material.
+#[test]
+fn cylinder_ownership_lift_retry() {
+    let (a, left) = crate::construction::cylinder(2.into(), 4.into()).unwrap();
+    let (b, right) = crate::construction::cylinder(2.into(), 4.into()).unwrap();
+    let graph = intersection_graph(&a, left, &b, right).unwrap();
+    let (face, _) = a
+        .faces()
+        .find(|(id, _)| face_surface(&a, *id).kind() == crate::SurfaceKind::Cylinder)
+        .unwrap();
+    let uv = crate::Point2::new((Real::pi() / Real::from(4)).unwrap(), 2.into());
+    let witness = face_surface(&a, face).evaluate_real(&uv).unwrap();
+    let run = || {
+        optional_cylinder_ownership(resolve_coincident_boundary_action(
+            &graph,
+            BooleanOperation::Intersection,
+            true,
+            &a,
+            face,
+            &witness,
+            &uv,
+        ))
+    };
+    check(Query::Lift, run, geometry_cause);
+    for skip in 0..2 {
+        assert!(matches!(
+            crate::reservation::with_refused_reservation::<hypercurve::Point2, _>(skip, run),
+            Err(BooleanError::Geometry(GeometryError::Numeric(
+                hyperreal::Problem::Exhausted
+            )))
+        ));
+    }
+    assert_eq!(run().unwrap(), FaceSelectionAction::Keep);
+}
+
 /// Two representatives of the cylinder seam lift to the same retained point.
 /// The second affirmative decision cannot erase a resource refusal on the first.
 #[test]

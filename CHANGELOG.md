@@ -6,6 +6,10 @@ Changes since 0.20.1; versions 0.21 and 0.22 were not published. Caller-facing
 migrations, including changed serialized output, are listed in
 [docs/MIGRATIONS.md](docs/MIGRATIONS.md).
 
+- HyperBREP reports [face witness storage failures](docs/MIGRATIONS.md#hyperbrep-face-witness-storage-2026-12-22)
+  before publishing a selection. Coincident cylinder checks preserve
+  undefined quotients and resource refusals.
+
 - HyperBREP now reports failed reservations for [periodic cuts](docs/MIGRATIONS.md#hyperbrep-periodic-clip-storage-2026-12-22),
   retained intervals and their boundary contacts.
 

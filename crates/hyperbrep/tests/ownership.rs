@@ -1036,6 +1036,59 @@ fn joined_latitude_dispatch() {
     }
 }
 
+/// Exercise both operand slots on identical planar and cylindrical
+/// solids and nested whole spheres. A coincident intersection belongs
+/// to the first operand. A strict containment keeps the inner sphere.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn witness_selection_dispatch() {
+    use boolean::FaceSelectionAction::{Discard, Keep};
+    use hypercurve::PredicatePolicy;
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        hypercurve::evaluate_under(policy, || {
+            let cube = || builder::cuboid(point(0, 0, 0), point(2, 2, 2)).unwrap();
+            let cylinder = || builder::cylinder(2.into(), 4.into()).unwrap();
+            let sphere = |r: i32| builder::sphere(r.into()).unwrap();
+            for (a, b, count, faces, nested) in [
+                (cube(), cube(), 444, 6, false),
+                (cylinder(), cylinder(), 2532, 6, false),
+                (sphere(2), sphere(1), 1, 1, true),
+            ] {
+                let graph = boolean::intersection_graph(
+                    a.bodies().next().unwrap(),
+                    b.bodies().next().unwrap(),
+                )
+                .unwrap();
+                for first in [true, false] {
+                    let selected = measured_graph_call(count, || {
+                        let op = BooleanOperation::Intersection;
+                        if first {
+                            graph.select_first_faces(op).unwrap()
+                        } else {
+                            graph.select_second_faces(op).unwrap()
+                        }
+                    });
+                    let source = if first { a.model() } else { b.model() };
+                    assert!(selected.partitioned().source_model().same_revision(source));
+                    assert_eq!(selected.faces().len(), faces);
+                    let (location, action) = match (nested, first) {
+                        (false, true) => (SolidPointLocation::Boundary, Keep),
+                        (false, false) => (SolidPointLocation::Boundary, Discard),
+                        (true, true) => (SolidPointLocation::Outside, Discard),
+                        (true, false) => (SolidPointLocation::Inside, Keep),
+                    };
+                    for face in selected.faces() {
+                        assert_eq!(face.location(), location);
+                        assert_eq!(face.action(), action);
+                    }
+                }
+            }
+        })
+        .certified()
+        .unwrap();
+    }
+}
+
 /// The plane x=1 adds two meridians and splits both caps. Preserve
 /// the whole cylinder and the exact rational comparison count when
 /// changing which operand supplies the periodic chart.

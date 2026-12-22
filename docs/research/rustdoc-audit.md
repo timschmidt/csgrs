@@ -50638,6 +50638,106 @@ Local evidence branch `rustdoc-periodic-clip-storage-20261222` at
 `2b9aa3492b51207ec22095dd940d78103d9af488` retains `docs/evidence/2026-12-22-periodic-clip-storage`
 (265 files, 3,958,841 bytes, digest `7b93974dc814370e435b4fe80ebf68d91bf5e0269e1c11ab108c6ade2e47acfb`).
 
+## Face witness storage (22 December 2026)
+
+At `cd3a2c417` checked P4, P6, P8–P10, P19, P20, P30 and
+P35–P37 for witness construction, coincident ownership and use
+of the selected faces in stitching. The [capability record](../../crates/hyperbrep/docs/IMPLEMENTATION_STATUS.json)
+now points both witness entries to
+`crates/hyperbrep/src/boolean_kernel/witnesses.rs`. Reviewed
+the whole module, including the relocated spline test. Traced
+the classification paths in `crates/hyperbrep/src/boolean_kernel.rs`
+and `crates/hyperbrep/src/topology/query.rs` and the public
+selection methods in `crates/hyperbrep/src/ownership/boolean.rs`.
+
+Six tests on the parent missed checked storage requests. In a
+separate Linux release process an allocator refused the 240-byte
+point and parameter pair during selection of a nested whole
+sphere. The parent aborted. Both operand slots now returned
+numeric exhaustion and recovered on the same graph under
+`STRICT` and `APPROXIMATE_512`. That request size is specific
+to the test build. The permanent tests target types and growth
+steps without assuming a byte layout.
+
+The search keeps one representative for a whole face and four
+for a recognized latitude band or cap. The general path uses
+represented vertices, their mean and cyclic triple means, then
+59 grid proposals including repeats. When geometric bounds
+are undecided the provisional boundary probes can grow as the
+product of the outer and hole sizes. Every proposal still
+requires strict interior membership. A horizontal clip can
+supply candidates when the grid misses. Stop at eight accepted
+probes. A late refusal discards the earlier successes.
+
+The planar containment caller now takes the first point directly
+from the completed pairs. Removing the temporary spatial vector
+preserves evaluation order, including failures on later probes.
+A missed witness cannot establish an empty face. The checked
+arrays do not bound exact expressions, nested wire construction,
+curve clones or the storage used for region clipping.
+
+Read the cylinder chart transfer in
+`crates/hyperbrep/src/geometry/periodic_charts.rs` and followed
+membership through `crates/hyperbrep/src/error.rs`. In the
+current path a real planar work or storage blocker already
+travels as a geometry error with its operation and family.
+The broad Boolean fallback was a separate risk. It accepted
+every `Unresolved` reason at the optional cylinder check.
+Restricted that fallback to reasons permitted by the existing
+alternative proof rule. Tested all seven reasons directly.
+Budget and storage reasons here exercise the guard independently
+of the earlier planar error conversion. An undefined quotient
+also stops the shortcut. A certified boundary point still needs
+an ownership decision. Conflicting material sides remain an
+explicit ambiguity.
+
+In `crates/hyperbrep/src/boolean_kernel/seam_tests.rs`, checked
+the transferred parameter and periodic lift for a witness at
+π/4 and height two on identical radius-two cylinders. Used
+`crates/hyperbrep/src/error/refusals.rs` to replay actual
+Hypercurve blockers at the lift. The first operand keeps the
+shared intersection. Refusing a witness through the public
+selection and stitch calls still permits the overlapping cubes
+to recover a unit volume. In `crates/hyperbrep/tests/ownership.rs`,
+the two operand slots took 444 warmed rational comparisons for
+identical cubes, 2,532 for identical cylinders and one for nested
+whole spheres per call under each ambient policy.
+
+The [cost record](feature-tradeoffs.md#face-witness-storage-22-december-2026)
+covers 24 paired public calls. Output bytes, dispatch counts,
+allocation counts, cumulative requested bytes and retained heap
+bytes matched. Peak requests during whole-sphere selection fell
+from 560 to 392 bytes. The remaining peaks matched. All 66 kernel
+benchmark checksums matched. Concurrent builds, differences in
+process peaks and slower sphere calls limit performance claims.
+
+Passed formatting, Clippy for the library and tests with all
+features and with defaults disabled, 43 focused debug unit
+tests and the new public dispatch test. Release checks passed
+513 all-feature and 498 minimal unit tests, 195 integration tests,
+nine doctests and six HyperBREP IO tests. Node ran 55 focused
+WASI unit tests and the public ownership and thin annulus cases.
+No full workspace run in this session.
+
+Verified the public and private documentation in both feature
+configurations and matched descriptions for 513 unit and 17
+ownership tests. Only derived members lacked local JSON prose
+(865 of 6,126 library items and 869 of 6,337 test items).
+The test inventory covered all 16 source paths absent from the
+library. Checked 1,632 local fields with all features and 1,603
+without defaults, 1,208 derived methods on 502 private pages and
+404 on 159 public pages. Verified the generated supplement for
+61 hidden equality methods. Checked links on 1,634 private test
+pages, 427 public pages and 399 minimal public pages. Five of
+1,434 private item pages were macro redirects. After separating
+the shell trace from the report, checked the complete redirect
+set and its documented targets. This inventory leaves the wider
+semantic review open.
+
+Local evidence branch `rustdoc-face-witness-storage-20261222` at
+`7fbcc1ba142c0181d77c39b4ad0d8321d5291c18` retains `docs/evidence/2026-12-22-face-witness-storage`
+(115 files, 1,549,820 bytes, digest `b6e6059c351a4f00b537438d6115779776b3e19a1e0d536448dd847e8173694a`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -50651,8 +50751,7 @@ torus grid. Check longer spherical band chains and measure repeated
 cap validation for distinct spheres sharing a rim.
 Beyond the two-hole revolution tests, check disconnected angular
 spans at a common profile level and shifted seams on curved meridians.
-Check typed failures in `select_graph_faces` during coincident
-ownership resolution. Follow the positive-only point and conic
+Follow the positive-only point and conic
 frame comparisons through `has_certified_same_parameterization`
 and their uses in source preimage transfer and chart lifting.
 Check interior networks without rim anchors, coincident spatial
@@ -50667,8 +50766,8 @@ from `retained_loop_query_bounds` during algebraic point location
 in `crates/hypercurve/src/bezier_region/point_location.rs`.
 Check the bridge incidence maps, boundary path vectors and
 topology growth in `crates/hyperbrep/src/topology/edit/partition.rs`.
-Check the remaining storage paths for face witnesses, planar
-line and ray clips, and graph stitching. Follow deep copies of
+Check the remaining storage paths for planar line and ray clips,
+inverse chart candidates, wire images and graph stitching. Follow deep copies of
 boundary lists in spatial trace restriction, reversal and
 periodic translation. Review support extension across disconnected
 cylinder trims and the second image certificate on auxiliary cuts.

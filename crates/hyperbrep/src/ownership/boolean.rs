@@ -533,10 +533,17 @@ impl SolidIntersectionGraph {
     }
     /// Partition and classify first-operand faces against the second solid.
     /// A finite search for an interior witness can fail even for a valid
-    /// face. A planar work or storage refusal during the search stops selection
-    /// with [`BooleanError::Geometry`], even if another probe could succeed.
-    /// Refusal of the classification table or partition histories also
-    /// stops selection before any partial set of faces is exposed.
+    /// face. Coincident cylinders can use an exact chart transfer before
+    /// spatial classification. An undecided geometric comparison there
+    /// permits an independent spatial test. A boundary result still needs
+    /// an ownership decision.
+    ///
+    /// A planar work or storage refusal stops selection with
+    /// [`BooleanError::Geometry`], even if another probe could succeed.
+    /// This includes failed reservations for witness candidates, accepted
+    /// probes and transferred cylinder parameters. Refusal of the classification
+    /// table or partition histories also prevents publication. Retry on
+    /// the same graph after resolving the resource limit.
     /// Inspect [boundary actions](FaceSelectionAction::BoundaryNeedsResolution)
     /// before treating a selection as a resolved result.
     pub fn select_first_faces(
@@ -683,6 +690,25 @@ mod graph_storage {
             assert_eq!(graph.unresolved_trim_pairs(), 0);
             assert_eq!(graph.unsupported_pairs(), 0);
         }
+    }
+
+    /// Refuse the first witness and a later growth through both
+    /// selection and stitching. Retry with the same overlapping cubes.
+    #[test]
+    fn selection_witness_storage_retry() {
+        let (a, b) = boxes();
+        let graph =
+            intersection_graph(a.bodies().next().unwrap(), b.bodies().next().unwrap()).unwrap();
+        let op = BooleanOperation::Intersection;
+        refused::<(Point3, crate::Point2), _>(0, || graph.select_first_faces(op));
+        refused::<(Point3, crate::Point2), _>(1, || graph.select_second_faces(op));
+        refused::<(Point3, crate::Point2), _>(2, || graph.stitch_selected_faces(op));
+        let result = graph.stitch_selected_faces(op).unwrap();
+        assert_eq!(result.bodies().len(), 1);
+        assert_eq!(
+            result.bodies().next().unwrap().volume().unwrap(),
+            Real::one()
+        );
     }
 
     /// Two axial spheres share a latitude. Refuse the chart row, its trace

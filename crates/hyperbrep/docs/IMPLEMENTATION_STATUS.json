@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_on": "2026-12-21",
+  "updated_on": "2026-12-22",
   "plan": "DEVELOPMENT_PLAN.md",
   "research": "ALGORITHM_RESEARCH.md",
   "property_ledger": "../../../docs/properties-status.json",
@@ -6271,7 +6271,7 @@
         "P37"
       ],
       "change": "Use retained pcurve domains for boundary probes. If the grid finds no witness, clip its horizontal bisector in UV and check each candidate against all face trims.",
-      "source": "../src/boolean_kernel.rs",
+      "source": "../src/boolean_kernel/witnesses.rs",
       "regressions": [
         "boundary_witnesses_use_each_spline_domain",
         "thin_annulus_supplies_interior_face_witnesses"
@@ -6523,6 +6523,26 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#planar-proof-refusals-21-december-2026",
       "limits": "Seven consumer tests inject real Hypercurve blockers after successful queries under both policies. Candidate tests replay a cancelled spline reduction and explicit exhaustion errors. These checks do not measure the resources needed to exhaust the original queries."
+    },
+    {
+      "id": "face-witness-storage",
+      "source_base_revision": "cd3a2c417",
+      "properties": ["P4", "P6", "P8", "P9", "P10", "P19", "P20", "P30", "P35", "P36", "P37"],
+      "change": "Check storage for candidate and accepted face witnesses, including probes across holes. Preserve resource stops and undefined quotients during optional cylinder ownership checks.",
+      "source": "../src/boolean_kernel/witnesses.rs",
+      "regressions": [
+        "whole_witness_storage_retry",
+        "cap_witness_storage_retry",
+        "grid_witness_storage_retry",
+        "grid_candidate_storage_retry",
+        "boundary_witnesses_use_each_spline_domain",
+        "selection_witness_storage_retry",
+        "cylinder_ownership_lift_retry",
+        "cylinder_ownership_fallback_reasons",
+        "witness_selection_dispatch"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#face-witness-storage-22-december-2026",
+      "limits": "A finite search can miss a valid face. Checked witness arrays do not bound nested geometry, topology or exact scalar allocations."
     }
   ],
   "work_packages": [

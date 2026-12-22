@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperBREP face witness storage (2026-12-22)
+
+Containment probes, face selection and stitching can now return
+`BooleanError::Geometry(GeometryError::Numeric(Problem::Exhausted))`
+when a witness buffer or transferred cylinder parameter cannot
+be reserved. Selection discards partial results. Retry on the
+same graph once storage is available.
+
+During the early cylinder ownership check, a geometric uncertainty
+can still lead to a separate spatial classification. A
+`BooleanError::Unresolved` carrying `Boundary`, `BudgetExhausted`
+or `StorageUnavailable` now stops that check. Here `Boundary`
+means an undefined scalar result. A point proved to lie on the
+other solid's boundary still participates in ownership selection.
+Planar work and storage blockers retain their original geometry error.
+
 ## HyperBREP periodic clip storage (2026-12-22)
 
 Graph construction and face partitioning can now return
