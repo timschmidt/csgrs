@@ -58,7 +58,9 @@ pub enum PersistenceError {
         /// Deserializer or encoder diagnostic, including rejected exact scalars.
         String,
     ),
-    /// Native planar fidelity definition or its strict proof replay failed.
+    /// Encoding, structural inspection or strict proof replay of a native
+    /// planar fidelity definition failed. The source retains the distinction
+    /// between unsupported definitions, malformed bytes and resource failures.
     NativeCurve(
         /// Underlying native definition or verification error.
         hypercurve::SvgError,
@@ -183,6 +185,7 @@ pub struct ImportedModel {
 
 impl ImportedModel {
     /// Check syntax limits and record metadata before decoding exact scalars.
+    /// Forward native inspector failures through [`PersistenceError::NativeCurve`].
     /// Version diagnosis requires a single object with no trailing value.
     /// Even successful decoding leaves selected references and geometry untrusted.
     pub fn from_json(json: &str, limits: &ArchiveLimits) -> Result<Self, PersistenceError> {

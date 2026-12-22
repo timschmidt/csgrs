@@ -51,6 +51,16 @@ pcurves retain their old encoding. This record preserves planar fidelity; it
 adds no spatial error bound or STEP/source-fidelity guarantee. See the
 [owner qualification](../../hypercurve/PERFORMANCE.md#r24-per-output-parallel-fidelity-2026-11-04).
 
+When reading a `ParallelFidelity` record, distinguish three failures.
+A non-string definition is a JSON field error. An exceeded archive quota
+returns `PersistenceError::ResourceLimit` with the observed charge. If
+Hypercurve rejects the graph inside the string, both `RawModel::from_json`
+and `RawModel::validate` preserve its `SvgError` in
+`PersistenceError::NativeCurve`. A refused graph buffer reports an exact
+construction blocker with `StorageUnavailable`. Retry from the original
+archive after restoring capacity. Raising the archive record quota cannot
+repair an invalid graph or guarantee buffer space.
+
 Version 15 interns planar point and generated chord definitions in the existing
 selection graph. Typed backward references preserve repeated dependencies without
 duplicating recursive trees. Replay still reconstructs every definition and its

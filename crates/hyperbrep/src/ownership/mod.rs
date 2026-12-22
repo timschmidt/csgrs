@@ -299,9 +299,16 @@ impl RawModel {
     ///
     /// Metadata checks cover records, dependency depth, degree, solver
     /// controls, geometry arrays and topology lists before exact scalar
-    /// decoding. Exhaustion returns [`PersistenceError::ResourceLimit`].
-    /// These limits do not bound reconstruction or validation work.
-    /// Call [`Self::validate`] to replay selected definitions and build a model.
+    /// decoding. Exceeding an archive allowance returns
+    /// [`PersistenceError::ResourceLimit`]. These limits do not bound
+    /// reconstruction or validation work.
+    ///
+    /// For a native parallel-fidelity definition, an invalid JSON field
+    /// type returns [`PersistenceError::Json`]. A failure inspecting the
+    /// graph inside the string returns [`PersistenceError::NativeCurve`]
+    /// with the original [`hypercurve::SvgError`]. Inspection checks the
+    /// graph structure only. Call [`Self::validate`] to replay the proof,
+    /// resolve selected definitions and build a model.
     pub fn from_json(json: &str, limits: &crate::ArchiveLimits) -> Result<Self, PersistenceError> {
         ImportedModel::from_json(json, limits).map(|inner| Self { inner })
     }
@@ -312,6 +319,8 @@ impl RawModel {
     }
 
     /// Replays validation and publishes an independent model revision.
+    /// Native parallel-fidelity replay can still fail with
+    /// [`PersistenceError::NativeCurve`] after successful structural admission.
     pub fn validate(self) -> Result<Model, PersistenceError> {
         self.inner.validate().map(Model::from_arena)
     }

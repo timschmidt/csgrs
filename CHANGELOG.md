@@ -6,6 +6,10 @@ Changes since 0.20.1; versions 0.21 and 0.22 were not published. Caller-facing
 migrations, including changed serialized output, are listed in
 [docs/MIGRATIONS.md](docs/MIGRATIONS.md).
 
+- HyperBREP now preserves the typed cause of a native parallel-fidelity
+  graph failure during archive inspection. See the
+  [migration](docs/MIGRATIONS.md#hyperbrep-native-graph-admission-2026-12-21).
+
 - HyperBREP preserves whole apex intervals when clipping tensor-image
   curves to a cone. A closed spline overlap that would require choosing
   one side of a discontinuous knot now reports the evaluation error.

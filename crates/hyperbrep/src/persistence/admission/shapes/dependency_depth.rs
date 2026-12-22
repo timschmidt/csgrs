@@ -2,8 +2,10 @@
 //!
 //! Admission visits definitions in archive order and retains one depth per entry.
 //! Reading a reference reuses the earlier depth. Reading parallel-fidelity geometry
-//! uses its own reported dependency depth. Scalar decoding and typed reference
-//! validation take place during replay.
+//! uses its own reported dependency depth. A failed inspection has no depth
+//! and stops this traversal before an enclosing quota can mask the cause.
+//! Exact scalar decoding follows metadata admission. Typed references are
+//! checked during validation.
 use super::*;
 
 /// Metadata view of a field expected to contain a definition index. Admission
@@ -113,23 +115,36 @@ fn parameters(parameters: &[Parameter], depths: &[usize]) -> usize {
 fn range(range: &Option<[Parameter; 2]>, depths: &[usize]) -> usize {
     range.as_ref().map_or(0, |range| parameters(range, depths))
 }
+
+/// Longest path or the failure of a native graph needed to measure it.
+type Depth<'a> = Result<usize, &'a hypercurve::SvgError>;
+
+/// Measure a group of point inputs, stopping at the first unreadable graph.
+fn deepest<'a>(points: impl IntoIterator<Item = &'a PlanarPoint>, depths: &[usize]) -> Depth<'a> {
+    let mut depth = 0;
+    for point in points {
+        depth = depth.max(point.depth(depths)?);
+    }
+    Ok(depth)
+}
+
 impl Selection {
     /// Compute this graph entry’s depth from already visited definitions. A base
     /// root contributes zero, a planar point uses its construction depth, and a
     /// chord, parameter image or point query adds one level to its deepest input.
-    pub(super) fn dependency_depth(&self, depths: &[usize]) -> usize {
-        match self {
-            Self::PlanarPoint(point) => point.depth(depths),
-            Self::Chord(points) => 1 + points.iter().map(|p| p.depth(depths)).max().unwrap_or(0),
+    pub(super) fn dependency_depth(&self, depths: &[usize]) -> Depth<'_> {
+        Ok(match self {
+            Self::PlanarPoint(point) => point.depth(depths)?,
+            Self::Chord(points) => 1 + deepest(points.iter(), depths)?,
             Self::PointOnChord { chord, point } => {
                 let source = match chord {
                     Index::Valid(index) => referenced(*index, depths),
                     _ => 0,
                 };
-                1 + source.max(point.depth(depths))
+                1 + source.max(point.depth(depths)?)
             }
             Self::RationalForm { point, .. } | Self::AffineForm { point } => {
-                1 + point.depth(depths)
+                1 + point.depth(depths)?
             }
             Self::Root { .. } => 0,
             Self::Image { root } => {
@@ -138,53 +153,48 @@ impl Selection {
                     _ => 0,
                 }
             }
-        }
+        })
     }
 }
 impl PlanarPoint {
     /// Reuse direct reference depth, count coordinates as leaves and add one
     /// level for a constructed point above its deepest curve, point or parameter.
-    fn depth(&self, depths: &[usize]) -> usize {
+    fn depth(&self, depths: &[usize]) -> Depth<'_> {
         let child = match self {
-            Self::Reference(index) => return referenced(*index, depths),
-            Self::Coordinates(_) => return 0,
+            Self::Reference(index) => return Ok(referenced(*index, depths)),
+            Self::Coordinates(_) => return Ok(0),
             Self::RationalImage { source, .. } | Self::Similarity { source } => {
-                source.depth(depths)
+                source.depth(depths)?
             }
-            Self::RationalQueryPair { sources, .. } => {
-                sources.iter().map(|p| p.depth(depths)).max().unwrap_or(0)
-            }
+            Self::RationalQueryPair { sources, .. } => deepest(sources.iter(), depths)?,
             Self::SelectedPolynomialRoot { coefficients } => parameters(coefficients, depths),
             Self::PolynomialFiber { parameter, .. }
             | Self::Rational { parameter, .. }
             | Self::RationalExpression { parameter, .. }
             | Self::Parallel { parameter, .. } => parameter.as_ref().map_or(0, |p| p.depth(depths)),
-            Self::SupportingLineIntersection { first, second } => first
-                .iter()
-                .chain(second.iter())
-                .map(|p| p.depth(depths))
-                .max()
-                .unwrap_or(0),
+            Self::SupportingLineIntersection { first, second } => {
+                deepest(first.iter().chain(second.iter()), depths)?
+            }
             Self::ChordDisplacement { source, origin } => source
-                .depth(depths)
-                .max(origin.as_ref().map_or(0, |p| p.depth(depths))),
+                .depth(depths)?
+                .max(origin.as_ref().map_or(Ok(0), |p| p.depth(depths))?),
         };
-        1 + child
+        Ok(1 + child)
     }
 }
 impl Pcurve {
     /// Measure a curve used as a point dependency. A chord reference reuses its
     /// selected definition. An inline chord or ranged source adds a level, and
     /// parallel-fidelity data carries its nested definition’s measured depth.
-    fn depth(&self, depths: &[usize]) -> usize {
-        match self {
-            Self::ParallelFidelity { definition, .. } => definition.0.dependency_depth,
+    fn depth(&self, depths: &[usize]) -> Depth<'_> {
+        Ok(match self {
+            Self::ParallelFidelity { definition, .. } => definition.0.as_ref()?.dependency_depth,
             Self::ChordReference(index) => referenced(*index, depths),
-            Self::Chord { start, end } => 1 + start.depth(depths).max(end.depth(depths)),
+            Self::Chord { start, end } => 1 + start.depth(depths)?.max(end.depth(depths)?),
             Self::PolynomialBranch { range: r, .. }
             | Self::AnalyticParallel { range: r, .. }
             | Self::SourceRange { range: r } => 1 + range(r, depths),
             _ => 0,
-        }
+        })
     }
 }

@@ -25,7 +25,7 @@ pub(super) fn check_records(json: &str, limits: &ArchiveLimits) -> Result<(), Pe
         dependency_depths: Vec::new(),
         geometry_elements: 0,
         topology_references: 0,
-        exceeded: None,
+        failure: None,
     };
     match Envelope(Some(&mut budget)).read(json) {
         Ok(FORMAT_VERSION) => Ok(()),
@@ -38,10 +38,9 @@ pub(super) fn check_records(json: &str, limits: &ArchiveLimits) -> Result<(), Pe
             {
                 return Err(PersistenceError::UnsupportedVersion(version));
             }
-            Err(match budget.exceeded {
-                Some(exceeded) => PersistenceError::ResourceLimit(exceeded),
-                None => PersistenceError::Json(error.to_string()),
-            })
+            Err(budget
+                .failure
+                .unwrap_or_else(|| PersistenceError::Json(error.to_string())))
         }
     }
 }
@@ -58,11 +57,18 @@ struct Budget<'a> {
     geometry_elements: usize,
     /// Cumulative topology references charged by the individual record shapes.
     topology_references: usize,
-    /// Carries the exceeded limit and observed count through Serde's error channel.
-    exceeded: Option<ArchiveLimitExceeded>,
+    /// Preserve the original limit or native inspector failure across Serde's
+    /// message-only error channel until version recovery has finished.
+    failure: Option<PersistenceError>,
 }
 
 impl Budget<'_> {
+    /// Stop record admission without formatting away the native curve cause.
+    fn native_error<E: Error>(&mut self, cause: hypercurve::SvgError) -> E {
+        self.failure = Some(PersistenceError::NativeCurve(cause));
+        E::custom("native fidelity inspection failed")
+    }
+
     /// Records a typed limit failure when the observed value exceeds the inclusive cap.
     /// Cumulative counts are bounded by distinct entries in the borrowed JSON.
     fn check<E: Error>(
@@ -72,11 +78,11 @@ impl Budget<'_> {
         limit: usize,
     ) -> Result<(), E> {
         if observed > limit {
-            self.exceeded = Some(ArchiveLimitExceeded {
+            self.failure = Some(PersistenceError::ResourceLimit(ArchiveLimitExceeded {
                 resource,
                 observed,
                 limit,
-            });
+            }));
             Err(E::custom("archive record resource limit exceeded"))
         } else {
             Ok(())

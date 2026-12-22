@@ -608,6 +608,150 @@ fn archive_version_recovery_preserves_resource_diagnostics() {
     );
 }
 
+/// Native syntax, unsupported tags and impossible byte counts retain distinct
+/// causes even when a point needs the curve's depth before charging its source.
+#[test]
+fn native_admission_preserves_the_inspector_error_and_source() {
+    use hypercurve::{Curve2, SvgError};
+    use std::error::Error;
+
+    for definition in [
+        "4:zz",
+        "4:4843503400000001ff", // HCP4, one unknown definition
+        "4:48435034ffffffff",   // HCP4, impossible definition count
+    ] {
+        let cause =
+            Curve2::inspect_native_parallel_fidelity_definition(definition, definition.len())
+                .unwrap_err();
+        assert!(matches!(
+            (definition, &cause),
+            ("4:zz", SvgError::MalformedInput(_))
+                | ("4:4843503400000001ff", SvgError::Unsupported(_))
+                | ("4:48435034ffffffff", SvgError::SizeOverflow { .. })
+        ));
+        let curve = json!({"ParallelFidelity":{"definition":definition,"verification_depth":1}});
+        let mut direct = empty();
+        direct["pcurves"] = json!([curve]);
+        let mut detached = empty();
+        detached["selection"]["pcurve_sources"] = json!([curve]);
+        let mut nested = empty();
+        nested["selection"]["parameters"] = json!([{"PlanarPoint":{
+            "ChordDisplacement":{"source":curve}
+        }}]);
+        for raw in [direct, detached, nested] {
+            let limits = ArchiveLimits {
+                dependency_depth: 0,
+                ..Default::default()
+            };
+            let error = RawModel::from_json(&raw.to_string(), &limits).unwrap_err();
+            assert_eq!(error, PersistenceError::NativeCurve(cause.clone()));
+            assert_eq!(
+                error.source().unwrap().downcast_ref::<SvgError>(),
+                Some(&cause)
+            );
+        }
+    }
+}
+
+/// A valid obsolete envelope wins over a native failure. A prior record
+/// refusal and an incorrectly typed JSON field keep their own diagnostics.
+#[test]
+fn native_admission_respects_version_recovery_and_record_order() {
+    let limits = ArchiveLimits::default();
+    let curves = r#""pcurves":[{"ParallelFidelity":{"definition":"4:zz","verification_depth":1}}]"#;
+    for input in [
+        format!(r#"{{"version":16,{curves}}}"#),
+        format!(r#"{{{curves},"version":16}}"#),
+    ] {
+        assert_eq!(
+            RawModel::from_json(&input, &limits).unwrap_err(),
+            PersistenceError::UnsupportedVersion(16)
+        );
+    }
+    let mut raw = empty();
+    raw["pcurves"] = json!([{"ParallelFidelity":{"definition":"4:zz","verification_depth":1}}]);
+    rejected(
+        &raw,
+        &ArchiveLimits {
+            records: 0,
+            ..limits
+        },
+        ArchiveResource::Records,
+        1,
+    );
+    raw["pcurves"][0]["ParallelFidelity"]["definition"] = json!(false);
+    assert!(matches!(
+        RawModel::from_json(&raw.to_string(), &limits),
+        Err(PersistenceError::Json(_))
+    ));
+}
+
+/// A reversed offset has depth three. Its enclosing displacement adds
+/// one. Retry the original pcurve with escaped JSON and check its proof.
+#[test]
+fn native_admission_counts_nested_depth_and_retries_the_original_offset() {
+    use hypercurve::{
+        BezierParallelVerificationOptions, Curve2, CurveParallelFidelityMetric2, CurvePath2,
+        LineSeg2, Point2,
+    };
+
+    let path = CurvePath2::try_new(
+        (0..32)
+            .map(|x| {
+                Curve2::from(
+                    LineSeg2::try_new(Point2::from_values(x, 0), Point2::from_values(x + 1, 0))
+                        .unwrap(),
+                )
+            })
+            .collect(),
+    )
+    .unwrap();
+    let options = BezierParallelVerificationOptions::try_new(1.into(), 12).unwrap();
+    let offset = path
+        .approximate_parallel_blend2d_certified(2.into(), &options)
+        .unwrap();
+    let last = offset.path().curves().last().unwrap().reversed().unwrap();
+    let mut builder = ModelBuilder::new();
+    builder.pcurve(hyperbrep::Pcurve::new(last)).unwrap();
+    let original = builder.finish().unwrap().to_json().unwrap();
+    let raw: Value = serde_json::from_str(&original).unwrap();
+    let limits = ArchiveLimits {
+        dependency_depth: 3,
+        ..Default::default()
+    };
+    let mut nested = empty();
+    nested["selection"]["parameters"] = json!([{"PlanarPoint":{
+        "ChordDisplacement":{"source":raw["pcurves"][0]}
+    }}]);
+    rejected(&nested, &limits, ArchiveResource::DependencyDepth, 4);
+
+    let escaped = original.replacen(r#""4:"#, r#""\u0034:"#, 1);
+    assert_ne!(escaped, original);
+    let replay = RawModel::from_json(&escaped, &limits)
+        .unwrap()
+        .validate()
+        .unwrap();
+    assert_eq!(replay.to_json().unwrap(), original);
+    let curve = replay.pcurves().next().unwrap().geometry().curve();
+    let proof = curve.parallel_fidelity().unwrap();
+    assert_eq!(proof.metric(), CurveParallelFidelityMetric2::ExactImage);
+    assert_eq!(proof.error_bound(), Real::from(0));
+    assert_eq!(proof.source_curve_index(), 31);
+    assert_eq!(proof.source_path().curves().len(), 32);
+    assert!(
+        curve
+            .start()
+            .coincides_with(&Point2::from_values(32, 2).into())
+            .unwrap()
+    );
+    assert!(
+        curve
+            .end()
+            .coincides_with(&Point2::from_values(31, 2).into())
+            .unwrap()
+    );
+}
+
 /// Locate (1,0) on the oriented chord between (4,0) and (0,0), then use
 /// its point-order parameter to evaluate the same chord in a spatial frame.
 fn chord_location() -> Value {

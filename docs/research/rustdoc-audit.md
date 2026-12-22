@@ -49209,6 +49209,77 @@ Local evidence branch `rustdoc-native-offset-replay-20261221` at
 `01abb37ed86e1e04aedb8ba750773292d6d64653` retains `docs/evidence/2026-12-21-native-offset-replay`
 (100 files, 972,353 bytes, digest `77f0a986006aef724728f00d28f22b934e19ab3ec72fcfa2c4966baffd9bb88f`).
 
+## Native graph admission (21 December 2026)
+
+For P6, P19, P27, P30 and P35–P37, followed the Hypercurve inspector
+in `crates/hypercurve/src/svg/exact/native_fidelity.rs` through version
+17 metadata admission and strict replay in
+`crates/hyperbrep/src/persistence.rs`. Read the following files in full.
+
+- `crates/hyperbrep/src/ownership/mod.rs`
+- `crates/hyperbrep/src/persistence/limits.rs`
+- `crates/hyperbrep/src/persistence/admission.rs`
+- `crates/hyperbrep/src/persistence/admission/shapes.rs`
+- `crates/hyperbrep/src/persistence/admission/shapes/dependency_depth.rs`
+- `crates/hyperbrep/tests/archive_limits.rs`
+- `crates/hyperbrep/tests/archive_structure.rs`
+- `crates/hyperbrep/tests/support/archive_quota_inputs.rs`
+- `crates/hyperbrep/benches/archive_limits.rs`
+
+On `27c82bdba`, malformed graph bytes and a refused allocation both
+surfaced as JSON messages. The shape now retains the inspection result.
+If a nested point needs the depth of an unreadable graph, the traversal
+propagates its failure before charging a depth. The archive budget carries
+the typed error until version recovery finishes. A complete unsupported
+version still takes precedence. No signature or format change.
+
+Three regressions cover the original cause and error source for bad
+hex digits, an unsupported tag and an impossible byte count in direct,
+detached and nested geometry. They check version order, earlier record
+refusal and a non-string field. The reversed final offset of 32 native lines
+costs three depth levels and a point displacement adds one. The original
+curve reloads from escaped JSON at the inclusive limit. Checked both
+endpoints, exact image, zero bound, source index and canonical bytes.
+
+The [allocation probe](feature-tradeoffs.md#native-graph-admission-21-december-2026)
+denied a single 9,575-byte request during inspection of a spatial lift.
+The cause now reaches the public loader as a native construction blocker
+with `StorageUnavailable`. Retrying the same archive succeeded. Serde,
+scalar reconstruction and shared evidence can still allocate. A separate
+probe using point-ordered chords from `Curve2::try_line` reaches
+`Unsupported` in path offset construction before encoding. That
+composition remains open.
+
+Formatting and warning-denied Clippy passed for the library and three
+affected integration targets under all features. Passed 26 default
+archive cases, 111 all-feature release cases in 14 integration targets,
+11 release persistence unit tests, nine doctests and 53 downstream
+HyperBREP IO cases in nine targets. The selected-coefficient tests
+include the 256 KiB stack rejection and larger-stack retry.
+
+All-feature Rustdoc passed with warnings denied. Checked the rendered
+public diagnostics and private helpers, 1,636 fields, links on 427
+public pages, 404 derived methods on 159 public pages and 1,208 on
+502 private pages. Checked the five local Serde visitors directly.
+They include the new borrowed-string inspector outside the item
+inventory. The default build also passed with warnings denied,
+1,607 fields and 399 linked public pages checked. Expanding the library
+and archive structure tests confirmed 457 and 21 documented registrations
+respectively, matching both executable lists. The test view covered
+the 16 source paths absent from the library inventory. Direct prose
+omissions in the ordinary, hidden and test inventories were confined
+to derived members.
+
+After checking the migration and tradeoff entries and updating their
+digests, all 115 integration entries matched. The scope scan found 5,158 files including
+3,441 Rust paths. Only the three ledger volumes lack exact references.
+Repository-wide semantic review remains open. Full workflows waived.
+No push.
+
+Local evidence branch `rustdoc-native-graph-admission-20261221` at
+`5ea3ade588ad0f358f7abb96f66f42a15a35b76f` retains `docs/evidence/2026-12-21-native-graph-admission`
+(71 files, 1,698,203 bytes, digest `33ec3c8ef6f69dff3330fee49be17d07a3f3607ba8414134530ae9ad96d923c0`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

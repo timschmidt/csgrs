@@ -5,6 +5,19 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperBREP native graph admission (2026-12-21)
+
+When loading version 17 archives, handle `PersistenceError::NativeCurve`
+from `RawModel::from_json` as well as from `RawModel::validate`. The
+metadata pass used to include Hypercurve's diagnostic in a JSON error
+string. Match the enclosed `SvgError` to distinguish malformed bytes,
+unsupported graph records, codec limits and exact construction failures.
+For a refused graph buffer, restore capacity and retry the original input.
+
+JSON field errors still use `PersistenceError::Json`. An exceeded
+`ArchiveLimits` allowance still reports `PersistenceError::ResourceLimit`.
+Existing archives need no conversion.
+
 ## Hypercurve native offset replay and line equality (2026-12-21)
 
 The native fidelity inspector now accepts the existing version-four

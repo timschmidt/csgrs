@@ -373,22 +373,36 @@ pub(super) enum Pcurve {
     },
 }
 
-/// Inspect a native parallel fidelity definition using its own byte length as the input bound.
+/// Inspect a native parallel fidelity definition with its text length as
+/// the byte ceiling. Keep the result until the enclosing record has access
+/// to the archive budget, including when it first needs a dependency depth.
 pub(super) struct NativeFidelityShape(
-    /// Structural charges supplied by Hypercurve before geometric proof replay.
-    hypercurve::NativeParallelFidelityShape2,
+    /// Structural charges or the original failure, before geometric proof replay.
+    Result<hypercurve::NativeParallelFidelityShape2, hypercurve::SvgError>,
 );
 impl<'de> Deserialize<'de> for NativeFidelityShape {
-    /// Read and inspect the embedded native definition, forwarding structural errors through
-    /// the deserializer.
+    /// Inspect the string directly. Only JSON decoding errors belong to Serde.
     fn deserialize<D: Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
-        let definition = String::deserialize(decoder)?;
-        hypercurve::Curve2::inspect_native_parallel_fidelity_definition(
-            &definition,
-            definition.len(),
-        )
-        .map(Self)
-        .map_err(D::Error::custom)
+        /// Borrow unescaped text from the archive or unquoted text from Serde.
+        struct Inspect;
+        impl Visitor<'_> for Inspect {
+            /// Retain the inspector result without keeping a copy of the string.
+            type Value = NativeFidelityShape;
+            /// Identify the expected JSON field type.
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a native fidelity definition string")
+            }
+            /// Measure the native graph once, even when a point depends on it.
+            fn visit_str<E: Error>(self, definition: &str) -> Result<Self::Value, E> {
+                Ok(NativeFidelityShape(
+                    hypercurve::Curve2::inspect_native_parallel_fidelity_definition(
+                        definition,
+                        definition.len(),
+                    ),
+                ))
+            }
+        }
+        decoder.deserialize_str(Inspect)
     }
 }
 impl Record for Pcurve {
@@ -400,7 +414,9 @@ impl Record for Pcurve {
                 definition,
                 verification_depth,
             } => {
-                let shape = definition.0;
+                let shape = definition
+                    .0
+                    .map_err(|cause| budget.native_error::<E>(cause))?;
                 for _ in 0..shape.records {
                     budget.record()?;
                 }
@@ -704,7 +720,9 @@ impl Record for Selection {
     /// Record the dependency depth for later entries and charge this definition’s nested
     /// records and coefficients.
     fn admit<E: Error>(self, budget: &mut Budget<'_>) -> Result<(), E> {
-        let depth = self.dependency_depth(&budget.dependency_depths);
+        let depth = self
+            .dependency_depth(&budget.dependency_depths)
+            .map_err(|cause| budget.native_error::<E>(cause.clone()))?;
         budget.check(
             ArchiveResource::DependencyDepth,
             depth,

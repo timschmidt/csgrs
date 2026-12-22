@@ -14,6 +14,31 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Native graph admission (21 December 2026)
+
+Keep [typed inspection failures](rustdoc-audit.md#native-graph-admission-21-december-2026).
+The first metadata pass borrows the decoded string for inspection.
+The second pass still owns the archived text for proof replay.
+
+On a 20,495-byte archive of the reversed final offset of a 32-line
+path lifted into the plane, each of three warm retries parsed and
+validated identical geometry and re-encoded the original bytes.
+Requested allocation during loading and validation fell from 129,485
+bytes in 500 calls at `27c82bdba` to 110,333 in 499 calls. The
+difference matches one copy of the 19,152-byte graph string. The
+probe counts replacement blocks and excludes export and allocator
+overhead. It establishes no general heap bound.
+
+Six alternating process pairs ran the all-feature release
+`archive_limits` benchmark pinned to CPU 17 on Linux. All eight
+checksums, allocation counts and requested bytes matched. Median
+cuboid decode and re-encode took 459.3 and 457.1 µs per iteration.
+Record, geometry and topology refusals took 0.45%, 3.04% and 5.23%
+longer respectively. The other four refusals took 0.31% to 6.07%
+less time. This development executable grew by 7,440 bytes on disk
+and 7,852 bytes in text. These observations establish no general
+speed or shipped size change.
+
 ### Native offset replay (21 December 2026)
 
 Keep [checked graph storage and homogeneous circle replay](rustdoc-audit.md#native-offset-replay-21-december-2026).
