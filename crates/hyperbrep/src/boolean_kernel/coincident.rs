@@ -73,15 +73,10 @@ pub(super) fn common_parameter_boundary_traces(
                 )? {
                     Classification::Decided(Some(intervals)) => {
                         for interval in intervals {
-                            traces.push(
-                                trace
-                                    .trimmed_interval(&interval.start, &interval.end)?
-                                    .with_boundary_contacts(
-                                        target_operand,
-                                        interval.start_contacts,
-                                        interval.end_contacts,
-                                    ),
-                            );
+                            push_geometry(
+                                &mut traces,
+                                interval.fragment(&trace, [target_operand])?,
+                            )?;
                         }
                     }
                     Classification::Decided(None) => return Ok(Classification::Decided(None)),

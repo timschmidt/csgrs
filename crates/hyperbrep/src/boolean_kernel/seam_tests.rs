@@ -68,6 +68,10 @@ fn planar_refusal_at_periodic_lift() {
         )
     };
     check(Query::Lift, run, std::convert::identity);
+    assert_eq!(
+        crate::reservation::with_refused_reservation::<hypercurve::Point2, _>(0, run),
+        Err(GeometryError::Numeric(hyperreal::Problem::Exhausted))
+    );
     assert_eq!(run().unwrap(), Classification::Decided(true));
 }
 
@@ -645,8 +649,12 @@ fn periodic_iso_lifts_retain_images_across_distant_signed_charts() {
     };
     let half_pi = (Real::pi() / Real::from(2)).unwrap();
     let trace = traces[0].subcurve(&Real::zero(), &half_pi).unwrap();
-    let baseline =
-        periodic_face_trace_lifts(&model, face, &trace, SurfaceIntersectionOperand::First).unwrap();
+    let run = || periodic_face_trace_lifts(&model, face, &trace, SurfaceIntersectionOperand::First);
+    assert!(matches!(
+        crate::reservation::with_refused_reservation::<SurfaceIntersectionCurve, _>(0, run),
+        Err(GeometryError::Numeric(hyperreal::Problem::Exhausted))
+    ));
+    let baseline = run().unwrap();
     assert!(!baseline.is_empty());
     for turns in [-1_000_000, -1, 0, 1, 1_000_000] {
         let shifted = trace

@@ -6,6 +6,9 @@ Changes since 0.20.1; versions 0.21 and 0.22 were not published. Caller-facing
 migrations, including changed serialized output, are listed in
 [docs/MIGRATIONS.md](docs/MIGRATIONS.md).
 
+- HyperBREP now reports failed reservations for [periodic cuts](docs/MIGRATIONS.md#hyperbrep-periodic-clip-storage-2026-12-22),
+  retained intervals and their boundary contacts.
+
 - HyperBREP [trace matching](docs/MIGRATIONS.md#hyperbrep-circle-trace-refusals-2026-12-22)
   now preserves refused trim comparisons and reports failed storage
   requests while combining circular cuts.

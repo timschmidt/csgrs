@@ -478,10 +478,7 @@ fn retain_planar_surface_trace_boundary_contacts(
         }
     };
     for interval in intervals {
-        let fragment = trace
-            .trimmed_interval(&interval.start, &interval.end)?
-            .with_boundary_contacts(operand, interval.start_contacts, interval.end_contacts);
-        push_geometry(retained, fragment)?;
+        push_geometry(retained, interval.fragment(&trace, [operand])?)?;
     }
     Ok(())
 }

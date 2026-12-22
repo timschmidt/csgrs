@@ -29,6 +29,20 @@ pub(crate) fn push_geometry<T>(values: &mut Vec<T>, value: T) -> GeometryResult<
     Ok(())
 }
 
+/// Move a completed batch in order, reusing its allocation for an
+/// empty destination. On refused growth, discard the staged destination
+/// since it can contain a prefix of the batch.
+pub(crate) fn append_geometry<T>(target: &mut Vec<T>, incoming: Vec<T>) -> GeometryResult<()> {
+    if target.is_empty() {
+        *target = incoming;
+    } else {
+        for value in incoming {
+            push_geometry(target, value)?;
+        }
+    }
+    Ok(())
+}
+
 /// Make room for one append or ordered insertion without moving any
 /// record within the sequence. Report an impossible minimum layout as
 /// out of range and a refused growth request as exhaustion.

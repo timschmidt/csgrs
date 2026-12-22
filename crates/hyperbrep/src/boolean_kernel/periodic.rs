@@ -19,7 +19,8 @@ fn optional_support<T>(decision: Classification<Option<T>>) -> Result<Option<T>,
 /// the existing material, like planar support cuts; original intersection
 /// incidences remain in the graph and each new boundary is source-face owned.
 /// Keep the original trace if its extension cannot be certified geometrically.
-/// Propagate resource refusals from either chart bounds or clipping.
+/// Propagate resource refusals from chart bounds, clipping or output
+/// growth. A single meridian can yield several disjoint spans.
 pub(super) fn axial_support_traces(
     model: &ArenaModel,
     face: FaceId,
@@ -39,7 +40,7 @@ pub(super) fn axial_support_traces(
         if trace.curve().kind() != crate::Curve3Kind::Line
             || !trace.pcurve(operand).is_iso_parameter_line()
         {
-            result.push(trace);
+            push_geometry(&mut result, trace)?;
             continue;
         }
         let a = trace
@@ -55,7 +56,7 @@ pub(super) fn axial_support_traces(
             .cloned()
             .ok_or(GeometryError::UnrepresentablePoint)?;
         if exact_order(a.x(), b.x())? != Ordering::Equal {
-            result.push(trace);
+            push_geometry(&mut result, trace)?;
             continue;
         }
         let a = crate::Point2::new(a.x().clone(), bounds.min_y().clone());
@@ -83,28 +84,22 @@ pub(super) fn axial_support_traces(
         #[cfg(test)]
         let intervals = tests::inject(tests::Stage::Clip, intervals);
         let Some(intervals) = optional_support(intervals)? else {
-            result.push(trace);
+            push_geometry(&mut result, trace)?;
             continue;
         };
         for interval in intervals {
-            result.push(
-                support
-                    .trimmed_interval(&interval.start, &interval.end)?
-                    .with_boundary_contacts(
-                        operand,
-                        interval.start_contacts,
-                        interval.end_contacts,
-                    ),
-            );
+            push_geometry(&mut result, interval.fragment(&support, [operand])?)?;
         }
     }
     Ok(result)
 }
 
 /// Keep the union of complete iso-line images in one authored face chart.
-/// Subtract previously retained intervals from each trace; splitting preserves
-/// the original spatial curve, both pcurves and their endpoint evidence. The
-/// intersection graph separately retains every original source incidence.
+/// Subtract previously retained intervals from each trace, keeping both
+/// pcurves and boundary evidence at unchanged ends. A new interior cut
+/// inherits no endpoint contacts. The graph keeps the source incidences.
+/// Each subtraction can leave two pieces. Reuse the two work buffers
+/// between passes and propagate failed growth before returning the union.
 pub(super) fn disjoint_iso_traces(
     curves: Vec<SurfaceIntersectionCurve>,
     operand: SurfaceIntersectionOperand,
@@ -181,17 +176,18 @@ pub(super) fn disjoint_iso_traces(
         trace.subcurve(&exact_min(&first, &second)?, &exact_max(&first, &second)?)
     }
     let mut result = Vec::<SurfaceIntersectionCurve>::new();
+    let mut pieces = Vec::new();
+    let mut remaining = Vec::new();
     for curve in curves {
-        let mut pieces = vec![curve];
+        push_geometry(&mut pieces, curve)?;
         for previous in &result {
             let Some((axis, constant, lower, upper)) = interval(previous, operand)? else {
                 continue;
             };
-            let mut remaining = Vec::new();
-            for piece in pieces {
+            for piece in pieces.drain(..) {
                 let Some((other_axis, other_constant, start, end)) = interval(&piece, operand)?
                 else {
-                    remaining.push(piece);
+                    push_geometry(&mut remaining, piece)?;
                     continue;
                 };
                 if axis != other_axis
@@ -199,29 +195,38 @@ pub(super) fn disjoint_iso_traces(
                     || exact_order(&start, &upper)? != Ordering::Less
                     || exact_order(&end, &lower)? != Ordering::Greater
                 {
-                    remaining.push(piece);
+                    push_geometry(&mut remaining, piece)?;
                     continue;
                 }
                 if exact_order(&start, &lower)? == Ordering::Less {
-                    remaining.push(subtrace(&piece, operand, axis, &start, &lower)?);
+                    push_geometry(
+                        &mut remaining,
+                        subtrace(&piece, operand, axis, &start, &lower)?,
+                    )?;
                 }
                 if exact_order(&end, &upper)? == Ordering::Greater {
-                    remaining.push(subtrace(&piece, operand, axis, &upper, &end)?);
+                    push_geometry(
+                        &mut remaining,
+                        subtrace(&piece, operand, axis, &upper, &end)?,
+                    )?;
                 }
             }
-            pieces = remaining;
+            std::mem::swap(&mut pieces, &mut remaining);
             if pieces.is_empty() {
                 break;
             }
         }
-        result.extend(pieces);
+        for piece in pieces.drain(..) {
+            push_geometry(&mut result, piece)?;
+        }
     }
     Ok(result)
 }
 
 /// Shift only the selected operand's iso pcurve by each pair of whole periods
 /// that can meet this face's trim bounds. Boundaryless, nonperiodic and
-/// non-iso cases reuse the original trace. An undecided trim box propagates.
+/// non-iso cases reuse the original trace. Each axis supplies at most
+/// three shifts. Propagate undecided bounds and refused reservations.
 pub(super) fn periodic_face_trace_lifts(
     model: &ArenaModel,
     face: FaceId,
@@ -237,7 +242,7 @@ pub(super) fn periodic_face_trace_lifts(
         || !pcurve.is_iso_parameter_line()
         || (!periodic(surface.domain().u()) && !periodic(surface.domain().v()))
     {
-        return Ok(vec![intersection.clone()]);
+        return geometry_vec([intersection.clone()]);
     }
     let region = planar_face_region(model, face)?;
     let bounds = match crate::error::classified_present(region.bounds())? {
@@ -273,7 +278,7 @@ pub(super) fn periodic_face_trace_lifts(
         bounds.min_y(),
         bounds.max_y(),
     )?;
-    let mut lifts = Vec::with_capacity(u.len() * v.len());
+    let mut lifts = reserved_geometry_buffer(u.len() * v.len())?;
     for u in &u {
         for v in &v {
             lifts.push(intersection.translated_iso_pcurve(operand, u, v)?);
@@ -285,7 +290,8 @@ pub(super) fn periodic_face_trace_lifts(
 /// Return whole-period translations that give a positive-length intersection
 /// with the trim interval. A constant input coordinate also retains equality
 /// at either trim endpoint. A nonperiodic coordinate gets zero translation.
-/// More than three candidate turns exceeds this chart implementation.
+/// Reject more than three candidate turns before filtering point contacts.
+/// Propagate failed integer bounds and offset storage refusals.
 pub(super) fn periodic_offsets(
     domain: &crate::SurfaceParameterDomain,
     a: &Real,
@@ -294,7 +300,7 @@ pub(super) fn periodic_offsets(
     max: &Real,
 ) -> Result<Vec<Real>, GeometryError> {
     let crate::SurfaceParameterDomain::Periodic { period, .. } = domain else {
-        return Ok(vec![Real::zero()]);
+        return geometry_vec([Real::zero()]);
     };
     let lower = exact_min(a, b)?;
     let upper = exact_max(a, b)?;
@@ -326,7 +332,7 @@ pub(super) fn periodic_offsets(
         if order == Ordering::Less
             || (order == Ordering::Equal && exact_order(&lower, &upper)? == Ordering::Equal)
         {
-            offsets.push(offset);
+            push_geometry(&mut offsets, offset)?;
         }
     }
     Ok(offsets)
@@ -363,36 +369,131 @@ mod tests {
         result
     }
 
-    /// An ordering failure can leave the original z interval `[1,3]`.
-    /// Resource failures must stop. Retrying must reach both rims at 0 and 4.
-    fn check_support(stage: Stage) {
-        use UncertaintyReason::{BudgetExhausted, StorageUnavailable};
+    /// Exact point at height z on the radius-two cylinder at angle π/4.
+    fn meridian_point(z: i32) -> Point3 {
+        Point3::new(
+            Real::from(2).sqrt().unwrap(),
+            Real::from(2).sqrt().unwrap(),
+            z.into(),
+        )
+    }
+
+    /// A cylinder patch with the interior meridian at π/4 from z=1 to 3.
+    fn meridian() -> (ArenaModel, FaceId, SurfaceIntersectionCurve) {
         let (model, _) = crate::construction::cylinder(2.into(), 4.into()).unwrap();
         let (face, _) = model
             .faces()
             .find(|(id, _)| face_surface(&model, *id).kind() == crate::SurfaceKind::Cylinder)
             .unwrap();
         let u = (Real::pi() / Real::from(4)).unwrap();
-        let point = |z: i32| {
-            Point3::new(
-                Real::from(2).sqrt().unwrap(),
-                Real::from(2).sqrt().unwrap(),
-                z.into(),
-            )
-        };
         let line = LineSeg2::try_new(
             hypercurve::Point2::new(u.clone(), 1.into()),
             hypercurve::Point2::new(u, 3.into()),
         )
         .unwrap();
         let trace = SurfaceIntersectionCurve::from_certified_iso_boundary(
-            Curve3::line(point(1), point(3)).unwrap(),
+            Curve3::line(meridian_point(1), meridian_point(3)).unwrap(),
             &crate::Pcurve::new(line.into()),
             &Real::one(),
             &Real::zero(),
         )
         .unwrap()
         .unwrap();
+        (model, face, trace)
+    }
+
+    /// A zero-length angular image admits both seam representatives.
+    /// A full turn clips to one positive span, excluding point-only touches.
+    #[test]
+    fn periodic_offsets_storage_retry() {
+        let axis = crate::SurfaceParameterDomain::Periodic {
+            start: Real::zero(),
+            period: Real::tau(),
+        };
+        let lo = Real::zero();
+        let hi = Real::tau();
+        let run = || periodic_offsets(&axis, &lo, &lo, &lo, &hi);
+        assert_eq!(
+            crate::reservation::with_refused_reservation::<Real, _>(0, run),
+            Err(GeometryError::Numeric(hyperreal::Problem::Exhausted))
+        );
+        assert_eq!(run().unwrap(), [lo.clone(), hi.clone()]);
+        for (a, b) in [(&lo, &hi), (&hi, &lo)] {
+            assert_eq!(
+                periodic_offsets(&axis, a, b, &lo, &hi).unwrap(),
+                [Real::zero()]
+            );
+        }
+        assert_eq!(
+            periodic_offsets(&axis, &lo, &hi, &lo, &(&hi * Real::from(2))),
+            Err(GeometryError::UnsupportedIntersection)
+        );
+    }
+
+    /// A denied meridian buffer must abort extension before publishing
+    /// any part of the cut. A retry reaches both exact rim contacts.
+    #[test]
+    fn axial_support_storage_retry() {
+        let (model, face, trace) = meridian();
+        let operand = SurfaceIntersectionOperand::First;
+        let run = || axial_support_traces(&model, face, vec![trace.clone()], operand);
+        assert!(matches!(
+            crate::reservation::with_refused_reservation::<SurfaceIntersectionCurve, _>(0, run),
+            Err(GeometryError::Numeric(hyperreal::Problem::Exhausted))
+        ));
+        let result = run().unwrap();
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0].start_boundary_contacts(operand).len(), 1);
+        assert_eq!(result[0].end_boundary_contacts(operand).len(), 1);
+    }
+
+    /// Subtract the original middle span from a reversed full meridian.
+    /// The two new cuts have no rim evidence. The unchanged outer ends
+    /// retain their correct contacts, including the reversed traversal.
+    #[test]
+    fn disjoint_meridian_storage_retry() {
+        let (model, face, middle) = meridian();
+        for operand in [
+            SurfaceIntersectionOperand::First,
+            SurfaceIntersectionOperand::Second,
+        ] {
+            let full = axial_support_traces(&model, face, vec![middle.clone()], operand).unwrap();
+            let reversed = full[0].reversed().unwrap();
+            let run = || disjoint_iso_traces(vec![middle.clone(), reversed.clone()], operand);
+            assert!(matches!(
+                crate::reservation::with_refused_reservation::<SurfaceIntersectionCurve, _>(0, run),
+                Err(GeometryError::Numeric(hyperreal::Problem::Exhausted))
+            ));
+            let parts = run().unwrap();
+            assert_eq!(parts.len(), 3);
+            for (part, [first, last]) in parts.iter().zip([[1, 3], [1, 0], [4, 3]]) {
+                let domain = part.curve().domain();
+                for (t, height, hits) in [
+                    (domain.start(), first, part.start_boundary_contacts(operand)),
+                    (domain.end(), last, part.end_boundary_contacts(operand)),
+                ] {
+                    let point = part.curve().point_at(t).unwrap();
+                    let uv = part.pcurve(operand).point_at(t).unwrap();
+                    assert_eq!(uv.coordinates().unwrap().y(), &Real::from(height));
+                    assert!(
+                        point
+                            .coincides_with(&face_surface(&model, face).point_at(&uv).unwrap())
+                            .unwrap()
+                    );
+                    assert_eq!(hits.len(), usize::from(height == 0 || height == 4));
+                    for hit in hits {
+                        assert!(point.coincides_with(hit.spatial_point()).unwrap());
+                    }
+                }
+            }
+        }
+    }
+
+    /// An ordering failure can leave the original z interval `[1,3]`.
+    /// Resource failures must stop. Retrying must reach both rims at 0 and 4.
+    fn check_support(stage: Stage) {
+        use UncertaintyReason::{BudgetExhausted, StorageUnavailable};
+        let (model, face, trace) = meridian();
         for operand in [
             SurfaceIntersectionOperand::First,
             SurfaceIntersectionOperand::Second,
@@ -422,7 +523,7 @@ mod tests {
                         curve
                             .point_at(end)
                             .unwrap()
-                            .coincides_with(&point(z).into())
+                            .coincides_with(&meridian_point(z).into())
                             .unwrap()
                     );
                 }

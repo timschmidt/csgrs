@@ -5,6 +5,19 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperBREP periodic clip storage (2026-12-22)
+
+Graph construction and face partitioning can now return
+`BooleanError::Geometry(GeometryError::Numeric(Problem::Exhausted))`
+when a reservation fails for chart shifts, lifted points or traces,
+meridian pieces, retained intervals or their endpoint contacts.
+Retry a failed graph query on the source models. A failed partition
+can be retried on the same graph.
+
+The existing limit of three candidate shifts per periodic coordinate
+still returns `GeometryError::UnsupportedIntersection` when exceeded.
+Increasing available storage cannot extend that chart support.
+
 ## HyperBREP circle trace refusals (2026-12-22)
 
 When matching edges during stitching, a failed comparison of

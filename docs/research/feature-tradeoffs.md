@@ -14,6 +14,58 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Periodic clip storage (22 December 2026)
+
+Keep the [checked interval and lift buffers](rustdoc-audit.md#periodic-clip-storage-22-december-2026).
+The first implementation saved 48 requests on a cylinder and slab
+but added 480 peak live bytes with the cylinder first. Reserve one
+slot for the initial interval. Grow only when more pieces survive.
+This saved 40 requests and 30,272 cumulative bytes in either order
+relative to `591b4f78c`, with unchanged live peaks. The trade is
+one additional growth step for fragmented lists.
+
+| Warm public call | Previous median (µs) | Current median (µs) | Change in requested bytes |
+| --- | ---: | ---: | ---: |
+| Cylinder then slab | 10,871.01 | 10,917.15 | −30,272 |
+| Slab then cylinder | 10,860.72 | 10,912.63 | −30,272 |
+| Cylinder partition, first operand | 22,833.55 | 22,847.73 | −1,600 |
+| Cylinder partition, second operand | 22,639.55 | 22,643.19 | −1,600 |
+| Frustum then box | 46,976.16 | 46,743.78 | −768 |
+| Box then frustum | 46,710.40 | 46,482.39 | −768 |
+| Cube pair graph | 2,009.04 | 2,035.67 | −384 |
+| First cube planar partition | 5,694.11 | 5,825.79 | 0 |
+| Second cube partition | 5,950.92 | 6,082.35 | 0 |
+| Cube intersection face selection | 12,328.59 | 12,550.33 | 0 |
+| Unit cube stitch | 26,282.43 | 26,724.50 | 0 |
+| Sphere then box | 30,993.88 | 30,957.95 | 0 |
+| Box then sphere | 31,096.65 | 30,931.29 | 0 |
+| Sphere latitude | 184.33 | 184.40 | 0 |
+| Sphere sectors, first operand | 267.59 | 265.60 | 0 |
+| Sphere sectors, second operand | 269.95 | 265.97 | 0 |
+
+Medians pool 24 batches of five calls per row on one CPU across
+both ambient policies. Checks and replay run outside the timers.
+The initial run overlapped compilation. The table uses the
+repeat after compilation finished. Cylinder and slab medians
+rose by 0.4–0.5%. Both cube partition medians rose by about
+2.2% even with unchanged allocation counts. Keep the explicit
+failure paths and investigate those costs in the partition
+review. The measurements show no general speed improvement.
+
+Across 32 calls, peak and final net requested bytes above the
+warmed entry level matched the baseline with results still live.
+The allocator counts exclude stack space and allocator overhead.
+Median Linux process peaks over four runs changed from 33,190 to
+33,126 KiB for clips, 20,068 to 19,918 for cylinder partitions
+and 20,294 to 20,320 for graphs. Both sphere sector medians were
+18,748 KiB. These include construction and output verification.
+
+The development release callers grew by 18,584 bytes for clips,
+17,696 for cylinder partitions and 17,704 each for graph and
+sphere sector tests. The debug unit executable grew by 151,760
+bytes. Recheck shipped size and measure many disjoint spans
+before extending this strategy to other interval tables.
+
 ### Circle trace refusals (22 December 2026)
 
 Keep the [checked groups and trim comparisons](rustdoc-audit.md#circle-trace-refusals-22-december-2026).

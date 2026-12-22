@@ -657,6 +657,34 @@ mod graph_storage {
         );
     }
 
+    /// The slab cuts each of four cylinder patches twice. A refused
+    /// contact or interval array must stop the public query in either
+    /// order. Rebuilding from the same solids recovers all eight pieces.
+    #[test]
+    fn periodic_clip_tables() {
+        use crate::geometry::SurfaceIntersectionBoundaryContact;
+        let cylinder = builder::cylinder(2.into(), 4.into()).unwrap();
+        let slab = builder::cuboid(
+            Point3::new((-3).into(), (-3).into(), 1.into()),
+            Point3::new(3.into(), 3.into(), 3.into()),
+        )
+        .unwrap();
+        for (first, second) in [(&cylinder, &slab), (&slab, &cylinder)] {
+            let run = || {
+                intersection_graph(
+                    first.bodies().next().unwrap(),
+                    second.bodies().next().unwrap(),
+                )
+            };
+            refused::<SurfaceIntersectionBoundaryContact, _>(0, run);
+            refused::<SurfaceIntersectionCurve, _>(0, run);
+            let graph = run().unwrap();
+            assert_eq!(graph.trimmed_curve_fragments(), 8);
+            assert_eq!(graph.unresolved_trim_pairs(), 0);
+            assert_eq!(graph.unsupported_pairs(), 0);
+        }
+    }
+
     /// Two axial spheres share a latitude. Refuse the chart row, its trace
     /// and the comparison image, then recover both caps on the second sphere.
     #[test]

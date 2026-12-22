@@ -10,10 +10,12 @@
 
 mod circle_traces;
 mod coincident;
+mod intervals;
+use intervals::{RetainedInterval, copy_contacts};
 mod partition;
 mod periodic;
 use crate::reservation::{
-    geometry_vec, push_geometry, reserve_geometry_slot, reserved_geometry_buffer,
+    append_geometry, geometry_vec, push_geometry, reserve_geometry_slot, reserved_geometry_buffer,
 };
 use partition::{
     partition_graph_faces, partition_graph_planar_faces, planar_line_support_split_traces,
@@ -3114,7 +3116,9 @@ fn trim_face_pair_intersection(
                 second_face,
                 curve,
             )? {
-                FacePairTrim::SurfaceCurveFragments(fragments) => retained.extend(fragments),
+                FacePairTrim::SurfaceCurveFragments(fragments) => {
+                    append_geometry(&mut retained, fragments)?
+                }
                 FacePairTrim::NoCurveInterior | FacePairTrim::NoContact => {}
                 FacePairTrim::Unresolved(reason) => return Ok(FacePairTrim::Unresolved(reason)),
                 FacePairTrim::NotAvailable => return Ok(FacePairTrim::NotAvailable),
@@ -3205,7 +3209,9 @@ fn trim_face_pair_intersection(
             let start = fragment.evaluate_real(fragment.domain().represented_start()?)?;
             let end = fragment.evaluate_real(fragment.domain().represented_end()?)?;
             match trim_segment_to_planar_face(second_model, second_face, &start, &end)? {
-                Classification::Decided(fragments) => common_fragments.extend(fragments),
+                Classification::Decided(fragments) => {
+                    append_geometry(&mut common_fragments, fragments)?
+                }
                 Classification::Uncertain(reason) => return Ok(FacePairTrim::Unresolved(reason)),
             }
         }
@@ -3840,13 +3846,7 @@ fn push_contained_face_curve_fragments(
         }
     };
     for interval in intervals {
-        let fragment = candidate
-            .trimmed_interval(&interval.start, &interval.end)?
-            .with_boundary_contacts(
-                SurfaceIntersectionOperand::First,
-                interval.start_contacts,
-                interval.end_contacts,
-            );
+        let fragment = candidate.trimmed_interval(&interval.start, &interval.end)?;
         let midpoint = ((fragment.curve().domain().represented_start()?
             + fragment.curve().domain().represented_end()?)
             / Real::from(2))
@@ -3868,25 +3868,22 @@ fn push_contained_face_curve_fragments(
         // Preserve its native tensor pcurve in both slots so caller operand
         // order cannot change topology.
         let pcurve = fragment.first_pcurve().clone();
-        let start_contacts = fragment
-            .start_boundary_contacts(SurfaceIntersectionOperand::First)
-            .to_vec();
-        let end_contacts = fragment
-            .end_boundary_contacts(SurfaceIntersectionOperand::First)
-            .to_vec();
-        traces.push(
+        let [start_contacts] = interval.start_contacts;
+        let [end_contacts] = interval.end_contacts;
+        push_geometry(
+            traces,
             SurfaceIntersectionCurve::new(fragment.curve().clone(), pcurve.clone(), pcurve)
                 .with_boundary_contacts(
                     SurfaceIntersectionOperand::First,
-                    start_contacts.clone(),
-                    end_contacts.clone(),
+                    copy_contacts(&start_contacts)?,
+                    copy_contacts(&end_contacts)?,
                 )
                 .with_boundary_contacts(
                     SurfaceIntersectionOperand::Second,
                     start_contacts,
                     end_contacts,
                 ),
-        );
+        )?;
     }
     Ok(true)
 }
@@ -3956,7 +3953,7 @@ fn trim_intersection_components(
     let mut point_contacts = Vec::new();
     for point in components.points() {
         match trim_point_contact(first_model, first_face, second_model, second_face, point)? {
-            FacePairTrim::PointContact(point) => point_contacts.push(point),
+            FacePairTrim::PointContact(point) => push_geometry(&mut point_contacts, point)?,
             FacePairTrim::NoContact => {}
             FacePairTrim::Unresolved(reason) => return Ok(FacePairTrim::Unresolved(reason)),
             FacePairTrim::NotAvailable => return Ok(FacePairTrim::NotAvailable),
@@ -3975,7 +3972,7 @@ fn trim_intersection_components(
             curve,
         )? {
             FacePairTrim::SurfaceCurveFragments(fragments) => {
-                surface_curve_fragments.extend(fragments);
+                append_geometry(&mut surface_curve_fragments, fragments)?;
             }
             FacePairTrim::NoCurveInterior => possible_point_contact = true,
             FacePairTrim::NoContact => {}
@@ -4038,7 +4035,9 @@ fn trim_retained_surface_curve(
                 second_face,
                 &both,
             )? {
-                FacePairTrim::SurfaceCurveFragments(parts) => fragments.extend(parts),
+                FacePairTrim::SurfaceCurveFragments(parts) => {
+                    append_geometry(&mut fragments, parts)?
+                }
                 FacePairTrim::NoCurveInterior | FacePairTrim::NoContact => {}
                 other => return Ok(other),
             }
@@ -4054,8 +4053,8 @@ fn trim_retained_surface_curve(
 /// Clip each pcurve in its authored chart and intersect the two interval lists in the
 /// shared spatial parameter. Keep only positive lengths, attach contacts at matching
 /// ends and merge adjacent pieces. The pair scan can take quadratic work before
-/// sorting. Preserve unavailable or uncertain clipping and propagate comparison
-/// errors.
+/// sorting. Preserve unavailable or uncertain clipping. A failed comparison
+/// or interval, contact or fragment reservation stops publication.
 fn trim_surface_curve_in_authored_charts(
     first_model: &ArenaModel,
     first_face: FaceId,
@@ -4089,47 +4088,22 @@ fn trim_surface_curve_in_authored_charts(
     let mut common = Vec::new();
     for first_interval in &first {
         for second_interval in &second {
-            let start = if first_interval.start.compare(&second_interval.start)? == Ordering::Less {
-                second_interval.start.clone()
-            } else {
-                first_interval.start.clone()
-            };
-            let end = if first_interval.end.compare(&second_interval.end)? == Ordering::Greater {
-                second_interval.end.clone()
-            } else {
-                first_interval.end.clone()
-            };
-            if start.compare(&end)? == Ordering::Less {
-                common.push(CommonRetainedParameterInterval {
-                    first_start_contacts: contacts_at_interval_start(first_interval, &start)?,
-                    first_end_contacts: contacts_at_interval_end(first_interval, &end)?,
-                    second_start_contacts: contacts_at_interval_start(second_interval, &start)?,
-                    second_end_contacts: contacts_at_interval_end(second_interval, &end)?,
-                    start,
-                    end,
-                });
+            if let Some(interval) = first_interval.intersection(second_interval)? {
+                intervals::push(&mut common, interval)?;
             }
         }
     }
-    let fragments = coalesce_common_parameter_intervals(common)?
-        .into_iter()
-        .map(
-            |interval| -> Result<SurfaceIntersectionCurve, GeometryError> {
-                Ok(intersection
-                    .trimmed_interval(&interval.start, &interval.end)?
-                    .with_boundary_contacts(
-                        SurfaceIntersectionOperand::First,
-                        interval.first_start_contacts,
-                        interval.first_end_contacts,
-                    )
-                    .with_boundary_contacts(
-                        SurfaceIntersectionOperand::Second,
-                        interval.second_start_contacts,
-                        interval.second_end_contacts,
-                    ))
-            },
-        )
-        .collect::<Result<Vec<_>, _>>()?;
+    let common = intervals::coalesce(common)?;
+    let mut fragments = reserved_geometry_buffer(common.len())?;
+    for interval in common {
+        fragments.push(interval.fragment(
+            intersection,
+            [
+                SurfaceIntersectionOperand::First,
+                SurfaceIntersectionOperand::Second,
+            ],
+        )?);
+    }
     Ok(if fragments.is_empty() {
         FacePairTrim::NoCurveInterior
     } else {
@@ -4137,41 +4111,9 @@ fn trim_surface_curve_in_authored_charts(
     })
 }
 
-/// Positive span on the spatial trace after clipping by one face. Keep selected
-/// parameter identities when scalar endpoints are unavailable.
-#[derive(Clone, Debug)]
-struct FaceRetainedParameterInterval {
-    /// Lower spatial parameter.
-    start: crate::Parameter,
-    /// Upper spatial parameter.
-    end: crate::Parameter,
-    /// Boundary preimages at the lower end.
-    start_contacts: Vec<SurfaceIntersectionBoundaryContact>,
-    /// Boundary preimages at the upper end.
-    end_contacts: Vec<SurfaceIntersectionBoundaryContact>,
-}
-
-/// Positive overlap of two face clips in spatial parameter order. Endpoint evidence
-/// stays separate for the two face revisions.
-#[derive(Clone, Debug)]
-struct CommonRetainedParameterInterval {
-    /// Lower common parameter.
-    start: crate::Parameter,
-    /// Upper common parameter.
-    end: crate::Parameter,
-    /// First face incidence at the lower end.
-    first_start_contacts: Vec<SurfaceIntersectionBoundaryContact>,
-    /// First face incidence at the upper end.
-    first_end_contacts: Vec<SurfaceIntersectionBoundaryContact>,
-    /// Second face incidence at the lower end.
-    second_start_contacts: Vec<SurfaceIntersectionBoundaryContact>,
-    /// Second face incidence at the upper end.
-    second_end_contacts: Vec<SurfaceIntersectionBoundaryContact>,
-}
-
 /// Spatial parameter spans surviving a single face trim. An empty list excludes
 /// positive length only.
-type ExactParameterIntervals = Vec<FaceRetainedParameterInterval>;
+type ExactParameterIntervals = Vec<RetainedInterval<1>>;
 
 /// A boundaryless face accepts the entire spatial domain. Otherwise clip each
 /// available carrier against the closed face region, including coincident boundary
@@ -4179,7 +4121,8 @@ type ExactParameterIntervals = Vec<FaceRetainedParameterInterval>;
 /// their order. Use a polynomial abscissa only after proving equality to the selected
 /// parameter. Return `None` for unavailable charts and uncertainty for
 /// geometrically undecided clips or missing selected contacts. Propagate
-/// inversion errors and resource refusals, including the planar operation.
+/// inversion errors and resource refusals, including the planar operation
+/// and storage for the retained spans and contacts.
 fn retained_curve_face_intervals(
     model: &ArenaModel,
     face: FaceId,
@@ -4189,14 +4132,14 @@ fn retained_curve_face_intervals(
 ) -> Result<Classification<Option<ExactParameterIntervals>>, GeometryError> {
     let spatial_domain = spatial_curve.domain();
     if face_is_boundaryless(model, face) {
-        return Ok(Classification::Decided(Some(vec![
-            FaceRetainedParameterInterval {
+        return Ok(Classification::Decided(Some(geometry_vec([
+            RetainedInterval {
                 start: spatial_domain.start().clone(),
                 end: spatial_domain.end().clone(),
-                start_contacts: Vec::new(),
-                end_contacts: Vec::new(),
+                start_contacts: [Vec::new()],
+                end_contacts: [Vec::new()],
             },
-        ])));
+        ])?)));
     }
     let Some(carriers) = pcurve.clipping_carriers()? else {
         return Ok(Classification::Decided(None));
@@ -4225,8 +4168,8 @@ fn retained_curve_face_intervals(
                 None => match defining {
                     Some(defining) => {
                         let range = fragment.parameter_range().map_err(GeometryError::from)?;
-                        let mut ends = Vec::with_capacity(2);
-                        for parameter in [range.start(), range.end()] {
+                        let mut ends = [None, None];
+                        for (end, parameter) in ends.iter_mut().zip([range.start(), range.end()]) {
                             let point = carrier
                                 .curve()
                                 .point_at(parameter)
@@ -4243,12 +4186,10 @@ fn retained_curve_face_intervals(
                             {
                                 break;
                             }
-                            ends.push(abscissa);
+                            *end = Some(abscissa);
                         }
-                        match ends.as_slice() {
-                            [start, end] => Some((start.clone(), end.clone())),
-                            _ => None,
-                        }
+                        let [start, end] = ends;
+                        start.zip(end)
                     }
                     None => None,
                 },
@@ -4304,18 +4245,21 @@ fn retained_curve_face_intervals(
                 std::mem::swap(&mut start_contacts, &mut end_contacts);
             }
             if start.compare(&end)? == Ordering::Less {
-                intervals.push(FaceRetainedParameterInterval {
-                    start,
-                    end,
-                    start_contacts,
-                    end_contacts,
-                });
+                intervals::push(
+                    &mut intervals,
+                    RetainedInterval {
+                        start,
+                        end,
+                        start_contacts: [start_contacts],
+                        end_contacts: [end_contacts],
+                    },
+                )?;
             }
         }
     }
-    Ok(Classification::Decided(Some(
-        coalesce_face_parameter_intervals(intervals)?,
-    )))
+    Ok(Classification::Decided(Some(intervals::coalesce(
+        intervals,
+    )?)))
 }
 
 /// Map a pcurve parameter into the spatial domain. For an interior angular contact
@@ -4371,7 +4315,8 @@ fn retained_spatial_parameter(
 /// indices can change during region normalization. Search every relevant wire for
 /// exact preimages, keeping both uses at subdivisions. Retain a selected point if no
 /// scalar view is certified. Return `None` for missing contact points and an error
-/// for unmatched incidence or failed mapping.
+/// for unmatched incidence, failed mapping or refused contact growth. One
+/// prepared contact can expand to multiple incident uses.
 fn model_boundary_contacts(
     model: &ArenaModel,
     face_id: FaceId,
@@ -4381,7 +4326,7 @@ fn model_boundary_contacts(
     mapped: Option<&hypercurve::PolynomialCurveBranch2>,
 ) -> Result<Option<Vec<SurfaceIntersectionBoundaryContact>>, GeometryError> {
     let face = model.face(face_id).expect("validated trim face");
-    let mut translated = Vec::with_capacity(contacts.len());
+    let mut translated = reserved_geometry_buffer(contacts.len())?;
     for contact in contacts {
         let Some(selected) = contact.point() else {
             return Ok(None);
@@ -4480,13 +4425,16 @@ fn model_boundary_contacts(
                         // the intersection carry the canonical-surface proof.
                         _ => observed_parameter,
                     };
-                    translated.push(SurfaceIntersectionBoundaryContact::new(
-                        curve,
-                        edge_parameter,
-                        affine_parameter,
-                        pcurve_point.clone(),
-                        spatial_point.clone(),
-                    ));
+                    push_geometry(
+                        &mut translated,
+                        SurfaceIntersectionBoundaryContact::new(
+                            curve,
+                            edge_parameter,
+                            affine_parameter,
+                            pcurve_point.clone(),
+                            spatial_point.clone(),
+                        ),
+                    )?;
                 }
             }
         }
@@ -4611,32 +4559,6 @@ mod retained_plane_contact_tests {
             GeometryError::UnrepresentableParameter
         );
     }
-}
-
-/// Copy starting edge incidence only if clipping retained the same lower parameter.
-/// Propagate undecided endpoint equality.
-fn contacts_at_interval_start(
-    interval: &FaceRetainedParameterInterval,
-    parameter: &crate::Parameter,
-) -> Result<Vec<SurfaceIntersectionBoundaryContact>, GeometryError> {
-    Ok(if parameter.compare(&interval.start)? == Ordering::Equal {
-        interval.start_contacts.clone()
-    } else {
-        Vec::new()
-    })
-}
-
-/// Copy ending edge incidence only if clipping retained the same upper parameter.
-/// Propagate undecided endpoint equality.
-fn contacts_at_interval_end(
-    interval: &FaceRetainedParameterInterval,
-    parameter: &crate::Parameter,
-) -> Result<Vec<SurfaceIntersectionBoundaryContact>, GeometryError> {
-    Ok(if parameter.compare(&interval.end)? == Ordering::Equal {
-        interval.end_contacts.clone()
-    } else {
-        Vec::new()
-    })
 }
 
 /// Result of restricting a spatial line to one face before intersecting the two
@@ -4816,7 +4738,7 @@ fn trim_supported_surface_lines(
             second_face,
             &trace,
         )? {
-            FacePairTrim::SurfaceCurveFragments(parts) => fragments.extend(parts),
+            FacePairTrim::SurfaceCurveFragments(parts) => append_geometry(&mut fragments, parts)?,
             FacePairTrim::NoContact | FacePairTrim::NoCurveInterior => {}
             other => return Ok(other),
         }
@@ -5006,104 +4928,6 @@ fn parameter_on_parameter_line(
     Err(GeometryError::DegenerateLine)
 }
 
-/// Insertion-sort by lower parameter, then unite touching or overlapping spans.
-/// Accumulate contacts at equal exterior ends. Interior junctions disappear. Sorting
-/// can take quadratic comparisons, each of which can fail.
-fn coalesce_face_parameter_intervals(
-    intervals: Vec<FaceRetainedParameterInterval>,
-) -> Result<Vec<FaceRetainedParameterInterval>, GeometryError> {
-    let mut ordered: Vec<FaceRetainedParameterInterval> = Vec::with_capacity(intervals.len());
-    for interval in intervals {
-        let mut insertion = ordered.len();
-        while insertion > 0
-            && interval.start.compare(&ordered[insertion - 1].start)? == Ordering::Less
-        {
-            insertion -= 1;
-        }
-        ordered.insert(insertion, interval);
-    }
-    let mut coalesced: Vec<FaceRetainedParameterInterval> = Vec::with_capacity(ordered.len());
-    for interval in ordered {
-        let Some(previous) = coalesced.last_mut() else {
-            coalesced.push(interval);
-            continue;
-        };
-        let start_order = interval.start.compare(&previous.end)?;
-        if start_order == Ordering::Greater {
-            coalesced.push(interval);
-            continue;
-        }
-        if interval.start.compare(&previous.start)? == Ordering::Equal {
-            previous
-                .start_contacts
-                .extend(interval.start_contacts.clone());
-        }
-        match interval.end.compare(&previous.end)? {
-            Ordering::Greater => {
-                previous.end = interval.end;
-                previous.end_contacts = interval.end_contacts;
-            }
-            Ordering::Equal => previous.end_contacts.extend(interval.end_contacts),
-            Ordering::Less => {}
-        }
-    }
-    Ok(coalesced)
-}
-
-/// Unite touching or overlapping two-face spans after insertion sorting. Preserve
-/// independent contacts from both operands at each surviving end. Sorting is
-/// quadratic in the worst case. An unresolved order aborts the union.
-fn coalesce_common_parameter_intervals(
-    intervals: Vec<CommonRetainedParameterInterval>,
-) -> Result<Vec<CommonRetainedParameterInterval>, GeometryError> {
-    let mut ordered: Vec<CommonRetainedParameterInterval> = Vec::with_capacity(intervals.len());
-    for interval in intervals {
-        let mut insertion = ordered.len();
-        while insertion > 0
-            && interval.start.compare(&ordered[insertion - 1].start)? == Ordering::Less
-        {
-            insertion -= 1;
-        }
-        ordered.insert(insertion, interval);
-    }
-    let mut coalesced: Vec<CommonRetainedParameterInterval> = Vec::with_capacity(ordered.len());
-    for interval in ordered {
-        let Some(previous) = coalesced.last_mut() else {
-            coalesced.push(interval);
-            continue;
-        };
-        if interval.start.compare(&previous.end)? == Ordering::Greater {
-            coalesced.push(interval);
-            continue;
-        }
-        if interval.start.compare(&previous.start)? == Ordering::Equal {
-            previous
-                .first_start_contacts
-                .extend(interval.first_start_contacts.clone());
-            previous
-                .second_start_contacts
-                .extend(interval.second_start_contacts.clone());
-        }
-        match interval.end.compare(&previous.end)? {
-            Ordering::Greater => {
-                previous.end = interval.end;
-                previous.first_end_contacts = interval.first_end_contacts;
-                previous.second_end_contacts = interval.second_end_contacts;
-            }
-            Ordering::Equal => {
-                previous
-                    .first_end_contacts
-                    .extend(interval.first_end_contacts);
-                previous
-                    .second_end_contacts
-                    .extend(interval.second_end_contacts);
-            }
-            Ordering::Less => {}
-        }
-    }
-    Ok(coalesced)
-}
-
 /// Append an ordered positive interval unless an equal endpoint pair is already
 /// present. Preserve partially overlapping intervals and propagate undecided
 /// comparisons.
@@ -5217,15 +5041,10 @@ fn coplanar_boundary_split_traces(
                 )? {
                     Classification::Decided(Some(intervals)) => {
                         for interval in intervals {
-                            traces.push(
-                                retained
-                                    .trimmed_interval(&interval.start, &interval.end)?
-                                    .with_boundary_contacts(
-                                        target_operand,
-                                        interval.start_contacts,
-                                        interval.end_contacts,
-                                    ),
-                            );
+                            push_geometry(
+                                &mut traces,
+                                interval.fragment(&retained, [target_operand])?,
+                            )?;
                         }
                     }
                     Classification::Decided(None) => return Ok(Classification::Decided(None)),
@@ -5289,7 +5108,7 @@ fn coplanar_boundary_split_traces(
                                 Classification::Decided(RegionPointLocation::Boundary)
                             )
                         ) {
-                            traces.push(retain(fragment)?);
+                            push_geometry(&mut traces, retain(fragment)?)?;
                         } else {
                             return Ok(Classification::Decided(None));
                         }
@@ -5445,7 +5264,7 @@ fn horizontal_fiber_meets_trim(
 /// charts materialize the Cartesian product of lifts meeting the region bounds.
 /// Preserve the last geometric uncertainty if no lift succeeds. A work or
 /// storage refusal stops the search even if another lift could succeed.
-/// An empty candidate list gives false.
+/// Each candidate supplies at most nine lifts. An empty candidate list gives false.
 fn parameters_in_face_trim(
     model: &ArenaModel,
     face: FaceId,
@@ -5479,7 +5298,10 @@ fn parameters_in_face_trim(
             )?;
             for u in &u {
                 for v in &v {
-                    lifted.push(hypercurve::Point2::new(point.x() + u, point.y() + v));
+                    push_geometry(
+                        &mut lifted,
+                        hypercurve::Point2::new(point.x() + u, point.y() + v),
+                    )?;
                 }
             }
         }

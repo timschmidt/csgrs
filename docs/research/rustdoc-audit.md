@@ -50551,6 +50551,93 @@ Local evidence branch `rustdoc-circle-trace-refusals-20261222` at
 `1bd00bae059aca377d60789a1bc60acd825cb677` retains `docs/evidence/2026-12-22-circle-trace-refusals`
 (116 files, 1,803,995 bytes, digest `2a4fe7188276cd4f9c05e923416263f17d9328391446abfd7aef541242b07457`).
 
+## Periodic clip storage (22 December 2026)
+
+Reviewed all of `crates/hyperbrep/src/boolean_kernel/periodic.rs`,
+`crates/hyperbrep/src/boolean_kernel/coincident.rs` and
+`crates/hyperbrep/src/boolean_kernel/intervals.rs`. Followed
+single and paired chart clips, boundary preimage collection,
+contained and coincident traces and periodic point tests through
+`crates/hyperbrep/src/boolean_kernel.rs`. Checked the partition
+consumers in `crates/hyperbrep/src/boolean_kernel/partition.rs`
+and the corresponding maps and endpoint rules in
+`crates/hyperbrep/src/geometry.rs` and
+`crates/hyperbrep/src/geometry/pcurve.rs`. The affected obligations
+are P4–P6, P8–P10, P19, P20, P30 and P35–P37.
+
+At `591b4f78c`, six refusal cases missed checked reservations.
+These cover the shifts, lifted points and curves, extended
+meridians, subtraction buffers and contact lists. The graph
+now checks the corresponding arrays and the retained spans,
+ordered intervals and fragment batches before publication.
+Reviewed the batch move in `crates/hyperbrep/src/reservation.rs`.
+It can consume an incoming allocation when the destination is
+empty. Otherwise it checks each growth. Callers discard their
+staging buffers after failure.
+
+A constant coordinate keeps endpoint equality, so a seam point
+can have two representatives. A varying interval needs a
+positive-length intersection. At most three turns per axis
+enter filtering. Wider candidate sets still produce a capability
+error. Meridian subtraction reuses two scratch vectors. On a
+reversed cylinder meridian, removing an earlier middle interval
+leaves two pieces. Only their unchanged outer ends carry rim hits.
+The graph retains the original source incidences.
+
+One interval type now keeps one or two contact lists at each end,
+in operand order. Restriction compares both ends of the first face
+before testing the second. Stable insertion and the subsequent
+union preserve the previous predicate sequence. Touching spans
+join, interior junctions disappear and coincident exterior hits
+remain ordered within their respective faces. The sort can still
+take quadratic comparisons. The pair scan can visit the product
+of the interval counts. No total memory bound follows for nested
+geometry, contact clones, exact predicates or topology edits.
+
+Checked refusal and recovery in
+`crates/hyperbrep/src/boolean_kernel/seam_tests.rs` and
+`crates/hyperbrep/src/ownership/boolean.rs`. The slab leaves
+eight cylinder fragments in either order. The transverse plane
+in `crates/hyperbrep/tests/ownership.rs` splits two cylinder
+patches and both caps. The partition retains ten faces, volume
+`16π` and 1,848 warmed exact rational comparisons under either
+ambient policy and in either operand order.
+
+The first checked clip buffer added 480 peak live bytes for
+the cylinder followed by the slab. Reserving just one initial
+slot restored the measured peak. The [cost comparison](feature-tradeoffs.md#periodic-clip-storage-22-december-2026)
+records both operand orders, caller sizes and timing limits.
+All 32 public cases matched the baseline output bytes, dispatch
+counts, peak and retained heap requests. The cylinder and slab
+used 40 fewer requests and 30,272 fewer cumulative bytes in
+either order. These probes cover development callers only.
+
+Passed formatting, Clippy on the library and tests with all
+features and with defaults disabled, 40 focused debug tests,
+506 all-feature and 491 minimal release unit tests, 161 integration
+tests, nine doctests, six HyperBREP IO tests and 46 focused WASI
+tests. The expanded inventory caught an undocumented interval
+test module despite matching all 506 individual descriptions.
+Added its introduction and repeated the 506 release tests and
+expanded checks. No full workspace run in this session.
+
+The final library and test inventories found only derived
+members without local JSON prose (865 of 6,125 and 869 of
+6,335 respectively). The test build covered all 16 paths
+absent from the library. Matched all 16 ownership test descriptions.
+Checked 1,632 local fields with all features and 1,603 with
+defaults disabled. Verified 1,208 derived methods on 502 private
+pages and 404 on 159 public pages. The hidden test HTML needed
+the verified supplement for 61 generated equality checks.
+Checked links across 1,632 private test pages, 427 public pages
+and 399 minimal public pages. Five of 1,433 private item pages
+redirected to documented macros. Repository path coverage leaves
+line-by-line review of the remaining work open.
+
+Local evidence branch `rustdoc-periodic-clip-storage-20261222` at
+`2b9aa3492b51207ec22095dd940d78103d9af488` retains `docs/evidence/2026-12-22-periodic-clip-storage`
+(265 files, 3,958,841 bytes, digest `7b93974dc814370e435b4fe80ebf68d91bf5e0269e1c11ab108c6ade2e47acfb`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -50580,9 +50667,11 @@ from `retained_loop_query_bounds` during algebraic point location
 in `crates/hypercurve/src/bezier_region/point_location.rs`.
 Check the bridge incidence maps, boundary path vectors and
 topology growth in `crates/hyperbrep/src/topology/edit/partition.rs`.
-Check interval and lift buffers in
-`crates/hyperbrep/src/boolean_kernel/periodic.rs`. Follow allocations
-in witness creation, retained pcurve contacts and graph stitching.
+Check the remaining storage paths for face witnesses, planar
+line and ray clips, and graph stitching. Follow deep copies of
+boundary lists in spatial trace restriction, reversal and
+periodic translation. Review support extension across disconnected
+cylinder trims and the second image certificate on auxiliary cuts.
 Check cycles sharing only
 one vertex and cuts following a covered edge before branching into
 the interior.

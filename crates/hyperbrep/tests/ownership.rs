@@ -1036,6 +1036,43 @@ fn joined_latitude_dispatch() {
     }
 }
 
+/// The plane x=1 adds two meridians and splits both caps. Preserve
+/// the whole cylinder and the exact rational comparison count when
+/// changing which operand supplies the periodic chart.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn periodic_meridian_dispatch() {
+    use hypercurve::PredicatePolicy;
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        hypercurve::evaluate_under(policy, || {
+            let cylinder = builder::cylinder(2.into(), 4.into()).unwrap();
+            let cutter = builder::cuboid(point(1, -3, -1), point(3, 3, 5)).unwrap();
+            let a = cylinder.bodies().next().unwrap();
+            let b = cutter.bodies().next().unwrap();
+            for (first, second, cylinder_first) in [(a, b, true), (b, a, false)] {
+                let graph = boolean::intersection_graph(first, second).unwrap();
+                let parts = measured_graph_call(1848, || {
+                    if cylinder_first {
+                        graph.partition_first_faces()
+                    } else {
+                        graph.partition_second_faces()
+                    }
+                    .unwrap()
+                });
+                assert!(parts.source_model().same_revision(cylinder.model()));
+                assert_eq!(parts.partitions().len(), 4);
+                assert_eq!(parts.model().counts().faces, 10);
+                assert_eq!(
+                    parts.model().solids().next().unwrap().volume().unwrap(),
+                    Real::from(16) * Real::pi()
+                );
+            }
+        })
+        .certified()
+        .unwrap();
+    }
+}
+
 /// Check graph clipping on non-axial conics, periodic charts and
 /// generator rays in both operand orders. Swapping operands changes
 /// which surface owns each chart but preserves the fragment count.
