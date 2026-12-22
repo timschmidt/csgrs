@@ -49825,6 +49825,110 @@ Local evidence branch `rustdoc-path-intersection-failures-20261222` at
 `5ff6aad68a098813970f6cd2eb2096094fc161b9` retains `docs/evidence/2026-12-22-path-intersection-failures`
 (164 files, 2,563,786 bytes, digest `e1409a93a982036f3bd5c60f1e1d2e02dfd01c06e3d107683a192f9abec9bbbb`).
 
+## Loop orientation and winding (22 December 2026)
+
+At `a6e6a4451`, checked P4–P6, P8–P10, P13–P20 and P35–P37
+for orientation on a simple closed path and for ray queries on
+retained regions. Read the following files in full.
+
+- `crates/hypercurve/src/bezier_region/point_ray.rs` prepares selected
+  arcs and chords, checks incident pieces before counting crossings,
+  and distinguishes membership from a ray starting on the boundary.
+- `crates/hypercurve/src/bezier_region/tests/chord_winding.rs` exercises
+  origin omission, qualification, source validation and retry.
+- `crates/hypercurve/src/curve_region_boolean/oblique_probe_tests.rs`
+  checks individual probes against known interiors and now exercises
+  reversal on an injective nonlinear image.
+
+Followed the public call in `crates/hypercurve/src/curve.rs` through
+`crates/hypercurve/src/curve_region_boolean.rs` and the representative,
+side-ray and single-jump paths in
+`crates/hypercurve/src/curve_region_boolean/regularization.rs`.
+Checked the corresponding scalar and algebraic counts in
+`crates/hypercurve/src/bezier_region.rs`, preparation and fallback in
+`crates/hypercurve/src/bezier_region/point_location.rs` and
+`crates/hypercurve/src/curve_region_boolean/fragment_location.rs`,
+and the new tests in
+`crates/hypercurve/src/curve_region_boolean/certified_successor_tests.rs`.
+These are targeted reviews. The previous tests established side-ray
+refusal inside one classification. Neither retrying a nearby point
+nor moving on to another fragment preserved that refusal throughout.
+
+The quadratic with controls (0, 0), (2, 3), (4, 0) has increasing
+abscissa and positive ordinate between its endpoints. The weighted
+cubic with controls (0, 0), (1, 3), (3, 3), (4, 0) and weights 1
+through 4 has the same two properties. Each closes clockwise along
+the x axis. On a warm quadratic replay the first three refused
+three-slot requests stopped pair replay. The next five allowed
+success. Isolating the curved fragment showed that the first three
+of those five were lost during representative selection. The last
+two stopped that fragment but the closing chord still supplied an
+orientation. On the weighted cubic all 18 four-slot refusals during
+the first fragment proof also allowed success at path level.
+
+The representative search now uses the existing resource check.
+The fragment loop permits another witness on geometric uncertainty
+and retains the original error on resource failure. The regression
+checks both policies, retry on the same path and reversed traversal.
+The two graphs of x² + y² = 1/2 give a second oracle. The map
+(−x − x²/4, y) has strictly negative Jacobian determinant throughout
+the source box. Its image must turn clockwise. Source branch storage
+is now reserved after the first injectivity proof. Refusing that
+reservation blocks classification before the pullback.
+
+For a clockwise rectangle the release caller refused each of the
+last two four-byte requests separately. Both original children
+aborted. The left count and its copy for the opposite side now give
+`Boolean` / `Line` / `StorageUnavailable` and recover under either
+policy. A separate test uses a counterclockwise rectangle. Cancelling
+the copy had allowed inner success after the last ray. The final poll
+now returns `Classification` / `Line` / `BudgetExhausted` with
+`Cancellation` on the enclosing budget. The
+[cost comparison](feature-tradeoffs.md#loop-orientation-and-winding-22-december-2026)
+includes the unchanged dispatch counts, reversal and reflection
+checks and linked sizes.
+
+On [1, 3] × [0, 2], the ray upward from (1 + √(1/2), 0) and
+the one from (2, 0) each count only the upper edge. The direct
+interior query at (2, 1) needs no exterior probe. Refused winding,
+fragment or incidence storage cannot trigger another proof.
+The combined WASI run also exposed two qualified fixtures leaving
+a raw receipt on their shared thread. Both changed the ambient
+retained policy on the host as well. The square now observes
+connectivity separately and checks both its receipt and restoration
+of the enclosing policy. The combined tests passed on retry.
+
+Workspace formatting, all-feature Hypercurve library and test Clippy,
+96 focused unit and 106 release integration tests passed. Without
+default features 20 unit tests and 12 doctests passed on the host.
+WASI ran the same 20 unit tests and three path orientation tests.
+Public and private documentation built with warnings denied at both
+feature selections. Checked 606 and 497 public pages for links and
+2,324 private-build and 674 public-build derived methods.
+Library and test inventories checked 3,442 and 3,458 fields.
+All 93 missing library source paths appeared in the test inventory.
+Only derived trait members lacked direct JSON documentation.
+The expansion matched all 3,028 registered unit tests to docs.
+These configuration checks leave the wider repository audit open.
+
+The standalone retained-geometry consumer passed 21 tests.
+HyperBREP passed 32 focused unit and 52 integration tests, including
+the edit, replay and slab Boolean chain on selected profiles.
+HyperBREP IO passed seven advanced STEP and five pcurve tests.
+
+Read `crates/hyperbrep/src/topology/edit/surface_loop.rs` in full.
+In a separate copy, denied work just during the signed area query
+on a five-by-one rectangle. The split still succeeded. A weighted
+quintic without a represented area integral showed the same problem
+when its first orientation proof stopped. On the reversed quintic
+a direct grid search skipped a denied classification and returned
+clockwise. The normal clockwise split did not enter the grid.
+These downstream failures remain open at this revision.
+
+Local evidence branch `rustdoc-loop-orientation-and-winding-20261222` at
+`7c42de70cce46c3b658f00eaf1048b1047a6cd20` retains `docs/evidence/2026-12-22-loop-orientation-and-winding`
+(129 files, 4,728,147 bytes, digest `7cb32c6a66e99eca4155a38329c4dcea8e58414a1c0e8d59ad0514468b13387f`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -49840,9 +49944,13 @@ Beyond the two-hole revolution tests, check disconnected angular
 spans at a common profile level and shifted seams on curved meridians.
 Follow the remaining direct conversions to unresolved trims in
 `crates/hyperbrep/src/boolean_kernel.rs` through graph aggregation.
-Check whether a resource refusal on one winding fragment can be
-lost when `simple_loop_orientation` tries another fragment in
-`crates/hypercurve/src/curve_region_boolean.rs`.
+Follow [loop orientation and winding](#loop-orientation-and-winding-22-december-2026)
+into `crates/hyperbrep/src/topology/edit/surface_loop.rs`. Preserve
+area and orientation errors before retrying and check grid failures.
+Check the temporary vectors in exterior winding probes and the
+algebraic ray control subdivision buffers. Follow resource refusals
+from `retained_loop_query_bounds` during algebraic point location
+in `crates/hypercurve/src/bezier_region/point_location.rs`.
 Check the trace and segment vectors
 in `crates/hyperbrep/src/topology/edit/partition.rs` for reservation
 failure before and after collecting boundary proofs. In Hypercurve,

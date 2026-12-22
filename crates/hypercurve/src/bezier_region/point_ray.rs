@@ -1,15 +1,23 @@
-//! Retained point queries reuse line and minor-arc winding and region ownership.
+//! Classify retained points by signed crossings of lines and minor arcs.
+//!
+//! A missing loop, fragment or incidence buffer blocks the whole query.
+//! Only geometric uncertainty permits a new direction or a probe fallback.
 
 use super::*;
 use crate::bezier_offset::{BezierAlgebraicChord2, algebraic_chord_points_linear_order};
+use crate::policy::{classification_after_work, decided_after_work};
+use crate::storage::workspace;
 use std::cmp::Ordering;
 
-/// Prepares each selected circular fragment or retained line in traversal order. Propagates unavailable line conversion, endpoint evidence or policy validation.
+/// Reserve one evaluator per fragment, then prepare selected circular
+/// arcs and chords in traversal order. Keep the policy of retained chords.
+/// A failed line conversion or unavailable endpoint stops preparation.
 fn prepare_point_ray_fragments(
     boundary: &CurveRegionBoundaryLoop2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Vec<AlgebraicRayRetainedFragment2>>> {
-    let mut result = Vec::with_capacity(boundary.fragments().len());
+    decided!(decided_after_work(()), Ok);
+    let mut result = decided!(workspace(boundary.fragments().len()), Ok);
     for fragment in boundary.fragments() {
         if let BezierSplitFragment2::AlgebraicCuspSemicircle(circle) = fragment {
             match circle.algebraic_ray_evaluator(policy)? {
@@ -37,11 +45,13 @@ fn prepare_point_ray_fragments(
         chord.validate_policy(policy)?;
         result.push(AlgebraicRayRetainedFragment2::AlgebraicChord(chord));
     }
-    Ok(Classification::Decided(result))
+    Ok(decided_after_work(result))
 }
 
-/// Counts signed crossings for one direction using exact predicate attempts under the caller’s replay policy.
-/// Ordinary membership reports boundary incidence first. A side ray omits origin contacts and rejects endpoint-collinear directions.
+/// Test incidence before counting crossings with strict predicates.
+/// Ordinary membership returns boundary on the first proved contact.
+/// A side ray records all incident pieces, omits their origin contacts
+/// and rejects directions collinear with an endpoint.
 fn prepared_point_ray_winding(
     fragments: &[AlgebraicRayRetainedFragment2],
     point: &CurvePoint2,
@@ -55,7 +65,7 @@ fn prepared_point_ray_winding(
     // (or the existing probe) has a chance to establish an exact answer.
     // Keep the caller's replay policy for qualified source dependencies.
     policy.strict_predicate_pass(|| {
-        let mut incident = Vec::with_capacity(fragments.len());
+        let mut incident = decided!(workspace(fragments.len()), Ok);
         for fragment in fragments {
             let contains = match fragment {
                 AlgebraicRayRetainedFragment2::AlgebraicCusp(circle) => {
@@ -149,7 +159,10 @@ fn prepared_point_ray_winding(
     })
 }
 
-/// Classifies a point on one loop or counts its winding using rays of successive integral slope. Each of the two endpoints per piece excludes at most one slope away from the boundary. A reached budget stops the search.
+/// Detect boundary incidence or return the signed winding of one loop.
+/// Away from the boundary each endpoint excludes at most one integer
+/// slope, so try at most twice the fragment count plus one. Other
+/// predicates may remain undecided. Resource refusal stops the search.
 pub(super) fn point_evidence_loop_winding(
     boundary: &CurveRegionBoundaryLoop2,
     point: &CurvePoint2,
@@ -157,20 +170,18 @@ pub(super) fn point_evidence_loop_winding(
 ) -> CurveResult<Classification<RetainedRayWinding>> {
     let fragments = decided!(prepare_point_ray_fragments(boundary, policy)?, Ok);
     let mut reason = UncertaintyReason::Boundary;
-    // At most two endpoint-collinear slopes per fragment; the same exact
-    // nondegeneracy bound is used by native algebraic point-ray queries.
     for slope in 0..fragments.len().saturating_mul(2).saturating_add(1) {
         let Ok(slope) = u64::try_from(slope) else {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         };
-        match prepared_point_ray_winding(
+        match classification_after_work(prepared_point_ray_winding(
             &fragments,
             point,
             &Real::one(),
             &Real::from(slope),
             false,
             policy,
-        )? {
+        )?) {
             decided @ Classification::Decided(_) => return Ok(decided),
             Classification::Uncertain(reason) if reason.is_resource_failure() => {
                 return Ok(Classification::Uncertain(reason));
@@ -182,13 +193,16 @@ pub(super) fn point_evidence_loop_winding(
 }
 
 impl CurveRegion2 {
-    /// Returns boundary on proved incidence. Otherwise applies the region’s fill semantics to the signed winding of each loop.
+    /// Report boundary on proved incidence. Otherwise apply the region’s
+    /// fill rules to a complete vector in boundary order. A refusal on
+    /// any loop stops classification before a partial vector can be used.
     pub(crate) fn classify_point_evidence_by_ray(
         &self,
         point: &CurvePoint2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RegionPointLocation>> {
-        let mut windings = Vec::with_capacity(self.data.boundary_loops.len());
+        decided!(decided_after_work(()), Ok);
+        let mut windings = decided!(workspace(self.data.boundary_loops.len()), Ok);
         for boundary in &self.data.boundary_loops {
             match point_evidence_loop_winding(boundary, point, policy)? {
                 Classification::Decided(RetainedRayWinding::Boundary) => {
@@ -201,11 +215,14 @@ impl CurveRegion2 {
             }
         }
         self.region_location_from_loop_windings(&windings)
-            .map(Classification::Decided)
+            .map(decided_after_work)
     }
 
-    /// Counts each loop along a supplied nonzero direction while skipping contacts at the boundary origin.
-    /// Tries the native Bézier point predicates first when available. The fallback checks the source indices and propagates ambiguous rays.
+    /// Count each loop along a nonzero ray from a known boundary point,
+    /// skipping every incident origin contact. Try native algebraic
+    /// predicates first. On geometric uncertainty the general route
+    /// checks the source indices and direction, then counts chords and
+    /// minor arcs. A refusal in either route ends the query.
     pub(crate) fn point_evidence_loop_windings_from_boundary_side_ray(
         &self,
         point: &CurvePoint2,
@@ -215,6 +232,7 @@ impl CurveRegion2 {
         source_fragment_index: usize,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Vec<i32>>> {
+        decided!(decided_after_work(()), Ok);
         if let CurvePointData2::Algebraic(point) = &point.0 {
             match self.algebraic_loop_windings_from_boundary_side_ray(
                 point,
@@ -257,7 +275,7 @@ impl CurveRegion2 {
             }
             None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
         }
-        let mut windings = Vec::with_capacity(self.data.boundary_loops.len());
+        let mut windings = decided!(workspace(self.data.boundary_loops.len()), Ok);
         for boundary in &self.data.boundary_loops {
             let fragments = decided!(prepare_point_ray_fragments(boundary, policy)?, Ok);
             match prepared_point_ray_winding(
@@ -277,6 +295,6 @@ impl CurveRegion2 {
                 Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
             }
         }
-        Ok(Classification::Decided(windings))
+        Ok(decided_after_work(windings))
     }
 }

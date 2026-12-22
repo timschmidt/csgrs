@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercurve loop orientation and winding (2026-12-22)
+
+`CurvePath2::simple_loop_orientation` can try another boundary point or
+fragment when a geometric predicate is undecided. If choosing a point,
+computing its tangent or counting crossings fails for lack of resources,
+the query now returns the blocker immediately. This can identify a
+`Boolean` operation because orientation uses the arrangement's winding
+proof. Cancellation after the final ray can block `Classification`.
+
+Keep the reported operation, family and reason. On `StorageUnavailable`
+or `BudgetExhausted`, restore resources and retry on the same path.
+Neither outcome establishes whether the loop is simple or which side
+contains material. Region point queries also stop when they cannot
+reserve space for loop counts, fragment evaluators or incidence flags.
+
 ## Hypercurve path intersection failures (2026-12-22)
 
 `CurvePath2::intersect_path` and `CurvePath2::intersection_topology`

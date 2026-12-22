@@ -489,7 +489,8 @@ pub(super) fn classify_algebraic_point_against_retained_loop_with_cusps(
 /// Build evaluators in boundary order. Materialize eligible line representations
 /// and retain exact ranges, chord relations, or analytic parallel and cusp data
 /// for the other supported fragments. Keep a designated source chord
-/// recognizable for origin omission. A qualified chord must also carry
+/// recognizable for origin omission. Refused storage for the evaluators
+/// stops the query before converting any fragment. A qualified chord must also carry
 /// its policy into future observations even when both endpoints are exact.
 pub(super) fn prepare_algebraic_ray_retained_fragments(
     boundary_loop: &CurveRegionBoundaryLoop2,
@@ -497,7 +498,10 @@ pub(super) fn prepare_algebraic_ray_retained_fragments(
     policy: &CurveContext,
 ) -> CurveResult<Classification<Vec<AlgebraicRayRetainedFragment2>>> {
     decided!(crate::policy::decided_after_work(()), Ok);
-    let mut fragments = Vec::with_capacity(boundary_loop.fragments().len());
+    let mut fragments = decided!(
+        crate::storage::workspace(boundary_loop.fragments().len()),
+        Ok
+    );
     for (index, fragment) in boundary_loop.fragments().iter().enumerate() {
         match fragment {
             BezierSplitFragment2::AlgebraicChord(chord) => {

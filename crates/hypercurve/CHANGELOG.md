@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Simple-loop orientation stops on a resource failure while choosing
+  a witness or proving either side. Winding queries report refused
+  loop and fragment storage. Callers can retry on the original geometry.
+
 - Path intersections keep candidates with undecided bounds and
   propagate resource refusals from either bound. Even an empty
   report checks for denied work. Refused storage for grouping

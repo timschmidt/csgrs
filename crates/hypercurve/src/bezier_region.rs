@@ -6003,7 +6003,8 @@ impl CurveRegion2 {
 
     /// Accumulate signed loop crossings on a ray from a known boundary event. Use the
     /// supplied source indices and parameter to identify the originating contact and
-    /// check the ray direction.
+    /// check the ray direction. A refused slot for any loop blocks
+    /// the entire winding vector.
     pub(crate) fn loop_windings_from_boundary_side_ray(
         &self,
         point: &Point2,
@@ -6016,6 +6017,7 @@ impl CurveRegion2 {
         source_parameter: Option<&CurveParameter2>,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Vec<i32>>> {
+        decided!(crate::policy::decided_after_work(()), Ok);
         let direction_squared = &direction_x * &direction_x + &direction_y * &direction_y;
         match real_sign(&direction_squared, policy) {
             Some(RealSign::Positive) => {}
@@ -6050,7 +6052,10 @@ impl CurveRegion2 {
         let source_tangent_contacts = retained_circle_tangent_contacts(
             &self.data.boundary_loops[source_loop_index].fragments()[source_fragment_index],
         );
-        let mut windings = Vec::with_capacity(self.data.boundary_loops.len());
+        let mut windings = decided!(
+            crate::storage::workspace(self.data.boundary_loops.len()),
+            Ok
+        );
         for (loop_index, boundary_loop) in self.data.boundary_loops.iter().enumerate() {
             let skipped_origin = Some(RetainedRayOriginContact {
                 fragment_index: (loop_index == source_loop_index).then_some(source_fragment_index),
@@ -6076,7 +6081,7 @@ impl CurveRegion2 {
                 }
             }
         }
-        Ok(Classification::Decided(windings))
+        Ok(crate::policy::decided_after_work(windings))
     }
 
     /// Count each loop from the selected chord or cusp contact along the
@@ -6084,6 +6089,8 @@ impl CurveRegion2 {
     /// and retain later crossings. A zero direction or a ray through a
     /// nonrational fragment endpoint leaves the side ambiguous. A missing
     /// source or an off-chord origin invalidates the supplied certificate.
+    /// Reserve one winding per loop and one evaluator per fragment of
+    /// the current loop. Propagate refusal before returning any counts.
     pub(crate) fn algebraic_loop_windings_from_boundary_side_ray(
         &self,
         point: &RationalBezierAlgebraicPointImage2,
@@ -6124,7 +6131,10 @@ impl CurveRegion2 {
         let point = decided!(point.predicate_evaluator(policy)?, Ok);
         let side_x = -direction_y.clone();
         let side_y = direction_x.clone();
-        let mut windings = Vec::with_capacity(self.data.boundary_loops.len());
+        let mut windings = decided!(
+            crate::storage::workspace(self.data.boundary_loops.len()),
+            Ok
+        );
         for (loop_index, boundary_loop) in self.data.boundary_loops.iter().enumerate() {
             let source = (loop_index == source_loop_index).then_some(source_fragment_index);
             let fragments = decided!(
@@ -6156,7 +6166,7 @@ impl CurveRegion2 {
             );
             windings.push(winding);
         }
-        Ok(Classification::Decided(windings))
+        Ok(crate::policy::decided_after_work(windings))
     }
 
     /// Apply each loop’s fill rule to its signed winding, then combine the

@@ -166,3 +166,55 @@ fn original_oblique_cubic_probe_refuses_its_odd_order_contact() {
         ));
     }
 }
+
+/// The two graphs of x² + y² = 1/2 form a circle. The image
+/// (−x − x²/4, y) reverses orientation on the entire source box.
+/// A refused list of source branches must stop the pullback.
+#[test]
+fn orientation_source_storage_retry() {
+    use crate::test_support::bivariate;
+    use crate::{CurveFamily2, CurveOperation2, ExactCurveError, UncertaintyReason};
+    let circle = branches(bivariate(&[&[-1, 0, 2], &[0], &[2]]), [-1, 1]);
+    let map = crate::RationalMap2::new(
+        [bivariate(&[&[0], &[-4], &[-1]]), bivariate(&[&[0, 4]])],
+        bivariate(&[&[4]]),
+    );
+    let source = CurvePath2::try_new(vec![
+        circle.curves()[0].clone(),
+        circle.curves()[1].reversed().unwrap(),
+    ])
+    .unwrap();
+    let image = CurvePath2::try_new(
+        source
+            .curves()
+            .iter()
+            .map(|c| c.rational_image(&map).unwrap())
+            .collect(),
+    )
+    .unwrap();
+    // Traverse the lower graph left to right, then the upper graph back.
+    assert_eq!(
+        source.simple_loop_orientation().unwrap(),
+        crate::CurveLoopOrientation2::Counterclockwise
+    );
+    for policy in [
+        crate::PredicatePolicy::STRICT,
+        crate::PredicatePolicy::APPROXIMATE_512,
+    ] {
+        let query = || {
+            crate::evaluate_under(policy, || image.simple_loop_orientation())
+                .certified()
+                .unwrap()
+        };
+        assert_eq!(query().unwrap(), crate::CurveLoopOrientation2::Clockwise);
+        assert_eq!(
+            crate::storage::with_refused_workspace(2, 0, query),
+            Err(ExactCurveError::blocked(
+                CurveOperation2::Classification,
+                CurveFamily2::ImplicitPolynomial,
+                UncertaintyReason::StorageUnavailable
+            ))
+        );
+        assert_eq!(query().unwrap(), crate::CurveLoopOrientation2::Clockwise);
+    }
+}

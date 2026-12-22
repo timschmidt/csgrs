@@ -12,7 +12,8 @@ fn origin(y: i32) -> RationalBezierAlgebraicPointImage2 {
 }
 
 /// Return the counterclockwise square `[1,3]` × `[0,2]`, with a retained
-/// bottom chord and three native edges.
+/// bottom chord and three native edges. Connectivity consumes a qualified
+/// chord in its own observation, leaving the next query independent.
 fn square(qualified: bool) -> CurveRegion2 {
     let policy = if qualified {
         CurveContext::APPROXIMATE_512
@@ -35,18 +36,30 @@ fn square(qualified: bool) -> CurveRegion2 {
         start: BezierParameter2::Exact(Real::zero()),
         end: BezierParameter2::Exact(Real::one()),
     };
-    let boundary = CurveRegionBoundaryLoop2::new(
-        vec![
-            BezierSplitFragment2::AlgebraicChord(base),
-            line(p(3, 0), p(3, 2)),
-            line(p(3, 2), p(1, 2)),
-            line(p(1, 2), p(1, 0)),
-        ],
-        &policy,
-    )
-    .unwrap();
+    let prior = policy.retained_object_policy();
+    let boundary = crate::evaluate_under(policy.predicate_policy(), || {
+        CurveRegionBoundaryLoop2::new(
+            vec![
+                BezierSplitFragment2::AlgebraicChord(base),
+                line(p(3, 0), p(3, 2)),
+                line(p(3, 2), p(1, 2)),
+                line(p(1, 2), p(1, 0)),
+            ],
+            &policy,
+        )
+        .unwrap()
+    });
+    assert_eq!(policy.retained_object_policy(), prior);
+    assert_eq!(
+        boundary.certainty(),
+        if qualified {
+            CurveCertainty::Approximate512Consumed
+        } else {
+            CurveCertainty::Certified
+        }
+    );
     CurveRegion2::try_new_with_loop_topology(
-        vec![boundary],
+        vec![boundary.into_unverified()],
         vec![CurveRegionLoopRole::Material],
         vec![FillRule::NonZero],
         vec![CurveBoundaryInteriorSide2::Left],
@@ -193,4 +206,85 @@ fn endpoint_replay() {
         )
     });
     assert_eq!(decided_ok(query()), [p(1, 0).into(), p(3, 0).into()]);
+}
+
+/// The source chord is the bottom of the square. Reject a missing loop
+/// vector or fragment list before changing ray algorithms. A retry still
+/// omits the origin and counts exactly one crossing of the top.
+#[test]
+fn side_ray_storage_retry() {
+    use crate::storage::with_refused_workspace;
+    let region = square(false);
+    let selected = CurvePoint2::from(origin(0));
+    let midpoint = CurvePoint2::from(p(2, 0));
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        // Only the general point route builds an incidence mask.
+        for (point, refusals) in [
+            (&selected, &[(1, 0), (4, 0)][..]),
+            (&midpoint, &[(1, 0), (4, 0), (4, 1)][..]),
+        ] {
+            let ray = || {
+                crate::evaluate_under(policy.predicate_policy(), || {
+                    region.point_evidence_loop_windings_from_boundary_side_ray(
+                        point,
+                        Real::zero(),
+                        Real::one(),
+                        0,
+                        0,
+                        &policy,
+                    )
+                })
+                .certified()
+                .unwrap()
+            };
+            assert_eq!(decided_ok(ray()), [1]);
+            for &(slots, skip) in refusals {
+                assert_eq!(
+                    with_refused_workspace(slots, skip, ray).unwrap(),
+                    Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                );
+                assert_eq!(decided_ok(ray()), [1]);
+            }
+            after_denial(|| {
+                assert_eq!(
+                    ray().unwrap(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                )
+            });
+        }
+    }
+}
+
+/// A direct ray through the interior crosses only the right edge. The
+/// exterior probe must remain unprepared after a refused ray allocation.
+#[test]
+fn point_ray_storage_retry() {
+    use crate::curve_region_boolean::classify_retained_point_evidence_against_region_by_probe as locate;
+    let region = square(false);
+    let center = CurvePoint2::from(p(2, 1));
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let mut prepared = None;
+        for (slots, skip) in [(1, 0), (4, 0), (4, 1)] {
+            let result = crate::storage::with_refused_workspace(slots, skip, || {
+                locate(&region, center.clone(), &policy, &mut prepared)
+            });
+            assert_eq!(
+                result.unwrap(),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+            assert!(prepared.is_none());
+            assert_eq!(
+                decided_ok(region.classify_point_evidence_by_ray(&center, &policy)),
+                RegionPointLocation::Inside
+            );
+        }
+        after_denial(|| {
+            assert_eq!(
+                region
+                    .classify_point_evidence_by_ray(&center, &policy)
+                    .unwrap(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            )
+        });
+    }
 }

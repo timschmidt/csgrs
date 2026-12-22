@@ -1719,17 +1719,17 @@ impl<'a> CurveRegionBooleanContext<'a> {
     }
 
     /// Obtain both face windings directly for one split in the source chart.
-    /// A strict pass precedes any authorized terminal retry. Only a blocker
-    /// permits that retry. Chords, cusp arcs and polynomial branches have
-    /// dedicated routes. Only a chord free of overlaps may use the unit jump
-    /// supplied by `has_single_boundary_jump`.
+    /// A strict pass precedes any authorized terminal retry. Only geometric
+    /// uncertainty permits that retry. Chords, cusp arcs and polynomial
+    /// branches have dedicated routes. Only a chord free of overlaps may
+    /// use the unit jump supplied by `has_single_boundary_jump`.
     ///
     /// Other carriers try a bounded number of regular representatives,
     /// moving the upper parameter toward the start. A retained circular arc
     /// may first use its authored endpoint beside a touching isolator.
     /// After a boundary or unsupported result the last regular point can
-    /// seed an exterior probe. A side ray resource failure precludes another
-    /// representative or an approximate retry.
+    /// seed an exterior probe. A resource refusal during parameter selection,
+    /// evaluation, the regularity proof or a side ray stops both searches.
     pub(super) fn regularized_fragment_geometric_decision(
         &self,
         carrier_index: usize,
@@ -1885,7 +1885,8 @@ impl<'a> CurveRegionBooleanContext<'a> {
                         {
                             Classification::Decided(parameter) => parameter,
                             Classification::Uncertain(reason) => {
-                                last_reason = reason;
+                                last_reason =
+                                    self.retryable_witness_reason(carrier_index, reason)?;
                                 break;
                             }
                         };
@@ -1918,7 +1919,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                     {
                         Classification::Decided(point) => point,
                         Classification::Uncertain(reason) => {
-                            last_reason = reason;
+                            last_reason = self.retryable_witness_reason(carrier_index, reason)?;
                             continue;
                         }
                     },
@@ -1930,7 +1931,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 {
                     Classification::Decided(derivative) => derivative,
                     Classification::Uncertain(reason) => {
-                        last_reason = reason;
+                        last_reason = self.retryable_witness_reason(carrier_index, reason)?;
                         continue;
                     }
                 };
@@ -1951,7 +1952,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                     }) {
                         Some(Ok(Classification::Decided(true))) => true,
                         Some(Ok(Classification::Uncertain(reason))) => {
-                            last_reason = reason;
+                            last_reason = self.retryable_witness_reason(carrier_index, reason)?;
                             false
                         }
                         Some(Ok(Classification::Decided(false))) | None => {
@@ -2480,7 +2481,8 @@ impl<'a> CurveRegionBooleanContext<'a> {
     /// the right side. Overlaps require independent evidence for both sides.
     /// Use a scalar tangent, retained component signs or an exterior probe
     /// according to the available point and support certificates. A boundary
-    /// or unsupported ray can fall back to the probe.
+    /// or unsupported ray can fall back to the probe. Refusal to copy the
+    /// winding vector blocks both sides, including a previously proved left.
     pub(super) fn regularized_algebraic_chord_fragment_decision(
         &self,
         carrier_index: usize,
@@ -2506,8 +2508,13 @@ impl<'a> CurveRegionBooleanContext<'a> {
             if !has_single_boundary_jump {
                 return Ok(None);
             }
-            let loop_index = self.data.carriers[carrier_index].loop_index;
-            let mut windings = left.0.clone();
+            let carrier = &self.data.carriers[carrier_index];
+            let loop_index = carrier.loop_index;
+            let mut windings = ExactCurveError::decided_for(
+                CurveOperation2::Boolean,
+                carrier.family,
+                crate::storage::copy(&left.0),
+            )?;
             let Some(winding) = windings.get_mut(loop_index) else {
                 return Err(self.invalid(
                     carrier_index,

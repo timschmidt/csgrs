@@ -14,6 +14,29 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Loop orientation and winding (22 December 2026)
+
+Keep the [winding checks](rustdoc-audit.md#loop-orientation-and-winding-22-december-2026).
+Compared with `a6e6a4451`, deferring the source chart list saved one
+allocation per orientation query on both cold and warm paths. The
+two-edge loops saved 16 requested bytes each and the rectangle saved
+32. All remaining request sizes and warm dispatch counts matched under
+both policies. The linked release caller grew by 3,152 bytes and the
+development test executable by 106,528 bytes.
+
+Eight alternating process pairs on CPU 14 measured four samples of
+40 warm calls per case. Median microseconds per call were as follows.
+
+| Clockwise loop | Strict before | Strict after | Approximate policy before | Approximate policy after |
+| --- | ---: | ---: | ---: | ---: |
+| Quadratic and chord | 250.83 | 248.10 | 255.59 | 251.84 |
+| Weighted cubic and chord | 483.33 | 482.58 | 493.43 | 492.63 |
+| Rectangle | 39.60 | 38.43 | 42.50 | 41.00 |
+
+All orientations were certified. Other jobs ran concurrently. Revisit
+these local measurements when changing winding storage or the shared
+source chart proof.
+
 ### Path intersection failures (22 December 2026)
 
 Keep the [bounds and split checks](rustdoc-audit.md#path-intersection-failures-22-december-2026).

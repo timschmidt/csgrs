@@ -2710,13 +2710,21 @@ impl CurvePath2 {
     /// arrangement winding predicates then determine its bounded interior. A loop
     /// on a shared injective map can use the source loop’s orientation and the
     /// certified sign of the map’s Jacobian on its source rectangle.
-    /// An open path is invalid; an unavailable simplicity or winding proof is
-    /// a typed blocker, never an orientation inferred from endpoint chords.
+    /// An open path is invalid. If simplicity or winding cannot be proved,
+    /// the query returns a typed blocker. Geometric uncertainty can lead to
+    /// another witness. Work or storage refusal during a winding proof stops
+    /// the query and retains the failed operation and known curve families.
+    /// A final work check covers cancellation after the last side ray.
     /// In particular, a single periodic carrier may require subdivision before
     /// its individual spans have the required injectivity certificate.
     pub fn simple_loop_orientation(&self) -> crate::ExactCurveResult<CurveLoopOrientation2> {
         resolve_certified_operation(&crate::policy::principal_context(), |attempt| {
-            crate::curve_region_boolean::simple_loop_orientation(self, attempt)
+            let orientation = crate::curve_region_boolean::simple_loop_orientation(self, attempt)?;
+            ExactCurveError::decided_for(
+                CurveOperation2::Classification,
+                self.curves()[0].family(),
+                crate::policy::decided_after_work(orientation),
+            )
         })
         .map(CurveOutcome::into_value)
     }

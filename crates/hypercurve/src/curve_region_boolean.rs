@@ -2146,7 +2146,9 @@ impl CurveRegion2 {
     }
 }
 
-/// Reuses the arrangement's topology and winding authority for path orientation.
+/// Determine traversal from the arrangement's two face windings.
+/// Only geometric uncertainty permits trying another fragment. Preserve
+/// the operation and families of an interrupted proof.
 pub(crate) fn simple_loop_orientation(
     path: &crate::CurvePath2,
     policy: &CurveContext,
@@ -2195,7 +2197,9 @@ pub(crate) fn simple_loop_orientation(
                     _ => Err(context.blocked(index, UncertaintyReason::Boundary)),
                 };
             }
-            Err(ExactCurveError::Blocked(blocker)) => last_reason = blocker.reason(),
+            Err(ExactCurveError::Blocked(blocker)) if !blocker.reason().is_resource_failure() => {
+                last_reason = blocker.reason();
+            }
             Err(error) => return Err(error),
         }
     }
@@ -2210,7 +2214,9 @@ pub(crate) fn simple_loop_orientation(
 /// carried by structurally equal rational maps, certified injective on
 /// one shared source domain rectangle, and whether that map reverses
 /// orientation. Pieces keep their ranges and traversal; their endpoints are
-/// rewound to the source points.
+/// rewound to the source points. Reserve the source list only after
+/// the first branch supplies its map certificate. A refused reservation
+/// blocks classification before reconstructing any source branch.
 fn injective_source_loop(
     path: &crate::CurvePath2,
     policy: &CurveContext,
@@ -2220,7 +2226,7 @@ fn injective_source_loop(
         bool,
         &hypersolve::bivariate_topology::BivariateCurveDomain,
     )> = None;
-    let mut sources = Vec::with_capacity(path.curves().len());
+    let mut sources = Vec::new();
     for curve in path.curves() {
         let Some(branch) = curve.polynomial_branch() else {
             return Ok(None);
@@ -2248,6 +2254,11 @@ fn injective_source_loop(
                 let Some(reverses) = branch.injective_image_orientation() else {
                     return Ok(None);
                 };
+                sources = ExactCurveError::decided_for(
+                    CurveOperation2::Classification,
+                    curve.family(),
+                    crate::storage::workspace(path.curves().len()),
+                )?;
                 chart = Some((branch, reverses, domain));
             }
         }

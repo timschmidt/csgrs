@@ -10222,3 +10222,119 @@ fn retained_parallel_tangent_refusal_and_retry() {
         }
     }
 }
+
+/// Both bows lie above the closing chord with strictly increasing x.
+/// Their interior is on the right. A refusal on the bow cannot authorize
+/// a second representative or a proof from the chord instead.
+#[test]
+fn orientation_preserves_witness_refusals() {
+    use crate::storage::with_refused_workspace;
+    use crate::{CurveLoopOrientation2, PredicatePolicy, evaluate_under};
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for (curve, slots, skips) in [
+            // After the three pair rows, refuse each derivative power
+            // row, then the left and right side-ray workspaces.
+            (
+                Curve2::from(QuadraticBezier2::new(pt!(0, 0), pt!(2, 3), pt!(4, 0))),
+                3,
+                3..8,
+            ),
+            // This carrier retains its power basis. The first four-slot
+            // request during replay belongs to the winding proof.
+            (crate::test_support::weighted_cubic().into(), 4, 0..1),
+        ] {
+            let family = curve.family();
+            let path = CurvePath2::try_new(vec![
+                curve,
+                LineSeg2::try_new(pt!(4, 0), pt!(0, 0)).unwrap().into(),
+            ])
+            .unwrap();
+            let query = || {
+                evaluate_under(policy, || path.simple_loop_orientation())
+                    .certified()
+                    .unwrap()
+            };
+            let expected = Ok(CurveLoopOrientation2::Clockwise);
+            assert_eq!(query(), expected);
+            for skip in skips {
+                assert_eq!(
+                    with_refused_workspace(slots, skip, query),
+                    Err(ExactCurveError::blocked(
+                        CurveOperation2::Boolean,
+                        family,
+                        UncertaintyReason::StorageUnavailable
+                    )),
+                    "{family:?} {skip}"
+                );
+                assert_eq!(query(), expected);
+            }
+            let reversed = path.reversed().unwrap();
+            assert_eq!(
+                evaluate_under(policy, || reversed.simple_loop_orientation())
+                    .certified()
+                    .unwrap(),
+                Ok(CurveLoopOrientation2::Counterclockwise)
+            );
+        }
+    }
+}
+
+/// A vertical ray from the bottom of the square gives left winding one.
+/// The unit jump requires a separate vector for right winding zero.
+/// Cancelling that copy must stop publication even after the last ray.
+#[test]
+fn orientation_line_storage_retry() {
+    let region = square_region(0, 0, 4, 2);
+    let path = CurvePath2::try_new(region.boundary_loops()[0].curves().to_vec()).unwrap();
+    for policy in [
+        crate::PredicatePolicy::STRICT,
+        crate::PredicatePolicy::APPROXIMATE_512,
+    ] {
+        let query = || {
+            crate::evaluate_under(policy, || path.simple_loop_orientation())
+                .certified()
+                .unwrap()
+        };
+        for skip in [0, 1] {
+            assert_eq!(
+                crate::storage::with_refused_workspace(1, skip, query),
+                Err(ExactCurveError::blocked(
+                    CurveOperation2::Boolean,
+                    CurveFamily2::Line,
+                    UncertaintyReason::StorageUnavailable
+                ))
+            );
+            assert_eq!(
+                query().unwrap(),
+                crate::CurveLoopOrientation2::Counterclockwise
+            );
+        }
+        let token = crate::CancellationToken::new();
+        let attempt = crate::evaluate_with_cancellable_budget(
+            policy,
+            crate::WorkBudget::UNLIMITED,
+            &token,
+            || {
+                let result = crate::storage::interrupt_workspace(1, 1, Some(token.clone()), || {
+                    path.simple_loop_orientation()
+                });
+                assert_eq!(
+                    result,
+                    Err(ExactCurveError::blocked(
+                        CurveOperation2::Classification,
+                        CurveFamily2::Line,
+                        UncertaintyReason::BudgetExhausted
+                    ))
+                );
+            },
+        );
+        assert_eq!(
+            attempt.result.unwrap_err().kind(),
+            crate::WorkKind::Cancellation
+        );
+        assert_eq!(
+            query().unwrap(),
+            crate::CurveLoopOrientation2::Counterclockwise
+        );
+    }
+}
