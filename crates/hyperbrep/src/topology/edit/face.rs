@@ -87,7 +87,8 @@ impl ArenaModel {
 
     /// Search the outer and hole wires for a represented spatial point. A
     /// unique vertex takes precedence over a unique interior edge preimage.
-    /// Retain the wire ID for the subsequent bridge construction.
+    /// Retain the wire ID for the subsequent bridge construction. Refusal
+    /// while collecting boundary pairs or matching candidates stops the edit.
     pub(in crate::topology) fn locate_face_boundary_split_endpoint(
         &self,
         face_id: FaceId,
@@ -106,27 +107,26 @@ impl ArenaModel {
                 let edge = self.edge(edge_use.edge).expect("validated canonical edge");
                 for vertex in [edge.start, edge.end] {
                     if !boundary_vertices.contains(&(*wire_id, vertex)) {
-                        boundary_vertices.push((*wire_id, vertex));
+                        push_geometry(&mut boundary_vertices, (*wire_id, vertex))?;
                     }
                 }
                 if !boundary_edges.contains(&(*wire_id, edge_use.edge)) {
-                    boundary_edges.push((*wire_id, edge_use.edge));
+                    push_geometry(&mut boundary_edges, (*wire_id, edge_use.edge))?;
                 }
             }
         }
-        let matching_vertices = boundary_vertices
-            .into_iter()
-            .filter_map(|(wire, vertex)| {
-                self.vertex(vertex)
-                    .expect("validated boundary vertex")
-                    .point
-                    .coincides_with(&point.clone().into())
-                    .map_err(BuildError::from)
-                    .map(|equal| equal.then_some((wire, vertex)))
-                    .transpose()
-            })
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(TopologyEditError::Build)?;
+        let mut matching_vertices = Vec::new();
+        for (wire, vertex) in boundary_vertices {
+            if self
+                .vertex(vertex)
+                .expect("validated boundary vertex")
+                .point
+                .coincides_with(&point.clone().into())
+                .map_err(BuildError::from)?
+            {
+                push_geometry(&mut matching_vertices, (wire, vertex))?;
+            }
+        }
         match matching_vertices.as_slice() {
             [(wire, vertex)] => {
                 return Ok((*wire, FaceSplitEndpointLocation::Vertex(*vertex)));
@@ -180,14 +180,17 @@ impl ArenaModel {
                         crate::STRICT_PREDICATES,
                     ))? == std::cmp::Ordering::Less
                 {
-                    locations.push((
-                        wire,
-                        FaceSplitEndpointLocation::Edge {
-                            edge: edge_id,
-                            parameter: parameter.into(),
-                            pcurve_split: None,
-                        },
-                    ));
+                    push_geometry(
+                        &mut locations,
+                        (
+                            wire,
+                            FaceSplitEndpointLocation::Edge {
+                                edge: edge_id,
+                                parameter: parameter.into(),
+                                pcurve_split: None,
+                            },
+                        ),
+                    )?;
                 }
             }
         }

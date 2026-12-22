@@ -13,6 +13,14 @@ pub(crate) fn reserved_geometry_buffer<T>(count: usize) -> GeometryResult<Vec<T>
     Ok(values)
 }
 
+/// Move a fixed group of records into a result vector. Check the full
+/// layout and reservation before moving any element into the buffer.
+pub(crate) fn geometry_vec<T, const N: usize>(records: [T; N]) -> GeometryResult<Vec<T>> {
+    let mut values = reserved_geometry_buffer(N)?;
+    values.extend(records);
+    Ok(values)
+}
+
 /// Append one geometry record when the final count depends on discovery.
 /// Grow only at capacity and leave all earlier entries intact on failure.
 pub(crate) fn push_geometry<T>(values: &mut Vec<T>, value: T) -> GeometryResult<()> {

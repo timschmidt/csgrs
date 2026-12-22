@@ -137,6 +137,9 @@ impl ArenaModel {
 
     /// Locates a retained contact on material or hole boundaries, preserving
     /// the owning wire and the original canonical curve parameter.
+    /// Try contact records first. Without contacts, a represented point
+    /// uses spatial lookup before the chart fallback. Reserve the wire
+    /// list only for contact or chart lookup and propagate refusal.
     pub(in crate::topology) fn locate_surface_curve_boundary_endpoint(
         &self,
         face_id: FaceId,
@@ -146,21 +149,27 @@ impl ArenaModel {
         operand: SurfaceIntersectionOperand,
     ) -> Result<(WireId, FaceSplitEndpointLocation), TopologyEditError> {
         let face = self.face(face_id).expect("surface split prevalidates face");
-        let wires = face.boundary_wires().copied().collect::<Vec<_>>();
         let contacts = match endpoint {
             Endpoint::Start => intersection.start_boundary_contacts(operand),
             Endpoint::End => intersection.end_boundary_contacts(operand),
         };
+        if contacts.is_empty()
+            && let Some(point) = point.try_coordinates()
+        {
+            match self.locate_face_boundary_split_endpoint(face_id, endpoint, point) {
+                Err(TopologyEditError::Geometry(GeometryError::UnrepresentableParameter)) => {}
+                result => return result,
+            }
+        }
+        let mut wires = crate::reservation::reserved_geometry_buffer(
+            face.inner().len() + usize::from(face.outer().is_some()),
+        )?;
+        wires.extend(face.boundary_wires().copied());
         if !contacts.is_empty() {
             match self.locate_retained_contact_endpoint(face_id, endpoint, &wires, contacts) {
                 Ok(location) => return Ok(location),
                 Err(TopologyEditError::FaceSplitEndpointNotOnOuterBoundary { .. }) => {}
                 Err(error) => return Err(error),
-            }
-        } else if let Some(point) = point.try_coordinates() {
-            match self.locate_face_boundary_split_endpoint(face_id, endpoint, point) {
-                Err(TopologyEditError::Geometry(GeometryError::UnrepresentableParameter)) => {}
-                result => return result,
             }
         }
         self.locate_surface_pcurve_endpoint(face_id, endpoint, &wires, point, intersection, operand)

@@ -1095,7 +1095,9 @@ impl FaceRef<'_> {
     /// Later lines split at crossings with earlier cuts. An empty slice
     /// retains the source face. Duplicate, overlapping or ambiguously
     /// attached traces return a topology edit error. A resource failure
-    /// locating either endpoint stops the entire partition.
+    /// locating either endpoint stops the entire partition. Lines joining
+    /// different boundary wires can form a complete bridge cycle through
+    /// holes. The same rules as [`Self::split_by_surface_curves`] apply.
     pub fn split_by_curves(self, curves: &[Curve3]) -> Result<FacePartition, TopologyEditError> {
         let (model, data) = self.model.inner.split_face_by_curves(self.id, curves)?;
         Ok(FacePartition::from_parts(self.model, model, data))
@@ -1168,6 +1170,13 @@ impl FaceRef<'_> {
     /// Incomplete planar intersections retain their uncertainty reason.
     /// A resource failure during endpoint selection aborts the partition,
     /// even when the other end rules out that particular descendant.
+    ///
+    /// A bridge cycle joins the outer wire and one or more holes, meeting
+    /// each crossed wire twice at distinct vertices. Untouched holes keep
+    /// their exact curves, including Bézier trims. Each must belong to one
+    /// validated descendant. Refused reservations for wire compaction
+    /// or per-trace snapshots return a geometry error. The source is
+    /// unchanged on failure.
     pub fn split_by_surface_curves(
         self,
         curves: &[SurfaceIntersectionCurve],

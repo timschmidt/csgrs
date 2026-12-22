@@ -1175,14 +1175,19 @@ fn invalidate_model_certificates(data: &mut ModelData) {
 
 /// Drop retired loops and renumber surviving face references in order.
 /// Return a map from old slots to surviving IDs for the edit to consume.
-/// Reverse ownership is rebuilt on replay. Discard this staged copy on
-/// failure because the wire arena has already been taken.
+/// Reserve both arrays before taking the staged wires. Allocation failures
+/// propagate as geometry errors. A bad ID or face reference can still leave
+/// the staged copy incomplete, so discard it on failure. Replay rebuilds
+/// reverse ownership.
 fn compact_wire_arena(
     data: &mut ModelData,
     retired: &std::collections::HashSet<WireId>,
-) -> Result<Vec<Option<WireId>>, BuildError> {
-    let mut remap = vec![None; data.wires.len()];
-    let mut compacted = Vec::with_capacity(data.wires.len().saturating_sub(retired.len()));
+) -> Result<Vec<Option<WireId>>, TopologyEditError> {
+    let mut remap = crate::reservation::reserved_geometry_buffer(data.wires.len())?;
+    remap.resize(data.wires.len(), None);
+    let mut compacted = crate::reservation::reserved_geometry_buffer(
+        data.wires.len().saturating_sub(retired.len()),
+    )?;
     for (index, wire) in std::mem::take(&mut data.wires).into_iter().enumerate() {
         let old =
             WireId::from_index(index).ok_or(BuildError::CapacityExceeded(EntityKind::Wire))?;

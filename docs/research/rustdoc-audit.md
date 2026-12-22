@@ -50087,6 +50087,84 @@ Local evidence branch `rustdoc-partition-endpoint-diagnostics-20261222` at
 `d291872fb0980d0770f5de26d7e59c1d4ea410da` retains `docs/evidence/2026-12-22-partition-endpoint-diagnostics`
 (62 files, 1,545,317 bytes, digest `1a28613d99e9a6b0c134ee1de31d5cc5a3d66f17b93bcf29a00d537c5e50320c`).
 
+## Bridge hole preservation (22 December 2026)
+
+At `e90c1f39e`, reviewed bridge routing, hole assignment and split
+publication in `crates/hyperbrep/src/topology/edit/partition.rs`.
+Followed the represented endpoint search in
+`crates/hyperbrep/src/topology/edit/face.rs`, retained contact and
+chart fallback in `crates/hyperbrep/src/topology/edit/attachment.rs`,
+wire remapping in `crates/hyperbrep/src/topology/mod.rs` and the
+public calls in `crates/hyperbrep/src/ownership/changes.rs`. Read the
+buffer helpers in `crates/hyperbrep/src/reservation.rs` and checked
+the bridge fixtures in
+`crates/hyperbrep/src/topology/edit/boundary/tests.rs`. This is a
+targeted review under P4–P6, P8–P10, P13–P20, P30 and P35–P37.
+
+Three horizontal bridges at y = 4 cross two square holes on an
+eight-unit square sheet. The untouched hole consists of a quadratic
+Bézier from (1, 6) through control (2, 8) to (3, 6) and its chord.
+The old release returned `UnsupportedPcurveContour` for both input
+directions under both ambient policies. The contour query in
+`crates/hyperbrep/src/topology/query.rs` needs lines or arcs even after
+reassembling restrictions. Only that representation failure now
+selects the exact curve path. Either representation supplies a point
+for classification against both descendants. Validation checks the
+whole wire. A diagonal bridge on y = 8 − x crosses the cap and fails
+with intersecting face wires.
+
+The cap height above the chord is 4t(1 − t) with dx = 2 dt, so its
+area is 4/3. The two crossed holes remove four square units from
+each half. Both partition APIs gave areas 28 and 80/3 and classified
+(2, 7) on the curved boundary before and after replay. The unchanged
+cap shifts down one wire slot. The release build of the caller produced identical
+archives in both directions under both ambient policies. A separate
+process validated the archive and split the upper face at x = 4.
+The descendant retaining the cap has area 38/3.
+
+Endpoint lookup now reserves the full wire list only for retained
+contact or chart lookup. Represented spatial searches retain distinct
+wire and vertex or edge pairs. On the single-hole sheet, denying ten
+allocator calls in separate processes reproduced ten aborts at the
+base. Each denial now gives numeric exhaustion and permits a validated
+retry. Test-only refusals cover the two partition routes, graph
+traversal, wire remapping, the compacted arena, paired edge uses,
+trace storage, the final bridge's segment, split and snapshot, and
+the face list. A retry shares one split and records the complete
+before and after revision for each trace. These checks cover selected
+buffers. They leave hash table growth, model cloning, reference-counted
+storage and total memory and work open.
+
+[Cost and archive comparisons](feature-tradeoffs.md#bridge-hole-preservation-22-december-2026)
+cover 16 prior results. Four regressions passed among 71 focused
+all-feature library tests. Another 13 downstream cases, 22 tests
+without default features, 49 WASI cases, nine doctests, formatting
+and all-feature library and test Clippy with warnings denied passed.
+Release integration passed 126 HyperBREP and six HyperBREP IO tests,
+counting the ownership replay child only through its parent.
+
+Private and public Rustdoc builds with warnings denied passed with
+all and no default features. Checked 1,636 fields with all features
+and 1,607 with no defaults, links on 427 and 399 public pages, and
+1,208 private and 404 public derived methods with all features.
+Expansion matched all 473 registered tests to documentation. The
+test inventory covered all 16 files absent from the library inventory.
+Only derived members lacked JSON prose (864 library, 868 test). The
+hidden test rendering still lacked prose for 60 equality field
+checks. Verified the separate linked descriptions against the
+rendered signatures. Repository scope found references for all 3,442
+Rust files. The semantic audit remains open.
+
+A separate probe of four chords between side midpoints found a
+pre-existing discrepancy. The planar entry produced five faces.
+The retained sections produced `FaceSplitTraceNotInSingleRegion`
+in both release builds. See `rim.rs` and the failing `diamond`
+probe in this record.
+
+Local evidence branch `rustdoc-bridge-hole-preservation-20261222` at
+`ebb32b35b185c20126cf0beb3503730ca3b3ea7a` retains `docs/evidence/2026-12-22-bridge-hole-preservation`
+(77 files, 1,825,123 bytes, digest `6b71b16146be5d67cd1fcbd5ee625e18797025533af608bffa22aee250fa3182`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -50102,12 +50180,11 @@ Beyond the two-hole revolution tests, check disconnected angular
 spans at a common profile level and shifted seams on curved meridians.
 Follow the remaining direct conversions to unresolved trims in
 `crates/hyperbrep/src/boolean_kernel.rs` through graph aggregation.
-Check compaction and the shared bridge snapshots in
-`crates/hyperbrep/src/topology/edit/partition.rs`. Test ambiguous
-continuations in the greedy closed-chain walk and mixed branches
-through the open-chain adjacency filter. Check allocation of vertex
-and edge pairs in `locate_face_boundary_split_endpoint` and the cyclic
-paths and chain arrays in `split_face_with_chain` in
+Check the diamond probe and ambiguous continuations in the greedy
+closed-chain walk in `crates/hyperbrep/src/topology/edit/partition.rs`.
+Review mixed branches through the open-chain adjacency filter and
+allocation of the remaining incidence tables, boundary paths and
+shared topology. Check the cyclic paths and chain arrays in
 `crates/hyperbrep/src/topology/edit/face.rs`. Account for cloning
 and growing staged arenas separately from scratch storage.
 Check the temporary vectors in exterior winding probes and the

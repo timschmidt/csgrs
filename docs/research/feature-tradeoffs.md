@@ -14,6 +14,31 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Bridge hole preservation (22 December 2026)
+
+Keep the [bridge changes](rustdoc-audit.md#bridge-hole-preservation-22-december-2026).
+A new three-hole case completes and accepts a second cut after replay.
+Relative to `e90c1f39e`, the linked development caller grew 11,912 bytes
+and the all-feature unit executable grew 140,480 bytes. Recheck linked
+size at the next release. The original cases had identical dispatch counts,
+certified results and native archives under both ambient policies and
+both directions. The bridge edits now allocate the list of wires only
+for contact or chart lookup and reuse the visited set during compaction.
+
+| Edit | Allocations before / after | Bytes requested before / after | Median µs before / after |
+| --- | ---: | ---: | ---: |
+| Straight cut | 851 / 851 | 152,560 / 152,560 | 385.08 / 384.70 |
+| Crossing cuts | 2,440 / 2,440 | 456,928 / 456,928 | 1,127.82 / 1,119.18 |
+| Two bridges | 1,089 / 1,080 | 224,298 / 224,230 | 617.53 / 607.23 |
+| Three bridges | 2,105 / 2,091 | 452,661 / 452,477 | 1,119.88 / 1,094.17 |
+
+Four alternating pairs of processes ran on a pinned CPU alongside
+builds. Each median pools 48 groups of 20 warm validated cuts over
+directions and ambient policies. The edits use strict predicates.
+Serialization and replay ran separately. Allocation totals count
+requested bytes over the call. Peak storage and a general speedup
+remain unmeasured.
+
 ### Partition endpoint diagnostics (22 December 2026)
 
 Keep the [partition checks](rustdoc-audit.md#partition-endpoint-diagnostics-22-december-2026).

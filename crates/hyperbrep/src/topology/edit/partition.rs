@@ -2,7 +2,7 @@
 //! traces. Each retained split has its own before and after snapshots. Shared
 //! endpoints can join traces into a single edit with one record per piece.
 
-use crate::reservation::push_geometry;
+use crate::reservation::{geometry_vec, push_geometry, reserved_geometry_buffer};
 use crate::topology::*;
 
 /// A segment or chain can attach only if both endpoints belong to this
@@ -245,14 +245,18 @@ impl ArenaModel {
                     .iter()
                     .all(|parameters| parameters.len() == 2)
             {
-                let bridges = ordered
-                    .iter()
-                    .map(|trace| (trace.source_index, &trace.intersection))
-                    .collect::<Vec<_>>();
+                let mut bridges = reserved_geometry_buffer(ordered.len())?;
+                bridges.extend(
+                    ordered
+                        .iter()
+                        .map(|trace| (trace.source_index, &trace.intersection)),
+                );
                 if let Some((model, mut partition)) =
                     self.split_face_by_surface_bridge_cycle(face_id, &bridges, operand)?
                 {
-                    partition.traces.extend(boundary_traces);
+                    for trace in boundary_traces {
+                        push_geometry(&mut partition.traces, trace)?;
+                    }
                     return Ok((model, partition));
                 }
             }
@@ -387,8 +391,7 @@ impl ArenaModel {
                             / Real::from(2))
                         .map_err(GeometryError::Numeric)?;
                         let witness = segment.pcurve(operand).point_at(&midpoint.into())?;
-                        let mut interior_candidates =
-                            crate::reservation::reserved_geometry_buffer(candidates.len())?;
+                        let mut interior_candidates = reserved_geometry_buffer(candidates.len())?;
                         for (index, candidate) in candidates {
                             match staged.classify_surface_parameter_on_face(candidate, &witness)? {
                                 Classification::Decided(ContourPointLocation::Inside) => {
@@ -760,7 +763,9 @@ impl ArenaModel {
     /// Every crossed wire must meet two bridges at distinct vertices. Return
     /// `None` when the incidence graph does not describe such a cycle. Once
     /// recognized, attachment, chart or validation failures propagate.
-    /// Compaction remaps surviving wires before either descendant is exposed.
+    /// An untouched hole contributes one exact chart point for assignment.
+    /// Both descendants still require validation after wire compaction.
+    /// Refused endpoint, compaction or split record buffers stop publication.
     pub(in crate::topology) fn split_face_by_surface_bridge_cycle(
         &self,
         face_id: FaceId,
@@ -779,7 +784,7 @@ impl ArenaModel {
             return Ok(None);
         }
 
-        let mut endpoint_wires = Vec::with_capacity(bridges.len());
+        let mut endpoint_wires = reserved_geometry_buffer(bridges.len())?;
         for (_, bridge) in bridges {
             let (start, end) = retained_curve_endpoints(bridge.curve())?;
             let locate = |endpoint, point| match self
@@ -823,18 +828,25 @@ impl ArenaModel {
             return Ok(None);
         }
         let mut visited_wires = std::collections::HashSet::new();
-        let mut frontier = vec![*outer];
+        visited_wires
+            .try_reserve(wire_incidence.len())
+            .map_err(|_| GeometryError::Numeric(hyperreal::Problem::Exhausted))?;
+        let mut frontier = Vec::new();
+        push_geometry(&mut frontier, *outer)?;
         while let Some(wire) = frontier.pop() {
             if !visited_wires.insert(wire) {
                 continue;
             }
             for bridge_index in &wire_incidence[&wire] {
                 let (start_wire, end_wire) = endpoint_wires[*bridge_index];
-                frontier.push(if start_wire == wire {
-                    end_wire
-                } else {
-                    start_wire
-                });
+                push_geometry(
+                    &mut frontier,
+                    if start_wire == wire {
+                        end_wire
+                    } else {
+                        start_wire
+                    },
+                )?;
             }
         }
         if visited_wires.len() != wire_incidence.len() {
@@ -868,7 +880,7 @@ impl ArenaModel {
         }
 
         let mut staged = self.clone();
-        let mut attached = Vec::with_capacity(bridges.len());
+        let mut attached = reserved_geometry_buffer(bridges.len())?;
         for (source_index, bridge) in bridges {
             let (start, end) = retained_curve_endpoints(bridge.curve())?;
             let (next, start_wire, start_vertex, start_edge) = staged
@@ -1018,9 +1030,9 @@ impl ArenaModel {
 
         let mut staged = staged;
         let data = Arc::make_mut(&mut staged.data);
-        let mut bridge_edges = Vec::with_capacity(bridges.len());
-        let mut bridge_forward_uses = Vec::with_capacity(bridges.len());
-        let mut bridge_reverse_uses = Vec::with_capacity(bridges.len());
+        let mut bridge_edges = reserved_geometry_buffer(bridges.len())?;
+        let mut bridge_forward_uses = reserved_geometry_buffer(bridges.len())?;
+        let mut bridge_reverse_uses = reserved_geometry_buffer(bridges.len())?;
         for bridge in &authored {
             let curve_id = Curve3Id::from_index(data.curves.len())
                 .ok_or(BuildError::CapacityExceeded(EntityKind::Curve3))?;
@@ -1190,17 +1202,21 @@ impl ArenaModel {
         let remaining_inner = inner_wires
             .iter()
             .copied()
-            .filter(|wire| !attached_incidence.contains_key(wire))
-            .collect::<Vec<_>>();
+            .filter(|wire| !attached_incidence.contains_key(wire));
         let first_region = staged.build_model_wire_curve_path(*outer)?;
         let second_region = staged.build_model_wire_curve_path(target_inner)?;
         let mut first_inner = Vec::new();
         let mut second_inner = Vec::new();
         for wire in remaining_inner {
-            let contour = staged.build_model_wire_contour(wire)?;
-            let representative = contour.segments()[0].start();
+            let representative = match staged.build_model_wire_contour(wire) {
+                Ok(contour) => contour.segments()[0].start().clone().into(),
+                Err(GeometryError::UnsupportedPcurveContour) => {
+                    staged.build_model_wire_curve_path(wire)?.start()
+                }
+                Err(error) => return Err(error.into()),
+            };
             let classify = |path: &CurvePath2| -> Result<bool, TopologyEditError> {
-                match crate::error::classified(path.classify_point(&representative.clone().into()))
+                match crate::error::classified(path.classify_point(&representative))
                     .map_err(GeometryError::from)?
                 {
                     Classification::Decided(ContourPointLocation::Inside) => Ok(true),
@@ -1218,8 +1234,8 @@ impl ArenaModel {
                 }
             };
             match (classify(&first_region)?, classify(&second_region)?) {
-                (true, false) => first_inner.push(wire),
-                (false, true) => second_inner.push(wire),
+                (true, false) => push_geometry(&mut first_inner, wire)?,
+                (false, true) => push_geometry(&mut second_inner, wire)?,
                 _ => {
                     return Err(BuildError::IntersectingFaceWires {
                         first: *outer,
@@ -1238,11 +1254,16 @@ impl ArenaModel {
             outer: target_inner,
             inner: second_inner,
         };
-        let retired_wires = attached_incidence
-            .keys()
-            .copied()
-            .filter(|wire| *wire != *outer && *wire != target_inner)
-            .collect::<std::collections::HashSet<_>>();
+        // Both incidence tables have degree two and the same number of
+        // bridges, so this set already has space for every retired wire.
+        let mut retired_wires = visited_wires;
+        retired_wires.clear();
+        retired_wires.extend(
+            attached_incidence
+                .keys()
+                .copied()
+                .filter(|wire| *wire != *outer && *wire != target_inner),
+        );
         let wire_remap = compact_wire_arena(data, &retired_wires)?;
         let first_wire = wire_remap[outer.index()]
             .expect("the source outer wire survives bridge-cycle compaction");
@@ -1251,42 +1272,44 @@ impl ArenaModel {
         reset_model_caches(data);
         let staged = staged.revalidate_edited_wires(&[first_wire, second_wire])?;
 
-        let split = Arc::new(ArenaBoundaryBridgeFaceSplit {
-            edges: bridge_edges,
-            edge_uses: first_face_bridge_uses
+        let mut edge_uses = reserved_geometry_buffer(bridge_edges.len())?;
+        edge_uses.extend(
+            first_face_bridge_uses
                 .into_iter()
                 .zip(second_face_bridge_uses)
-                .map(|(first, second)| [first, second])
-                .collect(),
+                .map(|(first, second)| [first, second]),
+        );
+        let split = Arc::new(ArenaBoundaryBridgeFaceSplit {
+            edges: bridge_edges,
+            edge_uses,
             first_wire,
             second_wire,
             wire_remap,
             first_face: face_id,
             second_face,
         });
-        let traces = attached
-            .into_iter()
-            .enumerate()
-            .map(|(bridge_index, bridge)| ArenaFaceTracePartition {
+        let mut traces = reserved_geometry_buffer(attached.len())?;
+        for (bridge_index, bridge) in attached.into_iter().enumerate() {
+            traces.push(ArenaFaceTracePartition {
                 source_index: bridge.source_index,
-                segments: vec![bridge.intersection.curve().clone()],
-                splits: vec![ArenaSurfaceCurveFaceSplit::Bridge(
+                segments: geometry_vec([bridge.intersection.curve().clone()])?,
+                splits: geometry_vec([ArenaSurfaceCurveFaceSplit::Bridge(
                     ArenaBoundaryBridgeCurveSplit {
                         start_edge: bridge.start_edge,
                         end_edge: bridge.end_edge,
                         bridge_index,
                         face: split.clone(),
                     },
-                )],
+                )])?,
                 boundary: None,
-                snapshots: vec![(self.clone(), staged.clone())],
-            })
-            .collect();
+                snapshots: geometry_vec([(self.clone(), staged.clone())])?,
+            });
+        }
         Ok(Some((
             staged,
             ArenaFacePartition {
                 source_face: face_id,
-                faces: vec![face_id, second_face],
+                faces: geometry_vec([face_id, second_face])?,
                 traces,
             },
         )))

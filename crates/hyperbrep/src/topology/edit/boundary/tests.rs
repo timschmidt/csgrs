@@ -939,3 +939,197 @@ fn partition_candidate_storage_retry() {
     check(with_refused_reservation::<(EdgeId, Real), _>(0, run).unwrap_err());
     check(with_refused_reservation::<(usize, FaceId), _>(0, run).unwrap_err());
 }
+
+/// Thread two square holes at their midlines. The third hole is a
+/// parabola and its chord, entirely above the three horizontal bridges.
+fn bridge_sheet() -> (ArenaModel, FaceId, [SurfaceIntersectionCurve; 3]) {
+    let a = CurvePoint2::from_values(1, 6);
+    let b = CurvePoint2::from_values(3, 6);
+    let cap = CurvePath2::try_new(vec![
+        Curve2::from(hypercurve::QuadraticBezier2::new(
+            a.clone(),
+            CurvePoint2::from_values(2, 8),
+            b.clone(),
+        )),
+        Curve2::from(LineSeg2::try_new(b, a).unwrap()),
+    ])
+    .unwrap();
+    let (model, face) = crate::construction::planar_face(
+        &path(&[(0, 0), (8, 0), (8, 8), (0, 8)]),
+        &[
+            path(&[(1, 3), (1, 5), (3, 5), (3, 3)]),
+            path(&[(5, 3), (5, 5), (7, 5), (7, 3)]),
+            cap,
+        ],
+        p(0, 0, 0),
+        Vector3::x(),
+        Vector3::y(),
+    )
+    .unwrap();
+    let pieces = [(0, 1), (3, 5), (7, 8)].map(|(a, b)| trace(&model, face, p(a, 4, 0), p(b, 4, 0)));
+    (model, face, pieces)
+}
+
+/// Compaction retires the second crossed wire and shifts the untouched
+/// curved wire down one slot. The cap has width two and height one, so
+/// it removes 4/3 from the upper half only. Check its apex after replay.
+#[test]
+fn bridge_preserves_uncrossed_bezier_hole() {
+    let (source, face, mut pieces) = bridge_sheet();
+    let original = source.to_json().unwrap();
+    let holes = source.face(face).unwrap().inner();
+    for reverse in [false, true] {
+        if reverse {
+            pieces.reverse();
+            for piece in &mut pieces {
+                *piece = piece.reversed().unwrap();
+            }
+        }
+        let lines = pieces.clone().map(|piece| piece.curve().clone());
+        for result in [
+            source.split_face_by_curves(face, &lines),
+            source.split_face_by_surface_curves(face, &pieces, SurfaceIntersectionOperand::First),
+        ] {
+            let (cut, partition) = result.unwrap();
+            assert_eq!(partition.faces.len(), 2);
+            assert_eq!(partition.traces.len(), 3);
+            let json = cut.to_json().unwrap();
+            let replay = crate::persistence::ImportedModel::from_json(
+                &json,
+                &crate::ArchiveLimits::default(),
+            )
+            .unwrap()
+            .validate()
+            .unwrap();
+            assert_eq!(replay.to_json().unwrap(), json);
+            for model in [&cut, &replay] {
+                let upper = model.face_of_wire(holes[1]).unwrap();
+                assert_eq!(model.face(upper).unwrap().inner(), &[holes[1]]);
+                let lower = *partition.faces.iter().find(|id| **id != upper).unwrap();
+                assert!(model.face(lower).unwrap().inner().is_empty());
+                assert_eq!(model.face_area(lower).unwrap(), Real::from(28));
+                assert_eq!(
+                    model.face_area(upper).unwrap(),
+                    (Real::from(80) / Real::from(3)).unwrap()
+                );
+                assert_eq!(
+                    model.classify_point_on_face(upper, &p(2, 7, 0)).unwrap(),
+                    Classification::Decided(ContourPointLocation::Boundary)
+                );
+            }
+            // Split the reloaded upper half vertically, clear of the cap.
+            let upper = replay.face_of_wire(holes[1]).unwrap();
+            let line = Curve3::line(p(4, 4, 0), p(4, 8, 0)).unwrap();
+            let (next, split) = replay.split_face_by_curve(upper, &line).unwrap();
+            let owner = next.face_of_wire(holes[1]).unwrap();
+            assert!([split.face.first_face, split.face.second_face].contains(&owner));
+            assert_eq!(
+                next.face_area(owner).unwrap(),
+                (Real::from(38) / Real::from(3)).unwrap()
+            );
+        }
+    }
+    assert_eq!(source.to_json().unwrap(), original);
+}
+
+/// A refused endpoint search must not let either API skip the bridge
+/// route. The original revision remains reusable after both failures.
+#[test]
+fn bridge_endpoint_reservation_retry() {
+    use crate::reservation::with_refused_reservation;
+    let (model, face) = fixture();
+    let pieces = [
+        trace(&model, face, p(0, 3, 0), p(2, 3, 0)),
+        trace(&model, face, p(4, 3, 0), p(8, 3, 0)),
+    ];
+    let lines = pieces.clone().map(|piece| piece.curve().clone());
+    let original = model.to_json().unwrap();
+    let planar = || model.split_face_by_curves(face, &lines);
+    let retained =
+        || model.split_face_by_surface_curves(face, &pieces, SurfaceIntersectionOperand::First);
+    let cases: [&dyn Fn() -> Result<_, TopologyEditError>; 2] = [&planar, &retained];
+    for run in cases {
+        for failure in [
+            with_refused_reservation::<(WireId, VertexId), _>(0, run),
+            with_refused_reservation::<(WireId, EdgeId), _>(0, run),
+            with_refused_reservation::<(WireId, FaceSplitEndpointLocation), _>(0, run),
+        ] {
+            assert_eq!(
+                failure.unwrap_err(),
+                TopologyEditError::Geometry(GeometryError::Numeric(hyperreal::Problem::Exhausted))
+            );
+            assert_eq!(model.to_json().unwrap(), original);
+        }
+        let (cut, result) = run().unwrap();
+        assert_eq!(result.faces.len(), 2);
+        for id in result.faces {
+            assert!(cut.face(id).unwrap().inner().is_empty());
+        }
+    }
+}
+
+/// Discard the staged subdivision even when compaction or recording
+/// the last bridge fails. A retry must share a single complete split.
+#[test]
+fn bridge_record_reservation_retry() {
+    use crate::reservation::with_refused_reservation;
+    let (model, face, pieces) = bridge_sheet();
+    let original = model.to_json().unwrap();
+    let run =
+        || model.split_face_by_surface_curves(face, &pieces, SurfaceIntersectionOperand::First);
+    let check = |failure| {
+        assert_eq!(
+            failure,
+            TopologyEditError::Geometry(GeometryError::Numeric(hyperreal::Problem::Exhausted))
+        );
+        assert_eq!(model.to_json().unwrap(), original);
+    };
+    check(with_refused_reservation::<(WireId, WireId), _>(0, run).unwrap_err());
+    check(with_refused_reservation::<WireId, _>(0, run).unwrap_err());
+    check(with_refused_reservation::<Option<WireId>, _>(0, run).unwrap_err());
+    check(with_refused_reservation::<Wire, _>(0, run).unwrap_err());
+    check(with_refused_reservation::<[EdgeUseId; 2], _>(0, run).unwrap_err());
+    check(with_refused_reservation::<ArenaFaceTracePartition, _>(0, run).unwrap_err());
+    check(with_refused_reservation::<Curve3, _>(2, run).unwrap_err());
+    check(with_refused_reservation::<ArenaSurfaceCurveFaceSplit, _>(2, run).unwrap_err());
+    check(with_refused_reservation::<(ArenaModel, ArenaModel), _>(2, run).unwrap_err());
+    check(with_refused_reservation::<FaceId, _>(0, run).unwrap_err());
+    let (cut, result) = run().unwrap();
+    let json = cut.to_json().unwrap();
+    assert_eq!(result.traces.len(), 3);
+    let mut shared = None;
+    for (index, trace) in result.traces.iter().enumerate() {
+        let [ArenaSurfaceCurveFaceSplit::Bridge(piece)] = trace.splits.as_slice() else {
+            panic!("one bridge per material interval");
+        };
+        assert_eq!(piece.bridge_index, index);
+        assert!(Arc::ptr_eq(shared.get_or_insert(&piece.face), &piece.face));
+        assert_eq!(piece.face.edges.len(), 3);
+        assert_eq!(
+            piece.face.wire_remap[model.face(face).unwrap().inner()[1].index()],
+            None
+        );
+        let [(before, after)] = trace.snapshots.as_slice() else {
+            panic!("one revision pair per bridge");
+        };
+        assert_eq!(before.to_json().unwrap(), original);
+        assert_eq!(after.to_json().unwrap(), json);
+    }
+}
+
+/// The segment y = 8 - x cuts the cap between its apex and left end
+/// and leaves through the chord at (2, 6). Classifying the left end
+/// alone cannot establish that either descendant owns the whole hole.
+#[test]
+fn bridge_crossing_a_bezier_hole_fails_validation() {
+    let (source, face, mut pieces) = bridge_sheet();
+    let original = source.to_json().unwrap();
+    pieces[0] = trace(&source, face, p(0, 8, 0), p(3, 5, 0));
+    let lines = pieces.map(|piece| piece.curve().clone());
+    let result = source.split_face_by_curves(face, &lines);
+    assert!(
+        matches!(&result, Err(TopologyEditError::Validation(report)) if report.errors().iter().any(|error|matches!(error,BuildError::IntersectingFaceWires{..}))),
+        "{result:?}"
+    );
+    assert_eq!(source.to_json().unwrap(), original);
+}

@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperBREP bridge hole preservation (2026-12-22)
+
+`FaceRef::split_by_curves` and `FaceRef::split_by_surface_curves`
+can now complete a bridge cycle when a separate hole has an exact
+curve path but no line and arc contour. For example, three bridges
+can cross two holes and leave a parabolic hole on one side. Keep the
+native curve. Both resulting boundaries and the assignment of holes
+must pass validation. A bridge crossing the parabolic hole still fails.
+
+A refused reservation for boundary pairs, wire compaction or the
+per-trace snapshots returns `TopologyEditError::Geometry` with
+`GeometryError::Numeric(Problem::Exhausted)`. Restore resources and
+retry on the original face. After success use the descendant references
+from the returned partition. A retired wire can leave a surviving wire
+at a different index.
+
 ## HyperBREP partition endpoint diagnostics (2026-12-22)
 
 `FaceRef::split_by_curves` and `FaceRef::split_by_surface_curves`
