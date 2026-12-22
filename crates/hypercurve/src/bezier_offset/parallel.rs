@@ -7023,6 +7023,11 @@ impl BezierParallel2 {
     /// `d * (P'' x P') + |P'|^3 = 0`. The root scheduler isolates the polynomial
     /// obtained by squaring that equation, then rejects source singularities and
     /// the opposite-sign roots introduced by squaring.
+    ///
+    /// Zero distance retains source singularities without adding cusp events.
+    /// A pole or a whole interval of stationary parallel points blocks this
+    /// isolated-event query. A refused cusp slot or denied work blocks the
+    /// complete inventory. Retry on the same carrier with resources available.
     pub fn singularity_analysis(
         &self,
         range: &CurveParameterRange2,
@@ -7091,6 +7096,7 @@ impl BezierParallel2 {
         range: &CurveParameterRange2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierParallelSingularityAnalysis2>> {
+        decided!(decided_after_work(()), Ok);
         let domain = CurveParameterDomain2::new(range, None);
         let source = match self.rational_source() {
             Some(source) => Some(source.homogeneous_power_basis()?),
@@ -7134,15 +7140,13 @@ impl BezierParallel2 {
         };
         let source_singularities = decided!(domain.finite_roots(&speed_polynomial, policy)?, Ok);
         if real_sign(self.distance(), policy) == Some(RealSign::Zero) {
-            return Ok(Classification::Decided(
-                BezierParallelSingularityAnalysis2 {
-                    range: range.clone(),
-                    source_singularities,
-                    parallel_cusps: Vec::new(),
-                    source_speed_squared_degree: speed_polynomial.degree(),
-                    parallel_cusp_polynomial_degree: None,
-                },
-            ));
+            return Ok(decided_after_work(BezierParallelSingularityAnalysis2 {
+                range: range.clone(),
+                source_singularities,
+                parallel_cusps: Vec::new(),
+                source_speed_squared_degree: speed_polynomial.degree(),
+                parallel_cusp_polynomial_degree: None,
+            }));
         }
 
         let signed_curvature_term =
@@ -7159,10 +7163,14 @@ impl BezierParallel2 {
                 // vanish or change sign. K>0 at one retained endpoint then
                 // excludes the unsquared cusp equation K+S^(3/2)=0 everywhere.
                 if source_singularities.is_empty()
-                    && range
-                        .start()
-                        .polynomial_sign(&signed_curvature_term, policy)?
-                        == Classification::Decided(RealSign::Positive)
+                    && decided!(
+                        optional_predicate(
+                            range
+                                .start()
+                                .polynomial_sign(&signed_curvature_term, policy)?
+                        ),
+                        Ok
+                    ) == Some(RealSign::Positive)
                 {
                     return Ok(Classification::Decided(
                         BezierParallelSingularityAnalysis2 {
@@ -7194,18 +7202,16 @@ impl BezierParallel2 {
                 Ok
             );
             if sign == RealSign::Negative {
-                parallel_cusps.push(candidate);
+                decided!(crate::storage::push(&mut parallel_cusps, candidate), Ok);
             }
         }
-        Ok(Classification::Decided(
-            BezierParallelSingularityAnalysis2 {
-                range: range.clone(),
-                source_singularities,
-                parallel_cusps,
-                source_speed_squared_degree: speed_polynomial.degree(),
-                parallel_cusp_polynomial_degree: Some(cusp_polynomial.degree()),
-            },
-        ))
+        Ok(decided_after_work(BezierParallelSingularityAnalysis2 {
+            range: range.clone(),
+            source_singularities,
+            parallel_cusps,
+            source_speed_squared_degree: speed_polynomial.degree(),
+            parallel_cusp_polynomial_degree: Some(cusp_polynomial.degree()),
+        }))
     }
 
     /// A constant parallel must satisfy the squared cusp equation identically.

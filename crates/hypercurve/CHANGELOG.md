@@ -2,6 +2,11 @@
 
 ## [0.4.0] - Unreleased
 
+- Repeated offsets now report unavailable storage for cusp events,
+  regular parameter ranges, spans and fragments. A denied endpoint
+  promotion stops the offset or fillet. A bounded projection that
+  simply cannot represent the endpoint still permits a selected curve.
+
 - Regular Bézier offsets and strokes now stop when the exact rational
   offset construction runs out of work or storage. Analytic parallels
   remain available when the Pythagorean hodograph test declines.

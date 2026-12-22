@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercurve retained parallel offsets (2026-12-21)
+
+`BezierParallel2::singularity_analysis` can report `StorageUnavailable`
+while recording a confirmed cusp. A repeated offset also checks storage
+before joining regular pieces or emitting split ranges. Retry the complete
+operation after restoring capacity. A blocked analysis gives no evidence
+that a span is regular.
+
+An endpoint may be defined by a selected algebraic root whose projection
+exceeds the local degree limit. Offset and fillet construction can still
+use that root directly. If a shared work limit prevents the attempted
+promotion, the caller now receives `BudgetExhausted` and can retry with
+a fresh budget. Public signatures and saved geometry formats are unchanged.
+
 ## Hypercurve regular offset storage (2026-12-21)
 
 On a regular Bézier span, the offset builder can prove that the speed

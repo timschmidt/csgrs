@@ -1950,6 +1950,336 @@ fn regular_offset_run_growth_is_transactional() {
     }
 }
 
+/// The two cusps of the unit parabola parallel need three regular
+/// cells. Denying the partition or the span list must leave no prefix.
+/// A fresh attempt recovers the opposite sign on the middle branch.
+#[test]
+fn retained_run_cusp_storage() {
+    use crate::test_support::{after_denial, decided_ok};
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let (parallel, fragment) =
+            selected_cusp_parabola_range(CurveParameterRange2::unit(), &policy);
+        let analysis = decided_ok(
+            parallel.singularity_analysis_with_policy(&CurveParameterRange2::unit(), &policy),
+        );
+        // A refused isolation list during coalescing must not let
+        // the caller proceed with only the first half of this source.
+        let halves = [(r!(0), r!(1 / 2)), (r!(1 / 2), r!(1))].map(|(start, end)| {
+            selected_cusp_parabola_range(
+                CurveParameterRange2::new_validated(start.into(), end.into()),
+                &policy,
+            )
+            .1
+        });
+        let query = || exact_offset_span_from_source_run(&halves, 0, 2, &r!(1 / 16), &policy);
+        assert!(matches!(
+            crate::storage::with_refused_workspace(2, 0, query),
+            Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        ));
+        let (first, consumed) = decided_ok(query());
+        assert_eq!((first.len(), consumed), (2, 1));
+        let partition = || analysis.regular_subranges(&policy).unwrap();
+        assert!(matches!(
+            crate::storage::with_refused_workspace(3, 0, partition),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        ));
+        after_denial(|| {
+            assert!(matches!(
+                partition(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ))
+        });
+        assert_eq!(crate::test_support::decided(partition()).len(), 3);
+        for reversed in [false, true] {
+            let run = [if reversed {
+                fragment.reversed().unwrap()
+            } else {
+                fragment.clone()
+            }];
+            let query = || exact_offset_span_from_source_run(&run, 0, 1, &r!(1 / 16), &policy);
+            for skip in 0..2 {
+                assert!(matches!(
+                    crate::storage::with_refused_workspace(3, skip, query),
+                    Ok(Classification::Uncertain(
+                        UncertaintyReason::StorageUnavailable
+                    ))
+                ));
+            }
+            let (spans, consumed) = decided_ok(query());
+            assert_eq!((spans.len(), consumed), (3, 1));
+            for (index, span) in spans.iter().enumerate() {
+                let expected = if (index == 1) != reversed {
+                    r!(15 / 16)
+                } else {
+                    r!(17 / 16)
+                };
+                assert!(!span.fragments.is_empty());
+                for part in &span.fragments {
+                    let view = RetainedParallelOffsetFragmentRef2::from_fragment(part).unwrap();
+                    assert_eq!(view.parallel().distance(), &expected);
+                    assert_eq!(view.is_reversed(), reversed);
+                }
+            }
+        }
+    }
+}
+
+/// Two halves of a regular parabola coalesce before offsetting. At √2
+/// the composed derivative changes sign at 1/2. The emitted fragments
+/// must select opposite normal corrections when used again.
+#[test]
+fn retained_run_coalescing_and_new_cusp() {
+    use crate::test_support::decided_ok;
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let parallel = QuadraticBezier2::new(p(0, 0), Point2::new(r!(1 / 2), r!(0)), p(1, 1))
+            .parallel_left(r!(0))
+            .unwrap();
+        let distance = r!(2).sqrt().unwrap();
+        let cuts = [r!(0), r!(1 / 2), r!(1)].map(BezierParameter2::Exact);
+        for reversed in [false, true] {
+            let run =
+                crate::test_support::decided(exact_parallel_fragments(&parallel, &cuts, reversed));
+            let signed = if reversed {
+                -distance.clone()
+            } else {
+                distance.clone()
+            };
+            let query = || exact_offset_span_from_source_run(&run, 0, 2, &signed, &policy);
+            // Coalesced cell, composed cells and emitted fragments.
+            for (len, skip) in [(1, 0), (2, 0), (2, 1)] {
+                assert!(matches!(
+                    crate::storage::with_refused_workspace(len, skip, query),
+                    Ok(Classification::Uncertain(
+                        UncertaintyReason::StorageUnavailable
+                    ))
+                ));
+            }
+            let (spans, consumed) = decided_ok(query());
+            assert_eq!((spans.len(), consumed), (1, 2));
+            let pieces = &spans[0].fragments;
+            assert_eq!(pieces.len(), 2);
+            for (index, part) in pieces.iter().enumerate() {
+                let BezierSplitFragment2::AnalyticParallel(piece) = part else {
+                    panic!("expected an analytic cut")
+                };
+                let i = if reversed { 1 - index } else { index };
+                assert_eq!(piece.range().start(), &cuts[i]);
+                assert_eq!(piece.range().end(), &cuts[i + 1]);
+                assert_eq!(piece.is_reversed(), reversed);
+                let (next, consumed) = decided_ok(exact_offset_span_from_source_run(
+                    std::slice::from_ref(part),
+                    0,
+                    1,
+                    &r!(1 / 16),
+                    &policy,
+                ));
+                assert_eq!((next.len(), consumed), (1, 1));
+                let expected = if index == 0 {
+                    &distance - r!(1 / 16)
+                } else {
+                    &distance + r!(1 / 16)
+                };
+                assert!(!next[0].fragments.is_empty());
+                for fragment in &next[0].fragments {
+                    let view = RetainedParallelOffsetFragmentRef2::from_fragment(fragment).unwrap();
+                    assert_eq!(view.parallel().distance(), &expected);
+                    assert_eq!(view.is_reversed(), reversed);
+                }
+            }
+        }
+    }
+}
+
+/// The degree-135 endpoint can stay selected when bounded projection
+/// declines. Denying the promotion itself must stop fillet preparation
+/// and tangent construction before either publishes a fallback.
+#[test]
+fn retained_run_selected_promotion() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, with_budget};
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let selected = crate::bezier_offset::degree_nine_selected_fiber_parameter_for_test(
+            r!(1 / 3),
+            64,
+            &policy,
+        );
+        let parallel = QuadraticBezier2::new(p(4, 0), p(4, 4), p(0, 4))
+            .parallel_left(r!(0))
+            .unwrap();
+        let end = crate::BezierAnalyticParallelPoint2::new_selected_fiber(
+            parallel.clone(),
+            selected.clone(),
+            &policy,
+        );
+        let range = CurveParameterRange2::new_validated(
+            r!(0).into(),
+            CurveParameter2::from_selected_fiber(selected),
+        );
+        let fragment = BezierSplitFragment2::SelectedFiber(
+            crate::bezier_split::BezierSelectedFiberFragment2::new(
+                BezierSelectedFiberSource2::AnalyticParallel(parallel.clone()),
+                range.clone(),
+                p(4, 0).into(),
+                end.into(),
+            ),
+        );
+        let mut corner = CornerCarrierPreparation2::admit(&fragment);
+        let budget = WorkBudget {
+            promotions: 0,
+            ..WorkBudget::UNLIMITED
+        };
+        let refused = with_budget(budget, || {
+            assert!(matches!(
+                corner.prepare(CurveOperation2::Fillet, &policy),
+                Err(ExactCurveError::Blocked(blocker))
+                    if blocker.operation() == CurveOperation2::Fillet
+                        && blocker.family() == Some(CurveFamily2::RationalBezier)
+                        && blocker.reason() == UncertaintyReason::BudgetExhausted
+            ));
+        });
+        assert_eq!(
+            refused.result.unwrap_err().kind(),
+            WorkKind::AlgebraicPromotion
+        );
+        let tangent = || {
+            exact_parallel_region_endpoint_tangent(
+                &parallel,
+                &parallel,
+                &range,
+                range.end(),
+                RealSign::Positive,
+                false,
+                &policy,
+            )
+        };
+        let refused = with_budget(budget, || {
+            assert!(matches!(
+                tangent(),
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::BudgetExhausted
+                ))
+            ));
+        });
+        assert_eq!(
+            refused.result.unwrap_err().kind(),
+            WorkKind::AlgebraicPromotion
+        );
+        corner.prepare(CurveOperation2::Fillet, &policy).unwrap();
+        assert!(matches!(
+            corner
+                .exact_carrier(false, CurveOperation2::Fillet, &policy)
+                .unwrap(),
+            crate::curve::ExactCornerCarrier2::SelectedFiber(_)
+        ));
+        assert!(matches!(
+            tangent(),
+            Ok(Classification::Decided(CurveTangent2::AlgebraicChord(_)))
+        ));
+    }
+}
+
+/// At t=1/2 the parabola has curvature 1/√2. Both distances
+/// satisfy the squared equation there, but only the positive sheet
+/// has a cusp. A refused event slot cannot certify a regular sheet.
+#[test]
+fn retained_run_public_cusp_inventory() {
+    let source = QuadraticBezier2::new(p(0, 0), Point2::new(r!(1 / 2), r!(0)), p(1, 1));
+    let distance = r!(2).sqrt().unwrap();
+    let parallel = source.parallel_left(distance.clone()).unwrap();
+    let range = CurveParameterRange2::unit();
+    let query = || parallel.singularity_analysis(&range);
+    // Refuse the isolated candidate first, then the accepted cusp.
+    for skip in 0..2 {
+        assert!(matches!(
+            crate::storage::with_refused_workspace(1, skip, query),
+            Err(ExactCurveError::Blocked(blocker))
+                if blocker.operation() == CurveOperation2::Classification
+                    && blocker.family() == Some(CurveFamily2::AnalyticParallel)
+                    && blocker.reason() == UncertaintyReason::StorageUnavailable
+        ));
+    }
+    crate::test_support::after_denial(|| {
+        assert!(matches!(
+            query(),
+            Err(ExactCurveError::Blocked(blocker))
+                if blocker.reason() == UncertaintyReason::BudgetExhausted
+        ))
+    });
+    let analysis = query().unwrap();
+    assert_eq!(analysis.range(), &range);
+    assert!(analysis.source_is_regular());
+    assert_eq!(
+        analysis.parallel_cusps(),
+        &[BezierParameter2::Exact(r!(1 / 2))]
+    );
+    let opposite = source
+        .parallel_left(-distance)
+        .unwrap()
+        .singularity_analysis(&range)
+        .unwrap();
+    assert!(opposite.source_is_regular() && opposite.parallel_is_cusp_free());
+}
+
+/// Cancelling the offset of (t²,0) restores the source. Its tangent
+/// at zero is a one-sided limit. Losing the root inventory to a storage
+/// refusal cannot silently switch to an unanchored endpoint.
+#[test]
+fn retained_run_zero_distance_frame() {
+    use crate::test_support::decided_ok;
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let parallel = QuadraticBezier2::new(p(0, 0), p(0, 0), p(1, 0))
+            .parallel_left(r!(1))
+            .unwrap();
+        for reversed in [false, true] {
+            let distance = if reversed { r!(1) } else { r!(-1) };
+            let query = || {
+                exact_offset_span_from_regular_parallel_range(
+                    &parallel,
+                    &CurveParameterRange2::unit(),
+                    reversed,
+                    None,
+                    &distance,
+                    &policy,
+                )
+            };
+            assert!(matches!(
+                crate::storage::with_refused_workspace(1, 0, query),
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable
+                ))
+            ));
+            let span = decided_ok(query());
+            let (start, tangent) = if reversed {
+                (&span.offset_end, span.end_tangent)
+            } else {
+                (&span.offset_start, span.start_tangent)
+            };
+            assert_eq!(
+                start.same_point(&p(0, 0).into(), &policy),
+                Classification::Decided(true)
+            );
+            let Some(CurveTangent2::AlgebraicChord(chord)) = tangent else {
+                panic!("missing one-sided limit")
+            };
+            assert_eq!(
+                chord.start().same_point(&p(0, 1).into(), &policy),
+                Classification::Decided(true)
+            );
+            let x = if reversed { -1 } else { 1 };
+            assert_eq!(
+                chord.end().same_point(&p(x, 1).into(), &policy),
+                Classification::Decided(true)
+            );
+            let [BezierSplitFragment2::SelectedFiber(image)] = span.fragments.as_slice() else {
+                panic!("missing stationary endpoint evidence")
+            };
+            assert_eq!(image.is_reversed(), reversed);
+            assert_eq!(image.parallel_carrier().distance(), &r!(0));
+        }
+    }
+}
+
 /// A unit-weight line chart with two simple stationary parameters.
 /// The middle interval traverses the line in the opposite direction.
 fn reversing_line_quartic() -> RationalBezier2 {

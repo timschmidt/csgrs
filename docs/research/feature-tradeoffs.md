@@ -14,6 +14,22 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Retained parallel offset runs (21 December 2026)
+
+Keep the [checked cusp and span lists](rustdoc-audit.md#retained-parallel-offset-runs-21-december-2026).
+The builder now reuses the preceding selected endpoint. This removes
+the array of cloned cuts and the optional point array. The final
+fragments still carry their own selected endpoints. Work and storage
+refusals stop composition before a partial run can escape.
+
+Six pairs of fresh Linux processes alternated revisions and ran seven
+existing offset tests serially. Median elapsed time was 189.5 ms at
+`e973d8177` and 190.6 ms after the change. Maximum RSS was 40,040 and
+39,688 KiB respectively. The all-feature development test executable
+grew by 80,200 bytes on disk and 60,752 bytes in text including five
+new regressions. Builds ran concurrently. These observations support
+no general speed, memory or shipped size conclusion.
+
 ### Regular offset storage (21 December 2026)
 
 Keep the [fallible control and span lists](rustdoc-audit.md#regular-offset-storage-21-december-2026).

@@ -1588,36 +1588,38 @@ pub(super) fn retained_parallel_traversal_end(
     }
 }
 
-/// Build a parallel fragment on the supplied interval when both endpoints already
-/// have Bézier parameters or can be promoted. An unavailable promotion returns None.
+/// Use the original Bézier cuts or promote selected roots in increasing
+/// parameter order. A geometric decline keeps the selected carrier available.
+/// A denied promotion blocks both offset and corner construction.
 pub(super) fn exact_retained_parallel_fragment(
     parallel: BezierParallel2,
     range: &CurveParameterRange2,
     reversed: bool,
     policy: &CurveContext,
-) -> CurveResult<Option<crate::BezierParallelFragment2>> {
-    let promote = |parameter: &CurveParameter2| -> CurveResult<Option<BezierParameter2>> {
+) -> CurveResult<Classification<Option<crate::BezierParallelFragment2>>> {
+    let promote = |parameter: &CurveParameter2| -> CurveResult<_> {
         if let Some(parameter) = parameter.as_bezier_parameter() {
-            return Ok(Some(parameter.clone()));
+            return Ok(crate::policy::decided_after_work(Some(parameter.clone())));
         }
         let Some(parameter) = parameter.as_selected_fiber() else {
-            return Ok(None);
+            return Ok(crate::policy::decided_after_work(None));
         };
-        Ok(match parameter.promoted_bezier_parameter(policy)? {
-            Classification::Decided(parameter) => Some(parameter),
-            Classification::Uncertain(_) => None,
-        })
+        Ok(crate::policy::optional_predicate(
+            parameter.promoted_bezier_parameter(policy)?,
+        ))
     };
-    let Some(start) = promote(range.start())? else {
-        return Ok(None);
+    let Some(start) = decided!(promote(range.start())?, Ok) else {
+        return Ok(Classification::Decided(None));
     };
-    let Some(end) = promote(range.end())? else {
-        return Ok(None);
+    let Some(end) = decided!(promote(range.end())?, Ok) else {
+        return Ok(Classification::Decided(None));
     };
-    Ok(Some(crate::BezierParallelFragment2::from_certified_range(
-        parallel,
-        BezierParameterRange2::new_validated(start, end),
-        reversed,
+    Ok(Classification::Decided(Some(
+        crate::BezierParallelFragment2::from_certified_range(
+            parallel,
+            BezierParameterRange2::new_validated(start, end),
+            reversed,
+        ),
     )))
 }
 
@@ -1647,6 +1649,7 @@ pub(super) fn exact_parallel_region_point_evidence(
 /// Orient the source tangent using the nonzero derivative scale and traversal.
 /// Preserve a selected fiber alongside its promoted parameter when available. The
 /// chord fallback anchors the unit tangent on the original boundary for round joins.
+/// Only a geometric decline permits that fallback after a promotion attempt.
 pub(super) fn exact_parallel_region_endpoint_tangent(
     parallel: &BezierParallel2,
     source_parallel: &BezierParallel2,
@@ -1673,8 +1676,12 @@ pub(super) fn exact_parallel_region_endpoint_tangent(
         );
     }
     if let Some(selected_source_parameter) = parameter.as_selected_fiber()
-        && let Classification::Decided(parameter) =
-            selected_source_parameter.promoted_bezier_parameter(policy)?
+        && let Some(parameter) = decided!(
+            crate::policy::optional_predicate(
+                selected_source_parameter.promoted_bezier_parameter(policy)?
+            ),
+            Ok
+        )
     {
         #[cfg(feature = "dispatch-trace")]
         hyperreal::dispatch_trace::record(
@@ -1894,6 +1901,7 @@ impl<'a> CornerCarrierPreparation2<'a> {
 
     /// Select the incident restriction span and retain its affine chart. Recover circular,
     /// chord or parallel evidence where available for reuse during solving and publication.
+    /// A denied endpoint promotion blocks the edit on the incident family.
     pub(crate) fn prepare(
         &mut self,
         operation: CurveOperation2,
@@ -1947,13 +1955,15 @@ impl<'a> CornerCarrierPreparation2<'a> {
                 };
             }
             BezierSplitFragment2::SelectedFiber(fragment) => {
-                if let Some(parallel) = exact_retained_parallel_fragment(
+                let promoted = exact_retained_parallel_fragment(
                     RetainedParallelOffsetFragmentRef2::Selected(fragment).parallel(),
                     fragment.range(),
                     fragment.is_reversed(),
                     policy,
                 )
-                .map_err(|cause| curve_region_edit_error(operation, cause))?
+                .map_err(|cause| ExactCurveError::invalid(operation, self.family(), cause))?;
+                if let Some(parallel) =
+                    ExactCurveError::decided_for(operation, self.family(), promoted)?
                 {
                     self.evidence = CornerCarrierEvidence2::Parallel(parallel);
                 }
@@ -2062,13 +2072,15 @@ pub(super) fn retained_parallel_range_scale_sign(
     parallel.parallel_derivative_scale_sign(&parameter.into(), policy)
 }
 
-/// Split at certified singular events and compose the requested offset on each regular
-/// interval in traversal order. Reuse the selected final endpoint when present.
+/// Reserve one span per regular input cell before composing in traversal
+/// order. Only the last span inherits the selected exit point. Either a
+/// refused reservation or an undecided cell prevents publication of the run.
 pub(super) fn exact_offset_spans_from_retained_parallel_fragment(
     fragment: RetainedParallelOffsetFragmentRef2<'_>,
     distance: &Real,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Vec<ExactOffsetSpan2>>> {
+    decided!(crate::policy::decided_after_work(()), Ok);
     let parallel = fragment.parallel();
     let range = fragment.range();
     let analysis = decided!(
@@ -2079,7 +2091,7 @@ pub(super) fn exact_offset_spans_from_retained_parallel_fragment(
     if fragment.is_reversed() {
         ranges.reverse();
     }
-    let mut spans = Vec::with_capacity(ranges.len());
+    let mut spans = decided!(crate::storage::workspace(ranges.len()), Ok);
     for (index, range) in ranges.iter().enumerate() {
         let source_end = match fragment {
             RetainedParallelOffsetFragmentRef2::Selected(fragment) if index + 1 == ranges.len() => {
@@ -2099,12 +2111,17 @@ pub(super) fn exact_offset_spans_from_retained_parallel_fragment(
             Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
         }
     }
-    Ok(Classification::Decided(spans))
+    Ok(crate::policy::decided_after_work(spans))
 }
 
-/// Compose a signed normal displacement on one regular incident range. The derivative
-/// scale and traversal determine the sign of the added distance. Partition the result
-/// at its own events and retain the endpoint constructions for subsequent joins.
+/// Add the signed distance when traversal agrees with increasing source
+/// motion and subtract it otherwise. New cusp cuts split the output inside
+/// this span. Join tangents stay anchored on the input boundary.
+///
+/// At zero total distance the source image needs no normal. Recover a
+/// stationary endpoint frame when available, preserving resource refusals
+/// even for that optional proof. Reserve the fragment list before assembly
+/// and reuse the adjacent selected endpoint in increasing parameter order.
 pub(super) fn exact_offset_span_from_regular_parallel_range(
     parallel: &BezierParallel2,
     range: &CurveParameterRange2,
@@ -2127,62 +2144,47 @@ pub(super) fn exact_offset_span_from_regular_parallel_range(
         parallel.distance() - distance
     };
     let composed = parallel.with_distance(composed_distance);
-    let composed_distance_sign = match real_sign(composed.distance(), policy) {
-        Some(sign) => sign,
-        None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
-    };
-
-    // A retained endpoint may be the finite one-sided limit of a stationary
-    // source. Its canonical source root supplies the primitive tangent frame;
-    // every other cut stays in its original parameter authority.
+    let composed_distance_sign = decided!(
+        crate::classify::classified_real_sign(composed.distance(), policy),
+        Ok
+    );
+    let zero = composed_distance_sign == RealSign::Zero;
     let mut source_endpoints = [None, None];
-    let analysis = match composed.singularity_analysis_with_policy(range, policy) {
-        Ok(Classification::Decided(analysis)) => Some(analysis),
-        // Zero displacement already defines the source without a unit normal.
-        // Optional endpoint-frame recovery must not narrow that existing domain.
-        _ if composed_distance_sign == RealSign::Zero => None,
-        Ok(Classification::Uncertain(reason)) => return Ok(Classification::Uncertain(reason)),
-        Err(error) => return Err(error),
+    let analysis = composed.singularity_analysis_with_policy(range, policy);
+    let analysis = if zero {
+        decided!(crate::policy::optional_coordinate_proof(analysis), Ok)
+    } else {
+        Some(decided!(analysis?, Ok))
     };
     let ranges = if let Some(analysis) = analysis {
         for singularity in analysis.source_singularities() {
             let parameter = CurveParameter2::from(singularity.clone());
-            let after_start = match parameter.cmp_by_refinement(range.start(), policy) {
-                Ok(Classification::Decided(order)) => order,
-                _ if composed_distance_sign == RealSign::Zero => continue,
-                Ok(Classification::Uncertain(reason)) => {
-                    return Ok(Classification::Uncertain(reason));
+            let compare = |cut| -> CurveResult<_> {
+                let order = parameter.cmp_by_refinement(cut, policy);
+                if zero {
+                    Ok(crate::policy::optional_coordinate_proof(order))
+                } else {
+                    Ok(order?.map(Some))
                 }
-                Err(error) => return Err(error),
             };
-            let before_end = match parameter.cmp_by_refinement(range.end(), policy) {
-                Ok(Classification::Decided(order)) => order,
-                _ if composed_distance_sign == RealSign::Zero => continue,
-                Ok(Classification::Uncertain(reason)) => {
-                    return Ok(Classification::Uncertain(reason));
-                }
-                Err(error) => return Err(error),
+            let Some(after_start) = decided!(compare(range.start())?, Ok) else {
+                continue;
+            };
+            let Some(before_end) = decided!(compare(range.end())?, Ok) else {
+                continue;
             };
             if after_start.is_eq() {
                 source_endpoints[0] = Some(singularity.clone());
             } else if before_end.is_eq() {
                 source_endpoints[1] = Some(singularity.clone());
-            } else if after_start.is_gt()
-                && before_end.is_lt()
-                && composed_distance_sign != RealSign::Zero
-            {
+            } else if after_start.is_gt() && before_end.is_lt() && !zero {
                 return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
             }
         }
         decided!(analysis.regular_subranges(policy)?, Ok)
     } else {
-        vec![range.clone()]
+        decided!(crate::storage::singleton(range.clone()), Ok)
     };
-    let boundaries = ranges
-        .iter()
-        .map(|range| range.start().clone())
-        .chain(std::iter::once(range.end().clone()))
-        .collect::<Vec<_>>();
     let (start_index, end_index) = if reversed { (1, 0) } else { (0, 1) };
     let endpoint = |index: usize,
                     scale: RealSign|
@@ -2206,12 +2208,16 @@ pub(super) fn exact_offset_span_from_regular_parallel_range(
                 direction,
                 policy,
             );
-            if composed_distance_sign != RealSign::Zero
-                || matches!(&limit, Ok(Classification::Decided(_)))
-            {
-                return limit.map(|result| {
-                    result.map(|(point, tangent)| (point, CurveTangent2::AlgebraicChord(tangent)))
-                });
+            let limit = if zero {
+                decided!(crate::policy::optional_coordinate_proof(limit), Ok)
+            } else {
+                Some(decided!(limit?, Ok))
+            };
+            if let Some((point, tangent)) = limit {
+                return Ok(Classification::Decided((
+                    point,
+                    CurveTangent2::AlgebraicChord(tangent),
+                )));
             }
         }
         let parameter = if index == 0 {
@@ -2252,57 +2258,52 @@ pub(super) fn exact_offset_span_from_regular_parallel_range(
         )
     };
 
-    // Share each cut point between its incident fragments. Only cuts that need
-    // selected parameters or one-sided source limits retain endpoint payloads.
-    let mut points = Vec::new();
-    let mut fragments = Vec::with_capacity(ranges.len());
+    let mut fragments = decided!(crate::storage::workspace(ranges.len()), Ok);
+    let (lower, upper) = if reversed {
+        (&offset_end, &offset_start)
+    } else {
+        (&offset_start, &offset_end)
+    };
     for (index, range) in ranges.iter().enumerate() {
+        let last = index + 1 == ranges.len();
         let has_source_limit = (index == 0 && source_endpoints[0].is_some())
-            || (index + 1 == ranges.len() && source_endpoints[1].is_some());
+            || (last && source_endpoints[1].is_some());
         if !has_source_limit
-            && let Some(fragment) =
-                exact_retained_parallel_fragment(composed.clone(), range, reversed, policy)?
+            && let Some(fragment) = decided!(
+                exact_retained_parallel_fragment(composed.clone(), range, reversed, policy)?,
+                Ok
+            )
         {
             fragments.push(BezierSplitFragment2::AnalyticParallel(fragment));
         } else {
-            if points.is_empty() {
-                points.resize(boundaries.len(), None);
-                points[0] = Some(if reversed {
-                    offset_end.clone()
+            // Cells are still increasing here. A reversed piece enters at
+            // its upper cut, which is the next cell's lower cut.
+            let start = match fragments.last() {
+                None => lower.clone(),
+                Some(BezierSplitFragment2::SelectedFiber(previous)) => if reversed {
+                    previous.start_point()
                 } else {
-                    offset_start.clone()
-                });
-                points[boundaries.len() - 1] = Some(if reversed {
-                    offset_start.clone()
-                } else {
-                    offset_end.clone()
-                });
-            }
-            for boundary in index..=index + 1 {
-                if points[boundary].is_none() {
-                    match exact_parallel_region_point_evidence(
-                        &composed,
-                        &boundaries[boundary],
-                        policy,
-                    )? {
-                        Classification::Decided(point) => points[boundary] = Some(point),
-                        Classification::Uncertain(reason) => {
-                            return Ok(Classification::Uncertain(reason));
-                        }
-                    }
+                    previous.end_point()
                 }
-            }
+                .clone(),
+                Some(_) => decided!(
+                    exact_parallel_region_point_evidence(&composed, range.start(), policy)?,
+                    Ok
+                ),
+            };
+            let end = if last {
+                upper.clone()
+            } else {
+                decided!(
+                    exact_parallel_region_point_evidence(&composed, range.end(), policy)?,
+                    Ok
+                )
+            };
             let selected = crate::bezier_split::BezierSelectedFiberFragment2::new(
                 BezierSelectedFiberSource2::AnalyticParallel(composed.clone()),
                 range.clone(),
-                points[index]
-                    .as_ref()
-                    .expect("the selected start point was retained")
-                    .clone(),
-                points[index + 1]
-                    .as_ref()
-                    .expect("the selected end point was retained")
-                    .clone(),
+                start,
+                end,
             );
             fragments.push(BezierSplitFragment2::SelectedFiber(if reversed {
                 selected.reversed()
@@ -2320,7 +2321,7 @@ pub(super) fn exact_offset_span_from_regular_parallel_range(
         "curve-region-exact-offset-span",
         "retained-region-parameter",
     );
-    Ok(Classification::Decided(ExactOffsetSpan2 {
+    Ok(crate::policy::decided_after_work(ExactOffsetSpan2 {
         fragments,
         source_end,
         offset_start,
@@ -2338,6 +2339,8 @@ pub(super) fn exact_offset_span_from_regular_parallel_range(
 /// with one carrier and traversal is recovered between represented outer
 /// endpoints only when its entire interior is certified regular. Cusps and
 /// source singularities remain span boundaries, even without a sign change.
+/// An inconclusive regularity proof leaves the pieces separate. Work or
+/// storage denial stops the run before any shorter prefix can be consumed.
 pub(super) fn coalesced_retained_parallel_offset_run(
     fragments: &[BezierSplitFragment2],
     first_index: usize,
@@ -2390,15 +2393,20 @@ pub(super) fn coalesced_retained_parallel_offset_run(
                 (first_range.start(), last_range.end())
             };
             let range = CurveParameterRange2::new_validated(start.clone(), end.clone());
-            let analysis = match parallel.singularity_analysis_with_policy(&range, policy)? {
-                Classification::Decided(analysis) => analysis,
-                Classification::Uncertain(_) => return Ok(Classification::Decided(None)),
+            let Some(analysis) = decided!(
+                crate::policy::optional_predicate(
+                    parallel.singularity_analysis_with_policy(&range, policy)?
+                ),
+                Ok
+            ) else {
+                return Ok(Classification::Decided(None));
             };
-            match analysis.regular_subranges(policy)? {
-                Classification::Decided(ranges) if ranges.len() == 1 => {}
-                Classification::Decided(_) | Classification::Uncertain(_) => {
-                    return Ok(Classification::Decided(None));
-                }
+            let cells = decided!(
+                crate::policy::optional_predicate(analysis.regular_subranges(policy)?),
+                Ok
+            );
+            if !matches!(cells, Some(ranges) if ranges.len()==1) {
+                return Ok(Classification::Decided(None));
             }
             let start = retained_parallel_represented_parameter(start)
                 .expect("the coalesced retained-parallel start is represented")

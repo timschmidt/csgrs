@@ -116,16 +116,21 @@ impl BezierParallelSingularityAnalysis2 {
 
     /// Partitions this exact range into increasing cells with regular interiors. Singular
     /// endpoints stay in their original authority; consumers choose the
-    /// appropriate one-sided frame. Both root inventories are already ordered.
+    /// appropriate one-sided frame. Merge the ordered source and cusp roots,
+    /// using one cut for equal events. Refuse unavailable storage for the
+    /// maximum cell count before emitting a range. An unordered or exterior
+    /// event is a topology error and denied work invalidates the partition.
     pub(crate) fn regular_subranges(
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Vec<CurveParameterRange2>>> {
+        decided!(crate::policy::decided_after_work(()), Ok);
         let [lower, upper] = decided!(self.range.ordered_endpoints(policy)?, Ok);
         let mut sources = self.source_singularities.iter().peekable();
         let mut cusps = self.parallel_cusps.iter().peekable();
         let mut start = lower.clone();
-        let mut ranges = Vec::with_capacity(sources.len() + cusps.len() + 1);
+        let capacity = sources.len().saturating_add(cusps.len()).saturating_add(1);
+        let mut ranges = decided!(crate::storage::workspace(capacity), Ok);
         loop {
             let boundary = match (sources.peek(), cusps.peek()) {
                 (Some(source), Some(cusp)) => {
@@ -174,7 +179,7 @@ impl BezierParallelSingularityAnalysis2 {
             start = boundary;
         }
         ranges.push(CurveParameterRange2::new_validated(start, upper.clone()));
-        Ok(Classification::Decided(ranges))
+        Ok(crate::policy::decided_after_work(ranges))
     }
 
     /// Returns whether the source normal is defined over the requested closed range.

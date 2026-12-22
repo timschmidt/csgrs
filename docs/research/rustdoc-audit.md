@@ -49000,6 +49000,73 @@ Local evidence branch `rustdoc-regular-offset-storage-20261221` at
 `8ff23e49f7d21d14aff0fd29c2b673cd7b296a28` retains `docs/evidence/2026-12-21-regular-offset-storage`
 (78 files, 898,807 bytes, digest `161377ee27081fc743680ff3148d961bcae4442a68ed8f7bd933bc86fc30622b`).
 
+## Retained parallel offset runs (21 December 2026)
+
+Reviewed the cusp inventory in `crates/hypercurve/src/bezier_offset/parallel.rs`,
+the regular cell merge in
+`crates/hypercurve/src/bezier_offset/parallel_construction.rs` and the
+retained parallel, tangent and selected corner paths in
+`crates/hypercurve/src/bezier_region/offset_spans.rs`. Followed the
+range consumers in `curve_fillet.rs` and `curve_fillet_centers.rs`,
+the traversal accessors in `bezier_split.rs`, the promotion charge in
+`bezier_offset/selected_fiber.rs` and propagation through `policy.rs`
+and `error.rs`. This review covers P6, P14, P17–P20 and P35–P37.
+
+All five new regressions in `crates/hypercurve/src/bezier_region/tests.rs`
+failed on the implementation at `e973d8177`. The first public storage probe
+reached the isolated candidate list. Denying the next slot exposed the
+unchecked append for a confirmed cusp. Other probes found a lost refusal
+during coalescing, unchecked cell and fragment slots, a denied promotion
+treated as a decline and a failed root inventory ignored at zero total
+distance. A resource failure now stops the run. A projection outside
+the bounded degree schedule can still retain the selected endpoint.
+
+For (t,t²) the positive √2 offset has one cusp at 1/2. The opposite
+sheet has none. The two output fragments need opposite corrections
+on the next offset. Checked reversal and both policies, a selected
+three-span input, a degree-135 endpoint and the one-sided tangent
+of (t²,0) when an offset cancels. An isolated probe reparameterized
+(x,3x²/4) by x=3t²−2t³. Both ends are stationary. At distance 125/96
+the two selected pieces share the cusp (−9/32,59/48) in either
+traversal. The builder now reuses the adjacent point without storing
+a separate parameter and point array.
+
+The [paired comparison](feature-tradeoffs.md#retained-parallel-offset-runs-21-december-2026)
+matched 449 dispatch counts across seven existing tests. Recorded
+30 storage refusals on the fixed paths. The 118 native and 39
+additional geometry cases passed. So did 25 default tests on native
+and WASI. Release integrations across thirteen Hypercurve suites
+passed 319 cases including the extended fillets. The downstream
+checks passed 61 Hyperpath and 19 HyperBREP cases.
+
+The initial all-feature public link scan passed on 606 pages, but
+257 root summaries ran into the defining paragraph. For example,
+the export of `BezierParallel2` shared a paragraph with its defining
+description. Added paragraph boundaries in `crates/hypercurve/src/lib.rs`.
+`scripts/test-hypercurve-rustdoc.py` now compares all enabled root
+bindings to the first rendered paragraphs through
+`scripts/check_rustdoc_html.py`. The new test reproduced all 257
+failures before the edit. The default, SVG, triangulation and all-feature
+views then passed for 254, 265, 257 and 268 exports respectively.
+The corresponding link scans covered 497, 519, 503 and 606 pages.
+
+Repeated formatting, all-feature library and test Clippy, 25 focused
+tests and 12 doctests after the documentation edits. Public and private
+Rustdoc passed with warnings denied. Verified 674 derived methods
+on 240 public pages and 2,324 on 994 private pages. Field checks
+covered 3,442 ordinary and 3,455 test fields. Test JSON accounted
+for 91 test-only sources absent from library JSON. Checked descriptions
+for 2,984 expanded tests. Direct-text omissions were confined to
+1,780 library and 1,783 test derived members. The 115 integration
+digests matched. The 5,157-path snapshot includes 3,440 Rust files.
+Only the three audit volumes lack exact path references. These checks
+give no additional whole-file review credit. Full workflows waived.
+No push.
+
+Local evidence branch `rustdoc-retained-parallel-offset-runs-20261221` at
+`20676d2c6978f6f949031c2c0d392c55744949bc` retains `docs/evidence/2026-12-21-retained-parallel-offset-runs`
+(102 files, 1,627,508 bytes, digest `7520b3c5aaa37303938a8ec1f9f91a8695adcaa901136150bb925d6fdcc17bf5`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -49276,11 +49343,13 @@ selection. Check allocation of selected image polynomials in
 `crates/hypercurve/src/bezier_offset/parallel_construction.rs`.
 In `crates/hypercurve/src/rational_bezier.rs`, check reservations
 when transforming a circle's contact list and collecting candidates
-for point inversion. In `crates/hypercurve/src/bezier_region/offset_spans.rs`,
-check the range, point and fragment buffers inside
-`exact_offset_spans_from_retained_parallel_fragment`. Check fitted output
-and fidelity receipt storage in `append_polynomial_parallel` alongside
-the exact path in `append_exact_rational_parallel`. In
+for point inversion. In `crates/hypercurve/src/bezier_offset/parallel_construction.rs`,
+check fitted output and fidelity receipt storage in `append_polynomial_parallel`
+alongside the exact path in `append_exact_rational_parallel`. Check failures
+from `parallel_curves_are_connected` and the two closure predicates before
+publishing a verified path. In `crates/hypercurve/src/curve_fillet.rs`,
+check the bounded source regularity proof before accepting a selected
+center constraint. In
 `crates/hypercurve/src/bezier_region/offset_joins.rs`, follow projection
 errors from the shared-endpoint chord cross and chord dot kernels
 through the fallback to `Unsupported`.

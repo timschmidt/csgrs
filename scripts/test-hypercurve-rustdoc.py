@@ -6,7 +6,7 @@ from collections import Counter
 import json
 from pathlib import Path
 
-from check_rustdoc_html import Introduction, check_introduction, item_filename
+from check_rustdoc_html import Introduction, check_introduction, export_errors, item_filename
 from check_rustdoc_items import diagnostics, item_coverage
 from check_rustdoc_tests import test_coverage
 
@@ -271,27 +271,32 @@ if __name__ == "__main__":
     parser.add_argument("--expansion", type=Path,
                         help="also check registered tests in a matching libtest expansion")
     parser.add_argument("--public-html", type=Path,
-                        help="check public offset introductions and spline cancellation diagnostics")
+                        help="check root export introductions and spline cancellation diagnostics")
     args = parser.parse_args()
+    if args.public_html and (not args.library or not args.test_helpers):
+        parser.error("--public-html requires --library and --test-helpers")
+    if args.library and not args.test_helpers:
+        parser.error("--library requires --test-helpers")
+    library = json.loads(args.library.read_text()) if args.library else None
     if args.public_html:
-        if not args.library or not args.test_helpers:
-            parser.error("--public-html requires --library and --test-helpers")
-        check_offset_introductions(json.loads(args.library.read_text()), args.public_html)
+        check_offset_introductions(library, args.public_html)
+        # Rustdoc concatenates a re-export's summary and its target's prose
+        # unless the binding ends its own paragraph. Check every enabled page.
+        errors = list(export_errors(library, args.public_html))
+        if errors:
+            raise SystemExit("\n".join(errors))
         check_spline_cancellation(args.public_html)
     if args.expansion:
         if not args.test_helpers:
             parser.error("--expansion requires --test-helpers")
         check_registered_tests(args.expansion.read_text(encoding="utf-8"))
-    if args.library and not args.test_helpers:
-        parser.error("--library requires --test-helpers")
     if args.test_helpers:
         report = json.loads(args.artifact.read_text())
         check_helper_intervals(report)
         check_authored_docs(report)
         check_reviewed_sources(report)
         check_export_docs(report)
-        if args.library:
-            library = json.loads(args.library.read_text())
+        if library is not None:
             check_authored_docs(library)
             check_test_only_docs(report, library)
             check_export_docs(library)
