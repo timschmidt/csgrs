@@ -49139,6 +49139,76 @@ Local evidence branch `rustdoc-verified-path-offset-receipts-20261221` at
 `26a716fb845417ed1e0661cca17d7bda27ba0e63` retains `docs/evidence/2026-12-21-verified-path-offset-receipts`
 (100 files, 953,296 bytes, digest `6defda67dc24be0d1b391d64df2159a63ad869ee52fcc62c702d020fd5893679`).
 
+## Native offset replay (21 December 2026)
+
+For P6, P10, P14–P20, P27, P30 and P35–P37, reviewed the native scanner
+in `crates/hypercurve/src/svg/exact/native_fidelity.rs` and fidelity
+writer and reader in `crates/hypercurve/src/svg/exact/graph/fidelity.rs`.
+Followed the framing, scalar arrays, graph tables and path references
+in `crates/hypercurve/src/svg/exact.rs` and
+`crates/hypercurve/src/svg/exact/graph.rs`, the lazy support and
+fragment constructors in `crates/hypercurve/src/segment.rs` and the
+offset proof in `crates/hypercurve/src/offset.rs`. Traced downstream
+admission and revalidation through `crates/hyperbrep/src/persistence/admission/shapes.rs`
+and `crates/hyperbrep/src/persistence.rs`.
+
+All four initial probes failed on `aa11be9f5`. A unit quarter circle
+with homogeneous weights 1, 1, 2 admitted an exact left offset of 1/2.
+The graph writer emitted the source circle with tag 43. The native
+inspector rejected that tag before proof replay. The inspector now
+shares the graph tags and counts homogeneous controls once. The center
+and squared radius consume scalar payloads. Read
+`crates/hypercurve/src/svg/exact/graph/circle_certificate_tests.rs`
+in full. Checked the two displaced endpoints, retained unit support,
+exact metric, zero bound, syntax counts and stable bytes. Replacing
+the source squared radius with two passes structural inspection and
+fails the strict geometric check.
+
+Read `crates/hypercurve/src/svg/exact/graph/fidelity/tests.rs` in full.
+The source path now resolves directly into one checked curve list.
+Replay reuses the admitted bytes and checks the single-source path
+before entering the exact offset kernel. Refusal tests distinguish
+graph storage from a byte limit, truncation and an offset failure.
+Traced 20 refused reservations. These tests cover specific
+vectors and maps. They establish no heap bound for scalar decoding,
+shared evidence or all graph families. HyperBREP admission still
+converts inspection errors into deserializer diagnostics.
+
+A path table test exposed a second issue. Computing a parallel
+initialized the line support cell. A decoded source then compared
+unequal to its original. A direct test reproduced the failure before
+the equality change. The ordered endpoints define an untrimmed
+chord independently of the cache. A restriction still compares its
+inherited defining points. Checked a full restriction, a longer
+parent, reversal, equality in both directions and a cold copy whose
+cache remains empty.
+
+The [paired measurements](feature-tradeoffs.md#native-offset-replay-21-december-2026)
+include a 128-segment source, reversed output, two policies and
+strict replay. The independent builds emitted identical 73,296-byte
+definitions. Matched 793 dispatch rows across 13 existing tests.
+All eight new regressions passed. Formatting, all-feature library and
+test Clippy, 58 focused native tests, 15 default and 50 SVG
+tests, 18 WASI tests and 12 doctests passed. The release checks passed
+184 cases in 19 integration suites. Downstream checks passed
+28 HyperBREP and 124 Hyperpath cases.
+
+All-feature public and private Rustdoc passed with warnings denied.
+Checked 606 public pages for links and all 268 root summaries.
+Checked 674 derived methods on 240 public pages and 2,324 on 994
+private pages. Field checks covered 3,442 ordinary and 3,455 test
+fields. The test view covered 92 sources absent from library JSON.
+Only derived members lacked direct prose in these inventories
+(1,780 ordinary and 1,783 test). All 3,001 expanded registrations
+matched the executable and had documentation. All 115 integration
+digests matched. The 5,158-path snapshot includes 3,441 Rust files.
+Only the three audit volumes lack exact path references. This leaves
+repository-wide semantic review open. Full workflows waived. No push.
+
+Local evidence branch `rustdoc-native-offset-replay-20261221` at
+`01abb37ed86e1e04aedb8ba750773292d6d64653` retains `docs/evidence/2026-12-21-native-offset-replay`
+(100 files, 972,353 bytes, digest `77f0a986006aef724728f00d28f22b934e19ab3ec72fcfa2c4966baffd9bb88f`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -49415,10 +49485,10 @@ selection. Check allocation of selected image polynomials in
 `crates/hypercurve/src/bezier_offset/parallel_construction.rs`.
 In `crates/hypercurve/src/rational_bezier.rs`, check reservations
 when transforming a circle's contact list and collecting candidates
-for point inversion. Extend the output storage checks in
-`crates/hypercurve/src/bezier_offset/parallel_construction/tests.rs`
-to the replay consumer in `crates/hypercurve/src/svg/exact/graph/fidelity.rs`.
-Check the reference and curve lists and the single-source exact proof.
+for point inversion. Follow checked graph storage into point and chord
+dependencies in `crates/hypercurve/src/svg/exact/graph/points.rs`, circle
+maps in `crates/hypercurve/src/svg/exact/graph/circles.rs` and the topology
+tables in `crates/hypercurve/src/svg/exact/graph/polynomial.rs`.
 In `crates/hypercurve/src/curve_fidelity.rs`, examine shared receipt
 and edit allocation, the image transform list and the degree-one
 pullback used to compose affine maps.

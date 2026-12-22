@@ -5,6 +5,26 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercurve native offset replay and line equality (2026-12-21)
+
+The native fidelity inspector now accepts the existing version-four
+record for a homogeneous rational Bézier with a circle certificate.
+Count one geometry element per homogeneous control. The center and
+squared radius add bytes. Inspection checks the record layout. Use
+`Curve2::from_native_parallel_fidelity_definition` to verify the circle
+and the claimed offset. No conversion of saved definitions is needed.
+
+The exact SVG codec can return `SvgError::Exact` with a construction
+blocker reporting `StorageUnavailable` for a refused graph buffer.
+Retry the original operation after restoring capacity. Increasing
+the decoded byte limit only addresses the corresponding
+`SvgError::SizeOverflow` diagnostic.
+
+`LineSeg2` equality now ignores whether a query has cached a copy
+of the endpoints as the supporting chord. The ordered endpoints
+and the chord defining a trim still matter. Use geometric predicates
+when comparing images with different supports or parameterizations.
+
 ## Hypercurve verified path offsets (2026-12-21)
 
 When calling `approximate_parallel_blend2d_certified`, handle a

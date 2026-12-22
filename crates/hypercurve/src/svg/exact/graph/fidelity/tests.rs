@@ -181,3 +181,223 @@ fn fidelity_replay_observes_cancellation_and_does_not_poison_retry() {
     assert_eq!(attempt.result.unwrap_err().kind(), WorkKind::Cancellation);
     assert!(read(&bytes, 256, 64).is_ok());
 }
+
+/// Two consecutive line segments with a common left normal. The second
+/// output depends on the complete path through source index one.
+fn exact_lines() -> Curve2 {
+    use crate::{LineSeg2, Point2};
+    let a = LineSeg2::try_new(pt!(0, 0), pt!(1, 0)).unwrap();
+    let b = LineSeg2::try_new(pt!(1, 0), pt!(3, 0)).unwrap();
+    let path = CurvePath2::try_new(vec![a.into(), b.into()]).unwrap();
+    let options = BezierParallelVerificationOptions::try_new(r!(1 / 20), 8).unwrap();
+    path.approximate_parallel_blend2d_certified(r!(2), &options)
+        .unwrap()
+        .path()
+        .curves()[1]
+        .clone()
+}
+
+/// A capacity denial belongs to graph construction, even when the
+/// stored offset would otherwise be a valid single exact primitive.
+#[track_caller]
+fn refused<T>(attempt: SvgResult<T>) {
+    assert!(
+        matches!(attempt, Err(SvgError::Exact(ExactCurveError::Blocked(blocker)))
+        if blocker.reason() == crate::UncertaintyReason::StorageUnavailable
+            && blocker.operation() == CurveOperation2::Construction)
+    );
+}
+
+/// Refuse the two source references before encoding any source. Retry
+/// the same input, then check the rebuilt path and the selected index.
+#[test]
+fn fidelity_construction_slots() {
+    let curve = exact_lines();
+    let (receipt, _) = curve.parallel_fidelity_replay().unwrap();
+    let construction = &receipt.source.construction;
+    let mut writer = GraphWriter::new(1_048_576, 256);
+    refused(crate::storage::with_refused_workspace(2, 0, || {
+        writer.fidelity_construction(construction)
+    }));
+    assert_eq!(writer.count, 0);
+    let index = writer.fidelity_construction(construction).unwrap();
+    assert_eq!(index, 2);
+    let encoded = curve.to_native_parallel_fidelity_definition().unwrap();
+    let query = || Curve2::from_native_parallel_fidelity_definition(&encoded, Default::default());
+    refused(crate::storage::with_refused_workspace(2, 0, query));
+    let result = query().unwrap();
+    let receipt = result.parallel_fidelity().unwrap();
+    assert_eq!(receipt.source_path().curves().len(), 2);
+    assert_eq!(receipt.source_curve_index(), 1);
+    assert_eq!(receipt.source_distance(), &r!(2));
+    assert_eq!(receipt.error_bound(), r!(0));
+    assert_eq!(
+        result.to_native_parallel_fidelity_definition().unwrap(),
+        encoded
+    );
+}
+
+/// A refused single-source proof path must not reach the offset
+/// kernel. Retry the exact same root after restoring storage.
+#[test]
+fn fidelity_exact_root_slot() {
+    let curve = exact_lines();
+    let (receipt, _) = curve.parallel_fidelity_replay().unwrap();
+    let definitions = [
+        Definition::FidelityConstruction(receipt.source.construction.clone()),
+        Definition::Curve(Curve2::new(curve.geometry().unwrap().clone())),
+    ];
+    let mut writer = ExactWriter::new(1_048_576);
+    writer.write_u32(0).unwrap();
+    writer.write_len(1).unwrap();
+    writer.write_u32(1).unwrap();
+    writer.write_real(&r!(0)).unwrap();
+    writer.write_real(&r!(1)).unwrap();
+    writer.write_bool(false).unwrap();
+    writer.write_real(&r!(0)).unwrap();
+    let query = || {
+        read_root(
+            &mut ExactReader::new(&writer.bytes, 1_048_576),
+            &definitions,
+            &[1, 0],
+            2,
+            8,
+        )
+    };
+    refused(crate::storage::with_refused_workspace(1, 0, query));
+    let (Definition::Curve(result), depth) = query().unwrap() else {
+        panic!("verified exact root")
+    };
+    assert_eq!(depth, 2);
+    let receipt = result.parallel_fidelity().unwrap();
+    assert_eq!(receipt.verification_leaf_count(), 0);
+    assert_eq!(receipt.metric(), CurveParallelFidelityMetric2::ExactImage);
+    use crate::Point2;
+    assert!(result.start().coincides_with(&pt!(1, 2).into()).unwrap());
+    assert!(result.end().coincides_with(&pt!(3, 2).into()).unwrap());
+}
+
+/// Refuse the decoded byte buffer on inspection and replay, and
+/// distinguish configured byte limits from unavailable storage.
+#[test]
+fn fidelity_payload_slots() {
+    let encoded = exact_lines()
+        .to_native_parallel_fidelity_definition()
+        .unwrap();
+    let length = encoded.strip_prefix("4:").unwrap().len() / 2;
+    let inspect = || Curve2::inspect_native_parallel_fidelity_definition(&encoded, length);
+    let replay = || Curve2::from_native_parallel_fidelity_definition(&encoded, Default::default());
+    assert!(matches!(
+        Curve2::inspect_native_parallel_fidelity_definition(&encoded, length - 1),
+        Err(SvgError::SizeOverflow { .. })
+    ));
+    refused(crate::storage::with_refused_workspace(length, 0, inspect));
+    refused(crate::storage::with_refused_workspace(length, 0, replay));
+    assert_eq!(inspect().unwrap().records, 10);
+    assert_eq!(
+        replay()
+            .unwrap()
+            .to_native_parallel_fidelity_definition()
+            .unwrap(),
+        encoded
+    );
+}
+
+/// Refuse the writer's first depth entry, source map and encoded
+/// string. Byte limits remain independent of the allocator.
+#[test]
+fn fidelity_graph_slots() {
+    let curve = exact_lines();
+    let receipt = curve.parallel_fidelity().unwrap();
+    let mut graph = GraphWriter::new(1_048_576, 256);
+    refused(storage::with_refused_workspace(1, 0, || {
+        graph.begin(NATIVE_CURVE)
+    }));
+    assert_eq!(graph.count, 0);
+    assert!(graph.writer.bytes.is_empty());
+    assert!(graph.point_depths.is_empty());
+    // Use a fresh graph for retries after any partially written node.
+    let source = receipt.source_curve();
+    let mut graph = GraphWriter::new(1_048_576, 256);
+    graph.writer.bytes.reserve(1024);
+    graph.point_depths.reserve(1);
+    refused(storage::with_refused_workspace(1, 0, || {
+        graph.curve(source)
+    }));
+    assert!(graph.sources.is_empty());
+    let encode = || curve.to_native_parallel_fidelity_definition();
+    let encoded = encode().unwrap();
+    refused(storage::with_refused_workspace(encoded.len(), 0, encode));
+    assert_eq!(encode().unwrap(), encoded);
+    let mut writer = ExactWriter::new(4);
+    refused(storage::with_refused_workspace(4, 0, || {
+        writer.write_u32(5)
+    }));
+    assert!(writer.bytes.is_empty());
+    writer.write_u32(5).unwrap();
+    assert!(matches!(
+        writer.write_u8(3),
+        Err(SvgError::SizeOverflow { .. })
+    ));
+    assert_eq!(writer.bytes, 5u32.to_be_bytes());
+}
+
+/// A single native line needs a definition, a depth, then a path
+/// reference. The compound reader must also check the outer path list.
+#[test]
+fn fidelity_byte_and_table_slots() {
+    let curve = exact_lines();
+    let source = curve.parallel_fidelity().unwrap().source_curve().clone();
+    let path = CurvePath2::try_new(vec![source.clone()]).unwrap();
+    let one = encode_path(&path, 1_048_576, 256).unwrap();
+    let bytes =
+        super::super::super::decode_bytes(one.strip_prefix(PREFIX).unwrap(), 1_048_576).unwrap();
+    let read_one = || decode_path(&bytes, 1_048_576, 256, 64);
+    for i in 0..3 {
+        refused(storage::with_refused_workspace(1, i, read_one));
+    }
+    assert_eq!(
+        read_one().unwrap().curves()[0].geometry(),
+        source.geometry()
+    );
+    let pair = [path.clone(), path];
+    let encode = || encode_paths(&pair, 1_048_576, 256);
+    refused(storage::with_refused_workspace(2, 0, encode));
+    let two = encode().unwrap();
+    let bytes =
+        super::super::super::decode_bytes(two.strip_prefix(PATHS_PREFIX).unwrap(), 1_048_576)
+            .unwrap();
+    let read_pair = || decode_paths(&bytes, 1_048_576, 256, 64);
+    for i in 0..5 {
+        refused(storage::with_refused_workspace(1, i, read_pair));
+    }
+    let paths = read_pair().unwrap();
+    assert_eq!(paths.len(), 2);
+    assert_eq!(encode_paths(&paths, 1_048_576, 256).unwrap(), two);
+}
+
+/// Inspecting an encoded depth table and decoding a native array
+/// both require checked slots. Header failures precede array growth.
+#[test]
+fn fidelity_replay_lists() {
+    let encoded = exact_lines()
+        .to_native_parallel_fidelity_definition()
+        .unwrap();
+    let inspect = || Curve2::inspect_native_parallel_fidelity_definition(&encoded, 1_048_576);
+    refused(storage::with_refused_workspace(1, 0, inspect));
+    assert_eq!(inspect().unwrap().dependency_depth, 2);
+    let mut writer = ExactWriter::new(1_048_576);
+    writer.write_reals(&[r!(7), r!(3)]).unwrap();
+    let read = || ExactReader::new(&writer.bytes, 1_048_576).read_reals();
+    refused(storage::with_refused_workspace(1, 0, read));
+    assert_eq!(read().unwrap(), [r!(7), r!(3)]);
+    let short = &writer.bytes[..4];
+    assert!(matches!(
+        ExactReader::new(short, 1_048_576).read_reals(),
+        Err(SvgError::MalformedInput(_))
+    ));
+    assert!(matches!(
+        ExactReader::new(short, 4).read_reals(),
+        Err(SvgError::SizeOverflow { .. })
+    ));
+}

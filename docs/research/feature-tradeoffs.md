@@ -14,6 +14,30 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Native offset replay (21 December 2026)
+
+Keep [checked graph storage and homogeneous circle replay](rustdoc-audit.md#native-offset-replay-21-december-2026).
+Inspection and strict replay now use the same decoded bytes. The
+construction reader builds the path directly while resolving references.
+The supporting chord of an untrimmed line is independent of cache state.
+
+The replay probe used the reversed last offset of 128 consecutive
+lines. In three runs under each policy, the baseline at `aa11be9f5`
+made 1,600 allocations and 28 reallocations per replay. The revised
+reader made 1,598 and 18 respectively. Requested bytes fell from
+252,966 to 215,271. Peak live bytes above entry remained 208,783.
+Both held 151,752 additional bytes at return and left no positive
+balance after drop. The allocator measures requested sizes for this
+fixture. It excludes allocator overhead.
+
+Six alternating Linux process pairs ran ten existing circle and
+fidelity tests. During concurrent builds the median elapsed times
+were 381.2 and 431.4 ms. Repeating after the builds gave 233.3 and 237.3 ms.
+Maximum RSS in the repeat was 35,360 and 35,420 KiB respectively. Including
+eight new regressions, the all-feature development test executable
+grew by 66,952 bytes on disk and 74,900 bytes in text. These measurements
+support no general speed or shipped size conclusion.
+
 ### Verified path offset receipts (21 December 2026)
 
 Keep the [checked vector growth and leaf totals](rustdoc-audit.md#verified-path-offset-receipts-21-december-2026).

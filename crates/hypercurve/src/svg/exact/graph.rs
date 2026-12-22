@@ -5,7 +5,9 @@
 //! any path is published. Single paths with bare authored controls can use version 3.
 //! Version 5 shares the same definitions across multiple boundary paths.
 
-use super::{ExactReader, ExactWriter, encode_bytes, extension_overflow, malformed};
+use super::{
+    ExactReader, ExactWriter, checked_storage, encode_bytes, extension_overflow, malformed, storage,
+};
 use crate::{
     BezierAlgebraicParameter2, BezierParallel2, BezierParallelSource2, BezierParameter2,
     BezierParameterInterval, BezierParameterPolynomial, BezierParameterRange2, Classification,
@@ -20,7 +22,7 @@ mod circle_certificate_tests;
 /// Encodes circle frames, their selected contacts and finite circular ranges.
 mod circles;
 /// Reconstructs the source path, verification and edits behind a fidelity claim.
-mod fidelity;
+pub(super) mod fidelity;
 /// Checks replay of parallel normal frames, contacts, cusps and depth limits.
 #[cfg(test)]
 mod parallel_circle_tests;
@@ -37,13 +39,13 @@ mod selected_rational;
 /// Text discriminator for a single path with shared graph definitions.
 pub(super) const PREFIX: &str = "4:";
 /// Binary header for one path, independent of its text discriminator.
-const MAGIC: &[u8; 4] = b"HCP4";
+pub(super) const MAGIC: &[u8; 4] = b"HCP4";
 /// Text discriminator for multiple paths sharing one definition table.
 pub(super) const PATHS_PREFIX: &str = "5:";
 /// Binary header for the compound boundary format.
 const PATHS_MAGIC: &[u8; 4] = b"HCP5";
 /// One curve in the authored control or primitive encoding.
-const NATIVE_CURVE: u8 = 0;
+pub(super) const NATIVE_CURVE: u8 = 0;
 /// An exact scalar parameter serialized by value.
 const SCALAR_PARAMETER: u8 = 1;
 /// Power coefficients and an interval selecting one polynomial root.
@@ -57,11 +59,11 @@ const PARALLEL_SUPPORT: u8 = 5;
 /// A finite oriented parameter range on an earlier parallel support.
 const PARALLEL_RANGE: u8 = 6;
 /// An affine-control rational quadratic with a circle to revalidate.
-const CIRCULAR_CONIC: u8 = 31;
+pub(super) const CIRCULAR_CONIC: u8 = 31;
 /// An oriented subarc with both parameter bounds in the source unit interval.
 const RETAINED_BEZIER: u8 = 32;
 /// A native homogeneous Bézier chart followed by its claimed center and positive squared radius.
-const HOMOGENEOUS_CIRCLE: u8 = 43;
+pub(super) const HOMOGENEOUS_CIRCLE: u8 = 43;
 /// A finite range in the original Bézier chart, which can extend beyond the unit interval.
 const FINITE_BEZIER_RANGE: u8 = 44;
 
@@ -75,19 +77,15 @@ pub(super) fn encode_path(
         return Err(extension_overflow());
     }
     let mut graph = GraphWriter::new(max_bytes, max_point_depth);
-    graph.writer.bytes.extend_from_slice(MAGIC);
+    graph.writer.write_bytes(MAGIC)?;
     graph.writer.write_len(0)?;
-    let references = path
-        .curves()
-        .iter()
-        .map(|curve| graph.curve(curve))
-        .collect::<SvgResult<Vec<_>>>()?;
+    let references = graph.curve_references(path)?;
     graph.writer.bytes[4..8].copy_from_slice(&graph.count.to_be_bytes());
     graph.writer.write_len(references.len())?;
     for reference in references {
         graph.writer.write_u32(reference)?;
     }
-    Ok(encode_bytes(PREFIX, &graph.writer.bytes))
+    encode_bytes(PREFIX, &graph.writer.bytes)
 }
 
 /// Emits definitions before their dependents and memoizes immutable owners for this document.
@@ -176,12 +174,24 @@ impl GraphWriter {
         }
     }
 
-    /// Writes the tag, reserves its index and initializes leaf depth.
+    /// Reserve indices for this entire path before encoding its curves
+    /// in traversal order. Nested constructions use the same graph.
+    fn curve_references(&mut self, path: &CurvePath2) -> SvgResult<Vec<u32>> {
+        let mut indices = checked_storage(storage::workspace(path.curves().len()))?;
+        for curve in path.curves() {
+            indices.push(self.curve(curve)?);
+        }
+        Ok(indices)
+    }
+
+    /// Check the index and depth slot before publishing the new tag.
     fn begin(&mut self, tag: u8) -> SvgResult<u32> {
         let index = self.count;
-        self.count = self.count.checked_add(1).ok_or_else(extension_overflow)?;
+        let next = index.checked_add(1).ok_or_else(extension_overflow)?;
+        checked_storage(storage::reserve_for_append(&mut self.point_depths, 1))?;
         self.writer.write_u8(tag)?;
         self.point_depths.push(0);
+        self.count = next;
         Ok(index)
     }
 
@@ -193,7 +203,7 @@ impl GraphWriter {
         }
         let index = self.curve_definition(curve)?;
         if let Some(key) = key {
-            self.retained_curves.insert(key, (curve.clone(), index));
+            remember(&mut self.retained_curves, key, (curve.clone(), index))?;
         }
         Ok(index)
     }
@@ -291,7 +301,7 @@ impl GraphWriter {
             return Ok(*index);
         }
         let index = self.native_curve(curve)?;
-        self.sources.insert(key, index);
+        remember(&mut self.sources, key, index)?;
         Ok(index)
     }
 
@@ -339,14 +349,17 @@ impl GraphWriter {
                 BezierParallelSource2::Rational(curve) => Curve2::from(curve.clone()),
             };
             let index = self.native_curve(&native)?;
-            self.parallel_sources
-                .insert(source_key, (parallel.clone(), index));
+            remember(
+                &mut self.parallel_sources,
+                source_key,
+                (parallel.clone(), index),
+            )?;
             index
         };
         let index = self.begin(PARALLEL_SUPPORT)?;
         self.writer.write_u32(source_index)?;
         self.writer.write_real(parallel.distance())?;
-        self.parallels.insert(key, (parallel.clone(), index));
+        remember(&mut self.parallels, key, (parallel.clone(), index))?;
         Ok(index)
     }
 
@@ -379,7 +392,7 @@ impl GraphWriter {
             self.writer.write_real(root.interval().end())?;
             index
         };
-        self.parameters.insert(key, (root.clone(), index));
+        remember(&mut self.parameters, key, (root.clone(), index))?;
         Ok(index)
     }
 }
@@ -457,6 +470,40 @@ enum Definition {
     },
 }
 
+/// Register a previously unseen graph key after its definition is
+/// complete. The stored owner, if any, can require separate allocation.
+fn remember<K: Eq + std::hash::Hash, V>(
+    table: &mut HashMap<K, V>,
+    key: K,
+    value: V,
+) -> SvgResult<()> {
+    if table.len() == table.capacity() {
+        checked_storage(storage::reserve(1, |n| table.try_reserve(n)))?;
+    }
+    table.insert(key, value);
+    Ok(())
+}
+
+/// Resolve ordered curve references directly into the path buffer.
+/// Each validated index also identifies its dependency depth when
+/// reading a construction. Root paths need only the curves.
+fn read_curve_references(
+    reader: &mut ExactReader<'_>,
+    definitions: &[Definition],
+    mut visit: impl FnMut(usize),
+) -> SvgResult<Vec<Curve2>> {
+    let count = reader.read_len()?;
+    reader.check_collection_len(count, 4)?;
+    let mut curves = checked_storage(storage::workspace(count))?;
+    for _ in 0..count {
+        let index = reader.read_len()?;
+        let curve = curve_reference(definitions, index)?;
+        visit(index);
+        curves.push(curve.clone());
+    }
+    Ok(curves)
+}
+
 /// Resolves an earlier curve node or reports a malformed source reference.
 fn curve_reference(definitions: &[Definition], index: usize) -> SvgResult<&Curve2> {
     match definitions.get(index) {
@@ -516,11 +563,7 @@ pub(super) fn decode_path(
         ));
     }
     let definitions = read_definitions(&mut reader, max_point_depth, max_verification_depth)?;
-    let count = reader.read_len()?;
-    reader.check_collection_len(count, 4)?;
-    let curves = (0..count)
-        .map(|_| Ok(curve_reference(&definitions, reader.read_len()?)?.clone()))
-        .collect::<SvgResult<Vec<_>>>()?;
+    let curves = read_curve_references(&mut reader, &definitions, |_| {})?;
     if !reader.is_empty() {
         return Err(malformed("exact path extension has trailing graph bytes"));
     }
@@ -668,7 +711,7 @@ fn read_definitions(
                         }
                     };
                     let parallel = BezierParallel2::from_source(source, distance);
-                    parallel_sources.insert(source_index, parallel.clone());
+                    remember(&mut parallel_sources, source_index, parallel.clone())?;
                     parallel
                 };
                 Definition::Parallel(parallel)
@@ -828,8 +871,8 @@ fn read_definitions(
                 )));
             }
         };
-        definitions.push(definition);
-        point_depths.push(point_depth);
+        checked_storage(storage::push(&mut definitions, definition))?;
+        checked_storage(storage::push(&mut point_depths, point_depth))?;
     }
     Ok(definitions)
 }
@@ -850,17 +893,12 @@ pub(super) fn encode_paths(
         return Err(extension_overflow());
     }
     let mut graph = GraphWriter::new(max_bytes, max_point_depth);
-    graph.writer.bytes.extend_from_slice(PATHS_MAGIC);
+    graph.writer.write_bytes(PATHS_MAGIC)?;
     graph.writer.write_len(0)?;
-    let references = paths
-        .iter()
-        .map(|path| {
-            path.curves()
-                .iter()
-                .map(|curve| graph.curve(curve))
-                .collect::<SvgResult<Vec<_>>>()
-        })
-        .collect::<SvgResult<Vec<_>>>()?;
+    let mut references = checked_storage(storage::workspace(paths.len()))?;
+    for path in paths {
+        references.push(graph.curve_references(path)?);
+    }
     graph.writer.bytes[4..8].copy_from_slice(&graph.count.to_be_bytes());
     graph.writer.write_len(references.len())?;
     for path in references {
@@ -869,7 +907,7 @@ pub(super) fn encode_paths(
             graph.writer.write_u32(reference)?;
         }
     }
-    Ok(encode_bytes(PATHS_PREFIX, &graph.writer.bytes))
+    encode_bytes(PATHS_PREFIX, &graph.writer.bytes)
 }
 
 /// Checks every boundary against one shared table and rejects trailing bytes.
@@ -886,18 +924,10 @@ pub(super) fn decode_paths(
         ));
     }
     let definitions = read_definitions(&mut reader, max_point_depth, max_verification_depth)?;
-    let count = reader.read_len()?;
-    reader.check_collection_len(count, 4)?;
-    let paths = (0..count)
-        .map(|_| {
-            let count = reader.read_len()?;
-            reader.check_collection_len(count, 4)?;
-            let curves = (0..count)
-                .map(|_| Ok(curve_reference(&definitions, reader.read_len()?)?.clone()))
-                .collect::<SvgResult<Vec<_>>>()?;
-            CurvePath2::try_new_raw(curves, &CurveContext::STRICT).map_err(SvgError::Exact)
-        })
-        .collect::<SvgResult<Vec<_>>>()?;
+    let paths = reader.read_list(4, |reader| {
+        let curves = read_curve_references(reader, &definitions, |_| {})?;
+        CurvePath2::try_new_raw(curves, &CurveContext::STRICT).map_err(SvgError::Exact)
+    })?;
     if !reader.is_empty() {
         return Err(malformed(
             "exact path extension has trailing compound graph bytes",

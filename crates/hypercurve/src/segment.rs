@@ -15,7 +15,13 @@ use crate::{
 };
 use std::cmp::Ordering;
 
-/// A finite line segment.
+/// A finite line segment with ordered endpoints.
+///
+/// Equality compares the endpoints and the ordered chord defining the
+/// support. A trim can retain a longer source chord. For an authored
+/// segment the endpoints themselves define that chord, even after
+/// computing an offset. Equality ignores offset history and cached
+/// proofs. A negative comparison alone cannot prove distinct images.
 #[derive(Clone, Debug)]
 pub struct LineSeg2 {
     /// First included point in traversal order.
@@ -35,9 +41,12 @@ pub struct LineSeg2 {
 }
 
 impl PartialEq for LineSeg2 {
-    /// Compare ordered endpoints and the contents of the support slot.
+    /// Compare defining points without initializing either support cache.
     fn eq(&self, other: &Self) -> bool {
-        self.start == other.start && self.end == other.end && self.support == other.support
+        self.start == other.start
+            && self.end == other.end
+            && ((!self.has_retained_support && !other.has_retained_support)
+                || self.defining_chord() == other.defining_chord())
     }
 }
 
@@ -141,6 +150,20 @@ impl LineSeg2 {
     /// Returns `(end.x - start.x, end.y - start.y)`.
     pub fn delta(&self) -> (Real, Real) {
         self.end.delta_from(&self.start)
+    }
+
+    /// Only an inherited support can supply defining points independent
+    /// of the current endpoints. A lazy copy of the endpoints is a cache.
+    fn defining_chord(&self) -> (&Point2, &Point2) {
+        if self.has_retained_support {
+            let support = self
+                .support
+                .get()
+                .expect("inherited support is initialized");
+            (&support.start, &support.end)
+        } else {
+            (&self.start, &self.end)
+        }
     }
 
     /// Return the displacement of the stored support in its original orientation, falling
@@ -2316,6 +2339,43 @@ mod policy_cache_tests {
     /// Lift two small integers into an exact Cartesian fixture point.
     fn point(x: i8, y: i8) -> Point2 {
         Point2::new(Real::from(x), Real::from(y))
+    }
+
+    /// Computing a parallel initializes the source's support cache. A
+    /// cold copy still has the same defining chord, while a trim can
+    /// have identical endpoints and a different retained chord.
+    #[test]
+    fn line_equality_survives_support_initialization() {
+        let source = LineSeg2::try_new(point(1, 0), point(3, 0)).unwrap();
+        let cold = source.clone();
+        assert_eq!(source, cold);
+        let offset = source.offset_left(r!(2)).unwrap();
+        assert_eq!(offset.start(), &point(1, 2));
+        assert!(source.support.get().is_some());
+        assert_eq!(source, cold);
+        assert_eq!(cold, source);
+        assert_eq!(source.reversed().reversed(), source);
+        assert_ne!(source, cold.reversed());
+        let full = source.fragment_between_after_distinct_endpoints(
+            point(1, 0),
+            point(3, 0),
+            source.fragment_support(),
+        );
+        assert_eq!(source, full);
+        assert_eq!(full, cold);
+        assert!(cold.support.get().is_none());
+
+        let parent = LineSeg2::try_new(point(0, 0), point(4, 0)).unwrap();
+        let trim = parent.fragment_between_after_distinct_endpoints(
+            point(1, 0),
+            point(3, 0),
+            parent.fragment_support(),
+        );
+        assert_ne!(source, trim);
+        assert_ne!(cold, trim);
+        assert_ne!(full, trim);
+        assert_eq!(trim.reversed().reversed(), trim);
+        assert!(trim.shares_support_line(&parent));
     }
 
     /// A zero parallel keeps both the trim interval's support and its directed offset relation.

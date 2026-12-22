@@ -223,3 +223,97 @@ fn replay_rejects_a_certificate_the_curve_does_not_satisfy() {
         assert!(matches!(replay(&curve), Err(SvgError::MalformedInput(_))));
     }
 }
+
+/// A homogeneous chart for the unit quarter circle retains its support
+/// when the offset construction records the source in a native graph.
+#[test]
+fn homogeneous_circle_fidelity_round_trip() {
+    let chart = RationalQuadraticBezier2::try_new(
+        point(1, 0),
+        point(1, 1),
+        point(0, 1),
+        r!(1),
+        r!(1),
+        r!(2),
+    )
+    .unwrap();
+    let source = with_circle(chart, point(0, 0), r!(1));
+    let Some(CurveGeometry2::RationalQuadraticBezier(conic)) = source.geometry() else {
+        unreachable!()
+    };
+    let source = Curve2::from(crate::RationalBezier2::from(conic.clone()));
+    assert_eq!(retained_circle(&source), Some((point(0, 0), r!(1))));
+    let path = CurvePath2::try_new(vec![source]).unwrap();
+    let options = crate::BezierParallelVerificationOptions::try_new(r!(1 / 20), 12).unwrap();
+    let offset = path
+        .approximate_parallel_blend2d_certified(r!(1 / 2), &options)
+        .unwrap();
+    let curve = &offset.path().curves()[0];
+    let graph = encode_path(offset.path(), 1_048_576, 256).unwrap();
+    let encoded = curve.to_native_parallel_fidelity_definition().unwrap();
+    assert_eq!(encoded, graph);
+    let shape = Curve2::inspect_native_parallel_fidelity_definition(&encoded, 1_048_576).unwrap();
+    assert_eq!(shape.records, 8);
+    assert_eq!(shape.dependency_depth, 2);
+    let Some(CurveGeometry2::RationalBezier(candidate)) = curve.geometry() else {
+        panic!("expected rational offset")
+    };
+    let controls = candidate.homogeneous_controls().len();
+    assert_eq!(shape.geometry_elements, 3 + controls);
+    assert_eq!(shape.degree, 2.max(controls - 1));
+    let restored =
+        Curve2::from_native_parallel_fidelity_definition(&encoded, Default::default()).unwrap();
+    let receipt = restored.parallel_fidelity().unwrap();
+    assert_eq!(
+        retained_circle(receipt.source_curve()),
+        Some((point(0, 0), r!(1)))
+    );
+    assert_eq!(
+        receipt.metric(),
+        crate::CurveParallelFidelityMetric2::ExactImage
+    );
+    assert_eq!(receipt.error_bound(), r!(0));
+    assert!(
+        restored
+            .start()
+            .coincides_with(&Point2::new(r!(1 / 2), r!(0)).into())
+            .unwrap()
+    );
+    assert!(
+        restored
+            .end()
+            .coincides_with(&Point2::new(r!(0), r!(1 / 2)).into())
+            .unwrap()
+    );
+    assert_eq!(
+        restored.to_native_parallel_fidelity_definition().unwrap(),
+        encoded
+    );
+
+    // The same envelope can carry a false certificate. Change the
+    // squared radius of the source while leaving its controls intact.
+    let bytes =
+        super::super::decode_bytes(encoded.strip_prefix(PREFIX).unwrap(), 1_048_576).unwrap();
+    let mut reader = ExactReader::new(&bytes, 1_048_576);
+    assert_eq!(reader.take(4).unwrap(), MAGIC);
+    assert_eq!(reader.read_len().unwrap(), 4);
+    assert_eq!(reader.read_u8().unwrap(), HOMOGENEOUS_CIRCLE);
+    reader.read_curve().unwrap();
+    assert_eq!(reader.read_point().unwrap(), point(0, 0));
+    let mut forged = ExactWriter::new(1_048_576);
+    forged.write_bytes(&bytes[..reader.position]).unwrap();
+    assert_eq!(reader.read_real().unwrap(), r!(1));
+    forged.write_real(&r!(2)).unwrap();
+    forged.write_bytes(&bytes[reader.position..]).unwrap();
+    let forged = encode_bytes(PREFIX, &forged.bytes).unwrap();
+    assert_eq!(
+        Curve2::inspect_native_parallel_fidelity_definition(&forged, 1_048_576)
+            .unwrap()
+            .records,
+        8
+    );
+    assert!(matches!(
+        Curve2::from_native_parallel_fidelity_definition(&forged, Default::default()),
+        Err(SvgError::MalformedInput(detail)) if detail.contains("circle certificate")
+    ));
+}

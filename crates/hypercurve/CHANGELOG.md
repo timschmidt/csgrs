@@ -2,6 +2,13 @@
 
 ## [0.4.0] - Unreleased
 
+- Native parallel replay now accepts homogeneous rational Bézier
+  circle records and verifies their center and squared radius. The
+  exact SVG codec reports refused graph storage separately from
+  configured byte and depth limits.
+- Computing an offset no longer changes how a line compares with
+  a freshly decoded copy. Trims still retain their defining chords.
+
 - Verified path offsets now stop when verification runs out of work,
   a span or receipt cannot be stored in the output vector, or a leaf
   count overflows. Endpoint comparisons preserve the reason for an

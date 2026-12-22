@@ -11,19 +11,19 @@ use crate::{
 use std::sync::{Arc, OnceLock};
 
 /// Graph tag for an ordered source path, its signed distance, verifier depth, and historical qualification.
-pub(super) const CONSTRUCTION: u8 = 33;
+pub(in crate::svg::exact) const CONSTRUCTION: u8 = 33;
 /// Graph tag for a candidate and its claimed relation to one source span. Reading it rechecks the claim.
-pub(super) const ROOT: u8 = 34;
+pub(in crate::svg::exact) const ROOT: u8 = 34;
 /// Graph tag for restricting a checked parent curve to the stored parameter endpoints.
-pub(super) const RESTRICTION: u8 = 35;
+pub(in crate::svg::exact) const RESTRICTION: u8 = 35;
 /// Graph tag for reversing the traversal of a checked parent curve.
-pub(super) const REVERSAL: u8 = 36;
+pub(in crate::svg::exact) const REVERSAL: u8 = 36;
 /// Graph tag for six affine coefficients that must reconstruct a valid similarity on replay.
-pub(super) const SIMILARITY: u8 = 37;
+pub(in crate::svg::exact) const SIMILARITY: u8 = 37;
 /// Graph tag for an indexed fragment of the parent’s native Bézier decomposition.
-pub(super) const NATIVE_SPAN: u8 = 38;
+pub(in crate::svg::exact) const NATIVE_SPAN: u8 = 38;
 /// Graph tag for an affine edit whose replay must yield a single native curve.
-pub(super) const AFFINE: u8 = 39;
+pub(in crate::svg::exact) const AFFINE: u8 = 39;
 
 impl GraphWriter {
     /// Write the parent definitions and edit lineage for a curve carrying a fidelity receipt.
@@ -76,7 +76,7 @@ impl GraphWriter {
                 receipt.metric == CurveParallelFidelityMetric2::SameParameterEuclidean,
             )?;
             self.writer.write_real(&receipt.error_bound)?;
-            self.fidelity_roots.insert(key, index);
+            remember(&mut self.fidelity_roots, key, index)?;
             index
         };
         self.fidelity_step(root, step)
@@ -91,12 +91,7 @@ impl GraphWriter {
         if let Some(index) = self.fidelity_constructions.get(&key) {
             return Ok(*index);
         }
-        let curves = construction
-            .path
-            .curves()
-            .iter()
-            .map(|c| self.curve(c))
-            .collect::<SvgResult<Vec<_>>>()?;
+        let curves = self.curve_references(&construction.path)?;
         let depth = curves
             .iter()
             .map(|&i| self.point_depths[i as usize])
@@ -118,7 +113,7 @@ impl GraphWriter {
                 .get()
                 .expect("published construction"),
         )?;
-        self.fidelity_constructions.insert(key, index);
+        remember(&mut self.fidelity_constructions, key, index)?;
         Ok(index)
     }
 
@@ -175,7 +170,7 @@ impl GraphWriter {
                 }
             }
         }
-        self.fidelity_steps.insert(key, index);
+        remember(&mut self.fidelity_steps, key, index)?;
         Ok(index)
     }
 }
@@ -208,19 +203,11 @@ pub(super) fn read_definition(
     }
     let strict = &CurveContext::STRICT;
     if tag == CONSTRUCTION {
-        let count = reader.read_len()?;
-        reader.check_collection_len(count, 4)?;
-        let references = (0..count)
-            .map(|_| reader.read_len())
-            .collect::<SvgResult<Vec<_>>>()?;
-        let curves = references
-            .iter()
-            .map(|&i| Ok(curve_reference(definitions, i)?.clone()))
-            .collect::<SvgResult<Vec<_>>>()?;
-        let depth = next_depth(
-            references.iter().map(|&i| depths[i]).max().unwrap_or(0),
-            max_depth,
-        )?;
+        let mut deepest = 0;
+        let curves = read_curve_references(reader, definitions, |i| {
+            deepest = deepest.max(depths[i]);
+        })?;
+        let depth = next_depth(deepest, max_depth)?;
         let path = CurvePath2::try_new_raw(curves, strict).map_err(SvgError::Exact)?;
         let distance = reader.read_real()?;
         let max_verification_depth = reader.read_len()?;
@@ -425,8 +412,8 @@ fn read_root(
         if start != Real::zero() || end != Real::one() || !error_bound.definitely_zero() {
             return Err(malformed("invalid exact parallel fidelity range or bound"));
         }
-        let path =
-            CurvePath2::try_new_raw(vec![source.clone()], strict).map_err(SvgError::Exact)?;
+        let curves = checked_storage(storage::singleton(source.clone()))?;
+        let path = CurvePath2::try_new_raw(curves, strict).map_err(SvgError::Exact)?;
         let options =
             BezierParallelVerificationOptions::try_new_with_policy(Real::one(), 1, strict)
                 .map_err(SvgError::Exact)?;

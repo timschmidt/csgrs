@@ -4,6 +4,7 @@
 /// Inspect and replay native parallel-fidelity definitions shared with downstream interchange.
 mod native_fidelity;
 use super::{SvgError, SvgResult};
+use crate::storage;
 use crate::{
     CircularArc2, CubicBezier2, Curve2, CurveContext, CurveError, CurveFamily2, CurveGeometry2,
     CurveOperation2, CurvePath2, ExactCurveError, LineSeg2, NurbsCurve2, Point2,
@@ -22,6 +23,12 @@ mod graph;
 const PREFIX: &str = "3:";
 /// Binary header checked independently of the textual version.
 const MAGIC: &[u8; 4] = b"HCP3";
+
+/// Keep a refused codec allocation distinct from a configured byte or
+/// depth limit. No partial document or curve is returned to the caller.
+fn checked_storage<T>(value: crate::Classification<T>) -> SvgResult<T> {
+    ExactCurveError::decided(CurveOperation2::Construction, value).map_err(SvgError::Exact)
+}
 
 /// Encode authored geometry directly. Dispatch restrictions, selected branches, parallels
 /// and fidelity-bearing curves to the definition graph that can represent their sources.
@@ -54,24 +61,34 @@ pub(super) fn encode_path(
         return graph::encode_path(path, max_bytes, max_point_depth);
     }
     let mut writer = ExactWriter::new(max_bytes);
-    writer.bytes.extend_from_slice(MAGIC);
+    writer.write_bytes(MAGIC)?;
     writer.write_len(path.curves().len())?;
     for curve in path.curves() {
         writer.write_curve(curve)?;
     }
-    writer.check_size()?;
-
-    Ok(encode_bytes(PREFIX, &writer.bytes))
+    encode_bytes(PREFIX, &writer.bytes)
 }
 
-/// Prefix the lowercase hexadecimal representation of the complete binary payload.
-fn encode_bytes(prefix: &str, bytes: &[u8]) -> String {
-    let mut encoded = String::with_capacity(prefix.len() + bytes.len() * 2);
+/// Reserve the prefix and two lowercase hex digits per byte before
+/// formatting. A host length overflow is a storage failure.
+fn encode_bytes(prefix: &str, bytes: &[u8]) -> SvgResult<String> {
+    let len = bytes
+        .len()
+        .checked_mul(2)
+        .and_then(|n| n.checked_add(prefix.len()))
+        .ok_or_else(|| {
+            SvgError::Exact(ExactCurveError::blocked_unattributed(
+                CurveOperation2::Construction,
+                crate::UncertaintyReason::StorageUnavailable,
+            ))
+        })?;
+    let mut encoded = String::new();
+    checked_storage(storage::reserve(len, |n| encoded.try_reserve_exact(n)))?;
     encoded.push_str(prefix);
     for byte in bytes {
         write!(&mut encoded, "{byte:02x}").expect("writing exact SVG metadata cannot fail");
     }
-    encoded
+    Ok(encoded)
 }
 
 /// Encode all boundary paths in one compound graph so references can cross path roots.
@@ -99,7 +116,8 @@ pub(super) fn decode_paths(
             max_verification_depth,
         );
     }
-    decode_path(encoded, max_bytes, max_point_depth, max_verification_depth).map(|path| vec![path])
+    let path = decode_path(encoded, max_bytes, max_point_depth, max_verification_depth)?;
+    checked_storage(storage::singleton(path))
 }
 
 /// Read one authored or graph path. Require the authored header, complete consumption
@@ -126,11 +144,7 @@ pub(super) fn decode_path(
     if reader.take(MAGIC.len())? != MAGIC {
         return Err(malformed("exact path extension has an invalid header"));
     }
-    let count = reader.read_len()?;
-    reader.check_collection_len(count, 1)?;
-    let curves = (0..count)
-        .map(|_| reader.read_curve())
-        .collect::<SvgResult<Vec<_>>>()?;
+    let curves = reader.read_list(1, ExactReader::read_curve)?;
     if !reader.is_empty() {
         return Err(malformed("exact path extension has trailing bytes"));
     }
@@ -146,7 +160,7 @@ fn decode_bytes(hex: &str, max_bytes: usize) -> SvgResult<Vec<u8>> {
         return Err(extension_overflow());
     }
 
-    let mut bytes = Vec::with_capacity(hex.len() / 2);
+    let mut bytes = checked_storage(storage::workspace(hex.len() / 2))?;
     for pair in hex.as_bytes().as_chunks::<2>().0 {
         let high = hex_digit(pair[0])?;
         let low = hex_digit(pair[1])?;
@@ -180,8 +194,8 @@ fn extension_overflow() -> SvgError {
     }
 }
 
-/// Accumulate one binary extension. Writes can extend the buffer before reporting a size
-/// error. The caller discards an incomplete record on failure.
+/// Accumulate one binary extension. Check each append before changing
+/// the buffer. The caller discards an incomplete record on failure.
 struct ExactWriter {
     /// Binary bytes emitted so far, before the hexadecimal expansion.
     bytes: Vec<u8>,
@@ -198,25 +212,25 @@ impl ExactWriter {
         }
     }
 
-    /// Compare the current encoded length with the configured limit.
-    fn check_size(&self) -> SvgResult<()> {
-        if self.bytes.len() > self.max_bytes {
-            Err(extension_overflow())
-        } else {
-            Ok(())
+    /// Check the remaining wire budget before requesting more storage.
+    /// The byte ceiling does not bound temporary scalar encodings.
+    fn write_bytes(&mut self, bytes: &[u8]) -> SvgResult<()> {
+        if bytes.len() > self.max_bytes.saturating_sub(self.bytes.len()) {
+            return Err(extension_overflow());
         }
+        checked_storage(storage::reserve_for_append(&mut self.bytes, bytes.len()))?;
+        self.bytes.extend_from_slice(bytes);
+        Ok(())
     }
 
-    /// Append a one-byte tag or flag and check the resulting length.
+    /// Append a one-byte tag or flag within the extension budget.
     fn write_u8(&mut self, value: u8) -> SvgResult<()> {
-        self.bytes.push(value);
-        self.check_size()
+        self.write_bytes(&[value])
     }
 
-    /// Append a big-endian count or reference and check the resulting length.
+    /// Append a big-endian count or reference within the extension budget.
     fn write_u32(&mut self, value: u32) -> SvgResult<()> {
-        self.bytes.extend_from_slice(&value.to_be_bytes());
-        self.check_size()
+        self.write_bytes(&value.to_be_bytes())
     }
 
     /// Encode a host count as a wire u32, reporting overflow before narrowing.
@@ -233,8 +247,7 @@ impl ExactWriter {
     fn write_real(&mut self, value: &Real) -> SvgResult<()> {
         let bytes = value.to_bytes();
         self.write_len(bytes.len())?;
-        self.bytes.extend_from_slice(&bytes);
-        self.check_size()
+        self.write_bytes(&bytes)
     }
 
     /// Write the x coordinate followed by the y coordinate with their scalar definitions.
@@ -463,33 +476,42 @@ impl<'a> ExactReader<'a> {
         Ok(Point2::new(self.read_real()?, self.read_real()?))
     }
 
+    /// Check the minimum wire size before decoding. Grow the result
+    /// only as elements validate so an untrusted count alone cannot
+    /// request a full array of large scalar or curve objects.
+    fn read_list<T>(
+        &mut self,
+        minimum_bytes: usize,
+        mut read: impl FnMut(&mut Self) -> SvgResult<T>,
+    ) -> SvgResult<Vec<T>> {
+        let count = self.read_len()?;
+        self.check_collection_len(count, minimum_bytes)?;
+        let mut values = Vec::new();
+        for _ in 0..count {
+            checked_storage(storage::push(&mut values, read(self)?))?;
+        }
+        Ok(values)
+    }
+
     /// Read the declared number of (X, Y, W) triples without dividing by their weights.
     fn read_homogeneous_controls(&mut self) -> SvgResult<Vec<crate::HomogeneousControl2>> {
-        let count = self.read_len()?;
-        self.check_collection_len(count, 12)?;
-        (0..count)
-            .map(|_| {
-                Ok(crate::HomogeneousControl2::new(
-                    self.read_real()?,
-                    self.read_real()?,
-                    self.read_real()?,
-                ))
-            })
-            .collect()
+        self.read_list(12, |r| {
+            Ok(crate::HomogeneousControl2::new(
+                r.read_real()?,
+                r.read_real()?,
+                r.read_real()?,
+            ))
+        })
     }
 
     /// Read the counted affine points after checking space for their scalar length prefixes.
     fn read_points(&mut self) -> SvgResult<Vec<Point2>> {
-        let count = self.read_len()?;
-        self.check_collection_len(count, 8)?;
-        (0..count).map(|_| self.read_point()).collect()
+        self.read_list(8, Self::read_point)
     }
 
     /// Read the counted scalars after checking space for their length prefixes.
     fn read_reals(&mut self) -> SvgResult<Vec<Real>> {
-        let count = self.read_len()?;
-        self.check_collection_len(count, 4)?;
-        (0..count).map(|_| self.read_real()).collect()
+        self.read_list(4, Self::read_real)
     }
 
     /// Read the optional period for validation by the owning spline constructor.
@@ -691,7 +713,7 @@ mod tests {
         ] {
             writer.write_curve(&curve.into()).unwrap();
         }
-        let exact = encode_bytes(PREFIX, &writer.bytes);
+        let exact = encode_bytes(PREFIX, &writer.bytes).unwrap();
         format!(
             r#"<svg><path fill="none" stroke="black" data-hypercurve-path="{exact}" d="M-2 0 Q-1 1 0 0 Q1 1 2 0"/></svg>"#
         )
@@ -763,7 +785,7 @@ mod tests {
             writer.write_bool(clockwise).unwrap();
             writer.write_bool(true).unwrap();
             writer.write_real(&Real::from(bulge)).unwrap();
-            let encoded = encode_bytes(PREFIX, &writer.bytes);
+            let encoded = encode_bytes(PREFIX, &writer.bytes).unwrap();
             for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
                 let replay =
                     crate::evaluate_under(policy, || decode_path(&encoded, 1_048_576, 256, 64))
