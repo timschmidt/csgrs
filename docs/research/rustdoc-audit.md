@@ -51897,6 +51897,97 @@ Local evidence branch `rustdoc-unary-cache-storage-20261222` at
 `72270dee2a1d732f5a15b5e699e33fe586cd8c91` retains `docs/evidence/2026-12-22-unary-cache-storage`
 (111 files, 4,401,984 bytes, digest `197b9e5a88e261c232913f5ea8655abbfd0e98cfcb810cf6ce3473003fe7d8f2`).
 
+## Rational denominator queries (22 December 2026)
+
+At `04da658b8`, followed Hyperreal's magnitude checks from
+`rational/arithmetic/queries_conversion.rs` into construction, exact
+integer quotients, aggregate products, powers, formatting and the Real
+display preference. The relevant contracts are P1, P3–P4, P6, P8–P10,
+P19–P20 and P35–P37. Two versions of the allocation test failed on
+the parent. A first integer query on 63 allocated once. After warming
+that comparison, a block including the Real display query still
+allocated eight times. Separate release probes used 65 as input.
+Refusing the first request aborted integer recognition, rejection
+of division by zero and retrieval of detailed rational facts.
+
+Canonical magnitude checks now read the stored digits. The pinned
+BigUint implementation compares its digit slice with a single
+one. A positive two-bit magnitude with its low bit clear is
+exactly two. Checked signs, the denominator-one guard and lazy
+reduction before applying these tests. Integer truncation
+constructs its own unit when needed.
+The dyadic filter still admits unknown even denominators such as six
+until an exact check teaches it otherwise. A regression requires one
+learned result, one filter hit, one exact hit and zero temporary
+rationals. Boundary tests include the conservative small-integer
+flag at the signed minimum.
+
+For a reduced positive denominator, strip the trailing zero bits.
+When the odd part has at most 64 bits, all discarded bits of the
+normalized high word are zero. The odd part divides `5^27` exactly
+when the decimal terminates, since `5^28` exceeds the word. Wider
+powers of five must divide cleanly by that whole block. Stop at
+the first remainder or test the remaining word. The regression uses
+the independent criterion that the reduced denominator divides
+ten raised to its bit length. It checks 252 denominators with both
+signs and both canonical and lazy storage through Rational and Real.
+A false preference for a symbolic Real makes no rationality claim.
+
+The allocation example now checks cold integer recognition and
+canonical denominators across binary shifts through 4,096. In fresh
+release runs all three integer probes completed with zero requests
+even under refusal. For negative unit numerators, first display queries
+on denominators `5^27`, `2^64 - 1`, `2^4096`, `5^27 * 2^4096` and
+`(2^64 - 1) * 2^4097` fell from 35, 9, 4,104, 4,104 and 4,105 calls
+to zero. On `5^240` and `7 * 5^240`, calls fell from 248 to ten.
+Required division storage still aborts on refusal. Lazy reduction
+also remains unbounded. The earlier ellipse-first test still returned
+typed exhaustion on refusal of 432 or 144 bytes and retried exactly
+under both policies. Without prior publication of negative two,
+denial of any of the first three required requests still aborted.
+
+Compared 112 successful contact descriptions and full dispatch traces
+under STRICT and APPROXIMATE_512. All matched. The first strict
+line/circle case saved one eight-byte request. The other 111 allocation
+records matched. The smaller default-feature comparison also
+matched all 16 line/line and line/circle result descriptions.
+All 66 kernel checksums and 30 plane JSON files
+(10,608,005 bytes) matched, as did the calculator replies including
+division error recovery and decimals across the word boundary.
+Both rounds of five successive-operation chains certified all 70 rows
+per revision with identical geometry counts. See the
+[tradeoff record](feature-tradeoffs.md#rational-denominator-queries-22-december-2026)
+for timings, size and the open line-crossing slowdown.
+
+Hyperreal passed 1,159 library tests with three existing ignores,
+91 selected integration tests, the allocation example, 38 selected
+minimal library tests plus the example, 46 doctests and 13 sanitizer
+tests. Release checks passed 127 HyperBREP unit tests, 13 plane
+tests, 44 Hyperreal unit tests and the example. Focused Clippy,
+formatting and whitespace checks passed. Full workflows were waived.
+
+Checked private and public Rustdoc and the hidden library and test
+inventories (3,767 and 4,023 declarations). Checked the calculator
+and allocation example separately (three and 62). All 1,162 expanded
+library tests and the example test had prose. Verified 532 full and
+459 minimal fields, and 450 private and 171 public derived methods
+with their annotated exports. The hidden test export still lacks
+inline documentation on 51 of 358 derived members, all generated
+Eq checks. Verified the companion references separately. Links
+passed on 966 private test, 137 public test and 110 minimal public
+pages.
+
+Literal documentation covered all 1,066 declarations in the ten
+edited Rust files and all 1,254 block-local declarations. Of 100,786
+parsed repository declarations, 99,039 had literal prose. The same
+1,747 flags resolved to 1,744 module declarations with inner prose
+in 1,440 files and three Voxelis README inclusions. This inventory
+leaves broader semantic and configuration review open.
+
+Local evidence branch `rustdoc-rational-denominator-queries-20261222` at
+`ec9cf22a7b9131f69cfd5f17ed52f77414486a42` retains `docs/evidence/2026-12-22-rational-denominator-queries`
+(153 files, 4,651,767 bytes, digest `59c7daa0564e14c38caa91603f83bea88ba1e0a45158998fd09e685358b53917`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -51924,10 +52015,11 @@ Check required scalar storage on cold signed integer misses and
 other arithmetic results with fresh owner or limb allocations.
 Keep the [isolated ellipse](#signed-integer-negation-22-december-2026)
 as a cold scalar witness when the opposite integer has never been
-published. Check lazy comparison constants on the remaining rational
-queries, including recognition of two and one half and integer,
-dyadic and denominator tests in
-`crates/hyperreal/src/rational/arithmetic/queries_conversion.rs`.
+published. Follow the remaining decimal radix through precision
+formatting and power construction in
+`crates/hyperreal/src/rational/arithmetic/format_parse.rs`. Check
+wide odd-part division storage, lazy reduction and the measured
+line-crossing slowdown under the linked release configurations.
 Check shared correspondence allocation and the remaining implicit
 surface displacement, coefficient, point and span buffers in
 `geometry/curve_implicit.rs`. Check storage

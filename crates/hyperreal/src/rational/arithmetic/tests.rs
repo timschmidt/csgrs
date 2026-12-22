@@ -5950,6 +5950,98 @@ mod tests {
         assert!(third.prefer_fraction());
     }
 
+    /// A reduced denominator d with b bits terminates in decimal exactly
+    /// when it divides 10^b. No factor of two or five can occur more than b
+    /// times in d. Compare that independent criterion with both signs and
+    /// unreduced input across word, shift and repeated block boundaries.
+    #[test]
+    fn decimal_termination_matches_exact_power_of_ten_divisibility() {
+        assert!(!Rational::zero().prefer_fraction());
+        for twos in [0_u32, 1, 63, 64, 65, 129, 4096] {
+            for fives in [0_u32, 1, 26, 27, 28, 53, 54, 55, 240] {
+                for cofactor in [1_u64, 3, 7, u64::MAX] {
+                    let denominator = (BigUint::from(5_u8).pow(fives) * cofactor) << twos;
+                    let places = u32::try_from(denominator.bits()).unwrap();
+                    let repeats = !(BigUint::from(10_u8).pow(places) % &denominator).is_zero();
+                    for sign in [Plus, Minus] {
+                        let reduced = Rational::from_parts_raw(
+                            sign,
+                            BigUint::one(),
+                            denominator.clone(),
+                        );
+                        let lazy = Rational::from_parts_raw_unreduced(
+                            sign,
+                            7_u8.into(),
+                            &denominator * 7_u8,
+                        );
+                        for value in [reduced, lazy] {
+                            assert_eq!(
+                                value.prefer_fraction(),
+                                repeats,
+                                "{twos} {fives} {cofactor}"
+                            );
+                            assert_eq!(crate::Real::from(value).prefer_fraction(), repeats);
+                        }
+                    }
+                }
+            }
+        }
+        assert!(!crate::Real::pi().prefer_fraction());
+    }
+
+    /// Canonical and unreduced inputs must distinguish two and one half
+    /// from three, one third, negative values and nonintegral powers of two.
+    /// A signed minimum is an integer outside the conservative 63-bit flag.
+    #[test]
+    fn canonical_magnitude_checks_preserve_sign_and_width_boundaries() {
+        for sign in [Plus, Minus] {
+            for (n, d) in [(2_u8, 1_u8), (3, 1), (1, 2), (1, 3), (1, 4), (2, 3)] {
+                let value =
+                    Rational::from_parts_raw_unreduced(sign, (5 * n).into(), (5 * d).into());
+                assert_eq!(value.is_two(), sign == Plus && (n, d) == (2, 1));
+                assert_eq!(value.is_one_half(), sign == Plus && (n, d) == (1, 2));
+                assert_eq!(value.is_integer(), d == 1);
+                assert_eq!(value.integer_magnitude().cloned(), (d == 1).then(|| n.into()));
+                let facts = value.detailed_rational_facts();
+                assert_eq!(facts.exact_integer, d == 1);
+                assert_eq!(facts.exact_dyadic, d.is_power_of_two());
+            }
+        }
+        let min = Rational::new(i64::MIN);
+        let facts = min.detailed_rational_facts();
+        assert!(facts.exact_integer && facts.exact_dyadic && facts.power_of_two);
+        assert!(!facts.exact_small_integer_i64);
+        assert_eq!(min.to_integer_i64(), None);
+        assert_eq!(min.to_big_integer(), Some(i64::MIN.into()));
+    }
+
+    /// Cold even denominators pass the cheap filter. Once an exact query
+    /// resolves the denominator, reuse that result without another scan.
+    #[cfg(feature = "dispatch-trace")]
+    #[test]
+    fn dyadic_prefilter_preserves_cold_and_learned_decisions() {
+        use crate::dispatch_trace::{reset, take_trace, with_recording};
+        for d in [1_u8, 2, 3, 4, 6, 10, 64] {
+            let value = Rational::from_parts_raw(Plus, BigUint::one(), d.into());
+            reset();
+            with_recording(|| {
+                assert_eq!(
+                    value.denominator_could_be_dyadic(),
+                    d == 1 || d.is_multiple_of(2)
+                );
+                assert_eq!(value.is_dyadic(), d.is_power_of_two());
+                assert_eq!(value.denominator_could_be_dyadic(), d.is_power_of_two());
+                assert_eq!(value.is_dyadic(), d.is_power_of_two());
+            });
+            let trace = take_trace();
+            for path in ["dyadic-learned", "dyadic-prefilter-hit", "dyadic-hit"] {
+                assert_eq!(trace.path_count("rational", "retained-facts", path), 1);
+            }
+            assert_eq!(trace.operation_count("rational", "retained-facts"), 3);
+            assert_eq!(trace.rational.temporary_rationals, 0);
+        }
+    }
+
     /// Pin signed binary-scale recognition for three powers and three declines.
     ///
     /// Checks 8, 1/8 and reduced -4/32 against literal exponent/sign pairs;

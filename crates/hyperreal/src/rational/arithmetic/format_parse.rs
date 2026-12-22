@@ -41,7 +41,7 @@ impl fmt::Display for Rational {
         if !std::sync::Arc::ptr_eq(&self.0, &canonical.0) {
             return fmt::Display::fmt(canonical, f);
         }
-        if self.denominator == *ONE.deref() {
+        if self.denominator.is_one() {
             crate::trace_dispatch!("rational_algorithm", "binary-to-radix", "integer");
             trace_rational_radix_output_algorithm!(&self.numerator);
             let int = self.numerator.to_string();

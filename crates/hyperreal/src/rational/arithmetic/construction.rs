@@ -569,7 +569,7 @@ impl Rational {
         if sign == NoSign || numerator.is_zero() {
             return Self::zero();
         }
-        if denominator != *ONE.deref() {
+        if !denominator.is_one() {
             trace_rational_reduction!(&numerator, &denominator);
             if let Some(denominator_shift) = Self::biguint_power_of_two_shift(&denominator) {
                 let common_shift = numerator
@@ -587,7 +587,7 @@ impl Rational {
                 let divisor =
                     Self::gcd_magnitudes_with_mixed_width_fast_path(&numerator, &denominator);
                 trace_rational_gcd!(&numerator, &denominator, &divisor);
-                if divisor != *ONE.deref() {
+                if !divisor.is_one() {
                     trace_rational_division_algorithm!(
                         "reduction-numerator",
                         &numerator,
@@ -719,7 +719,7 @@ impl Rational {
         if self.sign == NoSign || self.numerator.is_zero() {
             return Self::zero();
         }
-        if self.denominator == *ONE.deref() || possible_divisor == &*ONE {
+        if self.denominator.is_one() || possible_divisor.is_one() {
             return self;
         }
 
@@ -733,7 +733,7 @@ impl Rational {
         let divisor =
             Self::gcd_magnitudes_with_mixed_width_fast_path(&self.numerator, possible_divisor);
         trace_rational_gcd!(&self.numerator, possible_divisor, &divisor);
-        if divisor == *ONE.deref() {
+        if divisor.is_one() {
             self
         } else {
             trace_rational_division_algorithm!("reduction-numerator", &self.numerator, &divisor);
@@ -760,7 +760,7 @@ impl Rational {
     /// positive denominator and consistent sign; it is not arbitrary-state repair.
     /// GCD/division and temporary events preserve their existing execution order.
     fn reduce(self) -> Self {
-        if self.denominator == *ONE.deref() {
+        if self.denominator.is_one() {
             return self;
         }
 
@@ -775,7 +775,7 @@ impl Rational {
         let divisor =
             Self::gcd_magnitudes_with_mixed_width_fast_path(&self.numerator, &self.denominator);
         trace_rational_gcd!(&self.numerator, &self.denominator, &divisor);
-        if divisor == *ONE.deref() {
+        if divisor.is_one() {
             self
         } else {
             trace_rational_division_algorithm!("reduction-numerator", &self.numerator, &divisor);
@@ -912,8 +912,8 @@ impl Rational {
 
     /// Test whether the canonical denominator is one, including canonical zero.
     ///
-    /// Marked input may initialize a reduction cache; unmarked input is trusted to
-    /// be reduced. This query is exact but is not always a constant-cost metadata test.
+    /// Canonical input needs only a direct magnitude check without allocation.
+    /// Marked input may allocate and reduce before caching the canonical value.
     ///
     /// # Example
     ///
@@ -924,7 +924,7 @@ impl Rational {
     /// assert!(!Rational::fraction(5, 4).unwrap().is_integer());
     /// ```
     pub fn is_integer(&self) -> bool {
-        self.canonicalized_ref().denominator == *ONE.deref()
+        self.canonicalized_ref().denominator.is_one()
     }
 
     /// Decide whether the canonical denominator is a power of two, including one.

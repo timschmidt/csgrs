@@ -48,11 +48,11 @@ impl Rational {
         let subtract_left = subtract_left.canonicalized_ref();
         let subtract_right = subtract_right.canonicalized_ref();
         let divisor = divisor.canonicalized_ref();
-        if left.denominator != *ONE.deref()
-            || right.denominator != *ONE.deref()
-            || subtract_left.denominator != *ONE.deref()
-            || subtract_right.denominator != *ONE.deref()
-            || divisor.denominator != *ONE.deref()
+        if !left.denominator.is_one()
+            || !right.denominator.is_one()
+            || !subtract_left.denominator.is_one()
+            || !subtract_right.denominator.is_one()
+            || !divisor.denominator.is_one()
             || divisor.sign == NoSign
         {
             return None;
@@ -134,7 +134,7 @@ impl Rational {
     ) -> Option<Self> {
         let left = self.canonicalized_ref();
         let subtractand = subtractand.canonicalized_ref();
-        if left.denominator != *ONE.deref() || subtractand.denominator != *ONE.deref() {
+        if !left.denominator.is_one() || !subtractand.denominator.is_one() {
             return None;
         }
 
@@ -179,8 +179,8 @@ impl Rational {
     pub fn checked_exact_integer_quotient(&self, divisor: &Self) -> Option<Self> {
         let dividend = self.canonicalized_ref();
         let divisor = divisor.canonicalized_ref();
-        if dividend.denominator != *ONE.deref()
-            || divisor.denominator != *ONE.deref()
+        if !dividend.denominator.is_one()
+            || !divisor.denominator.is_one()
             || divisor.sign == NoSign
         {
             return None;

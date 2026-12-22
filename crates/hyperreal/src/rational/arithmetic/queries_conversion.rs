@@ -75,9 +75,9 @@ impl Rational {
 
     /// Recognize positive two for exact scalar simplification.
     ///
-    /// Canonicalize internally unreduced input, then test sign, numerator width
-    /// and the exact numerator/denominator. False is an exact rejection on valid
-    /// rational storage, not a failed numerical approximation.
+    /// Lazy input canonicalizes first. For a positive integer with exactly two
+    /// numerator bits, an unset low bit distinguishes two from three.
+    /// The canonical check only reads the stored magnitudes.
     #[inline]
     pub(crate) fn is_two(&self) -> bool {
         if self.is_internally_unreduced() {
@@ -85,24 +85,23 @@ impl Rational {
         }
         self.sign == Plus
             && self.numerator.bits() == 2
-            && self.numerator == *TWO.deref()
-            && self.denominator == *ONE.deref()
+            && !self.numerator.bit(0)
+            && self.denominator.is_one()
     }
 
     /// Recognize positive one half for exact scalar simplification.
     ///
-    /// Internally unreduced inputs canonicalize first. Sign, small bit widths
-    /// and exact unit/two magnitudes then decide the identity without refinement.
+    /// Internally unreduced inputs canonicalize first. The denominator must
+    /// have two bits and an unset low bit. Canonical checks allocate nothing.
     #[inline]
     pub(crate) fn is_one_half(&self) -> bool {
         if self.is_internally_unreduced() {
             return self.canonicalized_ref().is_one_half();
         }
         self.sign == Plus
-            && self.numerator.bits() == 1
+            && self.numerator.is_one()
             && self.denominator.bits() == 2
-            && self.numerator == *ONE.deref()
-            && self.denominator == *TWO.deref()
+            && !self.denominator.bit(0)
     }
 
     /// Recognize negative one exactly, canonicalizing lazy storage if necessary.
@@ -175,7 +174,7 @@ impl Rational {
         if n.is_zero() {
             return Self::zero();
         }
-        Self::from_parts_raw(self.sign, n, ONE.deref().clone())
+        Self::from_parts_raw(self.sign, n, BigUint::one())
     }
 
     /// Return `self - trunc(self)` exactly, with magnitude strictly below one.
@@ -926,7 +925,7 @@ impl Rational {
             crate::trace_dispatch!("rational", "retained-facts", "dyadic-prefilter-hit");
             return self.retained_fact(RETAINED_DYADIC_VALUE);
         }
-        self.denominator == *ONE || !self.denominator.bit(0)
+        self.denominator.is_one() || !self.denominator.bit(0)
     }
 
     /// Retain the caller's proof of exact finite binary64 representability.
@@ -941,11 +940,18 @@ impl Rational {
 
     /// Return whether the canonical rational has a nonterminating decimal expansion.
     ///
-    /// After canonicalizing lazy input, remove denominator factors of ten, five
-    /// and two. A remaining factor means nontermination; integers and zero return
-    /// false. Sign has no effect. This is a presentation choice, not permission
-    /// to round. Denominator cloning and repeated exact divisions have no local
-    /// work/allocation budget.
+    /// The expansion terminates exactly when the reduced denominator has no
+    /// prime factors other than two and five. Integers and zero return false.
+    /// The sign has no effect and this display preference authorizes no rounding.
+    ///
+    /// After removing factors of two, every power of five that fits a
+    /// 64-bit word divides `5^27`. A wider power must be divisible by that
+    /// entire block. Each exact division reduces the remaining bit length.
+    ///
+    /// For canonical input, an odd denominator part of at most 64 bits needs
+    /// no allocation, even with many factors of two. Wider odd parts require
+    /// arbitrary-width division. That work and any initial reduction of lazy
+    /// input have no local work or memory budget.
     ///
     /// # Example
     ///
@@ -958,17 +964,38 @@ impl Rational {
         if self.is_internally_unreduced() {
             return self.canonicalized_ref().prefer_fraction();
         }
-        let mut rem = self.denominator.clone();
-        while (&rem % &*TEN).is_zero() {
-            rem /= &*TEN;
-        }
-        while (&rem % &*FIVE).is_zero() {
-            rem /= &*FIVE;
-        }
-        while (&rem % &*TWO).is_zero() {
-            rem /= &*TWO;
-        }
-        rem != BigUint::one()
+        /// Every positive power of five that fits a word divides this one.
+        /// The next power, 5^28, exceeds u64::MAX.
+        const FIVES: u64 = 5_u64.pow(27);
+
+        let denominator = &self.denominator;
+        let bits = denominator.bits();
+        let twos = denominator.trailing_zeros().expect("positive denominator");
+        let odd_bits = bits - twos;
+        let odd = if odd_bits <= 64 {
+            // All bits outside the high word are zero, so the normalized
+            // head is exact and contains the entire odd part, left aligned.
+            let head = Self::normalized_high_u64_round_to_odd(denominator, bits)
+                .expect("positive denominator");
+            head >> (64 - odd_bits)
+        } else {
+            use num::Integer as _;
+            // A wider power of five must contain a complete block. Reject
+            // the first nonzero remainder before considering the quotient.
+            let block = BigUint::from(FIVES);
+            let mut remaining = denominator >> twos;
+            loop {
+                let (quotient, remainder) = remaining.div_rem(&block);
+                if !remainder.is_zero() {
+                    return true;
+                }
+                if let Some(word) = quotient.to_u64() {
+                    break word;
+                }
+                remaining = quotient;
+            }
+        };
+        !FIVES.is_multiple_of(odd)
     }
 
     /// Return `trunc(self * 2^shift)` as a signed arbitrary-width integer.
@@ -1114,7 +1141,7 @@ impl Rational {
         if self.is_internally_unreduced() {
             return self.canonicalized_ref().detailed_rational_facts();
         }
-        let denominator_is_one = self.denominator == *ONE.deref();
+        let denominator_is_one = self.denominator.is_one();
         let numerator_bits = self.numerator.bits();
         let denominator_bits = self.denominator.bits();
         let denominator_is_power_of_two = Self::is_power_of_two(&self.denominator);
@@ -1159,7 +1186,7 @@ impl Rational {
         // Integer-only callers usually need the non-negative magnitude. Return
         // the borrowed BigUint so they can avoid constructing a signed BigInt.
         let canonical = self.canonicalized_ref();
-        (canonical.denominator == *ONE.deref()).then_some(&canonical.numerator)
+        canonical.denominator.is_one().then_some(&canonical.numerator)
     }
 
     /// Recognize an integer whose unsigned magnitude fits positive `i64` range.

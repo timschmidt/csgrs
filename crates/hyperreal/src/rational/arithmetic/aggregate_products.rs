@@ -4968,7 +4968,7 @@ impl Rational {
             if value.sign == NoSign {
                 continue;
             }
-            if value.denominator != *ONE.deref() {
+            if !value.denominator.is_one() {
                 let divisor = Self::gcd_magnitudes_with_mixed_width_fast_path(
                     &common_denominator,
                     &value.denominator,
@@ -6171,7 +6171,7 @@ impl Rational {
                 continue;
             }
             let denominator = &denominators[i];
-            if denominator != ONE.deref() {
+            if !denominator.is_one() {
                 let divisor =
                     Self::gcd_magnitudes_with_mixed_width_fast_path(&common_denominator, denominator);
                 trace_rational_gcd!(&common_denominator, denominator, &divisor);
@@ -6326,7 +6326,7 @@ impl Rational {
                 continue;
             }
             let denominator = &denominators[i];
-            if denominator != ONE.deref() {
+            if !denominator.is_one() {
                 let divisor =
                     Self::gcd_magnitudes_with_mixed_width_fast_path(&common_denominator, denominator);
                 trace_rational_gcd!(&common_denominator, denominator, &divisor);
@@ -6747,7 +6747,7 @@ impl Rational {
                 continue;
             }
             let denominator = &left[i].denominator * &right[i].denominator;
-            if denominator != *ONE.deref() {
+            if !denominator.is_one() {
                 let divisor =
                     Self::gcd_magnitudes_with_mixed_width_fast_path(&common_denominator, &denominator);
                 trace_rational_gcd!(&common_denominator, &denominator, &divisor);

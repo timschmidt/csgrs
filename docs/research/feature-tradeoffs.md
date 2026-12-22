@@ -14,6 +14,43 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Rational denominator queries (22 December 2026)
+
+Keep the [direct magnitude and decimal checks](rustdoc-audit.md#rational-denominator-queries-22-december-2026)
+to prevent cold allocation failures on canonical integer queries
+and on decimal decisions whose odd denominator part fits a word.
+On this Linux x86-64 host the first query for a negative reciprocal
+of `2^4096` saved 4,104 requests for 1,066,192 bytes. With `5^240`
+it went from 248 requests for 9,648 bytes to ten for 456 bytes.
+Warmed medians across twelve batches went from 2.72 ms to 140 ns
+and 62.8 to 1.36 microseconds respectively. The dyadic batches had
+only eight iterations. In a repeat of the five Criterion cases, both
+runs gave lower point estimates for detailed facts on zero, one,
+negative and tiny exact inputs. Cold dyadic facts were mixed
+(105.42 and 104.61 ns before, 105.18 ns twice after).
+
+Across 112 contact results the peak growth stayed at 47,443 bytes.
+Calls went from 66,221 to 66,220. After builds finished, the median
+change across 56 contact timings was +0.14%. Perpendicular line
+crossings took 8.30–8.94% longer under both policies and operand
+orders. A second all-feature probe with 10,000 calls per batch
+reproduced a 6.88–7.63% slowdown. Varying only text section order
+across five linker seeds shifted the pooled crossing difference
+from −10.77% to +10.35%. With default features,
+crossings took 3.86–4.83% longer and line/circle changes stayed
+within 0.23% in either direction. The default probe shrank by
+12,896 bytes.
+Concurrent builds affected some samples. Recheck line crossings
+on the deployment build before drawing a general timing conclusion.
+
+The five composition chains requested the same 127,809,908 bytes
+in 1,166,656 calls. Summed step times went from 441.4 to 437.4 ms
+and from 437.0 to 437.3 ms. The optional simple calculator shrank
+from 2,763,120 to 2,758,904 bytes. Named rational arithmetic symbols
+fell from 409,332 to 405,175 bytes, excluding inlined code. The
+scalar, chain, contact, plane and kernel development executables
+shrank by 4,064, 14,624, 14,368, 16,296 and 18,072 bytes respectively.
+
 ### Unary cache storage (22 December 2026)
 
 Keep [typed cache entries](rustdoc-audit.md#unary-cache-storage-22-december-2026)

@@ -4539,7 +4539,12 @@ impl Real {
         self.class == One
     }
 
-    /// Should we display this Real as a fraction ?
+    /// Prefer fraction display for a stored rational with a repeating decimal.
+    ///
+    /// Other representations return false without evaluating the expression
+    /// or deciding whether its value is rational. For an exact rational this
+    /// delegates to [`Rational::prefer_fraction`], including its reduction
+    /// and division costs. The choice leaves the exact value unchanged.
     pub fn prefer_fraction(&self) -> bool {
         self.class == One && self.rational.prefer_fraction()
     }

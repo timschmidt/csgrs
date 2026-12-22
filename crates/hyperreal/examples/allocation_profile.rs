@@ -457,6 +457,9 @@ fn main() {
 /// A cold transient negation leaves its opposite slot empty. Once both signs
 /// are available, reversing an ellipse axis must reuse the signed integer
 /// already constructed for the opposite direction, even on the first negation.
+/// Canonical integer checks must work before any shared comparison constant
+/// is available. Decimal termination must use no heap storage when the odd
+/// part of the denominator fits one word, even after a large binary shift.
 #[test]
 fn opposite_units_reuse_warm_storage_without_allocating() {
     let axis = Rational::new(63);
@@ -467,6 +470,10 @@ fn opposite_units_reuse_warm_storage_without_allocating() {
     assert_eq!(snapshot().allocations, before.allocations);
     assert_eq!(reversed.storage_identity(), opposite.storage_identity());
     assert_eq!(restored.storage_identity(), axis.storage_identity());
+
+    let before = snapshot();
+    assert!(black_box(&axis).is_integer());
+    assert_eq!(snapshot().allocations, before.allocations);
 
     let measure_unary = |n, inverse| {
         let value = Rational::new(n);
@@ -495,6 +502,24 @@ fn opposite_units_reuse_warm_storage_without_allocating() {
     let first = measure_unary(65, false);
     assert_eq!(first, measure_unary(66, false));
     assert_eq!(first, measure_unary(67, true));
+
+    let zero = Rational::zero();
+    let real = Real::from(axis.clone());
+    let before = snapshot();
+    assert!(axis.checked_exact_integer_quotient(&zero).is_none());
+    assert!(real.detailed_facts().rational.exact_integer);
+    assert!(!real.prefer_fraction());
+    assert_eq!(snapshot().allocations, before.allocations);
+
+    for (odd, repeats) in [(1, false), (5_u64.pow(27), false), (u64::MAX, true)] {
+        for shift in [0_u32, 63, 64, 4096] {
+            let denominator = num::BigUint::from(odd) << shift;
+            let value = Rational::from_bigint_fraction((-1).into(), denominator).unwrap();
+            let before = snapshot();
+            assert_eq!(black_box(&value).prefer_fraction(), repeats);
+            assert_eq!(snapshot().allocations, before.allocations);
+        }
+    }
 
     for sign in [1, -1] {
         let left = Rational::new(sign);

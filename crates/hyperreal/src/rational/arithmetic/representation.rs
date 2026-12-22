@@ -540,14 +540,6 @@ impl<'de> Deserialize<'de> for Rational {
     }
 }
 
-/// Process-lifetime integer one, initialized on first access for borrowed comparisons.
-static ONE: LazyLock<BigUint> = LazyLock::new(BigUint::one);
-// Small positive constants use their narrow primitive source type; this keeps
-// construction direct and avoids an intermediate `ToBigUint` conversion.
-/// Lazily initialized integer two for radix/divisibility arithmetic.
-static TWO: LazyLock<BigUint> = LazyLock::new(|| BigUint::from(2_u8));
-/// Lazily initialized integer five for decimal factor tests.
-static FIVE: LazyLock<BigUint> = LazyLock::new(|| BigUint::from(5_u8));
 /// Lazily initialized integer ten for decimal scaling and digit conversion.
 static TEN: LazyLock<BigUint> = LazyLock::new(|| BigUint::from(10_u8));
 /// Shared canonical zero (NoSign, 0/1), retained for the process lifetime.

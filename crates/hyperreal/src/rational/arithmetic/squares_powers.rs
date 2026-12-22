@@ -842,7 +842,7 @@ impl Rational {
                 Ok(Self::zero())
             };
         }
-        if self.is_integer() && self.numerator == *ONE.deref() {
+        if self.is_integer() && self.numerator.is_one() {
             return if self.sign == Minus && exp & 1 != 0 {
                 Ok(Self::new(-1))
             } else {
@@ -899,7 +899,7 @@ impl Rational {
             };
         }
         // Plus or minus one exactly
-        if self.is_integer() && self.numerator == *ONE.deref() {
+        if self.is_integer() && self.numerator.is_one() {
             if self.sign == Minus && exp.bit(0) {
                 return Ok(Self::new(-1));
             } else {
