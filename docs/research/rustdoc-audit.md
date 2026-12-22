@@ -51583,6 +51583,75 @@ Local evidence branch `rustdoc-homogeneous-control-storage-20261222` at
 `0006440312abfc1ffb6d3569b4d3034812ffd08b` retains `docs/evidence/2026-12-22-homogeneous-control-storage`
 (92 files, 2,258,778 bytes, digest `0683ff89c87e2c3c2594ce7e6b6097a936bd1d9ddcff554dc87d5e1750497347`).
 
+## Rational projection storage (22 December 2026)
+
+At `7b812bf94`, followed HyperBREP rational net selection, plane
+projection, meridian construction, lifting and contact assembly
+in `crates/hyperbrep/src/geometry.rs`,
+`crates/hyperbrep/src/geometry/spline.rs` and
+`crates/hyperbrep/src/geometry/curve_curve.rs`. P1, P4, P6, P8–P10,
+P19–P20 and P35–P37 apply to exact, finite, admitted spatial
+controls and their parameter charts. This review covers those paths
+and the additions in `crates/hyperbrep/src/geometry/tests/control_storage.rs`.
+
+The line route copied a complete rational control net to choose the
+branch and again to run it. Refusing any of those arrays aborted the
+parent in 160 fresh processes. The typed refusal test for the first
+planar projection also failed on that revision. Selection now borrows
+the controls, weights and spline chart. Projection checks the new
+rows, axial parameters and planar coefficient copies. Contact storage
+on the tested paths propagates a refusal before returning any result.
+
+The common plane lift traverses the borrowed planar row in edge
+order. Only the edge validation route admits the dedicated rational
+quadratic. Its chart check rejects zero scale. The tests exercise
+both signs, a skew basis and the exact reversed NURBS map s = 15 − 2u
+from [2,6] onto [3,11]. They check control order, weights, knot
+multiplicity and evaluation. The weighted profile x = 6t/(1+t),
+y = 2x, z = −x meets the chord at (2,4,−2). Exact operand parameters
+are t = 1/2 or u = 4 and 2/3 on the chord. A second planar net meets
+the same profile at its endpoint. Tests also check the radial chart,
+retries, both operand orders and policy-specific dispatch counts.
+
+In 184 matched process tests, refusal of the first projected row,
+its weights or spline knots, or the retained contact buffer aborted
+the parent. All 184 candidate refusals returned `Numeric(Exhausted)`
+and all retries matched uninterrupted results. Cases cover first and
+repeat calls under STRICT and APPROXIMATE_512. The 96 public results
+and full traces, 40 private frame traces, 30 plane-section files and
+66 kernel workload checksums matched. The
+[tradeoff record](feature-tradeoffs.md#rational-projection-storage-22-december-2026)
+reports measured allocation and timing changes. Scalar owners, the
+cold Hypercurve affine cache, planar constructors and other contact
+routes can still allocate outside these checks.
+
+Passed seven new tests and 130 further library tests. Seven integration
+targets passed 54 cases in both debug and release builds. Six release
+plane-section cases also passed on each revision. Formatting and
+all-feature HyperBREP library and test Clippy passed with warnings
+denied. The owner waived full workflows.
+
+Public and private HyperBREP Rustdoc passed with all features and
+with defaults disabled. Verified all 565 expanded test descriptions
+against the registration list. The integrated private inventory
+covered every library source file. Raw JSON gaps were generated trait
+members. Checked ordinary derived pages and verified the annotated
+pages and companion for all 61 hidden equality methods.
+
+Across 3,456 tracked Rust files, 1,253/1,253 block-local declarations
+had literal documentation. File scope reported 99,022/100,768 and
+exited 1. The 1,746 names matched the parent. Traced 1,743 module
+declarations to nonempty inner prose in 1,439 files. All 44 from
+the changed files matched the integrated private inventory. The
+three Voxelis doctest modules matched their included READMEs. Only
+the three audit volumes lacked exact ledger references among 5,173
+tracked files. These inventories leave whole-file semantic review
+and other configurations open.
+
+Local evidence branch `rustdoc-rational-projection-storage-20261222` at
+`a1d6edcba3a2b3afe87b8a22d27e2b43d8418e28` retains `docs/evidence/2026-12-22-rational-projection-storage`
+(104 files, 3,153,777 bytes, digest `4700d8cd083ef0186a50ad2ffb49c95c577cd6e7677a357f89ee3d034af0ce0a`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -51608,8 +51677,10 @@ the cap area fallbacks in `crates/hyperbrep/src/topology/measure.rs`
 and verify how resource blockers reach nonnative line cuts.
 Check required scalar storage on cold signed integer misses and
 other arithmetic results with fresh owner or limb allocations.
-Trace projected plane curves and the owned rational net clones in
-`geometry/curve_curve.rs`, including the dispatch guards. Check storage
+Follow the remaining conic roots, coincident-arc boundaries, swapped
+components and line versus planar image contact buffers in
+`geometry/curve_curve.rs`. Exercise disconnected projected overlaps
+and a noncoplanar planar image with several visits. Check storage
 in Greville coordinate preparation, selected tensor coefficient conversion
 and curve reversal. Revisit resource precedence when revolution queries
 combine an unavailable family with an exhausted span builder. Trace projective mesh scratch buffers

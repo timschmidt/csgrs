@@ -14,6 +14,27 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Rational projection storage (22 December 2026)
+
+Keep the [borrowed nets and checked projection buffers](rustdoc-audit.md#rational-projection-storage-22-december-2026)
+to preserve typed refusal and retry. In 96 public contact calls,
+allocation requests fell from 25,405 to 24,817 and requested bytes
+from 2,270,096 to 2,104,592. Maximum tracked live growth fell from
+20,384 to 19,472 bytes. End-of-call net growth matched for each call.
+
+For 48 combinations of policy, family, contact and operand order,
+the median change in median batch time was −0.72% across 24 samples
+per revision and combination. The range was −33.97% to +0.56%.
+The largest savings came from early rejection of collinear nets.
+The strict planar Bézier pair with the quadratic first rose from
+0.854 to 0.858 ms per five calls. These short pinned samples on a
+shared host establish no general speedup. Repeat with longer nets
+and a separate plane lifting workload when revisiting control caches.
+
+The release kernel benchmark, plane test and contact probe grew
+by 1,864, 4,544 and 472 bytes respectively. These are development
+artifacts. Shipped size and total memory remain unmeasured.
+
 ### Homogeneous control storage (22 December 2026)
 
 Keep [checked rational control storage](rustdoc-audit.md#homogeneous-control-storage-22-december-2026)

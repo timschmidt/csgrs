@@ -9,7 +9,9 @@
 //! the line parameter `t = d·(C(s) - A)/|d|^2` is read from a second affine
 //! image at the same selected `s`, so no coordinate root is formed separately.
 
+use super::spline::{RationalNet, rational_net};
 use super::*;
+use crate::reservation::{collect_geometry, push_geometry};
 use hypercurve::CurvePointLocations2;
 
 mod overlap;
@@ -91,6 +93,12 @@ impl Curve3 {
     /// a line, unresolved shared components in the noncoplanar projection
     /// route, and curve families outside these dispatch paths can fail with
     /// [`GeometryError::UnsupportedIntersection`].
+    ///
+    /// Family selection borrows the rational control net. Projecting it
+    /// requires new planar controls, weights and any spline knots. A
+    /// refused reservation for these arrays returns `Numeric(Exhausted)`
+    /// before reporting contacts. Scalar operations and planar constructors
+    /// can allocate separately.
     pub fn intersect_curve(&self, other: &Self) -> GeometryResult<CurveCurveIntersection> {
         crate::context::strict(|| {
             match (self.line_endpoints(), other.line_endpoints()) {
@@ -320,45 +328,6 @@ fn intersect_lines(
     }
 }
 
-/// Native rational controls, weights and optional knots of a curve family.
-struct RationalNet {
-    /// Spatial control points in authored order.
-    controls: Vec<Point3>,
-    /// Homogeneous weights paired with the controls.
-    weights: Vec<Real>,
-    /// Spline degree and knot vector, absent for a single rational Bézier.
-    knots: Option<(usize, Vec<Real>)>,
-}
-
-/// Extract the exact controls needed for rational projection, preserving spline knots.
-fn rational_net(curve: &Curve3) -> Option<RationalNet> {
-    match &curve.data.geometry {
-        CurveGeometry3::RationalBezier(bezier) => Some(RationalNet {
-            controls: bezier.control_points.clone(),
-            weights: bezier.weights.clone(),
-            knots: None,
-        }),
-        CurveGeometry3::Nurbs(nurbs) => Some(RationalNet {
-            controls: nurbs.control_points.clone(),
-            weights: nurbs.weights.clone(),
-            knots: Some((nurbs.degree, nurbs.knots.clone())),
-        }),
-        _ => None,
-    }
-}
-
-impl RationalNet {
-    /// The same family, weights and knots with projected planar controls.
-    fn image(&self, points: Vec<CurvePoint2>) -> GeometryResult<Curve2> {
-        Ok(match &self.knots {
-            None => Curve2::from(RationalBezier2::try_new(points, self.weights.clone())?),
-            Some((degree, knots)) => {
-                Curve2::try_nurbs(*degree, points, self.weights.clone(), knots.clone())?
-            }
-        })
-    }
-}
-
 /// Locate the origin in the rational net projected normal to the line. Recover
 /// the axial parameter for each visit and clip both finite domains. A constant
 /// axial coordinate is reused directly. A projected interval or whole net on
@@ -380,7 +349,7 @@ fn intersect_line_curve(
     let relative = |p: &Point3| p - a;
     // A curve whose whole control net lies on the line lies along it.
     let mut on_line = true;
-    for control in &net.controls {
+    for control in net.controls {
         let r = relative(control);
         if order(&first.dot(&r), &Real::zero())? != Ordering::Equal
             || order(&second.dot(&r), &Real::zero())? != Ordering::Equal
@@ -392,21 +361,16 @@ fn intersect_line_curve(
     if on_line {
         return Err(GeometryError::UnsupportedIntersection);
     }
-    let normal_image = net.image(
+    let normal_image = net.project(|p| {
+        let r = relative(p);
+        Ok(CurvePoint2::new(first.dot(&r), second.dot(&r)))
+    })?;
+    let d_squared = d.norm_squared();
+    let along = collect_geometry(
         net.controls
             .iter()
-            .map(|p| {
-                let r = relative(p);
-                CurvePoint2::new(first.dot(&r), second.dot(&r))
-            })
-            .collect(),
+            .map(|p| (d.dot(&relative(p)) / &d_squared).map_err(GeometryError::Numeric)),
     )?;
-    let d_squared = d.norm_squared();
-    let along = net
-        .controls
-        .iter()
-        .map(|p| (d.dot(&relative(p)) / &d_squared).map_err(GeometryError::Numeric))
-        .collect::<GeometryResult<Vec<_>>>()?;
     // A constant line coordinate needs no planar image.
     let constant = {
         let mut constant = true;
@@ -421,14 +385,13 @@ fn intersect_line_curve(
     let along_image = if constant {
         None
     } else {
-        Some(
-            net.image(
-                along
-                    .iter()
-                    .map(|value| CurvePoint2::new(value.clone(), Real::zero()))
-                    .collect(),
-            )?,
-        )
+        let mut points = reserved_geometry_buffer(along.len())?;
+        points.extend(
+            along
+                .iter()
+                .map(|value| CurvePoint2::new(value.clone(), Real::zero())),
+        );
+        Some(net.image(points)?)
     };
     let locations =
         match normal_image.point_locations(&CurvePoint2::new(Real::zero(), Real::zero()).into())? {
@@ -458,11 +421,14 @@ fn intersect_line_curve(
         if !line_domain.contains(&t)? {
             continue;
         }
-        points.push(CurveCurvePoint {
-            point: curve.point_at(&s)?,
-            first: t,
-            second: s,
-        });
+        push_geometry(
+            &mut points,
+            CurveCurvePoint {
+                point: curve.point_at(&s)?,
+                first: t,
+                second: s,
+            },
+        )?;
     }
     sort_by_first(&mut points)?;
     Ok(if points.is_empty() {
@@ -493,8 +459,12 @@ fn plane_frame(curve: &Curve3) -> GeometryResult<Option<(Point3, Vector3, Vector
             image.v.clone(),
         )));
     }
+    let endpoints;
     let controls = match (curve.line_endpoints(), rational_net(curve)) {
-        (Some((a, b)), _) => vec![a.clone(), b.clone()],
+        (Some((a, b)), _) => {
+            endpoints = [a.clone(), b.clone()];
+            &endpoints[..]
+        }
         (None, Some(net)) => net.controls,
         (None, None) => return Ok(None),
     };
@@ -538,8 +508,8 @@ fn planar_view(
         }));
     }
     if let Some(net) = rational_net(curve) {
-        let mut points = Vec::with_capacity(net.controls.len());
-        for control in &net.controls {
+        let mut points = reserved_geometry_buffer(net.controls.len())?;
+        for control in net.controls {
             if !on_plane(control)? {
                 return Ok(None);
             }
@@ -651,9 +621,9 @@ fn intersect_line_planar_image(
 /// is replaced by another direction; persistent overlaps stay typed.
 fn intersect_rational_pair(
     first: &Curve3,
-    a: &RationalNet,
+    a: &RationalNet<'_>,
     second: &Curve3,
-    b: &RationalNet,
+    b: &RationalNet<'_>,
 ) -> GeometryResult<CurveCurveIntersection> {
     let directions = [
         Vector3::z(),
@@ -667,15 +637,12 @@ fn intersect_rational_pair(
             e1 = direction.cross(&Vector3::y());
         }
         let e2 = direction.cross(&e1);
-        let project = |net: &RationalNet| -> GeometryResult<Option<Curve2>> {
-            let points = net
-                .controls
-                .iter()
-                .map(|p| {
-                    let p = Vector3::from(p.clone());
-                    CurvePoint2::new(e1.dot(&p), e2.dot(&p))
-                })
-                .collect::<Vec<_>>();
+        let project = |net: &RationalNet<'_>| -> GeometryResult<Option<Curve2>> {
+            let mut points = reserved_geometry_buffer(net.controls.len())?;
+            points.extend(net.controls.iter().map(|p| {
+                let p = Vector3::from(p.clone());
+                CurvePoint2::new(e1.dot(&p), e2.dot(&p))
+            }));
             let mut collapsed = true;
             for point in &points[1..] {
                 if order(point.x(), points[0].x())? != Ordering::Equal
@@ -720,11 +687,14 @@ fn intersect_rational_pair(
             }
             let point = first.point_at(&t)?;
             if point.coincides_with(&second.point_at(&s)?)? {
-                points.push(CurveCurvePoint {
-                    point,
-                    first: t,
-                    second: s,
-                });
+                push_geometry(
+                    &mut points,
+                    CurveCurvePoint {
+                        point,
+                        first: t,
+                        second: s,
+                    },
+                )?;
             }
         }
         sort_by_first(&mut points)?;
@@ -761,15 +731,10 @@ fn intersect_planar_image_rational(
         .affine_coefficients()
         .map(|(scale, offset)| (scale.clone(), offset.clone()))
         .ok_or(GeometryError::UnsupportedIntersection)?;
-    let projected = net.image(
-        net.controls
-            .iter()
-            .map(|p| {
-                let point = project_point_to_plane_frame(&image.origin, &image.u, &image.v, p)?;
-                Ok(CurvePoint2::new(point.x, point.y))
-            })
-            .collect::<GeometryResult<Vec<_>>>()?,
-    )?;
+    let projected = net.project(|p| {
+        let point = project_point_to_plane_frame(&image.origin, &image.u, &image.v, p)?;
+        Ok(CurvePoint2::new(point.x, point.y))
+    })?;
     // At a plane contact s the projection is the contact point. Match s
     // against a complete list of isolated projected contacts when available.
     // Otherwise locate the projected point itself, keeping its selected
@@ -780,7 +745,7 @@ fn intersect_planar_image_rational(
         && planar.overlaps().is_empty()
         && planar.parameter_components().is_empty()
     {
-        let mut pairs = Vec::new();
+        let mut pairs = reserved_geometry_buffer(planar.contacts().len())?;
         for contact in planar.contacts() {
             pairs.push((
                 Parameter::from_curve(&contact.first().parameter()?)?,
@@ -798,7 +763,7 @@ fn intersect_planar_image_rational(
                 let mut sources = Vec::new();
                 for (source, along) in pairs {
                     if along.compare(&contact.parameter)? == Ordering::Equal {
-                        sources.push(source.clone());
+                        push_geometry(&mut sources, source.clone())?;
                     }
                 }
                 sources
@@ -809,21 +774,25 @@ fn intersect_planar_image_rational(
                     CurvePointLocations2::EntireCurve | CurvePointLocations2::Components(_) => {
                         return Err(GeometryError::UnsupportedIntersection);
                     }
-                    CurvePointLocations2::Locations(locations) => locations
-                        .into_iter()
-                        .map(|location| Parameter::from_curve(&location.parameter()?))
-                        .collect::<GeometryResult<_>>()?,
+                    CurvePointLocations2::Locations(locations) => collect_geometry(
+                        locations
+                            .into_iter()
+                            .map(|location| Parameter::from_curve(&location.parameter()?)),
+                    )?,
                 }
             }
         };
         for source in sources {
             let parameter = source.affine_image(&scale, &offset)?;
             if curve.domain().contains(&parameter)? {
-                points.push(CurveCurvePoint {
-                    first: parameter,
-                    second: contact.parameter.clone(),
-                    point: contact.point.clone(),
-                });
+                push_geometry(
+                    &mut points,
+                    CurveCurvePoint {
+                        first: parameter,
+                        second: contact.parameter.clone(),
+                        point: contact.point.clone(),
+                    },
+                )?;
             }
         }
     }
@@ -1188,7 +1157,7 @@ fn intersect_planar_views(
         if !overlap.includes_start() || !overlap.includes_end() {
             return Err(GeometryError::UnsupportedIntersection);
         }
-        overlaps.push(CurveCurveOverlap::planar(overlap, a, b)?);
+        push_geometry(&mut overlaps, CurveCurveOverlap::planar(overlap, a, b)?)?;
     }
     if !intersection.parameter_components().is_empty() {
         // Collapsed-span components need a point/range pairing not yet exposed.
@@ -1209,11 +1178,14 @@ fn intersect_planar_views(
                 continue 'contact;
             }
         }
-        points.push(CurveCurvePoint {
-            point: first.point_at(&t)?,
-            first: t,
-            second: s,
-        });
+        push_geometry(
+            &mut points,
+            CurveCurvePoint {
+                point: first.point_at(&t)?,
+                first: t,
+                second: s,
+            },
+        )?;
     }
     sort_by_first(&mut points)?;
     Ok(match (points.is_empty(), overlaps.len()) {
@@ -1238,7 +1210,7 @@ fn intersect_conic_rational(
     let net = rational_net(curve).expect("caller checked a rational net");
     let normal = arc.x.cross(&arc.y);
     let mut coplanar = true;
-    for control in &net.controls {
+    for control in net.controls {
         if order(&normal.dot(&(control - &arc.center)), &Real::zero())? != Ordering::Equal {
             coplanar = false;
             break;

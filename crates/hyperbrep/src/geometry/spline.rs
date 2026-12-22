@@ -51,6 +51,62 @@ impl Curve3 {
     }
 }
 
+/// Borrow the spatial coefficients needed for affine projection. A
+/// spline carries its degree and full knot vector as a single pair.
+/// The spatial curve remains the owner of the original parameter chart.
+pub(super) struct RationalNet<'a> {
+    /// Ordered affine controls, before multiplication by their weights.
+    pub(super) controls: &'a [Point3],
+    /// Positive factors shared by all coordinate projections.
+    weights: &'a [Real],
+    /// Native spline chart, absent for a unit-domain rational Bézier.
+    spline: Option<(usize, &'a [Real])>,
+}
+
+/// Inspect either native rational family without cloning its arrays.
+/// Other families need their own projection and parameter rules.
+pub(super) fn rational_net(curve: &Curve3) -> Option<RationalNet<'_>> {
+    if let Some(bezier) = curve.rational_bezier_geometry() {
+        return Some(RationalNet {
+            controls: bezier.control_points,
+            weights: bezier.weights,
+            spline: None,
+        });
+    }
+    let nurbs = curve.nurbs_geometry()?;
+    Some(RationalNet {
+        controls: nurbs.control_points,
+        weights: nurbs.weights,
+        spline: Some((nurbs.degree, nurbs.knots)),
+    })
+}
+
+impl RationalNet<'_> {
+    /// Apply one affine map in control order. Keep the first failed
+    /// projection or buffer reservation and discard any partial image.
+    pub(super) fn project(
+        &self,
+        map: impl FnMut(&Point3) -> GeometryResult<CurvePoint2>,
+    ) -> GeometryResult<Curve2> {
+        self.image(crate::reservation::collect_geometry(
+            self.controls.iter().map(map),
+        )?)
+    }
+
+    /// Rebuild an owned planar curve from corresponding affine controls.
+    /// Copy weights and knots only here, preserving their order and native
+    /// multiplicities. Propagate storage and planar validation errors.
+    pub(super) fn image(&self, points: Vec<CurvePoint2>) -> GeometryResult<Curve2> {
+        let weights = tensor::copy_slice(self.weights)?;
+        Ok(match self.spline {
+            None => Curve2::from(RationalBezier2::try_new(points, weights)?),
+            Some((degree, knots)) => {
+                Curve2::try_nurbs(degree, points, weights, tensor::copy_slice(knots)?)?
+            }
+        })
+    }
+}
+
 impl Surface {
     /// Locates a point on an extrusion with a planar line, spline or retained
     /// planar-image generator whose plane is transverse to the extrusion

@@ -6590,6 +6590,8 @@ pub(crate) fn project_point_to_plane_frame(
 /// Project lines and rational control nets into a plane frame. A circle needs
 /// orthogonal projected radii of equal length. Other images return `None`.
 /// Projection alone cannot prove that the spatial curve lies on the plane.
+/// Borrow the spatial definition. A refused projected row, weight or knot
+/// reservation propagates before the planar owner is constructed.
 pub(crate) fn project_curve_to_plane_frame(
     curve: &Curve3,
     origin: &Point3,
@@ -6600,36 +6602,12 @@ pub(crate) fn project_curve_to_plane_frame(
         project_point_to_plane_frame(origin, u, v, point)
             .map(|point| CurvePoint2::new(point.x, point.y))
     };
-    match curve.exact_data() {
-        Curve3ExactData::Line(line) => Ok(Some(Curve2::from(LineSeg2::try_new(
+    match &curve.data.geometry {
+        CurveGeometry3::Line(line) => Ok(Some(Curve2::from(LineSeg2::try_new(
             project(&line.start)?,
             project(&line.end)?,
         )?))),
-        Curve3ExactData::RationalBezier {
-            control_points,
-            weights,
-        } => Ok(Some(Curve2::from(RationalBezier2::try_new(
-            control_points
-                .iter()
-                .map(project)
-                .collect::<GeometryResult<Vec<_>>>()?,
-            weights,
-        )?))),
-        Curve3ExactData::Nurbs {
-            degree,
-            control_points,
-            weights,
-            knots,
-        } => Ok(Some(Curve2::try_nurbs(
-            degree,
-            control_points
-                .iter()
-                .map(project)
-                .collect::<GeometryResult<Vec<_>>>()?,
-            weights,
-            knots,
-        )?)),
-        Curve3ExactData::EllipseArc(data) if data.circle => {
+        CurveGeometry3::CircleArc(data) => {
             let center = project(&data.center)?;
             let projected_x =
                 project(&(data.center.clone() + data.x.clone() * data.x_radius.clone()))?;
@@ -6672,12 +6650,9 @@ pub(crate) fn project_curve_to_plane_frame(
                 start, end, center, clockwise,
             )?)))
         }
-        Curve3ExactData::AffineImage(_)
-        | Curve3ExactData::Rotation(_)
-        | Curve3ExactData::Translation(_)
-        | Curve3ExactData::EllipseArc(_)
-        | Curve3ExactData::TensorImage(_)
-        | Curve3ExactData::PlanarImage(_) => Ok(None),
+        _ => spline::rational_net(curve)
+            .map(|net| net.project(project))
+            .transpose(),
     }
 }
 
@@ -6690,38 +6665,7 @@ pub(crate) fn lift_curve_from_plane_frame(
     u: &Vector3,
     v: &Vector3,
 ) -> GeometryResult<Option<Curve3>> {
-    let lift = |point: &CurvePoint2| origin.clone() + u.clone() * point.x() + v.clone() * point.y();
-    match curve.geometry() {
-        None => Ok(None),
-        Some(CurveGeometry2::Line(line)) => {
-            Ok(Some(Curve3::line(lift(line.start()), lift(line.end()))?))
-        }
-        Some(CurveGeometry2::RationalBezier(curve)) => Ok(Some(Curve3::rational_bezier(
-            curve
-                .affine_control_points()
-                .ok_or(GeometryError::UnsupportedIntersection)?
-                .iter()
-                .map(lift)
-                .collect(),
-            curve.weights().to_vec(),
-        )?)),
-        Some(CurveGeometry2::Nurbs(curve)) => Ok(Some(Curve3::nurbs(
-            curve.degree(),
-            curve
-                .affine_control_points()
-                .ok_or(GeometryError::UnsupportedIntersection)?
-                .iter()
-                .map(lift)
-                .collect(),
-            curve.weights().to_vec(),
-            curve.knots().to_vec(),
-        )?)),
-        Some(CurveGeometry2::CircularArc(_))
-        | Some(CurveGeometry2::QuadraticBezier(_))
-        | Some(CurveGeometry2::CubicBezier(_))
-        | Some(CurveGeometry2::RationalQuadraticBezier(_))
-        | Some(CurveGeometry2::PolynomialBSpline(_)) => Ok(None),
-    }
+    lift_plane_curve(curve, origin, u, v, None)
 }
 
 /// Lift an affine UV image in edge order for whole-edge comparison.
@@ -6738,18 +6682,53 @@ pub(crate) fn lift_curve_from_plane_frame_with_affine_parameter(
     scale: &Real,
     offset: &Real,
 ) -> GeometryResult<Option<Curve3>> {
-    let order = decided_order(compare_reals(
-        scale,
-        &Real::zero(),
-        crate::STRICT_PREDICATES,
-    ))?;
-    if order == Ordering::Equal {
-        return Err(GeometryError::InvalidParameterDomain);
-    }
-    let reversed = order == Ordering::Less;
+    lift_plane_curve(curve, origin, u, v, Some((scale, offset)))
+}
+
+/// Lift a native image through the supplied plane. Edge validation
+/// supplies a scale and offset and also admits a rational quadratic
+/// specialization. Certify the orientation before inspecting the family.
+/// Traverse the borrowed planar row in the resulting order.
+/// Refused spatial rows, weights and mapped knots propagate as numeric
+/// failures. The planar affine view and scalar operations have separate costs.
+fn lift_plane_curve(
+    curve: &Curve2,
+    origin: &Point3,
+    u: &Vector3,
+    v: &Vector3,
+    chart: Option<(&Real, &Real)>,
+) -> GeometryResult<Option<Curve3>> {
+    let reversed = if let Some((scale, _)) = chart {
+        match decided_order(compare_reals(
+            scale,
+            &Real::zero(),
+            crate::STRICT_PREDICATES,
+        ))? {
+            Ordering::Equal => return Err(GeometryError::InvalidParameterDomain),
+            Ordering::Less => true,
+            Ordering::Greater => false,
+        }
+    } else {
+        false
+    };
     let lift = |point: &CurvePoint2| origin.clone() + u.clone() * point.x() + v.clone() * point.y();
+    let lift_row = |controls: &[CurvePoint2]| -> GeometryResult<Vec<Point3>> {
+        let mut points = reserved_geometry_buffer(controls.len())?;
+        if reversed {
+            points.extend(controls.iter().rev().map(lift));
+        } else {
+            points.extend(controls.iter().map(lift));
+        }
+        Ok(points)
+    };
+    let copy_ordered = |source: &[Real]| -> GeometryResult<Vec<Real>> {
+        let mut values = tensor::copy_slice(source)?;
+        if reversed {
+            values.reverse();
+        }
+        Ok(values)
+    };
     match curve.geometry() {
-        None => Ok(None),
         Some(CurveGeometry2::Line(line)) => {
             let (start, end) = if reversed {
                 (line.end(), line.start())
@@ -6759,21 +6738,15 @@ pub(crate) fn lift_curve_from_plane_frame_with_affine_parameter(
             Ok(Some(Curve3::line(lift(start), lift(end))?))
         }
         Some(CurveGeometry2::RationalBezier(curve)) => {
-            let mut control_points = curve
+            let controls = curve
                 .affine_control_points()
-                .ok_or(GeometryError::UnsupportedIntersection)?
-                .to_vec();
-            let mut weights = curve.weights().to_vec();
-            if reversed {
-                control_points.reverse();
-                weights.reverse();
-            }
+                .ok_or(GeometryError::UnsupportedIntersection)?;
             Ok(Some(Curve3::rational_bezier(
-                control_points.iter().map(lift).collect(),
-                weights,
+                lift_row(controls)?,
+                copy_ordered(curve.weights())?,
             )?))
         }
-        Some(CurveGeometry2::RationalQuadraticBezier(curve)) => {
+        Some(CurveGeometry2::RationalQuadraticBezier(curve)) if chart.is_some() => {
             let mut controls = curve.control_points();
             let mut weights = curve.weights().map(Clone::clone);
             if reversed {
@@ -6781,33 +6754,30 @@ pub(crate) fn lift_curve_from_plane_frame_with_affine_parameter(
                 weights.reverse();
             }
             Ok(Some(Curve3::rational_bezier(
-                controls.into_iter().map(lift).collect(),
-                weights.to_vec(),
+                crate::reservation::geometry_vec(controls.map(lift))?,
+                crate::reservation::geometry_vec(weights)?,
             )?))
         }
         Some(CurveGeometry2::Nurbs(curve)) => {
-            let mut control_points = curve
+            let controls = curve
                 .affine_control_points()
-                .ok_or(GeometryError::UnsupportedIntersection)?
-                .to_vec();
-            let mut weights = curve.weights().to_vec();
-            let mut knots = curve.knots().to_vec();
-            if reversed {
-                control_points.reverse();
-                weights.reverse();
-                knots.reverse();
-            }
-            for knot in &mut knots {
-                *knot = scale * &*knot + offset;
+                .ok_or(GeometryError::UnsupportedIntersection)?;
+            let mut knots = copy_ordered(curve.knots())?;
+            if let Some((scale, offset)) = chart {
+                for knot in &mut knots {
+                    *knot = scale * &*knot + offset;
+                }
             }
             Ok(Some(Curve3::nurbs(
                 curve.degree(),
-                control_points.iter().map(lift).collect(),
-                weights,
+                lift_row(controls)?,
+                copy_ordered(curve.weights())?,
                 knots,
             )?))
         }
-        Some(CurveGeometry2::CircularArc(_))
+        None
+        | Some(CurveGeometry2::CircularArc(_))
+        | Some(CurveGeometry2::RationalQuadraticBezier(_))
         | Some(CurveGeometry2::QuadraticBezier(_))
         | Some(CurveGeometry2::CubicBezier(_))
         | Some(CurveGeometry2::PolynomialBSpline(_)) => Ok(None),
@@ -7436,26 +7406,20 @@ fn project_revolution_meridian(
     common_axis_origin: &Point3,
     common_axis: &Vector3,
 ) -> GeometryResult<ProjectedRevolutionMeridian> {
-    let controls = match surface.profile.exact_data() {
-        Curve3ExactData::Line(line) => vec![line.start, line.end],
-        Curve3ExactData::RationalBezier { control_points, .. }
-        | Curve3ExactData::Nurbs { control_points, .. } => control_points,
-        Curve3ExactData::AffineImage(_)
-        | Curve3ExactData::Rotation(_)
-        | Curve3ExactData::Translation(_)
-        | Curve3ExactData::EllipseArc(_)
-        | Curve3ExactData::TensorImage(_)
-        | Curve3ExactData::PlanarImage(_) => {
-            return Err(GeometryError::UnsupportedIntersection);
-        }
+    let endpoints;
+    let controls = if let Some((a, b)) = surface.profile.line_endpoints() {
+        endpoints = [a.clone(), b.clone()];
+        &endpoints[..]
+    } else {
+        spline::rational_net(&surface.profile)
+            .ok_or(GeometryError::UnsupportedIntersection)?
+            .controls
     };
-    let radials = controls
-        .iter()
-        .map(|control| {
-            let relative = control - common_axis_origin;
-            &relative - &(common_axis.clone() * relative.dot(common_axis))
-        })
-        .collect::<Vec<_>>();
+    let mut radials = reserved_geometry_buffer(controls.len())?;
+    radials.extend(controls.iter().map(|control| {
+        let relative = control - common_axis_origin;
+        &relative - &(common_axis.clone() * relative.dot(common_axis))
+    }));
     let mut first_nonzero_radial = None;
     for radial in &radials {
         if decided_order(compare_reals(

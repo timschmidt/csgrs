@@ -313,3 +313,366 @@ fn control_storage_dispatch() {
         .unwrap();
     }
 }
+
+/// A vertical chord meets the weighted profile at (2,4,-2), two
+/// thirds along the chord. Refusal of either planar image must not
+/// turn that exact visit into an empty or unsupported intersection.
+#[test]
+fn control_storage_line_projection() {
+    let line = Curve3::line(p(2, 0, -2), p(2, 6, -2)).unwrap();
+    for spline in [false, true] {
+        let curve = profile(spline);
+        let mid = Parameter::from_real(if spline { r(4) } else { q(1, 2) });
+        let along = Parameter::from_real(q(2, 3));
+        for (a, b, t, s) in [(&line, &curve, &along, &mid), (&curve, &line, &mid, &along)] {
+            let run = || a.intersect_curve(b);
+            for i in 0..2 {
+                exhausted::<CurvePoint2, _>(i, run);
+            }
+            for i in 0..if spline { 5 } else { 3 } {
+                exhausted::<Real, _>(i, run);
+            }
+            exhausted::<CurveCurvePoint, _>(0, run);
+            let CurveCurveIntersection::Points(points) = run().unwrap() else {
+                panic!("missing crossing")
+            };
+            assert_eq!(points.len(), 1);
+            assert_eq!(points[0].first.compare(t).unwrap(), Ordering::Equal);
+            assert_eq!(points[0].second.compare(s).unwrap(), Ordering::Equal);
+            assert!(points[0].point.coincides_with(&p(2, 4, -2).into()).unwrap());
+        }
+    }
+}
+
+/// In the skew basis (1,0,0), (1,2,-1) the profile has planar
+/// coordinates (0,x). Lifting in either traversal keeps every weight.
+/// A negative affine map sends spline knots [2,6] to [3,11] and
+/// reverses the two endpoints. Bézier children keep the unit chart.
+#[test]
+fn control_storage_plane_round_trip() {
+    let origin = Point3::origin();
+    let u = Vector3::x();
+    let v = Vector3::from_xyz(r(1), r(2), r(-1));
+    for spline in [false, true] {
+        let source = profile(spline);
+        let net = spline::rational_net(&source).unwrap();
+        let authored = if spline {
+            source.nurbs_geometry().unwrap().control_points
+        } else {
+            source.rational_bezier_geometry().unwrap().control_points
+        };
+        assert!(std::ptr::eq(net.controls, authored));
+        let project = || project_curve_to_plane_frame(&source, &origin, &u, &v);
+        exhausted::<CurvePoint2, _>(0, project);
+        for i in 0..=usize::from(spline) {
+            exhausted::<Real, _>(i, project);
+        }
+        let planar = project().unwrap().unwrap();
+        let points = match planar.geometry().unwrap() {
+            CurveGeometry2::RationalBezier(b) if !spline => b.affine_control_points().unwrap(),
+            CurveGeometry2::Nurbs(n) if spline => n.affine_control_points().unwrap(),
+            _ => panic!("unexpected projected family"),
+        };
+        assert_eq!(points, [0, 2, 3].map(|x| CurvePoint2::new(r(0), r(x))));
+        for reverse in [false, true] {
+            let lift = || {
+                if reverse {
+                    lift_curve_from_plane_frame_with_affine_parameter(
+                        &planar,
+                        &origin,
+                        &u,
+                        &v,
+                        &r(-2),
+                        &r(15),
+                    )
+                } else {
+                    lift_curve_from_plane_frame(&planar, &origin, &u, &v)
+                }
+            };
+            exhausted::<Point3, _>(0, lift);
+            for i in 0..=usize::from(spline) {
+                exhausted::<Real, _>(i, lift);
+            }
+            let restored = lift().unwrap().unwrap();
+            let (controls, weights, t) = if spline {
+                let n = restored.nurbs_geometry().unwrap();
+                let knots = if reverse {
+                    [3, 3, 3, 11, 11, 11]
+                } else {
+                    [2, 2, 2, 6, 6, 6]
+                };
+                assert_eq!(n.knots, knots.map(r));
+                assert_eq!(n.degree, 2);
+                (
+                    n.control_points,
+                    n.weights,
+                    if reverse { r(7) } else { r(4) },
+                )
+            } else {
+                let b = restored.rational_bezier_geometry().unwrap();
+                (b.control_points, b.weights, q(1, 2))
+            };
+            let xs = if reverse { [3, 2, 0] } else { [0, 2, 3] };
+            let ws = if reverse { [4, 3, 2] } else { [2, 3, 4] };
+            assert_eq!(controls, xs.map(|x| p(x, 2 * x, -x)));
+            assert_eq!(weights, ws.map(r));
+            assert_points_equal(&restored.evaluate_real(&t).unwrap(), &p(2, 4, -2));
+        }
+    }
+}
+
+/// Only the edge-validation lift admits the dedicated quadratic
+/// variant. Validate scale first and reverse all three weights with
+/// their controls, including the two unequal endpoint weights.
+#[test]
+fn control_storage_quadratic_lift() {
+    let curve = Curve2::from(
+        hypercurve::RationalQuadraticBezier2::try_new(
+            CurvePoint2::from_values(0, 0),
+            CurvePoint2::from_values(1, 2),
+            CurvePoint2::from_values(3, 0),
+            r(2),
+            r(3),
+            r(4),
+        )
+        .unwrap(),
+    );
+    let origin = Point3::origin();
+    let (u, v) = (Vector3::x(), Vector3::y());
+    assert!(
+        lift_curve_from_plane_frame(&curve, &origin, &u, &v)
+            .unwrap()
+            .is_none()
+    );
+    let lift = |scale| {
+        lift_curve_from_plane_frame_with_affine_parameter(&curve, &origin, &u, &v, &r(scale), &r(1))
+    };
+    assert_eq!(lift(0).unwrap_err(), GeometryError::InvalidParameterDomain);
+    exhausted::<Point3, _>(0, || lift(-1));
+    exhausted::<Real, _>(0, || lift(-1));
+    let lifted = lift(-1).unwrap().unwrap();
+    let net = lifted.rational_bezier_geometry().unwrap();
+    assert_eq!(net.control_points, [p(3, 0, 0), p(1, 2, 0), p(0, 0, 0)]);
+    assert_eq!(net.weights, [4, 3, 2].map(r));
+}
+
+/// Positive radii in one axial half-plane give an unambiguous meridian chart.
+fn meridian_profile() -> Curve3 {
+    Curve3::rational_bezier(
+        vec![p(2, 0, 1), p(3, 0, 3), p(4, 0, 4)],
+        vec![r(1), r(2), r(3)],
+    )
+    .unwrap()
+}
+
+/// A shared positive radial half-plane gives the original radius and
+/// height chart. Refusing its temporary radial vectors is a resource
+/// failure even though no result has yet been projected.
+#[test]
+fn control_storage_meridian() {
+    let profile = meridian_profile();
+    let origin = Point3::origin();
+    let axis = Vector3::z();
+    let surface = Surface::revolution(profile, origin.clone(), axis.clone()).unwrap();
+    let SurfaceGeometry::Revolution(surface) = &surface.data.geometry else {
+        unreachable!()
+    };
+    let run = || project_revolution_meridian(surface, &origin, &axis);
+    exhausted::<Vector3, _>(0, run);
+    exhausted::<CurvePoint2, _>(0, run);
+    exhausted::<Real, _>(0, run);
+    let projected = run().unwrap();
+    assert_eq!(projected.radial_direction, Vector3::x());
+    let Some(CurveGeometry2::RationalBezier(net)) = projected.curve.geometry() else {
+        panic!()
+    };
+    assert_eq!(
+        net.affine_control_points().unwrap(),
+        [(2, 1), (3, 3), (4, 4)].map(|(x, y)| CurvePoint2::new(r(x), r(y)))
+    );
+    assert_eq!(net.weights(), [1, 2, 3].map(r));
+}
+
+/// The linear net crosses at 2/3. The coplanar quadratic reaches
+/// the same contact only at its end, since y - 2x = -4(1-t)².
+fn crossing_net(quadratic: bool) -> Curve3 {
+    if quadratic {
+        Curve3::rational_bezier(vec![p(2, 0, -2), p(3, 6, -3), p(2, 4, -2)], vec![r(1); 3])
+    } else {
+        Curve3::rational_bezier(vec![p(2, 0, -2), p(2, 6, -2)], vec![r(1); 2])
+    }
+    .unwrap()
+}
+
+/// Refusing either operand image or the retained contact aborts
+/// the pair operation. Retry must recover both exact parameters.
+#[test]
+fn control_storage_pair_projection() {
+    for spline in [false, true] {
+        let curve = profile(spline);
+        let mid = Parameter::from_real(if spline { r(4) } else { q(1, 2) });
+        for quadratic in [false, true] {
+            let other = crossing_net(quadratic);
+            let along = Parameter::from_real(if quadratic { r(1) } else { q(2, 3) });
+            for (a, b, t, s) in [
+                (&other, &curve, &along, &mid),
+                (&curve, &other, &mid, &along),
+            ] {
+                let run = || a.intersect_curve(b);
+                for i in 0..2 {
+                    exhausted::<CurvePoint2, _>(i, run);
+                }
+                exhausted::<CurveCurvePoint, _>(0, run);
+                let CurveCurveIntersection::Points(points) = run().unwrap() else {
+                    panic!("missing contact")
+                };
+                assert_eq!(points.len(), 1);
+                assert_eq!(points[0].first.compare(t).unwrap(), Ordering::Equal);
+                assert_eq!(points[0].second.compare(s).unwrap(), Ordering::Equal);
+                assert!(points[0].point.coincides_with(&p(2, 4, -2).into()).unwrap());
+            }
+        }
+    }
+}
+
+/// Freeze rational comparisons for both line projections, collinearity,
+/// the spatial and planar net pairs and a skew miss. Plane selection
+/// depends on operand order for the curved pair.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn control_storage_projection_dispatch() {
+    use hyperreal::dispatch_trace;
+    for policy in [
+        hypercurve::PredicatePolicy::STRICT,
+        hypercurve::PredicatePolicy::APPROXIMATE_512,
+    ] {
+        hypercurve::evaluate_under(policy, || {
+            for spline in [false, true] {
+                let curve = profile(spline);
+                let extra = if spline { 4 } else { 0 };
+                for (case, (other, counts)) in [
+                    (
+                        Curve3::line(p(2, 0, -2), p(2, 6, -2)).unwrap(),
+                        [21 + extra; 2],
+                    ),
+                    (
+                        Curve3::line(p(0, 5, -2), p(4, 3, -2)).unwrap(),
+                        [22 + extra; 2],
+                    ),
+                    (Curve3::line(p(0, 0, 0), p(4, 8, -4)).unwrap(), [7; 2]),
+                    (crossing_net(false), [39 + extra; 2]),
+                    (crossing_net(true), [29, 30 + extra]),
+                    (Curve3::line(p(2, 0, -1), p(2, 6, -1)).unwrap(), [6; 2]),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    for (a, b, count) in [(&other, &curve, counts[0]), (&curve, &other, counts[1])]
+                    {
+                        for _ in 0..2 {
+                            dispatch_trace::reset();
+                            let result = dispatch_trace::with_recording(|| a.intersect_curve(b));
+                            let trace = dispatch_trace::take_trace();
+                            assert_eq!(
+                                trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                                count,
+                                "{policy:?} spline={spline} case={case}"
+                            );
+                            match case {
+                                2 => assert!(matches!(
+                                    result,
+                                    Err(GeometryError::UnsupportedIntersection)
+                                )),
+                                5 => assert!(matches!(result, Ok(CurveCurveIntersection::None))),
+                                _ => {
+                                    let CurveCurveIntersection::Points(points) = result.unwrap()
+                                    else {
+                                        panic!("missing contact")
+                                    };
+                                    assert_eq!(points.len(), 1);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        })
+        .certified()
+        .unwrap();
+    }
+}
+
+/// Count frame products and validation decisions for both traversals.
+/// Supplying the affine chart adds exactly one scale comparison.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn control_storage_chart_dispatch() {
+    /// Repeat the same request to cover reuse of a planar affine row.
+    fn check<T>(dots: u64, comparisons: u64, run: impl Fn() -> T) {
+        use hyperreal::dispatch_trace;
+        for _ in 0..2 {
+            dispatch_trace::reset();
+            drop(dispatch_trace::with_recording(&run));
+            let trace = dispatch_trace::take_trace();
+            assert_eq!(
+                trace.path_count("hyperlattice_vector", "method", "dot3"),
+                dots
+            );
+            assert_eq!(
+                trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                comparisons
+            );
+        }
+    }
+
+    for policy in [
+        hypercurve::PredicatePolicy::STRICT,
+        hypercurve::PredicatePolicy::APPROXIMATE_512,
+    ] {
+        hypercurve::evaluate_under(policy, || {
+            let origin = Point3::origin();
+            let u = Vector3::x();
+            let v = Vector3::from_xyz(r(1), r(2), r(-1));
+            let axis = Vector3::z();
+            let surface =
+                Surface::revolution(meridian_profile(), origin.clone(), axis.clone()).unwrap();
+            let SurfaceGeometry::Revolution(surface) = &surface.data.geometry else {
+                unreachable!()
+            };
+            check(21, 7, || {
+                project_revolution_meridian(surface, &origin, &axis).unwrap()
+            });
+            for (spline, comparisons) in [(false, 6), (true, 13)] {
+                let source = profile(spline);
+                let project = || {
+                    project_curve_to_plane_frame(&source, &origin, &u, &v)
+                        .unwrap()
+                        .unwrap()
+                };
+                check(15, 0, project);
+                let planar = project();
+                check(0, comparisons, || {
+                    lift_curve_from_plane_frame(&planar, &origin, &u, &v)
+                        .unwrap()
+                        .unwrap()
+                });
+                for scale in [-2, 2] {
+                    check(0, comparisons + 1, || {
+                        lift_curve_from_plane_frame_with_affine_parameter(
+                            &planar,
+                            &origin,
+                            &u,
+                            &v,
+                            &r(scale),
+                            &r(15),
+                        )
+                        .unwrap()
+                        .unwrap()
+                    });
+                }
+            }
+        })
+        .certified()
+        .unwrap();
+    }
+}
