@@ -39,20 +39,23 @@ pub(crate) fn push<T>(values: &mut Vec<T>, value: T) -> Classification<()> {
 
 /// Run a fallible reservation for the requested additional slots. A failed
 /// layout or allocation is a storage refusal. Tests can refuse one request
-/// before the allocator runs, on the current thread only.
+/// or request cancellation before allocation on the current thread.
 pub(crate) fn reserve(
     len: usize,
     allocate: impl FnOnce(usize) -> Result<(), std::collections::TryReserveError>,
 ) -> Classification<()> {
     #[cfg(test)]
-    if let Some((size, skip)) = REFUSAL.get()
-        && size == len
-    {
-        if skip == 0 {
-            REFUSAL.set(None);
+    if let Some(mut request) = INTERRUPT.take() {
+        if request.len != len {
+            INTERRUPT.set(Some(request));
+        } else if request.skip != 0 {
+            request.skip -= 1;
+            INTERRUPT.set(Some(request));
+        } else if let Some(token) = request.cancel {
+            token.cancel();
+        } else {
             return Classification::Uncertain(StorageUnavailable);
         }
-        REFUSAL.set(Some((size, skip - 1)));
     }
     match allocate(len) {
         Ok(()) => Classification::Decided(()),
@@ -67,21 +70,48 @@ pub(crate) fn copy<T: Clone>(values: &[T]) -> Classification<Vec<T>> {
     Classification::Decided(result)
 }
 
+/// A single pending interruption for a test of fallible storage.
+#[cfg(test)]
+struct WorkspaceInterrupt {
+    /// Match the number of requested slots, independent of element size.
+    len: usize,
+    /// Let this many matching requests proceed before intervening.
+    skip: usize,
+    /// Signal this token or refuse storage when absent.
+    cancel: Option<crate::CancellationToken>,
+}
+
 #[cfg(test)]
 thread_local! {
-    /// Requested slot count and number of matching reservations to skip on this test thread.
-    static REFUSAL: std::cell::Cell<Option<(usize, usize)>> = const { std::cell::Cell::new(None) };
+    /// Only the calling test thread observes the pending request.
+    static INTERRUPT: std::cell::Cell<Option<WorkspaceInterrupt>> =
+        const { std::cell::Cell::new(None) };
 }
 
 /// Skip the given number of reservations of this length. Deny the next one and require the query to
 /// reach it. Subsequent reservations, including retries, remain available.
 #[cfg(test)]
 pub(crate) fn with_refused_workspace<T>(len: usize, skip: usize, query: impl FnOnce() -> T) -> T {
-    assert_eq!(REFUSAL.replace(Some((len, skip))), None);
+    interrupt_workspace(len, skip, None, query)
+}
+
+/// At one matching reservation, either signal cancellation and let the
+/// allocation proceed, or refuse the allocation when no token is supplied.
+#[cfg(test)]
+pub(crate) fn interrupt_workspace<T>(
+    len: usize,
+    skip: usize,
+    cancel: Option<crate::CancellationToken>,
+    query: impl FnOnce() -> T,
+) -> T {
+    assert!(
+        INTERRUPT
+            .replace(Some(WorkspaceInterrupt { len, skip, cancel }))
+            .is_none()
+    );
     let value = query();
-    assert_eq!(
-        REFUSAL.take(),
-        None,
+    assert!(
+        INTERRUPT.take().is_none(),
         "query missed the intended reservation"
     );
     value

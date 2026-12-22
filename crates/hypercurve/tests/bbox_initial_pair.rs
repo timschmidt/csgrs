@@ -74,18 +74,20 @@ fn bbox_empty_singleton_duplicate_and_pair_inputs_preserve_exact_extrema() {
     let tiny: Real = "1e-400".parse().unwrap();
     let first = Point2::new(huge.clone(), -huge.clone());
     let second = Point2::new(&huge + &tiny, -&huge - &tiny);
-    for points in [
-        vec![first.clone()],
-        vec![first.clone(), first.clone()],
-        vec![first.clone(), second.clone()],
-        vec![second.clone(), first.clone()],
+    for (points, distinct) in [
+        (vec![first.clone()], false),
+        (vec![first.clone(), first.clone()], false),
+        (vec![first.clone(), second.clone()], true),
+        (vec![second.clone(), first.clone()], true),
     ] {
         let Classification::Decided(bounds) = Aabb2::from_points(&points) else {
             panic!("rational inputs must decide")
         };
         equal(bounds.min_x(), &huge);
         equal(bounds.max_y(), &(-&huge));
-        let distinct = points.iter().any(|point| point.x() == second.x());
+        let width = if distinct { &tiny } else { &Real::zero() };
+        equal(&(bounds.max_x() - bounds.min_x()), width);
+        equal(&(bounds.max_y() - bounds.min_y()), width);
         equal(
             bounds.max_x(),
             if distinct { second.x() } else { first.x() },
@@ -95,4 +97,46 @@ fn bbox_empty_singleton_duplicate_and_pair_inputs_preserve_exact_extrema() {
             if distinct { second.y() } else { first.y() },
         );
     }
+}
+
+/// Vertical segments one exact 10⁻⁴⁰⁰ apart at x = 10⁴⁰⁰ have overlapping
+/// y ranges. Every pair must be separated along x, even on a warm retry.
+#[test]
+fn path_bounds_preserve_a_tiny_gap_at_a_large_translation() {
+    use hypercurve::{CurvePath2, LineSeg2};
+
+    let x: Real = "1e400".parse().unwrap();
+    let gap: Real = "1e-400".parse().unwrap();
+    let vertical = |x: &Real, a: i32, b: i32| {
+        LineSeg2::try_new(
+            Point2::new(x.clone(), a.into()),
+            Point2::new(x.clone(), b.into()),
+        )
+        .unwrap()
+        .into()
+    };
+    let left = CurvePath2::try_new(vec![vertical(&x, -1, 0), vertical(&x, 0, 1)]).unwrap();
+    let right = CurvePath2::try_new(vec![vertical(&(&x + &gap), 1, -1)]).unwrap();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for (a, b) in [(&left, &right), (&right, &left)] {
+            let split = evaluate_under(policy, || a.intersection_topology(b))
+                .certified()
+                .unwrap()
+                .unwrap();
+            assert_eq!(split.result().authored_curve_pair_count(), 2);
+            assert_eq!(split.result().candidate_curve_pair_count(), 0);
+            assert!(split.result().is_disjoint());
+            for (pieces, path) in [(split.first(), a), (split.second(), b)] {
+                assert_eq!(pieces.len(), path.curves().len());
+                for (i, piece) in pieces.iter().enumerate() {
+                    assert_eq!(piece.curve_index(), i);
+                    assert_eq!(piece.curves(), &path.curves()[i..=i]);
+                }
+            }
+        }
+    }
+    equal(
+        &(right.bounds().unwrap().min_x() - left.bounds().unwrap().max_x()),
+        &gap,
+    );
 }

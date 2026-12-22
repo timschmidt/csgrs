@@ -7283,6 +7283,81 @@ mod tests {
         .unwrap()
     }
 
+    /// The vertical cutter bisects the first edge and misses the diagonal.
+    /// A refused power row for the diagonal's box must withhold even the
+    /// already prepared crossing. Retry both operand orders on the same paths.
+    #[test]
+    fn path_bounds_storage_retry() {
+        use crate::{CurvePath2, PredicatePolicy, evaluate_under, storage::with_refused_workspace};
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            for swap in [false, true] {
+                let diagonal = mixed_weight_diagonal();
+                let edge = LineSeg2::try_new(pt!(-2, 0), pt!(0, 0)).unwrap();
+                let cut = LineSeg2::try_new(pt!(-1, -1), pt!(-1, 1)).unwrap();
+                let path = CurvePath2::try_new(vec![edge.into(), diagonal.clone().into()]).unwrap();
+                let cutter = CurvePath2::try_new(vec![cut.into()]).unwrap();
+                let (a, b) = if swap {
+                    (&cutter, &path)
+                } else {
+                    (&path, &cutter)
+                };
+                let report = || {
+                    evaluate_under(policy, || a.intersect_path(b))
+                        .certified()
+                        .unwrap()
+                };
+                let split = || {
+                    evaluate_under(policy, || a.intersection_topology(b))
+                        .certified()
+                        .unwrap()
+                };
+                let error = ExactCurveError::blocked(
+                    CurveOperation2::NativeTopology,
+                    CurveFamily2::RationalBezier,
+                    UncertaintyReason::StorageUnavailable,
+                );
+                assert_eq!(
+                    with_refused_workspace(4, 0, || path.curves()[1].bounds()).unwrap_err(),
+                    error
+                );
+                assert_eq!(with_refused_workspace(4, 0, report).unwrap_err(), error);
+                assert_eq!(with_refused_workspace(4, 0, split).unwrap_err(), error);
+                assert!(diagonal.data.homogeneous_power_basis.get().is_none());
+                let evidence = report().unwrap();
+                assert_eq!(evidence.authored_curve_pair_count(), 2);
+                assert_eq!(evidence.candidate_curve_pair_count(), 1);
+                assert!(evidence.is_complete());
+                let [visit] = evidence.contacts() else {
+                    panic!("one crossing")
+                };
+                assert_eq!(
+                    (visit.first_curve_index(), visit.second_curve_index()),
+                    (0, 0)
+                );
+                for location in [visit.contact().first(), visit.contact().second()] {
+                    assert_eq!(location.parameter().unwrap().scalar(), Some(&r!(1 / 2)));
+                }
+                let topology = split().unwrap();
+                assert_eq!(topology.result().contacts(), evidence.contacts());
+                let (pieces, other) = if swap {
+                    (topology.second(), topology.first())
+                } else {
+                    (topology.first(), topology.second())
+                };
+                assert_eq!((pieces.len(), other.len()), (2, 1));
+                for half in [&pieces[0], &other[0]] {
+                    let [left, right] = half.curves() else {
+                        panic!("two halves")
+                    };
+                    assert_eq!(left.end().coordinates(), Some(&pt!(-1, 0)));
+                    assert_eq!(right.start().coordinates(), Some(&pt!(-1, 0)));
+                }
+                assert_eq!(pieces[1].curve_index(), 1);
+                assert_eq!(pieces[1].curves(), &path.curves()[1..]);
+            }
+        }
+    }
+
     /// A fresh y proof would succeed after a one-shot x refusal. Neither
     /// public query may use that fallback or report a missing certificate.
     #[test]

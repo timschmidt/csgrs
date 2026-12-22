@@ -6,6 +6,9 @@ Changes since 0.20.1; versions 0.21 and 0.22 were not published. Caller-facing
 migrations, including changed serialized output, are listed in
 [docs/MIGRATIONS.md](docs/MIGRATIONS.md).
 
+- Hypercurve path intersections preserve
+  [resource failures during filtering and splitting](docs/MIGRATIONS.md#hypercurve-path-intersection-failures-2026-12-22).
+
 - HyperBREP reports a proven off-seam wire contact even when the
   pair has an unresolved span. Wire and boundary checks propagate
   [buffer reservation failures](docs/MIGRATIONS.md#hyperbrep-wire-contact-diagnostics-2026-12-22).

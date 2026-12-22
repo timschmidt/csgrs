@@ -14,6 +14,24 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Path intersection failures (22 December 2026)
+
+Keep the [bounds and split checks](rustdoc-audit.md#path-intersection-failures-22-december-2026).
+On a rational diagonal followed by a line bisected by a vertical
+cutter, reserving the two split lists by authored length reduced
+warm allocation requests from 13,200 to 13,080 cumulative bytes
+in the same 88 calls. All dispatch counts matched `3e19b7a40`
+under both policies. The linked release probe grew by 984 bytes
+and the development test binary by 169,792 bytes.
+
+Two series of eight alternating process pairs on CPU 14 measured
+warm topology. Strict medians went from 35.62 to 34.74 and 44.49
+to 44.45 microseconds. Approximate-policy medians went from 45.26
+to 35.53 and 44.86 to 43.14 microseconds. All results were certified.
+Concurrent jobs varied considerably. These timings establish no
+general speedup. Revisit when changing cut grouping, nested split
+storage or shared report ownership.
+
 ### Mapped polynomial point bounds (22 December 2026)
 
 Keep [constant pullback and fallible map traversal](rustdoc-audit.md#mapped-polynomial-point-bounds-22-december-2026).

@@ -49740,6 +49740,91 @@ Local evidence branch `rustdoc-wire-contact-diagnostics-20261222` at
 `4540a313cdd12687a00a745f24f0b70cbf6d6956` retains `docs/evidence/2026-12-22-wire-contact-diagnostics`
 (90 files, 1,268,978 bytes, digest `57344db19867b51eb0108d112311c9c1a89dde67b9c818ca843d1d5c5c49916e`).
 
+## Path intersection failures (22 December 2026)
+
+At `3e19b7a40`, read `crates/hypercurve/src/curve_path_intersection.rs`,
+`crates/hypercurve/src/storage.rs`, `crates/hypercurve/tests/bbox_initial_pair.rs`
+and `crates/hypercurve/tests/path_orientation.rs` in full. Followed
+pair decisions, optional proofs, box construction, rational power rows,
+subdivision and the callers that use path intersections to establish
+nesting or simplicity. Reviewed those portions of
+`crates/hypercurve/src/curve_intersection.rs`,
+`crates/hypercurve/src/rational_bezier_general.rs`,
+`crates/hypercurve/src/curve.rs`, `crates/hypercurve/src/bbox.rs`,
+`crates/hypercurve/src/error.rs`, `crates/hypercurve/src/policy.rs`,
+`crates/hypercurve/src/curve_subdivision.rs` and
+`crates/hypercurve/src/bezier_region.rs`. Checked the winding
+diagnostics in `crates/hypercurve/src/curve_region_boolean.rs` and
+the generated NURBS receiver in
+`crates/hypercurve/tests/hypercurve_open_path_compositions.rs`.
+Followed the repeated finite chamfer check in
+`crates/hypercurve/tests/hypercurve_path_closure.rs` through
+the second setback and endpoint replay. This pass covers evidence and topology at the path boundary under
+P4–P6, P8–P10, P12–P20 and P35–P37.
+
+The mixed-weight cubic has denominator 3 + 48(t − 1/2)² and both
+numerators equal t times that denominator. Its image on [0, 1] is
+the unit diagonal. Refusing a four-scalar power row blocked its
+box with `NativeTopology`, `RationalBezier` and `StorageUnavailable`.
+The path filter discarded the error. An external release caller
+refused the 192-byte row after the 720-byte table and still got
+complete topology with both pairs admitted. The filter now propagates
+the exact error from either box and checks shared work on comparison.
+An undecided endpoint order still leaves both candidates for exact
+line intersection in `path_bounds_geometric_decline`.
+
+In `path_bounds_storage_retry` the cutter x = −1 bisects a horizontal
+edge before the filter reaches the diagonal. Neither report nor split
+may publish that earlier crossing on refusal. Retry in both orders
+certifies one candidate, both parameters 1/2, all four halves at
+(−1, 0) and the unchanged diagonal. A separate public regression
+checks the exact 10⁻⁴⁰⁰ gap at 10⁴⁰⁰. Open chains and non-simple
+closed paths retain distinct construction and classification errors.
+
+An empty candidate list also allowed a denied request to return
+disjointness. `filtered_path_work_retry` checks the evidence boundary
+even with no remaining predicates. `path_cut_storage_retry` refuses
+grouping, cut growth and split records. Each now returns an arrangement
+storage error. Twelve release refusals across the two paths and two
+policies agreed. Cancelling at the final warm allocation previously
+returned inner success under an outer cancellation. The inner operation
+now blocks with `Arrangement` and `BudgetExhausted` while the outer
+budget retains `Cancellation`. Removing that last poll alone failed
+`path_topology_cancellation_at_publication` in an isolated tree.
+
+With the diagonal first and the crossing at (2, 1), the release
+caller rebuilt and reversed the split path. Mapping (x, y) to
+(4 − 2y, 1 + 2x) gave two adjacent visits at (2, 5). Strict and
+approximate requests both certified the result. Warm dispatch counts
+matched. The [cost record](feature-tradeoffs.md#path-intersection-failures-22-december-2026)
+covers allocation requests, linked sizes and two timing series.
+
+Workspace formatting and all-feature Hypercurve Clippy for the
+library and tests passed. The focused host runs passed 68 storage,
+path and bounds tests and 70 curve intersection tests. Release
+integration passed 65 intersection, 20 open path, 13 closure,
+six bounds and orientation, and 13 cancellation and work tests.
+The open path target left 13 existing stress cases ignored.
+HyperBREP passed 35 focused unit and 37 integration tests.
+The no-default build passed 12 unit tests and 12 doctests.
+WASI passed 61 unit and eight integration tests, including
+32-bit pair capacity checks.
+
+Public and private docs built with warnings denied under both
+feature selections. Link checks covered 606 and 497 public pages.
+Checked 2,324 private-build and 674 public-build derived methods.
+The library and test JSON inventories checked 3,442 and 3,458
+fields. All 93 sources absent from the library inventory appeared
+under `cfg(test)`. Only derived trait members lacked direct JSON
+documentation. Expansion matched 3,023 documented unit tests and
+all six tests in the two reviewed integration crates. This does
+not establish repository-wide coverage or fallible allocation in
+nested splitters and shared report storage.
+
+Local evidence branch `rustdoc-path-intersection-failures-20261222` at
+`5ff6aad68a098813970f6cd2eb2096094fc161b9` retains `docs/evidence/2026-12-22-path-intersection-failures`
+(164 files, 2,563,786 bytes, digest `e1409a93a982036f3bd5c60f1e1d2e02dfd01c06e3d107683a192f9abec9bbbb`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -49755,10 +49840,10 @@ Beyond the two-hole revolution tests, check disconnected angular
 spans at a common profile level and shifted seams on curved meridians.
 Follow the remaining direct conversions to unresolved trims in
 `crates/hyperbrep/src/boolean_kernel.rs` through graph aggregation.
-Follow the [mixed wire cases](#hyperbrep-wire-contact-diagnostics-22-december-2026)
-through path preparation. Check whether a resource error in
-`crates/hypercurve/src/curve_path_intersection.rs` during the optional
-bounds filter survives as a typed failure. Check the trace and segment vectors
+Check whether a resource refusal on one winding fragment can be
+lost when `simple_loop_orientation` tries another fragment in
+`crates/hypercurve/src/curve_region_boolean.rs`.
+Check the trace and segment vectors
 in `crates/hyperbrep/src/topology/edit/partition.rs` for reservation
 failure before and after collecting boundary proofs. In Hypercurve,
 trace signals on knots, weights and control coordinates through spline
@@ -49970,7 +50055,9 @@ parallel-pair kernels. Trace the remaining optional carrier-coordinate consumers
 the joint-field determinant fallback, the conic parameter inverse in the
 parallel/arc shortcut and the optional recursive support-line and tangent-cross helpers,
 retained point incidence and parameter order that feed four-endpoint refinement.
-Check path topology split storage and shared report allocation. Trace
+Follow [path work and storage](#path-intersection-failures-22-december-2026)
+into the cut and piece vectors in `crates/hypercurve/src/curve_intersection.rs`
+and `crates/hypercurve/src/curve_subdivision.rs`. Check shared report allocation. Trace
 refusal during refinement of nonmaterialized chord bounds, transformed line-image recognition and
 resource failures in retained parallel endpoint and tangent fallbacks. Follow
 the optional rational component in retained winding and generic

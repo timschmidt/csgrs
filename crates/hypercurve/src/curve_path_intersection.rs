@@ -2,10 +2,11 @@
 
 use std::sync::Arc;
 
-use crate::curve_intersection::{CurveIntersectionContext, split_curve};
+use crate::curve_intersection::{CurveIntersectionContext, pair_decision, split_curve};
+use crate::error::optional_exact_proof;
 use crate::policy::resolve_certified_operation;
 use crate::{
-    Classification, Curve2, CurveContext, CurveIntersectionContact2, CurveIntersectionOverlap2,
+    Curve2, CurveContext, CurveIntersectionContact2, CurveIntersectionOverlap2,
     CurveIntersectionPairBlocker2, CurveIntersectionParameterComponent2, CurveOperation2,
     CurveOutcome, CurveParameter2, CurvePath2, ExactCurveError, ExactCurveResult,
     UncertaintyReason,
@@ -149,26 +150,36 @@ struct CurvePathPair {
     context: CurveIntersectionContext,
 }
 
-/// Discard a candidate only when both bounds are available and their separation is decided.
+/// Discard only a pair proved separate. An undecided box or comparison
+/// leaves the pair for exact intersection. Preserve invalid inputs and
+/// resource refusals even when the other box is unavailable.
 fn curve_pair_bounds_decided_disjoint(
     first: &Curve2,
     second: &Curve2,
     policy: &CurveContext,
-) -> bool {
-    let (Ok(first_bounds), Ok(second_bounds)) = (first.bounds(), second.bounds()) else {
-        return false;
+) -> ExactCurveResult<bool> {
+    let (Some(first_bounds), Some(second_bounds)) = (
+        optional_exact_proof(first.bounds())?,
+        optional_exact_proof(second.bounds())?,
+    ) else {
+        return Ok(false);
     };
-    matches!(
+    let overlap = optional_exact_proof(pair_decision(
+        first,
+        second,
         first_bounds.overlaps_with_policy(second_bounds, policy),
-        Classification::Decided(false)
-    )
+    ))?;
+    Ok(overlap == Some(false))
 }
 
 impl CurvePath2 {
     /// Computes exact contacts, overlaps, point-image components, and blockers against another path
     /// immediately and reports any consumed terminal decision once. A Cartesian curve count
     /// exceeding `usize` or a refused candidate or evidence vector reservation yields a
-    /// path-level `StorageUnavailable` blocker.
+    /// path-level `StorageUnavailable` blocker. With multiple curve pairs,
+    /// an undecided bound keeps its pair for intersection. A reported
+    /// storage or work refusal during filtering stops the entire query
+    /// and preserves the failing operation and known curve families.
     pub fn intersect_path(
         &self,
         other: &Self,
@@ -196,7 +207,10 @@ impl CurvePath2 {
     }
 
     /// Computes exact split topology against another path immediately and
-    /// reports any consumed terminal decision once.
+    /// reports any consumed terminal decision once. Requires complete
+    /// [intersection evidence](Self::intersect_path). Refused storage for
+    /// grouping cuts or ordering split records returns an arrangement
+    /// blocker before either path's pieces are published.
     pub fn intersection_topology(
         &self,
         other: &Self,
@@ -297,7 +311,7 @@ impl<'a> CurvePathIntersectionContext<'a> {
         for (first_curve_index, first) in first_path.curves().iter().enumerate() {
             for (second_curve_index, second) in second_path.curves().iter().enumerate() {
                 if authored_curve_pair_count > 1
-                    && curve_pair_bounds_decided_disjoint(first, second, policy)
+                    && curve_pair_bounds_decided_disjoint(first, second, policy)?
                 {
                     continue;
                 }
@@ -320,6 +334,7 @@ impl<'a> CurvePathIntersectionContext<'a> {
 
     /// Attach source indices to each pair report. A failed replay propagates its error, while a
     /// returned span blocker remains available to callers inspecting incomplete evidence.
+    /// Check work at publication even when the bounds filter removed all pairs.
     fn build_evidence(&self) -> ExactCurveResult<CurvePathIntersectionResult2> {
         let pair_count = self.pairs.len();
         let mut contacts = Vec::new();
@@ -364,7 +379,7 @@ impl<'a> CurvePathIntersectionContext<'a> {
                 }
             }));
         }
-        Ok(CurvePathIntersectionResult2 {
+        let result = CurvePathIntersectionResult2 {
             data: Arc::new(CurvePathIntersectionResultData {
                 authored_curve_pair_count: self.authored_curve_pair_count,
                 candidate_curve_pair_count: pair_count,
@@ -374,11 +389,16 @@ impl<'a> CurvePathIntersectionContext<'a> {
                 parameter_components: (!parameter_components.is_empty())
                     .then(|| parameter_components.into()),
             }),
-        })
+        };
+        ExactCurveError::decided(
+            CurveOperation2::Intersection,
+            crate::policy::decided_after_work(result),
+        )
     }
 
     /// Stop at the first reported blocker. Otherwise use the contacts, overlap ends and
     /// point-image component boundaries to split each path in its own charts.
+    /// Recheck work after both split lists have been materialized.
     fn build_topology(&self) -> ExactCurveResult<CurvePathIntersectionTopology2> {
         let result = self.build_evidence()?;
         if let Some(blocker) = result.blockers().first() {
@@ -471,13 +491,17 @@ impl<'a> CurvePathIntersectionContext<'a> {
                 })),
             &self.policy,
         )?;
-        Ok(CurvePathIntersectionTopology2 {
+        let topology = CurvePathIntersectionTopology2 {
             data: Arc::new(CurvePathIntersectionTopologyData {
                 result,
                 first: first.into(),
                 second: second.into(),
             }),
-        })
+        };
+        ExactCurveError::decided(
+            CurveOperation2::Arrangement,
+            crate::policy::decided_after_work(topology),
+        )
     }
 }
 
@@ -608,24 +632,221 @@ impl CurvePathIntersectionTopology2 {
 
 /// Group cuts by authored curve and pass its span indices and exact local parameters to the
 /// curve splitter. Preserve source order, including the curves with no cuts.
+/// Reserve one bucket and one result per curve. Grow each bucket as cuts
+/// arrive and stop before splitting if any of these reservations fails.
 fn split_path(
     path: &CurvePath2,
     parameters: impl Iterator<Item = (usize, usize, CurveParameter2)>,
     policy: &CurveContext,
 ) -> ExactCurveResult<Vec<CurvePathSplit2>> {
-    let mut by_curve = vec![Vec::new(); path.curves().len()];
+    let operation = CurveOperation2::Arrangement;
+    let count = path.curves().len();
+    let mut by_curve = ExactCurveError::decided(operation, crate::storage::workspace(count))?;
+    by_curve.resize_with(count, Vec::new);
     for (curve_index, span_index, parameter) in parameters {
-        by_curve[curve_index].push((span_index, parameter));
+        ExactCurveError::decided(
+            operation,
+            crate::storage::push(&mut by_curve[curve_index], (span_index, parameter)),
+        )?;
     }
-    path.curves()
-        .iter()
-        .zip(by_curve)
-        .enumerate()
-        .map(|(curve_index, (curve, parameters))| {
-            Ok(CurvePathSplit2 {
-                curve_index,
-                curves: split_curve(curve, parameters.into_iter(), policy)?.into(),
-            })
-        })
-        .collect()
+    let mut splits = ExactCurveError::decided(operation, crate::storage::workspace(count))?;
+    for (curve_index, (curve, parameters)) in path.curves().iter().zip(by_curve).enumerate() {
+        splits.push(CurvePathSplit2 {
+            curve_index,
+            curves: split_curve(curve, parameters.into_iter(), policy)?.into(),
+        });
+    }
+    Ok(splits)
+}
+
+/// Check broad-phase declines, empty reports and the two path split tables.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::with_refused_workspace;
+    use crate::test_support::{after_denial, certified, point, terminally_unresolved_zero};
+    use crate::{CurveFamily2, LineSeg2, Point2};
+
+    /// Two consecutive horizontal segments at height three.
+    fn upper_path() -> CurvePath2 {
+        CurvePath2::try_new(vec![
+            LineSeg2::try_new(point(-1, 3), point(1, 3)).unwrap().into(),
+            LineSeg2::try_new(point(1, 3), point(2, 3)).unwrap().into(),
+        ])
+        .unwrap()
+    }
+
+    /// The x ordering of the lower segment's endpoints is unresolved.
+    /// Keep both candidates. Their line parameters exclude a shared point.
+    #[test]
+    fn path_bounds_geometric_decline() {
+        let edge = Curve2::from(
+            LineSeg2::try_new(
+                point(0, 0),
+                Point2::new(terminally_unresolved_zero(), r!(1)),
+            )
+            .unwrap(),
+        );
+        assert_eq!(
+            edge.bounds().unwrap_err(),
+            ExactCurveError::blocked(
+                CurveOperation2::NativeTopology,
+                CurveFamily2::Line,
+                UncertaintyReason::Ordering
+            )
+        );
+        let lower = CurvePath2::try_new(vec![edge]).unwrap();
+        let upper = upper_path();
+        for (a, b) in [(&lower, &upper), (&upper, &lower)] {
+            let result = certified(
+                a.intersect_path_with_policy(b, &CurveContext::STRICT)
+                    .unwrap(),
+            );
+            assert_eq!(result.candidate_curve_pair_count(), 2);
+            assert!(result.is_disjoint());
+        }
+    }
+
+    /// The second path ends two units below the first. Its single
+    /// edge distinguishes its reservations from the first path's two.
+    fn separated_paths() -> (CurvePath2, CurvePath2) {
+        let upper = upper_path();
+        let lower = CurvePath2::try_new(vec![
+            LineSeg2::try_new(point(0, 0), point(0, 1)).unwrap().into(),
+        ])
+        .unwrap();
+        (upper, lower)
+    }
+
+    /// Disjoint boxes eliminate every candidate. A refusal after filtering
+    /// or cancellation must still stop publication. Retry the same context.
+    #[test]
+    fn filtered_path_work_retry() {
+        let (upper, lower) = separated_paths();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let context = CurvePathIntersectionContext::try_new(&upper, &lower, &policy).unwrap();
+            assert!(context.pairs.is_empty());
+            let denied = || {
+                for error in [
+                    context.build_evidence().unwrap_err(),
+                    context.build_topology().unwrap_err(),
+                ] {
+                    assert_eq!(
+                        error,
+                        ExactCurveError::blocked_unattributed(
+                            CurveOperation2::Intersection,
+                            UncertaintyReason::BudgetExhausted
+                        )
+                    );
+                }
+            };
+            after_denial(denied);
+            let token = crate::CancellationToken::new();
+            let outcome = crate::evaluate_with_cancellable_budget(
+                policy.predicate_policy(),
+                crate::WorkBudget::UNLIMITED,
+                &token,
+                || {
+                    token.cancel();
+                    denied();
+                },
+            );
+            assert_eq!(
+                outcome.result.unwrap_err().kind(),
+                crate::WorkKind::Cancellation
+            );
+            // Refuse the second path's split list after the first path was split.
+            assert_eq!(
+                with_refused_workspace(1, 1, || context.build_topology()).unwrap_err(),
+                ExactCurveError::blocked_unattributed(
+                    CurveOperation2::Arrangement,
+                    UncertaintyReason::StorageUnavailable
+                )
+            );
+            let topology = context.build_topology().unwrap();
+            assert!(topology.result().is_disjoint());
+            assert_eq!(topology.result().candidate_curve_pair_count(), 0);
+            for (pieces, path) in [(topology.first(), &upper), (topology.second(), &lower)] {
+                assert_eq!(pieces.len(), path.curves().len());
+                for (i, piece) in pieces.iter().enumerate() {
+                    assert_eq!(piece.curve_index(), i);
+                    assert_eq!(piece.curves(), &path.curves()[i..=i]);
+                }
+            }
+        }
+    }
+
+    /// Signal cancellation when the second split list is reserved. There
+    /// are no cuts or further pair predicates to observe it. Check both
+    /// the inner operation and the enclosing budget before retrying.
+    #[test]
+    fn path_topology_cancellation_at_publication() {
+        let (upper, lower) = separated_paths();
+        for policy in [
+            crate::PredicatePolicy::STRICT,
+            crate::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            let token = crate::CancellationToken::new();
+            let split = || upper.intersection_topology(&lower);
+            let attempt = crate::evaluate_with_cancellable_budget(
+                policy,
+                crate::WorkBudget::UNLIMITED,
+                &token,
+                || {
+                    let result =
+                        crate::storage::interrupt_workspace(1, 1, Some(token.clone()), split);
+                    assert_eq!(
+                        result.unwrap_err(),
+                        ExactCurveError::blocked_unattributed(
+                            CurveOperation2::Arrangement,
+                            UncertaintyReason::BudgetExhausted
+                        )
+                    );
+                },
+            );
+            assert_eq!(
+                attempt.result.unwrap_err().kind(),
+                crate::WorkKind::Cancellation
+            );
+            let retry = crate::evaluate_under(policy, split)
+                .certified()
+                .unwrap()
+                .unwrap();
+            assert!(retry.result().is_disjoint());
+            assert_eq!((retry.first().len(), retry.second().len()), (2, 1));
+        }
+    }
+
+    /// Refuse the grouping table, a first cut and the ordered split list.
+    /// No partial output escapes. A retry splits only the first edge.
+    #[test]
+    fn path_cut_storage_retry() {
+        let path = upper_path();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let split = || {
+                split_path(
+                    &path,
+                    std::iter::once((0, 0, CurveParameter2::from(r!(1 / 2)))),
+                    &policy,
+                )
+            };
+            for (slots, skip) in [(2, 0), (1, 0), (2, 1)] {
+                assert_eq!(
+                    with_refused_workspace(slots, skip, split).unwrap_err(),
+                    ExactCurveError::blocked_unattributed(
+                        CurveOperation2::Arrangement,
+                        UncertaintyReason::StorageUnavailable
+                    )
+                );
+            }
+            let parts = split().unwrap();
+            assert_eq!(parts.len(), 2);
+            let [left, right] = parts[0].curves() else {
+                panic!("two halves")
+            };
+            assert_eq!(left.end().coordinates(), Some(&point(0, 3)));
+            assert_eq!(right.start().coordinates(), Some(&point(0, 3)));
+            assert_eq!(parts[1].curves(), &path.curves()[1..]);
+        }
+    }
 }

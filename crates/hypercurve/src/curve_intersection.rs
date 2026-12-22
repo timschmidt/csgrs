@@ -1465,7 +1465,7 @@ fn prepare_rational_pairs(
 
 /// Attribute an unresolved pair decision to both operands. Check the
 /// shared budget even on a shortcut that used no additional predicates.
-fn pair_decision<T>(
+pub(crate) fn pair_decision<T>(
     first: &Curve2,
     second: &Curve2,
     result: Classification<T>,

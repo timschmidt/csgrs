@@ -105,8 +105,9 @@ fn orientation_keeps_selected_boolean_boundaries() {
     assert!(path.start().coordinates().is_none());
 }
 
-/// Crossings, retraced edges, pinches and an open chain cannot receive a simple-loop
-/// orientation. A subsequent counterclockwise square still admits a winding proof.
+/// Crossings, retraced edges and pinches block classification in either
+/// direction. An open chain fails construction. A subsequent counterclockwise
+/// square still admits a winding proof.
 #[test]
 fn orientation_does_not_normalize_away_invalid_path_topology() {
     for points in [
@@ -115,17 +116,29 @@ fn orientation_does_not_normalize_away_invalid_path_topology() {
         vec![(0, 0), (2, 0), (1, 0)],
         vec![(0, 0), (2, 0), (2, 2), (0, 0), (-2, 0), (-2, -2)],
     ] {
-        assert!(
-            polygon(&points).simple_loop_orientation().is_err(),
-            "{points:?}"
-        );
+        let path = polygon(&points);
+        for traversal in [path.clone(), path.reversed().unwrap()] {
+            for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+                let result = evaluate_under(policy, || traversal.simple_loop_orientation());
+                let error = result.certified().unwrap().unwrap_err();
+                assert!(
+                    matches!(&error, ExactCurveError::Blocked(b)
+                        if b.operation() == CurveOperation2::Classification
+                        && b.family() == Some(CurveFamily2::Line)
+                        && b.counterpart_family().is_none()
+                        && b.reason() == UncertaintyReason::Unsupported),
+                    "{points:?} {error:?}"
+                );
+            }
+        }
     }
     let open = CurvePath2::try_new(vec![line(p(0, 0), p(1, 1))]).unwrap();
     assert!(matches!(
         open.simple_loop_orientation(),
         Err(ExactCurveError::Invalid {
+            operation: CurveOperation2::Construction,
+            family: Some(CurveFamily2::Line),
             cause: CurveError::OpenCurvePath,
-            ..
         })
     ));
     // A failed proof cannot poison a later valid query.

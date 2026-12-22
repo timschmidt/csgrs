@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercurve path intersection failures (2026-12-22)
+
+`CurvePath2::intersect_path` and `CurvePath2::intersection_topology`
+use bounding boxes to skip separated pairs when there is more than
+one pair. An undecided box still allows exact intersection. A resource
+failure while computing a box now stops the query. Preserve the
+reported operation and curve family, which can identify a nested
+operation such as `NativeTopology`.
+
+Both calls check for denied work before returning a result, even
+when all pairs were filtered out. A refused vector reservation for
+grouping cuts or listing split records gives an `Arrangement` blocker
+with `StorageUnavailable`. Retry either operation on the original
+paths after restoring resources. A blocked call establishes neither
+disjointness nor a partial split.
+
 ## HyperBREP wire contact diagnostics (2026-12-22)
 
 During face validation, a known contact away from the required

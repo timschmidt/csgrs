@@ -2,6 +2,11 @@
 
 ## [0.4.0] - Unreleased
 
+- Path intersections keep candidates with undecided bounds and
+  propagate resource refusals from either bound. Even an empty
+  report checks for denied work. Refused storage for grouping
+  cuts or listing split records now blocks arrangement.
+
 - Mapped polynomial points stop substituting older maps once both
   query polynomials are constant and their grids are normalized.
   Each original denominator still needs a sign check. Bounding a
