@@ -840,20 +840,14 @@ pub(super) fn transform_vector_curve(
     curve: &Curve3,
     transform: &Matrix4,
 ) -> Result<Curve3, GeometryError> {
-    let Curve3ExactData::RationalBezier {
-        control_points,
-        weights,
-    } = curve.exact_data()
-    else {
-        return Err(GeometryError::UnsupportedTransform);
-    };
-    Curve3::rational_bezier(
-        control_points
-            .into_iter()
-            .map(|point| Point3::from(transform.transform_direction3(&Vector3::from(point))))
-            .collect(),
-        weights,
-    )
+    let net = curve
+        .rational_bezier_geometry()
+        .ok_or(GeometryError::UnsupportedTransform)?;
+    let points =
+        crate::reservation::geometry_table(net.control_points.iter().map(|point| {
+            Point3::from(transform.transform_direction3(&Vector3::from(point.clone())))
+        }))?;
+    Curve3::rational_bezier(points, crate::reservation::copy_slice(net.weights)?)
 }
 
 /// Check a two-column wall against translations of one positive-weight

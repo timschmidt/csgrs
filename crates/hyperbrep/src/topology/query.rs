@@ -2126,22 +2126,22 @@ impl CertifiedCurveSweepShell {
     /// field. Unrecognized coordinates retain their exact expressions.
     /// Equal controls with unchanged weights preserve the full unit chart.
     /// Recheck line joins with the same traversal and fill rule.
+    /// An arc requires a checked copy of the entire original contour.
+    /// Propagate a refused copy without retrying a partial section.
     fn reduced_for_classification(&self) -> Result<Self, GeometryError> {
         use crate::reservation::reserved_geometry_buffer;
 
         use super::compact_sweep_coordinate as reduce;
         let reduce_path = |path: &Curve3| -> Result<Curve3, GeometryError> {
-            let Curve3ExactData::RationalBezier {
-                mut control_points,
-                weights,
-            } = path.exact_data()
-            else {
+            let Some(net) = path.rational_bezier_geometry() else {
                 return Ok(path.clone());
             };
-            for control in &mut control_points {
-                *control = Point3::new(reduce(&control.x), reduce(&control.y), reduce(&control.z));
-            }
-            Curve3::rational_bezier(control_points, weights)
+            let controls = crate::reservation::geometry_table(
+                net.control_points
+                    .iter()
+                    .map(|p| Point3::new(reduce(&p.x), reduce(&p.y), reduce(&p.z))),
+            )?;
+            Curve3::rational_bezier(controls, crate::reservation::copy_slice(net.weights)?)
         };
 
         let reduce_contour = |contour: &Contour2| -> Result<Contour2, GeometryError> {
@@ -2149,7 +2149,8 @@ impl CertifiedCurveSweepShell {
             let mut lines = reserved_geometry_buffer(contour.segments().len())?;
             for edge in contour.segments() {
                 let Segment2::Line(_) = edge else {
-                    return Ok(contour.clone());
+                    drop(lines);
+                    return resolve_planar_classification(contour.try_clone());
                 };
                 lines.push(Segment2::Line(LineSeg2::try_new(
                     vertex(edge.start()),
@@ -2269,4 +2270,66 @@ fn monotone_sweep_section(
     let profile_point =
         project_point_to_plane_frame(point, &path_point, u, v).map_err(build_error_geometry)?;
     Ok(Some((lower_order, upper_order, profile_point.into())))
+}
+
+/// Exercise the reduced-query fallback directly, including the defensive
+/// arc branch. This synthetic section does not assert sweep admission for
+/// circular walls. No line prefix may replace the semicircle.
+#[cfg(test)]
+#[test]
+fn transform_storage_reduced_section() {
+    use crate::reservation::with_refused_layout;
+    let a = CurvePoint2::from_values(-1, 0);
+    let b = CurvePoint2::from_values(1, 0);
+    let profile = Contour2::try_new_with_fill_rule(
+        vec![
+            Segment2::Line(LineSeg2::try_new(a.clone(), b.clone()).unwrap()),
+            Segment2::Arc(
+                CircularArc2::try_from_center(b, a, CurvePoint2::from_values(0, 0), true).unwrap(),
+            ),
+        ],
+        hypercurve::FillRule::EvenOdd,
+    )
+    .unwrap();
+    let axis = |x: i32, y: i32| {
+        Curve3::rational_bezier(
+            vec![Point3::new(x.into(), y.into(), 0.into()); 3],
+            vec![Real::one(); 3],
+        )
+        .unwrap()
+    };
+    let sweep = CertifiedCurveSweepShell {
+        profile,
+        holes: Vec::new(),
+        path: Curve3::rational_bezier(
+            [0, 1, 4]
+                .map(|z| Point3::new(0.into(), 0.into(), z.into()))
+                .to_vec(),
+            vec![Real::one(); 3],
+        )
+        .unwrap(),
+        u_path: axis(1, 0),
+        v_path: axis(0, 1),
+        area_scale_integral: Real::one(),
+        progress: SweepProgress::Monotone,
+    };
+    let retry = || sweep.reduced_for_classification();
+    let exhausted = GeometryError::Numeric(hyperreal::Problem::Exhausted);
+    for skip in 0..3 {
+        assert_eq!(
+            with_refused_layout::<Point3, _>(Some(3), skip, retry).unwrap_err(),
+            exhausted
+        );
+        assert_eq!(
+            with_refused_layout::<Real, _>(Some(3), skip, retry).unwrap_err(),
+            exhausted
+        );
+    }
+    let section = retry().unwrap();
+    assert_eq!(section.profile.fill_rule(), hypercurve::FillRule::EvenOdd);
+    assert_eq!(section.profile.segments(), sweep.profile.segments());
+    assert_eq!(
+        section.path.end().unwrap(),
+        Point3::new(0.into(), 0.into(), 4.into())
+    );
 }

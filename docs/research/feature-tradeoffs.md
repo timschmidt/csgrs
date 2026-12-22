@@ -14,6 +14,73 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Model transform storage and sweep evidence (22 December 2026)
+
+Keep [checked arena transport](rustdoc-audit.md#model-transform-storage-and-sweep-evidence-22-december-2026).
+The parent aborted on selected allocation refusals. Failed table
+reservations now return typed errors and leave the source reusable.
+The optimized Linux x86-64 comparison against `08c91ef9b` matched
+certified results, native bytes and predicate counts across 50
+model and map combinations under both enclosing policies.
+
+Savings in allocation calls and bytes were the same on first
+and repeated transforms. Peak and retained growth count live
+requested bytes relative to entry, with the result still alive.
+These measurements exclude allocator overhead and RSS.
+
+| Workload | Calls | Requested | Peak | Retained |
+| --- | ---: | ---: | ---: | ---: |
+| Sphere | 0 | 16,128 | 16,128 | 16,128 |
+| Cylinder or frustum under a similarity | 3 | 16,944 | 16,176 | 16,176 |
+| Axially stretched cylinder with or without reflection | 58 | 31,552 | 30,784 | 16,176 |
+| Torus | 5 | 18,304 | 16,128 | 16,128 |
+| Polygon or path prism, curve sweep | 7 | 18,552 | 16,280 | 16,280 |
+| Loft | 7 | 19,192 | 16,920 | 16,920 |
+| Cavity | 7 | 18,536 | 16,264 | 16,264 |
+| Polygon, contour or path revolution | 8 | 21,296 | 16,272 | 16,272 |
+
+Including input construction left all 100 observed stack peaks
+unchanged. On a worker given an existing model, the first version
+added up to 512 bytes. Separating final arena publication from
+carrier and proof transport reduced every observed peak by
+1,328–4,576 bytes against the parent. These are fixture measurements
+with a 2 MiB stack.
+
+Net Rust source grew by 553 lines including tests and documentation.
+The four optimized probes lost 18,628–18,668 text bytes, 3,822
+disassembled instructions and 26,192–26,544 file bytes each.
+The directly linked kernel and similarity benchmarks gained 20,560
+and 20,556 text bytes respectively, each adding 3,487 instructions
+and 18,592 file bytes. These are development executables. No shipped
+image was measured.
+
+Four and twelve alternating pairs of 32 warm transforms with drop
+gave median changes across the 100 policy rows of −4.01% and −4.04%.
+The longer series ranged from −14.54% to +5.52%. Its two slower
+rows were reflected spheres in the second policy position. With
+512 samples per process, both maps and policies took 6.59–7.67%
+less time. Changing policy order on that longer loop also favored
+the candidate. Keep the short-run discrepancy open.
+
+All 64 kernel checksums and nine similarity outcomes and receipts
+matched. Similarity allocation counts and requested bytes fell in
+every case. Concurrent direct runs during validation had kernel
+median changes of −36.15% and +0.96% and similarity changes of
++0.76% and +0.82%. With less load, exchanging cores gave +0.59%
+and +0.38% for kernel and +0.28% and +0.69% for similarity.
+NURBS patch construction in the full kernel benchmark was
+13.74–14.60% slower in this pair. Running the patch loops
+alone on one CPU gave a 1.30% lower median for NURBS and a
+0.51% lower median for rational Bézier. Both full Cargo benchmark
+runs also gave lower NURBS times (−0.61% and −1.26%).
+Cargo's two extra chordal cases brought the kernel total to 66.
+All matched, with median changes of −0.15% and +0.19%. Similarity
+medians changed by −0.60% and −0.19%.
+The Cargo kernel and similarity executables grew by 18,640 and
+18,600 file bytes respectively. Retain the explicit failure and
+retry contract. Recheck the timing variability at phase close
+before drawing conclusions about speed.
+
 ### Shell storage and contour orientation (22 December 2026)
 
 Keep [checked shell construction](rustdoc-audit.md#shell-storage-and-contour-orientation-22-december-2026)

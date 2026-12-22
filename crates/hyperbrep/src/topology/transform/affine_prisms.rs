@@ -1,6 +1,16 @@
 //! Exact representation transport for cylinder walls of affine prism images.
 use super::*;
 
+/// Replacement supports in source order and the solid slots whose
+/// cylinder and revolution proofs no longer describe those supports.
+/// All incidence, curves and other certificates remain in the source.
+pub(super) struct PrismConversion {
+    /// Every original cylinder becomes an extrusion in its existing slot.
+    pub(super) surfaces: Vec<Surface>,
+    /// One entry per solid, including those with no cylindrical faces.
+    pub(super) converted: Vec<bool>,
+}
+
 impl ArenaModel {
     /// Express trimmed cylinder walls as extrusions before retrying an affine
     /// transform. Every solid using a cylindrical face needs a prism proof.
@@ -8,9 +18,8 @@ impl ArenaModel {
     /// surface, including distant periodic lifts. A cylinder without boundary
     /// uses has no such interval and returns an unsupported-transform error.
     /// Transport of the resulting profile and other carriers must still succeed.
-    pub(super) fn cylinder_prisms_as_extrusions(&self) -> Result<Self, GeometryError> {
-        let mut model = self.clone();
-        let data = Arc::make_mut(&mut model.data);
+    pub(super) fn cylinder_prisms_as_extrusions(&self) -> Result<PrismConversion, GeometryError> {
+        let mut converted = reserved_geometry_buffer(self.data.solids.len())?;
         for (index, solid) in self.data.solids.iter().enumerate() {
             let has_cylinder = std::iter::once(solid.outer)
                 .chain(solid.voids.iter().copied())
@@ -19,15 +28,17 @@ impl ArenaModel {
                     self.data.surfaces[self.data.faces[face.index()].surface.index()].kind()
                         == SurfaceKind::Cylinder
                 });
-            if has_cylinder {
-                if self.data.certified_prisms[index].is_none() {
-                    return Err(GeometryError::UnsupportedTransform);
-                }
-                data.certified_cylinders[index] = None;
-                data.certified_revolutions[index] = None;
+            if has_cylinder && self.data.certified_prisms[index].is_none() {
+                return Err(GeometryError::UnsupportedTransform);
             }
+            converted.push(has_cylinder);
         }
+        let mut surfaces = reserved_geometry_buffer(self.data.surfaces.len())?;
         for (index, surface) in self.data.surfaces.iter().enumerate() {
+            if surface.kind() != SurfaceKind::Cylinder {
+                surfaces.push(surface.clone());
+                continue;
+            }
             let SurfaceExactData::Cylinder {
                 origin,
                 x,
@@ -36,7 +47,7 @@ impl ArenaModel {
                 radius,
             } = surface.exact_data()
             else {
-                continue;
+                return Err(GeometryError::UnsupportedTransform);
             };
             let mut limits: Option<(Real, Real)> = None;
             for face in &self.data.faces {
@@ -78,8 +89,11 @@ impl ArenaModel {
             // S(u,v) = origin + radius*(x*cos(u)+y*sin(u)) + axis*v
             // is unchanged on every complete trim image and has the same
             // oriented normal. No pcurve or edge correspondence is refitted.
-            data.surfaces[index] = Surface::extrusion(profile, axis)?;
+            surfaces.push(Surface::extrusion(profile, axis)?);
         }
-        Ok(model)
+        Ok(PrismConversion {
+            surfaces,
+            converted,
+        })
     }
 }

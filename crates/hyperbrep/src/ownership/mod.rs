@@ -104,8 +104,12 @@ impl Model {
     }
 
     /// Apply a supported invertible affine map to the entire revision.
-    /// Rebuilding a carrier or transporting a chart can fail. The original
-    /// revision stays available on failure.
+    /// A reflection reverses wire traversal. A cylinder can follow a
+    /// nonsimilarity only where the prism conversion and all affected
+    /// carriers support it. Refused topology or proof tables report
+    /// numeric exhaustion. A refused native contour copy keeps its
+    /// planar storage diagnostic. Retry from this unchanged revision.
+    /// These checks do not impose a total memory limit.
     pub fn transformed(&self, transform: &Matrix4) -> Result<Self, GeometryError> {
         self.inner.transformed(transform).map(Self::from_arena)
     }

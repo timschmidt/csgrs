@@ -252,6 +252,20 @@ mod tests {
                 )))
             ));
             let sheet = run().unwrap();
+            // Bind the selected endpoint to its transported source
+            // after a refusal of the lazy curve-identity index.
+            let map = crate::Matrix4::affine_translation([1.into(), 2.into(), 3.into()]);
+            let transform = || sheet.transformed(&map);
+            assert_eq!(
+                crate::reservation::with_refused_reservation::<(usize, usize), _>(0, transform)
+                    .unwrap_err(),
+                GeometryError::Numeric(hyperreal::Problem::Exhausted)
+            );
+            let moved = transform().unwrap();
+            assert!(moved.model().vertices().any(|vertex| {
+                vertex.point().try_coordinates().is_none()
+                    && vertex.point().curve_source().is_some()
+            }));
             let json = sheet.model().to_json().unwrap();
             let model = crate::RawModel::from_json(&json, &crate::ArchiveLimits::default())
                 .unwrap()

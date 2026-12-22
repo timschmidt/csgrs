@@ -1,8 +1,7 @@
 //! Stage exact geometry and incidence in dependency order, then publish an immutable revision.
 
 use crate::reservation::{
-    collect_geometry, push_geometry, reserve_geometry_slot, reserved_geometry_buffer,
-    reserved_geometry_set,
+    collect_geometry, push_geometry, reserve_geometry_slot, reserved_geometry_set,
 };
 use crate::topology::*;
 
@@ -15,9 +14,7 @@ fn storage_report(error: GeometryError) -> ValidationReport {
 /// Materialize a fixed table after checking the entire output layout.
 /// The iterator supplies exactly one record per slot in arena order.
 fn commit_table<T>(records: impl ExactSizeIterator<Item = T>) -> Result<Vec<T>, ValidationReport> {
-    let mut values = reserved_geometry_buffer(records.len()).map_err(storage_report)?;
-    values.extend(records);
-    Ok(values)
+    crate::reservation::geometry_table(records).map_err(storage_report)
 }
 
 /// Remove the optional staging layer only after the complete orphan

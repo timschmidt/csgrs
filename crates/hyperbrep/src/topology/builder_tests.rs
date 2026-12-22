@@ -834,6 +834,8 @@ fn builder_manifold_storage_retry() {
 /// Refuse a borrowed proof before claiming any shell. Neither a full
 /// transfer nor a selection with duplicate requests may publish this
 /// solid. Retry both from the same source and replay the result.
+/// Refuse the same proof during translation and verify its measure
+/// in the new frame before and after revalidation.
 fn refuse_proof<T>(source: &ArenaModel, id: SolidId, skip: usize, volume: Real) {
     let archive = source.to_json().unwrap();
     for selected in [false, true] {
@@ -865,6 +867,19 @@ fn refuse_proof<T>(source: &ArenaModel, id: SolidId, skip: usize, volume: Real) 
         exact(model.solid_volume(id).unwrap(), volume.clone());
         assert_eq!(model.to_json().unwrap(), archive);
     }
+    let shift = Matrix4::affine_translation([4.into(), 0.into(), 0.into()]);
+    let run = || source.transformed(&shift);
+    assert_eq!(
+        crate::reservation::with_refused_reservation::<T, _>(skip, run).unwrap_err(),
+        GeometryError::Numeric(hyperreal::Problem::Exhausted)
+    );
+    assert_eq!(source.to_json().unwrap(), archive);
+    let moved = run().unwrap();
+    exact(moved.solid_volume(id).unwrap(), volume.clone());
+    exact(
+        moved.revalidated().unwrap().solid_volume(id).unwrap(),
+        volume,
+    );
 }
 
 /// Refuse the admission proof before assigning either shell. Reuse

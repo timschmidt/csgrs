@@ -28,6 +28,19 @@ pub(crate) fn reserved_geometry_set<T: Eq + std::hash::Hash>(
     Ok(set)
 }
 
+/// An impossible array of key-value pairs is out of range. Failure
+/// to reserve buckets for `count` pairs, including overhead, is exhaustion.
+pub(crate) fn reserved_geometry_map<K: Eq + std::hash::Hash, V>(
+    count: usize,
+) -> GeometryResult<std::collections::HashMap<K, V>> {
+    check_layout::<(K, V)>(count)?;
+    let mut table = std::collections::HashMap::new();
+    table
+        .try_reserve(count)
+        .map_err(|_| GeometryError::Numeric(hyperreal::Problem::Exhausted))?;
+    Ok(table)
+}
+
 /// Look up an incidence record, reserving room before a new key
 /// can grow the table. At capacity an existing entry still needs no
 /// allocation. The minimum layout covers entries, excluding buckets.
@@ -64,6 +77,16 @@ pub(crate) fn collect_geometry<T, E: From<GeometryError>>(
     for record in records {
         push_geometry(&mut values, record?)?;
     }
+    Ok(values)
+}
+
+/// Check a fixed table's exact length before materializing any slot.
+/// The iterator yields one infallible record per position.
+pub(crate) fn geometry_table<T>(
+    records: impl ExactSizeIterator<Item = T>,
+) -> GeometryResult<Vec<T>> {
+    let mut values = reserved_geometry_buffer(records.len())?;
+    values.extend(records);
     Ok(values)
 }
 

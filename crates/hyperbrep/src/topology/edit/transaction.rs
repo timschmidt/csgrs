@@ -10,7 +10,10 @@ impl ArenaEdit {
     fn refresh_chart_owners(&mut self) -> Result<(), EditError> {
         let invalid = |error| EditError::Validation(single_validation_error(error));
         let data = Arc::make_mut(&mut self.staged.data);
-        let mut seen = vec![false; data.edge_uses.len()];
+        let mut seen = crate::reservation::reserved_geometry_buffer(
+            data.edge_uses.len().max(data.wires.len()),
+        )?;
+        seen.resize(data.edge_uses.len(), false);
         for (index, wire) in data.wires.iter().enumerate() {
             for &item in &wire.edge_uses {
                 if std::mem::replace(&mut seen[item.index()], true) {

@@ -118,13 +118,16 @@ fn torus(s: &CertifiedTorusShell) -> GeometryResult<CertifiedTorusShell> {
     })
 }
 
-/// A native contour owns its segments. A curved profile shares its
-/// immutable path. Preserve the original planar storage diagnostic.
-fn meridian(boundary: &CertifiedRevolutionBoundary) -> GeometryResult<CertifiedRevolutionBoundary> {
-    use CertifiedRevolutionBoundary::*;
-    match boundary {
-        Native(profile) => resolve_planar_classification(profile.try_clone()).map(Native),
-        Curved(path) => Ok(Curved(path.clone())),
+impl CertifiedRevolutionBoundary {
+    /// A native contour owns its segments. A curved profile shares its
+    /// immutable path. Preserve the original planar storage diagnostic.
+    pub(in crate::topology) fn copy_meridian(&self) -> GeometryResult<Self> {
+        match self {
+            Self::Native(profile) => {
+                resolve_planar_classification(profile.try_clone()).map(Self::Native)
+            }
+            Self::Curved(path) => Ok(Self::Curved(path.clone())),
+        }
     }
 }
 
@@ -134,21 +137,21 @@ fn revolution(s: &CertifiedRevolutionShell) -> GeometryResult<CertifiedRevolutio
     Ok(CertifiedRevolutionShell {
         axis_origin: s.axis_origin.clone(),
         axis: s.axis.clone(),
-        profile: meridian(&s.profile)?,
-        voids: collect_geometry(s.voids.iter().map(meridian))?,
+        profile: s.profile.copy_meridian()?,
+        voids: collect_geometry(
+            s.voids
+                .iter()
+                .map(CertifiedRevolutionBoundary::copy_meridian),
+        )?,
     })
 }
 
-/// Preserve span order and the vertex pairing used to interpolate
-/// convex sections. A homothetic span retains its original contour.
-fn loft(s: &CertifiedLoftShell) -> GeometryResult<CertifiedLoftShell> {
-    use CertifiedLoftInterpolation::*;
-    Ok(CertifiedLoftShell {
-        origin: s.origin.clone(),
-        u: s.u.clone(),
-        v: s.v.clone(),
-        height_axis: s.height_axis.clone(),
-        spans: collect_geometry(s.spans.iter().map(|span| {
+impl CertifiedLoftShell {
+    /// Preserve span order and the vertex pairing used to interpolate
+    /// convex sections. A homothetic span retains its original contour.
+    pub(in crate::topology) fn copy_spans(&self) -> GeometryResult<Vec<CertifiedLoftSpan>> {
+        use CertifiedLoftInterpolation::*;
+        collect_geometry(self.spans.iter().map(|span| {
             Ok::<_, GeometryError>(CertifiedLoftSpan {
                 start: span.start.clone(),
                 end: span.end.clone(),
@@ -168,9 +171,32 @@ fn loft(s: &CertifiedLoftShell) -> GeometryResult<CertifiedLoftShell> {
                     },
                 },
             })
-        }))?,
+        }))
+    }
+}
+
+/// A transfer preserves both the section coordinates and the spatial frame.
+fn loft(s: &CertifiedLoftShell) -> GeometryResult<CertifiedLoftShell> {
+    Ok(CertifiedLoftShell {
+        origin: s.origin.clone(),
+        u: s.u.clone(),
+        v: s.v.clone(),
+        height_axis: s.height_axis.clone(),
+        spans: s.copy_spans()?,
         parameter_volume: s.parameter_volume.clone(),
     })
+}
+
+impl CertifiedCurveSweepShell {
+    /// Keep the holes in section order. Each contour owns its segments
+    /// and retains its fill and incidence evidence.
+    pub(in crate::topology) fn copy_holes(&self) -> GeometryResult<Vec<Contour2>> {
+        collect_geometry(
+            self.holes
+                .iter()
+                .map(|hole| resolve_planar_classification(hole.try_clone())),
+        )
+    }
 }
 
 /// Keep the moving frame and its progress proof together with the
@@ -178,11 +204,7 @@ fn loft(s: &CertifiedLoftShell) -> GeometryResult<CertifiedLoftShell> {
 fn sweep(s: &CertifiedCurveSweepShell) -> GeometryResult<CertifiedCurveSweepShell> {
     Ok(CertifiedCurveSweepShell {
         profile: resolve_planar_classification(s.profile.try_clone())?,
-        holes: collect_geometry(
-            s.holes
-                .iter()
-                .map(|hole| resolve_planar_classification(hole.try_clone())),
-        )?,
+        holes: s.copy_holes()?,
         path: s.path.clone(),
         u_path: s.u_path.clone(),
         v_path: s.v_path.clone(),
@@ -191,19 +213,26 @@ fn sweep(s: &CertifiedCurveSweepShell) -> GeometryResult<CertifiedCurveSweepShel
     })
 }
 
-/// An explicit path profile needs a hole list. A normalized region
-/// already shares the complete boundary and its fill evidence.
-fn prism(s: &CertifiedPrismShell) -> GeometryResult<CertifiedPrismShell> {
-    use CertifiedPrismProfile::*;
-    Ok(CertifiedPrismShell {
-        profile: match &s.profile {
+impl CertifiedPrismProfile {
+    /// An explicit path profile needs a hole list. A normalized region
+    /// already shares the complete boundary and its fill evidence.
+    pub(in crate::topology) fn copy_profile(&self) -> GeometryResult<Self> {
+        use CertifiedPrismProfile::*;
+        Ok(match self {
             Paths { outer, holes, area } => Paths {
                 outer: outer.clone(),
                 holes: copy_slice(holes)?,
                 area: area.clone(),
             },
-            CurveRegion { .. } => s.profile.clone(),
-        },
+            CurveRegion { .. } => self.clone(),
+        })
+    }
+}
+
+/// Copy the original frame, extrusion interval and footprint.
+fn prism(s: &CertifiedPrismShell) -> GeometryResult<CertifiedPrismShell> {
+    Ok(CertifiedPrismShell {
+        profile: s.profile.copy_profile()?,
         origin: s.origin.clone(),
         u: s.u.clone(),
         v: s.v.clone(),

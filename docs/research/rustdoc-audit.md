@@ -52900,24 +52900,99 @@ Local evidence branch `rustdoc-construction-shell-storage-20261222` at
 `ee3fe20d18f894741197e5f2ab0453f4d56b0f8c` retains `docs/evidence/2026-12-22-construction-shell-storage`
 (806 files, 156,998,602 bytes, digest `191cd01bb5eff896b3d867adbb9376e06a16b8f53eac398a96d1943919156474`).
 
+## Model transform storage and sweep evidence (22 December 2026)
+
+Reviewed P5, P6, P15, P17–P20 and P35–P37 at `08c91ef9b` for
+invertible affine maps of admitted HyperBREP models, staged chart
+ownership and the reduced sweep classification path. The original
+19 focused tests passed. Four new refusal fixtures first failed in
+incidence, charts, proof slots and sweep holes. A second round
+exposed unchecked frame and classification controls and a missing
+test hook for the selected curve index. That index already used
+fallible bucket reservation in the intermediate implementation.
+
+Reviewed the changed paths across thirteen files. Whole-model
+transport checks arena tables, nested incidence, chart variants,
+solid evidence and empty cache slots before publication. Selected
+vertices use a lazy source index with the last identical handle
+winning as before. A selected external curve retains its own
+transform. Reflection reverses wire traversal. Cylinder and cone
+chart heights scale only on the applicable surfaces. A cylinder
+prism under a certified nonsimilarity now stages replacement
+supports and a solid mask, avoiding a full model copy. It drops
+only the affected cylinder and revolution proofs. Scale uncertainty
+does not authorize a conversion.
+
+Reviewed the complete new family-specific transport module in
+`crates/hyperbrep/src/topology/transform/proofs.rs` and its
+callers in `crates/hyperbrep/src/topology/transform.rs`. Shared copy
+routines preserve ordered loft spans, profile holes and native
+contour diagnostics across transfer and transform. Sweep frame
+and reduction paths borrow the rational control net. A circular
+edge in the defensive classification fallback requires copying
+the complete source contour with its fill rule. The synthetic
+arc fixture exercises that branch without claiming admission
+of circular sweep walls.
+
+Seven new tests and extensions to selected patch and proof
+fixtures exercise refusal, retry, staging, source identity and
+exact results. In separate processes, 38 targeted allocation
+refusals aborted the parent. On the retained build 72 selected
+requests under each enclosing policy produced 132 numeric
+exhaustions and 12 planar storage failures in total. Retrying on
+the same source reproduced the expected native bytes. These are
+selected sites, with different allocation sequences between
+builds. Scalar work, shared allocations, other owned geometry
+exports and edit-time copy-on-write still need separate review.
+
+[Resource comparisons](feature-tradeoffs.md#model-transform-storage-and-sweep-evidence-22-december-2026)
+cover 50 model and map combinations under `STRICT` and
+`APPROXIMATE_512`. Transform decisions remain strict. All cases
+completed with certification and matched the parent's native bytes
+and recorded predicate counts. The probe checked exact volumes
+against determinant scaling, face and cavity counts and two uses
+per edge. The chart tests also check native replay. These fixtures
+do not establish universal affine closure.
+
+Passed 648 unit tests in debug and release, 738 release integration
+cases in 87 targets, 66 debug integration cases, 191 focused cases
+without defaults, 149 WASI cases, nine doctests and 81 downstream
+I/O cases. Checked formatting, Clippy with warnings denied, links,
+fields, public and private docs and 648 expanded tests. All 404
+public derived methods rendered. The private check found 61
+compiler equality checks among 870 derived methods that still
+require the separately verified companion. A final wording change
+to the map layout documentation passed a focused 17-test run,
+formatting, Clippy, declaration comparison and private Rustdoc checks.
+
+Of 352 declarations in the changed files, 342 have literal prose
+and ten modules use file docs. The repository inventory found
+99,222 of 100,972 literal declarations and all 1,247 block locals.
+The 1,747 external module paths resolve to 1,443 documented files.
+Three further modules include README text. Full workflows were
+waived. The line-by-line and generated API audit remains open.
+
+Local evidence branch `rustdoc-model-transform-storage-20261222` at
+`b4cfc07a828b8b4234654376207b047e48f01238` retains `docs/evidence/2026-12-22-model-transform-storage`
+(580 files, 88,071,873 bytes, digest `bf99dd48700cb069a318ae7881ea7833063b4b04479d637187e6b064990178fe`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
 Check private and generated bindings separately from the named item
 inventory.
 Review the extra scalar allocations during mixed face partition.
-Check native contour copies in sweep classification fallback in
-`crates/hyperbrep/src/topology/query.rs` and in transformed sweep
-certificates. Review the remaining profile and span arrays for
+Review the remaining construction profile and span arrays for
 lofts, including failure precedence on incompatible sections.
 Check how a heavily shared edge affects
 many small shell queries over the same staging arena.
 Review infallible single-solid selection and cloning separately
-from fallible constructors. Follow whole-model transform allocations
-in `crates/hyperbrep/src/topology/transform.rs`, including chart
-variants, selected points, proof transport and topology copies. Separate
-construction from measurement and classification for the cylinder,
-frustum and torus timings.
+from fallible constructors. Review copy-on-write in staged edits,
+owned geometry exports in transform consumers and the cost of
+reflected spheres and spline patches across linked clients.
+Separate construction
+from measurement and classification for the cylinder, frustum
+and torus timings.
 Finish the line-by-line pass over embedded construction tests and
 check the cost of Sturm fallback as frame degree increases.
 Review fallback orientation diagnostics outside the certified ring
