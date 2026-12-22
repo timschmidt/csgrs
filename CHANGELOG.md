@@ -6,6 +6,9 @@ Changes since 0.20.1; versions 0.21 and 0.22 were not published. Caller-facing
 migrations, including changed serialized output, are listed in
 [docs/MIGRATIONS.md](docs/MIGRATIONS.md).
 
+- HyperBREP [surface partitions](docs/MIGRATIONS.md#hyperbrep-boundary-junction-loops-2026-12-22)
+  separate cuts that meet at the rim or at a boundary made by another cut.
+
 - HyperBREP [bridge cuts](docs/MIGRATIONS.md#hyperbrep-bridge-hole-preservation-2026-12-22)
   preserve untouched Bézier holes and report failed reservations during
   endpoint search, wire compaction and snapshot creation.

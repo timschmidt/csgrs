@@ -1133,3 +1133,111 @@ fn bridge_crossing_a_bezier_hole_fails_validation() {
     );
     assert_eq!(source.to_json().unwrap(), original);
 }
+
+/// Four plane sections form either an inscribed diamond, four two-piece
+/// cuts with the same image, or a smaller diamond wholly inside the sheet.
+/// Only the last is a hole and an enclosed face.
+#[test]
+fn retained_diamond_respects_rim_junctions() {
+    let (source, face) = crate::construction::planar_face(
+        &path(&[(0, 0), (8, 0), (8, 8), (0, 8)]),
+        &[],
+        p(0, 0, 0),
+        Vector3::x(),
+        Vector3::y(),
+    )
+    .unwrap();
+    let original = source.to_json().unwrap();
+    let plane = source
+        .surface(source.face(face).unwrap().surface())
+        .unwrap();
+    let rim = [(4, 0), (8, 4), (4, 8), (0, 4)];
+    let chain = [
+        (4, 0),
+        (6, 2),
+        (8, 4),
+        (6, 6),
+        (4, 8),
+        (2, 6),
+        (0, 4),
+        (2, 2),
+    ];
+    let inner = [(4, 2), (6, 4), (4, 6), (2, 4)];
+    for points in [&rim[..], &chain[..], &inner[..]] {
+        let enclosed = points == inner;
+        let mut pieces = points
+            .iter()
+            .zip(points.iter().cycle().skip(1))
+            .map(|(&(x, y), &(u, v))| {
+                let line = Curve3::line(p(x, y, 0), p(u, v, 0)).unwrap();
+                let wall = Surface::extrusion(line, Vector3::z()).unwrap();
+                let crate::SurfaceSurfaceIntersection::Curve(piece) =
+                    plane.intersect_surface(&wall).unwrap()
+                else {
+                    panic!("one bounded section per vertical wall")
+                };
+                *piece
+            })
+            .collect::<Vec<_>>();
+        let mut previous = None;
+        for reversed in [false, true] {
+            if reversed {
+                pieces.reverse();
+                for piece in &mut pieces {
+                    *piece = piece.reversed().unwrap();
+                }
+            }
+            let (cut, partition) = source
+                .split_face_by_surface_curves(face, &pieces, SurfaceIntersectionOperand::First)
+                .unwrap();
+            assert_eq!(partition.faces.len(), if enclosed { 2 } else { 5 });
+            assert_eq!(partition.traces.len(), points.len());
+            for trace in partition.traces {
+                let [split] = trace.splits.as_slice() else {
+                    panic!("one edit for each trace")
+                };
+                if enclosed {
+                    assert!(matches!(split, ArenaSurfaceCurveFaceSplit::LoopMember(_)));
+                } else if points == chain {
+                    assert!(matches!(split, ArenaSurfaceCurveFaceSplit::ChainMember(_)));
+                } else {
+                    assert!(matches!(split, ArenaSurfaceCurveFaceSplit::Open(_)));
+                }
+            }
+            let json = cut.to_json().unwrap();
+            assert_eq!(previous.get_or_insert_with(|| json.clone()), &json);
+            let replay = crate::persistence::ImportedModel::from_json(
+                &json,
+                &crate::ArchiveLimits::default(),
+            )
+            .unwrap()
+            .validate()
+            .unwrap();
+            assert_eq!(replay.to_json().unwrap(), json);
+            let center = partition
+                .faces
+                .iter()
+                .copied()
+                .find(|id| {
+                    replay.classify_point_on_face(*id, &p(4, 4, 0)).unwrap()
+                        == Classification::Decided(ContourPointLocation::Inside)
+                })
+                .unwrap();
+            for id in partition.faces {
+                let area = if enclosed {
+                    if id == center { 8 } else { 56 }
+                } else if id == center {
+                    32
+                } else {
+                    8
+                };
+                assert_eq!(replay.face_area(id).unwrap(), Real::from(area));
+                assert_eq!(
+                    replay.face(id).unwrap().inner().len(),
+                    usize::from(enclosed && id != center)
+                );
+            }
+        }
+    }
+    assert_eq!(source.to_json().unwrap(), original);
+}

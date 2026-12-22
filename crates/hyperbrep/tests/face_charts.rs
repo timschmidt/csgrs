@@ -673,3 +673,73 @@ fn generator_anchor_keeps_selected_cutter_endpoint() {
         }
     }
 }
+
+/// Diagonal cuts turn the corners of an interior square into boundary
+/// junctions. Each side must split its own triangular descendant. After
+/// replay each original triangle has areas four and twelve on its two sides.
+#[test]
+fn prior_diagonals_separate_the_sides_of_a_closed_square() {
+    use hyperbrep::{Surface, SurfaceIntersectionOperand, SurfaceSurfaceIntersection};
+    let sheet = builder::planar_face(
+        &chart_square(0, 8),
+        &[],
+        Point3::origin(),
+        Vector3::x(),
+        Vector3::y(),
+    )
+    .unwrap();
+    let source = sheet.faces().next().unwrap();
+    let plane = Surface::plane(Point3::origin(), Vector3::x(), Vector3::y()).unwrap();
+    let point = |(x, y): (i32, i32)| Point3::new(x.into(), y.into(), Real::zero());
+    let sections = [
+        ((2, 2), (6, 2)),
+        ((6, 2), (6, 6)),
+        ((6, 6), (2, 6)),
+        ((2, 6), (2, 2)),
+        ((0, 0), (8, 8)),
+        ((0, 8), (8, 0)),
+    ]
+    .map(|(a, b)| {
+        let wall =
+            Surface::extrusion(Curve3::line(point(a), point(b)).unwrap(), Vector3::z()).unwrap();
+        let SurfaceSurfaceIntersection::Curve(section) = plane.intersect_surface(&wall).unwrap()
+        else {
+            panic!("one bounded section per wall")
+        };
+        *section
+    });
+    let cut = source
+        .split_by_surface_curves(&sections, SurfaceIntersectionOperand::First)
+        .unwrap();
+    assert_eq!(cut.details().traces().len(), 6);
+    let mut sides = 0;
+    for trace in cut.details().traces().filter(|t| t.source_index() < 4) {
+        assert_eq!(trace.splits().len(), 1);
+        let step = trace.splits().next().unwrap();
+        assert!(step.open().is_some());
+        assert_eq!(
+            step.model().faces().count(),
+            step.source_model().faces().count() + 1
+        );
+        sides += 1;
+    }
+    assert_eq!(sides, 4);
+    let json = cut.model().to_json().unwrap();
+    let replay = RawModel::from_json(&json, &ArchiveLimits::default())
+        .unwrap()
+        .validate()
+        .unwrap();
+    assert_eq!(replay.to_json().unwrap(), json);
+    let mut small = 0;
+    assert_eq!(replay.faces().len(), 8);
+    for face in replay.faces() {
+        assert_eq!(face.inner().len(), 0);
+        let area = face.area().unwrap();
+        if area == Real::from(4) {
+            small += 1;
+        } else {
+            assert_eq!(area, Real::from(12));
+        }
+    }
+    assert_eq!(small, 4);
+}

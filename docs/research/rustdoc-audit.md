@@ -50165,6 +50165,74 @@ Local evidence branch `rustdoc-bridge-hole-preservation-20261222` at
 `ebb32b35b185c20126cf0beb3503730ca3b3ea7a` retains `docs/evidence/2026-12-22-bridge-hole-preservation`
 (77 files, 1,825,123 bytes, digest `6b71b16146be5d67cd1fcbd5ee625e18797025533af608bffa22aee250fa3182`).
 
+## Boundary junction loops (22 December 2026)
+
+At `24ecaa4c2`, reproduced the [diamond failure](#bridge-hole-preservation-22-december-2026).
+Reviewed the pcurve contact pass, both chain searches and the
+descendant selection in
+`crates/hyperbrep/src/topology/edit/partition.rs` against the interior
+precondition in `crates/hyperbrep/src/topology/edit/surface_loop.rs`.
+Checked the split records exposed in
+`crates/hyperbrep/src/ownership/changes.rs` and the new regression
+bodies in `crates/hyperbrep/src/topology/edit/boundary/tests.rs` and
+`crates/hyperbrep/tests/face_charts.rs`. These targeted checks address
+P4, P8–P10, P13–P20 and P35–P37.
+
+The retained sections come from intersecting a plane with vertical
+extrusions of line segments. The old closed walk matched spatial
+endpoints across boundaries that the open walk already respected.
+An interior loop then failed to find a containing face. The pair
+pass now records a shared endpoint on the source boundary as well
+as an endpoint meeting the interior of another cut. A piece with
+either junction stays available for a separate cut or open chain.
+Interior walks retain candidate order and use the chain itself to
+exclude previously visited pieces. The first unused spatial match
+still governs a walk at a branch. This check does not settle general
+branch selection or the ordering of mutually dependent cuts.
+
+On an eight-unit square, joining the four side midpoints leaves
+four corner triangles of area eight and a central diamond of area
+32. Each side had one open split. Subdividing each side at its
+midpoint produced chain members and the same five face areas.
+The smaller interior diamond produced loop members, a hole and
+areas eight and 56. The center selected the expected face after
+replay. Both directions yielded identical native bytes per case.
+All twelve archives validated in a separate process under the two
+ambient policies. The edit itself runs strict.
+
+The public test also crosses the sheet with both diagonals.
+They place the corners of the central four-unit square on new
+boundaries. The previous release build rejected the retained
+sections. All four sides now give separate open edits, each adding
+one face. Replay has four faces of area four and four of area
+twelve, all without holes. See the [cost record](feature-tradeoffs.md#boundary-junction-loops-22-december-2026)
+for the linked sizes and completed workload comparisons.
+
+Passed 85 focused all-feature library cases, 25 without defaults,
+52 WASI cases, nine doctests, 120 distinct HyperBREP release
+integration cases and six HyperBREP IO cases. The count includes
+the final 16 face chart cases once and excludes the ownership
+replay child. Formatting and all-feature library and test Clippy
+passed with the face chart target rechecked after adding its case.
+
+Public and private Rustdoc builds with warnings denied passed with
+all features and without defaults. Checks covered 427 and 399
+public pages, 1,636 and 1,607 fields and the all-feature derived
+methods on 502 private and 159 public pages. The test inventory
+included the 16 source paths missing from the library and all 474
+registered unit tests had prose after expansion. Only derived
+members lacked JSON prose (864 library, 868 test). The hidden test
+view still lacks descriptions on 60 equality field checks. Verified
+the supplemental descriptions separately.
+The first summary script referred to the previous scratch directory.
+Reran its assertions against this build. Private Rustdoc and link
+checks passed for the face chart test target. Expansion matched all
+16 of its registered tests to authored descriptions.
+
+Local evidence branch `rustdoc-boundary-junction-loops-20261222` at
+`1ba48580f5229f3151fde75626d5b7bf6510325d` retains `docs/evidence/2026-12-22-boundary-junction-loops`
+(80 files, 1,840,716 bytes, digest `0c98fecc6664149ab08051ce40adad340daf3586d770ad1c49fd0da52c1a489e`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -50180,7 +50248,7 @@ Beyond the two-hole revolution tests, check disconnected angular
 spans at a common profile level and shifted seams on curved meridians.
 Follow the remaining direct conversions to unresolved trims in
 `crates/hyperbrep/src/boolean_kernel.rs` through graph aggregation.
-Check the diamond probe and ambiguous continuations in the greedy
+Check ambiguous interior continuations in the greedy
 closed-chain walk in `crates/hyperbrep/src/topology/edit/partition.rs`.
 Review mixed branches through the open-chain adjacency filter and
 allocation of the remaining incidence tables, boundary paths and

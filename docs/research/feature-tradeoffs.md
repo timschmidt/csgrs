@@ -14,6 +14,25 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Boundary junction loops (22 December 2026)
+
+Keep the [boundary junction change](rustdoc-audit.md#boundary-junction-loops-22-december-2026).
+Against `24ecaa4c2`, both directions of the four-side and eight-piece
+rim cuts now complete under both ambient policies. A separate process
+validated all eight archives. The smaller interior diamond retained
+the same four archives and dispatch counts. Reusing the current
+chain to check prior membership saved two allocations and 40 requested
+bytes on each interior diamond. The linked development client grew
+624 bytes and the all-feature unit executable grew 35,032 bytes.
+
+The straight, crossing, two-bridge and three-bridge edits kept all
+16 archive and dispatch records. Their median times in microseconds
+changed from 382.76 to 378.80, 1,117.15 to 1,114.43, 605.14 to
+609.12 and 1,093.19 to 1,096.33. The preceding bridge study's
+sampling method applies. Timing varied substantially during concurrent builds,
+particularly in the last pair. Recheck bridge cost
+and linked size at the next release.
+
 ### Bridge hole preservation (22 December 2026)
 
 Keep the [bridge changes](rustdoc-audit.md#bridge-hole-preservation-22-december-2026).

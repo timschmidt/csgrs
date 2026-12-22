@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperBREP boundary junction loops (2026-12-22)
+
+A polygon of retained surface sections can divide several faces.
+`FaceRef::split_by_surface_curves` now keeps junctions on an existing
+rim or a crossing support out of the interior loop search. For
+example, a diamond joining the four side midpoints of a square
+creates four corner triangles and a central diamond. The edit
+previously returned `FaceSplitTraceNotInSingleRegion`.
+
+Use each trace's splits to distinguish individual cuts, open chain
+members and loop members. A simple diamond wholly inside one face
+still creates a hole and an enclosed face. The explicit
+`split_by_surface_curve_loop` operation still requires an interior
+loop. These rules do not select among arbitrary interior branches.
+
 ## HyperBREP bridge hole preservation (2026-12-22)
 
 `FaceRef::split_by_curves` and `FaceRef::split_by_surface_curves`

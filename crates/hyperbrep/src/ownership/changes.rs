@@ -1162,6 +1162,9 @@ impl FaceRef<'_> {
     /// Partition using the pcurves of the selected operand. Complete boundary
     /// overlaps retain a coverage proof. Interior traces may split singly or
     /// form an open chain, a closed loop or a boundary-component bridge.
+    /// A junction on the face boundary separates adjacent cuts even
+    /// when the traces together form a closed polygon. An interior loop
+    /// instead creates a hole and an enclosed face.
     /// Unresolved incidence, unsupported geometry and ambiguous attachment
     /// propagate through the edit error. Isolated contacts and incomplete
     /// reports do not certify boundary coverage. Refusal of either overlap

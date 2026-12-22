@@ -127,7 +127,7 @@ impl ArenaModel {
             let mut endpoint_adjacency =
                 vec![[Vec::<usize>::new(), Vec::<usize>::new()]; ordered.len()];
             let mut no_interior_contacts = vec![true; ordered.len()];
-            let mut endpoint_crossings = vec![[false; 2]; ordered.len()];
+            let mut boundary_junctions = vec![[false; 2]; ordered.len()];
             let materialized = ordered
                 .iter()
                 .map(|trace| trace.intersection.pcurve(operand).materialize())
@@ -194,10 +194,10 @@ impl ArenaModel {
                         no_interior_contacts[first_index] &= first_end.is_some();
                         no_interior_contacts[second_index] &= second_end.is_some();
                         if let (Some(end), None) = (first_end, second_end) {
-                            endpoint_crossings[first_index][end] = true;
+                            boundary_junctions[first_index][end] = true;
                         }
                         if let (None, Some(end)) = (first_end, second_end) {
-                            endpoint_crossings[second_index][end] = true;
+                            boundary_junctions[second_index][end] = true;
                         }
                         if let (Some(first_end), Some(second_end)) = (first_end, second_end) {
                             let uv = ordered[first_index]
@@ -222,9 +222,11 @@ impl ArenaModel {
                                 // Existing boundary junctions delimit separate
                                 // face edits; joining across one can merge
                                 // disconnected descendant material regions.
-                                Classification::Decided(
-                                    ContourPointLocation::Boundary | ContourPointLocation::Outside,
-                                ) => {}
+                                Classification::Decided(ContourPointLocation::Boundary) => {
+                                    boundary_junctions[first_index][first_end] = true;
+                                    boundary_junctions[second_index][second_end] = true;
+                                }
+                                Classification::Decided(ContourPointLocation::Outside) => {}
                                 Classification::Uncertain(reason) => {
                                     return Err(GeometryError::PlanarClassificationUnresolved(
                                         reason,
@@ -266,7 +268,7 @@ impl ArenaModel {
             let uncrossed = (0..ordered.len())
                 .filter(|index| split_parameters[*index].len() == 2)
                 .collect::<Vec<_>>();
-            let chains = closed_trace_chains(&ordered, &uncrossed)?;
+            let chains = closed_trace_chains(&ordered, &uncrossed, &boundary_junctions)?;
             let mut deferred = chains.iter().flatten().copied().collect::<Vec<_>>();
             let open_candidates = uncrossed
                 .iter()
@@ -276,7 +278,7 @@ impl ArenaModel {
             // A support cut through a junction creates a boundary before the
             // deferred chain runs. Keep that incidence: each side must attach
             // separately rather than span two descendant material regions.
-            for (sides, crossings) in endpoint_adjacency.iter_mut().zip(endpoint_crossings) {
+            for (sides, crossings) in endpoint_adjacency.iter_mut().zip(boundary_junctions) {
                 for (neighbors, crossed) in sides.iter_mut().zip(crossings) {
                     if crossed {
                         neighbors.clear();
@@ -1371,11 +1373,15 @@ fn open_trace_chains(adjacency: &[[Vec<usize>; 2]], candidates: &[usize]) -> Vec
     result
 }
 
-/// Closed chains among `candidates`, each joining every piece's end to the
-/// next piece's start or end exactly; pieces on no closed chain are left out.
+/// Walk exact spatial endpoints in candidate order. A loop edit must
+/// lie inside a descendant. Exclude pieces meeting an existing boundary
+/// or a cut that will become one before deferred chains run. They remain
+/// eligible for individual cuts and open chains. At other junctions the
+/// first unused match wins and loop validation can still reject the walk.
 fn closed_trace_chains(
     traces: &[OrderedSurfaceCurveTrace],
     candidates: &[usize],
+    boundary_junctions: &[[bool; 2]],
 ) -> Result<Vec<Vec<usize>>, TopologyEditError> {
     let ends = traces
         .iter()
@@ -1386,12 +1392,15 @@ fn closed_trace_chains(
     };
     let mut used = vec![false; traces.len()];
     let mut chains = Vec::new();
-    for first in candidates.iter().copied() {
+    let interior = candidates
+        .iter()
+        .copied()
+        .filter(|&index| !boundary_junctions[index].contains(&true));
+    for first in interior.clone() {
         if used[first] {
             continue;
         }
         let mut chain = vec![first];
-        let mut taken = vec![first];
         let mut tail = ends[first].1.clone();
         let mut closed = false;
         loop {
@@ -1400,8 +1409,8 @@ fn closed_trace_chains(
                 break;
             }
             let mut next = None;
-            for index in candidates.iter().copied() {
-                if used[index] || taken.contains(&index) {
+            for index in interior.clone() {
+                if used[index] || chain.contains(&index) {
                     continue;
                 }
                 let (start, end) = &ends[index];
@@ -1418,7 +1427,6 @@ fn closed_trace_chains(
                 break;
             };
             chain.push(index);
-            taken.push(index);
             tail = new_tail;
         }
         if closed {
