@@ -14,6 +14,25 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Quadratic point incidence (21 December 2026)
+
+Keep the [shared residual decisions and fallible root lists](rustdoc-audit.md#quadratic-point-incidence-21-december-2026).
+Both families replay the two candidate lists in order without building
+their union. The rational derivative check reuses the original list.
+Direct quadratic candidates and Bernstein basis conversion use fixed
+arrays. Rejected a local quotient formula that removed one recorded
+zero constructor under each policy. Keep shared synthetic division and
+review its temporary vector in Hypersolve.
+
+The initial test filters ran 21 baseline cases and 28 revised cases.
+For a matched comparison, six pairs of fresh Linux processes alternated
+the order of the revisions and ran the same 21 named tests serially.
+Median elapsed time was 820 ms at `346c58dc1` and 810 ms after the
+change. Maximum RSS was 33,748 and 33,836 KiB respectively. Concurrent
+builds limit these measurements. The all-feature development test
+executable grew by 83,728 bytes on disk and 56,868 bytes in text,
+including the seven regressions. No shipped size or speed claim.
+
 ### Polynomial ray contacts (21 December 2026)
 
 Keep the [fallible line solver and refusal propagation](rustdoc-audit.md#polynomial-ray-contacts-21-december-2026).

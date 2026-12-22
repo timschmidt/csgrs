@@ -183,7 +183,7 @@ impl QuadraticBezier2 {
     /// Return isolated zeros of the chosen coordinate derivative on `[0, 1]`.
     /// The linear derivative can contribute one root, including an endpoint.
     /// A constant coordinate needs no cuts and returns an empty list.
-    /// An undecided degree, root order or denied work blocks the query.
+    /// Unresolved degree or order, denied work and unavailable root storage block the query.
     pub fn axis_monotone_parameters(&self, axis: Axis2) -> crate::ExactCurveResult<Vec<Real>> {
         crate::ExactCurveError::decided_for(
             crate::CurveOperation2::Classification,
@@ -207,6 +207,7 @@ impl QuadraticBezier2 {
     /// stationary parameter on either axis. Strict predicates apply even in
     /// a provisional query. An unresolved extremum, comparison or exhausted
     /// work scope returns uncertainty without publishing a partial box.
+    /// The same applies if root or extremum storage is unavailable.
     pub fn certified_bounds(&self) -> Classification<Aabb2> {
         bounds_from_axis_extrema(
             [self.start(), self.end()],
@@ -302,9 +303,7 @@ impl QuadraticBezier2 {
                     Ok(contact) => contact,
                     Err(_) => return Classification::Uncertain(UncertaintyReason::Ordering),
                 };
-                return Classification::Decided(BezierLineContactRelation::Contacts {
-                    contacts: vec![contact],
-                });
+                return ordered_line_contacts([contact]);
             }
             relation_to_line_with_contacts(self.control_points().as_slice(), line, policy)
         })
@@ -316,7 +315,8 @@ impl QuadraticBezier2 {
     ///
     /// Solve both coordinate equations and check candidate points on the
     /// curve. An empty list establishes absence under the active policy.
-    /// Unresolved incidence, ordering or denied work yields a blocker.
+    /// Unresolved incidence or ordering, denied work and unavailable storage
+    /// block the whole list.
     pub fn parameters_for_point(&self, point: &Point2) -> crate::ExactCurveResult<Vec<Real>> {
         crate::ExactCurveError::decided_for(
             crate::CurveOperation2::Classification,
@@ -363,7 +363,7 @@ impl CubicBezier2 {
     /// derivative in `[0, 1]`. Include stationary endpoints and double roots
     /// even when the coordinate keeps increasing or decreasing through them.
     /// A constant coordinate contributes no cuts. Unresolved signs, root
-    /// construction, ordering or denied work block the query.
+    /// construction, ordering, denied work or unavailable storage block the query.
     pub fn axis_monotone_parameters(&self, axis: Axis2) -> crate::ExactCurveResult<Vec<Real>> {
         crate::ExactCurveError::decided_for(
             crate::CurveOperation2::Classification,
@@ -387,6 +387,7 @@ impl CubicBezier2 {
     /// stationary parameter on either axis. Strict predicates apply even in
     /// a provisional query. An unresolved extremum, comparison or exhausted
     /// work scope returns uncertainty without publishing a partial box.
+    /// The same applies if root or extremum storage is unavailable.
     pub fn certified_bounds(&self) -> Classification<Aabb2> {
         bounds_from_axis_extrema(
             [self.start(), self.end()],
@@ -416,7 +417,8 @@ impl CubicBezier2 {
     ///
     /// An empty list leaves endpoints and off-grid hits such as `1/3` open.
     /// A constant cubic equal to the query returns the entire interior grid.
-    /// An unresolved match or denied work blocks the whole probe.
+    /// An unresolved match, denied work or unavailable result storage
+    /// blocks the whole probe.
     pub fn dyadic_parameters_for_point(
         &self,
         point: &Point2,
@@ -448,17 +450,14 @@ fn bounds_from_axis_extrema(
     axis_roots: [Classification<Vec<Real>>; 2],
     point_at: impl Fn(Real) -> Point2,
 ) -> Classification<Aabb2> {
-    let mut samples: Vec<Point2> = endpoints.into_iter().cloned().collect();
-    // A box needs each coordinate's extrema, not their joint parameter order.
-    // In particular, distinct near-endpoint roots must never be merged through
-    // a topology tolerance. Each axis root is evaluated just once.
-    for roots in axis_roots {
-        match roots {
-            Classification::Decided(roots) => samples.extend(roots.into_iter().map(&point_at)),
-            Classification::Uncertain(reason) => return Classification::Uncertain(reason),
-        }
-    }
-    Aabb2::from_points(samples.iter())
+    let [x, y] = axis_roots;
+    let x = decided!(x);
+    let y = decided!(y);
+    // These derivative lists contain at most two parameters each.
+    // Keep both axes independent, including distinct near-endpoint roots.
+    let mut extrema = decided!(workspace(x.len() + y.len()));
+    extrema.extend(x.into_iter().chain(y).map(point_at));
+    Aabb2::from_points(endpoints.into_iter().chain(&extrema))
 }
 
 /// Generate each interior dyadic on demand in ascending order. Stop on a
@@ -584,6 +583,16 @@ pub(crate) fn exact_line_contact_relation_from_bernstein_distances(
     })
 }
 
+/// Publish the complete ordered list for a known one- or two-contact
+/// configuration. Refuse the entire result if its storage is unavailable.
+fn ordered_line_contacts<const N: usize>(
+    contacts: [BezierLineContact; N],
+) -> Classification<BezierLineContactRelation> {
+    let mut ordered = decided!(workspace(N));
+    ordered.extend(contacts);
+    Classification::Decided(BezierLineContactRelation::Contacts { contacts: ordered })
+}
+
 /// Solves a quadratic line-incidence polynomial after removing one
 /// construction-certified simple crossing.
 ///
@@ -599,11 +608,13 @@ pub(crate) fn exact_quadratic_line_contact_relation_with_certified_crossing(
     policy: &CurveContext,
 ) -> Classification<BezierLineContactRelation> {
     classify_with_work(|| {
-        let coefficients = match bernstein_to_power_coefficients(distances.to_vec()) {
-            Ok(coefficients) => coefficients,
-            Err(error) => return projection_failure(error),
-        };
+        // The fixed three-term basis retains a zero leading coefficient,
+        // so synthetic division also covers a linear incidence equation.
+        let coefficients = quadratic_bernstein_to_power(distances.each_ref());
         let quotient = divide_by_linear_root(&coefficients, parameter);
+        let [constant, linear] = quotient.as_slice() else {
+            return Classification::Uncertain(UncertaintyReason::Unsupported);
+        };
         let known = match BezierLineContact::with_crossing_direction(
             BezierParameter2::Exact(parameter.clone()),
             BezierLineContactKind::Crossing,
@@ -612,38 +623,21 @@ pub(crate) fn exact_quadratic_line_contact_relation_with_certified_crossing(
             Ok(contact) => contact,
             Err(_) => return Classification::Uncertain(UncertaintyReason::Ordering),
         };
-        let Some(linear) = quotient.get(1) else {
-            return Classification::Decided(BezierLineContactRelation::Contacts {
-                contacts: vec![known],
-            });
-        };
         let Some(linear_sign) = real_sign(linear, policy) else {
             return Classification::Uncertain(UncertaintyReason::RealSign);
         };
         if linear_sign == RealSign::Zero {
-            return match quotient
-                .first()
-                .and_then(|constant| real_sign(constant, policy))
-            {
-                Some(RealSign::Positive | RealSign::Negative) => {
-                    Classification::Decided(BezierLineContactRelation::Contacts {
-                        contacts: vec![known],
-                    })
-                }
+            return match real_sign(constant, policy) {
+                Some(RealSign::Positive | RealSign::Negative) => ordered_line_contacts([known]),
                 Some(RealSign::Zero) => Classification::Uncertain(UncertaintyReason::Boundary),
                 None => Classification::Uncertain(UncertaintyReason::RealSign),
             };
         }
-        let Some(constant) = quotient.first() else {
-            return Classification::Uncertain(UncertaintyReason::Unsupported);
-        };
         let Ok(other_parameter) = (-constant.clone()) / linear else {
             return Classification::Uncertain(UncertaintyReason::Unsupported);
         };
         match in_closed_unit_interval(&other_parameter, policy) {
-            Some(false) => Classification::Decided(BezierLineContactRelation::Contacts {
-                contacts: vec![known],
-            }),
+            Some(false) => ordered_line_contacts([known]),
             None => Classification::Uncertain(UncertaintyReason::Ordering),
             Some(true) => {
                 let other_direction = match crossing_direction {
@@ -662,23 +656,27 @@ pub(crate) fn exact_quadratic_line_contact_relation_with_certified_crossing(
                     Ok(contact) => contact,
                     Err(_) => return Classification::Uncertain(UncertaintyReason::Ordering),
                 };
-                let contacts = match other
+                match other
                     .parameter()
                     .cmp_by_interval_with_policy(known.parameter(), policy)
+                    .unwrap_or_else(projection_failure)
                 {
-                    Ok(Classification::Decided(Ordering::Less)) => vec![other, known],
-                    Ok(Classification::Decided(Ordering::Greater)) => vec![known, other],
-                    Ok(Classification::Decided(Ordering::Equal)) => {
-                        return Classification::Uncertain(UncertaintyReason::Boundary);
+                    Classification::Decided(Ordering::Less) => {
+                        ordered_line_contacts([other, known])
                     }
-                    Ok(Classification::Uncertain(reason)) if reason.is_resource_failure() => {
-                        return Classification::Uncertain(reason);
+                    Classification::Decided(Ordering::Greater) => {
+                        ordered_line_contacts([known, other])
                     }
-                    Ok(Classification::Uncertain(_)) | Err(_) => {
-                        return Classification::Uncertain(UncertaintyReason::Ordering);
+                    Classification::Decided(Ordering::Equal) => {
+                        Classification::Uncertain(UncertaintyReason::Boundary)
                     }
-                };
-                Classification::Decided(BezierLineContactRelation::Contacts { contacts })
+                    Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                        Classification::Uncertain(reason)
+                    }
+                    Classification::Uncertain(_) => {
+                        Classification::Uncertain(UncertaintyReason::Ordering)
+                    }
+                }
             }
         }
     })
@@ -883,7 +881,9 @@ fn quadratic_parameters_for_point(
         ],
         policy,
     ));
-    quadratic_point_parameters_from_root_sets(controls, point, x_roots, y_roots, policy)
+    quadratic_point_parameters_from_root_sets(point, x_roots, y_roots, policy, |t| {
+        Classification::Decided(quadratic_point_at_controls(controls, t))
+    })
 }
 
 /// Recognize a vanishing Bernstein polygon first. If power conversion
@@ -891,59 +891,42 @@ fn quadratic_parameters_for_point(
 fn quadratic_axis_point_root_set(
     values: [Real; 3],
     policy: &CurveContext,
-) -> Classification<RootSet> {
-    let [p0, p1, p2] = values;
-    let start_zero = is_zero(&p0, policy);
-    if start_zero == Some(true)
-        && is_zero(&p1, policy) == Some(true)
-        && is_zero(&p2, policy) == Some(true)
-    {
-        return Classification::Decided(RootSet::All);
-    }
-    let [c0, c1, c2] = quadratic_bernstein_to_power([&p0, &p1, &p2]);
-    unit_roots(&c0, &c1, &c2, policy).map(|roots| match roots {
-        Some(roots) => RootSet::Roots(roots),
-        None => match start_zero {
-            Some(true) => RootSet::All,
-            Some(false) => RootSet::Roots(Vec::new()),
-            None => RootSet::UnresolvedConstant,
-        },
+) -> Classification<QuadraticCoordinateRoots> {
+    QuadraticCoordinateRoots::from_bernstein(&values, policy, |[c0, c1, c2]| {
+        unit_roots(&c0, &c1, &c2, policy)
     })
 }
 
-/// Recheck the union of finite lists against both coordinates. One finite
-/// list suffices when the other equation is constant. Two identically
-/// zero equations need only a single witness at the start.
-fn quadratic_point_parameters_from_root_sets(
-    controls: [&Point2; 3],
+/// Recheck both finite lists in axis order, without allocating their union.
+/// A finite list suffices even if the other constant is unresolved. Two
+/// identities need only the start witness. A failed projection, comparison
+/// or insertion blocks the whole result.
+pub(crate) fn quadratic_point_parameters_from_root_sets(
     point: &Point2,
-    x_roots: RootSet,
-    y_roots: RootSet,
+    x_roots: QuadraticCoordinateRoots,
+    y_roots: QuadraticCoordinateRoots,
     policy: &CurveContext,
+    point_at: impl Fn(Real) -> Classification<Point2>,
 ) -> Classification<Vec<Real>> {
-    let candidates = match (x_roots, y_roots) {
-        (RootSet::Roots(mut left), RootSet::Roots(right)) => {
-            left.extend(right);
-            left
-        }
-        (RootSet::Roots(roots), _) | (_, RootSet::Roots(roots)) => roots,
-        (RootSet::All, RootSet::All) => vec![Real::zero()],
-        (RootSet::UnresolvedConstant, _) | (_, RootSet::UnresolvedConstant) => {
+    use QuadraticCoordinateRoots::{All, Roots, UnresolvedConstant};
+    let (first, second, representative) = match (x_roots, y_roots) {
+        (Roots(left), Roots(right)) => (left, right, None),
+        (Roots(roots), _) | (_, Roots(roots)) => (roots, Vec::new(), None),
+        (All, All) => (Vec::new(), Vec::new(), Some(Real::zero())),
+        (UnresolvedConstant, _) | (_, UnresolvedConstant) => {
             return Classification::Uncertain(UncertaintyReason::RealSign);
         }
     };
-
     let mut parameters = Vec::new();
-    for candidate in candidates {
-        let curve_point = quadratic_point_at_controls(controls, candidate.clone());
-        match point_equal(&curve_point, point, policy) {
-            Some(true) => {
-                if let Err(reason) = push_unique_sorted(&mut parameters, candidate, policy) {
-                    return Classification::Uncertain(reason);
-                }
-            }
-            Some(false) => {}
-            None => return Classification::Uncertain(UncertaintyReason::RealSign),
+    for candidate in first.into_iter().chain(second).chain(representative) {
+        let curve_point = decided!(point_at(candidate.clone()));
+        if decided!(crate::bezier::point_equals_at_parameter(
+            curve_point,
+            point,
+            policy
+        )) && let Err(reason) = push_unique_sorted(&mut parameters, candidate, policy)
+        {
+            return Classification::Uncertain(reason);
         }
     }
     Classification::Decided(parameters)
@@ -983,7 +966,7 @@ fn derivative_roots_cubic(values: [Real; 4], policy: &CurveContext) -> Classific
 }
 
 /// Constraints one coordinate equation supplies for quadratic membership.
-enum RootSet {
+pub(crate) enum QuadraticCoordinateRoots {
     /// The coordinate agrees throughout the domain.
     All,
     /// Both nonconstant coefficients vanish but the residual has unknown sign.
@@ -993,6 +976,48 @@ enum RootSet {
         /// Distinct roots in increasing traversal parameter.
         Vec<Real>,
     ),
+}
+
+impl QuadraticCoordinateRoots {
+    /// Preserve the original weighted endpoints as structural zero
+    /// witnesses, even when evaluation in powers would obscure a zero.
+    pub(crate) fn homogeneous(values: &[Real; 3], policy: &CurveContext) -> Classification<Self> {
+        Self::from_bernstein(values, policy, |[c0, c1, c2]| {
+            polynomial_roots_in_unit_interval_with_endpoint_flags(
+                &c0,
+                &c1,
+                &c2,
+                values[0].definitely_zero(),
+                values[2].definitely_zero(),
+                policy,
+            )
+        })
+    }
+
+    /// Test the residuals in control order. Only a constant equation lacks
+    /// an isolated-root list. Its original residual at zero distinguishes
+    /// identity, exclusion and missing proof without a second predicate.
+    fn from_bernstein(
+        values: &[Real; 3],
+        policy: &CurveContext,
+        isolate: impl FnOnce([Real; 3]) -> Classification<Option<Vec<Real>>>,
+    ) -> Classification<Self> {
+        let start_zero = is_zero(&values[0], policy);
+        if start_zero == Some(true)
+            && is_zero(&values[1], policy) == Some(true)
+            && is_zero(&values[2], policy) == Some(true)
+        {
+            return Classification::Decided(Self::All);
+        }
+        isolate(quadratic_bernstein_to_power(values.each_ref())).map(|roots| match roots {
+            Some(roots) => Self::Roots(roots),
+            None => match start_zero {
+                Some(true) => Self::All,
+                Some(false) => Self::Roots(Vec::new()),
+                None => Self::UnresolvedConstant,
+            },
+        })
+    }
 }
 
 /// Return only isolated roots of `c0 + c1*t + c2*t²` on `[0, 1]`.
@@ -1054,6 +1079,8 @@ pub(crate) fn polynomial_roots_in_unit_interval_with_endpoints(
 
 /// Decide degree before using endpoint evidence. A zero slope and zero
 /// quadratic term leave a constant even when both endpoints vanish.
+/// Each true flag must certify a zero of the original equation at that
+/// endpoint. Preserve a constant as `None` for incidence callers.
 fn polynomial_roots_in_unit_interval_with_endpoint_flags(
     c0: &Real,
     c1: &Real,
@@ -1089,19 +1116,19 @@ fn quadratic_roots_in_unit_interval(
     // evaluation already reduces structurally to zero.
     match (start_is_root, end_is_root) {
         (true, true) => {
-            return Classification::Decided(vec![Real::zero(), Real::one()]);
+            return crate::storage::copy(&[Real::zero(), Real::one()]);
         }
         (true, false) => {
             let Ok(other_root) = (Real::zero() - c1) / c2 else {
                 return Classification::Uncertain(UncertaintyReason::Unsupported);
             };
-            return retain_unit_roots(vec![Real::zero(), other_root], policy);
+            return retain_unit_roots([Real::zero(), other_root], policy);
         }
         (false, true) => {
             let Ok(other_root) = c0 / c2 else {
                 return Classification::Uncertain(UncertaintyReason::Unsupported);
             };
-            return retain_unit_roots(vec![Real::one(), other_root], policy);
+            return retain_unit_roots([Real::one(), other_root], policy);
         }
         (false, false) => {}
     }
@@ -1114,7 +1141,7 @@ fn quadratic_roots_in_unit_interval(
         Some(RealSign::Zero) => {
             let denominator = &two * c2;
             match (Real::zero() - c1) / denominator {
-                Ok(root) => retain_unit_roots(vec![root], policy),
+                Ok(root) => retain_unit_roots([root], policy),
                 Err(_) => Classification::Uncertain(UncertaintyReason::Unsupported),
             }
         }
@@ -1129,7 +1156,7 @@ fn quadratic_roots_in_unit_interval(
             let Ok(root1) = (Real::zero() - c1 + sqrt_discriminant) / denominator else {
                 return Classification::Uncertain(UncertaintyReason::Unsupported);
             };
-            retain_unit_roots(vec![root0, root1], policy)
+            retain_unit_roots([root0, root1], policy)
         }
         None => Classification::Uncertain(UncertaintyReason::RealSign),
     }
@@ -1145,7 +1172,7 @@ fn linear_roots_in_unit_interval(
     match is_zero(c1, policy) {
         Some(true) => Classification::Decided(None),
         Some(false) => match (Real::zero() - c0) / c1 {
-            Ok(root) => retain_unit_roots(vec![root], policy).map(Some),
+            Ok(root) => retain_unit_roots([root], policy).map(Some),
             Err(_) => Classification::Uncertain(UncertaintyReason::Unsupported),
         },
         None => Classification::Uncertain(UncertaintyReason::RealSign),
@@ -1154,7 +1181,10 @@ fn linear_roots_in_unit_interval(
 
 /// Discard only proven exterior roots. An undecided domain or ordering
 /// comparison blocks the sorted, duplicate-free result.
-fn retain_unit_roots(roots: Vec<Real>, policy: &CurveContext) -> Classification<Vec<Real>> {
+fn retain_unit_roots<const N: usize>(
+    roots: [Real; N],
+    policy: &CurveContext,
+) -> Classification<Vec<Real>> {
     let mut retained = Vec::new();
     for root in roots {
         match in_closed_unit_interval(&root, policy) {
@@ -1171,8 +1201,9 @@ fn retain_unit_roots(roots: Vec<Real>, policy: &CurveContext) -> Classification<
 }
 
 /// Insert one parameter into ascending order using policy-qualified comparisons.
-/// Equal parameters share one entry. An unresolved comparison leaves the list intact.
-pub(crate) fn push_unique_sorted(
+/// Equal parameters share one entry without reserving space. An unresolved
+/// comparison or failed reservation leaves the list intact.
+fn push_unique_sorted(
     values: &mut Vec<Real>,
     value: Real,
     policy: &CurveContext,
@@ -1195,6 +1226,12 @@ pub(crate) fn push_unique_sorted(
             Some(Ordering::Less) => {}
             None => return Err(UncertaintyReason::Ordering),
         }
+    }
+    if values.len() == values.capacity()
+        && let Classification::Uncertain(reason) =
+            crate::storage::reserve(1, |n| values.try_reserve(n))
+    {
+        return Err(reason);
     }
     values.insert(insert_at, value);
     Ok(())
@@ -1225,11 +1262,6 @@ fn coordinate(point: &Point2, axis: Axis2) -> &Real {
         Axis2::X => point.x(),
         Axis2::Y => point.y(),
     }
-}
-
-/// Test squared separation at a quadratic candidate using one zero predicate.
-fn point_equal(a: &Point2, b: &Point2, policy: &CurveContext) -> Option<bool> {
-    is_zero(&a.distance_squared(b), policy)
 }
 
 /// Decide grid membership coordinate by coordinate. A single unequal
@@ -1645,5 +1677,224 @@ mod tests {
             contacts[1].crossing_direction(),
             Some(BezierLineCrossingDirection::NegativeToPositive)
         );
+    }
+
+    /// An angle-addition zero outside the strict proof frontier does not
+    /// disprove membership of a constant image. A separate unequal coordinate
+    /// still suffices to exclude the point under strict predicates.
+    #[test]
+    fn rational_constant_incidence_keeps_an_unresolved_residual() {
+        use crate::{CurveCertainty, CurveFamily2, CurveOperation2, ExactCurveError};
+        let zero = crate::test_support::terminally_unresolved_zero();
+        for weight in [r!(1), -r!(1)] {
+            let c = crate::RationalQuadraticBezier2::try_new(
+                pt!(0, 0),
+                pt!(0, 0),
+                pt!(0, 0),
+                weight.clone(),
+                weight.clone(),
+                weight,
+            )
+            .unwrap();
+            for point in [
+                Point2::new(zero.clone(), r!(0)),
+                Point2::new(r!(0), zero.clone()),
+                Point2::new(zero.clone(), zero.clone()),
+            ] {
+                let strict = || {
+                    let blocked = ExactCurveError::blocked(
+                        CurveOperation2::Classification,
+                        CurveFamily2::RationalQuadraticBezier,
+                        UncertaintyReason::RealSign,
+                    );
+                    assert_eq!(c.parameters_for_point(&point), Err(blocked.clone()));
+                    assert_eq!(c.contains_point(&point), Err(blocked));
+                };
+                strict();
+                let outcome = crate::provisional(|| c.parameters_for_point(&point));
+                assert_eq!(outcome.certainty(), CurveCertainty::Approximate512Consumed);
+                assert_eq!(outcome.into_unverified().unwrap(), [r!(0)]);
+                strict();
+            }
+            assert!(!c.contains_point(&Point2::new(zero.clone(), r!(1))).unwrap());
+            assert!(!c.contains_point(&Point2::new(r!(1), zero.clone())).unwrap());
+        }
+    }
+
+    /// Denied work blocks the constant-image shortcut even for an exact
+    /// endpoint. Retry keeps a single representative for the whole chart.
+    #[test]
+    fn rational_constant_incidence_requires_live_work() {
+        let point = pt!(1, 2);
+        let curve = crate::RationalQuadraticBezier2::try_unit_end_weights(
+            point.clone(),
+            point.clone(),
+            point.clone(),
+            r!(2),
+        )
+        .unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let query = || curve.parameters_for_point_with_policy(&point, &policy);
+            crate::test_support::after_denial(|| {
+                assert_eq!(
+                    query(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                )
+            });
+            assert_eq!(query(), Classification::Decided(vec![r!(0)]));
+        }
+    }
+
+    /// Failed growth during a sorted insertion must leave all previous
+    /// parameters in place. Equality needs no growth.
+    #[test]
+    fn sorted_parameter_growth_is_transactional() {
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let mut values = vec![r!(0), r!(1)];
+            assert_eq!(
+                crate::storage::with_refused_workspace(1, 0, || {
+                    push_unique_sorted(&mut values, r!(1), &policy).unwrap();
+                    push_unique_sorted(&mut values, r!(1 / 2), &policy)
+                }),
+                Err(UncertaintyReason::StorageUnavailable)
+            );
+            assert_eq!(values, [r!(0), r!(1)]);
+            push_unique_sorted(&mut values, r!(1 / 2), &policy).unwrap();
+            assert_eq!(values, [r!(0), r!(1 / 2), r!(1)]);
+        }
+    }
+
+    /// The derivative of 3t²−2t³ vanishes at both endpoints. Refusing
+    /// the ordered pair must block the public split list and the box.
+    #[test]
+    fn endpoint_extrema_need_storage_for_the_pair() {
+        use crate::{CurveFamily2, CurveOperation2, ExactCurveError};
+        let c = CubicBezier2::new(pt!(0, 0), pt!(0, 1), pt!(1, 2), pt!(1, 3));
+        let check = || {
+            let query = || c.axis_monotone_parameters(Axis2::X);
+            assert_eq!(
+                crate::storage::with_refused_workspace(2, 0, query),
+                Err(ExactCurveError::blocked(
+                    CurveOperation2::Classification,
+                    CurveFamily2::CubicBezier,
+                    UncertaintyReason::StorageUnavailable
+                ))
+            );
+            assert_eq!(
+                crate::storage::with_refused_workspace(2, 0, || c.certified_bounds()),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+            assert_eq!(query().unwrap(), [r!(0), r!(1)]);
+            let bounds = crate::test_support::decided(c.certified_bounds());
+            assert_eq!(
+                (
+                    bounds.min_x(),
+                    bounds.max_x(),
+                    bounds.min_y(),
+                    bounds.max_y()
+                ),
+                (&r!(0), &r!(1), &r!(0), &r!(3))
+            );
+        };
+        check();
+        crate::provisional(check).certified().unwrap();
+    }
+
+    /// Both roots of (t−1/4)(t−3/4) are on the chart. The known second
+    /// crossing alone cannot be published if the pair does not fit.
+    #[test]
+    fn certified_crossing_pair_requires_storage() {
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let query = || {
+                exact_quadratic_line_contact_relation_with_certified_crossing(
+                    [r!(3 / 16), -r!(5 / 16), r!(3 / 16)],
+                    &r!(3 / 4),
+                    BezierLineCrossingDirection::NegativeToPositive,
+                    &policy,
+                )
+            };
+            assert_eq!(
+                crate::storage::with_refused_workspace(2, 0, query),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+            #[cfg(feature = "dispatch-trace")]
+            let result = {
+                use hyperreal::dispatch_trace;
+                dispatch_trace::reset();
+                let result = dispatch_trace::with_recording(query);
+                let trace = dispatch_trace::take_trace();
+                assert_eq!(trace.path_count("real", "constructor", "zero"), 2);
+                result
+            };
+            #[cfg(not(feature = "dispatch-trace"))]
+            let result = query();
+            let BezierLineContactRelation::Contacts { contacts } =
+                crate::test_support::decided(result)
+            else {
+                panic!("expected two crossings")
+            };
+            assert_eq!(contacts.len(), 2);
+            assert_eq!(contacts[0].parameter().scalar(), Some(&r!(1 / 4)));
+            assert_eq!(contacts[1].parameter().scalar(), Some(&r!(3 / 4)));
+        }
+    }
+
+    /// Both coordinates visit the same point at 1/4 and 3/4. Refuse
+    /// either coordinate list or the distinct output and check attribution.
+    /// The rational image has denominator 1 + 2t(1−t).
+    #[test]
+    fn retraced_quadratics_preserve_storage_refusal_and_both_visits() {
+        use crate::{CurveFamily2, CurveOperation2, ExactCurveError, RationalQuadraticBezier2};
+        let polynomial = QuadraticBezier2::new(pt!(0, 0), pt!(1, 1), pt!(0, 0));
+        let rational =
+            RationalQuadraticBezier2::try_unit_end_weights(pt!(0, 0), pt!(1, 1), pt!(0, 0), r!(2))
+                .unwrap();
+        let plain = || polynomial.parameters_for_point(&Point2::new(r!(3 / 8), r!(3 / 8)));
+        let weighted = || rational.parameters_for_point(&Point2::new(r!(6 / 11), r!(6 / 11)));
+        let check = || {
+            for (family, query) in [
+                (CurveFamily2::QuadraticBezier, &plain as &dyn Fn() -> _),
+                (CurveFamily2::RationalQuadraticBezier, &weighted),
+            ] {
+                for skip in 0..3 {
+                    assert_eq!(
+                        crate::storage::with_refused_workspace(1, skip, query),
+                        Err(ExactCurveError::blocked(
+                            CurveOperation2::Classification,
+                            family,
+                            UncertaintyReason::StorageUnavailable
+                        ))
+                    );
+                }
+                assert_eq!(query().unwrap(), [r!(1 / 4), r!(3 / 4)]);
+            }
+        };
+        check();
+        crate::provisional(check).certified().unwrap();
+    }
+
+    /// A constant cubic visits the complete interior grid. Refusing the
+    /// second growth must never publish a prefix of the 511 witnesses.
+    #[test]
+    fn dyadic_grid_growth_blocks_partial_hits() {
+        let curve = CubicBezier2::new(pt!(1, 2), pt!(1, 2), pt!(1, 2), pt!(1, 2));
+        let query = || curve.dyadic_parameters_for_point(&pt!(1, 2));
+        let check = || {
+            assert_eq!(
+                crate::storage::with_refused_workspace(1, 1, query),
+                Err(crate::ExactCurveError::blocked(
+                    crate::CurveOperation2::Classification,
+                    crate::CurveFamily2::CubicBezier,
+                    UncertaintyReason::StorageUnavailable
+                ))
+            );
+            let hits = query().unwrap();
+            assert_eq!(hits.len(), 511);
+            for (n, t) in (1..512).zip(hits) {
+                assert_eq!(t, crate::test_support::ratio(n, 512));
+            }
+        };
+        check();
+        crate::provisional(check).certified().unwrap();
     }
 }

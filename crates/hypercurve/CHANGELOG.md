@@ -2,6 +2,11 @@
 
 ## [0.4.0] - Unreleased
 
+- Rational quadratic point queries now preserve uncertainty when a
+  constant coordinate cannot be proved equal or unequal. A second
+  coordinate can still exclude the point. Direct root, parameter,
+  extremum and crossing lists report refused storage before publication.
+
 - Polynomial ray intersections now preserve storage refusals through
   coefficient conversion, root ordering and contact collection. Point
   queries stop before retrying another direction or publishing a batch.

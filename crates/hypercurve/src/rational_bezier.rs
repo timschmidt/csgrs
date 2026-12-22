@@ -11,7 +11,8 @@ use hyperreal::{Real, RealSign, ZeroKnowledge};
 
 use crate::bezier_topology::exact_line_contact_relation_from_bernstein_distances;
 use crate::bezier_topology::{
-    polynomial_roots_in_unit_interval_with_endpoints, push_unique_sorted,
+    QuadraticCoordinateRoots, polynomial_roots_in_unit_interval_with_endpoints,
+    quadratic_point_parameters_from_root_sets,
 };
 use crate::classify::{classify_oriented_line, is_zero, orient2_real_expr, real_sign};
 use crate::{
@@ -799,7 +800,9 @@ impl RationalQuadraticBezier2 {
     /// Solve both homogeneous coordinate residuals and check each candidate
     /// by affine projection. A pole or undecided comparison can block the
     /// query. When both residuals vanish identically, parameter zero is the
-    /// representative witness for the constant image.
+    /// representative witness for the constant image. An unresolved
+    /// constant residual cannot establish absence. The other coordinate
+    /// may still exclude the point. Refused storage blocks the entire list.
     pub fn parameters_for_point(&self, point: &Point2) -> crate::ExactCurveResult<Vec<Real>> {
         crate::ExactCurveError::decided_for(
             crate::CurveOperation2::Classification,
@@ -814,14 +817,14 @@ impl RationalQuadraticBezier2 {
         point: &Point2,
         policy: &CurveContext,
     ) -> Classification<Vec<Real>> {
-        rational_parameters_for_point(self, point, policy)
+        crate::policy::classify_with_work(|| rational_parameters_for_point(self, point, policy))
     }
 
     /// Classifies whether `point` lies anywhere on this finite conic segment.
     ///
-    /// Denominator boundaries are reported as uncertainty instead of being
-    /// projected into affine space. Use [`Self::parameters_for_point`] when the
-    /// certified parameters themselves are needed by downstream topology.
+    /// A denominator zero at a candidate or an unresolved constant
+    /// residual without a separate exclusion can block this query.
+    /// Use [`Self::parameters_for_point`] to retain the complete witness list.
     pub fn contains_point(&self, point: &Point2) -> crate::ExactCurveResult<bool> {
         crate::ExactCurveError::decided_for(
             crate::CurveOperation2::Classification,
@@ -929,6 +932,7 @@ impl RationalQuadraticBezier2 {
     /// coordinate contributes no isolated roots. A denominator zero at
     /// a candidate yields a boundary blocker. Other poles must be checked
     /// separately before using the cuts to split a finite chart.
+    /// A work or storage refusal blocks the whole list.
     pub fn axis_monotone_parameters(&self, axis: Axis2) -> crate::ExactCurveResult<Vec<Real>> {
         crate::ExactCurveError::decided_for(
             crate::CurveOperation2::Classification,
@@ -973,17 +977,16 @@ impl RationalQuadraticBezier2 {
             c0, c1, c2, &a, &c, policy
         ));
 
-        let mut retained_roots = Vec::new();
-        for root in roots {
+        for root in &roots {
             let denominator_at_root =
-                ((&denominator[2] * &root) + &denominator[1]) * &root + &denominator[0];
+                ((&denominator[2] * root) + &denominator[1]) * root + &denominator[0];
             match is_zero(&denominator_at_root, policy) {
                 Some(true) => return Classification::Uncertain(UncertaintyReason::Boundary),
-                Some(false) => retained_roots.push(root),
+                Some(false) => {}
                 None => return Classification::Uncertain(UncertaintyReason::RealSign),
             }
         }
-        Classification::Decided(retained_roots)
+        crate::policy::decided_after_work(roots)
     }
 
     /// Returns a conservative exact bound for this rational conic.
@@ -1179,20 +1182,6 @@ fn evaluate_quadratic_power_basis(
     ((&quadratic * parameter) + linear) * parameter + constant
 }
 
-/// Solutions of one homogeneous coordinate residual on the closed unit interval.
-/// Cloning and structural comparison preserve the ordered finite roots or the
-/// identity variant. Debug output exposes the same distinction.
-#[derive(Clone, Debug, PartialEq)]
-enum RationalPointRootSet {
-    /// Every parameter satisfies this coordinate equation.
-    All,
-    /// Finite ordered roots, including the empty set.
-    Roots(
-        /// Distinct source parameters returned by the quadratic solver.
-        Vec<Real>,
-    ),
-}
-
 /// Solve both coordinate equations before replaying the finite candidates.
 fn rational_parameters_for_point(
     curve: &RationalQuadraticBezier2,
@@ -1201,17 +1190,20 @@ fn rational_parameters_for_point(
 ) -> Classification<Vec<Real>> {
     let x_roots = decided!(rational_axis_point_root_set(curve, point, Axis2::X, policy));
     let y_roots = decided!(rational_axis_point_root_set(curve, point, Axis2::Y, policy));
-    rational_point_parameters_from_root_sets(curve, point, x_roots, y_roots, policy)
+    quadratic_point_parameters_from_root_sets(point, x_roots, y_roots, policy, |t| {
+        curve.point_at_with_policy(t, policy)
+    })
 }
 
 /// Use weighted control residuals to identify an identity or solve a quadratic
-/// with the original Bernstein endpoint values.
+/// with the original Bernstein endpoint values. Keep the initial zero
+/// decision for use if both nonconstant power terms vanish.
 fn rational_axis_point_root_set(
     curve: &RationalQuadraticBezier2,
     point: &Point2,
     axis: Axis2,
     policy: &CurveContext,
-) -> Classification<RationalPointRootSet> {
+) -> Classification<QuadraticCoordinateRoots> {
     let target = coordinate(point, axis);
     let controls = curve.control_points();
     let weights = curve.weights();
@@ -1220,56 +1212,7 @@ fn rational_axis_point_root_set(
         weights[1] * &(coordinate(controls[1], axis) - target),
         weights[2] * &(coordinate(controls[2], axis) - target),
     ];
-    if values
-        .iter()
-        .all(|value| is_zero(value, policy) == Some(true))
-    {
-        return Classification::Decided(RationalPointRootSet::All);
-    }
-    let [c0, c1, c2] = quadratic_bernstein_to_power(values.each_ref());
-    polynomial_roots_in_unit_interval_with_endpoints(c0, c1, c2, &values[0], &values[2], policy)
-        .map(RationalPointRootSet::Roots)
-}
-
-/// Project candidates from both axes, check the complete point and return each
-/// proved parameter once. For an identity in both axes use the start witness.
-fn rational_point_parameters_from_root_sets(
-    curve: &RationalQuadraticBezier2,
-    point: &Point2,
-    x_roots: RationalPointRootSet,
-    y_roots: RationalPointRootSet,
-    policy: &CurveContext,
-) -> Classification<Vec<Real>> {
-    let candidates = match (&x_roots, &y_roots) {
-        (RationalPointRootSet::All, RationalPointRootSet::All) => vec![Real::zero()],
-        (RationalPointRootSet::All, RationalPointRootSet::Roots(roots))
-        | (RationalPointRootSet::Roots(roots), RationalPointRootSet::All) => roots.clone(),
-        (RationalPointRootSet::Roots(left), RationalPointRootSet::Roots(right)) => {
-            let mut candidates = left.clone();
-            candidates.extend(right.iter().cloned());
-            candidates
-        }
-    };
-
-    let mut parameters = Vec::new();
-    for candidate in candidates {
-        match curve.point_at_with_policy(candidate.clone(), policy) {
-            Classification::Decided(curve_point) => {
-                match point_equal(&curve_point, point, policy) {
-                    Some(true) => {
-                        if let Err(reason) = push_unique_sorted(&mut parameters, candidate, policy)
-                        {
-                            return Classification::Uncertain(reason);
-                        }
-                    }
-                    Some(false) => {}
-                    None => return Classification::Uncertain(UncertaintyReason::RealSign),
-                }
-            }
-            Classification::Uncertain(reason) => return Classification::Uncertain(reason),
-        }
-    }
-    Classification::Decided(parameters)
+    QuadraticCoordinateRoots::homogeneous(&values, policy)
 }
 
 /// Bernstein independence proves a finite rational image is constant exactly
@@ -1344,11 +1287,6 @@ pub(crate) fn pole_free_quadratic_weight_signs(
         Some(RealSign::Zero | RealSign::Negative) => Classification::Decided(None),
         None => Classification::Uncertain(UncertaintyReason::RealSign),
     }
-}
-
-/// Decide point equality by testing the exact squared distance for zero.
-fn point_equal(a: &Point2, b: &Point2, policy: &CurveContext) -> Option<bool> {
-    is_zero(&a.distance_squared(b), policy)
 }
 
 /// Regression witnesses for rational quadratic evaluation, inversion, bounds and contacts.

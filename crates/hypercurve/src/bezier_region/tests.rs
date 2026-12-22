@@ -17664,6 +17664,14 @@ fn polynomial_ray_preserves_storage_refusal_and_retries() {
                 with_refused_workspace(controls.len(), 0, retry),
                 Classification::Uncertain(refused)
             );
+            if controls.len() == 3 {
+                // The direct quadratic route reserves the isolated root
+                // before the low-degree contact list.
+                assert_eq!(
+                    with_refused_workspace(1, 1, retry),
+                    Classification::Uncertain(refused)
+                );
+            }
             assert_midpoint_crossing(retry());
             // Refuse contact collection after isolation, then the initial distances.
             assert_eq!(

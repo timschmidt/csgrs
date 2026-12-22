@@ -5,6 +5,19 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercurve quadratic point incidence (2026-12-21)
+
+`RationalQuadraticBezier2::parameters_for_point` could return an empty
+list when a constant residual had an unresolved sign. The corresponding
+`contains_point` call returned `false`. Both now report a `RealSign`
+blocker if neither coordinate can settle the query. A proved miss still
+returns an empty list. A constant curve proved equal to the query still
+returns the single representative parameter zero.
+
+If a direct Bézier root, point, bound or contact query reports
+`StorageUnavailable`, retry when storage is available. A refused
+insertion supplies no partial list of visits or cuts.
+
 ## Hypercurve polynomial ray contacts (2026-12-21)
 
 `CurveRegion2::classify_point` and `classify_points` can now report

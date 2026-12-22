@@ -48756,6 +48756,74 @@ Local evidence branch `rustdoc-polynomial-ray-contacts-20261221` at
 `9df3914171f802ed894c3bdd21fbc9ce5b834b4d` retains `docs/evidence/2026-12-21-polynomial-ray-contacts`
 (48 files, 255,726 bytes, digest `378ab60c8b3e56684aca555c1f33336b9204e08a9dc6c1c188efdf85574ffca1`).
 
+## Quadratic point incidence (21 December 2026)
+
+Reviewed the direct quadratic equations, root filtering, parameter
+insertion, point replay, stationary candidates, bounds and certified
+crossing deflation in `crates/hypercurve/src/bezier_topology.rs`
+and `crates/hypercurve/src/rational_bezier.rs` under P6, P14, P17–P20
+and P35–P37. Checked the point comparison in
+`crates/hypercurve/src/bezier.rs`, principal context, public error
+mapping and the refusal hook. Followed the derivative witnesses through
+`crates/hypercurve/src/bezier_retained_measure.rs`,
+`crates/hypercurve/src/curve_box_containment.rs` and the line test in
+`crates/hypercurve/src/rational_bezier_general/intersections.rs`.
+
+At `346c58dc1` a constant rational quadratic at the origin reported
+an empty inverse image for an exact zero given by the sine addition
+identity. The derivative convention gives an empty list of isolated
+roots for any constant. Membership also needs the residual. Both
+quadratic families now retain the first zero decision and replay the
+finite candidates in axis order. Homogeneous inputs keep the original
+Bernstein endpoints as structural witnesses. An unresolved constant
+can still be paired with a separate proof of exclusion.
+
+The regression checks both signs of equal weights and either or both
+unresolved coordinates. Strict membership and inversion block on
+`RealSign`, provisional inversion returns the representative zero with
+a consumed terminal and strict replay stays unresolved. The denied
+work control already passed on the baseline. Retraced diagonal cases
+use independent coordinate values `3/8` and `6/11` for visits at
+`1/4` and `3/4` of the polynomial and rational images respectively.
+
+Three baseline tests missed the requested reservations at sorted
+insertion, simultaneous stationary endpoints and publication of two
+crossings. Growth now follows duplicate detection. The tests check
+unchanged prior entries, the full 511-point grid on retry, endpoint
+bounds and recovery of the opposite crossing after deflating a known
+simple root. Updated `crates/hypercurve/src/bezier_region/tests.rs`
+to exercise both the direct root list and the following contact list.
+
+A trial specialization of the two quotient coefficients preserved
+contacts but removed one recorded zero construction under each policy.
+Rejected that version. Kept the shared synthetic division in Hypersolve
+and added the baseline count to the regression. Seven completed probes
+under each policy matched the original results and arithmetic dispatch
+reports byte for byte. Confirmed the origins of 88 storage refusals in
+the seven new cases and both polynomial ray regressions. The shared
+division still creates a temporary vector outside those reservations.
+
+Formatting, warnings-denied all-feature library and test Clippy, 150
+focused Linux tests, a separate overlapping 217-case resource and
+retained-measure selection, 40 default tests each on Linux and WASI,
+three doctests and 124 Hypercurve integration tests passed. Downstream
+checks passed for 61 Hyperpath quadratic cases and 19 HyperBREP archive
+and extrusion cases.
+
+Warnings-denied public and private Rustdoc passed. Verified the changed
+public descriptions and private helper pages, 674 derived methods on
+240 public pages, 2,324 on 994 private pages, 3,442 library fields,
+3,455 test fields and 2,963 expanded test registrations. The 91 paths
+absent in library JSON appeared in the test view. The two direct-text
+inventories respectively lack 1,780 and 1,783 derived members. The
+reductions include the removed private rational root enum and its
+derived members. See the [paired development measurements](feature-tradeoffs.md#quadratic-point-incidence-21-december-2026).
+The wider audit remains open. Full workflows waived. No push.
+
+Local evidence branch `rustdoc-quadratic-point-incidence-20261221` at
+`280c475920440fa46118d19bcbe2f3e20c1119a4` retains `docs/evidence/2026-12-21-quadratic-point-incidence`
+(84 files, 502,124 bytes, digest `1859e5d942f88b9ef2237387e143d131c8a7939fe671ab18468888541ece6eda`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -49032,13 +49100,21 @@ selection. Check allocation of selected image polynomials in
 `crates/hypercurve/src/bezier_offset/parallel_construction.rs`.
 In `crates/hypercurve/src/rational_bezier.rs`, check reservations
 when transforming a circle's contact list and collecting candidates
-for point inversion. Trace optional direction proofs through
-`crates/hypercurve/src/bezier_region/offset_joins.rs` when work is
-denied during a point comparison. Review the lazy affine control cache
+for point inversion. Reproduce a refusal inside `CurvePoint2::same_point`
+when `has_parallel_tangent_direction_contact` tests a retained image.
+Check the Boolean comparison with `Decided(true)` through
+`crates/hypercurve/src/bezier_region/offset_spans.rs` and both the cross
+and opposition paths in `crates/hypercurve/src/bezier_region/offset_joins.rs`.
+Review the lazy affine control cache
 and the retained circle contact buffer in
 `crates/hypercurve/src/rational_bezier_general.rs`. Follow storage growth
-through direct quadratic roots, sorted parameter insertion and
-certified crossing deflation in `crates/hypercurve/src/bezier_topology.rs`.
+in the extremum point lists of `crates/hypercurve/src/curve_box_containment.rs`
+and the combined axis list of `crates/hypercurve/src/bezier_retained_measure.rs`.
+Check the endpoint and replay buffers in
+`crates/hypercurve/src/rational_bezier_general/intersections.rs` when
+a retained circle meets a finite line.
+Review the temporary quotient in `crates/hypersolve/src/exact_factor.rs`
+for fallible storage across callers of `divide_by_linear_root`.
 Check component replay for nonprojective correspondences and retraced
 line images. Trace optional endpoint
 tangency evidence after circle–parallel discovery in
