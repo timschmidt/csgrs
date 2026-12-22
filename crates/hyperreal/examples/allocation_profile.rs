@@ -55,7 +55,7 @@ static LIVE_BYTES: AtomicU64 = AtomicU64::new(0);
 /// Maximum observed live-byte count since the current measurement reset.
 static PEAK_LIVE_BYTES: AtomicU64 = AtomicU64::new(0);
 
-/// Nonzero only while testing cache publication. Counts from one so the
+/// Nonzero only while testing cache allocation. Counts from one so the
 /// witness can distinguish a refused request from an unexercised path.
 #[cfg(test)]
 static REFUSALS: AtomicU64 = AtomicU64::new(0);
@@ -464,6 +464,8 @@ fn main() {
 /// without heap storage when the numerator and ten times the largest
 /// possible remainder fit in 128 bits.
 /// For a wider denominator, extra digits must reuse the remainder storage.
+/// Refusing a long decimal parser's first cache request must return typed
+/// exhaustion before any limb work. Retrying must preserve every digit.
 #[test]
 fn opposite_units_reuse_warm_storage_without_allocating() {
     let axis = Rational::new(63);
@@ -573,6 +575,47 @@ fn opposite_units_reuse_warm_storage_without_allocating() {
         )
     };
     assert_eq!(display_cost(1), display_cost(1000));
+
+    let digits = format!("1{}1", "0".repeat(8190));
+    let expected = Rational::from_bigint((num::BigUint::from(10_u8).pow(8191) + 1_u8).into());
+    for text in [
+        digits.clone(),
+        format!("{digits}/1"),
+        format!("{digits}.0"),
+        format!("{digits}e0"),
+    ] {
+        REFUSALS.store(1, Ordering::Relaxed);
+        let result = black_box(&text).parse::<Rational>();
+        let refused = REFUSALS.swap(0, Ordering::Relaxed) - 1;
+        assert_eq!(refused, 1);
+        assert_eq!(result, Err(hyperreal::Problem::Exhausted));
+        assert_eq!(text.parse::<Rational>().unwrap(), expected);
+    }
+    // Real retries a scientific significand on exhaustion. Deny both
+    // table requests, then verify that a later attempt exposes exact parts.
+    for (text, attempts) in [(digits.clone(), 1), (format!("{digits}e0"), 2)] {
+        REFUSALS.store(1, Ordering::Relaxed);
+        let result = black_box(&text).parse::<Real>();
+        let refused = REFUSALS.swap(0, Ordering::Relaxed) - 1;
+        assert_eq!(refused, attempts);
+        assert_eq!(result.err(), Some(hyperreal::Problem::Exhausted));
+        assert_eq!(
+            text.parse::<Real>().unwrap().exact_rational_ref(),
+            Some(&expected)
+        );
+    }
+    for (text, problem) in [
+        (format!("{digits}_"), hyperreal::Problem::BadInteger),
+        (format!("{digits}_/1"), hyperreal::Problem::BadFraction),
+        (format!("{digits}_.0"), hyperreal::Problem::BadDecimal),
+        (format!("{digits}_e0"), hyperreal::Problem::BadDecimal),
+    ] {
+        REFUSALS.store(1, Ordering::Relaxed);
+        let result = black_box(&text).parse::<Rational>();
+        let refused = REFUSALS.swap(0, Ordering::Relaxed) - 1;
+        assert_eq!(refused, 0);
+        assert_eq!(result, Err(problem));
+    }
 
     for sign in [1, -1] {
         let left = Rational::new(sign);

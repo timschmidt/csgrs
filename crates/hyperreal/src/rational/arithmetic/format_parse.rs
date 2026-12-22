@@ -154,7 +154,8 @@ impl Rational {
     /// The leading minus applies to the whole magnitude. Require a nonzero whole part,
     /// a reduced proper remainder and the same decimal spelling as the formatter. Use
     /// `FromStr` for ordinary integers and single fractions. Work and output comparison
-    /// scale with the input magnitudes.
+    /// scale with the input magnitudes. Errors from parsing either component,
+    /// including a refused power table reservation, propagate before addition.
     ///
     /// ```
     /// use hyperreal::Rational;
@@ -400,8 +401,7 @@ impl Rational {
             digits.extend_from_slice(&fraction.as_bytes()[..retained - whole.len()]);
             std::borrow::Cow::Owned(digits)
         };
-        let mut magnitude =
-            Self::parse_decimal_magnitude(&digits).ok_or(Problem::BadDecimal)?;
+        let mut magnitude = Self::parse_decimal_magnitude(&digits, Problem::BadDecimal)?;
         if power == 0 {
             crate::trace_dispatch!("rational", "parse", "scientific-integer");
             return Ok(Self::from_integer_magnitude(sign, magnitude));
@@ -444,24 +444,44 @@ impl Rational {
         }
     }
 
+    /// Reserve a local power table before parsing any product-tree leaves.
+    ///
+    /// At a fixed depth the spans differ in length by at most one, since
+    /// each split takes floor and ceiling halves. Their right halves therefore
+    /// have at most two distinct lengths. Following the larger half counts
+    /// all internal levels, at most the bit width of a slice length. The
+    /// slot count bounds table storage only. Each power owns separate limbs.
+    fn decimal_tree_powers(mut width: usize) -> Result<Vec<(usize, BigUint)>, Problem> {
+        let mut slots = 0;
+        while width >= Self::RADIX_INPUT_DIVIDE_CONQUER_THRESHOLD / 2 {
+            slots += 2;
+            width = width.div_ceil(2);
+        }
+        let mut powers = Vec::new();
+        powers
+            .try_reserve_exact(slots)
+            .map_err(|_| Problem::Exhausted)?;
+        Ok(powers)
+    }
+
     /// Parse an unsigned decimal magnitude through word, backend and tree paths.
     ///
     /// Digit-only nonempty ASCII input gives its exact integer value, subject to
     /// resources. The checked u128 path is attempted before the length threshold.
     /// Shorter fallback inputs use BigUint's radix-10 parser; larger ones allocate
-    /// a per-call decimal-power cache and recurse. `None` combines parse failure
-    /// with an unrepresentable tree exponent; allocation failure is not uniformly
-    /// converted to an Option or typed resource error. No total-work cap applies.
+    /// a per-call decimal-power cache and recurse. Refusal of the table
+    /// reservation returns `Exhausted`. Backend limbs and products can still
+    /// abort on allocation failure. No total-work cap applies.
     ///
-    /// Reject empty or non-ASCII-digit magnitudes before delegating to a backend
-    /// or splitting the input. Signs and radix punctuation belong to the caller.
-    fn parse_decimal_magnitude(digits: &[u8]) -> Option<BigUint> {
+    /// Return the caller's syntax error for an empty or nondigit component
+    /// before reserving storage. Signs and punctuation belong to the caller.
+    fn parse_decimal_magnitude(digits: &[u8], malformed: Problem) -> Result<BigUint, Problem> {
         if let Some(value) = Self::parse_decimal_word(digits) {
             crate::trace_dispatch!("rational_algorithm", "radix-to-binary", "word-sized");
-            return Some(BigUint::from(value));
+            return Ok(BigUint::from(value));
         }
         if digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
-            return None;
+            return Err(malformed);
         }
         if digits.len() < Self::RADIX_INPUT_DIVIDE_CONQUER_THRESHOLD {
             crate::trace_dispatch!(
@@ -469,7 +489,7 @@ impl Rational {
                 "radix-to-binary",
                 "backend-chunked-multiply-add"
             );
-            return BigUint::parse_bytes(digits, 10);
+            return BigUint::parse_bytes(digits, 10).ok_or(malformed);
         }
 
         crate::trace_dispatch!(
@@ -477,27 +497,25 @@ impl Rational {
             "radix-to-binary",
             "divide-conquer-product-tree"
         );
-        let mut powers = std::collections::BTreeMap::new();
-        Self::parse_decimal_magnitude_tree(digits, &mut powers)
+        let mut powers = Self::decimal_tree_powers(digits.len())?;
+        Self::parse_decimal_magnitude_tree(digits, &mut powers).ok_or(malformed)
     }
 
     /// Combine decimal halves as left * 10^(right byte length) + right.
     ///
     /// For digit-only input this is the exact positional-value identity. Leaves
     /// shorter than 4,096 bytes delegate to BigUint; larger spans recurse left then
-    /// right. A caller-owned BTreeMap caches powers by right length. Every prefilled
-    /// entry must equal 10^key: this invariant is trusted, not revalidated. Hits
-    /// clone a BigUint, and misses compute, insert a clone, then use the power.
+    /// right. Each distinct right length selects a power of ten by the
+    /// number of decimal places, including leading zeros. Borrow that power
+    /// for the product. The caller supplies an empty reserved table at the
+    /// root. Descendants share it without eviction until this parse ends.
     ///
-    /// A failed leaf or right length outside u32 returns `None`; the cache may
-    /// already contain entries from earlier recursion. It has no eviction, total
-    /// work or byte budget. Recursion depth is logarithmic in input length, but
-    /// power construction, multiplication and retained limbs still grow with it.
-    /// The outer magnitude helper validates the digits and starts a fresh
-    /// power cache. Recursive splits preserve that digit-only precondition.
+    /// Each entry must equal ten raised to its key. The outer helper checks
+    /// all digits before recursion. A rejected backend leaf returns `None`.
+    /// Recursion depth is logarithmic, with no bound on total limb storage.
     fn parse_decimal_magnitude_tree(
         digits: &[u8],
-        powers: &mut std::collections::BTreeMap<usize, BigUint>,
+        powers: &mut Vec<(usize, BigUint)>,
     ) -> Option<BigUint> {
         if digits.len() < Self::RADIX_INPUT_DIVIDE_CONQUER_THRESHOLD / 2 {
             return BigUint::parse_bytes(digits, 10);
@@ -507,17 +525,18 @@ impl Rational {
         let (left, right) = digits.split_at(midpoint);
         let left_value = Self::parse_decimal_magnitude_tree(left, powers)?;
         let right_value = Self::parse_decimal_magnitude_tree(right, powers)?;
-        let right_power = match powers.get(&right.len()) {
-            Some(power) => power.clone(),
-            None => {
-                let exponent = u32::try_from(right.len()).ok()?;
-                let power = TEN.pow(exponent);
-                powers.insert(right.len(), power.clone());
-                power
-            }
-        };
-        let value = left_value * &right_power + right_value;
-        Some(value)
+        let places = right.len();
+        let slot = powers
+            .iter()
+            .position(|&(key, _)| key == places)
+            .unwrap_or_else(|| {
+                // The root reserved room for every distinct split length.
+                // Use the backend's usize power so a valid split length
+                // cannot become a syntax error through narrowing to u32.
+                powers.push((places, num::traits::Pow::pow(&*TEN, places)));
+                powers.len() - 1
+            });
+        Some(left_value * &powers[slot].1 + right_value)
     }
 }
 
@@ -532,12 +551,15 @@ impl Rational {
 ///
 /// Malformed input maps to `BadDecimal`, `BadFraction` or `BadInteger` according
 /// to that selected branch. Zero denominators yield `DivideByZero`, including
-/// `0/0`. Scientific exponent amplification and checked size conversions can
-/// yield `Exhausted`. For a wide scientific value the retained power of ten,
-/// after removing trailing significand zeros, may be at most one million plus
-/// the number of significand digits. The parser as a whole has no total-work, memory or
-/// cancellation budget, and ordinary integer/decimal/fraction input has no
-/// matching source-length guard.
+/// `0/0`. A rejected product-tree table reservation, scientific exponent
+/// amplification or checked size conversion can yield `Exhausted`. Backend
+/// integer storage can still abort on allocation failure. For a wide
+/// scientific literal, remove trailing significand zeros first. The absolute
+/// exponent of the resulting scale must fit `u32` and may be at most one
+/// million plus the number of significand digits. A nonzero fractional part
+/// in the wide ordinary decimal path also requires a `u32` digit count.
+/// Internal product-tree splits use slice lengths. The parser imposes no
+/// total-work, memory or cancellation budget.
 ///
 /// ```
 /// use hyperreal::{Problem, Rational};
@@ -593,13 +615,11 @@ impl std::str::FromStr for Rational {
                     denominator,
                 ));
             }
-            let numerator = Self::parse_decimal_magnitude(n.as_bytes())
-                .ok_or(Problem::BadFraction)?;
+            let numerator = Self::parse_decimal_magnitude(n.as_bytes(), Problem::BadFraction)?;
             if numerator.is_zero() {
                 sign = NoSign;
             }
-            let denominator = Self::parse_decimal_magnitude(d.as_bytes())
-                .ok_or(Problem::BadFraction)?;
+            let denominator = Self::parse_decimal_magnitude(d.as_bytes(), Problem::BadFraction)?;
             if denominator.is_zero() {
                 return Err(Problem::DivideByZero);
             }
@@ -629,7 +649,7 @@ impl std::str::FromStr for Rational {
             let numerator = if i.is_empty() {
                 BigUint::zero()
             } else {
-                Self::parse_decimal_magnitude(i.as_bytes()).ok_or(Problem::BadDecimal)?
+                Self::parse_decimal_magnitude(i.as_bytes(), Problem::BadDecimal)?
             };
             let whole = if numerator.is_zero() {
                 Self::from_parts_raw(NoSign, numerator, One::one())
@@ -640,7 +660,7 @@ impl std::str::FromStr for Rational {
                 return Ok(whole);
             }
             let numerator =
-                Self::parse_decimal_magnitude(d.as_bytes()).ok_or(Problem::BadDecimal)?;
+                Self::parse_decimal_magnitude(d.as_bytes(), Problem::BadDecimal)?;
             if numerator.is_zero() {
                 return Ok(whole);
             }
@@ -656,8 +676,7 @@ impl std::str::FromStr for Rational {
                 crate::trace_dispatch!("rational", "parse", "word-sized-integer");
                 return Ok(Self::from_primitive_integer(sign, numerator));
             }
-            let numerator = Self::parse_decimal_magnitude(s.as_bytes())
-                .ok_or(Problem::BadInteger)?;
+            let numerator = Self::parse_decimal_magnitude(s.as_bytes(), Problem::BadInteger)?;
             if numerator.is_zero() {
                 sign = NoSign;
             }

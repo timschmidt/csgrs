@@ -147,9 +147,12 @@ impl fmt::Display for Real {
 ///
 /// If the normalized decimal power fits the rational expansion allowance and
 /// construction succeeds, [`Real::exact_rational_ref`] exposes the exact parts.
-/// Only [`Problem::Exhausted`] with an e/E marker selects the fallback: parse the significand
-/// as Rational and the exponent as BigInt, then retain significand * 10^exponent
-/// through powi. Comparisons can cancel shared logarithm terms and order the
+/// Only [`Problem::Exhausted`] with an e/E marker selects the fallback.
+/// It retries the significand as Rational, parses the exponent as BigInt
+/// and forms `significand * 10^exponent` through powi. A refused
+/// decimal table reservation can therefore be retried. If the significand
+/// still fails, its error propagates before power construction.
+/// Comparisons can cancel shared logarithm terms and order the
 /// remaining rational factors exactly. For example, `9e-2000001 < 1e-2000000`
 /// reduces to `9 < 10` at their common scale. The bounded recognizer can
 /// decline other pairs. Parsing a lazy power imposes no total evaluation budget.

@@ -14,6 +14,43 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Decimal input power table (22 December 2026)
+
+Keep the [fallible power table](rustdoc-audit.md#decimal-input-power-table-22-december-2026)
+for Hyperreal. Refusing the table now permits a typed failure and
+retry. The 8,192-digit integer took 135 allocation requests for
+56,488 bytes, down from 138 for 60,144. Peak requested storage
+fell from 18,040 to 16,112 bytes on Linux x86-64. At 131,073
+digits, calls went from 10,473 to 10,410 and peak bytes fell from
+408,104 to 380,976. The 32-bit WASI case with 8,193 digits took
+418 requests for 92,545 bytes, down from 421 for 96,073.
+
+Reject the trial that also constructed a fresh base ten per power.
+Four warmed probes each requested 32 bytes for that base instead
+of eight. Both rounds of the OBJ drill chain added 13,792 bytes.
+Restoring the shared radix matched the parent on all four probes
+and all 140 step allocation counts, traffic and peak growth values.
+The five chains requested 127,809,908 bytes in 1,166,656 calls
+per round. Step totals moved from 437.03 to 434.41 ms and from
+435.74 to 436.52 ms. Contact median changes ranged from −2.59%
+to +0.43% relative to `0d0befad8`.
+
+With concurrent builds, Criterion measured about 201 to 205
+microseconds for 10,240 digits and 577–580 to 573 for 20,480.
+After compilation, 36 batches per input on one CPU gave median
+changes of +0.38% and −0.52% respectively. Across six lengths
+from 8,191 to 65,537 digits the range was −1.03% to +0.38%.
+Retain for failure handling and allocation savings. Revisit lookup
+costs if the splitting rule changes.
+
+Rust grew by 131 lines including 108 test and example lines.
+The release simple calculator shrank by 5,728 bytes to 2,754,752.
+Named rational arithmetic symbols shrank by 316 bytes, excluding
+inlined code. Static disassembly decreased by 864 instruction lines
+across the image. The scalar, chain, contact, plane and kernel
+development binaries shrank by 5,608, 5,704, 256, 232 and 232
+bytes. Native and WASI allocation probes shrank by 5,568 and 4,986.
+
 ### Rational decimal display (22 December 2026)
 
 Keep [streaming alternate display](rustdoc-audit.md#rational-decimal-display-22-december-2026)

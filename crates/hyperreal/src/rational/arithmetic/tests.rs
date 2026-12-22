@@ -2189,6 +2189,71 @@ mod tests {
         assert_eq!(digits.parse::<Rational>().unwrap(), expected);
     }
 
+    /// Odd splits can need two powers at one depth. Preserve leading zeros
+    /// in each right half, keep one entry per length and stay within the
+    /// initial reservation even when the two children stop at different depths.
+    #[test]
+    fn decimal_tree_borrows_distinct_powers_within_reserved_slots() {
+        for width in [8192_usize, 8193, 16381, 16383, 16384, 16385, 32769] {
+            let digits = format!("1{}1", "0".repeat(width - 2));
+            let mut powers = Rational::decimal_tree_powers(width).unwrap();
+            let capacity = powers.capacity();
+            let expected = BigUint::from(10_u8).pow((width - 1) as u32) + 1_u8;
+            let parsed =
+                Rational::parse_decimal_magnitude_tree(digits.as_bytes(), &mut powers);
+            assert_eq!(parsed.as_ref(), Some(&expected));
+            assert_eq!(powers.capacity(), capacity);
+            assert!(powers.iter().any(|(key, _)| *key == width.div_ceil(2)));
+            for (i, (places, power)) in powers.iter().enumerate() {
+                assert!(powers[..i].iter().all(|(key, _)| key != places));
+                assert_eq!(*power, BigUint::from(10_u8).pow(*places as u32));
+            }
+            if width == 8193 {
+                assert_eq!(powers.len(), 3);
+                for key in [2048, 2049, 4097] {
+                    assert!(powers.iter().any(|(places, _)| *places == key));
+                }
+            }
+        }
+    }
+
+    /// The word path still accepts arbitrarily long leading zeros. Dense
+    /// values switch once from backend parsing to the product tree at 8192.
+    #[cfg(feature = "dispatch-trace")]
+    #[test]
+    fn decimal_tree_dispatch_keeps_the_word_and_length_boundaries() {
+        use crate::dispatch_trace::{reset, take_trace, with_recording};
+        for (text, path) in [
+            ("7".repeat(8191), "backend-chunked-multiply-add"),
+            ("7".repeat(8192), "divide-conquer-product-tree"),
+            (format!("{}7", "0".repeat(8192)), "word-sized-integer"),
+        ] {
+            let expected = BigUint::parse_bytes(text.as_bytes(), 10).unwrap();
+            reset();
+            let parsed = with_recording(|| text.parse::<Rational>().unwrap());
+            let trace = take_trace();
+            assert_eq!(parsed.integer_magnitude(), Some(&expected));
+            let word = path == "word-sized-integer";
+            assert_eq!(trace.path_count("rational", "parse", "integer"), 1);
+            assert_eq!(
+                trace.operation_count("rational", "parse"),
+                1 + u64::from(word)
+            );
+            assert_eq!(
+                trace.operation_count("rational_algorithm", "radix-to-binary"),
+                u64::from(!word)
+            );
+            if word {
+                assert_eq!(trace.path_count("rational", "parse", path), 1);
+            } else {
+                assert_eq!(
+                    trace.path_count("rational_algorithm", "radix-to-binary", path),
+                    1
+                );
+            }
+        }
+    }
+
     /// Pin combined retained-fact and multiplication labels for a fixed operation sequence.
     ///
     /// Queries 7/15 twice as non-dyadic, then multiplies two positive 40-limb

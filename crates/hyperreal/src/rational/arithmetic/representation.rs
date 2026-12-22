@@ -540,8 +540,9 @@ impl<'de> Deserialize<'de> for Rational {
     }
 }
 
-/// Shared base for arbitrary-width powers of ten in decimal input.
-/// Initialized on first use and retained for the process lifetime.
+/// Base for decimal input powers. Initialized on first use and retained
+/// for the process lifetime. The backend clones a single limb for each
+/// power. Product-tree callers borrow the resulting powers within one parse.
 static TEN: LazyLock<BigUint> = LazyLock::new(|| BigUint::from(10_u8));
 /// Shared canonical zero (NoSign, 0/1), retained for the process lifetime.
 static RATIONAL_ZERO: LazyLock<Rational> = LazyLock::new(|| {

@@ -52070,6 +52070,98 @@ Local evidence branch `rustdoc-rational-decimal-display-20261222` at
 `2088703812a47c1472d5acdf4df329dd50f55718` retains `docs/evidence/2026-12-22-rational-decimal-display`
 (120 files, 4,504,483 bytes, digest `37b177dcd90cfbc3a69a6f05d8fdd4eec346583751f99b628089c40c5a30bc69`).
 
+## Decimal input power table (22 December 2026)
+
+At `0d0befad8`, followed exact decimal ingress through
+`crates/hyperreal/src/rational/arithmetic/format_parse.rs`,
+`crates/hyperreal/src/real/arithmetic/format_parse.rs`, the shared
+radix in `representation.rs` and the calculator and OBJ consumers.
+The relevant properties are P1, P4–P6, P19, P29 and P35–P37.
+The public allocator regression aborted on the parent at the first
+2,048-byte leaf allocation. A separate probe measured a 368-byte
+first BTreeMap node. Refusing that unique layout at request 23 of
+the 8,192-digit integer parse also aborted.
+
+After the word and digit checks, components of at least 8,192 bytes
+reserve a local table before any product-tree leaf. Splitting
+continues down to spans shorter than 4,096. At any common depth the
+span lengths differ by at most one. Halving adjacent integers with
+floor and ceiling preserves that bound. Each internal level thus
+needs at most two distinct right lengths. Counting levels along
+the largest child reserves enough slots even at uneven cutoffs.
+Each entry holds ten raised to the right length including leading
+zeros. A linear search borrows one power per length. Dropping the
+table releases all entries on return. There is no cross-call state
+apart from the existing shared radix.
+
+The former tree narrowed each length to u32 and mapped overflow
+to the caller's syntax error. The new tree calls the backend's
+usize power implementation directly. A split of 8,589,934,591
+digits needs 4,294,967,296 right places. A separate arithmetic
+check covered this width among 123,294 lengths, without attempting
+a multi-gigabyte parse. Ordinary decimal and scientific scale
+checks remain separate. The scientific amplification allowance
+and fallback order are unchanged.
+
+The allocator regression now requires `Exhausted` and an exact retry
+of the 8,192-digit value in integer, fraction, decimal and scientific
+forms. Malformed first components retain their syntax errors without
+a table request. The Real scientific fallback retries its significand.
+A one-shot table refusal allowed exact recovery in the release probe.
+Denying both attempts returned typed exhaustion. A subsequent retry
+exposed the same rational parts. Other release refusals covered both
+fraction positions and the fractional decimal component. Refusing
+the backend's first digit buffer still aborted at 8,191 digits and
+after a successful table reservation at 8,192. Power construction,
+limbs, products, reduction and output ownership have no aggregate
+work or allocation guarantee.
+
+Additional tests check slot reuse, odd splits, leading zeros and
+dispatch counts across the crossover. Compared 104 complete traces
+covering both parsers, repeated attempts and both policies. All
+matched the parent. For 238 inputs through 65,537 digits, exact
+cross multiplication or the expected error checked both native
+revisions and the updated WASI build. All 2,480,372 output bytes
+matched. Node also ran the minimal-feature allocator example on
+wasm32-wasip1 and checked table refusal and retry on five spellings.
+
+Hyperreal passed 1,163 library tests with three existing ignores,
+95 selected integration tests, the allocation example, 29 selected
+minimal library tests plus the example, 46 doctests and 35 address
+sanitizer tests. Focused Clippy, formatting and whitespace passed.
+Release checks passed 127 HyperBREP library tests, 13 plane tests,
+43 Hyperreal tests and the allocator example. Compared 112 contact
+results, complete traces and allocation records, 66 kernel checksums
+and 30 plane JSON files totaling 10,608,005 bytes. The calculator
+reused the long input and recovered after division by zero. Two
+rounds of five chains certified all 70 steps each. The square drill
+and STL/OBJ continuation tests passed, including missing-history
+checks for projected inputs. See the [tradeoff record](feature-tradeoffs.md#decimal-input-power-table-22-december-2026)
+for the rejected fresh radix and retained costs. Full workflows were
+waived.
+
+Checked private and public Rustdoc and the hidden library and test
+inventories (3,769 and 4,025 declarations). Checked the calculator
+and allocation example separately (three and 62). All 1,166 expanded
+library tests and the example test had prose. Verified 532 full and
+459 minimal fields, and 450 private and 171 public derived methods
+with their annotated exports. The hidden test export still lacks
+inline documentation on 51 of 358 derived members, all generated
+Eq checks. Verified the companion references separately. Links
+passed on 966 private test, 137 public test and 110 minimal public
+pages.
+
+Literal documentation covered all 454 declarations in the five
+edited Rust files and all 1,254 block-local declarations. Of 100,792
+parsed repository declarations, 99,045 had literal prose. The same
+1,747 flags resolved to 1,744 module declarations with inner prose
+in 1,440 files and three Voxelis README inclusions. This inventory
+leaves broader semantic and configuration review open.
+
+Local evidence branch `rustdoc-decimal-input-power-table-20261222` at
+`c8b7c919de7013f80c8cccf19f150eb629621a60` retains `docs/evidence/2026-12-22-decimal-input-power-table`
+(191 files, 5,332,253 bytes, digest `86a77e3ef389af8734071c3d4c092d7b7c768235145e2d8c20ee5d74b12415ad`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -52097,12 +52189,12 @@ Check required scalar storage on cold signed integer misses and
 other arithmetic results with fresh owner or limb allocations.
 Keep the [isolated ellipse](#signed-integer-negation-22-december-2026)
 as a cold scalar witness when the opposite integer has never been
-published. Check the allocation cost and failure paths of the
-decimal input powers and product-tree cache in
-`crates/hyperreal/src/rational/arithmetic/format_parse.rs`. Follow
-wide display storage, odd-part division and lazy reduction under
-refusal. Investigate the measured line-crossing slowdown under
-the linked release configurations.
+published. Follow the backend digit buffers on both sides of
+the decimal product-tree crossover and the power and limb storage
+in `crates/hyperreal/src/rational/arithmetic/format_parse.rs`.
+Check wide display storage, odd-part division and lazy reduction
+under refusal. Investigate the measured line-crossing slowdown
+under the linked release configurations.
 Check shared correspondence allocation and the remaining implicit
 surface displacement, coefficient, point and span buffers in
 `geometry/curve_implicit.rs`. Check storage
