@@ -906,3 +906,111 @@ fn prism_storage_holes() {
     );
     check_shell(run().unwrap(), 14, 0, r(174));
 }
+
+/// After a refused pair table, retain two disjoint unit balls as
+/// cavities in a radius-five sphere. Their centers stay outside material.
+#[test]
+fn cavity_storage_spheres() {
+    let voids = [-2, 2].map(|x| SphereVoid {
+        center: p(x, 0, 0),
+        radius: r(1),
+    });
+    let run = || builder::sphere_with_voids(r(5), &voids);
+    #[cfg(feature = "dispatch-trace")]
+    check_shell_dispatch(run, 29, 3, None, None);
+    let body = retry_buffer::<(crate::ShellId, Point3, Real), _>(2, 0, run);
+    for void in voids {
+        assert_eq!(
+            body.bodies()
+                .next()
+                .unwrap()
+                .classify_point(&void.center)
+                .unwrap(),
+            SolidPointLocation::Outside
+        );
+    }
+    check_shell(body, 1, 2, r(164) * Real::pi());
+}
+
+/// Two inward boxes share a footprint but have a unit gap in z.
+/// Refuse the two classifications, the bounds table and each box's
+/// extrema list independently. Retry the same staged shells.
+#[test]
+fn cavity_storage_planar() {
+    use crate::reservation::with_refused_layout;
+    let outer = [p2(0, 0), p2(10, 0), p2(10, 10), p2(0, 10)];
+    let voids = [1, 4].map(|z| ExtrusionVoid {
+        profile: vec![p2(2, 2), p2(4, 2), p2(4, 4), p2(2, 4)],
+        z_min: r(z),
+        z_max: r(z + 2),
+    });
+    let run = || builder::extrude_with_voids(&outer, r(0), r(10), &voids);
+    #[cfg(feature = "dispatch-trace")]
+    check_shell_dispatch(run, 3134, 0, Some(500), None);
+    let body = retry_buffer::<Option<hyperlattice::Aabb>, _>(2, 0, run);
+    let (model, id) = extrude_with_voids(&outer, r(0), r(10), &voids).unwrap();
+    let solid = model.solid(id).unwrap();
+    let mut staged = ArenaModelBuilder::new();
+    model.append_to_builder(&mut staged).unwrap();
+    let certify = || staged.certify_void_shell_nesting(solid.outer(), solid.voids());
+    for skip in 0..4 {
+        assert_eq!(
+            with_refused_layout::<VertexId, _>(Some(8), skip, certify),
+            Err(BuildError::Geometry(GeometryError::Numeric(
+                hyperreal::Problem::Exhausted
+            )))
+        );
+        certify().unwrap();
+    }
+    check_shell(body, 6, 2, r(984));
+}
+
+/// Project all eight vertices and twelve edges of a box into the
+/// half disk. Four vertical edges collapse in projection. Refusal
+/// of either ordered list or the image map must leave the box usable.
+#[test]
+fn cavity_storage_projection() {
+    use crate::reservation::with_refused_layout;
+    let (model, id) = extrude_contour(&upper_half_disk(5), r(0), r(10)).unwrap();
+    let outer = model.solid(id).unwrap().outer();
+    let mut staged = ArenaModelBuilder::new();
+    model.append_to_builder(&mut staged).unwrap();
+    let inner = add_normalized_extrusion_shell(
+        &mut staged,
+        &[vec![p2(0, 3), p2(2, 3), p2(2, 4), p2(0, 4)]],
+        r(2),
+        r(8),
+        ShellDirection::Inward,
+    )
+    .unwrap();
+    let certify = || staged.certify_void_shell_nesting(outer, &[inner]);
+    #[cfg(feature = "dispatch-trace")]
+    {
+        use hyperreal::dispatch_trace;
+        certify().unwrap();
+        dispatch_trace::reset();
+        dispatch_trace::with_recording(certify).unwrap();
+        let trace = dispatch_trace::take_trace();
+        assert_eq!(
+            trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
+            247
+        );
+        assert_eq!(
+            trace.path_count("hyperlimit", "compare_reals", "certified-real-ordering"),
+            116
+        );
+    }
+    for refused in [
+        with_refused_layout::<VertexId, _>(Some(8), 0, certify),
+        with_refused_reservation::<(VertexId, CurvePoint2), _>(0, certify),
+        with_refused_layout::<EdgeId, _>(Some(12), 0, certify),
+    ] {
+        assert_eq!(
+            refused,
+            Err(BuildError::Geometry(GeometryError::Numeric(
+                hyperreal::Problem::Exhausted
+            )))
+        );
+    }
+    certify().unwrap();
+}

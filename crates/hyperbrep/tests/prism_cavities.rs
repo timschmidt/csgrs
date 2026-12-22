@@ -137,7 +137,8 @@ fn cavity_pairs_need_contact_checks_between_caps() {
 }
 
 /// Splice exact sheared cavity data into an otherwise valid archive.
-/// Cold admission must independently reject both kinds of intrusion.
+/// Cold replay must identify the escaping shell or the intersecting
+/// pair during solid construction, before final model validation.
 #[test]
 fn replay_rechecks_cavity_separation() {
     for (pair, dx) in [(false, -3), (true, 3)] {
@@ -152,22 +153,18 @@ fn replay_rechecks_cavity_separation() {
             }
         }
         let raw = RawModel::from_json(&data.to_string(), &ArchiveLimits::default()).unwrap();
-        let Err(err) = raw.validate() else {
-            panic!("accepted intrusion")
-        };
-        let error = match &err {
-            PersistenceError::Build(error) => error,
-            PersistenceError::Validation(report) => &report.errors()[0],
-            _ => panic!("{err:?}"),
-        };
-        assert!(
-            matches!(
-                (pair, error),
-                (false, BuildError::VoidShellOutside(_))
-                    | (true, BuildError::IntersectingVoidShells { .. })
-            ),
-            "{err:?}"
-        );
+        match (pair, raw.validate().unwrap_err()) {
+            (false, PersistenceError::Build(BuildError::VoidShellOutside(shell))) => {
+                assert_eq!(shell.index(), 1);
+            }
+            (
+                true,
+                PersistenceError::Build(BuildError::IntersectingVoidShells { first, second }),
+            ) => {
+                assert_eq!((first.index(), second.index()), (1, 2));
+            }
+            (pair, error) => panic!("unexpected replay failure for pair={pair}: {error:?}"),
+        }
     }
 }
 

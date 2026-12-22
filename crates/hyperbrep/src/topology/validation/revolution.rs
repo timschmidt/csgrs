@@ -45,6 +45,9 @@ impl ArenaModelBuilder {
     /// Collect the admitted outer profile and inward cavity profiles.
     /// All must use the same axis origin and direction. This recovers the
     /// query certificate after the builder has checked containment.
+    /// Check storage as each inward profile is recovered, after dropping
+    /// its reconstruction workspace. A refused append discards the partial
+    /// certificate and fails validation even when every shell was admitted.
     pub(in crate::topology) fn certified_revolution_solid(
         &self,
         solid: &Solid,
@@ -65,7 +68,7 @@ impl ArenaModelBuilder {
             {
                 return Ok(None);
             }
-            certificate.voids.push(void.profile);
+            crate::reservation::push_geometry(&mut certificate.voids, void.profile)?;
         }
         Ok(Some(certificate))
     }
@@ -718,5 +721,97 @@ mod tests {
                 assert_eq!(cold.to_json().unwrap(), source);
             }
         }
+    }
+
+    /// Counterclockwise meridian rectangle in radius and axial height.
+    fn rectangle(lo: i32, hi: i32, bottom: i32, top: i32) -> Vec<Point2> {
+        [(lo, bottom), (hi, bottom), (hi, top), (lo, top)]
+            .map(|(x, y)| Point2::new(x.into(), y.into()))
+            .to_vec()
+    }
+
+    /// Check both the transient nesting proof and the retained query
+    /// profiles. The two removed annuli have total volume 32π.
+    #[test]
+    fn cavity_storage_revolutions() {
+        use crate::ConstructionError;
+        use crate::reservation::{with_refused_layout, with_refused_reservation};
+        let outer = rectangle(1, 7, 0, 6);
+        let holes = [rectangle(2, 3, 2, 4), rectangle(5, 6, 2, 4)];
+        let run = || crate::builder::revolve_region(&outer, &holes);
+        let exhausted = BuildError::Geometry(GeometryError::Numeric(hyperreal::Problem::Exhausted));
+        assert_eq!(
+            with_refused_layout::<(ShellId, CertifiedRevolutionBoundary), _>(Some(2), 0, run)
+                .unwrap_err(),
+            ConstructionError::Build(exhausted.clone())
+        );
+        let ConstructionError::Validation(report) =
+            with_refused_reservation::<CertifiedRevolutionBoundary, _>(0, run).unwrap_err()
+        else {
+            panic!("retained profiles are reconstructed during validation")
+        };
+        assert_eq!(report.errors(), std::slice::from_ref(&exhausted));
+        let body = run().unwrap();
+        let archive = body.model().to_json().unwrap();
+        let reload = || {
+            crate::RawModel::from_json(&archive, &crate::ArchiveLimits::default())
+                .unwrap()
+                .validate()
+        };
+        assert_eq!(
+            with_refused_layout::<(ShellId, CertifiedRevolutionBoundary), _>(Some(2), 0, reload)
+                .unwrap_err(),
+            crate::PersistenceError::Build(exhausted.clone())
+        );
+        let Err(crate::PersistenceError::Validation(report)) =
+            with_refused_reservation::<CertifiedRevolutionBoundary, _>(0, reload)
+        else {
+            panic!("archive validation must reconstruct retained cavity profiles")
+        };
+        assert_eq!(report.errors(), &[exhausted]);
+        let replay = reload().unwrap();
+        assert_eq!(replay.to_json().unwrap(), archive);
+        for model in [body.model(), &replay] {
+            let solid = model.solids().next().unwrap();
+            assert_eq!(solid.voids().len(), 2);
+            assert_eq!(solid.volume().unwrap(), Real::from(256) * Real::pi());
+            for (twice_x, expected) in [
+                (5, SolidPointLocation::Outside),
+                (8, SolidPointLocation::Inside),
+                (11, SolidPointLocation::Outside),
+            ] {
+                let point = Point3::new(
+                    (Real::from(twice_x) / Real::from(2)).unwrap(),
+                    Real::zero(),
+                    Real::from(3),
+                );
+                assert_eq!(solid.classify_point(&point).unwrap(), expected);
+            }
+        }
+    }
+
+    /// Grow past the first four retained profiles. The fifth annulus
+    /// must survive retry with all four predecessors and their order.
+    #[test]
+    fn cavity_storage_revolution_growth() {
+        use crate::reservation::with_refused_reservation;
+        let outer = rectangle(1, 12, 0, 6);
+        let holes = [2, 4, 6, 8, 10].map(|lo| rectangle(lo, lo + 1, 2, 4));
+        let run = || crate::builder::revolve_region(&outer, &holes);
+        let Err(crate::ConstructionError::Validation(report)) =
+            with_refused_reservation::<CertifiedRevolutionBoundary, _>(1, run)
+        else {
+            panic!("growth must report the failed validation")
+        };
+        assert_eq!(
+            report.errors(),
+            &[BuildError::Geometry(GeometryError::Numeric(
+                hyperreal::Problem::Exhausted
+            ))]
+        );
+        let body = run().unwrap();
+        let solid = body.bodies().next().unwrap();
+        assert!(solid.voids().map(|s| s.index()).eq(1..=5));
+        assert_eq!(solid.volume().unwrap(), Real::from(728) * Real::pi());
     }
 }

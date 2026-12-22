@@ -328,6 +328,7 @@ pub fn procedural_revolution_retains_native_and_selected_cavities() {
     let bodies = builder::revolve_path_region(&outer, &[selected_hole]).unwrap();
     for model in [bodies.model(), &replay(bodies.model())] {
         let solid = model.solids().next().unwrap();
+        assert_eq!(solid.voids().len(), 1);
         for (radius, expected) in [
             (q(31, 8), SolidPointLocation::Outside),
             (q(7, 2), SolidPointLocation::Inside),
@@ -343,7 +344,10 @@ pub fn procedural_revolution_retains_native_and_selected_cavities() {
     }
 }
 
-/// Reject axis contact, exterior or crossing cavities and nested voids.
+/// Reject axis contact before shell construction. The first cavity
+/// touches the outer wall at radius four from outside. The second
+/// crosses it. Distinguish both failures from a nested pair wholly
+/// inside the exterior, retaining the conflicting shell identities.
 pub fn procedural_revolution_rejects_invalid_profiles_and_cavities() {
     let profile = selected::clipped_parallel_cap();
     let path = CurvePath2::try_new(profile.boundary_loops()[0].curves().to_vec()).unwrap();
@@ -356,14 +360,24 @@ pub fn procedural_revolution_rejects_invalid_profiles_and_cavities() {
         rectangle(4.into(), 5.into(), q(-1, 2), q(1, 2)),
         rectangle(q(7, 2), q(9, 2), q(-1, 2), q(1, 2)),
     ] {
-        assert!(builder::revolve_path_region(&shifted, &[hole]).is_err());
+        assert!(matches!(
+            builder::revolve_path_region(&shifted, &[hole]),
+            Err(ConstructionError::Build(BuildError::VoidShellOutside(shell)))
+                if shell.index() == 1
+        ));
     }
     let first = rectangle(q(13, 4), q(15, 4), (-1).into(), 1.into());
     let second = rectangle(q(27, 8), q(29, 8), q(-1, 2), q(1, 2));
-    assert!(builder::revolve_path_region(&shifted, &[first, second]).is_err());
+    assert!(matches!(
+        builder::revolve_path_region(&shifted, &[first, second]),
+        Err(ConstructionError::Build(BuildError::IntersectingVoidShells { first, second }))
+            if (first.index(), second.index()) == (1, 2)
+    ));
 }
 
-/// Retry strict replay after exhaustion and after four independent archive edits.
+/// Retry strict replay after exhaustion. Each edited archive must decode,
+/// then fail the corresponding incidence, winding, axis or endpoint check.
+/// A fresh replay of the original must still support material queries.
 pub fn procedural_revolution_certainty_budget_and_archive_recovery() {
     let bodies = builder::revolve_path(&radial_path(&selected::clipped_parallel_cap())).unwrap();
     let json = bodies.model().to_json().unwrap();
@@ -396,12 +410,45 @@ pub fn procedural_revolution_certainty_budget_and_archive_recovery() {
                     serde_json::json!(Real::from(2))
             }
         }
-        assert!(
-            RawModel::from_json(&bad.to_string(), &ArchiveLimits::default())
-                .and_then(RawModel::validate)
-                .is_err(),
-            "forgery {mode}"
-        );
+        let error = RawModel::from_json(&bad.to_string(), &ArchiveLimits::default())
+            .unwrap()
+            .validate()
+            .unwrap_err();
+        let PersistenceError::Build(error) = error else {
+            panic!("unexpected error for edit {mode}: {error:?}")
+        };
+        match (mode, error) {
+            (0, BuildError::NonManifoldSolidEdge { edge, uses: 1 }) => {
+                // Any edge of the removed face can be the first unpaired edge.
+                let removed = bodies
+                    .bodies()
+                    .next()
+                    .unwrap()
+                    .outer()
+                    .faces()
+                    .last()
+                    .unwrap();
+                assert!(
+                    removed
+                        .outer()
+                        .unwrap()
+                        .edge_uses()
+                        .any(|usage| { usage.edge().index() == edge.index() })
+                );
+            }
+            (1, BuildError::InconsistentWireOrientation(wire)) => {
+                let first = bodies.model().faces().next().unwrap();
+                assert_eq!(wire.index(), first.outer().unwrap().index());
+            }
+            (2, BuildError::Geometry(GeometryError::InvalidRevolutionAxis)) => {}
+            (
+                3,
+                BuildError::ParameterCorrespondenceMismatch {
+                    endpoint: Endpoint::End,
+                },
+            ) => {}
+            (mode, error) => panic!("unexpected build error for edit {mode}: {error:?}"),
+        }
         check_selected(&replay(bodies.model()), None);
     }
 }

@@ -179,8 +179,12 @@ pub fn sphere(radius: Real) -> Result<BodySet, ConstructionError> {
 
 /// Constructs one exact origin-centered sphere with disjoint spherical voids.
 ///
-/// Every boundary is one complete closed-surface face. Void faces are
-/// inward-oriented and must be strictly contained and pairwise non-contacting.
+/// All radii must be positive. Each center distance from the origin plus
+/// its cavity radius must be strictly less than the outer radius. Each
+/// pair of centers must be farther apart than the sum of their radii.
+/// Every boundary is one complete face, oriented inward for a cavity.
+/// Refusal of the nesting table returns [`ConstructionError::Build`]
+/// with numeric exhaustion before the solid claims any shell.
 pub fn sphere_with_voids(radius: Real, voids: &[SphereVoid]) -> Result<BodySet, ConstructionError> {
     crate::construction::sphere_with_voids(radius, voids).and_then(one_body)
 }
@@ -251,7 +255,21 @@ pub fn extrude_path(
     crate::construction::extrude_path(path, z_min, z_max).and_then(one_body)
 }
 
-/// Extrudes one exact [`CurvePath2`] material region with disjoint holes.
+/// Extrude a simple closed path with holes through both caps.
+///
+/// Require `z_min < z_max`. Each hole must lie strictly inside the
+/// exterior. Touching, crossing or nested holes are rejected. The
+/// builder normalizes the outer loop counterclockwise and the holes
+/// clockwise. Each hole contributes an inner wire to each cap and
+/// walls to the same shell. For enclosed cavities with their own
+/// height intervals, use [`extrude_with_voids`] with polygon profiles.
+///
+/// Nesting requires complete intersection reports and decided point
+/// classifications. An incomplete pair report returns
+/// [`ConstructionError::UnsupportedPlanarProfile`]. An undecided point
+/// classification preserves its reason in the build error. A supported
+/// parallel or restriction without a native image can retain its
+/// defining curve in an exact plane lift.
 pub fn extrude_path_region(
     outer: &CurvePath2,
     holes: &[CurvePath2],
@@ -317,9 +335,13 @@ pub fn revolve(profile: &[Point2]) -> Result<BodySet, ConstructionError> {
 
 /// Revolves one exact simple radial/axial region around the z axis.
 ///
-/// The outer loop and every hole must stay strictly at positive radius.
-/// Holes become identity-independent inward shells and remain exact material
-/// cavities through measurement, classification, transforms, and persistence.
+/// Each polygon must stay strictly at positive radius. Holes must be
+/// strictly inside the outer polygon, pairwise disjoint and unnested.
+/// Each gives one inward shell. The solid retains the meridian profiles
+/// for measurement and classification. A refused nesting table reports
+/// numeric exhaustion through [`ConstructionError::Build`]. A refused
+/// table of retained profiles reports it in [`ConstructionError::Validation`].
+/// Both failures leave the input loops available for retry.
 pub fn revolve_region(
     outer: &[Point2],
     holes: &[Vec<Point2>],
@@ -359,7 +381,9 @@ pub fn revolve_path(profile: &CurvePath2) -> Result<BodySet, ConstructionError> 
 ///
 /// Every loop uses the same exact simple-path and positive-radius preflight as
 /// [`revolve_path`]. Shell nesting is certified from the retained curved
-/// boundaries before the solid is published.
+/// boundaries before the solid is published. Holes must be strictly
+/// interior, disjoint and unnested. The nesting and retained profile
+/// tables have the same failure behavior as [`revolve_region`].
 pub fn revolve_path_region(
     outer: &CurvePath2,
     holes: &[CurvePath2],
@@ -380,6 +404,11 @@ pub fn revolve_curve_region(region: &CurveRegion2) -> Result<BodySet, Constructi
 }
 
 /// Revolves one exact line/arc region with inward profile cavities.
+///
+/// Require simple contours at strictly positive radius. A hole must
+/// lie inside the exterior without touching it or enclosing, touching
+/// or crossing another hole. The nesting and retained profile tables
+/// have the same failure behavior as [`revolve_region`].
 pub fn revolve_contour_region(
     outer: &Contour2,
     holes: &[Contour2],
@@ -537,9 +566,16 @@ pub fn extrude(profile: &[Point2], z_min: Real, z_max: Real) -> Result<BodySet, 
 
 /// Extrudes one simple polygon and subtracts closed prismatic cavities.
 ///
-/// Every cavity must be strictly contained by the outer extrusion. Cavity
-/// shells are authored inward, retained as [`SolidRef::voids`], and
-/// certified for exact non-contact and non-overlap before publication.
+/// Each simple cavity polygon must lie strictly inside the exterior
+/// profile and its increasing z interval strictly between the caps.
+/// Cavities may share a footprint when their closed height intervals
+/// are disjoint. Touching, crossing or nested cavities are rejected.
+/// The inward shells are retained as [`SolidRef::voids`].
+///
+/// Strictly separated rational boxes can rule out contact. Other
+/// pairs require boundary and containment checks. A refused vertex
+/// list or bounds table returns numeric exhaustion through
+/// [`ConstructionError::Build`] before the body is published.
 pub fn extrude_with_voids(
     profile: &[Point2],
     z_min: Real,

@@ -53485,6 +53485,126 @@ Local evidence branch `rustdoc-linear-quotient-storage-20261222` at
 `8f6b17e401ad5b6d2dd4c2feb9f329deacc022f8` retains `docs/evidence/2026-12-22-linear-quotient-storage`
 (115 files, 6,455,679 bytes, digest `d374bb3f15c35c5601a98eacb941e2e77fc9d0f9fa4466a80d96e7dfc41c6d0d`).
 
+## Cavity proof storage (22 December 2026)
+
+**Witness and domain.** HyperBREP owns strict cavity nesting,
+storage of inward profiles and publication of the solid (P5, P6,
+P17–P20, P35–P37). On `c1176caa1` nine existing shell storage tests
+passed. Four new tests missed the allocations they were intended to
+deny. A separate release probe located the requests in construction
+and cold archive validation. Rejecting them one at a time in isolated
+processes aborted all 32 parent attempts. Both ambient policies now
+return numeric exhaustion for every targeted refusal. All 32 retries
+match the original archive bytes. This checks one allocator request
+at a time and leaves the allocator available for diagnostics.
+
+Read `crates/hyperbrep/src/topology/validation/shell.rs` and
+`crates/hyperbrep/src/topology/validation/revolution.rs` in full.
+Followed shell ownership, certificate recovery, selected Boolean
+assignment and native validation in `topology/builder.rs`,
+`boolean_kernel.rs`, `persistence.rs` and `ownership/mod.rs`. Checked
+the relevant polygon, contour and path constructors, the public
+entries in `ownership/builder.rs`, their tests in
+`construction/tests/publication.rs` and the shared reservation
+helpers. These supporting reads are partial. The distinction between
+through holes and enclosed cavities now appears at the path and
+polygon entry points.
+
+- Within a spherical exterior each spherical cavity needs positive clearance from the exterior and
+  every other cavity. Check squared distances only after establishing
+  positive radial clearance. The table retains shell identity with
+  center and radius. A mixed sphere and cylinder still needs the
+  specialized single-cavity proof.
+- A revolution compares the oriented meridians in one axial frame.
+  A temporary table keeps shell IDs for pair diagnostics. A separate
+  checked append retains each recovered profile during finalization.
+  Refusal during nesting gives a build error. Refusal during retention
+  gives a validation report. Native replay preserves that distinction.
+- For a straight cavity in a curved prism, check the open cap slab,
+  classify the first projected vertex and exclude every boundary
+  contact along the projected edges. Reserve the image map for distinct
+  vertices and visit vertices and edges in arena order. Collapsed
+  projections have already contributed their endpoints.
+- Planar classification and rational extrema share the checked vertex
+  list. Only strictly separated boxes skip the complete pair proof.
+  Missing rational bounds leave an explicit empty slot. A refused box
+  table fails admission. Earlier shells remain unclaimed.
+
+The five `cavity_storage_` tests cover two spheres, two boxes with
+one footprint, the half-disk prism and two- and five-cavity
+revolutions. Check volumes 164π, 984, 256π and 728π where applicable,
+void order, classifications, deterministic replay, refusal of both
+profile tables and growth past four retained profiles. The projection
+test fixes the parent counts of 247 rational and 116 certified real
+comparisons. In the two-cavity archive the initial test incorrectly
+expected a validation report for both failures. Following the separate
+calls to `solid` and `finish` established where each error originates.
+
+Read `crates/hyperbrep/tests/procedural_revolution.rs`,
+`crates/hyperbrep/tests/support/procedural_revolution.rs` and
+`crates/hyperbrep/tests/prism_cavities.rs`. Reproduced both failures
+of strict containment on shell 1 and the nested pair (1, 2) with
+the original selected parallel cap. The tests now distinguish those
+diagnostics from other failures. Edited archives must decode before
+failing validation for a missing face, a face reversed against its wire,
+invalid rotation axis or incorrect end parameter. Any edge on the
+removed face may be the first one-use edge in the incidence table.
+The source model still has to support the original material queries
+after each rejection.
+
+The prism archive regression now requires the build stage and the
+actual shell IDs for intrusion into the exterior wall or the adjacent
+cavity. Checked the exact shear, the gap of 2⁻⁸⁰, contact between
+disjoint cap levels, the concave notch, tensor walls, volume 952
+and replay after an oblique transform.
+
+**Limits.** This covers the listed tables. It places no overall memory,
+arithmetic work or cancellation bound on admission. Source and tensor
+exports, curve images, scalar internals and the revolution recognizer's
+surface groups, parameter arrays, grid and profile assembly still need
+separate storage checks. Read `topology/validation/convex_groups.rs`
+and confirmed that the oriented support planes, grouped polygon points
+and vertex set have independent unchecked allocations. No claim of
+shipped or universal coverage follows from these local probes.
+See the [cost comparison](feature-tradeoffs.md#cavity-proof-storage-22-december-2026).
+
+**Validation.** HyperBREP passed 669 debug and release unit tests,
+738 release integration cases in 87 targets, 228 selected
+no-default cases, 225 WASI cases, nine doctests and 81 downstream
+HyperBREP I/O cases. The final library documentation changes left
+executable source unchanged. Rechecked the affected public pages,
+30 focused unit tests and path consumers. Both strengthened integration
+harnesses were checked separately after the broad runs began. All nine
+procedural revolution cases passed in release and all six prism cavity
+cases in debug. Both release runs passed
+`selected_profiles`. Stopped its redundant debug run and ran the
+remaining selected revolution and documentation checks separately.
+Workspace formatting, all-feature library and test Clippy with
+warnings denied, and diff checks passed. Full workflows were waived.
+
+Public and private Rustdoc built with warnings denied at all features
+and without default features. Checked 1,644 and 1,615 fields respectively,
+427 and 399 public pages for links, 404 public and 1,209 private
+derived-method renderings in the ordinary all-feature build. The
+private test inventory covered the library's 23 omitted source files.
+Neither inventory lacked authored item prose. Of 870 derived methods
+in the private test build including hidden items, 61 compiler-generated
+`Eq::assert_fields_are_eq` checks still lack inline prose. Verified
+the companion against the individual targets. Expanded harnesses matched
+669, nine and six documented tests. Checked private fixture pages
+and rendered introductions for both constructors and replay.
+
+Across the seven files, 159 of 166 parsed declarations have literal
+prose. Seven modules have inner documentation. The repository inventory
+found 99,275 of 101,026 directly documented declarations and all 1,247
+block locals. Another 1,748 module paths resolve to 1,444 files with
+inner documentation. Three modules include README text. The wider
+semantic and configuration review remains open.
+
+Local evidence branch `rustdoc-cavity-proof-storage-20261222` at
+`2960131cab4378ccf81bdd387133ae4cd3eb0ec1` retains `docs/evidence/2026-12-22-cavity-proof-storage`
+(169 files, 4,801,771 bytes, digest `e31e665bf2f2bb567aab96d0d36fb2d2dcd2de19c76d5db1fe51fe5183a4c5cf`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -53492,8 +53612,10 @@ Check private and generated bindings separately from the named item
 inventory.
 Review the extra scalar allocations during mixed face partition.
 Check the remaining shared and tensor allocations in prism chart
-recognition, including owned surface exports. Check the sphere and
-revolution cavity tables during shell validation.
+recognition, including owned surface exports. Check surface groups,
+parameter arrays, covered cells and persistent profile copies in
+revolution recognition. Follow supported parallel and restriction
+copies through planar path normalization and extrusion.
 Check how a heavily shared edge affects
 many small shell queries over the same staging arena.
 Review infallible single-solid selection and cloning separately
@@ -53515,9 +53637,11 @@ Check reservation failures in retained planar and tensor inverse
 queries and whether complete injectivity proofs can avoid repeated
 work on matching spline charts. Review spline decomposition storage
 and the remaining geometric buffers in shell assembly.
-Check projected extrema on more faces with overlapping shared edges. Check hash set storage in planar
-validation, convex group arrays and the vertex and bounds buffers
-in planar cavity admission. Follow storage in tensor graph
+Check projected extrema on more faces with overlapping shared edges.
+Check hash set storage in planar validation. Exercise refused planes,
+polygon points and vertex insertion on the partitioned box in
+`crates/hyperbrep/src/topology/validation/convex_groups.rs`.
+Follow storage in tensor graph
 orders, sweep sections and prism profile reconstruction. Check
 the cap area fallbacks in `crates/hyperbrep/src/topology/measure.rs`
 and verify how resource blockers reach nonnative line cuts.

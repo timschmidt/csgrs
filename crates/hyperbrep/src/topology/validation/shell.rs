@@ -1,6 +1,9 @@
 //! Shell connectivity, manifold incidence, material orientation and strict cavity nesting.
 
-use crate::reservation::{geometry_entry, reserved_geometry_buffer};
+use crate::reservation::{
+    collect_geometry, geometry_entry, geometry_table, reserved_geometry_buffer,
+    reserved_geometry_map,
+};
 use crate::topology::*;
 
 impl ArenaModelBuilder {
@@ -167,7 +170,10 @@ impl ArenaModelBuilder {
     /// in the same axial frame. Otherwise try straight planar shells or
     /// a single-loop prism containing straight planar cavities.
     /// An unsupported combination or unresolved predicate stops admission.
-    /// The pairwise phase can visit every pair of cavities.
+    /// The pairwise phase can visit every pair of cavities. Reserve one
+    /// record per candidate for the sphere and revolution tests. A refused
+    /// table stops admission before any shell is claimed. The reservation
+    /// excludes profile reconstruction and exact scalar storage.
     pub(in crate::topology) fn validate_void_shell_nesting(
         &self,
         outer: ShellId,
@@ -179,7 +185,7 @@ impl ArenaModelBuilder {
         if let Some((outer_center, outer_radius)) =
             self.certified_oriented_sphere_shell(outer, Orientation::Forward)?
         {
-            let mut sphere_voids = Vec::with_capacity(voids.len());
+            let mut sphere_voids = reserved_geometry_buffer(voids.len())?;
             for void_shell in voids {
                 let Some((center, radius)) =
                     self.certified_oriented_sphere_shell(*void_shell, Orientation::Reversed)?
@@ -255,7 +261,7 @@ impl ArenaModelBuilder {
         if let Some(outer_revolution) =
             self.certified_oriented_revolution_shell(outer, Orientation::Forward)?
         {
-            let mut revolution_voids = Vec::with_capacity(voids.len());
+            let mut revolution_voids = reserved_geometry_buffer(voids.len())?;
             for void_shell in voids {
                 let Some(void) =
                     self.certified_oriented_revolution_shell(*void_shell, Orientation::Reversed)?
@@ -317,6 +323,15 @@ impl ArenaModelBuilder {
         Err(BuildError::UnsupportedSolidShell(outer))
     }
 
+    /// Visit distinct vertex identities in arena order so that the first
+    /// containment witness and the sequence of exact comparisons are
+    /// independent of hash iteration. Check storage before sorting.
+    fn ordered_shell_vertices(&self, shell: ShellId) -> Result<Vec<VertexId>, BuildError> {
+        let mut vertices = geometry_table(self.shell_vertex_set(shell)?.into_iter())?;
+        vertices.sort_unstable();
+        Ok(vertices)
+    }
+
     /// Test every vertex against the open cap slab and project each
     /// spatial edge parallel to the generators onto the upper cap.
     /// A connected edge graph missing the contour needs one inside
@@ -324,17 +339,16 @@ impl ArenaModelBuilder {
     /// a simple disk without holes. The same holds for the enclosed
     /// volume by taking intervals along the generators. A collapsed
     /// projection contributes only its already connected endpoint.
+    /// Reserve one image per distinct vertex and check the edge list
+    /// before testing contacts in arena order. Neither storage failure
+    /// establishes that the cavity lies outside.
     fn prism_contains_polyhedron(
         &self,
         prism: &CertifiedZPrismShell,
         shell: ShellId,
     ) -> Result<bool, BuildError> {
-        let mut projected = HashMap::new();
-        let mut vertices = self
-            .shell_vertex_set(shell)?
-            .into_iter()
-            .collect::<Vec<_>>();
-        vertices.sort_unstable();
+        let vertices = self.ordered_shell_vertices(shell)?;
+        let mut projected = reserved_geometry_map(vertices.len())?;
         for vertex in vertices {
             let point = self.vertex_ref(vertex)?.represented_point()?;
             if decided_model_order(compare_reals(
@@ -368,10 +382,10 @@ impl ArenaModelBuilder {
         if projected.is_empty() {
             return Err(BuildError::EmptyShell);
         }
-        let mut edges = self
-            .shell_edge_set(&self.shell_ref(shell)?.faces)?
-            .into_iter()
-            .collect::<Vec<_>>();
+        let mut edges = geometry_table(
+            self.shell_edge_set(&self.shell_ref(shell)?.faces)?
+                .into_iter(),
+        )?;
         edges.sort_unstable();
         for id in edges {
             let edge = self.edge_ref(id)?;
@@ -403,12 +417,7 @@ impl ArenaModelBuilder {
             if self.planar_shells_contact(outer, *void_shell)? {
                 return Err(BuildError::VoidShellOutside(*void_shell));
             }
-            let mut vertices = self
-                .shell_vertex_set(*void_shell)?
-                .into_iter()
-                .collect::<Vec<_>>();
-            vertices.sort_unstable();
-            for vertex in vertices {
+            for vertex in self.ordered_shell_vertices(*void_shell)? {
                 if self.classify_point_against_planar_shell(
                     outer,
                     self.vertex_ref(vertex)?.represented_point()?,
@@ -426,12 +435,7 @@ impl ArenaModelBuilder {
     /// ordering unrelated algebraic coordinates before the contact test.
     fn planar_cavity_bounds(&self, shell: ShellId) -> Result<Option<Aabb>, BuildError> {
         let mut bounds = None;
-        let mut vertices = self
-            .shell_vertex_set(shell)?
-            .into_iter()
-            .collect::<Vec<_>>();
-        vertices.sort_unstable();
-        for vertex in vertices {
+        for vertex in self.ordered_shell_vertices(shell)? {
             let Some(point) = self.vertex_ref(vertex)?.point().try_coordinates() else {
                 return Ok(None);
             };
@@ -447,14 +451,13 @@ impl ArenaModelBuilder {
     /// in space, including crossings between disjoint cap levels.
     /// Only strict box separation can skip a pair. Touching, overlapping
     /// or unavailable boxes leave the complete face proof in force.
+    /// A missing rational box is a valid entry. Failure to reserve
+    /// the box table or a vertex list aborts the entire proof.
     fn validate_planar_void_pairs(&self, voids: &[ShellId]) -> Result<(), BuildError> {
         if voids.len() < 2 {
             return Ok(());
         }
-        let bounds = voids
-            .iter()
-            .map(|shell| self.planar_cavity_bounds(*shell))
-            .collect::<Result<Vec<_>, _>>()?;
+        let bounds = collect_geometry(voids.iter().map(|shell| self.planar_cavity_bounds(*shell)))?;
         for first_index in 0..voids.len() {
             for second_index in (first_index + 1)..voids.len() {
                 if let (Some(a), Some(b)) = (&bounds[first_index], &bounds[second_index])

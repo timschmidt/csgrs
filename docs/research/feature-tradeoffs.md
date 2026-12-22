@@ -14,6 +14,41 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Cavity proof storage (22 December 2026)
+
+Keep [checked cavity proof storage](rustdoc-audit.md#cavity-proof-storage-22-december-2026)
+for typed refusal and retry. Reject the first retention strategy.
+Reserving every inward meridian before reconstructing the first one
+increased peak live requests by 56 bytes in the one- and five-cavity
+construction probes. Checking growth when appending a proved profile
+preserved the parent's measured peak and retained bytes.
+
+On Linux x86-64 with Rust 1.95.0 and all features, compare
+`c1176caa1` with the revision using checked growth. The development
+probe builds spherical, planar and revolved solids with zero, one,
+two and five cavities and reloads their native archives. Under strict
+and approximate ambient policies the 48 completed comparisons matched
+on certification, ordered serialization, volume and dispatch traces.
+The builders enforce strict topology in both scopes.
+
+For all 144 warm allocator samples, the live peak above the starting
+baseline and the bytes retained with the returned model matched.
+Two planar cavities requested 576 fewer bytes in total. Five requested
+2,016 fewer bytes and avoided one growth call. Other rows matched.
+These figures count requested layouts, including reallocation sizes.
+They exclude allocator overhead, stack and the cost of the prepared
+inputs. The curved-prism projection has a separate refusal and dispatch
+test outside this heap comparison.
+
+For each family and count, sum the four median times for construction
+and reload under both policies over twelve alternating pairs pinned
+to CPU 19. The measured changes ranged from −0.79% to +0.63% with
+concurrent validation on this host. No speedup claim. The counting
+probe's GNU text size grew by 1,112 bytes to 25,011,097. The timing
+probe also grew by 1,112 text bytes. Neither is a shipped artifact.
+Revisit the table lifetimes at the next release or when changing
+meridian reconstruction or prism chart storage.
+
 ### Linear quotient storage (22 December 2026)
 
 Keep [caller-provided storage for synthetic division](rustdoc-audit.md#linear-quotient-storage-22-december-2026).
