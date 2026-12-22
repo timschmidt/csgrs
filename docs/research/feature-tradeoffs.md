@@ -14,6 +14,42 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Earcut storage and borrowed ring queries (22 December 2026)
+
+Keep the [checked buffers and borrowed parity walk](rustdoc-audit.md#earcut-storage-and-borrowed-ring-queries-22-december-2026)
+for recoverable polygon allocation and removal of unwanted report
+storage. Reject the first directed hash set. Its five-site apex
+case raised peak requested bytes from 304 to 360. Sorted directed
+uses with face positions reduced that peak to 288 and preserved
+duplicate rejection order.
+
+On Linux x86-64 with Rust 1.95.0 and all Hypertri features, each
+row had the same result under both policies. The first optimized
+pair and four alternating repeats matched on triangle indices,
+winding or diagnostics, certainty and complete warm dispatch traces.
+Each call retained the same bytes through return. Counts include
+reallocation. Peaks exclude inputs, allocator overhead and stack.
+
+| Warm operation | Requests before → after | Peak live bytes before → after |
+| --- | ---: | ---: |
+| Rectangular hole | 21 → 17 | 1,424 → 808 |
+| Collinear exterior and hole | 40 → 26 | 1,432 → 832 |
+| Two holes | 200 → 168 | 2,648 → 1,344 |
+| Two collinear repairs | 15 → 13 | 496 → 180 |
+| Clockwise simple ring | 24 → 23 | 536 → 312 |
+| Clockwise ring with apex | 12 → 11 | 304 → 288 |
+| 130-site rectangle | 39 → 17 | 5,408 → 3,120 |
+
+For both caps of the reloaded perforated prism, warm unrefined
+HyperBREP peaks fell by 616 bytes for exact and one-segment meshes
+and by 816 bytes for two segments. Refined peaks and all first-call
+peaks stayed equal. The optimized development triangulation probe
+fell by 10,176 file bytes and 7,724 GNU text bytes. The separate
+membership probe fell by 1,040 file bytes and 872 text bytes, with
+48 more data bytes and 832 more BSS bytes. No shipped-size or
+timing claim. Recheck after incidence, report or polygon storage
+changes and at the next release.
+
 ### Trimmed face mesh storage (22 December 2026)
 
 Keep the [checked mesh reservations](rustdoc-audit.md#trimmed-face-mesh-storage-22-december-2026)

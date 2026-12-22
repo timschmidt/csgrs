@@ -5,10 +5,13 @@ use hyperreal::{RealExactSetFacts, SymbolicDependencyMask, ZeroKnowledge};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// Shared Hyperlimit/Hyperlattice 2D point with exact [`Real`] coordinates.
+///
 pub use hyperlimit::Point2;
 /// Arbitrary-precision rational representation for exact fractions.
+///
 pub use hyperreal::Rational;
 /// Scalar carrier for rational, symbolic and computable coordinates.
+///
 pub use hyperreal::Real;
 
 /// Exact 2D point used by the default triangulation APIs.

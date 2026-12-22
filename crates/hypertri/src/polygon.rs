@@ -10,6 +10,17 @@ use crate::error::{Error, Result};
 use crate::predicate_evaluator::PredicateEvaluator;
 use crate::types::ExactPoint;
 
+/// Reserve a known number of polygon records before filling the array.
+/// Preserve the failing operation and the collection's original cause for
+/// both unaddressable capacities and allocator refusal.
+pub(crate) fn polygon_buffer<T>(count: usize, operation: &'static str) -> Result<Vec<T>> {
+    let mut buffer = Vec::new();
+    buffer
+        .try_reserve_exact(count)
+        .map_err(|source| Error::ReservationFailed { operation, source })?;
+    Ok(buffer)
+}
+
 /// Half-open vertex offsets. The range owns no coordinates and can outlive the input.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RingRange {
@@ -61,7 +72,8 @@ impl PolygonRings {
 /// buffer with no holes yields an empty exterior. Otherwise every ring needs
 /// at least three entries and the hole starts must increase strictly inside
 /// the buffer. Violations return [`Error::InvalidInput`]. Explicit closing
-/// vertices count toward this raw length.
+/// vertices count toward this raw length. Failure to store the hole
+/// ranges returns [`Error::ReservationFailed`].
 pub fn rings_from_hole_indices(
     vertices: &[ExactPoint],
     hole_indices: &[usize],
@@ -95,7 +107,7 @@ pub fn rings_from_hole_indices(
         });
     }
 
-    let mut holes = Vec::with_capacity(hole_indices.len());
+    let mut holes = polygon_buffer(hole_indices.len(), "partition polygon holes")?;
     for (i, &start) in hole_indices.iter().enumerate() {
         let end = hole_indices.get(i + 1).copied().unwrap_or(vertices.len());
         if end - start < 3 {
@@ -124,17 +136,27 @@ pub(crate) fn open_ring_indices(
     vertices: &[ExactPoint],
     range: RingRange,
 ) -> Result<Vec<usize>> {
-    if range.len() < 2 {
-        return Ok((range.start..range.end).collect());
-    }
+    let range = open_ring_range(evaluator, vertices, range)?;
+    let mut indices = polygon_buffer(range.len(), "open polygon ring")?;
+    indices.extend(range);
+    Ok(indices)
+}
 
+/// Borrow the contiguous index range after testing for explicit closure.
+/// Empty ranges and singletons need no predicate or coordinate access.
+#[cfg(any(feature = "earcut", all(feature = "cdt", feature = "runtime-select")))]
+pub(crate) fn open_ring_range(
+    evaluator: &PredicateEvaluator,
+    vertices: &[ExactPoint],
+    range: RingRange,
+) -> Result<std::ops::Range<usize>> {
     let mut end = range.end;
-    if crate::predicates::points_equal(evaluator, &vertices[range.start], &vertices[range.end - 1])?
+    if range.len() >= 2
+        && crate::predicates::points_equal(evaluator, &vertices[range.start], &vertices[end - 1])?
     {
         end -= 1;
     }
-
-    Ok((range.start..end).collect())
+    Ok(range.start..end)
 }
 
 #[cfg(all(

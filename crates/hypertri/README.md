@@ -135,6 +135,12 @@ sites, so the returned mesh can contain more triangles. On a self-crossing
 walk, a certified receipt covers the predicate decisions used by Earcut.
 Use `triangulate_simple_ring` when the input must be a simple boundary.
 
+All four entry points return `Error::ReservationFailed` if Earcut cannot
+reserve its polygon, triangle or incidence buffers. The error identifies
+the operation and retains the collection's `TryReserveError`. The caller
+can retry with the same input. This covers Earcut's own storage. Scalar
+arithmetic and predicate evaluation can still allocate independently.
+
 `triangulate_simple_ring` returns `SimpleRingTriangulation`: indices oriented
 with the input boundary and its nonzero signed-area winding. It accepts a
 repeated closing point and forward collinear boundary vertices. Crossings,

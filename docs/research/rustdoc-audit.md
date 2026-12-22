@@ -53786,6 +53786,116 @@ Local evidence branch `rustdoc-mesh-buffer-storage-20261222` at
 `899ef85ad2e47492e55494da28d2bd657ff31adb` retains `docs/evidence/2026-12-22-mesh-buffer-storage`
 (110 files, 2,029,251 bytes, digest `181faa4ae12ea031f72bba1a4a1eb764bdc113ad8f6377ebdf5f1f66f222182e`).
 
+## Earcut storage and borrowed ring queries (22 December 2026)
+
+Hypertri owns polygon layout, clipping and triangle incidence.
+Hyperlimit owns even-odd classification. The affected contracts
+are P4–P6, P8–P10, P17–P20, P27, P30 and P35–P37. Rechecked the
+affected paths and their existing fixtures. These are focused
+follow-ups to the earlier whole-file reviews.
+
+At `4ffd5a4ad` all 32 existing Earcut unit tests passed. Both new
+integration witnesses aborted on their first allocation refusal.
+In separate optimized processes 152 parent refusals aborted. The
+revised implementation returned the original collection error in
+150 targeted refusals under the two predicate policies and allowed
+a matching retry. The request sets differ because some temporary
+arrays and tree nodes disappeared. The allocator stayed available
+for diagnostics.
+
+- `crates/hypertri/src/polygon.rs` reserves hole ranges and owned
+  walks. Read-only incidence checks use the same closure decision
+  and a contiguous index range. They retain the original index
+  of each source site.
+- `crates/hypertri/src/earcut.rs` reserves candidate, bridge, turn,
+  output and incidence buffers. A diagonal repeats two endpoints,
+  so its child walks together need at most the parent's triangle
+  capacity. Both append into that reservation. Collinear repair
+  reuses the original flat input as a stack and checks extra storage
+  before splitting or emitting a face. Discard scratch on failure.
+- Undirected incidence compares the sorted singleton edges with
+  the complete boundary and requires two uses elsewhere. Only the
+  simple-ring APIs also require positive oriented faces, each
+  directed edge at most once, all correctly directed boundary
+  steps and both directions of every interior edge. Retaining
+  face positions in the sorted table makes a duplicate stop at
+  the same face as incremental insertion. The optional closing
+  site stays outside the open ring. Restore clockwise traversal
+  only after these checks.
+- A two-hole bridge probe still aborted in Hyperlimit on the
+  intermediate patch. The backtrace reached a discarded 160-byte
+  report for a ten-site walk. In
+  `crates/hyperlimit/src/predicates/ring.rs` the shared even-odd
+  walk now borrows direct or indexed sites, checks all references
+  before the short-ring rule and records edges only on request.
+  Boundary still ends a report at the first incident edge. All 150
+  direct and indexed observations matched the parent, including
+  reports, invalid references, repeated closure, certainty, stage
+  and dispatch. The 100 location and membership observations made
+  no heap requests on these integer fixtures.
+
+Two new Earcut unit tests cover capacity overflow and edge counts.
+A forced split checks shared capacity. Six regressions in
+`tests/storage_failures.rs` exercise boundary repair, a rectangular
+hole, a bridged hole, both clockwise clipping strategies, direct and
+indexed queries and two holes. They check the modeled storage category,
+nested cause, original triangle order and warm dispatch where applicable.
+The optimized probes separately checked exact signed area, directed
+boundary cancellation and paired interior uses. All 20 downstream
+cap meshes matched the [previous evidence](#trimmed-face-mesh-storage-22-december-2026)
+including full mesh debug text, warm traces and model archive bytes.
+All 56 denials through HyperBREP retained the triangulation and
+collection causes and allowed a matching retry. See the
+[storage comparison](feature-tradeoffs.md#earcut-storage-and-borrowed-ring-queries-22-december-2026).
+
+`crates/hypertri/README.md` and the public APIs distinguish Earcut's
+own reservation failures from allocations in predicates and scalar
+arithmetic. Explicit reports, area sums and other predicate scratch
+can still abort on allocator refusal. There is no total work, memory
+or cancellation bound.
+
+**Documentation.** The generic inlined-page command looked for a
+separate root page for the linked error type. The new
+`scripts/test-hypertri-rustdoc.py` checks canonical links to public
+modules and the rendered introductions of inline copies. It found
+18 joined descriptions across `crates/hypertri/src/lib.rs`,
+`crates/hypertri/src/cdt.rs` and `crates/hypertri/src/types.rs`.
+Blank paragraphs separate export summaries from defining prose.
+The test rejected the original pages and a deliberately misdirected
+error link. The corrected pages passed with minimal features, Earcut,
+CDT with runtime selection and all features. Built private and public
+Rustdoc for these and for minimal and all-feature Hyperlimit with
+warnings denied. Checked fields, links and ordinary derived members.
+
+Expanded tests had prose for 155 of 155 Hypertri, 277 of 277 Hyperlimit
+and 23 of 23 focused storage cases. The integrated test inventories
+found no missing authored prose or absent library sources. Hidden
+builds still lack inline descriptions on 44 of 305 Hypertri and 78
+of 415 Hyperlimit generated members. Verified supplementary entries
+and anchors for all 122 hidden Eq field checks. The storage test's
+single generated method has inline prose. Of 467 declarations in
+the edited Rust files, 449 have literal documentation and 18 resolve
+to documented module files. The repository scan found literal prose
+on 99,303 of 101,054 declarations and all 1,247 block locals. Another
+1,748 module declarations resolve to 1,444 documented files and three
+include README text. Repository-wide semantic review remains open.
+
+**Validation.** All-feature host runs passed 269 Hypertri and 439
+Hyperlimit cases. Additional runs passed 69 Earcut, four minimal,
+97 runtime CDT and 18 minimal ring cases. WASI passed 69 Earcut and
+18 ring cases. Release passed 264 Hypertri, 18 ring and 23 storage
+tests. Host storage passed 23 focused and 24 all-feature cases.
+Downstream checks passed 13 HyperBREP meshing cases, 26 integration
+tests, seven atlas examples, ten Hypercurve triangulation cases and
+94 Hypermesh arrangement and subdivision cases. Three README tests,
+workspace formatting, diff checks and Clippy with warnings denied
+for both libraries and tests and the focused storage target passed.
+Full workflows were waived.
+
+Local evidence branch `rustdoc-earcut-ring-storage-20261222` at
+`1ca5a22912babfa0a31bf10a4d8e0f5674238757` retains `docs/evidence/2026-12-22-earcut-ring-storage`
+(195 files, 2,418,945 bytes, digest `a24fb7977151dabd8e2d6fcb911fbd8d2677e6f6651423700943a88e2a85ae99`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -53819,9 +53929,14 @@ queries and whether complete injectivity proofs can avoid repeated
 work on matching spline charts. Review spline decomposition storage
 and the remaining geometric buffers in shell assembly.
 Check projected extrema on more faces with overlapping shared edges.
-Follow allocation failures into `crates/hypertri/src/earcut.rs`.
-Check edge splitting and boundary validation on rings with holes
-and collinear sites. Recheck the strict HyperBREP mesh callers.
+Follow the remaining allocation failures in
+`crates/hyperlimit/src/predicates/ring.rs`. A normalized triangle
+requested 96 bytes for rational shoelace terms on this host.
+Check signed product accumulation, indexed reference copies and
+explicit parity reports without confusing a storage failure with
+predicate uncertainty. Recheck the retained Earcut and HyperBREP
+fixtures. Review the binary64 lift and the runtime CDT point and
+constraint arrays separately.
 Follow storage in tensor graph
 orders, sweep sections and prism profile reconstruction. Check
 the cap area fallbacks in `crates/hyperbrep/src/topology/measure.rs`

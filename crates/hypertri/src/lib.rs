@@ -51,39 +51,49 @@ mod test_uncertainty;
 pub mod types;
 
 /// Weakest predicate certainty consumed during a completed operation.
+///
 pub use context::TriangulationCertainty;
 
 /// Immutable policy reused across triangulation or validation calls.
+///
 pub use context::TriangulationContext;
 
 /// Completed value and the certainty of its producing operation.
+///
 pub use context::TriangulationOutcome;
 
 /// Counts of candidates, tests, fallbacks and triangles in an ear-clipping run.
+///
 #[cfg(feature = "earcut")]
 pub use earcut::EarcutDiagnostics;
 
 /// Flat triangle indices and work counters collected during clipping.
+///
 #[cfg(feature = "earcut")]
 pub use earcut::EarcutReport;
 
 /// Original-buffer triangles and the winding of the validated simple ring.
+///
 #[cfg(feature = "earcut")]
 pub use earcut::SimpleRingTriangulation;
 
 /// Clip a flat polygon with indexed hole starts, retaining the predicate receipt.
+///
 #[cfg(feature = "earcut")]
 pub use earcut::triangulate as earcut;
 
 /// Clip the polygon and retain ear-selection diagnostics alongside its indices.
+///
 #[cfg(feature = "earcut")]
 pub use earcut::triangulate_report as earcut_report;
 
 /// Validate and triangulate one simple boundary with its input winding.
+///
 #[cfg(feature = "earcut")]
 pub use earcut::triangulate_simple_ring;
 
 /// Triangulate a simple ring around the designated input apex when applicable.
+///
 #[cfg(feature = "earcut")]
 pub use earcut::triangulate_simple_ring_around;
 
@@ -94,6 +104,7 @@ pub use error::Error;
 pub use error::Result;
 
 /// Hyperlimit policy controlling which terminal predicate decisions may be consumed.
+///
 pub use hyperlimit::PredicatePolicy;
 
 /// Validation evidence and the rebuilt complex for an applied oracle flip.
@@ -223,6 +234,7 @@ pub use types::Constraint;
 pub use types::ExactPoint;
 
 /// Two-dimensional point shared with the predicate layer.
+///
 pub use types::Point2;
 
 /// Owned vertices and hole starts with advisory structural summaries.
@@ -232,9 +244,11 @@ pub use types::PolygonInput;
 pub use types::PolygonInputFacts;
 
 /// Arbitrary-precision rational scalar used for exact input.
+///
 pub use types::Rational;
 
 /// Hyperreal scalar used for coordinates and predicate expressions.
+///
 pub use types::Real;
 
 /// Index range and structural edge counts for one input ring.

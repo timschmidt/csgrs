@@ -5,11 +5,13 @@
 //! used only as a development-time differential oracle.
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet};
 
 use crate::context::{TriangulationContext, TriangulationOutcome};
 use crate::error::{Error, Result};
-use crate::polygon::{PolygonRings, RingRange, open_ring_indices, rings_from_hole_indices};
+use crate::polygon::{
+    PolygonRings, RingRange, open_ring_indices, open_ring_range, polygon_buffer,
+    rings_from_hole_indices,
+};
 use crate::predicate_evaluator::PredicateEvaluator;
 use crate::predicate_evaluator::map_hyperlimit_sign;
 use crate::predicates;
@@ -78,16 +80,20 @@ pub struct SimpleRingTriangulation {
 /// boundary vertices remain represented in the output. Triangles have the
 /// input winding; the outcome aggregates validation and triangulation certainty.
 /// Edge-pair validation takes quadratic work. This API has no total-work,
-/// heap-byte or cancellation bound.
+/// heap-byte or cancellation bound. Earcut reports failed reservations
+/// for its ring, triangle and edge buffers as [`Error::ReservationFailed`].
+/// Allocations inside scalar and predicate evaluation are separate.
 pub fn triangulate_simple_ring(
     context: &TriangulationContext,
     vertices: &[ExactPoint],
 ) -> Result<TriangulationOutcome<SimpleRingTriangulation>> {
     let evaluator = PredicateEvaluator::new(context);
     let (ring, winding) = validated_simple_ring(&evaluator, vertices)?;
+    let ring_len = ring.len();
+    drop(ring);
     let triangles = triangulate_report_inner(&evaluator, vertices, &[])?.triangles;
     let triangles =
-        oriented_simple_ring_triangles(&evaluator, vertices, &ring, triangles, winding)?;
+        oriented_simple_ring_triangles(&evaluator, vertices, ring_len, triangles, winding)?;
     Ok(evaluator.finish(SimpleRingTriangulation { triangles, winding }))
 }
 
@@ -104,7 +110,8 @@ pub fn triangulate_simple_ring(
 /// `apex` consistently, such as its oldest vertex, so long fan edges gather
 /// at one place instead of where the ring happens to start. Clipping takes cubic
 /// work in the ring length at worst; like [`triangulate_simple_ring`], this
-/// API has no total-work, heap-byte or cancellation bound.
+/// API has no total-work, heap-byte or cancellation bound. Its own
+/// buffers follow the same [`Error::ReservationFailed`] contract.
 pub fn triangulate_simple_ring_around(
     context: &TriangulationContext,
     vertices: &[ExactPoint],
@@ -117,9 +124,10 @@ pub fn triangulate_simple_ring_around(
             reason: "ring triangulation apex is not a ring vertex",
         });
     }
-    let triangles = clip_ring_around_apex(&evaluator, vertices, ring.clone(), apex, winding)?;
+    let ring_len = ring.len();
+    let triangles = clip_ring_around_apex(&evaluator, vertices, ring, apex, winding)?;
     let triangles =
-        oriented_simple_ring_triangles(&evaluator, vertices, &ring, triangles, winding)?;
+        oriented_simple_ring_triangles(&evaluator, vertices, ring_len, triangles, winding)?;
     Ok(evaluator.finish(SimpleRingTriangulation { triangles, winding }))
 }
 
@@ -135,7 +143,7 @@ fn clip_ring_around_apex(
     winding: Sign,
 ) -> Result<TriangleIndices> {
     let mut diagnostics = EarcutDiagnostics::default();
-    let mut triangles = Vec::with_capacity(ring.len().saturating_sub(2) * 3);
+    let mut triangles = ear_buffer(ring.len())?;
     let mut convex =
         prepare_local_convexity(evaluator, vertices, &ring, winding, &mut diagnostics)?;
     while ring.len() > 3 {
@@ -185,27 +193,38 @@ fn clip_ring_around_apex(
     Ok(triangles)
 }
 
-/// Check the clipped faces under the active policy and restore
-/// the validated simple ring's authored winding. Each face must be positive and each directed edge
+/// Check clipped faces and restore the authored winding. A validated open
+/// ring uses the contiguous indices `0..ring_len`, excluding any repeated
+/// closing point. Each face must be positive and each directed edge
 /// unique. Removing the positive boundary must leave opposite interior pairs.
 /// With exact signs the sum of face windings equals the positive ring winding everywhere
 /// off the edges. Positive faces have multiplicity one inside and zero outside.
 fn oriented_simple_ring_triangles(
     evaluator: &PredicateEvaluator,
     vertices: &[Point2],
-    ring: &[usize],
+    ring_len: usize,
     mut triangles: TriangleIndices,
     winding: Sign,
 ) -> Result<TriangleIndices> {
     let (faces, remainder) = triangles.as_chunks::<3>();
-    if !remainder.is_empty() || faces.len() != ring.len() - 2 {
+    if !remainder.is_empty() || faces.len() != ring_len - 2 {
         return Err(Error::NoEarFound);
     }
-    let mut edges = BTreeSet::new();
-    for &[a, b, c] in faces {
-        // Opening a validated ring preserves the contiguous original indices
-        // 0..ring.len(); the optional repeated closing site has no index here.
-        if [a, b, c].iter().any(|&index| index >= ring.len()) {
+    let mut edges = polygon_buffer(triangles.len(), "check directed ring edges")?;
+    for (face, &[a, b, c]) in faces.iter().enumerate() {
+        edges.extend([((a, b), face), ((b, c), face), ((c, a), face)]);
+    }
+    edges.sort_unstable();
+    // Sort only index data. Reject a repeated direction immediately after
+    // the same face orientation as an incremental insertion would, before
+    // asking any later predicate that might be undecided.
+    let first_repeat = edges
+        .windows(2)
+        .filter(|pair| pair[0].0 == pair[1].0)
+        .map(|pair| pair[1].1)
+        .min();
+    for (face, &[a, b, c]) in faces.iter().enumerate() {
+        if [a, b, c].iter().any(|&index| index >= ring_len) {
             return Err(Error::InvalidInput {
                 reason: "triangle index is outside the open ring",
             });
@@ -213,23 +232,30 @@ fn oriented_simple_ring_triangles(
         if evaluator.orient2(&vertices[a], &vertices[b], &vertices[c])? != Sign::Positive {
             return Err(Error::NoEarFound);
         }
-        for edge in [(a, b), (b, c), (c, a)] {
-            if !edges.insert(edge) {
-                return Err(Error::NoEarFound);
-            }
+        if first_repeat == Some(face) {
+            return Err(Error::NoEarFound);
         }
     }
-    for (&a, &b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
-        let edge = if winding == Sign::Positive {
+    // Each directed edge is now unique. All ring steps must occur in the
+    // positive direction, and only an interior edge may have a reverse.
+    let mut boundary_count = 0;
+    for &((a, b), _) in &edges {
+        let (start, end) = if winding == Sign::Positive {
             (a, b)
         } else {
             (b, a)
         };
-        if !edges.remove(&edge) {
+        if (start + 1) % ring_len == end {
+            boundary_count += 1;
+        } else if (end + 1) % ring_len == start
+            || edges
+                .binary_search_by_key(&(b, a), |&(edge, _)| edge)
+                .is_err()
+        {
             return Err(Error::NoEarFound);
         }
     }
-    if edges.iter().any(|&(a, b)| !edges.contains(&(b, a))) {
+    if boundary_count != ring_len {
         return Err(Error::NoEarFound);
     }
     // Triangles are emitted CCW. Retain the input orientation for consumers
@@ -307,6 +333,10 @@ fn validated_simple_ring(
 /// certifying a tiling under a fill rule. The permissive repair path splits
 /// edges at source vertices. The checked simple-ring APIs additionally validate
 /// the winding and directed boundary incidence of the completed faces.
+///
+/// Failed reservations for polygon walks, candidate lists, triangles and
+/// edge incidence return [`Error::ReservationFailed`] without a partial result.
+/// This does not bound total work or cover allocations inside predicates.
 pub fn triangulate(
     context: &TriangulationContext,
     vertices: &[ExactPoint],
@@ -405,13 +435,8 @@ pub(crate) fn triangulate_inner(
     Ok(triangulate_report_inner(evaluator, vertices, hole_indices)?.triangles)
 }
 
-/// Split each triangle edge at source sites in its relative interior, preserving index
-/// references. Malformed triples and unresolved incidence fail the operation.
-fn split_edges_at_input_vertices(
-    evaluator: &PredicateEvaluator,
-    vertices: &[Point2],
-    triangles: TriangleIndices,
-) -> Result<TriangleIndices> {
+/// Validate a flat buffer before using its triples for incidence or subdivision.
+fn check_triangle_indices(vertices: &[Point2], triangles: &[usize]) -> Result<()> {
     if !triangles.len().is_multiple_of(3) {
         return Err(Error::InvalidInput {
             reason: "triangle index buffer length is not a multiple of three",
@@ -422,16 +447,22 @@ fn split_edges_at_input_vertices(
             reason: "triangle index is out of bounds",
         });
     }
+    Ok(())
+}
 
-    let mut pending = triangles
-        .as_chunks::<3>()
-        .0
-        .iter()
-        .map(|triangle| [triangle[0], triangle[1], triangle[2]])
-        .collect::<Vec<_>>();
-    let mut conforming = Vec::with_capacity(triangles.len());
+/// Split each triangle edge at source sites in its relative interior. Reuse
+/// the validated flat input as a stack, visiting the last face first.
+/// A split replaces one triple with two. Discard both buffers on failure.
+fn split_edges_at_input_vertices(
+    evaluator: &PredicateEvaluator,
+    vertices: &[Point2],
+    mut pending: TriangleIndices,
+) -> Result<TriangleIndices> {
+    check_triangle_indices(vertices, &pending)?;
+    let mut conforming = polygon_buffer(pending.len(), "collect conforming triangles")?;
 
-    while let Some(triangle) = pending.pop() {
+    while let Some(triangle) = pending.last_chunk::<3>().copied() {
+        pending.truncate(pending.len() - 3);
         let mut split = None;
         for (edge_start, edge_end, opposite) in [
             (triangle[0], triangle[1], triangle[2]),
@@ -463,9 +494,22 @@ fn split_edges_at_input_vertices(
         }
 
         if let Some((edge_start, edge_end, opposite, candidate)) = split {
-            pending.push([candidate, edge_end, opposite]);
-            pending.push([edge_start, candidate, opposite]);
+            pending
+                .try_reserve(6)
+                .map_err(|source| Error::ReservationFailed {
+                    operation: "split triangle edges",
+                    source,
+                })?;
+            pending.extend([
+                candidate, edge_end, opposite, edge_start, candidate, opposite,
+            ]);
         } else {
+            conforming
+                .try_reserve(3)
+                .map_err(|source| Error::ReservationFailed {
+                    operation: "collect conforming triangles",
+                    source,
+                })?;
             conforming.extend(triangle);
         }
     }
@@ -496,46 +540,36 @@ fn triangles_match_input_boundary(
     rings: &PolygonRings,
     triangles: &[usize],
 ) -> Result<bool> {
-    if !triangles.len().is_multiple_of(3) {
-        return Err(Error::InvalidInput {
-            reason: "triangle index buffer length is not a multiple of three",
-        });
-    }
-    if triangles.iter().any(|&index| index >= vertices.len()) {
-        return Err(Error::InvalidInput {
-            reason: "triangle index is out of bounds",
-        });
-    }
-
-    let mut boundary_edges = BTreeSet::new();
+    check_triangle_indices(vertices, triangles)?;
+    let mut boundary = polygon_buffer(vertices.len(), "index polygon boundary")?;
     for range in std::iter::once(rings.exterior()).chain(rings.holes().iter().copied()) {
-        let ring = open_ring_indices(evaluator, vertices, range)?;
-        for position in 0..ring.len() {
-            let start = ring[position];
-            let end = ring[(position + 1) % ring.len()];
+        let ring = open_ring_range(evaluator, vertices, range)?;
+        for (start, end) in ring.clone().zip(ring.cycle().skip(1)) {
             if !same_point(evaluator, vertices, start, end)? {
-                boundary_edges.insert(ordered_edge(start, end));
+                boundary.push(ordered_edge(start, end));
             }
         }
     }
+    boundary.sort_unstable();
+    boundary.dedup();
 
-    let mut edge_counts = BTreeMap::new();
-    for triangle in triangles.as_chunks::<3>().0 {
-        for edge in [
-            ordered_edge(triangle[0], triangle[1]),
-            ordered_edge(triangle[1], triangle[2]),
-            ordered_edge(triangle[2], triangle[0]),
-        ] {
-            *edge_counts.entry(edge).or_insert(0_usize) += 1;
+    let mut edges = polygon_buffer(triangles.len(), "count triangle edges")?;
+    for &[a, b, c] in triangles.as_chunks::<3>().0 {
+        edges.extend([ordered_edge(a, b), ordered_edge(b, c), ordered_edge(c, a)]);
+    }
+    edges.sort_unstable();
+
+    // Singleton runs must equal the entire boundary in order. All other
+    // edges must occur exactly twice, including bridges between rings.
+    let mut expected = boundary.into_iter();
+    for uses in edges.chunk_by(|a, b| a == b) {
+        match uses {
+            [edge] if expected.next() == Some(*edge) => {}
+            [_, _] => {}
+            _ => return Ok(false),
         }
     }
-
-    Ok(boundary_edges
-        .iter()
-        .all(|edge| edge_counts.get(edge) == Some(&1))
-        && edge_counts
-            .iter()
-            .all(|(edge, &count)| count == if boundary_edges.contains(edge) { 1 } else { 2 }))
+    Ok(expected.next().is_none())
 }
 
 /// Order two vertex indices to use the same key for either traversal.
@@ -564,7 +598,7 @@ fn normalized_holes(
     ranges: &[RingRange],
     exterior_winding: Sign,
 ) -> Result<Vec<Vec<usize>>> {
-    let mut holes = Vec::with_capacity(ranges.len());
+    let mut holes = polygon_buffer(ranges.len(), "normalize polygon holes")?;
     for &range in ranges {
         let mut hole = normalized_ring(evaluator, vertices, range)?;
         if hole.len() < 3 {
@@ -642,7 +676,7 @@ fn triangulate_rectangular_annulus(
         return Ok(None);
     }
 
-    let mut triangles = Vec::with_capacity(24);
+    let mut triangles = polygon_buffer(24, "triangulate rectangular annulus")?;
     for [a, b, c] in [
         [exterior.lower_left, exterior.lower_right, hole.lower_right],
         [exterior.lower_left, hole.lower_right, hole.lower_left],
@@ -781,7 +815,7 @@ fn bridge_holes(
         // polygon-with-holes into one simple boundary walk without changing the
         // represented region.
         let bridge = find_visible_bridge(evaluator, vertices, &boundary, hole, holes)?;
-        boundary = splice_hole(boundary, hole, bridge.boundary_pos, bridge.hole_pos);
+        boundary = splice_hole(&boundary, hole, bridge.boundary_pos, bridge.hole_pos)?;
     }
 
     Ok(boundary)
@@ -932,14 +966,14 @@ fn segment_is_clear_of_ring(
 /// Insert the rotated hole walk and duplicate the two bridge endpoints to traverse the bridge in
 /// both directions.
 fn splice_hole(
-    boundary: Vec<usize>,
+    boundary: &[usize],
     hole: &[usize],
     boundary_pos: usize,
     hole_pos: usize,
-) -> Vec<usize> {
+) -> Result<Vec<usize>> {
     let boundary_index = boundary[boundary_pos];
     let hole_index = hole[hole_pos];
-    let mut merged = Vec::with_capacity(boundary.len() + hole.len() + 2);
+    let mut merged = polygon_buffer(boundary.len() + hole.len() + 2, "bridge polygon hole")?;
 
     merged.extend_from_slice(&boundary[..=boundary_pos]);
     for offset in 0..hole.len() {
@@ -949,7 +983,7 @@ fn splice_hole(
     merged.push(boundary_index);
     merged.extend_from_slice(&boundary[boundary_pos + 1..]);
 
-    merged
+    Ok(merged)
 }
 
 /// Use decided lexicographic comparisons to prioritize hole vertices. An undecided comparison
@@ -963,7 +997,7 @@ fn prioritize_positions_by_xy(
     // An unresolved comparison leaves the candidate available without claiming
     // an ordering or equality. Every chosen bridge still passes all visibility
     // predicates, and fully decided comparisons preserve the previous order.
-    let mut positions = Vec::with_capacity(ring.len());
+    let mut positions = polygon_buffer(ring.len(), "order bridge candidates")?;
     for position in 0..ring.len() {
         let mut insert_at = positions.len();
         for (candidate_at, &candidate) in positions.iter().enumerate() {
@@ -990,7 +1024,7 @@ fn prioritize_positions_by_distance_then_xy(
     ring: &[usize],
     from: usize,
 ) -> Result<Vec<usize>> {
-    let mut positions = Vec::with_capacity(ring.len());
+    let mut positions = polygon_buffer(ring.len(), "order bridge candidates")?;
     for position in 0..ring.len() {
         let mut insert_at = positions.len();
         for (candidate_at, &candidate) in positions.iter().enumerate() {
@@ -1120,6 +1154,17 @@ fn filter_ring(
     Ok(ring)
 }
 
+/// Reserve all triples before clipping. Each emitted ear consumes at least
+/// one site before the final triangle. A diagonal duplicates two endpoints,
+/// so the two child bounds sum to the original `n - 2` bound. Saturation
+/// requests an impossible usize array and preserves the reservation error.
+fn ear_buffer(sites: usize) -> Result<TriangleIndices> {
+    polygon_buffer(
+        sites.saturating_sub(2).saturating_mul(3),
+        "clip polygon ears",
+    )
+}
+
 /// Begin ear search with no recursive splits and accumulate diagnostics into the caller’s report.
 fn clip_ring(
     evaluator: &PredicateEvaluator,
@@ -1128,7 +1173,17 @@ fn clip_ring(
     winding: Sign,
     diagnostics: &mut EarcutDiagnostics,
 ) -> Result<TriangleIndices> {
-    clip_ring_with_splits(evaluator, vertices, ring, winding, 0, diagnostics)
+    let mut triangles = ear_buffer(ring.len())?;
+    clip_ring_with_splits(
+        evaluator,
+        vertices,
+        ring,
+        winding,
+        0,
+        diagnostics,
+        &mut triangles,
+    )?;
+    Ok(triangles)
 }
 
 /// Clip decided ears, updating neighboring turns after each removal. Retry after filtering or a
@@ -1141,8 +1196,8 @@ fn clip_ring_with_splits(
     winding: Sign,
     split_depth: usize,
     diagnostics: &mut EarcutDiagnostics,
-) -> Result<TriangleIndices> {
-    let mut triangles = Vec::with_capacity((ring.len().saturating_sub(2)) * 3);
+    triangles: &mut TriangleIndices,
+) -> Result<()> {
     let mut cursor = 0;
     let mut misses = 0;
     let mut undecided = None;
@@ -1174,7 +1229,7 @@ fn clip_ring_with_splits(
             let prev = ring[(cursor + len - 1) % len];
             let curr = ring[cursor];
             let next = ring[(cursor + 1) % len];
-            push_triangle(&mut triangles, prev, curr, next, winding);
+            push_triangle(triangles, prev, curr, next, winding);
             diagnostics.emitted_triangles += 1;
             ring.remove(cursor);
             prepared_convex.remove(cursor);
@@ -1206,12 +1261,12 @@ fn clip_ring_with_splits(
             let previous_len = ring.len();
             ring = filter_ring(evaluator, vertices, ring)?;
             if ring.len() < 3 {
-                return Ok(triangles);
+                return Ok(());
             }
             prepared_convex =
                 prepare_local_convexity(evaluator, vertices, &ring, winding, diagnostics)?;
             if ring.len() == previous_len {
-                if cure_local_intersections(evaluator, vertices, &mut ring, &mut triangles)? {
+                if cure_local_intersections(evaluator, vertices, &mut ring, triangles)? {
                     diagnostics.local_intersection_cures += 1;
                     diagnostics.emitted_triangles += 1;
                     prepared_convex =
@@ -1221,10 +1276,15 @@ fn clip_ring_with_splits(
                     continue;
                 }
 
-                let mut split_triangles =
-                    split_or_fail(evaluator, vertices, ring, winding, split_depth, diagnostics)?;
-                triangles.append(&mut split_triangles);
-                return Ok(triangles);
+                return split_or_fail(
+                    evaluator,
+                    vertices,
+                    ring,
+                    winding,
+                    split_depth,
+                    diagnostics,
+                    triangles,
+                );
             }
             cursor %= ring.len();
             misses = 0;
@@ -1232,15 +1292,15 @@ fn clip_ring_with_splits(
     }
 
     let [a, b, c] = ring[..] else {
-        return Ok(triangles);
+        return Ok(());
     };
     let sign = evaluator.orient2(&vertices[a], &vertices[b], &vertices[c])?;
     if sign != Sign::Zero {
-        push_triangle(&mut triangles, a, b, c, sign);
+        push_triangle(triangles, a, b, c, sign);
         diagnostics.emitted_triangles += 1;
     }
 
-    Ok(triangles)
+    Ok(())
 }
 
 /// Remove the first curable crossing pair and append its counterclockwise triangle.
@@ -1387,7 +1447,8 @@ fn split_or_fail(
     winding: Sign,
     split_depth: usize,
     diagnostics: &mut EarcutDiagnostics,
-) -> Result<TriangleIndices> {
+    triangles: &mut TriangleIndices,
+) -> Result<()> {
     if split_depth > ring.len() {
         return Err(Error::NoEarFound);
     }
@@ -1401,33 +1462,24 @@ fn split_or_fail(
     // diagonal and resumes ear clipping on each side. The validity tests here
     // are exact: the diagonal must not cross the boundary, and its midpoint
     // must lie inside the represented region.
-    let (mut left, mut right) = split_ring(&ring, first, second);
+    let (mut left, mut right) = split_ring(&ring, first, second)?;
     left = filter_ring(evaluator, vertices, left)?;
     right = filter_ring(evaluator, vertices, right)?;
 
-    let mut triangles = TriangleIndices::new();
-    if left.len() >= 3 {
-        triangles.append(&mut clip_ring_with_splits(
-            evaluator,
-            vertices,
-            left,
-            winding,
-            split_depth + 1,
-            diagnostics,
-        )?);
+    for child in [left, right] {
+        if child.len() >= 3 {
+            clip_ring_with_splits(
+                evaluator,
+                vertices,
+                child,
+                winding,
+                split_depth + 1,
+                diagnostics,
+                triangles,
+            )?;
+        }
     }
-    if right.len() >= 3 {
-        triangles.append(&mut clip_ring_with_splits(
-            evaluator,
-            vertices,
-            right,
-            winding,
-            split_depth + 1,
-            diagnostics,
-        )?);
-    }
-
-    Ok(triangles)
+    Ok(())
 }
 
 /// Visit candidate gaps and start positions in order and return the first admissible pair of
@@ -1475,16 +1527,16 @@ fn diagonal_is_valid(
 }
 
 /// Build the two cyclic subwalks between ordered positions, retaining both diagonal endpoints in each.
-fn split_ring(ring: &[usize], first: usize, second: usize) -> (Vec<usize>, Vec<usize>) {
+fn split_ring(ring: &[usize], first: usize, second: usize) -> Result<(Vec<usize>, Vec<usize>)> {
     debug_assert!(first < second);
-    let mut left = Vec::with_capacity(second - first + 1);
+    let mut left = polygon_buffer(second - first + 1, "split polygon walk")?;
     left.extend_from_slice(&ring[first..=second]);
 
-    let mut right = Vec::with_capacity(ring.len() - (second - first) + 1);
+    let mut right = polygon_buffer(ring.len() - (second - first) + 1, "split polygon walk")?;
     right.extend_from_slice(&ring[second..]);
     right.extend_from_slice(&ring[..=first]);
 
-    (left, right)
+    Ok((left, right))
 }
 
 /// Recognize equal or neighboring positions in a nonempty cyclic walk.
@@ -1604,9 +1656,13 @@ fn prepare_local_convexity(
     diagnostics: &mut EarcutDiagnostics,
 ) -> Result<Vec<LocalConvexity>> {
     diagnostics.prepared_reflex_rebuilds += 1;
-    (0..ring.len())
-        .map(|cursor| local_vertex_convexity(evaluator, vertices, ring, cursor, winding))
-        .collect()
+    let mut turns = polygon_buffer(ring.len(), "prepare polygon turns")?;
+    for cursor in 0..ring.len() {
+        turns.push(local_vertex_convexity(
+            evaluator, vertices, ring, cursor, winding,
+        )?);
+    }
+    Ok(turns)
 }
 
 /// Refresh the two surviving turns adjacent to a removed site and count each update.
@@ -2427,6 +2483,41 @@ mod tests {
         );
     }
 
+    /// A count too large for three indices per ear keeps its storage
+    /// diagnostic. A subsequent small ring can still be staged.
+    #[test]
+    fn ear_buffer_overflow_and_retry() {
+        let error = ear_buffer(usize::MAX).unwrap_err();
+        assert!(matches!(
+            error,
+            Error::ReservationFailed {
+                operation: "clip polygon ears",
+                ..
+            }
+        ));
+        assert!(
+            std::error::Error::source(&error)
+                .unwrap()
+                .is::<std::collections::TryReserveError>()
+        );
+        assert!(ear_buffer(5).unwrap().capacity() >= 9);
+    }
+
+    /// A boundary edge used twice, an extra singleton and a three-way
+    /// interior edge each invalidate the sorted incidence certificate.
+    #[test]
+    fn boundary_runs_require_exact_multiplicities() {
+        let points = [(0, 0), (2, 0), (2, 2), (0, 2)].map(|(x, y)| exact_point(x, y));
+        let rings = rings_from_hole_indices(&points, &[]).unwrap();
+        let matches = |triangles: &[usize]| {
+            triangles_match_input_boundary(&evaluator(), &points, &rings, triangles).unwrap()
+        };
+        assert!(matches(&[0, 1, 2, 0, 2, 3]));
+        assert!(!matches(&[0, 1, 2, 0, 1, 3]));
+        assert!(!matches(&[0, 1, 2]));
+        assert!(!matches(&[0, 1, 2, 0, 2, 3, 0, 2, 1]));
+    }
+
     /// Exercise wraparound removal, unsplittable rings, short inputs and invalid index buffers.
     #[test]
     fn private_fallback_helpers_cover_short_malformed_and_wraparound_inputs() {
@@ -2466,6 +2557,7 @@ mod tests {
                 Sign::Positive,
                 4,
                 &mut diagnostics,
+                &mut Vec::new(),
             ),
             Err(Error::NoEarFound)
         );
@@ -2477,6 +2569,7 @@ mod tests {
                 Sign::Positive,
                 0,
                 &mut diagnostics,
+                &mut Vec::new(),
             ),
             Err(Error::NoEarFound)
         );
@@ -2555,7 +2648,8 @@ mod tests {
         );
     }
 
-    /// Force a split on a convex hexagon and check that both sides contribute triangles.
+    /// Force a split on a convex hexagon. Both walks must contribute
+    /// triangles within the original output reservation.
     #[test]
     fn split_fallback_triangulates_forced_valid_diagonal() {
         let vertices = vec![
@@ -2569,17 +2663,21 @@ mod tests {
         let ring = vec![0, 1, 2, 3, 4, 5];
 
         let mut diagnostics = EarcutDiagnostics::default();
-        let triangles = split_or_fail(
+        let mut triangles = ear_buffer(ring.len()).unwrap();
+        let capacity = triangles.capacity();
+        split_or_fail(
             &evaluator(),
             &vertices,
             ring,
             Sign::Positive,
             0,
             &mut diagnostics,
+            &mut triangles,
         )
         .unwrap();
 
         assert_eq!(triangles.len(), 12);
+        assert_eq!(triangles.capacity(), capacity);
         assert_eq!(diagnostics.split_fallbacks, 1);
         assert!(triangles.iter().all(|&index| index < vertices.len()));
     }
@@ -2676,13 +2774,13 @@ mod tests {
             vec![0, 1, 2, 0, 3, 2],
         ] {
             assert_eq!(
-                oriented_simple_ring_triangles(&evaluator, &points, &ring, triangles, winding),
+                oriented_simple_ring_triangles(&evaluator, &points, ring.len(), triangles, winding),
                 Err(Error::NoEarFound)
             );
         }
         let valid = vec![0, 1, 2, 0, 2, 3];
         assert_eq!(
-            oriented_simple_ring_triangles(&evaluator, &points, &ring, valid.clone(), winding)
+            oriented_simple_ring_triangles(&evaluator, &points, ring.len(), valid.clone(), winding)
                 .unwrap(),
             valid
         );

@@ -992,3 +992,342 @@ fn empty_revolution_dispatch_stops_after_angle_validation() {
         }
     }
 }
+
+/// Compare the warm decision counts on integer rings with the original
+/// trace. A changed incidence check must not change the predicate sequence.
+#[cfg(feature = "dispatch-trace")]
+fn check_earcut_trace<T>(run: impl FnOnce() -> hypertri::Result<T>, counts: [u64; 3]) {
+    use hyperreal::dispatch_trace as trace;
+    trace::reset();
+    trace::with_recording(run).unwrap();
+    let rows = trace::take_trace();
+    assert_eq!(
+        [
+            rows.path_count("hyperlimit", "compare_reals", "exact-rational"),
+            rows.path_count("hyperlimit", "orient2d", "certified-real-det2-filter"),
+            rows.path_count("hyperlimit", "orient2d", "exact-word-rational-det2-filter"),
+        ],
+        counts
+    );
+    assert_eq!(
+        rows.layer_count("hyperlimit"),
+        counts.into_iter().sum::<u64>()
+    );
+}
+
+/// Deny one Earcut buffer, then require the same exact indices, diagnostics
+/// and certainty when the original coordinates are used again.
+fn refuse_earcut_buffer<T: std::fmt::Debug + PartialEq>(
+    run: impl Fn() -> hypertri::Result<T>,
+    expected: &T,
+    layout: std::alloc::Layout,
+    skip: usize,
+    stage: &str,
+) {
+    let failure = refuse(Some(layout), skip, &run).unwrap_err();
+    let hypertri::Error::ReservationFailed { operation, .. } = &failure else {
+        panic!("unexpected Earcut failure {failure}");
+    };
+    assert_eq!(*operation, stage);
+    let wrapper = ValidationError::from(failure);
+    assert_eq!(wrapper.kind(), ValidationErrorKind::ResourceUnavailable);
+    assert!(
+        std::error::Error::source(&wrapper)
+            .unwrap()
+            .source()
+            .unwrap()
+            .is::<std::collections::TryReserveError>()
+    );
+    assert_eq!(&run().unwrap(), expected);
+}
+
+/// A collinear input edge needs two splits after normalization.
+/// Refuse both the growing work stack and the completed triples.
+#[test]
+fn earcut_split_storage_retries() {
+    use hypertri::{Point2, PredicatePolicy, TriangulationCertainty, TriangulationContext};
+    use std::alloc::Layout;
+
+    let points =
+        [(0, 0), (1, 0), (2, 0), (3, 0), (0, 3)].map(|(x, y)| Point2::new(x.into(), y.into()));
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let context = TriangulationContext::new(policy);
+        let run = || hypertri::earcut_report(&context, &points, &[]);
+        let expected = run().unwrap();
+        #[cfg(feature = "dispatch-trace")]
+        check_earcut_trace(run, [26, 23, 11]);
+        assert_eq!(expected.certainty, TriangulationCertainty::Certified);
+        assert_eq!(expected.value.triangles, [0, 1, 4, 1, 2, 4, 2, 3, 4]);
+        assert_eq!(expected.value.diagnostics.emitted_triangles, 1);
+        for (length, skip, stage) in [
+            (5, 0, "open polygon ring"),
+            (3, 0, "clip polygon ears"),
+            (3, 1, "collect conforming triangles"),
+            // The incidence table for one triangle also takes six words.
+            (6, 0, "count triangle edges"),
+            (6, 1, "split triangle edges"),
+            (6, 2, "collect conforming triangles"),
+            // The area sign first stores six pairs of rational references.
+            (12, 1, "collect conforming triangles"),
+        ] {
+            refuse_earcut_buffer(
+                run,
+                &expected,
+                Layout::array::<usize>(length).unwrap(),
+                skip,
+                stage,
+            );
+        }
+    }
+}
+
+/// The rectangular fast path must check the exterior and hole together.
+/// A storage failure during that check cannot fall through to ordinary clipping.
+#[test]
+fn earcut_annulus_storage_retries() {
+    use hypertri::{Point2, PredicatePolicy, TriangulationCertainty, TriangulationContext};
+    use std::alloc::Layout;
+
+    let points = [
+        (0, 0),
+        (8, 0),
+        (8, 6),
+        (0, 6),
+        (2, 2),
+        (2, 4),
+        (6, 4),
+        (6, 2),
+    ]
+    .map(|(x, y)| Point2::new(x.into(), y.into()));
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let context = TriangulationContext::new(policy);
+        let run = || hypertri::earcut_report(&context, &points, &[4]);
+        let expected = run().unwrap();
+        #[cfg(feature = "dispatch-trace")]
+        check_earcut_trace(run, [42, 8, 0]);
+        assert_eq!(expected.certainty, TriangulationCertainty::Certified);
+        assert_eq!(expected.value.diagnostics.ear_tests, 0);
+        assert_eq!(
+            expected.value.triangles,
+            [
+                0, 1, 7, 0, 7, 4, 1, 2, 6, 1, 6, 7, 2, 3, 5, 2, 5, 6, 3, 0, 4, 3, 4, 5
+            ]
+        );
+        for (layout, stage) in [
+            (
+                Layout::new::<hypertri::polygon::RingRange>(),
+                "partition polygon holes",
+            ),
+            (Layout::new::<Vec<usize>>(), "normalize polygon holes"),
+            (
+                Layout::array::<usize>(24).unwrap(),
+                "triangulate rectangular annulus",
+            ),
+            (
+                Layout::array::<(usize, usize)>(24).unwrap(),
+                "count triangle edges",
+            ),
+        ] {
+            refuse_earcut_buffer(run, &expected, layout, 0, stage);
+        }
+    }
+}
+
+/// The ninth site splits a side of the exterior. It rules out the rectangle
+/// shortcut and requires boundary checks both before and after bridging.
+#[test]
+fn earcut_bridge_storage_retries() {
+    use hypertri::{Point2, PredicatePolicy, TriangulationCertainty, TriangulationContext};
+    use std::alloc::Layout;
+    let points = [
+        (0, 0),
+        (4, 0),
+        (8, 0),
+        (8, 6),
+        (0, 6),
+        (2, 2),
+        (2, 4),
+        (6, 4),
+        (6, 2),
+    ]
+    .map(|(x, y)| Point2::new(x.into(), y.into()));
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let context = TriangulationContext::new(policy);
+        let run = || hypertri::earcut_report(&context, &points, &[5]);
+        let expected = run().unwrap();
+        #[cfg(feature = "dispatch-trace")]
+        check_earcut_trace(run, [212, 257, 12]);
+        assert_eq!(expected.certainty, TriangulationCertainty::Certified);
+        assert_eq!(expected.value.diagnostics.ear_tests, 10);
+        assert_eq!(
+            expected.value.triangles,
+            [
+                7, 8, 3, 3, 4, 7, 8, 2, 3, 0, 1, 8, 1, 2, 8, 8, 5, 0, 4, 6, 7, 4, 5, 6, 4, 0,
+                5
+            ]
+        );
+        let boundary = Layout::array::<(usize, usize)>(points.len()).unwrap();
+        for skip in [0, 1] {
+            refuse_earcut_buffer(run, &expected, boundary, skip, "index polygon boundary");
+        }
+        refuse_earcut_buffer(
+            run,
+            &expected,
+            Layout::array::<usize>(10).unwrap(),
+            0,
+            "bridge polygon hole",
+        );
+    }
+}
+
+/// Require checked directed edges for a clockwise ring whose collinear
+/// sites survive both clipping strategies.
+#[test]
+fn earcut_directed_storage_retries() {
+    use hypertri::{
+        Point2, PredicatePolicy, Sign, TriangulationCertainty, TriangulationContext,
+    };
+    use std::alloc::Layout;
+    let points =
+        [(0, 3), (3, 0), (2, 0), (1, 0), (0, 0)].map(|(x, y)| Point2::new(x.into(), y.into()));
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let context = TriangulationContext::new(policy);
+        for prefer_apex in [false, true] {
+            let run = || {
+                if prefer_apex {
+                    hypertri::triangulate_simple_ring_around(&context, &points, 0)
+                } else {
+                    hypertri::triangulate_simple_ring(&context, &points)
+                }
+            };
+            let expected = run().unwrap();
+            #[cfg(feature = "dispatch-trace")]
+            check_earcut_trace(
+                run,
+                if prefer_apex {
+                    [93, 31, 25]
+                } else {
+                    [106, 44, 33]
+                },
+            );
+            assert_eq!(expected.certainty, TriangulationCertainty::Certified);
+            assert_eq!(expected.value.winding, Sign::Negative);
+            assert_eq!(
+                expected.value.triangles,
+                if prefer_apex {
+                    [2, 0, 1, 3, 0, 2, 4, 0, 3]
+                } else {
+                    [4, 0, 3, 3, 0, 2, 2, 0, 1]
+                }
+            );
+            refuse_earcut_buffer(
+                run,
+                &expected,
+                Layout::array::<((usize, usize), usize)>(9).unwrap(),
+                0,
+                "check directed ring edges",
+            );
+        }
+    }
+}
+
+/// Earcut checks bridge midpoints through the indexed predicate. A location
+/// query on this small integer ring needs neither copied references nor an
+/// edge report. The final invalid index must precede any boundary shortcut.
+#[test]
+fn even_odd_location_borrows_the_ring_and_keeps_the_receipt() {
+    use hyperlimit::{Point2, PredicateOutcome, PredicatePolicy, RingPointLocation};
+    let p = |x: i32, y: i32| Point2::new(x.into(), y.into());
+    let ring = [p(0, 0), p(6, 0), p(6, 4), p(0, 4), p(0, 0)];
+    let ids = [0, 1, 2, 3, 4];
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for (q, location) in [
+            (p(2, 1), RingPointLocation::Inside),
+            (p(6, 1), RingPointLocation::Boundary),
+            (p(7, 3), RingPointLocation::Outside),
+        ] {
+            let report = hyperlimit::classify_point_indexed_ring_even_odd_report(
+                &ring, &ids, &q, policy,
+            );
+            let PredicateOutcome::Decided {
+                value,
+                certainty,
+                stage,
+            } = report
+            else {
+                panic!("integer ring must be decided")
+            };
+            assert_eq!(value.location, location);
+            value.validate_against_sources(&ring, &q, policy).unwrap();
+            let (results, refused) = test_allocation::try_refuse(None, 0, || {
+                [
+                    hyperlimit::classify_point_ring_even_odd(&ring, &q, policy),
+                    hyperlimit::classify_point_indexed_ring_even_odd(&ring, &ids, &q, policy),
+                ]
+            });
+            assert!(refused.is_none());
+            for outcome in results {
+                assert_eq!(outcome, PredicateOutcome::decided(location, certainty, stage));
+            }
+            let (inside, refused) = test_allocation::try_refuse(None, 0, || {
+                hyperlimit::point_in_indexed_ring_even_odd(&ring, &ids, &q, policy)
+            });
+            assert!(refused.is_none());
+            assert_eq!(
+                inside,
+                PredicateOutcome::decided(location.is_inside_or_boundary(), certainty, stage)
+            );
+        }
+        let invalid = [0, 1, 2, 3, 5];
+        assert_eq!(
+            hyperlimit::classify_point_indexed_ring_even_odd(
+                &ring, &invalid, &ring[0], policy
+            ),
+            PredicateOutcome::unknown(
+                hyperlimit::RefinementNeed::Unsupported,
+                hyperlimit::Escalation::Undecided
+            )
+        );
+    }
+}
+
+/// The second bridge tests membership in the first ten-site spliced
+/// walk. A Boolean query previously allocated ten edge reports and aborted
+/// on refusal. Neither predicate policy should request that array.
+#[test]
+fn earcut_two_holes_skip_unused_edge_reports() {
+    use hypertri::{Point2, PredicatePolicy, TriangulationCertainty, TriangulationContext};
+    let points = [
+        (0, 0),
+        (12, 0),
+        (12, 8),
+        (0, 8),
+        (1, 1),
+        (1, 3),
+        (3, 3),
+        (3, 1),
+        (8, 5),
+        (8, 7),
+        (10, 7),
+        (10, 5),
+    ]
+    .map(|(x, y)| Point2::new(x.into(), y.into()));
+    let reports = std::alloc::Layout::array::<hyperlimit::RingEvenOddEdgeReport>(10).unwrap();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let context = TriangulationContext::new(policy);
+        let run = || hypertri::earcut_report(&context, &points, &[4, 8]);
+        let (result, refused) = test_allocation::try_refuse(Some(reports), 0, run);
+        assert!(refused.is_none());
+        let outcome = result.unwrap();
+        assert_eq!(outcome.certainty, TriangulationCertainty::Certified);
+        assert_eq!(
+            outcome.value.triangles,
+            [
+                3, 0, 4, 3, 4, 5, 3, 5, 6, 3, 6, 8, 3, 8, 9, 3, 9, 10, 11, 8, 6, 11, 6, 7, 7,
+                4, 0, 7, 0, 1, 2, 3, 10, 2, 10, 11, 11, 7, 1, 11, 1, 2
+            ]
+        );
+        #[cfg(feature = "dispatch-trace")]
+        check_earcut_trace(run, [528, 233, 25]);
+    }
+}

@@ -10,9 +10,10 @@
 //! Predicate outcomes carry local certainty/stage; bare fact summaries and
 //! retained report fields do not. Structural report validation checks internal
 //! metadata, and source replay compares results without retaining its receipt.
-//! Neither operation upgrades an approximate report into an exact proof. Ring
-//! length controls temporary/report allocation; no total resource budget is
-//! introduced by these helpers.
+//! Neither operation upgrades an approximate report into an exact proof.
+//! Even-odd location queries borrow the ring directly. Reports, area sums
+//! and turn analysis can allocate in proportion to ring length. These APIs
+//! have no total resource bound or typed allocation failure for that storage.
 
 use crate::predicate::PredicatePolicy;
 use crate::predicates::decision::{DecisionTrace, UnknownDecision, decided};
@@ -445,21 +446,15 @@ fn exact_rational_ring_area_sign(points: &[&Point2]) -> Option<PredicateOutcome<
 ///
 /// Fewer than three supplied vertices returns Outside without testing boundary,
 /// including a query on a supplied point/segment. Other outcomes retain the
-/// weakest consumed certainty and highest stage; the first Unknown stops. This
-/// wrapper discards the per-edge report but preserves the outer receipt.
+/// weakest consumed certainty and highest stage. The first Unknown stops
+/// traversal. The walk uses constant auxiliary space outside the predicates
+/// and retains no per-edge report.
 pub fn classify_point_ring_even_odd_with_policy(
     ring: &[Point2],
     point: &Point2,
     policy: PredicatePolicy,
 ) -> PredicateOutcome<RingPointLocation> {
-    match classify_point_ring_even_odd_report_with_policy(ring, point, policy) {
-        PredicateOutcome::Decided {
-            value,
-            certainty,
-            stage,
-        } => PredicateOutcome::decided(value.location, certainty, stage),
-        PredicateOutcome::Unknown { needed, stage } => PredicateOutcome::unknown(needed, stage),
-    }
+    even_odd_location(ring, None, point, policy, None)
 }
 
 /// Policy-controlled report-bearing variant of
@@ -471,28 +466,21 @@ pub fn classify_point_ring_even_odd_report_with_policy(
     point: &Point2,
     policy: PredicatePolicy,
 ) -> PredicateOutcome<RingEvenOddReport> {
-    let refs: Vec<_> = ring.iter().collect();
-    classify_point_ring_even_odd_report_refs(&refs, point, policy)
+    even_odd_report(ring, None, point, policy)
 }
 
 /// Classify a point against an indexed closed polygonal ring by the even-odd
 /// rule with an explicit predicate escalation policy.
 /// Invalid indices yield Unknown/Unsupported at Undecided stage. Valid input
-/// preserves the indexed report outcome's certainty while projecting its location.
+/// uses the same decisions and certainty as the indexed report. The walk
+/// borrows both slices without copying references or storing edge decisions.
 pub fn classify_point_indexed_ring_even_odd_with_policy(
     points: &[Point2],
     ring: &[usize],
     point: &Point2,
     policy: PredicatePolicy,
 ) -> PredicateOutcome<RingPointLocation> {
-    match classify_point_indexed_ring_even_odd_report_with_policy(points, ring, point, policy) {
-        PredicateOutcome::Decided {
-            value,
-            certainty,
-            stage,
-        } => PredicateOutcome::decided(value.location, certainty, stage),
-        PredicateOutcome::Unknown { needed, stage } => PredicateOutcome::unknown(needed, stage),
-    }
+    even_odd_location(points, Some(ring), point, policy, None)
 }
 
 /// Policy-controlled report-bearing variant of
@@ -505,47 +493,78 @@ pub fn classify_point_indexed_ring_even_odd_report_with_policy(
     point: &Point2,
     policy: PredicatePolicy,
 ) -> PredicateOutcome<RingEvenOddReport> {
-    let Some(refs) = indexed_ring_refs(points, ring) else {
-        return PredicateOutcome::unknown(RefinementNeed::Unsupported, Escalation::Undecided);
-    };
-    classify_point_ring_even_odd_report_refs(&refs, point, policy)
+    even_odd_report(points, Some(ring), point, policy)
 }
 
-/// Visits cyclic edges, retaining a boundary prefix or a complete parity report.
-///
-/// Decides orientation first for every edge, even if its y range later does not
-/// straddle. Zero orientation invokes collinear segment classification; a
-/// boundary returns immediately. Otherwise compares a.y then b.y with query y.
-/// A straddle sets upward from b_above and toggles on positive/upward or
-/// negative/downward orientation. Unknown stops without publishing accumulated
-/// edges; successful results carry the joined consumed receipts.
-fn classify_point_ring_even_odd_report_refs(
-    ring: &[&Point2],
+/// Publish a report only after the same walk used for location queries
+/// has decided. A boundary stops the report at the first incident edge.
+fn even_odd_report(
+    points: &[Point2],
+    indices: Option<&[usize]>,
     point: &Point2,
     policy: PredicatePolicy,
 ) -> PredicateOutcome<RingEvenOddReport> {
-    if ring.len() < 3 {
+    let mut report = RingEvenOddReport {
+        location: RingPointLocation::Outside,
+        edge_count: indices.map_or(points.len(), <[usize]>::len),
+        crossing_count: 0,
+        boundary_edge: None,
+        edges: Vec::new(),
+    };
+    match even_odd_location(points, indices, point, policy, Some(&mut report)) {
+        PredicateOutcome::Decided {
+            value,
+            certainty,
+            stage,
+        } => {
+            report.location = value;
+            PredicateOutcome::decided(report, certainty, stage)
+        }
+        PredicateOutcome::Unknown { needed, stage } => PredicateOutcome::unknown(needed, stage),
+    }
+}
+
+/// Check all references before the short-ring rule or any geometric
+/// decision. Visit cyclic edges in source order. Test orientation and
+/// boundary before the two strict-above comparisons on each edge. A
+/// boundary or an undecided predicate stops the walk. Only report callers
+/// retain edge decisions. Scalar predicates can still allocate.
+fn even_odd_location(
+    points: &[Point2],
+    indices: Option<&[usize]>,
+    point: &Point2,
+    policy: PredicatePolicy,
+    mut report: Option<&mut RingEvenOddReport>,
+) -> PredicateOutcome<RingPointLocation> {
+    if indices.is_some_and(|ring| ring.iter().any(|&i| i >= points.len())) {
+        return PredicateOutcome::unknown(RefinementNeed::Unsupported, Escalation::Undecided);
+    }
+    let len = indices.map_or(points.len(), <[usize]>::len);
+    if len < 3 {
         return PredicateOutcome::decided(
-            RingEvenOddReport {
-                location: RingPointLocation::Outside,
-                edge_count: ring.len(),
-                crossing_count: 0,
-                boundary_edge: None,
-                edges: Vec::new(),
-            },
+            RingPointLocation::Outside,
             Certainty::Exact,
             Escalation::Structural,
         );
     }
-
+    if let Some(report) = &mut report {
+        report.edges.reserve_exact(len);
+    }
+    let mut record = |edge: RingEvenOddEdgeReport| {
+        if let Some(report) = &mut report {
+            if edge.is_boundary() {
+                report.boundary_edge = Some(edge.edge_index);
+            }
+            report.crossing_count += usize::from(edge.crosses_right);
+            report.edges.push(edge);
+        }
+    };
     let mut trace = DecisionTrace::default();
     let mut inside = false;
-    let mut crossing_count = 0_usize;
-    let mut edges = Vec::with_capacity(ring.len());
-
-    for index in 0..ring.len() {
-        let a = &ring[index];
-        let b = &ring[(index + 1) % ring.len()];
+    let vertex = |i: usize| &points[indices.map_or(i, |ring| ring[i])];
+    for index in 0..len {
+        let a = vertex(index);
+        let b = vertex((index + 1) % len);
 
         // The orientation is needed both for the complete point/segment report
         // and, on y-straddling edges, for crossing parity. Decide it once and
@@ -565,7 +584,7 @@ fn classify_point_ring_even_odd_report_refs(
             Sign::Positive | Sign::Negative => PointSegmentLocation::OffLine,
         };
         if segment_location.is_on_segment() {
-            edges.push(RingEvenOddEdgeReport {
+            record(RingEvenOddEdgeReport {
                 edge_index: index,
                 segment_location,
                 a_above: None,
@@ -575,13 +594,7 @@ fn classify_point_ring_even_odd_report_refs(
                 crosses_right: false,
             });
             return PredicateOutcome::decided(
-                RingEvenOddReport {
-                    location: RingPointLocation::Boundary,
-                    edge_count: ring.len(),
-                    crossing_count,
-                    boundary_edge: Some(index),
-                    edges,
-                },
+                RingPointLocation::Boundary,
                 trace.certainty,
                 trace.stage,
             );
@@ -596,7 +609,7 @@ fn classify_point_ring_even_odd_report_refs(
             Err(unknown) => return unknown.into_outcome(),
         };
         if a_above == b_above {
-            edges.push(RingEvenOddEdgeReport {
+            record(RingEvenOddEdgeReport {
                 edge_index: index,
                 segment_location,
                 a_above: Some(a_above),
@@ -619,9 +632,8 @@ fn classify_point_ring_even_odd_report_refs(
         );
         if crosses_right {
             inside = !inside;
-            crossing_count += 1;
         }
-        edges.push(RingEvenOddEdgeReport {
+        record(RingEvenOddEdgeReport {
             edge_index: index,
             segment_location,
             a_above: Some(a_above),
@@ -633,16 +645,10 @@ fn classify_point_ring_even_odd_report_refs(
     }
 
     PredicateOutcome::decided(
-        RingEvenOddReport {
-            location: if inside {
-                RingPointLocation::Inside
-            } else {
-                RingPointLocation::Outside
-            },
-            edge_count: ring.len(),
-            crossing_count,
-            boundary_edge: None,
-            edges,
+        if inside {
+            RingPointLocation::Inside
+        } else {
+            RingPointLocation::Outside
         },
         trace.certainty,
         trace.stage,
