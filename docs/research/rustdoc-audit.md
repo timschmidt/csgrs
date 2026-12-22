@@ -50850,6 +50850,112 @@ Local evidence branch `rustdoc-spatial-visit-storage-20261222` at
 `cb5d65d4ef757281aff3e618dff0eb77c49457a7` retains `docs/evidence/2026-12-22-spatial-visit-storage`
 (161 files, 1,991,592 bytes, digest `206c4446558edffbd7eeb8da0fe04ada09a1f4629ad2d06c3c2b3ad749ecdf63`).
 
+## Planar vertex witnesses (22 December 2026)
+
+At `01c5bf5b9` followed P4, P6, P8–P10, P19, P20, P30 and
+P35–P37 through polygonal shell validation. Read
+`crates/hyperbrep/src/topology/validation/planar.rs` and
+`crates/hyperbrep/src/topology/tests/planar.rs` in full.
+Checked grouped plane support in
+`crates/hyperbrep/src/topology/validation/convex_groups.rs`,
+the wire and face sets in
+`crates/hyperbrep/src/topology/validation/prism_topology.rs`,
+solid admission in `crates/hyperbrep/src/topology/builder.rs`
+and `crates/hyperbrep/src/ownership/staging.rs`, and cavity
+checks in `crates/hyperbrep/src/topology/validation/shell.rs`.
+
+A single outside vertex disproves a candidate supporting plane.
+A single shared vertex at a specified contact proves incidence.
+Both searches visited hash sets and stopped on the first
+undecided comparison. Reproduced both failures in 16 separate
+parent processes. With each query run 64 times, the parent
+reported uncertainty in 31 shared-vertex searches and 35
+plane-side searches. The other calls proved the match or
+rejected the plane. The revision found the witness in all
+128 calls. The tests change two staged positions after
+creating a triangle to isolate the vertex checks. These are
+internal witnesses. They do not establish a public failure on
+an admitted solid.
+
+Kept traversal and predicate order. Reused the witness search
+from `crates/hyperbrep/src/geometry.rs` by moving its loop to
+`crates/hyperbrep/src/error.rs`. Geometry still decides which
+alternatives it can try. The two planar checks only defer
+`PredicateUnresolved`. A decisive candidate stops the search.
+Without one, the first deferred error survives. Tested explicit
+orders, missing references, refusal before a later match and
+early success before an invalid ID. Work and the first diagnostic
+can still depend on traversal. No claim of deterministic counts
+across independent processes.
+
+The line section uses vertex projections as bounds, then checks
+the projected contour hits and classifies the cuts and open
+intervals separately. The existing 10 by 10 square with a
+4 by 4 hole in `crates/hyperbrep/src/topology/tests.rs` now
+also checks a central crossing, a coincident hole edge and
+a single tangent contact. The central section keeps [0, 3]
+and [7, 10] with all four boundary parameters. The parent used
+32 exact rational comparisons in each of 24 warmed queries.
+Pinned that count under both ambient policies. Checked shared
+edge permission and the interior, exterior and boundary of a
+box through the builder's classifier.
+
+A whole sphere supplied no outer loop. The private projection
+helper panicked removing contour zero, and the line helper
+could treat the absent vertices as an empty section. Both now
+return unsupported intersection. Production callers are
+expected to establish a polygonal face first. No public route
+to the panic was demonstrated.
+
+The checked vectors cover projected segments and contours,
+shared edge IDs, scalar bounds, cuts, boundary hits and material
+intervals. In `crates/hyperbrep/src/topology/helpers.rs` the
+sorted grid checks growth only after the insertion position
+is known. Duplicates reuse their entry. Both insertion directions
+retain the prefix on refusal. Reviewed forwarding into measure
+and the cylinder, cone, torus, revolution, tensor, axial shell
+and periodic rectangle validators. Hash sets, group boundaries,
+nested contours and exact scalars still have separate costs.
+
+In an isolated Linux process an allocator refused the first
+growth request for a one-element grid. The parent aborted on
+that 192-byte request. The revised code returned numeric
+exhaustion and retried successfully under both `STRICT` and
+`APPROXIMATE_512`. Permanent tests select the element type
+independently of the build's layout. See the
+[cost record](feature-tradeoffs.md#planar-vertex-witnesses-22-december-2026)
+for the section and public graph comparisons. All 66 kernel
+checksums matched twice. The independent graph cases and
+matched-state unions retained output bytes, validation,
+certification and dispatch counts on these fixtures.
+
+Passed formatting, Clippy with warnings denied on library
+and test targets under both configurations, 36 focused debug
+tests, 529 all-feature and 514 minimal release unit tests,
+425 integrations across 41 suites, nine doctests and six
+HyperBREP IO tests. Node ran 36 focused WASI tests plus
+public cavity and ownership cases. Full workspace checks
+were waived.
+
+Verified public and private library documentation with all
+features and without defaults. Matched all 529 unit tests
+and 17 ownership tests to descriptions. Only derived members
+lacked local JSON prose (865 of 6,135 library items and 869
+of 6,355 test items). The test inventory included all 18
+source files absent from the library. Checked 1,634 local
+fields with all features and 1,605 without defaults. Verified
+1,208 derived methods on 502 private pages and 404 on 159
+public pages. Checked the generated supplement for 61 hidden
+equality methods. Checked links across 1,645 private test
+pages and 427 all-feature and 399 minimal public pages. The
+five flagged introductions among 1,443 private item pages
+were redirects to documented macros. The broader semantic
+review remains open.
+
+Local evidence branch `rustdoc-planar-vertex-witnesses-20261222` at
+`44a74a9381db72aa83faf3b500638086124406a3` retains `docs/evidence/2026-12-22-planar-vertex-witnesses`
+(176 files, 1,622,511 bytes, digest `e032c3359e88a54c1b6787fa99de0bc5f9582d2be4553d339b1b6cda1b15bd59`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -50866,8 +50972,11 @@ spans at a common profile level and shifted seams on curved meridians.
 Check for additional visits on retraced nonconic curves when
 a matching source chart already supplies a preimage. Review
 spline decomposition storage and the shell assembly buffers.
-Trace dispatch variation through hash set traversal in planar
-validation, including convexity rejection and line material.
+Follow traversal dependence through projected scalar extrema
+and overlapping shared edges. Check hash set storage in planar
+validation, convex group arrays and the vertex and bounds buffers
+in planar cavity admission. Trace storage in the immutable model's
+classification path separately from the builder.
 Check interior networks without rim anchors, coincident spatial
 points on different charts, and cuts combining interior crossings
 with endpoint branches. Review the cyclic paths and chain arrays in

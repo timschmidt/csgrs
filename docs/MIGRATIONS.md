@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperBREP planar vertex witnesses (2026-12-22)
+
+When testing a candidate supporting plane, one vertex proved to
+lie outside rules out that convexity certificate. Validation can
+then try other shell proofs. When testing a boundary contact, one
+common vertex with the exact contact position proves shared
+incidence. Either proof can now succeed after an undecided
+comparison against a different vertex. If no candidate proves
+the claim, the first undecided comparison remains an error.
+
+During solid construction, a refused polygon projection, shared
+edge list, line section or sorted scalar grid can now return
+`BuildError::Geometry(GeometryError::Numeric(Problem::Exhausted))`.
+Shell ownership stays unchanged on failure. Retry after storage
+becomes available. These checks do not bound the entire builder.
+
 ## HyperBREP spatial visit storage (2026-12-22)
 
 `Curve3::parameters_of` can return

@@ -11432,18 +11432,7 @@ fn decompose_nurbs_into_bezier_segments(
 /// A certified witness settles an existential query. Retain the first undecided
 /// comparison if no witness succeeds. Invalid input and resource stops propagate immediately.
 fn any_proved(candidates: impl IntoIterator<Item = GeometryResult<bool>>) -> GeometryResult<bool> {
-    let mut unresolved = None;
-    for candidate in candidates {
-        match candidate {
-            Ok(true) => return Ok(true),
-            Ok(false) => {}
-            Err(error) if error.allows_alternative_proof() => {
-                unresolved.get_or_insert(error);
-            }
-            Err(error) => return Err(error),
-        }
-    }
-    unresolved.map_or(Ok(false), Err)
+    crate::error::any_proved_by(candidates, GeometryError::allows_alternative_proof)
 }
 
 /// Borrow one Cartesian coordinate for a spatial chart with axis indices 0 through 2.

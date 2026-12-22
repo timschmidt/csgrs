@@ -6563,6 +6563,24 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#spatial-visit-storage-22-december-2026",
       "limits": "The inline lift assumes a closed angular chart spanning at most one turn. Nested decomposition, exact arithmetic and staged topology storage remain separate."
+    },
+    {
+      "id": "planar-vertex-witnesses",
+      "source_base_revision": "01c5bf5b9",
+      "properties": ["P4", "P6", "P8", "P9", "P10", "P19", "P20", "P30", "P35", "P36", "P37"],
+      "change": "Defer undecided vertex comparisons to later witnesses in planar validation. Check polygon projection, shared edge, line section and ordered grid storage.",
+      "source": "../src/topology/validation/planar.rs",
+      "regressions": [
+        "planar_line_hole_storage",
+        "planar_line_ordered_storage",
+        "planar_line_requires_outer_wire",
+        "planar_shell_outside_witness",
+        "planar_face_shared_witness",
+        "planar_face_witness_orders",
+        "planar_shell_shared_edge_storage"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#planar-vertex-witnesses-22-december-2026",
+      "limits": "Hash traversal can change the work or the first undecided diagnostic. The section checks do not cover topology sets, contour internals or exact scalar allocations."
     }
   ],
   "work_packages": [

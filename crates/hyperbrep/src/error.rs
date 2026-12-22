@@ -8,6 +8,28 @@ use hyperreal::Problem;
 #[cfg(test)]
 pub(crate) mod refusals;
 
+/// Search independent witnesses in caller order. Only errors explicitly
+/// accepted by the caller as inconclusive may wait for a later proof.
+/// Return the first such error if no witness succeeds. Resource failures
+/// and invalid input must stop the search immediately.
+pub(crate) fn any_proved_by<E>(
+    candidates: impl IntoIterator<Item = Result<bool, E>>,
+    can_defer: impl Fn(&E) -> bool,
+) -> Result<bool, E> {
+    let mut unresolved = None;
+    for candidate in candidates {
+        match candidate {
+            Ok(true) => return Ok(true),
+            Ok(false) => {}
+            Err(error) if can_defer(&error) => {
+                unresolved.get_or_insert(error);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    unresolved.map_or(Ok(false), Err)
+}
+
 /// A nonzero line generator does not revolve into a right circular cone.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NonConicalGeneratorReason {

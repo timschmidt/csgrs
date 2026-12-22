@@ -281,9 +281,17 @@ impl ModelBuilder {
     /// Two rectangular torus patches proved to cover the same open cell
     /// return [`BuildError::SelfIntersectingSolidShell`], even if distinct
     /// vertex keys make the local incidence checks pass.
+    /// During planar validation one certified outside vertex can rule
+    /// out a convexity proof. One certified shared vertex can explain
+    /// a boundary contact. An undecided comparison against another
+    /// candidate does not invalidate either witness.
+    ///
+    /// A refused polygon projection or line section buffer propagates
+    /// as numeric exhaustion through [`BuildError::Geometry`].
     /// Unsupported shell families, unsupported cavity combinations and
-    /// undecided predicates remain errors. A failed attempt leaves shell
-    /// ownership unchanged. Success does not guarantee a volume formula.
+    /// unresolved required predicates remain errors. A failed attempt
+    /// leaves shell ownership unchanged. Success does not guarantee a
+    /// volume formula.
     pub fn solid(&mut self, outer: &ShellKey, voids: &[ShellKey]) -> Result<SolidKey, BuildError> {
         let outer = self.resolve(outer)?;
         let voids = voids

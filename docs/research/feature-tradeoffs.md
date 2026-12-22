@@ -14,6 +14,49 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Planar vertex witnesses (22 December 2026)
+
+Keep the [vertex search and planar section checks](rustdoc-audit.md#planar-vertex-witnesses-22-december-2026).
+They recover proofs that depended on hash iteration and make a
+refused grid insertion recoverable. Compared with `01c5bf5b9`,
+the holed square section saved one allocation and 248 requested
+bytes in all 24 measured calls. The first timing run during
+builds gave 580.20 → 644.73 µs. Repeating after most builds
+finished gave 395.89 → 394.14 µs, pooling eight batches of
+300 sections over both policies.
+
+| Warm public operation | Previous median (ms) | Current median (ms) |
+| --- | ---: | ---: |
+| Overlapping cube graph | 2.040 | 2.049 |
+| First operand planar partition | 5.817 | 5.772 |
+| Second operand partition | 6.096 | 6.036 |
+| First operand selection | 12.641 | 12.589 |
+| Stitch intersection | 26.869 | 26.744 |
+| Stitch union with coplanar caps | 107.300 | 106.364 |
+| Sphere latitude partition | 0.184 | 0.186 |
+
+The table uses the final run after the release tests, with 24
+five-call batches per row on CPU 16. Two earlier runs during
+other jobs varied widely. Their union medians were 176.91 →
+109.23 and 109.01 → 111.06 ms. Two kernel runs with swapped
+CPU assignments gave union times of 112.55 → 110.27 and
+139.95 → 149.17 ms, with all 66 checksums unchanged both
+times. These timings cannot establish a general speed change.
+
+The graph client matched allocation counts and requested,
+peak and retained bytes across 12 paired cases. For the
+separate union client the peak above entry was 1,631,250
+bytes with 186,813 retained on both revisions. Cumulative
+requests fell by about 60 KB. Independent hash states can
+change the work. Matched-state dispatch and replay checks
+covered five initializations under both policies.
+
+Release development binaries grew by 10,296 bytes for the
+graph client, 10,224 for the union client and 10,272 for
+the kernel benchmark. The debug unit executable grew by
+91,376 bytes. Revisit shipped size and the cost of large
+vertex sets when reviewing the remaining hash allocations.
+
 ### Spatial visit storage (22 December 2026)
 
 Keep [checked spatial visits and cuts](rustdoc-audit.md#spatial-visit-storage-22-december-2026).

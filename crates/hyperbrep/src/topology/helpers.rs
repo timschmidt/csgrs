@@ -1931,7 +1931,7 @@ pub(super) fn torus_parameter_coordinates_can_share_representative(
 }
 
 /// Insert a scalar into an increasing grid, keeping the existing entry
-/// on exact equality. Leave the grid intact on comparison failure.
+/// on exact equality. Leave the grid intact on comparison or reservation failure.
 pub(super) fn insert_sorted_real(values: &mut Vec<Real>, value: &Real) -> Result<(), BuildError> {
     for index in 0..values.len() {
         match decided_model_order(compare_reals(
@@ -1940,6 +1940,7 @@ pub(super) fn insert_sorted_real(values: &mut Vec<Real>, value: &Real) -> Result
             crate::STRICT_PREDICATES,
         ))? {
             std::cmp::Ordering::Less => {
+                crate::reservation::reserve_geometry_slot(values)?;
                 values.insert(index, value.clone());
                 return Ok(());
             }
@@ -1947,7 +1948,7 @@ pub(super) fn insert_sorted_real(values: &mut Vec<Real>, value: &Real) -> Result
             std::cmp::Ordering::Greater => {}
         }
     }
-    values.push(value.clone());
+    crate::reservation::push_geometry(values, value.clone())?;
     Ok(())
 }
 

@@ -804,10 +804,8 @@ fn canonical_model_and_geometry_are_send_and_sync() {
     assert_send_sync::<ArenaModel>();
 }
 
-/// Subtract a 4-by-4 hole from a 10-by-10 face. Reject same-winding and exterior hole
-/// loops with distinct diagnostics.
-#[test]
-fn planar_face_certifies_inner_wire_orientation_nesting_and_area() {
+/// Stage a 10 by 10 square in the xy plane with a centered 4 by 4 hole.
+fn square_with_hole() -> (ArenaModelBuilder, FaceId) {
     let mut builder = ArenaModelBuilder::new();
     let outer = add_planar_wire(&mut builder, &[(0, 0), (10, 0), (10, 10), (0, 10)]);
     let inner = add_planar_wire(&mut builder, &[(3, 3), (3, 7), (7, 7), (7, 3)]);
@@ -817,6 +815,14 @@ fn planar_face_certifies_inner_wire_orientation_nesting_and_area() {
     let face = builder
         .face(surface, Orientation::Forward, outer, vec![inner])
         .unwrap();
+    (builder, face)
+}
+
+/// Subtract a 4-by-4 hole from a 10-by-10 face. Reject same-winding and exterior hole
+/// loops with distinct diagnostics.
+#[test]
+fn planar_face_certifies_inner_wire_orientation_nesting_and_area() {
+    let (mut builder, face) = square_with_hole();
     builder.shell(vec![face]).unwrap();
     let model = builder.finish().unwrap();
     assert_eq!(
@@ -901,3 +907,5 @@ fn homogeneous_pcurve_validation_requires_a_nonzero_projective_scale() {
         assert!(validate_homogeneous_pcurve_controls(&expected, &zero).is_err());
     }
 }
+
+mod planar;

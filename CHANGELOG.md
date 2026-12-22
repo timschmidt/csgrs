@@ -6,6 +6,10 @@ Changes since 0.20.1; versions 0.21 and 0.22 were not published. Caller-facing
 migrations, including changed serialized output, are listed in
 [docs/MIGRATIONS.md](docs/MIGRATIONS.md).
 
+- HyperBREP [planar validation](docs/MIGRATIONS.md#hyperbrep-planar-vertex-witnesses-2026-12-22)
+  can use a decisive vertex after an undecided comparison and reports
+  refused storage for planar sections and sorted cuts.
+
 - HyperBREP now reports [storage failures in spatial inverse queries and stitching](docs/MIGRATIONS.md#hyperbrep-spatial-visit-storage-2026-12-22).
   Full conic seams retain both parameter visits.
 

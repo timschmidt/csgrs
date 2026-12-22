@@ -1,5 +1,6 @@
 //! Planar shell recognition, pairwise face contacts and material classification.
 
+use crate::reservation::{geometry_vec, push_geometry, reserved_geometry_buffer};
 use crate::topology::*;
 
 impl Shell {
@@ -137,10 +138,32 @@ impl ArenaModelBuilder {
         self.certify_translation_shell_topology(shell)
     }
 
+    /// Search the given vertex IDs for a sufficient witness. The ID set
+    /// can iterate in any order. A strict comparison without a decision
+    /// cannot exclude a later witness. Keep its diagnostic if none wins.
+    /// Invalid references, unavailable coordinates and resource stops
+    /// propagate immediately.
+    pub(in crate::topology) fn any_vertex_proves(
+        &self,
+        vertices: impl IntoIterator<Item = VertexId>,
+        mut test: impl FnMut(&Vertex) -> Result<bool, BuildError>,
+    ) -> Result<bool, BuildError> {
+        crate::error::any_proved_by(
+            vertices.into_iter().map(|id| test(self.vertex_ref(id)?)),
+            |err| {
+                matches!(
+                    err,
+                    BuildError::Geometry(GeometryError::PredicateUnresolved { .. })
+                )
+            },
+        )
+    }
+
     /// Recognize single-loop polygonal faces with consistent nonzero
     /// turns apart from collinear runs. Every vertex must lie on or behind
     /// each outward plane. Selected points use their retained linear forms
-    /// when independent coordinates are unavailable.
+    /// when independent coordinates are unavailable. A proved outside
+    /// vertex rules out this plane even after an undecided side test.
     pub(in crate::topology) fn certify_convex_planar_shell(
         &self,
         shell: ShellId,
@@ -207,8 +230,8 @@ impl ArenaModelBuilder {
             if face.orientation == Orientation::Reversed {
                 normal = -normal;
             }
-            for vertex in &vertices {
-                let point = self.vertex_ref(*vertex)?.point();
+            if self.any_vertex_proves(vertices.iter().copied(), |vertex| {
+                let point = vertex.point();
                 let order = if let Some(point) = point.try_coordinates() {
                     decided_model_order(compare_reals(
                         &normal.dot(&(point - origin)),
@@ -219,9 +242,9 @@ impl ArenaModelBuilder {
                     point
                         .compare_linear_form(&normal, &normal.dot(&Vector3::from(origin.clone())))?
                 };
-                if order == std::cmp::Ordering::Greater {
-                    return Ok(false);
-                }
+                Ok(order == std::cmp::Ordering::Greater)
+            })? {
+                return Ok(false);
             }
         }
         Ok(true)
@@ -447,10 +470,10 @@ impl ArenaModelBuilder {
         let second_material = self.face_line_material(second, point, direction)?;
         let first_edges = self.face_edge_set(first)?;
         let second_edges = self.face_edge_set(second)?;
-        let shared = first_edges
-            .intersection(&second_edges)
-            .copied()
-            .collect::<Vec<_>>();
+        let mut shared = Vec::new();
+        for edge in first_edges.intersection(&second_edges) {
+            push_geometry(&mut shared, *edge)?;
+        }
         for first in &first_material.intervals {
             for second in &second_material.intervals {
                 let lower = maximum_real(&first.0, &second.0)?;
@@ -533,8 +556,11 @@ impl ArenaModelBuilder {
 
     /// Clip a plane intersection line to one straight polygonal face.
     /// Bound the parameter by vertex projections, split at boundary hits
-    /// and classify the open intervals at their midpoints. Keep isolated
-    /// contacts separately. The caller must establish straight edges.
+    /// and classify the open intervals at their midpoints. Keep every
+    /// boundary cut, including tangencies and ends of coincident spans.
+    /// The caller supplies a nonzero direction in the plane and proves
+    /// straight edges. A whole surface has no outer polygon. Refused
+    /// projection, cut or interval storage discards the whole section.
     pub(in crate::topology) fn face_line_material(
         &self,
         face_id: FaceId,
@@ -542,17 +568,18 @@ impl ArenaModelBuilder {
         direction: &Vector3,
     ) -> Result<FaceLineMaterial, BuildError> {
         let face = self.face_ref(face_id)?;
+        if face.outer().is_none() {
+            return Err(GeometryError::UnsupportedIntersection.into());
+        }
         let vertices = self.face_boundary_vertex_set(face)?;
-        let parameters = vertices
-            .iter()
-            .map(|vertex| {
-                line_parameter(
-                    self.vertex_ref(*vertex)?.represented_point()?,
-                    point,
-                    direction,
-                )
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut parameters = reserved_geometry_buffer(vertices.len())?;
+        for vertex in &vertices {
+            parameters.push(line_parameter(
+                self.vertex_ref(*vertex)?.represented_point()?,
+                point,
+                direction,
+            )?);
+        }
         if parameters.is_empty() {
             return Ok(FaceLineMaterial {
                 intervals: Vec::new(),
@@ -578,7 +605,7 @@ impl ArenaModelBuilder {
         )
         .map_err(GeometryError::from)?;
         let region = self.face_region_in_plane_frame(face_id, surface)?;
-        let mut cuts = vec![lower.clone(), upper.clone()];
+        let mut cuts = geometry_vec([lower.clone(), upper.clone()])?;
         // Intersect the same projected chords used to classify the cuts.
         // A canonical plane can differ from the authored tensor chart.
         let contours = region
@@ -653,7 +680,7 @@ impl ArenaModelBuilder {
             {
                 Classification::Decided(
                     RegionPointLocation::Inside | RegionPointLocation::Boundary,
-                ) => intervals.push((interval[0].clone(), interval[1].clone())),
+                ) => push_geometry(&mut intervals, (interval[0].clone(), interval[1].clone()))?,
                 Classification::Decided(RegionPointLocation::Outside) => {}
                 Classification::Uncertain(reason) => {
                     return Err(GeometryError::PlanarClassificationUnresolved(reason).into());
@@ -667,7 +694,8 @@ impl ArenaModelBuilder {
     }
 
     /// Check whether a vertex ID common to both face boundaries has
-    /// the requested exact image. Propagate unavailable coordinates.
+    /// the requested exact image. An undecided point comparison can
+    /// defer to another shared ID. Propagate unavailable coordinates.
     pub(in crate::topology) fn faces_share_vertex_at(
         &self,
         first: FaceId,
@@ -676,12 +704,9 @@ impl ArenaModelBuilder {
     ) -> Result<bool, BuildError> {
         let first = self.face_boundary_vertex_set(self.face_ref(first)?)?;
         let second = self.face_boundary_vertex_set(self.face_ref(second)?)?;
-        for vertex in first.intersection(&second) {
-            if points_equal(self.vertex_ref(*vertex)?.represented_point()?, point)? {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        self.any_vertex_proves(first.intersection(&second).copied(), |vertex| {
+            points_equal(vertex.represented_point()?, point)
+        })
     }
 
     /// Classify against a closed straight planar shell during construction.
@@ -801,40 +826,42 @@ impl ArenaModelBuilder {
     /// Rebuild a straight planar face in a coplanar frame, preserving
     /// the first loop as exterior and subsequent loops as holes. Requires
     /// represented vertices and valid, nondegenerate projected contours.
+    /// A whole surface cannot supply an exterior. Reserve segment and
+    /// contour arrays before publishing the region.
     pub(in crate::topology) fn face_region_in_plane_frame(
         &self,
         face_id: FaceId,
         frame: &Surface,
     ) -> Result<CurveRegion2, BuildError> {
         let face = self.face_ref(face_id)?;
-        let mut contours = Vec::with_capacity(face.inner().len() + 1);
-        for wire_id in face.boundary_wires() {
-            let wire = self.wire_ref(*wire_id)?;
-            let segments = wire
-                .edge_uses
-                .iter()
-                .map(|edge_use| {
-                    let (start, end) = self.directed_vertices(*edge_use)?;
-                    LineSeg2::try_new(
-                        project_point_to_surface_plane(
-                            self.vertex_ref(start)?.represented_point()?,
-                            frame,
-                        )?,
-                        project_point_to_surface_plane(
-                            self.vertex_ref(end)?.represented_point()?,
-                            frame,
-                        )?,
-                    )
-                    .map(Segment2::Line)
-                    .map_err(GeometryError::from)
-                    .map_err(BuildError::from)
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            contours.push(Contour2::try_new(segments).map_err(GeometryError::from)?);
+        let outer = face.outer().ok_or(GeometryError::UnsupportedIntersection)?;
+        let project = |id| -> Result<Contour2, BuildError> {
+            let wire = self.wire_ref(id)?;
+            let mut segments = reserved_geometry_buffer(wire.edge_uses.len())?;
+            for edge_use in &wire.edge_uses {
+                let (start, end) = self.directed_vertices(*edge_use)?;
+                let line = LineSeg2::try_new(
+                    project_point_to_surface_plane(
+                        self.vertex_ref(start)?.represented_point()?,
+                        frame,
+                    )?,
+                    project_point_to_surface_plane(
+                        self.vertex_ref(end)?.represented_point()?,
+                        frame,
+                    )?,
+                )
+                .map_err(GeometryError::from)?;
+                segments.push(Segment2::Line(line));
+            }
+            Ok(Contour2::try_new(segments).map_err(GeometryError::from)?)
+        };
+        let mut holes = reserved_geometry_buffer(face.inner().len())?;
+        let exterior = project(outer)?;
+        for wire in face.inner() {
+            holes.push(project(*wire)?);
         }
-        let outer = contours.remove(0);
         Ok(
-            CurveRegion2::try_from_native_contours(vec![outer], contours)
+            CurveRegion2::try_from_native_contours(geometry_vec([exterior])?, holes)
                 .map_err(GeometryError::from)?,
         )
     }

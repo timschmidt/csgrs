@@ -9,6 +9,8 @@ impl ArenaModelBuilder {
     /// additivity of winding proves multiplicity one inside and zero outside:
     /// all component face windings are nonnegative in that same orientation.
     /// Curved internal edges therefore need no chordal approximation or edit.
+    /// On each plane any proved outside vertex defeats the certificate,
+    /// even if a different vertex has an undecided side.
     pub(in crate::topology) fn certify_partitioned_convex_planar_shell(
         &self,
         shell: ShellId,
@@ -100,12 +102,11 @@ impl ArenaModelBuilder {
             planes.push((origin.clone(), normal));
         }
         for (origin, normal) in planes {
-            for vertex in &vertices {
-                if order(normal.dot(&(self.vertex_ref(*vertex)?.represented_point()? - &origin)))?
-                    == Ordering::Greater
-                {
-                    return Ok(false);
-                }
+            if self.any_vertex_proves(vertices.iter().copied(), |vertex| {
+                Ok(order(normal.dot(&(vertex.represented_point()? - &origin)))?
+                    == Ordering::Greater)
+            })? {
+                return Ok(false);
             }
         }
         Ok(true)
