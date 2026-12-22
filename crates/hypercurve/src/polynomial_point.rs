@@ -276,15 +276,28 @@ impl PolynomialPoint2 {
             .map(|node| &node.map)
     }
 
-    /// Substitute each retained map into a rational query from the image back to
-    /// the original coordinates. Return no form if any substitution declines.
+    /// Pull a quotient back to the original coordinates, newest map first.
+    /// Return no form if a required substitution declines.
+    ///
+    /// At common degree zero every homogeneous factor has exponent zero.
+    /// Older maps then leave both constant grids unchanged once composition
+    /// has put zeros in empty grids. Each map's weight was checked on entry.
+    /// The caller must still check the query denominator, even if constant.
     fn pullback(
         &self,
         numerator: &BivariatePolynomial,
         denominator: &BivariatePolynomial,
     ) -> Option<(BivariatePolynomial, BivariatePolynomial)> {
         let mut pair = (numerator.clone(), denominator.clone());
+        let fixed = |p: &BivariatePolynomial| match p.coefficients.as_slice() {
+            [] => true,
+            [row] => matches!(row.as_slice(), [c] if !c.definitely_zero()),
+            _ => false,
+        };
         for map in self.map_ancestry() {
+            if fixed(&pair.0) && fixed(&pair.1) {
+                break;
+            }
             pair = map.pullback(&pair.0, &pair.1)?;
         }
         Some(pair)
@@ -429,9 +442,10 @@ impl PolynomialPoint2 {
             .map(CurveParameter2::from_selected_fiber))
     }
 
-    /// Enclose a native point by refining its base and ordinate and mapping the box
-    /// forward through its ancestry. Joint points enclose the two mapped coordinate
-    /// queries directly. An undecided refinement or bound can prevent publication.
+    /// Refine the base and ordinate of a native fiber, gather one reference
+    /// per map and apply the maps oldest first. A workspace refusal or work
+    /// limit stops the traversal. An inconclusive image box leaves the
+    /// predicate undecided. Joint points bound both coordinate queries directly.
     pub(crate) fn bounds(&self, steps: usize, policy: &CurveContext) -> Classification<Aabb2> {
         let PolynomialPointAuthority2::Fiber { base, fiber } = &self.authority else {
             return self.joint_bounds(steps, policy);
@@ -452,16 +466,149 @@ impl PolynomialPoint2 {
             Err(_) => return Classification::Uncertain(UncertaintyReason::Predicate),
         };
         let (bottom, top) = fiber.isolating_bounds();
-        let mut bounds = Aabb2::new_unchecked(
+        let bounds = Aabb2::new_unchecked(
             Point2::new(lower.clone(), bottom.clone()),
             Point2::new(upper.clone(), top.clone()),
         );
-        for map in self.map_ancestry().collect::<Vec<_>>().into_iter().rev() {
-            let Ok(image) = map.bounds(&bounds) else {
-                return Classification::Uncertain(UncertaintyReason::Predicate);
+        self.map_bounds(bounds)
+    }
+
+    /// Carry the source box through the retained maps in construction order.
+    /// Preserve a resource refusal even when the caller can try another
+    /// enclosure for an inconclusive denominator interval.
+    fn map_bounds(&self, mut bounds: Aabb2) -> Classification<Aabb2> {
+        let mut maps = Vec::new();
+        for map in self.map_ancestry() {
+            decided!(crate::storage::push(&mut maps, map));
+        }
+        for map in maps.into_iter().rev() {
+            bounds = match map.bounds(&bounds) {
+                Ok(image) => image,
+                Err(ExactCurveError::Blocked(b)) if b.reason().is_resource_failure() => {
+                    return Classification::Uncertain(b.reason());
+                }
+                Err(_) => return Classification::Uncertain(UncertaintyReason::Predicate),
             };
-            bounds = image;
         }
         Classification::Decided(bounds)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Preserve the selected fiber, denominator guards and traversal of its maps.
+    use super::*;
+    use crate::RationalMap2;
+    use crate::test_support::{after_denial, bivariate as p, cube_root_half_point};
+
+    /// Compare storage with full homogeneous composition, including a
+    /// zero denominator and a constant paired with a nonconstant query.
+    /// At x = 1/2 the first map has negative weight and sends x to −1.
+    #[test]
+    fn constant_pullback_preserves_grids_and_guards() {
+        let one = p(&[&[1]]);
+        let x = p(&[&[], &[1]]);
+        let y = p(&[&[0, 1]]);
+        let project = RationalMap2::new([x.clone(), y.clone()], p(&[&[-1], &[1]]));
+        let step = RationalMap2::new([p(&[&[1], &[1]]), y.clone()], one.clone());
+        let image = cube_root_half_point()
+            .rational_image(&project)
+            .unwrap()
+            .rational_image(&step)
+            .unwrap();
+        let CurvePointData2::Polynomial(point) = &image.0 else {
+            panic!("expected mapped fiber")
+        };
+        let root = BivariatePolynomial::new(vec![vec![r!(2).sqrt().unwrap()]]);
+        for (n, d) in [
+            (root, p(&[&[-2]])),
+            (p(&[]), one.clone()),
+            (p(&[&[0]]), one.clone()),
+            (p(&[&[1, 0], &[], &[0]]), p(&[&[0]])),
+            (one.clone(), x.clone()),
+            (x.clone(), one.clone()),
+        ] {
+            let through_step = step.pullback(&n, &d).unwrap();
+            let expected = project.pullback(&through_step.0, &through_step.1).unwrap();
+            assert_eq!(point.pullback(&n, &d).unwrap(), expected);
+        }
+        // The translated abscissa is zero. Even x/x is undefined here.
+        for weight in [p(&[&[0]]), x] {
+            let pole = RationalMap2::new([weight.clone(), weight.clone()], weight);
+            assert!(matches!(
+                image.rational_image(&pole),
+                Err(ExactCurveError::Invalid {
+                    cause: CurveError::ZeroRationalPointDenominator,
+                    ..
+                })
+            ));
+        }
+    }
+
+    /// Translate then double the abscissa. Reversing this order would
+    /// give 2 instead of 3. Refusing traversal storage must not publish a
+    /// source box or prevent exact evaluation on retry.
+    #[test]
+    fn mapped_fiber_bounds_storage() {
+        let map = |x| RationalMap2::new([x, p(&[&[0, 1]])], p(&[&[1]]));
+        let translated = cube_root_half_point()
+            .rational_image(&map(p(&[&[1], &[1]])))
+            .unwrap();
+        let image = translated.rational_image(&map(p(&[&[], &[2]]))).unwrap();
+        let result = crate::storage::with_refused_workspace(1, 0, || image.bounds());
+        assert!(matches!(result, Err(ExactCurveError::Blocked(b))
+            if b.operation() == CurveOperation2::Evaluation
+            && b.reason() == UncertaintyReason::StorageUnavailable));
+        let bounds = image.bounds().unwrap();
+        assert_eq!(bounds.min().x(), &r!(3));
+        assert_eq!(bounds.max().x(), &r!(3));
+        assert!(
+            image
+                .rational_form(p(&[&[-1, 0, 0, 2]]), p(&[&[1]]))
+                .unwrap()
+                .compare_to_real(&r!(0))
+                .unwrap()
+                .is_eq()
+        );
+    }
+
+    /// A denied box proof must reach the point owner as resource
+    /// exhaustion before a consumer can try a geometric fallback.
+    #[test]
+    fn mapped_fiber_bounds_work() {
+        use hypersolve::work_budget::{
+            CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+        };
+
+        let step = RationalMap2::new([p(&[&[1], &[1]]), p(&[&[0, 1]])], p(&[&[1]]));
+        let source = cube_root_half_point();
+        let bounds = source.bounds().unwrap();
+        let image = source.rational_image(&step).unwrap();
+        let CurvePointData2::Polynomial(point) = &image.0 else {
+            panic!("expected mapped fiber")
+        };
+        after_denial(|| {
+            assert!(matches!(
+                point.map_bounds(bounds.clone()),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ));
+            assert!(matches!(
+                point.bounds(0, &CurveContext::STRICT),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ));
+            assert!(matches!(image.rational_image(&step),
+                Err(ExactCurveError::Blocked(b)) if b.reason() == UncertaintyReason::BudgetExhausted));
+        });
+        let token = CancellationToken::new();
+        let report = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+            token.cancel();
+            assert!(matches!(
+                point.map_bounds(bounds),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ));
+        });
+        assert_eq!(report.result.unwrap_err().kind(), WorkKind::Cancellation);
+        let retry = image.rational_image(&step).unwrap();
+        assert_eq!(retry.bounds().unwrap().min().x(), &r!(5 / 2));
     }
 }

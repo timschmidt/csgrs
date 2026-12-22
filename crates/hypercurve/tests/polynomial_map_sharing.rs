@@ -1,4 +1,4 @@
-//! Retained map-prefix storage measured independently of native wire size.
+//! Construction traffic and retained map-prefix storage measured independently of native wire size.
 use hypercurve::{BezierParameter2, CurvePoint2, CurvePointDefinition2, RationalMap2, Real};
 use hypersolve::{BivariatePolynomial, IsolatedRootInterval};
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -14,11 +14,15 @@ static ALLOCATOR: CountingAllocator = CountingAllocator;
 static LIVE_BYTES: AtomicIsize = AtomicIsize::new(0);
 /// Number of allocations still outstanding at the observation point.
 static LIVE_BLOCKS: AtomicIsize = AtomicIsize::new(0);
+/// Successful allocation and resize requests, including temporary
+/// polynomial substitutions released before the retained-size sample.
+static REQUESTS: AtomicIsize = AtomicIsize::new(0);
 unsafe impl GlobalAlloc for CountingAllocator {
     /// Count the requested layout only when the system allocator supplies a block.
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let p = unsafe { System.alloc(layout) };
         if !p.is_null() {
+            REQUESTS.fetch_add(1, Ordering::Relaxed);
             LIVE_BYTES.fetch_add(layout.size() as isize, Ordering::Relaxed);
             LIVE_BLOCKS.fetch_add(1, Ordering::Relaxed);
         }
@@ -34,6 +38,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
     unsafe fn realloc(&self, p: *mut u8, layout: Layout, size: usize) -> *mut u8 {
         let new = unsafe { System.realloc(p, layout, size) };
         if !new.is_null() {
+            REQUESTS.fetch_add(1, Ordering::Relaxed);
             LIVE_BYTES.fetch_add(size as isize - layout.size() as isize, Ordering::Relaxed);
         }
         new
@@ -119,8 +124,59 @@ fn check_map_order(source: &CurvePoint2, translate: &RationalMap2) {
     );
 }
 
+/// Every translation must still check its original weight, including
+/// after changing policy on a point with a previously queried fiber.
+#[cfg(feature = "dispatch-trace")]
+fn check_weight_dispatch(source: &CurvePoint2, step: &RationalMap2) {
+    use hypercurve::{CurveCertainty, PredicatePolicy, evaluate_under};
+    use hyperreal::dispatch_trace;
+    for policy in [
+        PredicatePolicy::STRICT,
+        PredicatePolicy::APPROXIMATE_512,
+        PredicatePolicy::STRICT,
+    ] {
+        let outcome = evaluate_under(policy, || {
+            let mut point = source.clone();
+            dispatch_trace::reset();
+            dispatch_trace::with_recording(|| {
+                for _ in 0..32 {
+                    point = point.rational_image(step).unwrap();
+                }
+            });
+            let trace = dispatch_trace::take_trace();
+            eprintln!("weight dispatch: {:?}", trace.dispatch);
+            assert_eq!(
+                trace.path_count("hypercurve", "point-polynomial-sign", "dispatch"),
+                32
+            );
+            // One original weight, then a denominator and numerator per mapped point.
+            assert_eq!(
+                trace.path_count(
+                    "hypercurve",
+                    "algebraic-parameter-sign",
+                    "retained-interval-sign"
+                ),
+                1 + 2 * 31
+            );
+            assert_eq!(
+                trace.path_count(
+                    "hyperlimit",
+                    "resolve_real_sign_direct",
+                    "structural-real-facts"
+                ),
+                126
+            );
+            check_coordinates(&point, 34);
+        });
+        assert_eq!(outcome.certainty(), CurveCertainty::Certified);
+        assert!(outcome.certified().is_some());
+    }
+}
+
 /// Retain every translation prefix, compare heap deltas at two depths and release
-/// the points on a 128 KiB stack. With SVG enabled, check every reloaded oriented segment.
+/// the points on a 128 KiB stack. Count transient requests separately
+/// to detect repeated pullback of the constant denominator. With SVG
+/// enabled, check every reloaded oriented segment.
 #[test]
 fn retained_polynomial_map_prefix_allocations_grow_linearly() {
     let source = source();
@@ -128,7 +184,9 @@ fn retained_polynomial_map_prefix_allocations_grow_linearly() {
     check_map_order(&source, &map);
     drop(source.rational_image(&map).unwrap());
     let mut samples = Vec::new();
+    let mut requests = Vec::new();
     for count in [128_usize, 512] {
+        let before = REQUESTS.load(Ordering::Relaxed);
         let bytes = LIVE_BYTES.load(Ordering::Relaxed);
         let blocks = LIVE_BLOCKS.load(Ordering::Relaxed);
         let mut points = Vec::with_capacity(count + 1);
@@ -138,6 +196,7 @@ fn retained_polynomial_map_prefix_allocations_grow_linearly() {
         }
         let retained_bytes = LIVE_BYTES.load(Ordering::Relaxed) - bytes;
         let retained_blocks = LIVE_BLOCKS.load(Ordering::Relaxed) - blocks;
+        requests.push(REQUESTS.load(Ordering::Relaxed) - before);
         samples.push((count, retained_bytes, retained_blocks));
         let last = points.last().unwrap();
         check_coordinates(last, count + 2);
@@ -188,6 +247,13 @@ fn retained_polynomial_map_prefix_allocations_grow_linearly() {
         }
     }
     eprintln!("retained map prefixes (count, bytes, allocations): {samples:?}");
+    eprintln!("translation allocation requests: {requests:?}");
+    #[cfg(feature = "dispatch-trace")]
+    check_weight_dispatch(&source, &map);
+    assert!(
+        requests[0] > 0 && requests[1] <= 6 * requests[0],
+        "four times as many unit-weight maps must not require quadratic temporary allocations: {requests:?}"
+    );
     assert!(
         samples
             .iter()

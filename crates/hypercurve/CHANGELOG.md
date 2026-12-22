@@ -2,6 +2,12 @@
 
 ## [0.4.0] - Unreleased
 
+- Mapped polynomial points stop substituting older maps once both
+  query polynomials are constant and their grids are normalized.
+  Each original denominator still needs a sign check. Bounding a
+  mapped fiber reports `StorageUnavailable` if the traversal list
+  cannot grow and preserves work refusals during box evaluation.
+
 - Exact SVG export reports `StorageUnavailable` if the tables for
   selected circle frames, mapped cuts or polynomial sources cannot
   grow. Sharing a chart no longer copies the branch's rational maps.

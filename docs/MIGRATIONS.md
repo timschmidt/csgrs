@@ -5,6 +5,15 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Mapped polynomial point bounds (2026-12-22)
+
+When a native polynomial fiber carries rational maps,
+`CurvePoint2::bounds` can return an evaluation blocker with
+`StorageUnavailable` if the temporary list of map references cannot
+grow. A refused work scope during a map's box proof also retains its
+resource reason. Retry the same point with storage or work available.
+The map order, original weight checks and public signatures are unchanged.
+
 ## Native circle and polynomial storage (2026-12-22)
 
 When exporting exact SVG, handle a construction blocker with reason

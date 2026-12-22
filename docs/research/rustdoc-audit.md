@@ -49542,6 +49542,128 @@ Local evidence branch `rustdoc-native-circle-and-polynomial-storage-20261222` at
 `94d1b0adca3328b7e5562fa15385d0392be62f03` retains `docs/evidence/2026-12-22-native-circle-and-polynomial-storage`
 (85 files, 2,004,085 bytes, digest `ca6232ed829266481e5d5f22471b5c6f5a584105550a52777404b69f3dab1da1`).
 
+## Mapped polynomial point bounds (22 December 2026)
+
+Reproduced the [32-map case](#native-circle-and-polynomial-storage-22-december-2026)
+at `a1bce50f2`. Read `crates/hypercurve/src/polynomial_point.rs`
+and `crates/hypercurve/tests/polynomial_map_sharing.rs`. Followed the
+native and joint queries into `crates/hypercurve/src/polynomial_point/joint.rs`,
+the weight check and box proof in `crates/hypercurve/src/rational_map.rs`
+and the homogeneous substitution in
+`crates/hypersolve/src/bivariate_arithmetic.rs`. Traced the public
+bounds call in `crates/hypercurve/src/curve_point.rs` through the
+resource and geometric fallbacks in `crates/hypercurve/src/bezier_offset.rs`.
+Applied P4, P6, P8–P10, P17–P20, P27, P30 and P35–P37.
+
+### Constant queries on retained maps
+
+Each new translation checks its original weight. The selected
+point retained one node per map, but checking the unit weight
+repeatedly substituted every preceding map. Extending the existing
+128 and 512 prefix test to count temporary requests exposed growth
+from 247,285 to 3,938,293. The same two samples now make 3,445
+and 13,813 requests. Retained storage stayed at 67,600 and 270,352
+bytes. Kept all earlier map order, coordinate, stack and replay checks.
+
+The numerator and denominator share the maximum active degree.
+At degree zero the homogeneous factors are all one. Stop when
+both grids already have the form composition returns, an empty
+zero or a singleton coefficient without structural proof of zero.
+An explicit singleton zero or padded constant still passes through
+composition to obtain that representation. A nonconstant partner
+can require weight powers on both sides. There is no factor
+cancellation, cached sign or change to the selected field.
+
+Compared with full substitution through a negative weight and a
+translation, including a radical, ragged grids and a zero denominator.
+Checked that both constant zero and a removable pole at the translated
+point are invalid. Moved the existing cubic fiber and coefficient
+builder from `crates/hypercurve/src/polynomial_point/known_fiber.rs`
+to `crates/hypercurve/src/test_support.rs` for these and the rank tests.
+
+For 32 translations the strict, approximate and repeated strict runs
+each certified the result. Before and after, each had 32 point sign
+dispatches, 63 retained interval signs and 126 direct structural sign
+resolutions. The mapped checks still take the denominator before the
+numerator. The algorithm removes 2,976 rational additions and 2,976
+multiplications on this fixture. Constructor counts also fell and
+structural zero tests went from 2,047 to 125. All other recorded
+dispatch counts matched.
+
+### Bounds and refusal
+
+The native fiber traversal previously collected references without
+a checked reservation. The first-slot refusal test missed the
+allocation on the baseline. The traversal now reserves each needed
+growth through `crates/hypercurve/src/storage.rs`, applies maps oldest
+first and propagates resource failures from the map box proof.
+Inconclusive geometric bounds can still take the prior fallback.
+The denial-at-entry control already passed before this change.
+The final test also denies work and cancels at the map phase after
+preparing a source box. The retry proves the translated point.
+A second test distinguishes translation then doubling from the reverse
+by checking the exact abscissa 3 and the retained equation 2y³ = 1.
+
+On the Linux release build a separate allocator refused growth
+to 64, 128, 256 and 512 bytes at depths 5, 9, 17 and 33 under
+both policies. All eight reported an evaluation blocker with
+`StorageUnavailable`. All retries returned the expected abscissa
+and preserved y³ = 2. This covers the temporary list. Cloning
+polynomial coefficients, allocating map nodes and constructing
+nonconstant pullbacks still require separate resource review.
+
+### Completion and cost
+
+At 0, 1, 4, 8, 16 and 32 translations the exact SVG bytes matched
+across builds. At 32, fresh processes under both policies certified
+the source and reloaded endpoints, shared topology, traversal,
+interior point and selected fillet checks. The 137 projected
+vertices also agreed bit for bit. First export requests went from
+4,531,458 to 513,858 and first import from 88,171 to 28,651.
+The parabola path alone took 506,100 requests and 28,057,296
+bytes on its third projection, down from 4,523,700 and 163,048,656.
+Direct application of 32 maps took 852 requests instead of 15,732.
+See [the tradeoff record](feature-tradeoffs.md#mapped-polynomial-point-bounds-22-december-2026)
+for warm runs and development binary sizes.
+
+On four alternating pairs, the four finite projection checksums
+matched. Median times per iteration moved from 13.87 to 13.67 ms,
+2.37 to 2.39 ms, 217.5 to 224.5 ns and 2.92 to 2.98 µs. The median
+total step time for six extruded L profile cuts moved from 20.05
+to 20.19 ms. The initial comparison found one more live byte
+with a longer journal path. Reproduced that difference on the same
+executable. Equal-length paths gave identical nontiming rows.
+These short controls show variation in both directions.
+
+### Checks and scope
+
+Formatting and warning-denied all-feature Clippy passed for
+Hypercurve's library and tests. The focused all-feature run passed
+69 unit tests and the sharing test. WASI Preview 1 passed ten
+unit tests with SVG. Default features passed 22 unit and 22
+integration tests. Twelve all-feature doctests passed. Release
+tests passed 223 cases in 22 Hypercurve SVG targets and 51 in
+seven all-feature HyperBREP targets.
+
+Public and private Rustdoc passed with warnings denied under default
+and all features. Checked 497 and 606 public pages for links, the
+rendered bounds and substitution prose, 674 derived methods on
+240 public pages and 2,324 on 994 private pages. Checked 3,442
+library fields and 3,455 test-build fields. The test build included
+all 93 sources absent from the library build. Only derived members
+lacked direct prose. All 3,018 registered unit tests and the sharing
+test matched documented expansions. All 15 inventoried items in
+the sharing test had documentation.
+
+The scope inventory found 5,159 tracked paths and 3,442 Rust files.
+Only the three audit volumes lacked exact references. Updated the
+three affected integration digests. Repository-wide semantic review
+remains open. Full workflows waived. No push.
+
+Local evidence branch `rustdoc-mapped-polynomial-point-bounds-20261222` at
+`27b076e142f0853c8551f24f83e0506eaa499447` retains `docs/evidence/2026-12-22-mapped-polynomial-point-bounds`
+(150 files, 2,156,254 bytes, digest `b86af7a6a6cb444ed0e171845e457dbc26f5cd40423ca92753e8a4d57d56c855`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -49826,10 +49948,10 @@ In `crates/hypercurve/src/polynomial_curve.rs`, follow storage
 refusal through event fibers, incidence rows, graph arcs, isolated
 points and exchanged components in topology admission. Check map
 list growth and copying on repeated branch images and native reload.
-Use the [32-map probe](#native-circle-and-polynomial-storage-22-december-2026)
-to check repeated pullback of constant weights during projection.
-Preserve guard proofs, selected dependencies, policy and work
-diagnostics when reusing those decisions.
+Follow [constant query checks](#mapped-polynomial-point-bounds-22-december-2026)
+with nonconstant weights and repeated joint point queries. Check
+allocation refusal during homogeneous composition, coefficient
+cloning and creation of shared map nodes.
 In `crates/hypercurve/src/curve_fidelity.rs`, examine shared receipt
 and edit allocation, the image transform list and the degree-one
 pullback used to compose affine maps.

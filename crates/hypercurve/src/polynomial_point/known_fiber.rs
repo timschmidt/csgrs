@@ -113,31 +113,9 @@ impl PolynomialPoint2 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{bivariate as p, cube_root_half_point};
     use crate::{CurvePointDefinition2, CurvePointRationalForm2};
 
-    /// Build a polynomial with one row per power of x and ascending powers of y within a row.
-    fn p(rows: &[&[i32]]) -> BivariatePolynomial {
-        BivariatePolynomial::new(
-            rows.iter()
-                .map(|row| row.iter().copied().map(Real::from).collect())
-                .collect(),
-        )
-    }
-    /// Select the positive cube root of 1/2 over the abscissa 1/2.
-    fn source() -> CurvePoint2 {
-        CurvePointDefinition2::PolynomialFiber {
-            equation: p(&[&[0, 0, 0, 1], &[-1]]),
-            parameter: r!(1 / 2).into(),
-            root: IsolatedRootInterval {
-                lower: 0.into(),
-                upper: 1.into(),
-                exact_root: None,
-                distinct_root_count: 1,
-            },
-        }
-        .into_point()
-        .unwrap()
-    }
     /// Use the given polynomial as a rational form with unit denominator on the selected point.
     fn query(point: &CurvePoint2, numerator: BivariatePolynomial) -> CurvePointRationalForm2 {
         point.rational_form(numerator, p(&[&[1]])).unwrap()
@@ -148,7 +126,7 @@ mod tests {
     /// when the proposed numerator is zero.
     #[test]
     fn known_fiber_rank_counts_repeated_boundary_roots_without_merging_nearby_points() {
-        let source = source();
+        let source = cube_root_half_point();
         let equation = p(&[&[0, 1, 0, -2, 0, 1]]); // y(y^2-1)^2
         let domain = [Real::from(-1), Real::one()];
         let epsilon = (Real::one() / Real::from(1_u128 << 80)).unwrap();

@@ -14,6 +14,34 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Mapped polynomial point bounds (22 December 2026)
+
+Keep [constant pullback and fallible map traversal](rustdoc-audit.md#mapped-polynomial-point-bounds-22-december-2026).
+At depth 32 a translated parabola, its reversed path and a fillet
+translated by a selected seventh-degree root produced the same
+65,386-byte SVG as `a1bce50f2`. Both policies certified the exact
+checks and replay. Stopping substitution at common degree zero
+preserves the original weight checks. It avoids 496 redundant
+map substitutions when appending these 32 translations.
+
+Two series of eight alternating release process pairs on CPU 14
+measured warm export and import. Export went from 4,527,622
+allocation requests and 163,821,410 bytes to 510,022 and 28,830,050.
+Import went from 88,169 and 4,233,180 to 28,649 and 2,233,308.
+These cumulative counts include replacement allocations. Peak
+process RSS went from 15,816 to 15,848 KiB in the first series
+and 16,172 to 15,824 KiB in the second. Median export times were
+452.35 and 113.34 ms during concurrent builds, then 366.35 and
+110.93 ms on repetition. Median import times were 14.97 and
+8.04 ms, then 11.39 and 7.68 ms. Shared host timings describe
+this fixture only.
+
+Development binaries grew by 39,576 bytes for the unit tests,
+400 for the SVG probe, 416 for finite projection and 536 for
+successive operations. The six extruded profile cuts retained
+their certified rows and allocation counts. Revisit when changing
+nonconstant substitution or the source point representation.
+
 ### Native circle and polynomial storage (22 December 2026)
 
 Keep [checked sharing of circle frames, cuts and polynomial charts](rustdoc-audit.md#native-circle-and-polynomial-storage-22-december-2026).

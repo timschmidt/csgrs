@@ -141,6 +141,9 @@ impl CurvePoint2 {
     ///
     /// A selected point may produce a nonzero box. The box encloses the exact
     /// point and does not replace its retained scalar or geometric evidence.
+    /// Mapping a native polynomial fiber's box needs temporary storage
+    /// proportional to its map count. A refused reservation blocks evaluation
+    /// with `StorageUnavailable` and leaves the point available for retry.
     pub fn bounds(&self) -> crate::ExactCurveResult<Aabb2> {
         crate::ExactCurveError::decided(
             crate::CurveOperation2::Evaluation,

@@ -166,3 +166,27 @@ pub(crate) fn qualified_replay<T>(
     ));
     run()
 }
+
+/// Build a polynomial with one row per power of x and ascending powers of y within a row.
+pub(crate) fn bivariate(rows: &[&[i32]]) -> hypersolve::BivariatePolynomial {
+    hypersolve::BivariatePolynomial::new(
+        rows.iter()
+            .map(|row| row.iter().copied().map(crate::Real::from).collect())
+            .collect(),
+    )
+}
+/// Select the positive cube root of 1/2 over the abscissa 1/2.
+pub(crate) fn cube_root_half_point() -> crate::CurvePoint2 {
+    crate::CurvePointDefinition2::PolynomialFiber {
+        equation: bivariate(&[&[0, 0, 0, 1], &[-1]]),
+        parameter: ratio(1, 2).into(),
+        root: hypersolve::IsolatedRootInterval {
+            lower: 0.into(),
+            upper: 1.into(),
+            exact_root: None,
+            distinct_root_count: 1,
+        },
+    }
+    .into_point()
+    .unwrap()
+}

@@ -6,6 +6,10 @@ Changes since 0.20.1; versions 0.21 and 0.22 were not published. Caller-facing
 migrations, including changed serialized output, are listed in
 [docs/MIGRATIONS.md](docs/MIGRATIONS.md).
 
+- Hypercurve avoids repeated substitution of constant weights on
+  polynomial points and reports refused traversal storage when
+  computing their [bounds](docs/MIGRATIONS.md#mapped-polynomial-point-bounds-2026-12-22).
+
 - Hypercurve reports storage refusals when exporting shared circle
   frames, mapped cuts and polynomial charts. See the
   [migration](docs/MIGRATIONS.md#native-circle-and-polynomial-storage-2026-12-22).
