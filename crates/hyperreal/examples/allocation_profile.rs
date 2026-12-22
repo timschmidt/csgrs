@@ -460,6 +460,10 @@ fn main() {
 /// Canonical integer checks must work before any shared comparison constant
 /// is available. Decimal termination must use no heap storage when the odd
 /// part of the denominator fits one word, even after a large binary shift.
+/// Alternate display of a canonical fraction must stream to a fixed buffer
+/// without heap storage when the numerator and ten times the largest
+/// possible remainder fit in 128 bits.
+/// For a wider denominator, extra digits must reuse the remainder storage.
 #[test]
 fn opposite_units_reuse_warm_storage_without_allocating() {
     let axis = Rational::new(63);
@@ -520,6 +524,55 @@ fn opposite_units_reuse_warm_storage_without_allocating() {
             assert_eq!(snapshot().allocations, before.allocations);
         }
     }
+
+    let mut output = [0_u8; 1100];
+    let limit = u128::MAX / 10;
+    for (value, expected) in [
+        (
+            Rational::fraction(1, 7).unwrap(),
+            "0.14285714285714285714285714285714",
+        ),
+        (Rational::fraction(-13, 8).unwrap(), "-1.625"),
+        (
+            Rational::from_bigint_fraction(limit.into(), (limit + 1).into()).unwrap(),
+            "0.99999999999999999999999999999999",
+        ),
+        (
+            Rational::fraction(1, u64::MAX).unwrap(),
+            "0.00000000000000000005421010862427",
+        ),
+        (
+            Rational::from_bigint_fraction(u128::MAX.into(), 2_u8.into()).unwrap(),
+            "170141183460469231731687303715884105727.5",
+        ),
+    ] {
+        let mut sink = &mut output[..];
+        let before = snapshot();
+        write!(sink, "{:#.32}", black_box(&value)).unwrap();
+        assert_eq!(snapshot().allocations, before.allocations);
+        let remaining = sink.len();
+        assert_eq!(&output[..output.len() - remaining], expected.as_bytes());
+    }
+
+    // All digits are nine up to the first power of ten larger than the
+    // denominator. Each scaled remainder needs the same extra limb.
+    let denominator = (num::BigUint::from(1_u8) << 4096_u32) - 1_u8;
+    let wide = Rational::from_bigint_fraction((&denominator - 1_u8).into(), denominator).unwrap();
+    let mut display_cost = |digits| {
+        let mut sink = &mut output[..];
+        let before = snapshot();
+        write!(sink, "{wide:#.digits$}").unwrap();
+        let after = snapshot();
+        let remaining = sink.len();
+        assert_eq!(output.len() - remaining, digits + 2);
+        assert_eq!(&output[..2], b"0.");
+        assert!(output[2..digits + 2].iter().all(|&byte| byte == b'9'));
+        (
+            after.allocations - before.allocations,
+            after.allocated_bytes - before.allocated_bytes,
+        )
+    };
+    assert_eq!(display_cost(1), display_cost(1000));
 
     for sign in [1, -1] {
         let left = Rational::new(sign);

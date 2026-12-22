@@ -4528,6 +4528,83 @@ mod tests {
         assert_eq!(huge.to_f32_correctly_rounded(), None);
     }
 
+    /// Compare truncated magnitude with one exact scaled division, including
+    /// the last denominator whose largest remainder times ten fits in u128
+    /// and the first one that would overflow. Only an exact result permits
+    /// dropping trailing zeros. A positive precision can end on a zero digit
+    /// even when the underlying expansion continues.
+    #[test]
+    fn alternate_decimal_matches_scaled_quotient() {
+        use num::Integer as _;
+        let limit = BigUint::from(u128::MAX / 10 + 1);
+        for d in [
+            7_u8.into(),
+            8_u8.into(),
+            101_u8.into(),
+            limit.clone(),
+            limit + 1_u8,
+            BigUint::one() << 130_u32,
+            BigUint::from(10_u8).pow(140) + 3_u8,
+        ] {
+            for n in [
+                BigUint::one(),
+                &d - 1_u8,
+                &d * 7_u8 + 1_u8,
+                (&d << 192_u32) - 1_u8,
+            ] {
+                for places in [0_usize, 1, 2, 3, 32, 39, 128, 161] {
+                    let scale = BigUint::from(10_u8).pow(places as u32);
+                    let (scaled, residue) = (&n * &scale).div_rem(&d);
+                    let (whole, tail) = scaled.div_rem(&scale);
+                    let padded = format!("{tail:0places$}");
+                    let fraction = if places == 0 {
+                        ""
+                    } else if residue.is_zero() {
+                        padded.trim_end_matches('0')
+                    } else {
+                        &padded
+                    };
+                    for (sign, prefix) in [(Plus, "+"), (Minus, "-")] {
+                        let value =
+                            Rational::from_parts_raw_unreduced(sign, &n * 3_u8, &d * 3_u8);
+                        let expected = format!("{prefix}{whole}.{fraction}");
+                        assert_eq!(format!("{value:+#.places$}"), expected);
+                        assert_eq!(format!("{value:+#080.places$}"), expected);
+                    }
+                }
+            }
+        }
+        let third = Rational::fraction(1, 3).unwrap();
+        assert_eq!(format!("{third:#}"), format!("0.{}", "3".repeat(1000)));
+    }
+
+    /// A short sink must report failure at every possible truncation point,
+    /// including the sign, integer part, decimal point and fractional digits.
+    /// A fresh output request must still produce the full value.
+    #[test]
+    fn alternate_decimal_propagates_sink_errors() {
+        use std::io::Write as _;
+        let wide = BigUint::one() << 256_u32;
+        for (value, expected) in [
+            (Rational::fraction(-13, 8).unwrap(), "-1.625"),
+            (
+                Rational::from_bigint_fraction((-1).into(), wide.clone()).unwrap(),
+                "-0.00000",
+            ),
+            (
+                Rational::from_bigint_fraction((&wide * 23_u8 + 1_u8).into(), wide).unwrap(),
+                "+23.00000",
+            ),
+        ] {
+            for available in 0..expected.len() {
+                let mut output = [0_u8; 16];
+                assert!(write!(&mut output[..available], "{value:+#.5}").is_err());
+                assert_eq!(&output[..available], &expected.as_bytes()[..available]);
+            }
+            assert_eq!(format!("{value:+#.5}"), expected);
+        }
+    }
+
     /// Check default integer and mixed-fraction presentation on two exact values.
     ///
     /// Parsing 12345 must display as the same digits, and five times one third must

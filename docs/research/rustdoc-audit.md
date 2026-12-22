@@ -51988,6 +51988,88 @@ Local evidence branch `rustdoc-rational-denominator-queries-20261222` at
 `ec9cf22a7b9131f69cfd5f17ed52f77414486a42` retains `docs/evidence/2026-12-22-rational-denominator-queries`
 (153 files, 4,651,767 bytes, digest `59c7daa0564e14c38caa91603f83bea88ba1e0a45158998fd09e685358b53917`).
 
+## Rational decimal display (22 December 2026)
+
+At `4760d8306`, reviewed alternate Rational formatting in
+`crates/hyperreal/src/rational/arithmetic/format_parse.rs`, its
+decimal radix in `representation.rs`, the rational tests and the
+allocator example. Followed the call through the scalar benchmark
+and checked the separate Real display paths under P1, P5–P6, P29
+and P35–P37. The parent failed the fixed-buffer regression twice.
+A seventh at 32 places allocated 133 times. Moving the 4,096-bit
+case first exposed 11 requests for one digit and 6,004 for 1,000
+digits on the same value. Fresh-process counts and timings are in
+the [tradeoff record](feature-tradeoffs.md#rational-decimal-display-22-december-2026).
+
+For canonical nonintegers, alternate display emits the sign, whole
+magnitude and point, then truncates toward zero at the requested
+fractional precision (default 1,000). It stops on zero remainder
+or sink failure. With positive denominator d the remainder stays
+between zero and d − 1. When the numerator and 10(d − 1) fit u128,
+every quotient and remainder fits without heap arithmetic. Otherwise
+the formatter keeps a mutable arbitrary-width remainder. Multiplying
+by ten and subtracting the denominator at most nine times gives
+the next digit and restores the invariant. Proper fractions at
+precision zero need no working copy. The lazy base ten remains
+used by the ordinary decimal, scientific and product-tree input
+paths. Integer and mixed output, input grammars, rounded Real
+views and the aggregate long-division dispatch event are unchanged.
+Display text is a projection and carries no new scalar certificate.
+
+The new scaled-division test checks 448 signed cases across the
+word boundary, leading zeros, exact termination and continuing
+expansions, with lazy and warm output. Another test forces a short
+write at every byte of three strings, then checks a full retry.
+The allocation example exercises the largest admissible word
+denominator and requires equal calls and bytes for the first and
+first thousand digits of the wide run of nines.
+
+Eleven release cases under STRICT and APPROXIMATE_512 agreed with
+independent integer division on the full output. Both revisions
+had identical traces. In separate native processes, denying the
+first request aborted all eleven parent cases. Four bounded inputs
+and a wide proper fraction at zero precision now finish without
+requests. The other six still abort on refusal. Lazy reduction,
+wide storage and arbitrary output sinks have no total resource
+guarantee. On wasm32-wasip1, Node ran the minimal-feature allocator
+test and reproduced all eleven strings on each revision. For 2,048
+additional generated signed inputs, both native revisions and the
+updated WASI build matched all 264,612 expected output bytes.
+
+Hyperreal passed 1,161 library tests with three existing ignores,
+91 integration tests, the allocator example, eleven selected
+minimal library tests plus the example, 46 doctests and 15 address
+sanitizer tests. Focused Clippy, formatting and whitespace passed.
+Release checks included 127 HyperBREP library tests, 13 plane
+tests, 16 Hyperreal tests and the example. All 112 contact results,
+dispatch and allocation records matched, along with 66 kernel
+checksums, 30 plane JSON files totaling 10,608,005 bytes and
+the calculator session. Both rounds of five successive-operation
+chains certified all 70 rows per revision with matching geometry
+counts. The full workflow matrix was waived.
+
+Checked private and public Rustdoc and the hidden library and test
+inventories (3,768 and 4,024 declarations). Checked the calculator
+and allocation example separately (three and 62). All 1,164 expanded
+library tests and the example test had prose. Verified 532 full and
+459 minimal fields, and 450 private and 171 public derived methods
+with their annotated exports. The hidden test export still lacks
+inline documentation on 51 of 358 derived members, all generated
+Eq checks. Verified the companion references separately. Links
+passed on 966 private test, 137 public test and 110 minimal public
+pages.
+
+Literal documentation covered all 441 declarations in the four
+edited Rust files and all 1,254 block-local declarations. Of 100,789
+parsed repository declarations, 99,042 had literal prose. The same
+1,747 flags resolved to 1,744 module declarations with inner prose
+in 1,440 files and three Voxelis README inclusions. This inventory
+leaves broader semantic and configuration review open.
+
+Local evidence branch `rustdoc-rational-decimal-display-20261222` at
+`2088703812a47c1472d5acdf4df329dd50f55718` retains `docs/evidence/2026-12-22-rational-decimal-display`
+(120 files, 4,504,483 bytes, digest `37b177dcd90cfbc3a69a6f05d8fdd4eec346583751f99b628089c40c5a30bc69`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -52015,11 +52097,12 @@ Check required scalar storage on cold signed integer misses and
 other arithmetic results with fresh owner or limb allocations.
 Keep the [isolated ellipse](#signed-integer-negation-22-december-2026)
 as a cold scalar witness when the opposite integer has never been
-published. Follow the remaining decimal radix through precision
-formatting and power construction in
-`crates/hyperreal/src/rational/arithmetic/format_parse.rs`. Check
-wide odd-part division storage, lazy reduction and the measured
-line-crossing slowdown under the linked release configurations.
+published. Check the allocation cost and failure paths of the
+decimal input powers and product-tree cache in
+`crates/hyperreal/src/rational/arithmetic/format_parse.rs`. Follow
+wide display storage, odd-part division and lazy reduction under
+refusal. Investigate the measured line-crossing slowdown under
+the linked release configurations.
 Check shared correspondence allocation and the remaining implicit
 surface displacement, coefficient, point and span buffers in
 `geometry/curve_implicit.rs`. Check storage

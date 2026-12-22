@@ -540,7 +540,8 @@ impl<'de> Deserialize<'de> for Rational {
     }
 }
 
-/// Lazily initialized integer ten for decimal scaling and digit conversion.
+/// Shared base for arbitrary-width powers of ten in decimal input.
+/// Initialized on first use and retained for the process lifetime.
 static TEN: LazyLock<BigUint> = LazyLock::new(|| BigUint::from(10_u8));
 /// Shared canonical zero (NoSign, 0/1), retained for the process lifetime.
 static RATIONAL_ZERO: LazyLock<Rational> = LazyLock::new(|| {

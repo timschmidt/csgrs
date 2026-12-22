@@ -14,6 +14,44 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Rational decimal display (22 December 2026)
+
+Keep [streaming alternate display](rustdoc-audit.md#rational-decimal-display-22-december-2026)
+for Hyperreal. On this Linux x86-64 host, a canonical seventh with
+32 places now prints to a fixed buffer under allocation refusal.
+The parent aborted. This adds a completion guarantee for bounded
+magnitudes without changing the exact digit sequence. Wider output
+can still require storage.
+
+In fresh processes the negative seventh saved 133 requests for
+1,654 bytes. With denominator `2^4096 - 1` and numerator one less
+in magnitude, 1,000 digits went from 6,005 requests for 2,084,081
+bytes to two for 1,536 bytes. Peak additional requested storage
+fell from 2,608 to 1,536 bytes. The 32-bit WASI probe confirmed
+the same call counts on both inputs. The existing 32-place
+Criterion benchmark including string output went from 5.89 and
+5.79 microseconds to 0.89 and 0.81. Across eleven fixed-buffer
+inputs, each median over twelve warmed batches decreased. Builds
+overlapped some measurements.
+
+The five successive-operation chains requested 127,809,908 bytes in
+1,166,656 calls on each revision. Step totals went from 438.05 to
+437.82 ms and from 436.29 to 435.29 ms. Median changes for the 56
+contact batches ranged from −4.02% to +1.22%. The earlier crossing
+slowdown relative to the revision before the denominator changes
+remains open.
+
+Against `4760d8306`, Rust grew by 173 lines including 130 test and
+example lines. The optional simple calculator grew by 1,768 bytes
+to 2,760,648 (+0.064%). Named rational arithmetic symbols grew by
+328 bytes, all in Display. Static disassembly grew by 324 instruction
+lines across the image. These counts exclude attribution of inlined
+code and make no claim about executed instructions. Reassess the
+size cost with the next display change. The scalar benchmark and
+native and WASI display probes shrank by 400, 2,144 and 687 bytes.
+The chain, contact, plane, kernel and generated-input probes grew
+by 168, 88, 168, 136 and 1,560 bytes respectively.
+
 ### Rational denominator queries (22 December 2026)
 
 Keep the [direct magnitude and decimal checks](rustdoc-audit.md#rational-denominator-queries-22-december-2026)

@@ -15,9 +15,12 @@ use core::fmt;
 /// ignore alternate/precision and use integral padding. Nonintegers honor the
 /// explicit plus flag but ignore width, alignment and zero-padding flags.
 ///
-/// Formatting propagates sink errors. Canonicalization and arbitrary-width
-/// division/allocation have no local work, memory or cancellation budget; the
-/// fractional digit limit does not bound integer output or total arithmetic work.
+/// Formatting propagates sink errors. For a canonical noninteger whose
+/// numerator and largest possible scaled remainder `10 * (denominator - 1)`
+/// fit in `u128`, alternate display needs no heap storage for arithmetic.
+/// Wider fractions reuse a variable-size remainder. Reduction, arithmetic and
+/// output have no local work, memory or cancellation budget. The precision
+/// limits fractional digits only.
 ///
 /// ```
 /// use hyperreal::Rational;
@@ -59,28 +62,7 @@ impl fmt::Display for Rational {
                 "binary-to-radix",
                 "rational-repeated-digit-division"
             );
-            let whole = &self.numerator / &self.denominator;
-            write!(f, "{whole}.")?;
-            let round = &whole * &self.denominator;
-            let mut left = &self.numerator - &round;
-            let mut digits = f.precision().unwrap_or(1000);
-            if digits == 0 {
-                return Ok(());
-            }
-            loop {
-                left *= &*TEN;
-                let digit = &left / &self.denominator;
-                write!(f, "{digit}")?;
-                left -= digit * &self.denominator;
-                if left.is_zero() {
-                    break;
-                }
-                digits -= 1;
-                if digits == 0 {
-                    break;
-                }
-            }
-            Ok(())
+            self.fmt_decimal_magnitude(f)
         } else {
             crate::trace_dispatch!("rational_algorithm", "binary-to-radix", "mixed-fraction");
             let whole = &self.numerator / &self.denominator;
@@ -98,6 +80,66 @@ impl fmt::Display for Rational {
                 write!(f, "{whole} {left}/{}", self.denominator)
             }
         }
+    }
+}
+
+/// Exact digit generation for alternate display, independent of the parser's
+/// decimal scale and the rounded decimal views on Real.
+impl Rational {
+    /// Stream a canonical noninteger after its sign. Write the point even
+    /// at precision zero. Each step replaces a positive remainder `r < d`
+    /// with `10r mod d` and emits the quotient, a single digit. Stop at the
+    /// first zero remainder, precision limit or sink error.
+    ///
+    /// The word bound covers every step, including digits after leading
+    /// zeros. Wider values need at most nine subtractions per digit. The
+    /// remainder can grow to the width of `10 * (d - 1)` and may allocate.
+    fn fmt_decimal_magnitude(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        use core::fmt::Write as _;
+        use num::Integer as _;
+
+        let digits = f.precision().unwrap_or(1000);
+        if let (Some(n), Some(d)) = (self.numerator.to_u128(), self.denominator.to_u128())
+            && d <= u128::MAX / 10 + 1
+        {
+            write!(f, "{}.", n / d)?;
+            let mut remainder = n % d;
+            for _ in 0..digits {
+                let scaled = remainder * 10;
+                let digit = (scaled / d) as u8;
+                f.write_char(char::from(b'0' + digit))?;
+                remainder = scaled % d;
+                if remainder == 0 {
+                    break;
+                }
+            }
+            return Ok(());
+        }
+
+        let mut remainder = if self.numerator < self.denominator {
+            f.write_str("0.")?;
+            if digits == 0 {
+                return Ok(());
+            }
+            self.numerator.clone()
+        } else {
+            let (whole, remainder) = self.numerator.div_rem(&self.denominator);
+            write!(f, "{whole}.")?;
+            remainder
+        };
+        for _ in 0..digits {
+            remainder *= 10_u32;
+            let mut digit = b'0';
+            while remainder >= self.denominator {
+                remainder -= &self.denominator;
+                digit += 1;
+            }
+            f.write_char(char::from(digit))?;
+            if remainder.is_zero() {
+                break;
+            }
+        }
+        Ok(())
     }
 }
 
