@@ -49929,6 +49929,97 @@ Local evidence branch `rustdoc-loop-orientation-and-winding-20261222` at
 `7c42de70cce46c3b658f00eaf1048b1047a6cd20` retains `docs/evidence/2026-12-22-loop-orientation-and-winding`
 (129 files, 4,728,147 bytes, digest `7cb32c6a66e99eca4155a38329c4dcea8e58414a1c0e8d59ad0514468b13387f`).
 
+## Surface loop proof failures (22 December 2026)
+
+Reviewed P4–P6, P8–P10, P13–P20, P30 and P35–P37 for the
+[three failures found downstream](#loop-orientation-and-winding-22-december-2026)
+of Hypercurve. The base is `388b5abf7`. Read these files in full.
+
+- `crates/hyperbrep/src/topology/edit/surface_loop.rs` orients
+  retained 3D pieces by endpoint identity, materializes the selected
+  charts, assigns holes and stages paired uses with opposite traversal.
+  An open chain attaches to the outer wire. A loop creates a second
+  face. Revalidation precedes publication in both cases.
+- `crates/hyperbrep/src/topology/edit/boundary/tests.rs` checks
+  covered traces, native overlap ranges, hole crossings, forged spatial
+  images, bridge cuts, archive replay and refusal before publication.
+- `crates/hyperbrep/src/topology/edit/partition.rs` separates covered
+  traces, sorts and splits later crossings, groups uncrossed chains,
+  recognizes bridge cycles, and records shared changes and revisions.
+  Loop routing discards only a proved miss on the candidate face.
+  In an isolated copy I used the checked push for the endpoint vertex
+  list and denied one allocation. A miss on the other end masked
+  exhaustion in the planar, retained and open-chain candidate scans.
+  This remains a separate partition issue at this revision.
+
+Followed the public call in `crates/hyperbrep/src/ownership/changes.rs`,
+the Boolean partition consumers in `crates/hyperbrep/src/boolean_kernel.rs`,
+the strict orientation conversion in
+`crates/hyperbrep/src/topology/helpers.rs` and retry rules in
+`crates/hyperbrep/src/error.rs`. These were targeted reads.
+
+A five-by-one rectangle in the upper part of an eight-by-eight sheet
+has signed area five. The hole lies below it. Substituting the weighted
+quintic with increasing x controls and positive weights bounds the
+bottom edge between y = 5 and y = 6. Its area integral is unavailable
+but the loop still encloses material on the left. For each loop the
+test checks both traversals, the original hole, the new wire pair and
+all four shared edges.
+
+A denied area evaluation previously returned a positive order. The
+quintic lost its construction failure to a later bounds query under
+sustained exhaustion. The edit now consumes the first orientation
+proof in either direction. It propagates invalid input and resource
+errors and can try the next exact witness for an inconclusive predicate.
+The six-level grid checks classification, pair blockers before overlaps,
+parameters, endpoint order, derivatives and transverse signs. A ray
+through a junction or tangency is still unsuitable. An unrepresentable
+signed sum gives a numeric range error. The regression denies work
+after bounds separately to require the original classification error,
+then repeats the grid search successfully on the same paths.
+
+Nine refused loop reservations cover oriented pieces, endpoint pairs,
+materialized pieces, UV curves, wire assignment, vertex and edge IDs
+and both use arrays. The open-chain test refuses the junction copy
+after both outer attachments. Each rejection leaves the source archive
+unchanged and permits retry. The public release caller separately
+refused requests of 2,928 and 576 bytes on a two-piece cut. Both
+original processes aborted. Both revised runs returned a numeric
+exhaustion error and retried successfully. The
+[comparison](feature-tradeoffs.md#surface-loop-proof-failures-22-december-2026)
+records the changed dispatch counts, exact archives, work and sizes.
+The checks cover temporary buffers. Cloning and growing the arena
+and collecting partition results still need separate accounting.
+
+Workspace formatting, all-feature HyperBREP library and test Clippy,
+42 focused unit tests and a separate 24-test partition selection passed.
+The selections overlap. Without default features 15 boundary tests
+passed. WASI ran 41 tests. All nine all-feature doctests passed.
+The 71 debug integration tests covered coplanar cuts, seam edits,
+tensor face splits, tensor graph solids and work budgets, including
+a nonlinear recut replayed and consumed in a fresh process.
+
+Public and private documentation built with warnings denied at both
+feature selections. Checked 427 and 399 public pages for links, 1,636
+and 1,607 fields and, with all features, 1,208 private and 404 public
+rendered derived methods. The test inventory adds all 16 source paths
+absent from the library inventory. It checks 1,636 fields. The expanded
+suite documented all 467 registered tests. Only derived trait members
+lacked direct JSON prose (864 in the library, 868 with tests).
+The public test rendering also checked 427 pages for links and
+404 derived methods. Re-export checks require public HTML without
+hidden items. Matching that HTML against the hidden inventory
+requested 44 absent compiler-only methods. The ordinary inventory
+and public pages agreed.
+The hidden test build still lacks inline prose on 60 compiler-generated
+`Eq::assert_fields_are_eq` signatures. Verified all 60 supplemental
+links and the annotated pages separately. This does not close those
+raw gaps or the wider audit.
+
+Local evidence branch `rustdoc-surface-loop-proof-failures-20261222` at
+`17fd82bacc85f651cf5826630955c39647ca7fb1` retains `docs/evidence/2026-12-22-surface-loop-proof-failures`
+(79 files, 1,620,971 bytes, digest `0d738f7a9774aaff98615e6b0ad2b4ea4aa9562b28cc982488cedc137c6e5710`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -49944,9 +50035,13 @@ Beyond the two-hole revolution tests, check disconnected angular
 spans at a common profile level and shifted seams on curved meridians.
 Follow the remaining direct conversions to unresolved trims in
 `crates/hyperbrep/src/boolean_kernel.rs` through graph aggregation.
-Follow [loop orientation and winding](#loop-orientation-and-winding-22-december-2026)
-into `crates/hyperbrep/src/topology/edit/surface_loop.rs`. Preserve
-area and orientation errors before retrying and check grid failures.
+In `crates/hyperbrep/src/topology/edit/partition.rs`, reproduce a
+resource failure on one endpoint when the other is off the outer
+boundary. Check both orders on open chains, retained segments and
+planar cuts. Check the incomplete intersection report before converting
+it to unsupported geometry. Follow wire compaction and the shared
+snapshots through allocation failures in bridge cycles. Check growth
+of staged arenas independently from scratch storage.
 Check the temporary vectors in exterior winding probes and the
 algebraic ray control subdivision buffers. Follow resource refusals
 from `retained_loop_query_bounds` during algebraic point location

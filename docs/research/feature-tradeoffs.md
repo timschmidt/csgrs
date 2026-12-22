@@ -14,6 +14,39 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Surface loop proof failures (22 December 2026)
+
+Keep the [surface loop checks](rustdoc-audit.md#surface-loop-proof-failures-22-december-2026).
+Compared with `388b5abf7`, the edit consumes the first exact orientation
+in either direction and stops on failed work. The release caller
+validated and reloaded both halves of each split under both ambient
+policies. The edit itself runs strict. All eight native archives matched.
+
+On the planar section of z = x² + y² at z = 1/2, the supplied and reversed
+orders respectively saved 278,758 and 887,839 allocations per warm cut
+(14,830,650 and 46,416,953 requested bytes). Of 147 recorded dispatch
+counts, 102 and 130 decreased. The rest matched. On the cylinder
+section of the tensor patch at radius 1/2 all 110 counts, allocation
+totals and requested bytes matched. The linked development caller
+shrank by 1,536 bytes. Requested bytes measure cumulative traffic.
+
+Two processes per build, in opposite order on one pinned CPU with
+concurrent builds, gave these ranges of process medians in milliseconds
+across both ambient policies. Each sample timed three completed cuts.
+Validation inside the edit was timed. Separate archive checks and
+reimport were outside the timer.
+
+| Face and order | Before | Revised |
+| --- | ---: | ---: |
+| Plane, supplied | 291.22–292.90 | 265.72–271.00 |
+| Plane, reversed | 407.69–409.29 | 325.46–333.01 |
+| Tensor, supplied | 87.22–157.79 | 88.93–89.32 |
+| Tensor, reversed | 126.02–127.44 | 127.76–129.40 |
+
+Recheck the slightly higher reversed tensor times on a quiet host
+before drawing a speed conclusion. Retain the refusal and replay
+checks independently of these measurements.
+
 ### Loop orientation and winding (22 December 2026)
 
 Keep the [winding checks](rustdoc-audit.md#loop-orientation-and-winding-22-december-2026).

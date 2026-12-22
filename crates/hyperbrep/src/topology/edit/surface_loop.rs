@@ -2,7 +2,9 @@
 //! surface-intersection pieces. Exact endpoint incidence determines the
 //! direction of each piece in the chain.
 
+use crate::reservation::{push_geometry, reserved_geometry_buffer};
 use crate::topology::*;
+use std::cmp::Ordering;
 
 /// Oriented chain pieces and their oriented end points.
 type OrientedSurfaceCurveChain = (
@@ -21,6 +23,12 @@ impl ArenaModel {
     /// a new inner wire of the source face and the outer wire of a new
     /// enclosed face, holes are assigned by exact classification, and the
     /// complete model is revalidated before publication.
+    ///
+    /// A missing area integral permits a simple-loop orientation proof.
+    /// If that proof is inconclusive, try at most six levels of interior
+    /// winding probes. An unresolved search reports an unsupported contour.
+    /// Invalid inputs, failed work and refused scratch reservations stop
+    /// the edit before any staged topology can escape.
     pub fn split_face_by_surface_curve_loop(
         &self,
         face_id: FaceId,
@@ -33,8 +41,7 @@ impl ArenaModel {
                 .ok_or(TopologyEditError::InvalidReference {
                     kind: EntityKind::Face,
                     index: face_id.index(),
-                })?
-                .clone();
+                })?;
             let FaceBoundary::Trimmed { outer, inner } = &face.boundary else {
                 return Err(TopologyEditError::WholeSurfaceFace(face_id));
             };
@@ -52,7 +59,7 @@ impl ArenaModel {
             }
 
             // Exact edge geometry for each oriented piece.
-            let mut pieces = Vec::with_capacity(oriented.len());
+            let mut pieces = reserved_geometry_buffer(oriented.len())?;
             for intersection in &oriented {
                 let materialized = intersection.pcurve(operand).materialize()?;
                 let correspondence = match materialized.correspondence() {
@@ -71,48 +78,15 @@ impl ArenaModel {
                 ));
             }
 
-            let loop_path = CurvePath2::try_new(
+            let mut curves = reserved_geometry_buffer(pieces.len())?;
+            curves.extend(
                 pieces
                     .iter()
-                    .map(|(_, pcurve, _, _)| pcurve.curve().clone())
-                    .collect(),
-            )
-            .map_err(GeometryError::from)?;
+                    .map(|(_, pcurve, _, _)| pcurve.curve().clone()),
+            );
+            let loop_path = CurvePath2::try_new(curves).map_err(GeometryError::from)?;
             let contour = loop_path.boundary_loop().map_err(GeometryError::from)?;
-            let exact_area = crate::error::classified(contour.signed_area())
-                .map_err(GeometryError::from)
-                .and_then(resolve_planar_classification);
-            let area_order = match exact_area {
-                Ok(Some(area)) => decided_model_order(compare_reals(
-                    &area,
-                    &Real::zero(),
-                    crate::STRICT_PREDICATES,
-                ))?,
-                // Implicit branches have no exact area integral: Hypercurve's
-                // simple-loop orientation proof, or else a point with nonzero
-                // winding, certifies the simple loop's orientation.
-                _ if matches!(
-                    loop_path.simple_loop_orientation(),
-                    Ok(hypercurve::CurveLoopOrientation2::Counterclockwise)
-                ) =>
-                {
-                    std::cmp::Ordering::Greater
-                }
-                _ if matches!(
-                    loop_path.simple_loop_orientation(),
-                    Ok(hypercurve::CurveLoopOrientation2::Clockwise)
-                ) =>
-                {
-                    std::cmp::Ordering::Less
-                }
-                _ => winding_orientation(
-                    &loop_path,
-                    &pieces
-                        .iter()
-                        .map(|(_, pcurve, _, _)| pcurve.curve().clone())
-                        .collect::<Vec<_>>(),
-                )?,
-            };
+            let area_order = surface_loop_orientation(&loop_path, contour.signed_area())?;
             if area_order == std::cmp::Ordering::Equal {
                 return Err(TopologyEditError::DegenerateFaceSplit);
             }
@@ -147,8 +121,8 @@ impl ArenaModel {
                     return Err(TopologyEditError::ClosedFaceSplitNotInMaterial { face: face_id });
                 }
                 match classify(&loop_path, &hole_path.start())? {
-                    ContourPointLocation::Inside => enclosed_inner.push(*hole),
-                    ContourPointLocation::Outside => exterior_inner.push(*hole),
+                    ContourPointLocation::Inside => push_geometry(&mut enclosed_inner, *hole)?,
+                    ContourPointLocation::Outside => push_geometry(&mut exterior_inner, *hole)?,
                     ContourPointLocation::Boundary => {
                         return Err(BuildError::IntersectingFaceWires {
                             first: *outer,
@@ -161,7 +135,7 @@ impl ArenaModel {
 
             let mut staged = self.clone();
             let data = Arc::make_mut(&mut staged.data);
-            let mut vertices = Vec::with_capacity(pieces.len());
+            let mut vertices = reserved_geometry_buffer(pieces.len())?;
             for (start, _) in &ends {
                 let vertex = VertexId::from_index(data.vertices.len())
                     .ok_or(BuildError::CapacityExceeded(EntityKind::Vertex))?;
@@ -171,9 +145,9 @@ impl ArenaModel {
                 vertices.push(vertex);
             }
             let count = pieces.len();
-            let mut edges = Vec::with_capacity(count);
-            let mut forward_uses = Vec::with_capacity(count);
-            let mut reverse_uses = Vec::with_capacity(count);
+            let mut edges = reserved_geometry_buffer(count)?;
+            let mut forward_uses = reserved_geometry_buffer(count)?;
+            let mut reverse_uses = reserved_geometry_buffer(count)?;
             for (index, (curve, forward_pcurve, forward_map, image_certificate)) in
                 pieces.into_iter().enumerate()
             {
@@ -240,7 +214,7 @@ impl ArenaModel {
                 edge_uses: interior_uses,
                 simplicity_certificate: false,
             });
-            exterior_inner.push(first_wire);
+            push_geometry(&mut exterior_inner, first_wire)?;
             data.faces[face_id.index()].boundary = FaceBoundary::Trimmed {
                 outer: *outer,
                 inner: exterior_inner,
@@ -284,7 +258,8 @@ impl ArenaModel {
     /// forward or reversed so that consecutive pieces share exactly equal
     /// endpoints. Pieces on the face boundary or with equal ends, and pieces
     /// that do not chain, are degenerate. Returns the oriented pieces and
-    /// their oriented end points.
+    /// their oriented end points. Both buffers reserve one slot per input
+    /// before the first boundary query. A refusal leaves the chain unstarted.
     pub(in crate::topology) fn orient_surface_curve_chain(
         &self,
         face_id: FaceId,
@@ -294,9 +269,10 @@ impl ArenaModel {
         let equal = |a: &GeometricPoint3, b: &GeometricPoint3| -> Result<bool, TopologyEditError> {
             Ok(a.coincides_with(b)?)
         };
-        let mut oriented: Vec<SurfaceIntersectionCurve> = Vec::with_capacity(intersections.len());
+        let mut oriented: Vec<SurfaceIntersectionCurve> =
+            reserved_geometry_buffer(intersections.len())?;
         let mut ends: Vec<(GeometricPoint3, GeometricPoint3)> =
-            Vec::with_capacity(intersections.len());
+            reserved_geometry_buffer(intersections.len())?;
         for intersection in intersections {
             if self
                 .retained_surface_trace_on_boundary(face_id, intersection, operand)?
@@ -351,7 +327,8 @@ impl ArenaModel {
     /// junction vertices. The chain is oriented by exact endpoint equality;
     /// its ends attach to existing boundary vertices or split the unique
     /// containing boundary edges, every operand pcurve is materialized
-    /// without fitting, and the complete model is revalidated.
+    /// without fitting, and the complete model is revalidated. A refused
+    /// piece or junction buffer aborts the staged edit.
     pub fn split_face_by_surface_curve_chain(
         &self,
         face_id: FaceId,
@@ -378,7 +355,7 @@ impl ArenaModel {
                 // A closed chain is a loop split, not an open chain.
                 return Err(TopologyEditError::DegenerateFaceSplit);
             }
-            let mut pieces = Vec::with_capacity(oriented.len());
+            let mut pieces = reserved_geometry_buffer(oriented.len())?;
             for intersection in &oriented {
                 let materialized = intersection.pcurve(operand).materialize()?;
                 let correspondence = match materialized.correspondence() {
@@ -412,10 +389,12 @@ impl ArenaModel {
                 last,
                 operand,
             )?;
-            let junctions = ends[..ends.len() - 1]
-                .iter()
-                .map(|(_, junction)| junction.clone())
-                .collect();
+            let mut junctions = reserved_geometry_buffer(ends.len() - 1)?;
+            junctions.extend(
+                ends[..ends.len() - 1]
+                    .iter()
+                    .map(|(_, junction)| junction.clone()),
+            );
             let (staged, face, edges) = staged.split_face_with_chain(
                 face_id,
                 start_vertex,
@@ -437,6 +416,32 @@ impl ArenaModel {
     }
 }
 
+/// Use the signed area of this path when represented. An unavailable
+/// integral or an inconclusive geometric proof permits the next witness.
+/// Preserve invalid inputs and resource failures at the proof that stopped.
+pub(super) fn surface_loop_orientation(
+    loop_path: &CurvePath2,
+    area: hypercurve::ExactCurveResult<Option<Real>>,
+) -> Result<Ordering, TopologyEditError> {
+    match area.map_err(GeometryError::from) {
+        Ok(Some(area)) => {
+            return Ok(decided_model_order(compare_reals(
+                &area,
+                &Real::zero(),
+                crate::STRICT_PREDICATES,
+            ))?);
+        }
+        Ok(None) => {}
+        Err(error) if error.allows_alternative_proof() => {}
+        Err(error) => return Err(error.into()),
+    }
+    match curve_path_orientation(loop_path) {
+        Ok(order) => Ok(order),
+        Err(error) if error.allows_alternative_proof() => winding_orientation(loop_path),
+        Err(error) => Err(error.into()),
+    }
+}
+
 /// The orientation of a simple closed loop from an exact winding number.
 /// Dyadic grid points of the loop's UV bounding box are proposals: one the
 /// loop classifies as inside casts a horizontal ray to the right, and the
@@ -444,17 +449,11 @@ impl ArenaModel {
 /// sum to its winding, whose sign is the orientation. Rays through a
 /// junction, tangent rays and undecided predicates discard the proposal; a
 /// loop without a decided proposal within the search is typed.
-fn winding_orientation(
-    loop_path: &CurvePath2,
-    curves: &[Curve2],
-) -> Result<std::cmp::Ordering, TopologyEditError> {
-    /// Last dyadic grid level for proposing an interior winding witness.
-    /// This bounds the search grid, independently of work inside a predicate.
-    const MAX_LEVEL: u32 = 6;
+pub(super) fn winding_orientation(loop_path: &CurvePath2) -> Result<Ordering, TopologyEditError> {
     let order =
         |a: &Real, b: &Real| decided_model_order(compare_reals(a, b, crate::STRICT_PREDICATES));
     let mut bounds: Option<[Real; 4]> = None;
-    for curve in curves {
+    for curve in loop_path.curves() {
         let aabb = curve.bounds().map_err(GeometryError::from)?;
         let next = [
             aabb.min_x().clone(),
@@ -466,10 +465,10 @@ fn winding_orientation(
             None => next,
             Some(mut current) => {
                 for axis in 0..2 {
-                    if order(&next[axis], &current[axis])? == std::cmp::Ordering::Less {
+                    if order(&next[axis], &current[axis])? == Ordering::Less {
                         current[axis] = next[axis].clone();
                     }
-                    if order(&next[axis + 2], &current[axis + 2])? == std::cmp::Ordering::Greater {
+                    if order(&next[axis + 2], &current[axis + 2])? == Ordering::Greater {
                         current[axis + 2] = next[axis + 2].clone();
                     }
                 }
@@ -477,52 +476,62 @@ fn winding_orientation(
             }
         });
     }
-    let [min_x, min_y, max_x, max_y] = bounds.ok_or(TopologyEditError::DegenerateFaceSplit)?;
+    winding_on_grid(
+        loop_path,
+        bounds.ok_or(TopologyEditError::DegenerateFaceSplit)?,
+    )
+}
+
+/// Search the supplied enclosing UV box in odd dyadic steps. A junction,
+/// overlap, horizontal tangent or undecided sign rejects just this ray.
+/// Failed work, storage, input validation and count overflow stop the edit.
+pub(super) fn winding_on_grid(
+    loop_path: &CurvePath2,
+    [min_x, min_y, max_x, max_y]: [Real; 4],
+) -> Result<Ordering, TopologyEditError> {
+    /// Last dyadic grid level for proposing an interior winding witness.
+    /// This bounds the search grid, independently of work inside a predicate.
+    const MAX_LEVEL: u32 = 6;
     let (width, height) = (&max_x - &min_x, &max_y - &min_y);
     let beyond = &max_x + Real::one();
     // The exact winding of an interior proposal, or `None` to discard it.
-    let winding = |x: Real, y: Real| -> Result<Option<i32>, TopologyEditError> {
-        let point = hypercurve::Point2::new(x.clone(), y.clone());
-        match crate::error::classified(loop_path.classify_point(&point.clone().into())) {
-            Ok(Classification::Decided(ContourPointLocation::Inside)) => {}
-            _ => return Ok(None),
+    let winding = |x: Real, y: Real| -> crate::GeometryResult<Option<i32>> {
+        let point = hypercurve::Point2::new(x, y.clone());
+        if loop_path.classify_point(&point.clone().into())? != ContourPointLocation::Inside {
+            return Ok(None);
         }
-        let ray = Curve2::from(
-            LineSeg2::try_new(point, hypercurve::Point2::new(beyond.clone(), y))
-                .map_err(GeometryError::from)?,
-        );
-        let mut total = 0;
-        for curve in curves {
-            let Ok(crossing) = curve.intersect_curve(&ray) else {
-                return Ok(None);
-            };
-            if !crossing.blockers().is_empty()
-                || !crossing.overlaps().is_empty()
-                || !crossing.parameter_components().is_empty()
-            {
+        let ray = Curve2::from(LineSeg2::try_new(
+            point,
+            hypercurve::Point2::new(beyond.clone(), y),
+        )?);
+        let mut total = 0_i32;
+        for curve in loop_path.curves() {
+            let crossing = curve.intersect_curve(&ray)?;
+            if let Some(error) = GeometryError::from_intersection_blockers(&crossing) {
+                return Err(error);
+            }
+            if !crossing.overlaps().is_empty() || !crossing.parameter_components().is_empty() {
                 return Ok(None);
             }
             let domain = curve.parameter_domain();
             for contact in crossing.contacts() {
-                let Ok(parameter) = contact.first().parameter() else {
-                    return Ok(None);
-                };
+                let parameter = contact.first().parameter()?;
                 for end in [domain.start(), domain.end()] {
-                    if !matches!(
-                        Parameter::from_curve(&parameter)?.compare(&Parameter::from_curve(end)?),
-                        Ok(std::cmp::Ordering::Less | std::cmp::Ordering::Greater)
-                    ) {
+                    if Parameter::from_curve(&parameter)?.compare(&Parameter::from_curve(end)?)?
+                        == Ordering::Equal
+                    {
                         return Ok(None);
                     }
                 }
-                let Ok(derivatives) = curve.derivatives_at(&parameter, 1) else {
-                    return Ok(None);
+                let derivatives = curve.derivatives_at(&parameter, 1)?;
+                let step = match derivatives[0].coordinate_sign(hypercurve::Axis2::Y)? {
+                    hyperreal::RealSign::Positive => 1,
+                    hyperreal::RealSign::Negative => -1,
+                    hyperreal::RealSign::Zero => return Ok(None),
                 };
-                match derivatives[0].coordinate_sign(hypercurve::Axis2::Y) {
-                    Ok(hyperreal::RealSign::Positive) => total += 1,
-                    Ok(hyperreal::RealSign::Negative) => total -= 1,
-                    _ => return Ok(None),
-                }
+                total = total
+                    .checked_add(step)
+                    .ok_or(GeometryError::Numeric(hyperreal::Problem::OutOfRange))?;
             }
         }
         Ok(Some(total))
@@ -536,10 +545,11 @@ fn winding_orientation(
                 match winding(
                     &min_x + &width * fraction(i)?,
                     &min_y + &height * fraction(j)?,
-                )? {
-                    Some(total) if total > 0 => return Ok(std::cmp::Ordering::Greater),
-                    Some(total) if total < 0 => return Ok(std::cmp::Ordering::Less),
-                    _ => {}
+                ) {
+                    Ok(Some(total)) if total != 0 => return Ok(total.cmp(&0)),
+                    Ok(_) => {}
+                    Err(error) if error.allows_alternative_proof() => {}
+                    Err(error) => return Err(error.into()),
                 }
             }
         }

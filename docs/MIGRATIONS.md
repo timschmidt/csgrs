@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperBREP surface loop proof failures (2026-12-22)
+
+`FaceRef::split_by_surface_curve_loop` and partitions that use it
+can now return `TopologyEditError::Geometry` where another orientation
+attempt previously concealed a failure. An unavailable area integral
+still permits a simple-loop proof. An inconclusive geometric proof
+can still lead to a winding search. Exhausted work, refused storage
+and invalid input stop the edit.
+
+Keep the nested error when reporting a failed cut. A planar query can
+identify the failed operation and curve family. Refused temporary
+buffers in both open and closed chain edits report
+`GeometryError::Numeric(Problem::Exhausted)`. After restoring resources,
+retry on the unchanged source face. An unsupported contour after the
+grid search does not establish that the input is degenerate.
+
 ## Hypercurve loop orientation and winding (2026-12-22)
 
 `CurvePath2::simple_loop_orientation` can try another boundary point or

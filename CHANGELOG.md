@@ -6,6 +6,9 @@ Changes since 0.20.1; versions 0.21 and 0.22 were not published. Caller-facing
 migrations, including changed serialized output, are listed in
 [docs/MIGRATIONS.md](docs/MIGRATIONS.md).
 
+- HyperBREP stops [surface loop splits](docs/MIGRATIONS.md#hyperbrep-surface-loop-proof-failures-2026-12-22)
+  when an orientation proof runs out of work or storage.
+
 - Hypercurve preserves [resource failures in loop orientation and winding](docs/MIGRATIONS.md#hypercurve-loop-orientation-and-winding-2026-12-22).
 
 - Hypercurve path intersections preserve

@@ -640,3 +640,215 @@ fn boundary_reservation_retry() {
         }
     }
 }
+
+/// A counterclockwise cut above the sheet's existing hole. Positive weights
+/// confine the quintic to 5 <= y <= 6 and preserve increasing x, so the new
+/// outer wire follows the input even when the area integral is unavailable.
+fn upper_loop(model: &ArenaModel, face: FaceId, curved: bool) -> Vec<SurfaceIntersectionCurve> {
+    let mut pieces = vec![
+        trace(model, face, p(1, 6, 0), p(6, 6, 0)),
+        trace(model, face, p(6, 6, 0), p(6, 7, 0)),
+        trace(model, face, p(6, 7, 0), p(1, 7, 0)),
+        trace(model, face, p(1, 7, 0), p(1, 6, 0)),
+    ];
+    if curved {
+        let bow = Curve3::rational_bezier(
+            vec![
+                p(1, 6, 0),
+                p(2, 5, 0),
+                p(3, 5, 0),
+                p(4, 5, 0),
+                p(5, 5, 0),
+                p(6, 6, 0),
+            ],
+            [1, 2, 3, 4, 5, 1].map(Real::from).to_vec(),
+        )
+        .unwrap();
+        let surface = model.surface(model.face(face).unwrap().surface()).unwrap();
+        pieces[0] = SurfaceIntersectionCurve::on_plane(bow, surface).unwrap();
+    }
+    pieces
+}
+
+/// Observe the inner result separately from the enclosing budget receipt.
+/// Exhaust the scope before the selected proof and allow an unbounded retry.
+fn denied_proof<T>(proof: impl FnOnce() -> T) -> T {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+    let mut result = None;
+    let receipt = with_budget(WorkBudget::ZERO, || {
+        consume(WorkKind::RootRefinement, 1).unwrap_err();
+        result = Some(proof());
+    });
+    assert!(receipt.result.is_err());
+    result.unwrap()
+}
+
+/// A stopped integral, simple-loop proof or grid classification must keep
+/// its own diagnostic even when another witness could settle the orientation.
+#[test]
+fn surface_loop_proof_retry() {
+    use super::super::surface_loop::{
+        surface_loop_orientation, winding_on_grid, winding_orientation,
+    };
+    use hypercurve::{CurveOperation2, ExactCurveError, UncertaintyReason};
+    use std::cmp::Ordering;
+    let (model, face) = fixture();
+    for curved in [false, true] {
+        let pieces = upper_loop(&model, face, curved);
+        let path = CurvePath2::try_new(
+            pieces
+                .iter()
+                .map(|piece| {
+                    piece
+                        .pcurve(SurfaceIntersectionOperand::First)
+                        .materialize()
+                        .unwrap()
+                        .curve()
+                        .clone()
+                })
+                .collect(),
+        )
+        .unwrap();
+        let contour = path.boundary_loop().unwrap();
+        let area = contour.signed_area().unwrap();
+        assert_eq!(area, (!curved).then(|| Real::from(5)));
+        let failed = if curved {
+            denied_proof(|| surface_loop_orientation(&path, Ok(None)))
+        } else {
+            surface_loop_orientation(&path, denied_proof(|| contour.signed_area()))
+        };
+        let (operation, family) = if curved {
+            (
+                CurveOperation2::Construction,
+                Some(CurveFamily2::RationalBezier),
+            )
+        } else {
+            (CurveOperation2::Evaluation, None)
+        };
+        assert!(
+            matches!(&failed, Err(TopologyEditError::Geometry(GeometryError::PlanarCurve(
+            ExactCurveError::Blocked(blocker)))) if blocker.operation() == operation &&
+            blocker.family() == family && blocker.reason() == UncertaintyReason::BudgetExhausted),
+            "{failed:?}"
+        );
+        assert_eq!(
+            surface_loop_orientation(&path, Ok(area)),
+            Ok(Ordering::Greater)
+        );
+        assert_eq!(winding_orientation(&path), Ok(Ordering::Greater));
+        let grid = || winding_on_grid(&path, [1, if curved { 5 } else { 6 }, 6, 7].map(Real::from));
+        let stopped = denied_proof(grid);
+        assert!(
+            matches!(&stopped, Err(TopologyEditError::Geometry(GeometryError::PlanarCurve(
+            ExactCurveError::Blocked(blocker)))) if blocker.operation() == CurveOperation2::Classification &&
+            blocker.family().is_none() && blocker.reason() == UncertaintyReason::BudgetExhausted),
+            "{stopped:?}"
+        );
+        assert_eq!(grid(), Ok(Ordering::Greater));
+    }
+}
+
+/// Reversing every piece switches which use of each edge bounds the enclosed
+/// face. The original square hole remains outside both versions of the cut.
+#[test]
+fn surface_loop_reversal_keeps_hole_ownership() {
+    let (model, face) = fixture();
+    let hole = model.face(face).unwrap().inner()[0];
+    let original = model.to_json().unwrap();
+    for curved in [false, true] {
+        let mut pieces = upper_loop(&model, face, curved);
+        for direction in [Direction::Forward, Direction::Reversed] {
+            if direction == Direction::Reversed {
+                pieces.reverse();
+                for piece in &mut pieces {
+                    *piece = piece.reversed().unwrap();
+                }
+            }
+            let (cut, split) = model
+                .split_face_by_surface_curve_loop(face, &pieces, SurfaceIntersectionOperand::First)
+                .unwrap();
+            assert_eq!(split.first_face, face);
+            assert_eq!(cut.face(face).unwrap().inner(), &[hole, split.first_wire]);
+            let enclosed = cut.face(split.second_face).unwrap();
+            assert_eq!(enclosed.outer(), Some(split.second_wire));
+            assert!(enclosed.inner().is_empty());
+            for wire in [split.first_wire, split.second_wire] {
+                let uses = cut.wire(wire).unwrap().edge_uses();
+                assert_eq!(uses.len(), 4);
+                for id in uses {
+                    let edge_use = cut.edge_use(*id).unwrap();
+                    assert_eq!(edge_use.direction() == direction, wire == split.second_wire);
+                    assert!(split.edges.contains(&edge_use.edge()));
+                }
+            }
+            assert_eq!(model.to_json().unwrap(), original);
+        }
+    }
+}
+
+/// Denying temporary storage during chain orientation, UV preparation,
+/// hole assignment or wire staging cannot change the original sheet.
+/// A clean retry must still create both faces and all four shared edges.
+#[test]
+fn surface_loop_reservation_retry() {
+    use crate::reservation::with_refused_reservation;
+    let (model, face) = fixture();
+    let pieces = upper_loop(&model, face, false);
+    let original = model.to_json().unwrap();
+    let split =
+        || model.split_face_by_surface_curve_loop(face, &pieces, SurfaceIntersectionOperand::First);
+    let check = |failure| {
+        assert_eq!(
+            failure,
+            TopologyEditError::Geometry(GeometryError::Numeric(hyperreal::Problem::Exhausted))
+        );
+        assert_eq!(model.to_json().unwrap(), original);
+        let (cut, result) = split().unwrap();
+        assert_eq!(result.edges.len(), 4);
+        assert_eq!(cut.face(face).unwrap().inner().len(), 2);
+        assert!(cut.face(result.second_face).unwrap().inner().is_empty());
+    };
+    check(with_refused_reservation::<SurfaceIntersectionCurve, _>(0, split).unwrap_err());
+    check(with_refused_reservation::<(GeometricPoint3, GeometricPoint3), _>(0, split).unwrap_err());
+    check(
+        with_refused_reservation::<(Curve3, Pcurve, ParameterCorrespondence, bool), _>(0, split)
+            .unwrap_err(),
+    );
+    check(with_refused_reservation::<Curve2, _>(0, split).unwrap_err());
+    check(with_refused_reservation::<WireId, _>(0, split).unwrap_err());
+    check(with_refused_reservation::<VertexId, _>(0, split).unwrap_err());
+    check(with_refused_reservation::<EdgeId, _>(0, split).unwrap_err());
+    for skip in 0..2 {
+        check(with_refused_reservation::<EdgeUseId, _>(skip, split).unwrap_err());
+    }
+}
+
+/// An open chain stages both outer-boundary attachments before copying
+/// its interior junction. A refused copy must discard both attachments.
+#[test]
+fn surface_chain_junction_retry() {
+    let (model, face) = fixture();
+    let original = model.to_json().unwrap();
+    let pieces = [
+        trace(&model, face, p(0, 6, 0), p(4, 7, 0)),
+        trace(&model, face, p(8, 6, 0), p(4, 7, 0)),
+    ];
+    let run = || {
+        model.split_face_by_surface_curve_chain(face, &pieces, SurfaceIntersectionOperand::First)
+    };
+    let failed = crate::reservation::with_refused_reservation::<GeometricPoint3, _>(0, run);
+    assert!(matches!(
+        failed,
+        Err(TopologyEditError::Geometry(GeometryError::Numeric(
+            hyperreal::Problem::Exhausted
+        )))
+    ));
+    assert_eq!(model.to_json().unwrap(), original);
+    let (cut, split) = run().unwrap();
+    assert_eq!(split.edges.len(), 2);
+    assert_eq!(
+        cut.edge(split.edges[0]).unwrap().end(),
+        cut.edge(split.edges[1]).unwrap().start()
+    );
+    assert_eq!(model.to_json().unwrap(), original);
+}

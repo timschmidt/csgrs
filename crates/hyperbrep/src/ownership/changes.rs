@@ -1117,6 +1117,12 @@ impl FaceRef<'_> {
     /// Cut a trimmed face along at least two connected pieces in traversal
     /// order. Each piece may reverse to meet its neighbor. The closed loop
     /// becomes a hole of the retained face and encloses the new face.
+    ///
+    /// When the signed area is unavailable, the edit tries an exact
+    /// orientation proof and, for inconclusive geometry, up to six levels
+    /// of dyadic winding probes. A work or storage refusal during a proof
+    /// stops the edit with its geometry error. The source revision is
+    /// unchanged on failure.
     pub fn split_by_surface_curve_loop(
         self,
         curves: &[SurfaceIntersectionCurve],
