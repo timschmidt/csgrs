@@ -1370,7 +1370,14 @@ fn even_odd_location_borrows_the_ring_and_keeps_the_receipt() {
                 panic!("integer ring must be decided")
             };
             assert_eq!(value.location, location);
-            value.validate_against_sources(&ring, &q, policy).unwrap();
+            assert_eq!(
+                value.replay(
+                    hyperlimit::RingView::indexed(&ring, &ids).unwrap(),
+                    &q,
+                    policy
+                ),
+                PredicateOutcome::decided(Ok(()), certainty, stage)
+            );
             let (results, refused) = test_allocation::try_refuse(None, 0, || {
                 [
                     hyperlimit::classify_point_ring_even_odd(&ring, &q, policy),
@@ -1649,11 +1656,22 @@ fn refused_edge_reports_retry_and_replay_without_a_copy() {
             }
             let report = expected.value().unwrap();
             assert_eq!(report.edges.len(), length);
-            let (result, refused) = test_allocation::try_refuse(None, 0, || {
-                report.validate_against_sources(&ring, &query, policy)
+            let (results, refused) = test_allocation::try_refuse(None, 0, || {
+                [
+                    hyperlimit::RingView::direct(&ring),
+                    hyperlimit::RingView::indexed(&ring, &[0, 1, 2, 3]).unwrap(),
+                ]
+                .map(|view| report.replay(view, &query, policy))
             });
             assert!(refused.is_none());
-            result.unwrap();
+            assert_eq!(
+                results,
+                [PredicateOutcome::decided(
+                    Ok(()),
+                    hyperlimit::Certainty::Exact,
+                    Escalation::Exact
+                ); 2]
+            );
         }
         let run = |ids: &[usize]| {
             hyperlimit::classify_point_indexed_ring_even_odd_report(

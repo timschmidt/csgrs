@@ -10,8 +10,8 @@
 //! [Ring reports](crate::Ring2Report) preserve separate area and turn outcomes.
 //! Bare fact summaries and even-odd edge records lack those receipts.
 //! Structural validation of parity reports checks internal
-//! metadata, and source replay compares results without retaining its receipt.
-//! Neither operation upgrades an approximate report into an exact proof.
+//! metadata. [Parity replay](crate::RingEvenOddReport::replay) returns the
+//! fresh classification's qualification, independent of the original receipt.
 //! All queries borrow the ring. Native rational area sums use constant
 //! auxiliary storage. Wide sums, symbolic expressions, scalar predicates
 //! and explicit edge reports can allocate. Failed reservations for symbolic
@@ -116,11 +116,13 @@ pub enum RingEvenOddValidationError {
     MissingStraddleFacts,
     /// A non-straddling edge retained orientation/upward facts or a crossing.
     UnexpectedStraddleFacts,
-    /// The straddle direction, crossing decision or aggregate count is inconsistent.
+    /// Shared endpoint heights, straddle direction, crossing decision or
+    /// aggregate count disagree.
     CrossingMismatch,
     /// Retained crossing parity derives a different point/ring location.
     LocationMismatch,
-    /// Source classification was Unknown or produced a different report value.
+    /// Fresh classification produced a different report value. The deprecated
+    /// result-only validator also uses this error for an unresolved replay.
     SourceReplayMismatch,
 }
 
@@ -195,9 +197,11 @@ impl RingEvenOddReport {
     ///
     /// A short ring requires an empty Outside report. Otherwise positions
     /// must start at zero and follow the entire ring or end at the first
-    /// boundary. Checks straddle direction, collinearity on straddles,
-    /// crossing count and final location. Use [`Self::validate_against_sources`]
-    /// to check the decisions against coordinates under a chosen policy.
+    /// boundary. Consecutive edges must agree on the strict-above flag
+    /// at their shared vertex, including the closing pair on a full walk.
+    /// Checks straddle direction, collinearity on straddles, crossing count
+    /// and final location. Use [`Self::replay`] to check the decisions against
+    /// coordinates under a chosen policy.
     pub fn validate(&self) -> Result<(), RingEvenOddValidationError> {
         if self.edge_count < 3 {
             if !self.edges.is_empty() || self.crossing_count != 0 || self.boundary_edge.is_some() {
@@ -216,6 +220,10 @@ impl RingEvenOddReport {
 
         let mut crossings = 0_usize;
         let mut boundary = None;
+        // A complete walk wraps around. A terminal boundary edge carries
+        // no height flags, so a prefix has no closing comparison.
+        let mut previous_above = self.edges.last().and_then(|edge| edge.b_above);
+        let mut heights_match = true;
         for (position, edge) in self.edges.iter().enumerate() {
             if edge.edge_index >= self.edge_count {
                 return Err(RingEvenOddValidationError::EdgeCountMismatch);
@@ -230,6 +238,11 @@ impl RingEvenOddReport {
             if edge.edge_index != position {
                 return Err(RingEvenOddValidationError::EdgeCountMismatch);
             }
+            if let (Some(previous), Some(current)) = (previous_above, edge.a_above) {
+                // Keep the existing diagnostics for malformed edge order and fields.
+                heights_match &= previous == current;
+            }
+            previous_above = edge.b_above;
             if edge.crosses_right {
                 crossings += 1;
             }
@@ -249,42 +262,82 @@ impl RingEvenOddReport {
         } else {
             RingPointLocation::Outside
         };
-        if self.location == expected {
-            Ok(())
-        } else {
+        if self.location != expected {
             Err(RingEvenOddValidationError::LocationMismatch)
+        } else if !heights_match {
+            Err(RingEvenOddValidationError::CrossingMismatch)
+        } else {
+            Ok(())
         }
     }
 
-    /// Replay this report against source ring geometry.
+    /// Check the retained decisions against a fresh even-odd classification.
     ///
-    /// First validates metadata, then requires field-for-field equality with a
-    /// fresh classification in the supplied ring order. Compares each record
-    /// as it is produced without a second edge buffer. An Unknown replay or a
-    /// different report becomes SourceReplayMismatch. Replay certainty/stage is
-    /// discarded, so Ok under an approximate policy is not exact certification.
-    /// Equivalent geometry with reordered edges need not reproduce this report.
-    /// For indexed input, pass vertices materialized in the original ring order.
+    /// Structural errors return an exact [`Escalation::Structural`] rejection
+    /// before any predicate runs. Otherwise use the supplied walk's order
+    /// and policy. A decided match or [`RingEvenOddValidationError::SourceReplayMismatch`]
+    /// carries the weakest certainty and highest stage of the fresh classification.
+    /// Its first unresolved predicate returns [`PredicateOutcome::Unknown`]
+    /// with the original need and stage, even after a difference was observed.
+    ///
+    /// Replay compares the raw length, visited edge records and location.
+    /// At a boundary only the visited prefix is compared. Matching decisions
+    /// do not identify the original coordinates or certify the unvisited
+    /// suffix. Retain the original outcome separately for its provenance.
+    ///
+    /// Use [`RingView::indexed`] for the original index order. The comparison
+    /// borrows both inputs without allocating a second report. Scalar work
+    /// may allocate and has no local work or memory budget.
+    pub fn replay(
+        &self,
+        ring: RingView<'_>,
+        point: &Point2,
+        policy: PredicatePolicy,
+    ) -> PredicateOutcome<Result<(), RingEvenOddValidationError>> {
+        if let Err(error) = self.validate() {
+            return PredicateOutcome::decided(Err(error), Certainty::Exact, Escalation::Structural);
+        }
+        let mut expected = self.edges.iter();
+        let mut matches = self.edge_count == ring.len();
+        let outcome = even_odd_location(ring, point, policy, |edge| {
+            matches &= expected.next() == Some(&edge);
+        });
+        // Validation already derived the aggregate fields from the retained edges.
+        match outcome {
+            PredicateOutcome::Decided {
+                value,
+                certainty,
+                stage,
+            } => {
+                let result = if matches && expected.next().is_none() && value == self.location {
+                    Ok(())
+                } else {
+                    Err(RingEvenOddValidationError::SourceReplayMismatch)
+                };
+                PredicateOutcome::decided(result, certainty, stage)
+            }
+            PredicateOutcome::Unknown { needed, stage } => PredicateOutcome::unknown(needed, stage),
+        }
+    }
+
+    /// Replay in slice order, discarding certainty and escalation and mapping
+    /// any unresolved predicate to [`RingEvenOddValidationError::SourceReplayMismatch`].
+    /// A successful approximate replay can have consumed terminal decisions.
+    #[deprecated(
+        since = "0.5.0",
+        note = "use replay with a RingView to retain the predicate receipt"
+    )]
     pub fn validate_against_sources(
         &self,
         ring: &[Point2],
         point: &Point2,
         policy: PredicatePolicy,
     ) -> Result<(), RingEvenOddValidationError> {
-        self.validate()?;
-        let mut expected = self.edges.iter();
-        let mut matches = self.edge_count == ring.len();
-        let outcome = even_odd_location(RingView::direct(ring), point, policy, |edge| {
-            matches &= expected.next() == Some(&edge);
-        });
-        // Validation already derived the aggregate fields from the retained edges.
-        match outcome {
-            PredicateOutcome::Decided { value, .. }
-                if matches && expected.next().is_none() && value == self.location =>
-            {
-                Ok(())
+        match self.replay(RingView::direct(ring), point, policy) {
+            PredicateOutcome::Decided { value, .. } => value,
+            PredicateOutcome::Unknown { .. } => {
+                Err(RingEvenOddValidationError::SourceReplayMismatch)
             }
-            _ => Err(RingEvenOddValidationError::SourceReplayMismatch),
         }
     }
 }
@@ -1098,7 +1151,7 @@ mod tests {
 
     #[test]
     /// Checks a square interior's one crossing, all edge records and source replay.
-    /// The fixture extracts the report value rather than asserting its outer receipt.
+    /// The source comparison must be exact under the terminal-enabled policy.
     fn point_ring_even_odd_report_retains_crossing_parity() {
         let ring = [p2(0, 0), p2(4, 0), p2(4, 4), p2(0, 4)];
         let point = p2(2, 2);
@@ -1121,9 +1174,58 @@ mod tests {
         );
         assert_eq!(report.validate(), Ok(()));
         assert_eq!(
-            report.validate_against_sources(&ring, &point, APPROX,),
-            Ok(())
+            report.replay(RingView::direct(&ring), &point, APPROX),
+            PredicateOutcome::decided(Ok(()), Certainty::Exact, Escalation::Exact)
         );
+    }
+
+    /// Rejection for a different location still requires all four
+    /// orientations and eight height comparisons. Malformed metadata
+    /// must fail before the classifier consumes any decisions.
+    #[cfg(feature = "dispatch-trace")]
+    #[test]
+    fn parity_replay_distinguishes_geometric_and_structural_rejections() {
+        use hyperreal::dispatch_trace as trace;
+        let ring = [p2(0, 0), p2(4, 0), p2(4, 4), p2(0, 4)];
+        let view = RingView::direct(&ring);
+        for policy in [PredicatePolicy::STRICT, APPROX] {
+            let mut report = crate::classify_point_ring_even_odd_report(&ring, &p2(2, 0), policy)
+                .value()
+                .unwrap();
+            let query = p2(2, 2);
+            trace::reset();
+            let mismatch = trace::with_recording(|| report.replay(view, &query, policy));
+            assert_eq!(
+                mismatch,
+                PredicateOutcome::decided(
+                    Err(RingEvenOddValidationError::SourceReplayMismatch),
+                    Certainty::Exact,
+                    Escalation::Exact
+                )
+            );
+            let rows = trace::take_trace();
+            assert_eq!(
+                rows.path_count("hyperlimit", "orient2d", "certified-real-det2-filter"),
+                4
+            );
+            assert_eq!(
+                rows.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                8
+            );
+            assert_eq!(rows.layer_count("hyperlimit"), 12);
+            report.edges[0].crosses_right = true;
+            trace::reset();
+            let malformed = trace::with_recording(|| report.replay(view, &query, policy));
+            assert_eq!(
+                malformed,
+                PredicateOutcome::decided(
+                    Err(RingEvenOddValidationError::BoundaryMismatch),
+                    Certainty::Exact,
+                    Escalation::Structural
+                )
+            );
+            assert_eq!(trace::take_trace().layer_count("hyperlimit"), 0);
+        }
     }
 
     #[test]
@@ -1186,7 +1288,7 @@ mod tests {
 
     #[test]
     /// Checks an indexed square report's location/parity/metadata and invalid-index decline.
-    /// It does not invoke the source-replay validator despite the historical test name.
+    /// Replay borrows the original indices and ignores the unused point.
     fn indexed_ring_even_odd_report_replays_caller_topology() {
         let points = [p2(9, 9), p2(0, 0), p2(4, 0), p2(4, 4), p2(0, 4)];
         let ring = [1, 2, 3, 4];
@@ -1199,6 +1301,20 @@ mod tests {
         assert_eq!(report.location, RingPointLocation::Inside);
         assert_eq!(report.crossing_count, 1);
         assert_eq!(report.validate(), Ok(()));
+        let view = RingView::indexed(&points, &ring).unwrap();
+        assert_eq!(
+            report.replay(view, &point, APPROX),
+            PredicateOutcome::decided(Ok(()), Certainty::Exact, Escalation::Exact)
+        );
+        let reversed = RingView::indexed(&points, &[4, 3, 2, 1]).unwrap();
+        assert_eq!(
+            report.replay(reversed, &point, APPROX),
+            PredicateOutcome::decided(
+                Err(RingEvenOddValidationError::SourceReplayMismatch),
+                Certainty::Exact,
+                Escalation::Exact
+            )
+        );
         assert!(
             crate::classify_point_indexed_ring_even_odd_report(&points, &[1, 99], &point, APPROX)
                 .value()
@@ -1339,7 +1455,7 @@ mod tests {
 
     #[test]
     /// Checks short-ring Outside report values and strict replay, even at a supplied point.
-    /// The test extracts values and does not directly assert the certainty field.
+    /// Short walks replay structurally without evaluating an edge.
     fn degenerate_ring_reports_are_exact_and_replayable() {
         for ring in [&[][..], &[p2(0, 0)][..], &[p2(0, 0), p2(1, 0)][..]] {
             let report = classify_point_ring_even_odd_report_with_policy(
@@ -1353,8 +1469,8 @@ mod tests {
             assert_eq!(report.edge_count, ring.len());
             assert_eq!(report.validate(), Ok(()));
             assert_eq!(
-                report.validate_against_sources(ring, &p2(0, 0), PredicatePolicy::STRICT),
-                Ok(())
+                report.replay(RingView::direct(ring), &p2(0, 0), PredicatePolicy::STRICT),
+                PredicateOutcome::decided(Ok(()), Certainty::Exact, Escalation::Structural)
             );
         }
     }
@@ -1752,8 +1868,8 @@ mod tests {
             ] {
                 assert_eq!(forged.validate(), Err(error));
                 assert_eq!(
-                    forged.validate_against_sources(&ring, &p2(2, 2), policy),
-                    Err(error)
+                    forged.replay(RingView::direct(&ring), &p2(2, 2), policy),
+                    PredicateOutcome::decided(Err(error), Certainty::Exact, Escalation::Structural)
                 );
             }
             let mut missing = classify(p2(4, 2));
@@ -1763,8 +1879,12 @@ mod tests {
             wrong_count.edge_count += 1;
             assert_eq!(wrong_count.validate(), Ok(()));
             assert_eq!(
-                wrong_count.validate_against_sources(&ring, &p2(2, 0), policy),
-                Err(SourceReplayMismatch)
+                wrong_count.replay(RingView::direct(&ring), &p2(2, 0), policy),
+                PredicateOutcome::decided(
+                    Err(SourceReplayMismatch),
+                    Certainty::Exact,
+                    Escalation::Exact
+                )
             );
         }
     }

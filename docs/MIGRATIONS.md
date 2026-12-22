@@ -5,6 +5,23 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperlimit even-odd report replay (2026-12-22)
+
+Replace `report.validate_against_sources(points, query, policy)` with
+`report.replay(RingView::direct(points), query, policy)`. For indexed
+walks use `RingView::indexed(points, indices)` and handle `None` for
+invalid indices. Neither form needs a second edge buffer.
+
+Handle `PredicateOutcome::Unknown` separately from a decided validation
+error. On a decision, inspect certainty and stage for both `Ok(())` and
+`Err(error)`. Replay only compares retained decisions and cannot recover
+the original receipt. The deprecated method remains for one release and
+maps unresolved replay to `SourceReplayMismatch`.
+
+Rebuild inconsistent records from their sources. The two strict-above
+flags for a shared vertex must agree wherever both edges retain them,
+including across the closing pair. A conflict gives `CrossingMismatch`.
+
 ## Ring predicate storage and report validation (2026-12-22)
 
 Add `StorageUnavailable` to exhaustive matches on

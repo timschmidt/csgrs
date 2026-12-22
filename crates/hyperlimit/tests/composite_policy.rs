@@ -711,3 +711,88 @@ fn witnessed_candidate_decisions_survive_a_certified_final_replay() {
         }
     ));
 }
+
+/// The bottom-edge identity needs a terminal decision. Matching its
+/// boundary prefix and rejecting an interior report must carry the same
+/// qualification. A strict retry must recover the original refusal.
+#[test]
+fn parity_replay_qualifies_both_matches_and_mismatches() {
+    use hyperlimit::{
+        Escalation, Point2, RefinementNeed, RingEvenOddValidationError, RingPointLocation,
+        RingView, classify_point_ring_even_odd_report,
+    };
+    let p = |x: i32, y: i32| Point2::new(x.into(), y.into());
+    let ring = [p(0, 0), p(4, 0), p(4, 4), p(0, 4)];
+    let storage = [p(4, 4), p(0, 4), p(0, 0), p(4, 0)];
+    let query = Point2::new(2.into(), terminal_zero());
+    let strict = PredicatePolicy::STRICT;
+    let approx = PredicatePolicy::APPROXIMATE_512;
+    let PredicateOutcome::Decided {
+        value: boundary,
+        certainty: Certainty::Approximate,
+        stage: Escalation::Refined,
+    } = classify_point_ring_even_odd_report(&ring, &query, approx)
+    else {
+        panic!("the symbolic boundary must require a terminal decision");
+    };
+    assert_eq!(boundary.location, RingPointLocation::Boundary);
+    assert_eq!(boundary.boundary_edge, Some(0));
+    let inside = classify_point_ring_even_odd_report(&ring, &p(2, 2), strict)
+        .value()
+        .unwrap();
+    let mismatch = Err(RingEvenOddValidationError::SourceReplayMismatch);
+    let unresolved =
+        PredicateOutcome::unknown(RefinementNeed::RealRefinement, Escalation::Undecided);
+    for view in [
+        RingView::direct(&ring),
+        RingView::indexed(&storage, &[2, 3, 0, 1]).unwrap(),
+    ] {
+        for (report, result) in [(&boundary, Ok(())), (&inside, mismatch)] {
+            assert_eq!(report.replay(view, &query, strict), unresolved);
+            assert_eq!(
+                report.replay(view, &query, approx),
+                PredicateOutcome::decided(result, Certainty::Approximate, Escalation::Refined)
+            );
+            assert_eq!(report.replay(view, &query, strict), unresolved);
+            // A different query can yield identical fields with a new exact
+            // receipt. This does not change the original symbolic decision.
+            assert_eq!(
+                report.replay(view, &p(2, 0), strict),
+                PredicateOutcome::decided(result, Certainty::Exact, Escalation::Exact)
+            );
+        }
+        // The first edge already differs from the boundary prefix.
+        // Reaching the left edge requires an unresolved orientation.
+        let late = Point2::new(terminal_zero(), 2.into());
+        assert_eq!(boundary.replay(view, &late, strict), unresolved);
+        assert_eq!(
+            boundary.replay(view, &late, approx),
+            PredicateOutcome::decided(mismatch, Certainty::Approximate, Escalation::Refined)
+        );
+    }
+}
+
+/// The compatibility entry still folds unresolved orientation into
+/// source mismatch and accepts a matching terminal-enabled replay.
+#[test]
+#[expect(
+    deprecated,
+    reason = "check the original ring validation contract during migration"
+)]
+fn legacy_parity_replay_keeps_its_result_only_diagnostic() {
+    use hyperlimit::{Point2, RingEvenOddValidationError, classify_point_ring_even_odd_report};
+    let ring = [(0, 0), (4, 0), (4, 4), (0, 4)].map(|(x, y)| Point2::new(x.into(), y.into()));
+    let query = Point2::new(2.into(), terminal_zero());
+    let approx = PredicatePolicy::APPROXIMATE_512;
+    let report = classify_point_ring_even_odd_report(&ring, &query, approx)
+        .value()
+        .unwrap();
+    assert_eq!(
+        report.validate_against_sources(&ring, &query, PredicatePolicy::STRICT),
+        Err(RingEvenOddValidationError::SourceReplayMismatch)
+    );
+    assert_eq!(
+        report.validate_against_sources(&ring, &query, approx),
+        Ok(())
+    );
+}

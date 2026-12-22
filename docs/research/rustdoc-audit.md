@@ -54299,6 +54299,85 @@ Local evidence branch `rustdoc-ring-turn-receipts-20261222` at
 `f731c57d2bc8061408ec05668f2902c6eededb89` retains `docs/evidence/2026-12-22-ring-turn-receipts`
 (129 files, 2,430,526 bytes, digest `875079f4d596768eee7352b41f37a5989447ed8abca8158f83966a7807a95d98`).
 
+## Even-odd report replay (22 December 2026)
+
+Reviewed the Hyperlimit predicate contract for finite direct and
+indexed walks under P4, P8–P11 and P35–P37. On `2c18b799f` the
+24 ring tests and four retained-report tests passed. Changing both
+height flags on part of a square walk preserved every edge's local
+crossing rule, yet the same vertex was both above and below or
+level with the query. Local validation accepted all ten mutations.
+For an angle-addition zero on the bottom edge, result-only replay
+returned success under APPROXIMATE_512 and a source mismatch under
+STRICT. The first consumed an approximate decision and the second
+could not decide the orientation.
+
+- In `crates/hyperlimit/src/predicates/ring.rs`, validation compares
+  shared heights, including the last and first edges on a full walk.
+  It skips the absent flags on a terminal boundary. An early version
+  changed the diagnostic for reordered edges. The final pass defers
+  the new rejection until after all existing metadata checks.
+- `RingEvenOddReport::replay` returns the fresh comparison's certainty
+  and stage for a match or mismatch. It forwards the first unresolved
+  predicate even after seeing a different edge. Structural errors
+  precede geometric work. A match covers the raw length and visited
+  records, without proving coordinate identity or the unvisited
+  suffix. Keep the original receipt separately. The result-only
+  method remains deprecated for one release. See `docs/MIGRATIONS.md`,
+  `crates/hyperlimit/README.md` and `crates/hyperlimit/CHANGELOG.md`.
+- `crates/hyperlimit/tests/composite_policy.rs` covers terminal
+  decisions, strict retries, a later unresolved edge, exact replay
+  against another query and the compatibility mapping.
+  `crates/hyperlimit/tests/retained_report_contracts.rs` checks
+  the seam, interior neighbors and a boundary prefix. In
+  `tests/storage_failures.rs` both input forms replay the integer
+  interior and boundary reports with allocations refused.
+  The geometric mismatch fixture counts four orientations and
+  eight comparisons. Malformed boundary metadata dispatches none.
+
+**Evidence.** An independent integer oracle checked every walk
+of length zero through four and every query on a 3 by 3 grid.
+All 132,858 native cases across both policies agreed on the complete
+record, both replay paths and the comparison with reversed records.
+WASI passed 14,760 cases through length three. The tests also
+rejected isolated changes that ignored conflicting heights, upgraded
+an approximate mismatch or replaced an unresolved decision with
+a mismatch. See the [replay costs](feature-tradeoffs.md#even-odd-report-replay-22-december-2026).
+
+**Fuzzing.** In `crates/hyperlimit/fuzz/fuzz_targets/predicate_invariants.rs`
+and `crates/hyperlimit/fuzz/README.md`, rational reversal, reporting
+and replay now require certified decisions at a vertex and at the
+planar coordinates of a spatial input. The final ASan run started
+with 64 verified 69-byte seeds and completed 1,024 runs. An earlier
+empty-corpus invocation is excluded. Reviewed the expanded initializer,
+short-input check, decoder, debug rejection and typed inner runner.
+The generated input and runner lack attached prose. The crate docs
+describe their behavior separately. After building Arbitrary's pages
+all 24 derived methods across both binaries had rendered documentation.
+
+**Documentation.** Public and private Hyperlimit pages, fields,
+derived methods and public links passed with all features, no
+defaults and std alone. Expanded test prose covered 286 library,
+16 composite, five retained and 29 storage cases. Verified the
+supplement for 79 hidden Eq checks. In the five edited Rust files,
+197 of 199 declarations have literal documentation and the other
+two resolve to documented modules. The repository scan counted
+99,361 of 101,112 declarations and 1,247 of 1,247 block locals
+with literal docs. Another 1,748 module declarations resolve to
+1,444 documented files and three include README examples.
+Semantic and configuration review remains open.
+
+**Checks.** Passed 453 Hyperlimit all-feature cases including
+doctests, 44 minimal cases on host and WASI, three minimal
+doctests and 46 release cases. Passed 264 Hypertri cases, 69
+Earcut cases on each of host and WASI and 29 modeling storage
+tests. Formatting, focused Clippy with warnings denied and diff
+checks passed. Full workflows were waived.
+
+Local evidence branch `rustdoc-parity-replay-20261222` at
+`08a3e9ada5730d61d997624c5972aac119f0fd3d` retains `docs/evidence/2026-12-22-parity-replay`
+(104 files, 1,699,719 bytes, digest `b090fe9d9f264e95a198b630851ac7f97ab0dd4143106d01664284b16e7c8df2`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -54335,10 +54414,11 @@ Check projected extrema on more faces with overlapping shared edges.
 Check BigUint scratch and result storage for scalar products and
 wedge construction, including denominator growth in
 `crates/hyperreal/src/rational/arithmetic/aggregate_products.rs`.
-Review the certainty of parity report replay and lifted planar
-coordinates in `crates/hyperlimit/src/predicates/ring.rs` and
-`crates/hypertri/src`. Check the two measured summary slowdowns
-when revisiting symbolic orientation and structural edge counts.
+Review lifted planar coordinates in `crates/hypertri/src`.
+Check the two measured summary slowdowns when revisiting symbolic
+orientation and structural edge counts. Revisit direct parity replay
+costs and check certainty in the remaining triangle, plane and
+coplanar source comparisons in `crates/hyperlimit/src`.
 Review the binary64 lift and the runtime CDT point and constraint
 arrays separately.
 Follow storage in tensor graph

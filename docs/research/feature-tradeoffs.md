@@ -14,6 +14,44 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Even-odd report replay (22 December 2026)
+
+Keep [qualified replay](rustdoc-audit.md#even-odd-report-replay-22-december-2026)
+and the shared-height check. The added work detects inconsistent
+records before invoking geometric predicates and allows indexed
+replay without copying coordinates. In 30 source comparisons the
+original result and dispatch counts matched the compatibility path.
+The new call matched its dispatch counts and distinguished eight
+unresolved and four approximate decisions. Both policies rejected
+all five additional forged records per policy. Another 30 warm
+report and compatibility probes matched the parent's values, traces,
+allocation requests, peak and retention. Integer replay allocated
+nothing. Scalar work remains unbounded locally.
+
+Linux x86-64, Rust 1.95.0, optimized probes with all Hypertri
+features. Each cell gives median nanoseconds per direct call under
+STRICT and APPROXIMATE_512 respectively. Each of 18 process triples
+on CPU 18 used one of six balanced execution orders. Every iteration
+checked its expected output. The qualified column checks the fresh
+certainty and stage as well.
+
+| Walk and query | Parent | Compatibility | Qualified |
+| --- | ---: | ---: | ---: |
+| Square interior | 294.6 / 294.3 | 333.9 / 334.1 | 331.8 / 331.4 |
+| First edge boundary | 305.1 / 305.2 | 312.3 / 312.9 | 313.4 / 313.6 |
+| Different query | 294.9 / 294.3 | 334.8 / 334.9 | 324.9 / 324.8 |
+| 130 positions | 8,104.0 / 8,063.4 | 8,780.6 / 8,783.6 | 8,772.3 / 8,693.4 |
+
+Revisit the direct-call slowdown at release. In exploratory builds
+inlining helped the compatibility method but slowed the qualified
+call. Reusing the turn iterator or separately scanning adjacent
+pairs did not improve the qualified interior or long cases.
+Retain the single validation pass. The direct timing binary's
+text grew by 1,048 bytes for compatibility and another 948 for
+the qualified probe. The heap probe grew by 1,064 bytes. These
+are development measurements. Shipped size, indexed throughput
+and general symbolic performance remain unmeasured.
+
 ### Ring turn receipts (22 December 2026)
 
 Keep the [qualified ring view](rustdoc-audit.md#ring-turn-receipts-22-december-2026).

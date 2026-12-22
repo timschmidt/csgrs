@@ -61,7 +61,8 @@ fn nonstraddling_edge(edge_index: usize) -> RingEvenOddEdgeReport {
 /// metadata, boundary metadata, crossing counts, and coarse-location mismatch.
 /// A real square report is replayed against a changed query to require mismatch.
 /// This is not exhaustive validation of source geometry, index uniqueness/order,
-/// or every accepted edge-field combination; no receipt assertions are made.
+/// or every accepted edge-field combination. The changed query must yield
+/// an exact mismatch under the terminal-enabled policy.
 #[test]
 fn ring_reports_validate_boundary_parity_and_each_edge_shape() {
     let short = RingEvenOddReport {
@@ -185,8 +186,12 @@ fn ring_reports_validate_boundary_parity_and_each_edge_shape() {
         POLICY,
     ));
     assert_eq!(
-        actual.validate_against_sources(&square, &p2(5, 2), POLICY),
-        Err(RingEvenOddValidationError::SourceReplayMismatch)
+        actual.replay(hyperlimit::RingView::direct(&square), &p2(5, 2), POLICY),
+        PredicateOutcome::decided(
+            Err(RingEvenOddValidationError::SourceReplayMismatch),
+            hyperlimit::Certainty::Exact,
+            hyperlimit::Escalation::Exact
+        )
     );
 }
 
@@ -441,4 +446,53 @@ fn triangle_triangle_reports_reject_each_publicly_forgeable_shape() {
         ),
         Err(TriangleTriangleValidationError::SourceReplayMismatch)
     );
+}
+
+/// Changing both height flags on a non-straddling edge keeps its local
+/// crossing decision intact. The neighboring edges still refer to the
+/// same vertices, including the last-to-first pair on a closed walk.
+#[test]
+fn parity_checks_shared_heights_before_geometric_replay() {
+    use hyperlimit::{Certainty, Escalation, RingView};
+    let ring = [p2(0, 0), p2(4, 0), p2(4, 4), p2(0, 4)];
+    let query = p2(2, 7);
+    for policy in [PredicatePolicy::STRICT, POLICY] {
+        let report = decided(classify_point_ring_even_odd_report(&ring, &query, policy));
+        let reject = |altered: &RingEvenOddReport| {
+            let diagnostic = Err(RingEvenOddValidationError::CrossingMismatch);
+            assert_eq!(altered.validate(), diagnostic);
+            assert_eq!(
+                altered.replay(RingView::direct(&ring), &query, policy),
+                PredicateOutcome::decided(diagnostic, Certainty::Exact, Escalation::Structural)
+            );
+        };
+        for (first, last) in [(0, 0), (3, 3), (1, 2), (0, 2), (1, 3)] {
+            let mut altered = report.clone();
+            for edge in &mut altered.edges[first..=last] {
+                edge.a_above = Some(true);
+                edge.b_above = Some(true);
+            }
+            reject(&altered);
+        }
+        // Isolate the wrap comparison. Every interior pair still agrees.
+        let mut seam = report.clone();
+        let last = seam.edges.last_mut().unwrap();
+        last.b_above = Some(true);
+        last.upward = Some(true);
+        last.orientation = Some(Sign::Negative);
+        reject(&seam);
+
+        // A boundary prefix has no closing height flags, but its two
+        // preceding edges must agree on their shared vertex.
+        let mut prefix = decided(classify_point_ring_even_odd_report(
+            &ring,
+            &p2(2, 4),
+            policy,
+        ));
+        assert_eq!(prefix.boundary_edge, Some(2));
+        assert_eq!(prefix.validate(), Ok(()));
+        prefix.edges[0].a_above = Some(true);
+        prefix.edges[0].b_above = Some(true);
+        reject(&prefix);
+    }
 }

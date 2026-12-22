@@ -8,7 +8,10 @@ those generated cases. Most calls use `APPROXIMATE_512`; planar orientation also
 requires both policies to decide and agree. Repeated circle and sphere sites
 require a certified zero. Pinned and contradictory halfspaces must decide
 and their reports must replay. The unit support DOP requires certified box
-and plane relations and certified replay against the supplied sources. Other laws
+and plane relations and certified replay against the supplied sources.
+Even-odd location, reversal and report replay require certified decisions
+at a ring vertex and at the XY coordinates of the first spatial point.
+Replay checks both direct and indexed traversal. Other laws
 and report checks are conditional on a decided result, and most assertions
 compare values without certainty receipts.
 

@@ -154,7 +154,7 @@ as the plain predicates.
 | Ring area | `ring_area_sign`, `indexed_ring_area_sign` |
 | Local turns and edge counts | `RingView::direct` or `RingView::indexed`, then `turns` or `report` |
 | Point in ring | `classify_point_ring_even_odd`, `classify_point_indexed_ring_even_odd`, `point_in_ring_even_odd`, `point_in_indexed_ring_even_odd` |
-| Replay ring decisions | `classify_point_ring_even_odd_report`, `classify_point_indexed_ring_even_odd_report` |
+| Retain ring decisions | `classify_point_ring_even_odd_report`, `classify_point_indexed_ring_even_odd_report` |
 | Convex containment | `classify_point_convex_polygon2`, `classify_point_convex_planes3` |
 
 Use `view.turns(policy)` to check local turn consistency. Use
@@ -166,6 +166,13 @@ that a ring is simple.
 
 The older summaries `ring2_facts`, `indexed_ring2_facts`, `ring_convexity`
 and `indexed_ring_convexity` discard certainty, stages and failure reasons.
+
+To check an even-odd report, call `report.replay(view, point, policy)`
+with the original traversal. Inspect the outer `PredicateOutcome` for
+uncertainty or a fresh decision receipt. The inner `Result` distinguishes
+a match from an invalid record or a source mismatch. A boundary result
+covers only the visited prefix. Keep the original classification receipt
+separately, even when strict replay succeeds.
 
 ### AABBs, distances, circles, and spheres
 

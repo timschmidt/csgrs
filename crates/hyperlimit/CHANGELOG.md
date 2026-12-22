@@ -2,6 +2,11 @@
 
 ## [0.5.0] - Unreleased
 
+- Added `RingEvenOddReport::replay` for qualified comparison with direct
+  or indexed walks. Deprecated the result-only `validate_against_sources`
+  method on this report. Local validation now checks that neighboring
+  edges agree on the shared endpoint's height relative to the query.
+
 - Added `RingView::turns` and `RingView::report` for direct and indexed
   walks. `Ring2Report` preserves separate area and local turn outcomes.
   The existing summary functions retain their original return types.

@@ -4,6 +4,8 @@
 //! denominators 1..=16. Most calls use APPROXIMATE_512; a separate planar
 //! orientation call requires a certified STRICT decision on every generated
 //! triple. Repeated circle and sphere sites require certified zero signs.
+//! Even-odd reports must replay with certified decisions at the first
+//! vertex and at the planar coordinates of the first spatial point.
 //! Most comparisons consume values only. Several laws and report checks run only
 //! when a result decides, so matching uncertainty or a skipped branch is not a
 //! completion witness. Sequential/parallel orientation and point-line batches also
@@ -145,7 +147,9 @@ fuzz_target!(|input: Input| {
 /// Exercise value symmetries, retained evidence, report replay, and selected exact fixtures.
 ///
 /// Orientation uses cyclic/swapped triples, scalar and batch paths, and a strict
-/// cross-check. Ring reversal queries an existing vertex. Repeated circle/sphere
+/// cross-check. Ring reversal, report classification and replay require
+/// certified results for an existing vertex and a separate rational query.
+/// Both direct and indexed replay use the original traversal. Repeated circle/sphere
 /// sites must certify zero; lifted coefficient metadata must be
 /// rational with known zero statuses. Interval/ball signs use rational bounds.
 ///
@@ -210,21 +214,24 @@ fn predicate_invariants(input: Input) {
 
     let ring = [a.clone(), b.clone(), c.clone(), d.clone()];
     let reversed_ring = [d.clone(), c.clone(), b.clone(), a.clone()];
-    let ring_location = classify_point_ring_even_odd(&ring, &a, APPROX).value();
-    assert_eq!(
-        classify_point_ring_even_odd(&reversed_ring, &a, APPROX).value(),
-        ring_location,
-        "even-odd point/ring classification must be invariant under ring reversal"
-    );
-    if let Some(report) = classify_point_ring_even_odd_report(&ring, &a, APPROX).value() {
+    let projected = Point2::new(p.x.clone(), p.y.clone());
+    let indexed = hyperlimit::RingView::indexed(&reversed_ring, &[3, 2, 1, 0]).unwrap();
+    for query in [&a, &projected] {
+        let location = certified(classify_point_ring_even_odd(&ring, query, APPROX));
         assert_eq!(
-            Some(report.location),
-            ring_location,
+            certified(classify_point_ring_even_odd(&reversed_ring, query, APPROX)),
+            location,
+            "even-odd point/ring classification must be invariant under ring reversal"
+        );
+        let report = certified(classify_point_ring_even_odd_report(&ring, query, APPROX));
+        assert_eq!(
+            report.location, location,
             "even-odd report relation must match scalar classifier"
         );
-        report
-            .validate_against_sources(&ring, &a, APPROX)
-            .expect("even-odd ring report must replay against exact sources");
+        for view in [hyperlimit::RingView::direct(&ring), indexed] {
+            certified(report.replay(view, query, APPROX))
+                .expect("even-odd ring report must replay against exact sources");
+        }
     }
 
     let orientation = hyperlimit::line2_orientation(&a, &b);
