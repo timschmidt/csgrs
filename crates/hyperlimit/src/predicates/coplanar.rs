@@ -17,7 +17,7 @@ use crate::classify::{SegmentIntersection, TriangleLocation};
 use crate::geometry::{Point2, Point3};
 use crate::predicate::{Certainty, Escalation, PredicateOutcome, PredicatePolicy, Sign};
 use crate::predicates::orient::orient2d_with_policy;
-use crate::predicates::ring::ring_area_sign_with_policy;
+use crate::predicates::ring::ring_area_sign_by;
 use crate::predicates::segment::classify_segment_intersection_with_policy;
 use crate::predicates::segment_plane::segment_parameter_from_axis_with_policy;
 use crate::predicates::triangle::classify_point_triangle_with_policy;
@@ -531,15 +531,22 @@ pub fn choose_coplanar_projection_with_policy(
     None
 }
 
+/// Borrow the ordered coordinate pair used for both materialized points
+/// and projected predicates. The omitted coordinate is never inspected.
+fn projected_coordinates(point: &Point3, projection: CoplanarProjection) -> [&Real; 2] {
+    match projection {
+        CoplanarProjection::Xy => [&point.x, &point.y],
+        CoplanarProjection::Xz => [&point.x, &point.z],
+        CoplanarProjection::Yz => [&point.y, &point.z],
+    }
+}
+
 /// Clone two exact coordinates in the selected plane, dropping the third.
 ///
 /// This supplies no proof that projection preserves the source's incidence.
 pub fn project_point3(point: &Point3, projection: CoplanarProjection) -> Point2 {
-    match projection {
-        CoplanarProjection::Xy => Point2::new(point.x.clone(), point.y.clone()),
-        CoplanarProjection::Xz => Point2::new(point.x.clone(), point.z.clone()),
-        CoplanarProjection::Yz => Point2::new(point.y.clone(), point.z.clone()),
-    }
+    let [x, y] = projected_coordinates(point, projection);
+    Point2::new(x.clone(), y.clone())
 }
 
 /// Project three points in their supplied order, without validating a triangle.
@@ -553,20 +560,25 @@ pub fn project_triangle3(points: [&Point3; 3], projection: CoplanarProjection) -
 
 /// Return the sign of signed doubled projected area, preserving its receipt.
 ///
-/// Allocate the projected ring and delegate to the ring-area predicate. The
-/// shoelace quantity is algebraic signed area for a self-intersecting ring,
-/// not generally filled-set area or Euclidean area in the original 3D plane.
-/// No validity or nondegeneracy check is made on the chosen projection.
+/// Borrow the two selected coordinates of each vertex. The cyclic
+/// shoelace sum gives algebraic area, including for self-intersections.
+/// No coplanarity, simplicity or nondegeneracy check is made. The sign
+/// refers to the chosen coordinate order, including (x, z) for Xz.
+///
+/// Uses [`crate::ring_area_sign`] semantics, including structural zero
+/// for short walks. No projected point array is built. Wide arithmetic
+/// and symbolic products can still allocate. A refused product buffer
+/// returns [`crate::RefinementNeed::StorageUnavailable`].
 pub fn projected_polygon_area2_sign_with_policy(
     points: &[Point3],
     projection: CoplanarProjection,
     policy: PredicatePolicy,
 ) -> crate::PredicateOutcome<Sign> {
-    let ring = points
-        .iter()
-        .map(|point| project_point3(point, projection))
-        .collect::<Vec<_>>();
-    ring_area_sign_with_policy(&ring, policy)
+    ring_area_sign_by(
+        points.len(),
+        |i| projected_coordinates(&points[i], projection),
+        policy,
+    )
 }
 
 /// Construct the exact signed doubled shoelace area in the selected plane.

@@ -14,6 +14,51 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Projected area and ring reports (22 December 2026)
+
+Keep the [checked ring storage and borrowed projection](rustdoc-audit.md#projected-ring-area-and-even-odd-reports-22-december-2026).
+The callers gain typed storage diagnostics and reject inconsistent
+reports. Explicit reports still reserve the full walk before testing
+a boundary. Replay compares visited edges without allocating a second
+report. Reconsider the cost of report construction and how often a
+boundary stops traversal when revisiting that reservation or at release.
+
+Rust 1.95.0 on Linux x86-64, optimized probes with all Hypertri features.
+The table measures warm successful requests, including reallocations,
+outside trace recording. Bytes exclude inputs, stack and allocator
+overhead. The same changes occurred under both policies.
+
+| Call | Requests before → after | Total bytes before → after | Peak live increase before → after |
+| --- | ---: | ---: | ---: |
+| 130-site XY projection | 1 → 0 | 12,480 → 0 | 12,480 → 0 |
+| Four-site wide projection | 10 → 9 | 736 → 352 | 664 → 280 |
+| Projected pi triangle | 28 → 25 | 2,646 → 2,208 | 1,672 → 1,336 |
+| Direct pi triangle | 27 → 25 | 2,358 → 2,208 | 1,384 → 1,336 |
+| Earcut pi triangle | 324 → 322 | 26,201 → 26,051 | 1,408 → 1,360 |
+| Square report | 1 → 1 | 64 → 64 | 64 → 64 |
+| Square replay | 1 → 0 | 64 → 0 | 64 → 0 |
+
+The 32 alternating process pairs on CPU 18 gave these medians in
+nanoseconds per call including equality with the warm result. The
+two columns use STRICT and APPROXIMATE_512 respectively.
+
+| Call | Strict before → after | Approximate before → after |
+| --- | ---: | ---: |
+| Square projection | 457.6 → 232.7 | 457.9 → 232.3 |
+| 130-site projection | 9,157.6 → 1,576.7 | 9,154.0 → 1,576.9 |
+| Direct pi triangle | 7,286.4 → 7,057.7 | 7,304.3 → 7,056.2 |
+| Square location | 275.0 → 277.0 | 276.6 → 277.7 |
+| Square report | 343.5 → 349.3 | 343.3 → 348.7 |
+| Square replay | 363.1 → 300.2 | 362.4 → 300.0 |
+
+Report construction took longer in 32 strict and 31 approximate
+pairs. Keep the checked refusal path despite this cost. The earlier
+12 pairs showed higher median cost on the symbolic case under both
+policies. Concurrent builds and these small samples limit timing
+claims. Development probe text sizes changed by −5,636 bytes
+(mixed cases), −6,496 (ring), −1,060 (parity) and −14,604 (Earcut).
+Shipped sizes and general workload performance remain unmeasured.
+
 ### Rational ring area (22 December 2026)
 
 Keep the [borrowed walk and shared rational reducer](rustdoc-audit.md#rational-ring-area-without-native-term-buffers-22-december-2026).

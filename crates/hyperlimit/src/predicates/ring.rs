@@ -13,8 +13,9 @@
 //! Neither operation upgrades an approximate report into an exact proof.
 //! All queries borrow the ring. Native rational area sums use constant
 //! auxiliary storage. Wide sums, symbolic expressions, scalar predicates
-//! and explicit edge reports can allocate. These APIs have no total resource
-//! bound or typed allocation failure for that storage.
+//! and explicit edge reports can allocate. Failed reservations for symbolic
+//! product pairs and edge reports return [`crate::RefinementNeed::StorageUnavailable`].
+//! Scalar storage can still fail independently. There is no total resource bound.
 
 use crate::predicate::PredicatePolicy;
 use crate::predicates::decision::{DecisionTrace, UnknownDecision, decided};
@@ -27,7 +28,7 @@ use crate::predicates::order::compare_reals_with_policy;
 use crate::predicates::orient::orient2d_with_policy;
 use crate::predicates::segment::classify_collinear_point_segment_with_policy;
 use crate::real::{add_ref, mul_ref, sub_ref};
-use crate::resolve::{resolve_real_sign, signed_term_filter};
+use crate::resolve::{resolve_real_sign, signed_term_filter_iter};
 use hyperreal::{Rational, Real, ZeroKnowledge};
 
 /// Structural edge counts and policy-decided summaries for one cyclic ring.
@@ -37,7 +38,8 @@ use hyperreal::{Rational, Real, ZeroKnowledge};
 /// later containment, visibility, and intersection decisions must still call
 /// exact predicates.
 /// Area and turn classification can require refinement; their certainty/stage
-/// receipts are discarded. Under an approximate policy those fields therefore
+/// receipts and unresolved reasons are discarded. A missing area can also
+/// reflect a refused product buffer. Under an approximate policy those fields therefore
 /// cannot be treated as certified merely because they appear in this carrier.
 /// Public fields have no source binding or consistency validation.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -64,23 +66,18 @@ pub struct Ring2Facts {
 /// geometry, policy admissibility or all producer invariants.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RingEvenOddValidationError {
-    /// Short-ring metadata, non-boundary report length or an edge index violates
-    /// the count constraints checked by validate.
+    /// Short-ring metadata, report length or edge positions violate cyclic traversal order.
     EdgeCountMismatch,
     /// Boundary ray metadata, multiple boundary records or the retained boundary
     /// index disagree with the checked boundary conventions.
     BoundaryMismatch,
-    /// An edge report retained a point-on-segment decision inconsistent with
-    /// its boundary metadata.
-    /// This variant is currently not emitted by the validators in this module.
+    /// The straddle orientation and the segment label disagree on collinearity.
     SegmentLocationMismatch,
     /// A non-boundary edge lacks above flags, or a straddle lacks upward/orientation.
     MissingStraddleFacts,
     /// A non-straddling edge retained orientation/upward facts or a crossing.
     UnexpectedStraddleFacts,
-    /// A straddling edge retained a crossing decision that does not match its
-    /// orientation and upward facts.
-    /// Also used when the aggregate crossing count disagrees with edge flags.
+    /// The straddle direction, crossing decision or aggregate count is inconsistent.
     CrossingMismatch,
     /// Retained crossing parity derives a different point/ring location.
     LocationMismatch,
@@ -107,7 +104,7 @@ pub struct RingEvenOddEdgeReport {
     /// Whether the second edge endpoint is strictly above the query point.
     pub b_above: Option<bool>,
     /// Whether the directed edge goes upward in y.
-    /// The producer sets this to b_above on a straddle; validate does not check that equality.
+    /// Must equal `b_above` on a straddle and be absent otherwise.
     pub upward: Option<bool>,
     /// Decided orientation of `(a, b, point)` for y-straddling non-boundary edges.
     pub orientation: Option<Sign>,
@@ -157,15 +154,11 @@ pub struct RingEvenOddReport {
 impl RingEvenOddReport {
     /// Validate retained parity, boundary, and edge-crossing facts.
     ///
-    /// Checks count constraints, index bounds, edge metadata shapes, at most one
-    /// boundary record, crossing count and the resulting coarse location. A
-    /// short ring requires an empty Outside report. Non-boundary reports need
-    /// `edges.len() == edge_count`; boundary reports may retain a partial list.
-    ///
-    /// This does not validate source coordinates, index uniqueness/order,
-    /// boundary-at-end traversal, or the producer's `upward == b_above` relation.
-    /// It also does not reconcile a non-boundary segment label with orientation.
-    /// Publicly forged but internally accepted metadata is not geometric proof.
+    /// A short ring requires an empty Outside report. Otherwise positions
+    /// must start at zero and follow the entire ring or end at the first
+    /// boundary. Checks straddle direction, collinearity on straddles,
+    /// crossing count and final location. Use [`Self::validate_against_sources`]
+    /// to check the decisions against coordinates under a chosen policy.
     pub fn validate(&self) -> Result<(), RingEvenOddValidationError> {
         if self.edge_count < 3 {
             if !self.edges.is_empty() || self.crossing_count != 0 || self.boundary_edge.is_some() {
@@ -184,13 +177,19 @@ impl RingEvenOddReport {
 
         let mut crossings = 0_usize;
         let mut boundary = None;
-        for edge in &self.edges {
+        for (position, edge) in self.edges.iter().enumerate() {
             if edge.edge_index >= self.edge_count {
                 return Err(RingEvenOddValidationError::EdgeCountMismatch);
             }
             validate_even_odd_edge_report(edge)?;
-            if edge.is_boundary() && boundary.replace(edge.edge_index).is_some() {
-                return Err(RingEvenOddValidationError::BoundaryMismatch);
+            if edge.is_boundary() {
+                if position + 1 != self.edges.len() {
+                    return Err(RingEvenOddValidationError::BoundaryMismatch);
+                }
+                boundary = Some(edge.edge_index);
+            }
+            if edge.edge_index != position {
+                return Err(RingEvenOddValidationError::EdgeCountMismatch);
             }
             if edge.crosses_right {
                 crossings += 1;
@@ -221,7 +220,8 @@ impl RingEvenOddReport {
     /// Replay this report against source ring geometry.
     ///
     /// First validates metadata, then requires field-for-field equality with a
-    /// newly decided report in the supplied ring order. An Unknown replay or a
+    /// fresh classification in the supplied ring order. Compares each record
+    /// as it is produced without a second edge buffer. An Unknown replay or a
     /// different report becomes SourceReplayMismatch. Replay certainty/stage is
     /// discarded, so Ok under an approximate policy is not exact certification.
     /// Equivalent geometry with reordered edges need not reproduce this report.
@@ -233,8 +233,18 @@ impl RingEvenOddReport {
         policy: PredicatePolicy,
     ) -> Result<(), RingEvenOddValidationError> {
         self.validate()?;
-        match classify_point_ring_even_odd_report_with_policy(ring, point, policy) {
-            PredicateOutcome::Decided { value, .. } if &value == self => Ok(()),
+        let mut expected = self.edges.iter();
+        let mut matches = self.edge_count == ring.len();
+        let outcome = even_odd_location(RingView::direct(ring), point, policy, |edge| {
+            matches &= expected.next() == Some(&edge);
+        });
+        // Validation already derived the aggregate fields from the retained edges.
+        match outcome {
+            PredicateOutcome::Decided { value, .. }
+                if matches && expected.next().is_none() && value == self.location =>
+            {
+                Ok(())
+            }
             _ => Err(RingEvenOddValidationError::SourceReplayMismatch),
         }
     }
@@ -384,6 +394,8 @@ pub fn indexed_ring_convexity_with_policy(
 /// or return an Approximate sign. The outcome receipt must be retained.
 /// Native rational reduction borrows coordinates without a term buffer.
 /// Wide arithmetic and symbolic fallback can allocate with ring length.
+/// A failed reservation for symbolic product pairs returns
+/// [`crate::RefinementNeed::StorageUnavailable`] at [`Escalation::Undecided`].
 pub fn ring_area_sign_with_policy(
     points: &[Point2],
     policy: PredicatePolicy,
@@ -395,6 +407,7 @@ pub fn ring_area_sign_with_policy(
 /// with an explicit predicate escalation policy.
 /// Every index is checked before applying the short-ring convention. An invalid
 /// index returns Unknown/Unsupported at Undecided stage, even in a short ring.
+/// Valid indices use the same storage and receipt rules as [`crate::ring_area_sign`].
 pub fn indexed_ring_area_sign_with_policy(
     points: &[Point2],
     ring: &[usize],
@@ -406,32 +419,52 @@ pub fn indexed_ring_area_sign_with_policy(
     ring_area_sign_view(view, policy)
 }
 
-/// Handles short rings, then tries rational accumulation before a Real shoelace sum.
-/// Retains positive/negative products for the signed-term filter in cyclic
-/// order. The symbolic path has no separate exact callback and uses the policy
-/// resolver; allocation and scalar costs are not bounded by a total-work budget.
+/// Feed the planar walk to the same cyclic sum used by spatial projections.
 fn ring_area_sign_view(points: RingView<'_>, policy: PredicatePolicy) -> PredicateOutcome<Sign> {
-    if points.len() < 3 {
-        return PredicateOutcome::decided(
-            Sign::Zero,
-            crate::predicate::Certainty::Exact,
-            crate::predicate::Escalation::Structural,
-        );
+    ring_area_sign_by(
+        points.len(),
+        |i| {
+            let p = points.vertex(i);
+            [&p.x, &p.y]
+        },
+        policy,
+    )
+}
+
+/// Sign the shoelace sum of a stable, replayable coordinate projection.
+///
+/// The accessor must return the same pair for each position below `len`.
+/// Try the rational kernel before symbolic construction. Keep both products
+/// per edge for the lazy filter, without redoing multiplications or inspecting
+/// facts before the structural decision. A failed reservation publishes no
+/// sign. Arithmetic and refinement have no cumulative work or memory budget.
+pub(super) fn ring_area_sign_by<'a>(
+    len: usize,
+    coordinates: impl Fn(usize) -> [&'a Real; 2] + Copy,
+    policy: PredicatePolicy,
+) -> PredicateOutcome<Sign> {
+    if len < 3 {
+        return PredicateOutcome::decided(Sign::Zero, Certainty::Exact, Escalation::Structural);
     }
-    if let Some(outcome) = exact_rational_ring_area_sign(points) {
+    if let Some(outcome) = exact_rational_ring_area_sign(len, coordinates) {
         return outcome;
     }
 
-    let mut terms = Vec::with_capacity(points.len() * 2);
+    let mut products = Vec::new();
+    if products.try_reserve_exact(len).is_err() {
+        return PredicateOutcome::unknown(
+            RefinementNeed::StorageUnavailable,
+            Escalation::Undecided,
+        );
+    }
     let mut area: Option<Real> = None;
-
-    for index in 0..points.len() {
-        let next = (index + 1) % points.len();
-        let positive = mul_ref(&points.vertex(index).x, &points.vertex(next).y);
-        let negative = mul_ref(&points.vertex(index).y, &points.vertex(next).x);
+    for index in 0..len {
+        let [x, y] = coordinates(index);
+        let [next_x, next_y] = coordinates((index + 1) % len);
+        let positive = mul_ref(x, next_y);
+        let negative = mul_ref(y, next_x);
         let wedge = sub_ref(&positive, &negative);
-        terms.push((positive, Sign::Positive));
-        terms.push((negative, Sign::Negative));
+        products.push([positive, negative]);
         area = Some(match area {
             Some(current) => add_ref(&current, &wedge),
             None => wedge,
@@ -443,35 +476,36 @@ fn ring_area_sign_view(points: RingView<'_>, policy: PredicatePolicy) -> Predica
         &area,
         policy,
         || {
-            let refs: Vec<_> = terms.iter().map(|(term, sign)| (term, *sign)).collect();
-            signed_term_filter(&refs)
+            signed_term_filter_iter(products.iter().flat_map(|[positive, negative]| {
+                [(positive, Sign::Positive), (negative, Sign::Negative)]
+            }))
         },
         || None,
         RefinementNeed::RealRefinement,
     )
 }
 
-/// Compares one rational signed product sum with zero without materializing its value.
-/// Requires every visited coordinate to have rational storage; None declines
-/// that path, without proving irrationality or a zero area. Success is Exact/Exact.
-fn exact_rational_ring_area_sign(points: RingView<'_>) -> Option<PredicateOutcome<Sign>> {
-    // Check the entire domain before entering scalar dispatch. A symbolic
-    // coordinate anywhere must send the original ring to the Real resolver.
-    for index in 0..points.len() {
-        let point = points.vertex(index);
-        point.x.exact_rational_ref()?;
-        point.y.exact_rational_ref()?;
+/// Compare rational products without materializing the sum. Require stable
+/// coordinate pairs throughout replay. A nonrational storage class declines
+/// the entire path without proving irrationality. Success is Exact/Exact.
+fn exact_rational_ring_area_sign<'a>(
+    len: usize,
+    coordinates: impl Fn(usize) -> [&'a Real; 2] + Copy,
+) -> Option<PredicateOutcome<Sign>> {
+    for index in 0..len {
+        let [x, y] = coordinates(index);
+        x.exact_rational_ref()?;
+        y.exact_rational_ref()?;
     }
-    let coordinates = |i| {
-        let p = points.vertex(i);
-        [&p.x, &p.y].map(|v| {
+    let rational = |i| {
+        coordinates(i).map(|v| {
             v.exact_rational_ref()
                 .expect("checked rational coordinates")
         })
     };
-    let products = (0..points.len()).flat_map(|index| {
-        let [x, y] = coordinates(index);
-        let [next_x, next_y] = coordinates((index + 1) % points.len());
+    let products = (0..len).flat_map(|index| {
+        let [x, y] = rational(index);
+        let [next_x, next_y] = rational((index + 1) % len);
         [(true, [x, next_y]), (false, [y, next_x])]
     });
     let sign = match Rational::signed_product_sum2_ordering_iter(products) {
@@ -504,13 +538,15 @@ pub fn classify_point_ring_even_odd_with_policy(
     point: &Point2,
     policy: PredicatePolicy,
 ) -> PredicateOutcome<RingPointLocation> {
-    even_odd_location(ring, None, point, policy, None)
+    even_odd_location(RingView::direct(ring), point, policy, |_| {})
 }
 
 /// Policy-controlled report-bearing variant of
 /// [`crate::classify_point_ring_even_odd`].
 /// Retains visited edge decisions; the outcome, not the report fields, carries
-/// certainty/stage. A boundary result is a prefix; Unknown publishes no partial report.
+/// certainty/stage. For three or more points, reserves space for every edge
+/// before classification. Failure returns [`crate::RefinementNeed::StorageUnavailable`].
+/// A boundary result is a prefix. Unknown publishes no partial report.
 pub fn classify_point_ring_even_odd_report_with_policy(
     ring: &[Point2],
     point: &Point2,
@@ -530,12 +566,17 @@ pub fn classify_point_indexed_ring_even_odd_with_policy(
     point: &Point2,
     policy: PredicatePolicy,
 ) -> PredicateOutcome<RingPointLocation> {
-    even_odd_location(points, Some(ring), point, policy, None)
+    let Some(view) = RingView::checked(points, Some(ring)) else {
+        return PredicateOutcome::unknown(RefinementNeed::Unsupported, Escalation::Undecided);
+    };
+    even_odd_location(view, point, policy, |_| {})
 }
 
 /// Policy-controlled report-bearing variant of
 /// [`crate::classify_point_indexed_ring_even_odd`].
 /// Checks all indices before classification, preserving order and repetitions.
+/// A valid ring of at least three positions needs a full edge reservation.
+/// Failure returns [`crate::RefinementNeed::StorageUnavailable`] without a report.
 /// Report edge indices are positions within `ring`, not indices into `points`.
 pub fn classify_point_indexed_ring_even_odd_report_with_policy(
     points: &[Point2],
@@ -554,14 +595,31 @@ fn even_odd_report(
     point: &Point2,
     policy: PredicatePolicy,
 ) -> PredicateOutcome<RingEvenOddReport> {
+    let Some(view) = RingView::checked(points, indices) else {
+        return PredicateOutcome::unknown(RefinementNeed::Unsupported, Escalation::Undecided);
+    };
+    let mut edges = Vec::new();
+    if view.len() >= 3 && edges.try_reserve_exact(view.len()).is_err() {
+        return PredicateOutcome::unknown(
+            RefinementNeed::StorageUnavailable,
+            Escalation::Undecided,
+        );
+    }
     let mut report = RingEvenOddReport {
         location: RingPointLocation::Outside,
-        edge_count: indices.map_or(points.len(), <[usize]>::len),
+        edge_count: view.len(),
         crossing_count: 0,
         boundary_edge: None,
-        edges: Vec::new(),
+        edges,
     };
-    match even_odd_location(points, indices, point, policy, Some(&mut report)) {
+    let outcome = even_odd_location(view, point, policy, |edge| {
+        if edge.is_boundary() {
+            report.boundary_edge = Some(edge.edge_index);
+        }
+        report.crossing_count += usize::from(edge.crosses_right);
+        report.edges.push(edge);
+    });
+    match outcome {
         PredicateOutcome::Decided {
             value,
             certainty,
@@ -574,21 +632,15 @@ fn even_odd_report(
     }
 }
 
-/// Check all references before the short-ring rule or any geometric
-/// decision. Visit cyclic edges in source order. Test orientation and
-/// boundary before the two strict-above comparisons on each edge. A
-/// boundary or an undecided predicate stops the walk. Only report callers
-/// retain edge decisions. Scalar predicates can still allocate.
+/// Visit a checked ring in source order. Test orientation and boundary
+/// before strict-above comparisons. Emit each decided edge once, stopping
+/// at a boundary or the first unresolved predicate. Scalar work can allocate.
 fn even_odd_location(
-    points: &[Point2],
-    indices: Option<&[usize]>,
+    view: RingView<'_>,
     point: &Point2,
     policy: PredicatePolicy,
-    mut report: Option<&mut RingEvenOddReport>,
+    mut record: impl FnMut(RingEvenOddEdgeReport),
 ) -> PredicateOutcome<RingPointLocation> {
-    let Some(view) = RingView::checked(points, indices) else {
-        return PredicateOutcome::unknown(RefinementNeed::Unsupported, Escalation::Undecided);
-    };
     let len = view.len();
     if len < 3 {
         return PredicateOutcome::decided(
@@ -597,18 +649,6 @@ fn even_odd_location(
             Escalation::Structural,
         );
     }
-    if let Some(report) = &mut report {
-        report.edges.reserve_exact(len);
-    }
-    let mut record = |edge: RingEvenOddEdgeReport| {
-        if let Some(report) = &mut report {
-            if edge.is_boundary() {
-                report.boundary_edge = Some(edge.edge_index);
-            }
-            report.crossing_count += usize::from(edge.crosses_right);
-            report.edges.push(edge);
-        }
-    };
     let mut trace = DecisionTrace::default();
     let mut inside = false;
     for index in 0..len {
@@ -744,10 +784,9 @@ pub fn point_in_indexed_ring_even_odd_with_policy(
 
 /// Checks boundary/straddle metadata shape and the stored crossing truth table.
 ///
-/// Boundary labels require absent ray metadata; non-boundaries require above
-/// flags, and straddles additionally require upward/orientation. It does not
-/// require upward to equal b_above, check a segment label against orientation,
-/// or replay coordinates. SegmentLocationMismatch is not produced here.
+/// Boundary labels require absent ray metadata. Other edges need both
+/// above flags. Only straddles retain direction and orientation, which must
+/// agree with the second flag and segment relation respectively.
 fn validate_even_odd_edge_report(
     edge: &RingEvenOddEdgeReport,
 ) -> Result<(), RingEvenOddValidationError> {
@@ -776,6 +815,14 @@ fn validate_even_odd_edge_report(
     let (Some(upward), Some(orientation)) = (edge.upward, edge.orientation) else {
         return Err(RingEvenOddValidationError::MissingStraddleFacts);
     };
+    if upward != b_above {
+        return Err(RingEvenOddValidationError::CrossingMismatch);
+    }
+    if (orientation == Sign::Zero)
+        != (edge.segment_location == PointSegmentLocation::CollinearOutside)
+    {
+        return Err(RingEvenOddValidationError::SegmentLocationMismatch);
+    }
     let expected_crosses = matches!(
         (upward, orientation),
         (true, Sign::Positive) | (false, Sign::Negative)
@@ -1353,5 +1400,109 @@ mod tests {
             ),
             PredicateOutcome::Unknown { .. }
         ));
+    }
+
+    /// Keep the unresolved angle-addition identity distinct from an exact
+    /// zero even after an approximate query warms the scalar caches.
+    #[test]
+    fn symbolic_area_preserves_terminal_policy_and_stage() {
+        let ring = [
+            p2(0, 0),
+            p2(1, 0),
+            Point2::new(Real::one(), terminal_zero()),
+        ];
+        for policy in [PredicatePolicy::STRICT, APPROX, PredicatePolicy::STRICT] {
+            let expected = if policy == APPROX {
+                PredicateOutcome::decided(Sign::Zero, Certainty::Approximate, Escalation::Refined)
+            } else {
+                PredicateOutcome::unknown(RefinementNeed::RealRefinement, Escalation::Undecided)
+            };
+            assert_eq!(ring_area_sign_with_policy(&ring, policy), expected);
+            assert_eq!(
+                indexed_ring_area_sign_with_policy(&ring, &[0, 1, 2], policy),
+                expected
+            );
+        }
+    }
+
+    /// Twice the signed area is pi minus its lower convergent 103993/33102.
+    /// Four zero products and two opposite signs require refinement.
+    #[cfg(feature = "dispatch-trace")]
+    #[test]
+    fn symbolic_area_keeps_signed_product_dispatch() {
+        use hyperreal::dispatch_trace as trace;
+        let ring = [
+            p2(0, 0),
+            Point2::new(Real::pi(), Real::one()),
+            rational_p2(103993, 33102, 33102),
+        ];
+        for policy in [PredicatePolicy::STRICT, APPROX] {
+            trace::reset();
+            let outcome = trace::with_recording(|| ring_area_sign_with_policy(&ring, policy));
+            assert_eq!(
+                outcome,
+                PredicateOutcome::decided(Sign::Positive, Certainty::Exact, Escalation::Refined)
+            );
+            let rows = trace::take_trace();
+            assert_eq!(
+                rows.path_count("hyperlimit", "signed_term_filter", "zero-term"),
+                4
+            );
+            assert_eq!(
+                rows.path_count("hyperlimit", "signed_term_filter", "mixed-signs"),
+                1
+            );
+        }
+    }
+
+    /// Each forgery keeps the original parity. Require the producer's
+    /// traversal order and consistency of every retained straddle decision.
+    #[test]
+    fn parity_alone_cannot_validate_forged_edge_records() {
+        use RingEvenOddValidationError::*;
+        let ring = [p2(0, 0), p2(4, 0), p2(4, 4), p2(0, 4)];
+        for policy in [PredicatePolicy::STRICT, APPROX] {
+            let classify = |q| {
+                classify_point_ring_even_odd_report_with_policy(&ring, &q, policy)
+                    .value()
+                    .unwrap()
+            };
+            let report = classify(p2(2, 2));
+            let mut duplicate = report.clone();
+            duplicate.edges[0].edge_index = 1;
+            let mut reordered = report.clone();
+            reordered.edges.swap(1, 3);
+            let mut direction = report.clone();
+            direction.edges[1].upward = Some(false);
+            direction.edges[1].orientation = Some(Sign::Negative);
+            let mut collinear = report.clone();
+            collinear.edges[1].segment_location = PointSegmentLocation::CollinearOutside;
+            let mut after = classify(p2(2, 0));
+            after.edges.push(report.edges[2].clone());
+            after.edges[1].edge_index = 1;
+            for (forged, error) in [
+                (duplicate, EdgeCountMismatch),
+                (reordered, EdgeCountMismatch),
+                (direction, CrossingMismatch),
+                (collinear, SegmentLocationMismatch),
+                (after, BoundaryMismatch),
+            ] {
+                assert_eq!(forged.validate(), Err(error));
+                assert_eq!(
+                    forged.validate_against_sources(&ring, &p2(2, 2), policy),
+                    Err(error)
+                );
+            }
+            let mut missing = classify(p2(4, 2));
+            missing.edges.remove(0);
+            assert_eq!(missing.validate(), Err(EdgeCountMismatch));
+            let mut wrong_count = classify(p2(2, 0));
+            wrong_count.edge_count += 1;
+            assert_eq!(wrong_count.validate(), Ok(()));
+            assert_eq!(
+                wrong_count.validate_against_sources(&ring, &p2(2, 0), policy),
+                Err(SourceReplayMismatch)
+            );
+        }
     }
 }

@@ -95,7 +95,9 @@ the test suite, and compared with this README block.
 
 `PredicateOutcome::Decided` contains `value`, `certainty`, and `stage`.
 `PredicateOutcome::Unknown` contains the `RefinementNeed` and the stage where
-evaluation stopped. Use `value()` only when discarding that diagnostic context
+evaluation stopped. Ring area products and even-odd reports can return
+`RefinementNeed::StorageUnavailable` if their buffers cannot be reserved.
+This gives no bound on other allocations or scalar work. Use `value()` only when discarding that diagnostic context
 is acceptable:
 
 ```rust

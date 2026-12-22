@@ -19,7 +19,9 @@ pub enum Error {
         predicate: &'static str,
         /// One unresolved Hyperlimit request, if available. A composite
         /// decision can lack a single request, for example when a qualified
-        /// zero cannot justify division. This field carries no work budget.
+        /// zero cannot justify division. A ring product buffer refusal keeps
+        /// [`hyperlimit::RefinementNeed::StorageUnavailable`] here. The request
+        /// carries no work budget.
         refinement: Option<hyperlimit::PredicateRefinement>,
     },
     /// Input data violates the API contract.

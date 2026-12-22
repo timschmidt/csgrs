@@ -794,7 +794,8 @@ fn removal(
 
 /// Triangulates one reduction polygon under strict policy, fanning around
 /// `boundary[apex]` wherever it sees the polygon. `None` when a strict
-/// predicate is undecided; the caller then keeps the vertex.
+/// predicate lacks geometric evidence, so the caller keeps the vertex.
+/// A refused triangulation or predicate buffer propagates as an error.
 fn triangulate_boundary(
     strict: &DecisionContext,
     points: &[Point3],
@@ -836,6 +837,16 @@ fn triangulate_boundary(
     let context = hypertri::TriangulationContext::new(strict.policy());
     let outcome = match hypertri::triangulate_simple_ring_around(&context, &projected, apex) {
         Ok(outcome) => outcome,
+        Err(
+            error @ hypertri::Error::PredicateUndecided {
+                refinement:
+                    Some(hyperlimit::PredicateRefinement {
+                        needed: hyperlimit::RefinementNeed::StorageUnavailable,
+                        ..
+                    }),
+                ..
+            },
+        ) => return Err(map_triangulation_error(error)),
         Err(hypertri::Error::PredicateUndecided { .. }) => return Ok(None),
         Err(error) => return Err(map_triangulation_error(error)),
     };
@@ -2250,6 +2261,34 @@ mod tests {
             assert_eq!(share_equal_output_coordinates(&mut points).proofs, 1);
             assert_eq!(points[0].x, points[1].x);
         }
+    }
+
+    /// The projected point array and four symbolic product pairs have
+    /// identical layouts. Refuse the latter after projection and require
+    /// an explicit storage failure before retrying the same rectangle.
+    #[test]
+    fn reduction_propagates_ring_product_refusal() {
+        let polygons = source_faces(1);
+        let mut points = [[0, 0], [1, 0], [1, 1], [0, 1]]
+            .map(|[x, y]| Point3::new(Real::from(x), Real::from(y), Real::one()));
+        points[1].x = Real::pi();
+        points[2].x = Real::pi();
+        let strict = DecisionContext::new(&STRICT);
+        let triangulate = || triangulate_boundary(&strict, &points, &polygons[0], &[0, 1, 2, 3], 0);
+        let expected = triangulate().unwrap().unwrap();
+        let layout = std::alloc::Layout::array::<[Real; 2]>(4).unwrap();
+        assert!(matches!(
+            crate::test_allocation::refuse(Some(layout), 1, triangulate),
+            Err(HypermeshError::PredicateUndecided {
+                predicate: "indexed_ring_area_sign",
+                refinement: Some(hyperlimit::PredicateRefinement {
+                    needed: hyperlimit::RefinementNeed::StorageUnavailable,
+                    stage: hyperlimit::Escalation::Undecided,
+                }),
+            })
+        ));
+        assert_eq!(triangulate().unwrap(), Some(expected));
+        assert_eq!(strict.certainty(), MeshCertainty::Certified);
     }
 
     /// A square's rational normal selects the projection axis without an

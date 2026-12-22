@@ -311,8 +311,9 @@ impl GeometryDecisions {
 
     /// Consume a decided predicate and record its certainty, or report uncertainty.
     ///
-    /// Unknown outcomes become `PredicateUndecided` with the caller label and
-    /// current policy; the underlying unknown reason is not retained here.
+    /// Retain the caller label and policy on failure. Storage refusal keeps
+    /// the predicate diagnostic as its source. Other unknowns collapse to
+    /// `PredicateUndecided` without the refinement request.
     pub(crate) fn decide<T>(
         &self,
         outcome: PredicateOutcome<T>,
@@ -327,6 +328,14 @@ impl GeometryDecisions {
                 }
                 Ok(value)
             },
+            PredicateOutcome::Unknown {
+                needed: needed @ hyperlimit::RefinementNeed::StorageUnavailable,
+                stage,
+            } => Err(ValidationError::PredicateStorageUnavailable {
+                predicate,
+                policy: self.context.predicate_policy(),
+                source: hyperlimit::PredicateRefinement { needed, stage },
+            }),
             PredicateOutcome::Unknown { .. } => Err(ValidationError::PredicateUndecided {
                 predicate,
                 policy: self.context.predicate_policy(),
@@ -345,6 +354,42 @@ impl GeometryDecisions {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Storage refusal keeps its stage and policy even when approximation
+    /// is permitted. The failed attempt cannot qualify a later success.
+    #[test]
+    fn required_predicate_preserves_storage_refusal() {
+        let source = hyperlimit::PredicateRefinement {
+            needed: hyperlimit::RefinementNeed::StorageUnavailable,
+            stage: hyperlimit::Escalation::Undecided,
+        };
+        for context in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
+            let decisions = GeometryDecisions::new(context);
+            let error = decisions
+                .decide(
+                    PredicateOutcome::<()>::unknown(source.needed, source.stage),
+                    "area",
+                )
+                .unwrap_err();
+            assert_eq!(
+                error,
+                ValidationError::PredicateStorageUnavailable {
+                    predicate: "area",
+                    policy: context.predicate_policy(),
+                    source,
+                }
+            );
+            assert_eq!(
+                error.kind(),
+                crate::errors::ValidationErrorKind::ResourceUnavailable
+            );
+            assert_eq!(
+                std::error::Error::source(&error).unwrap().downcast_ref(),
+                Some(&source)
+            );
+            assert_eq!(decisions.finish(()).certainty, GeometryCertainty::Certified);
+        }
+    }
 
     /// Guards the compact policy and receipt representation.
     #[test]

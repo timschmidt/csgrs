@@ -1421,3 +1421,200 @@ fn earcut_two_holes_skip_unused_edge_reports() {
         check_earcut_trace(run, [528, 233, 25]);
     }
 }
+
+/// For the three ordered planes the determinants are -10, -11 and 8.
+/// Short projected walks and a long integer walk also need no vertex buffer.
+#[test]
+fn projected_area_borrows_coordinates_in_plane_order() {
+    use hyperlimit::{
+        Certainty, CoplanarProjection::*, Escalation, Point3, PredicateOutcome,
+        PredicatePolicy, Sign,
+    };
+    let p = |x: i32, y: i32, z: i32| Point3::new(x.into(), y.into(), z.into());
+    let triangle = [p(0, 0, 0), p(1, 2, 3), p(4, -2, 1)];
+    let mut reversed = triangle.clone();
+    reversed.reverse();
+    let mut long: Vec<_> = (0..129).map(|x| p(x, 0, 0)).collect();
+    long.push(p(0, 4, 0));
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for (ring, plane, sign, stage) in [
+            (&triangle[..2], Xy, Sign::Zero, Escalation::Structural),
+            (&triangle, Xy, Sign::Negative, Escalation::Exact),
+            (&triangle, Xz, Sign::Negative, Escalation::Exact),
+            (&triangle, Yz, Sign::Positive, Escalation::Exact),
+            (&reversed, Yz, Sign::Negative, Escalation::Exact),
+            (&long, Xy, Sign::Positive, Escalation::Exact),
+        ] {
+            let (result, refused) = test_allocation::try_refuse(None, 0, || {
+                hyperlimit::projected_polygon_area2_sign(ring, plane, policy)
+            });
+            assert!(refused.is_none());
+            assert_eq!(
+                result,
+                PredicateOutcome::decided(sign, Certainty::Exact, stage)
+            );
+        }
+    }
+}
+
+/// Refuse the product pairs for a triangle whose doubled area is
+/// pi - 103993/33102. Retry the same coordinates through each consumer.
+#[test]
+fn symbolic_area_refusal_survives_triangulation_and_modeling() {
+    use hyperlimit::{
+        Certainty, CoplanarProjection, Escalation, Point2, Point3, PredicateOutcome,
+        PredicatePolicy, PredicateRefinement, RefinementNeed, Sign,
+    };
+    use hyperreal::{Rational, Real};
+    let triangle = [
+        Point2::new(0.into(), 0.into()),
+        Point2::new(Real::pi(), 1.into()),
+        Point2::new(
+            Real::new(Rational::fraction(103993, 33102).unwrap()),
+            1.into(),
+        ),
+    ];
+    let xyz = triangle
+        .each_ref()
+        .map(|p| Point3::new(p.x.clone(), p.y.clone(), Real::zero()));
+    let layout = std::alloc::Layout::array::<[Real; 2]>(3).unwrap();
+    let request = PredicateRefinement {
+        needed: RefinementNeed::StorageUnavailable,
+        stage: Escalation::Undecided,
+    };
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let direct = || hyperlimit::ring_area_sign(&triangle, policy);
+        let indexed = || hyperlimit::indexed_ring_area_sign(&triangle, &[0, 1, 2], policy);
+        let projected =
+            || hyperlimit::projected_polygon_area2_sign(&xyz, CoplanarProjection::Xy, policy);
+        for run in [
+            &direct as &dyn Fn() -> PredicateOutcome<Sign>,
+            &indexed,
+            &projected,
+        ] {
+            assert_eq!(
+                refuse(Some(layout), 0, run),
+                PredicateOutcome::unknown(request.needed, request.stage)
+            );
+            assert_eq!(
+                run(),
+                PredicateOutcome::decided(
+                    Sign::Positive,
+                    Certainty::Exact,
+                    Escalation::Refined
+                )
+            );
+        }
+        // Repeating the origin adds zero wedges. Use a distinct length
+        // so neither former filter table aliases scalar scratch space.
+        let mut extended = triangle.to_vec();
+        extended.resize(67, triangle[0].clone());
+        let terms = 2 * extended.len();
+        let sum = || hyperlimit::ring_area_sign(&extended, policy);
+        let expected_sign = direct();
+        assert_eq!(sum(), expected_sign);
+        for scratch in [
+            std::alloc::Layout::array::<(&Real, Sign)>(terms).unwrap(),
+            std::alloc::Layout::array::<Sign>(terms).unwrap(),
+        ] {
+            let (outcome, refused) = test_allocation::try_refuse(Some(scratch), 0, sum);
+            assert!(refused.is_none());
+            assert_eq!(outcome, expected_sign);
+        }
+        let context = hypertri::TriangulationContext::new(policy);
+        let run = || hypertri::earcut_report(&context, &triangle, &[]);
+        let expected = run().unwrap();
+        assert_eq!(expected.value.triangles, [0, 1, 2]);
+        assert_eq!(
+            expected.certainty,
+            hypertri::TriangulationCertainty::Certified
+        );
+        let error = refuse(Some(layout), 0, run).unwrap_err();
+        assert_eq!(
+            error,
+            hypertri::Error::PredicateUndecided {
+                predicate: "indexed_ring_area_sign",
+                refinement: Some(request)
+            }
+        );
+        let wrapper = ValidationError::from(error);
+        assert_eq!(wrapper.kind(), ValidationErrorKind::ResourceUnavailable);
+        assert_eq!(
+            std::error::Error::source(&wrapper)
+                .unwrap()
+                .source()
+                .unwrap()
+                .downcast_ref(),
+            Some(&request)
+        );
+        let mesh = hypermesh::HypermeshError::PredicateUndecided {
+            predicate: "indexed_ring_area_sign",
+            refinement: Some(request),
+        };
+        assert_eq!(
+            ValidationError::from(mesh).kind(),
+            ValidationErrorKind::ResourceUnavailable
+        );
+        assert_eq!(run().unwrap(), expected);
+    }
+}
+
+/// The full and prefix producers reserve one buffer each. A checked
+/// replay of these integer decisions needs no second allocation.
+#[test]
+fn refused_edge_reports_retry_and_replay_without_a_copy() {
+    use hyperlimit::{
+        Escalation, Point2, PredicateOutcome, PredicatePolicy, RefinementNeed,
+        RingEvenOddReport,
+    };
+    let p = |x: i32, y: i32| Point2::new(x.into(), y.into());
+    let ring = [p(0, 0), p(4, 0), p(4, 4), p(0, 4)];
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for (query, length) in [(p(2, 2), 4), (p(2, 0), 1)] {
+            let direct =
+                || hyperlimit::classify_point_ring_even_odd_report(&ring, &query, policy);
+            let indexed = || {
+                hyperlimit::classify_point_indexed_ring_even_odd_report(
+                    &ring,
+                    &[0, 1, 2, 3],
+                    &query,
+                    policy,
+                )
+            };
+            let expected = direct();
+            for run in [
+                &direct as &dyn Fn() -> PredicateOutcome<RingEvenOddReport>,
+                &indexed,
+            ] {
+                assert_eq!(
+                    refuse(None, 0, run),
+                    PredicateOutcome::unknown(
+                        RefinementNeed::StorageUnavailable,
+                        Escalation::Undecided
+                    )
+                );
+                assert_eq!(run(), expected);
+            }
+            let report = expected.value().unwrap();
+            assert_eq!(report.edges.len(), length);
+            let (result, refused) = test_allocation::try_refuse(None, 0, || {
+                report.validate_against_sources(&ring, &query, policy)
+            });
+            assert!(refused.is_none());
+            result.unwrap();
+        }
+        let run = |ids: &[usize]| {
+            hyperlimit::classify_point_indexed_ring_even_odd_report(
+                &ring, ids, &ring[0], policy,
+            )
+        };
+        let ((short, invalid), refused) =
+            test_allocation::try_refuse(None, 0, || (run(&[0, 1]), run(&[0, 1, 2, 4])));
+        assert!(refused.is_none());
+        assert!(short.value().unwrap().edges.is_empty());
+        assert_eq!(
+            invalid,
+            PredicateOutcome::unknown(RefinementNeed::Unsupported, Escalation::Undecided)
+        );
+    }
+}

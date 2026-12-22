@@ -54012,6 +54012,111 @@ Local evidence branch `rustdoc-rational-ring-area-20261222` at
 `705f8bc42e779b2671b9fda1db98f51112afad0c` retains `docs/evidence/2026-12-22-rational-ring-area`
 (193 files, 3,425,938 bytes, digest `142aff5875a44a3314a8ce6e391bb225444ced76684127ce20534d515c677186`).
 
+## Projected ring area and even-odd reports (22 December 2026)
+
+Reviewed the affected decisions on `dc1c46b14` and their consumers
+under P4–P6, P8–P11, P17–P20, P27, P30 and P35–P37. A finite cyclic
+walk can be short, repeated, self-intersecting or indexed. Projection
+selects an ordered pair of coordinates. Signed area, even-odd parity
+and polygon validity are separate questions.
+
+The parent passed 35 focused tests. It aborted on 38 targeted
+allocation refusals across the two policies. Five mutations of actual
+reports passed structural validation under each policy. Each preserved
+parity while violating a producer invariant.
+
+- `crates/hyperlimit/src/predicates/coplanar.rs` uses the same ordered
+  coordinates for materialized points and area queries. The latter
+  borrow XY, XZ or YZ without building a vertex array. The
+  determinant signs for the integer triangle come from −10, −11
+  and 8 respectively. No coplanarity or projection validity follows.
+- `crates/hyperlimit/src/predicates/ring.rs` checks indices before
+  short-ring rules or reservations. For three or more points it
+  inspects rational storage before scalar reduction. Otherwise the
+  symbolic path reserves one product pair per edge. The wedge
+  construction and sum order are unchanged. In
+  `crates/hyperlimit/src/resolve.rs` the lazy filter tracks the first
+  nonzero sign and whether a later one differs. It inspects the
+  term before applying even a zero multiplier and continues after
+  mixed signs until the first missing fact. The difference between pi and
+  its lower convergent needs refinement. A separate angle-addition zero still
+  requires an approximate terminal and stays unknown on strict retry.
+- The even-odd walk emits only visited edges. A full report reserves
+  once, including when the first boundary stops traversal. Validation
+  rejects duplicates, permutations, records after a boundary, a
+  reversed direction paired with a reversed orientation, and false
+  collinearity. A valid prefix starts at position zero. Replay checks
+  the source count, every edge in order and the returned location.
+  The validated edges already determine the crossing count and
+  boundary position. Comparison does not stop geometric work on a
+  mismatch. The caller must retain the original certainty receipt.
+- `crates/hyperlimit/src/predicate.rs` and `crates/hyperlimit/README.md`
+  distinguish refused reservations from missing predicate capability.
+  `docs/MIGRATIONS.md` covers exhaustive matches and report validation.
+  Tests round-trip the four request spellings with their stage.
+  `crates/hypertri/src/error.rs` documents the retained refinement.
+  `crates/hypermesh/src/surface_reduction.rs` propagates it through
+  optional retriangulation. The refusal test targets the second
+  equal-sized request, after the projected point array.
+- In `src/context.rs` required direct decisions keep the label, policy
+  and storage cause. In `src/errors.rs` direct, triangulation and
+  mesh failures map to `ResourceUnavailable` when they report
+  refused predicate storage. `tests/storage_failures.rs` checks
+  the error chain, retry, absence of the old filter tables on a
+  67-site walk, allocation-free integer projection and replay,
+  invalid index precedence and successful short reports.
+
+**Evidence and limits.** Across both policies 58 unchanged cases
+matched on complete outcomes and dispatch traces. All 28 targeted
+refusals in that comparison reported storage failure and allowed a
+matching retry. Rechecked 216 ring and 150 parity cases, 14 Earcut
+runs with 150 targeted refusals, and 20 reloaded prism mesh settings
+with 56 nested refusals. The mesh comparisons include the archive,
+UV and XYZ coordinates, triangle orientation and traces. See the
+[measured tradeoffs](feature-tradeoffs.md#projected-area-and-ring-reports-22-december-2026).
+Wide rational reduction, scalar expressions and other allocations
+can still fail independently. No cumulative memory or cancellation
+bound follows. Bare ring summaries still lose the reason and
+qualification. Structural validation cannot prove source geometry.
+
+**Documentation.** The first public Hypermesh check assumed every
+export was inlined. Its BVH types live in the public module. Using
+the link-aware export check revealed six merged introductions.
+Separated the summaries in `crates/hypermesh/src/lib.rs` and added
+`scripts/test-hypermesh-rustdoc.py`. It checks local declarations,
+inlined first paragraphs and links throughout the public HTML.
+The six failures reproduced before the edit. Default and all-feature
+pages passed after it. A broken module link in the new ring prose
+also needed a crate-qualified path.
+
+Checked public and private Rustdoc, fields, visible derived members
+and public links for minimal and all-feature Hyperlimit and Hypertri,
+Earcut, runtime CDT, all-feature Hypermesh and csgrs. Expanded test
+prose covered 282 Hyperlimit, 155 Hypertri, 325 Hypermesh, 104 csgrs
+and 28 storage cases. Matched generated supplements for 78 Hyperlimit
+and 44 Hypertri hidden Eq field checks. Of 620 parsed declarations
+in ten edited Rust files, 593 have literal docs and 27 resolve to
+documented modules. The repository has literal prose on 99,333 of
+101,084 parsed declarations and all 1,247 block locals. The remainder
+comprises 1,748 declarations pointing to 1,444 documented files and
+three README inclusions. Semantic review and configuration coverage
+remain separate and incomplete.
+
+**Checks.** Passed 444 Hyperlimit and 269 Hypertri all-feature
+tests including doctests, 41 minimal predicate, 69 Earcut, four
+minimal Hypertri and 97 runtime CDT cases. WASI passed 69 Earcut
+and 40 predicate cases. Its harness ignored one expected panic
+that passed on the host. Release passed 264 Hypertri, 44 predicate
+and 28 storage cases. The focused and all-feature storage and
+scalar failure runs passed 33 and 39 cases respectively. Four
+context tests, 47 HyperBREP, ten Hypercurve and 116 Hypermesh
+consumer cases passed. Formatting, focused Clippy with warnings
+denied and diff checks passed. Full workflows were waived.
+
+Local evidence branch `rustdoc-ring-report-storage-20261222` at
+`f6435274870eda970ba2c95f121bceab537084e5` retains `docs/evidence/2026-12-22-ring-report-storage`
+(266 files, 2,598,588 bytes, digest `73929b3c3277fbf16f7b7dc08012a1811c8953df840e073381b6b5abbe01dc2d`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -54045,12 +54150,12 @@ queries and whether complete injectivity proofs can avoid repeated
 work on matching spline charts. Review spline decomposition storage
 and the remaining geometric buffers in shell assembly.
 Check projected extrema on more faces with overlapping shared edges.
-Follow symbolic product and sign storage and explicit parity reports in
-`crates/hyperlimit/src/predicates/ring.rs`. Check wide term retention in
+Check wide term retention in
 `crates/hyperreal/src/rational/arithmetic/aggregate_products.rs` and
-projected vertices in `crates/hyperlimit/src/predicates/coplanar.rs`.
-Keep storage failures distinct from predicate uncertainty. Review the
-binary64 lift and the runtime CDT point and constraint arrays separately.
+the storage needed for scalar products and wedge construction.
+Trace optional use of bare summaries that drop failure reasons.
+Review the binary64 lift and the runtime CDT point and constraint
+arrays separately.
 Follow storage in tensor graph
 orders, sweep sections and prism profile reconstruction. Check
 the cap area fallbacks in `crates/hyperbrep/src/topology/measure.rs`

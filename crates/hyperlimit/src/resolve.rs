@@ -330,51 +330,50 @@ fn approximate_real_sign(value: &Real, policy: PredicatePolicy) -> Option<Predic
     ))
 }
 
-/// Try to decide the sign of a sum of signed terms using structural zero/sign
-/// facts only. Each input term is `(term, sign_multiplier)`.
-///
-/// Zero terms are omitted; no remaining terms proves zero, and uniform nonzero
-/// signs prove the sum's sign. Mixed signs or missing facts decline without
-/// comparing magnitudes. Up to four terms use stack storage; larger inputs
-/// allocate a vector. A zero multiplier still requires the term's structural
-/// facts in the current traversal and need not succeed for an opaque term.
+/// Apply the structural sum filter to the small borrowed arrays used by
+/// determinant and plane predicates. Retain the supplied term order.
 #[inline(always)]
 pub(crate) fn signed_term_filter(terms: &[(&Real, Sign)]) -> Option<PredicateOutcome<Sign>> {
-    // This filter is a performance shortcut ahead of exact predicate fallback.
-    // It intentionally uses only exact structural zero/sign facts. Primitive
-    // float magnitude dominance used to live here; it was removed so
-    // `hyperlimit` predicates operate entirely through hyperreal-backed exact
-    // signs, exact arithmetic, and bounded refinement.
-    if terms.len() > 4 {
-        return signed_term_filter_dynamic(terms);
-    }
-
-    let mut nonzero = [Sign::Zero; 4];
-    let mut nonzero_len = 0usize;
-    for (term, multiplier) in terms {
-        let Some(sign) = signed_nonzero_term(term, *multiplier)? else {
-            continue;
-        };
-        nonzero[nonzero_len] = sign;
-        nonzero_len += 1;
-    }
-
-    finish_signed_term_filter(&nonzero[..nonzero_len])
+    signed_term_filter_iter(terms.iter().copied())
 }
 
-/// Use the same ordered term inspection with heap storage for more than four terms.
+/// Decide an all-zero or uniform-sign sum using constant auxiliary storage.
+///
+/// Inspect each structural sign before applying its multiplier, even for
+/// a zero multiplier. Stop at the first missing fact. Mixed signs still
+/// require visiting later terms in order so those facts and dispatch events
+/// are observed before declining. Never compare magnitudes here.
 #[inline]
-fn signed_term_filter_dynamic(terms: &[(&Real, Sign)]) -> Option<PredicateOutcome<Sign>> {
-    let mut nonzero = Vec::with_capacity(terms.len());
-
+pub(crate) fn signed_term_filter_iter<'a>(
+    terms: impl Iterator<Item = (&'a Real, Sign)>,
+) -> Option<PredicateOutcome<Sign>> {
+    let mut first = Sign::Zero;
+    let mut mixed = false;
     for (term, multiplier) in terms {
-        let Some(sign) = signed_nonzero_term(term, *multiplier)? else {
+        let Some(sign) = signed_nonzero_term(term, multiplier)? else {
             continue;
         };
-        nonzero.push(sign);
+        if first == Sign::Zero {
+            first = sign;
+        } else {
+            mixed |= sign != first;
+        }
     }
 
-    finish_signed_term_filter(&nonzero)
+    if mixed {
+        crate::trace_dispatch!("hyperlimit", "signed_term_filter", "mixed-signs");
+        return None;
+    }
+    if first == Sign::Zero {
+        crate::trace_dispatch!("hyperlimit", "signed_term_filter", "all-zero");
+    } else {
+        crate::trace_dispatch!("hyperlimit", "signed_term_filter", "same-sign");
+    }
+    Some(PredicateOutcome::decided(
+        first,
+        Certainty::Filtered,
+        Escalation::Filter,
+    ))
 }
 
 /// Return None for unknown sign, Some(None) for an omitted zero, or the signed nonzero term.
@@ -394,31 +393,6 @@ fn signed_nonzero_term(term: &Real, multiplier: Sign) -> Option<Option<Sign>> {
         return Some(None);
     }
     Some(Some(sign))
-}
-
-/// Decide an empty or same-sign list of nonzero terms; mixed signs require later work.
-#[inline(always)]
-fn finish_signed_term_filter(nonzero: &[Sign]) -> Option<PredicateOutcome<Sign>> {
-    if nonzero.is_empty() {
-        crate::trace_dispatch!("hyperlimit", "signed_term_filter", "all-zero");
-        return Some(PredicateOutcome::decided(
-            Sign::Zero,
-            Certainty::Filtered,
-            Escalation::Filter,
-        ));
-    }
-    let first = nonzero[0];
-    if nonzero.iter().all(|sign| *sign == first) {
-        crate::trace_dispatch!("hyperlimit", "signed_term_filter", "same-sign");
-        return Some(PredicateOutcome::decided(
-            first,
-            Certainty::Filtered,
-            Escalation::Filter,
-        ));
-    }
-
-    crate::trace_dispatch!("hyperlimit", "signed_term_filter", "mixed-signs");
-    None
 }
 
 /// Multiply mathematical signs, with zero absorbing and two negatives positive.
@@ -452,7 +426,7 @@ mod tests {
     }
 
     #[test]
-    /// Check stack/vector paths, zero multipliers and structural-zero omission.
+    /// Check short and longer sums, zero multipliers and structural-zero omission.
     fn signed_term_filter_decides_same_sign_terms_without_magnitude() {
         let large = Real::from(10);
         let small = Real::from(1);
@@ -637,5 +611,37 @@ mod tests {
             exact_rational_normal_form_sign(&Real::from(-1)),
             Some(Sign::Negative)
         );
+    }
+
+    /// Mixed signs cannot skip later structural work. An unknown term
+    /// stops the scan even when its multiplier would erase it.
+    #[cfg(feature = "dispatch-trace")]
+    #[test]
+    fn mixed_terms_visit_zeros_until_the_first_unknown() {
+        use hyperreal::dispatch_trace as trace;
+        let one = Real::one();
+        let zero = Real::zero();
+        let unknown = terminally_unresolved_zero();
+        let terms = [
+            (&one, Sign::Positive),
+            (&one, Sign::Negative),
+            (&zero, Sign::Positive),
+            (&one, Sign::Zero),
+            (&unknown, Sign::Zero),
+            (&zero, Sign::Negative),
+        ];
+        for (len, mixed) in [(4, 1), (6, 0)] {
+            trace::reset();
+            assert_eq!(
+                trace::with_recording(|| signed_term_filter(&terms[..len])),
+                None
+            );
+            let rows = trace::take_trace();
+            let count = |path| rows.path_count("hyperlimit", "signed_term_filter", path);
+            assert_eq!(count("zero-term"), 1);
+            assert_eq!(count("zero-after-multiplier"), 1);
+            assert_eq!(count("mixed-signs"), mixed);
+            assert_eq!(rows.layer_count("hyperlimit"), 2 + mixed);
+        }
     }
 }

@@ -191,9 +191,9 @@ pub enum PredicateOutcome<T> {
         /// Stage that decided the result.
         stage: Escalation,
     },
-    /// More capability, fallback, or refinement is needed.
+    /// Evaluation stopped before a complete decision or report was available.
     Unknown {
-        /// Additional capability needed to decide the result.
+        /// Capability or storage required to complete the result.
         needed: RefinementNeed,
         /// Stage at which evaluation stopped.
         stage: Escalation,
@@ -361,7 +361,7 @@ const fn escalation_rank(stage: Escalation) -> u8 {
     }
 }
 
-/// A caller-supplied hint about an unresolved predicate's missing capability.
+/// Capability or storage needed to complete a predicate or its report.
 ///
 /// This is not an exhaustive error taxonomy, an exhaustion receipt or a promise
 /// that further work will decide the result. Inspect the individual classifier's
@@ -375,17 +375,22 @@ pub enum RefinementNeed {
     RealRefinement,
     /// The Real-backed predicate pipeline cannot decide this case.
     Unsupported,
+    /// A required buffer could not be reserved. The requested capacity may
+    /// be unrepresentable or the allocator may have refused it. Retry only
+    /// if the storage conditions change. Increasing precision cannot help.
+    StorageUnavailable,
 }
 
 /// Diagnostic carried from an unresolved predicate into a consuming operation.
 ///
-/// Both fields come from one [`PredicateOutcome::Unknown`]. They describe
-/// the missing capability and the reported stage, without establishing that
-/// a resource limit was reached or that a retry will succeed.
+/// Both fields come from one [`PredicateOutcome::Unknown`]. A
+/// [`RefinementNeed::StorageUnavailable`] records a failed reservation.
+/// It carries neither the allocator error nor a configured budget. Other
+/// needs describe missing capabilities. None guarantees a successful retry.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PredicateRefinement {
-    /// Capability requested by the classifier for this input.
+    /// Capability or storage requested by the classifier for this input.
     pub needed: RefinementNeed,
     /// Dispatch stage reported for the unresolved decision.
     pub stage: Escalation,
@@ -575,5 +580,32 @@ mod tests {
     /// Exercise the internal invariant panic for a byte value public callers cannot construct.
     fn invalid_private_policy_state_is_rejected() {
         let _ = PredicatePolicy(2).final_approximation_precision();
+    }
+
+    /// The storage diagnostic has its own wire spelling. Older requests
+    /// keep their previous names and round-trip with the unresolved stage.
+    #[cfg(feature = "serde")]
+    #[test]
+    fn refinement_names_round_trip() {
+        for (needed, name) in [
+            (RefinementNeed::ExactArithmetic, "ExactArithmetic"),
+            (RefinementNeed::RealRefinement, "RealRefinement"),
+            (RefinementNeed::Unsupported, "Unsupported"),
+            (RefinementNeed::StorageUnavailable, "StorageUnavailable"),
+        ] {
+            let request = PredicateRefinement {
+                needed,
+                stage: Escalation::Undecided,
+            };
+            let value = serde_json::to_value(request).unwrap();
+            assert_eq!(
+                value,
+                serde_json::json!({"needed":name,"stage":"Undecided"})
+            );
+            assert_eq!(
+                serde_json::from_value::<PredicateRefinement>(value).unwrap(),
+                request
+            );
+        }
     }
 }

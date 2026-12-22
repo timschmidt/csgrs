@@ -114,6 +114,17 @@ pub enum ValidationError {
         /// Predicate policy under which the decision was attempted.
         policy: hyperlimit::PredicatePolicy,
     },
+    /// A required predicate could not reserve its working storage.
+    #[error("{predicate} could not reserve storage under {policy:?}: {source}")]
+    PredicateStorageUnavailable {
+        /// Decision for which the buffer was required.
+        predicate: &'static str,
+        /// Policy in effect when the reservation failed.
+        policy: hyperlimit::PredicatePolicy,
+        /// Classifier diagnostic, including the stage reached before failure.
+        #[source]
+        source: hyperlimit::PredicateRefinement,
+    },
     /// A geometry buffer length or byte size cannot be represented on this platform.
     #[error("geometry buffer capacity exceeds platform limits")]
     CapacityOverflow,
@@ -392,6 +403,20 @@ const fn scalar_error_kind(problem: hyperreal::Problem) -> ValidationErrorKind {
     }
 }
 
+/// Preserve storage refusal across required predicate boundaries. Composite
+/// decisions without a specific refinement remain ordinary undecided results.
+const fn predicate_error_kind(
+    refinement: Option<hyperlimit::PredicateRefinement>,
+) -> ValidationErrorKind {
+    match refinement {
+        Some(hyperlimit::PredicateRefinement {
+            needed: hyperlimit::RefinementNeed::StorageUnavailable,
+            ..
+        }) => ValidationErrorKind::ResourceUnavailable,
+        _ => ValidationErrorKind::Undecided,
+    }
+}
+
 /// Preserve Hypertri's distinction between invalid rings, undecided predicates,
 /// unsupported triangulations, count limits, reservation failures and failure to find an ear.
 const fn triangulation_error_kind(source: &hypertri::Error) -> ValidationErrorKind {
@@ -402,7 +427,9 @@ const fn triangulation_error_kind(source: &hypertri::Error) -> ValidationErrorKi
         },
         hypertri::Error::ReservationFailed { .. } => ValidationErrorKind::ResourceUnavailable,
         hypertri::Error::Scalar(problem) => scalar_error_kind(*problem),
-        hypertri::Error::PredicateUndecided { .. } => ValidationErrorKind::Undecided,
+        hypertri::Error::PredicateUndecided { refinement, .. } => {
+            predicate_error_kind(*refinement)
+        },
         hypertri::Error::InvalidInput { .. } => ValidationErrorKind::InvalidInput,
         hypertri::Error::UnsupportedFeature { .. } => ValidationErrorKind::Unsupported,
         hypertri::Error::NoEarFound => ValidationErrorKind::Geometry,
@@ -487,9 +514,11 @@ impl ValidationError {
                     | hypermesh::HypermeshError::SectionEdgeScalar {
                         source: problem, ..
                     } => scalar_error_kind(*problem),
-                    hypermesh::HypermeshError::PredicateUndecided { .. }
-                    | hypermesh::HypermeshError::ConvexHullPredicate { .. }
-                    | hypermesh::HypermeshError::UnknownClassification => {
+                    hypermesh::HypermeshError::PredicateUndecided { refinement, .. }
+                    | hypermesh::HypermeshError::ConvexHullPredicate { refinement, .. } => {
+                        predicate_error_kind(*refinement)
+                    },
+                    hypermesh::HypermeshError::UnknownClassification => {
                         ValidationErrorKind::Undecided
                     },
                     hypermesh::HypermeshError::ReservationFailed { .. } => {
@@ -669,7 +698,9 @@ impl ValidationError {
             Self::InvalidNumber(_) => ValidationErrorKind::InvalidInput,
             Self::PredicateUndecided { .. } => ValidationErrorKind::Undecided,
             Self::CapacityOverflow => ValidationErrorKind::ResourceExhausted,
-            Self::AllocationFailed { .. } => ValidationErrorKind::ResourceUnavailable,
+            Self::AllocationFailed { .. } | Self::PredicateStorageUnavailable { .. } => {
+                ValidationErrorKind::ResourceUnavailable
+            },
             Self::Geometry(_)
             | Self::DegenerateOutputTriangle { .. }
             | Self::ScalarInvariant { .. } => ValidationErrorKind::Geometry,

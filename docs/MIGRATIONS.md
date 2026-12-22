@@ -5,6 +5,26 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Ring predicate storage and report validation (2026-12-22)
+
+Add `StorageUnavailable` to exhaustive matches on
+`hyperlimit::RefinementNeed`. The new variant follows the three existing
+variants and has the same spelling in Serde. A failed reservation for
+symbolic area products or retained even-odd edges returns this need at
+`Escalation::Undecided`. No partial sign or report is published.
+Changing precision cannot supply the missing storage.
+
+Hypertri and Hypermesh carry this reason in the predicate refinement.
+Required modeling decisions expose `ValidationError::PredicateStorageUnavailable`.
+All three paths map to `ValidationErrorKind::ResourceUnavailable`.
+Optional planar reduction now propagates this failure.
+
+Rebuild hand-authored `RingEvenOddReport` records from their source if
+validation fails. Edge positions must form a consecutive prefix starting
+at zero, ending at the first boundary or covering the ring. On straddles,
+direction must agree with the second above flag and the segment label
+must agree with orientation. Retain the original certainty receipt.
+
 ## HyperBREP tensor control storage (2026-12-22)
 
 `Surface::iso_curve` varies the named axis. For a NURBS surface the

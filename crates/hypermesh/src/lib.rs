@@ -67,6 +67,7 @@ pub mod winding;
 /// Evaluate ordered Boolean outputs over one arrangement of closed oriented mesh views.
 /// Check the operation receipt and the batch’s inherited construction evidence
 /// separately.
+///
 pub use boolean::boolean;
 /// Index polygon extents with their build certainty for repeated spatial queries.
 pub use bvh::ExactBvh;
@@ -78,6 +79,7 @@ pub use bvh::ExactPointBvh;
 pub use bvh::PolygonBounds;
 /// Track inherited sampling, projection, mutation and predicate qualifications across
 /// mesh operations.
+///
 pub use construction::ConstructionEvidence;
 /// Distinguish fully certified local decisions from consumption of the permitted 512-bit
 /// terminal.
@@ -140,14 +142,18 @@ pub use gpu::approximate_interleaved_gpu_mesh_f32;
 /// Convert checked triangle data directly to paired binary64 display attributes.
 pub use gpu::approximate_interleaved_gpu_mesh_f64;
 /// Supply Cartesian vertex coordinates for exact mesh construction and queries.
+///
 pub use hyperlattice::Point3;
 /// Represent mesh coordinates and retained arithmetic expressions used by geometric
 /// predicates.
+///
 pub use hyperlattice::Real;
 /// Represent three-component directions and displacements in mesh calculations.
+///
 pub use hyperlattice::Vector3;
 /// Choose whether a required unresolved decision may use Hyperlimit’s approximate
 /// terminal.
+///
 pub use hyperlimit::PredicatePolicy;
 /// Report one point of polygon contact with the other polygon’s local index.
 pub use intersection::IntersectionPoint;
