@@ -5,6 +5,24 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperBREP tensor control storage (2026-12-22)
+
+`Surface::iso_curve` varies the named axis. For a NURBS surface the
+constant is in the other axis's native knot interval. The returned
+curve keeps the varying axis's degree and knots. No call changes
+are needed.
+
+A refused weighted grid, contraction buffer, projected control array
+or knot copy now returns `GeometryError::Numeric(Problem::Exhausted)`.
+The same diagnosis can surface during evaluation, subdivision, plane
+sections and whole-edge validation. Interval range preparation wraps
+a refused grid in `SurfaceRangeError::Geometry`.
+
+Retry with the original surface when storage is available. A complete
+weighted grid can survive a later failure. Range preparation borrows
+a warm grid or builds its own temporary rows. Individual scalar and
+shared handle allocations remain outside these checks.
+
 ## HyperBREP bilinear plane sections (2026-12-22)
 
 When a plane cuts a positive-weight 2×2 Bézier patch or a single

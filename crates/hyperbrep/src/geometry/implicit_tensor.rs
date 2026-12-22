@@ -66,7 +66,7 @@ pub(super) fn intersect_with(
             return Err(GeometryError::UnsupportedIntersection);
         }
     }
-    let [x, y, z, weight] = surface_point::tensor_coefficients(patch);
+    let [x, y, z, weight] = surface_point::tensor_coefficients(patch.homogeneous_controls()?);
     let equation = pullback(carrier, [&x, &y, &z], &weight);
     let mut zero = true;
     for coefficient in equation.coefficients.iter().flatten() {
@@ -105,7 +105,7 @@ pub(super) fn cone_height_signs(
     patch: &RationalBezierSurface,
 ) -> GeometryResult<[bool; 3]> {
     let mut signs = [false; 3];
-    for row in patch.homogeneous_controls() {
+    for row in patch.homogeneous_controls()? {
         for point in row {
             let axial = &cone.frame.z[0] * (&point.x - &cone.apex.x * &point.w)
                 + &cone.frame.z[1] * (&point.y - &cone.apex.y * &point.w)

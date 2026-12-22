@@ -14,6 +14,34 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Tensor control storage (22 December 2026)
+
+Keep [checked grid and iso-curve storage](rustdoc-audit.md#tensor-control-storage-22-december-2026)
+for recoverable allocation refusal. A temporary column for spline
+extraction added 168 peak bytes in four measurements even after
+early release. Borrowing only the active controls instead saved
+408 peak bytes in those cases against `bb7eddf74`. Across 48
+curve and profile observations, 32 used fewer cumulative bytes
+and 24 used fewer peak bytes. None increased. The range probe
+saved 6–160 requests per portfolio with peak and retained bytes
+unchanged.
+
+Single-CPU medians varied. Of four iso-curve cases, the Bézier
+v curve rose from 46.480 to 46.518 microseconds. A reversed
+operand order on a spline profile rose from 19.399 to 19.434.
+The other ten cases fell. In the repeated range benchmark the
+shared polynomial and rational cases rose by 0.007 and 0.002
+milliseconds per portfolio. Recheck with more samples when
+changing spline evaluation or grid conversion.
+
+The release kernel and range benchmarks shrank by 14,928 and
+6,432 bytes. The plane test binary shrank by 11,880 bytes and
+the two allocation probes by 18,184 and 6,440. The debug test
+binary grew by 67,184 bytes. These are development artifacts.
+Scalar storage remains a separate limit. The profile probe
+reproduced an abort when refusing an eight-byte request inside
+rational subtraction.
+
 ### Bilinear plane sections (22 December 2026)
 
 Keep the [checked section buffers](rustdoc-audit.md#bilinear-plane-sections-22-december-2026)

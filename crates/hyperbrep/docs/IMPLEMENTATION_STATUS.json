@@ -6617,6 +6617,24 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#bilinear-plane-sections-22-december-2026",
       "limits": "The sign corpus uses 81 weighted graphs with residual controls in {-1, 0, 1}. Scalar storage, boxed values and nested carrier constructors have separate allocation paths."
+    },
+    {
+      "id": "tensor-control-storage",
+      "source_base_revision": "bb7eddf74",
+      "properties": ["P4", "P6", "P8", "P9", "P10", "P19", "P20", "P30", "P35", "P36", "P37"],
+      "change": "Reserve complete tensor grids before caching. Check iso-curve, de Boor level, projected control and translated profile storage. Preserve native knot charts and cold interval preparation.",
+      "source": "../src/geometry/tensor.rs",
+      "regressions": [
+        "iso_storage_cache",
+        "iso_storage_domain",
+        "iso_storage_contraction",
+        "iso_storage_profiles",
+        "iso_storage_dispatch",
+        "iso_storage_parallel",
+        "iso_storage_range_grid"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#tensor-control-storage-22-december-2026",
+      "limits": "Scalar arithmetic, shared handles and downstream polynomial operations allocate separately. The allocation probe exercises rectangular product patches and translated quadratic profiles."
     }
   ],
   "work_packages": [

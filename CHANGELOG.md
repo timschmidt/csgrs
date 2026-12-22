@@ -6,6 +6,10 @@ Changes since 0.20.1; versions 0.21 and 0.22 were not published. Caller-facing
 migrations, including changed serialized output, are listed in
 [docs/MIGRATIONS.md](docs/MIGRATIONS.md).
 
+- HyperBREP [tensor control storage](docs/MIGRATIONS.md#hyperbrep-tensor-control-storage-2026-12-22)
+  reports refused buffers during grid preparation, iso-curve extraction
+  and translated profile construction. Failed grid builds can be retried.
+
 - HyperBREP [bilinear plane sections](docs/MIGRATIONS.md#hyperbrep-bilinear-plane-sections-2026-12-22)
   now report refused control and component storage. A degree-one
   NURBS patch can share the plane test without copying its net.

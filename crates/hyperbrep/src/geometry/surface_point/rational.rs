@@ -61,7 +61,9 @@ impl RationalSurfacePoint {
         uv: &hypercurve::CurvePoint2,
     ) -> GeometryResult<Self> {
         let coefficients = match &surface.data.geometry {
-            SurfaceGeometry::RationalBezier(surface) => tensor_coefficients(surface),
+            SurfaceGeometry::RationalBezier(surface) => {
+                tensor_coefficients(surface.homogeneous_controls()?)
+            }
             SurfaceGeometry::Nurbs(surface) => {
                 let u_span = selected_span(
                     uv,
@@ -143,7 +145,7 @@ pub(in crate::geometry) fn nurbs_span_coefficients(
     for (j, v) in v_basis.iter().enumerate() {
         for (i, u) in u_basis.iter().enumerate() {
             let basis = bivariate_outer_product(u, v);
-            let point = &surface.homogeneous_controls()[v_span - surface.v_degree + j]
+            let point = &surface.homogeneous_controls()?[v_span - surface.v_degree + j]
                 [u_span - surface.u_degree + i];
             for (component, coefficient) in coefficients.iter_mut().enumerate() {
                 *coefficient = bivariate_add(
@@ -159,12 +161,11 @@ pub(in crate::geometry) fn nurbs_span_coefficients(
 /// Convert the validated rectangular Bézier net to power-basis X, Y, Z and W
 /// maps. Every coefficient grid uses the u exponent first and the v exponent second.
 pub(in crate::geometry) fn tensor_coefficients(
-    surface: &RationalBezierSurface,
+    grid: &[Vec<HomogeneousPoint3>],
 ) -> [BivariatePolynomial; 4] {
     std::array::from_fn(|component| {
         tensor_bernstein(
-            &surface
-                .homogeneous_controls()
+            &grid
                 .iter()
                 .map(|row| {
                     row.iter()

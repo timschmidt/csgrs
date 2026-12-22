@@ -15,7 +15,7 @@ impl TensorCurve3 {
         let SurfaceGeometry::RationalBezier(patch) = &self.surface.data.geometry else {
             unreachable!("tensor images retain rational Bézier tensors");
         };
-        let [x, y, z, weight] = surface_point::tensor_coefficients(patch);
+        let [x, y, z, weight] = surface_point::tensor_coefficients(patch.homogeneous_controls()?);
         let coordinates = [&x, &y, &z];
         let axes = [Vector3::x(), Vector3::y(), Vector3::z()];
         let inverse = (Real::one() / &self.source_scale).map_err(GeometryError::Numeric)?;

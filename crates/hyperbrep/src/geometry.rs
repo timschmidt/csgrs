@@ -59,6 +59,7 @@ mod rotation;
 mod selected_pcurves;
 mod spline;
 mod surface_point;
+mod tensor;
 mod tensor_graph;
 /// Carry the oriented UV boundary piece used by tensor graph integration.
 pub(crate) use tensor_graph::GraphTrim;
@@ -2204,7 +2205,7 @@ impl RationalBezier3 {
     /// Weight the authored curve controls once, preserving their order for evaluation and subdivision.
     fn homogeneous_controls(&self) -> &[HomogeneousPoint3] {
         self.homogeneous_controls
-            .get_or_init(|| weighted_controls(&self.control_points, &self.weights))
+            .get_or_init(|| weighted_controls(&self.control_points, &self.weights).collect())
     }
 }
 
@@ -2212,20 +2213,7 @@ impl NurbsCurve3 {
     /// Weight the authored curve controls once, preserving their order for evaluation and subdivision.
     fn homogeneous_controls(&self) -> &[HomogeneousPoint3] {
         self.homogeneous_controls
-            .get_or_init(|| weighted_controls(&self.control_points, &self.weights))
-    }
-}
-
-impl RationalBezierSurface {
-    /// Form (wx, wy, wz, w) for each control on first use and borrow the cached rows thereafter.
-    fn homogeneous_controls(&self) -> &[Vec<HomogeneousPoint3>] {
-        self.homogeneous_controls.get_or_init(|| {
-            self.control_points
-                .iter()
-                .zip(&self.weights)
-                .map(|(points, weights)| weighted_controls(points, weights))
-                .collect()
-        })
+            .get_or_init(|| weighted_controls(&self.control_points, &self.weights).collect())
     }
 }
 
@@ -2244,17 +2232,6 @@ impl NurbsSurface {
     fn is_single_span(&self) -> bool {
         self.control_points.len() == self.v_degree + 1
             && self.control_points[0].len() == self.u_degree + 1
-    }
-
-    /// Form (wx, wy, wz, w) for each control on first use and borrow the cached rows thereafter.
-    fn homogeneous_controls(&self) -> &[Vec<HomogeneousPoint3>] {
-        self.homogeneous_controls.get_or_init(|| {
-            self.control_points
-                .iter()
-                .zip(&self.weights)
-                .map(|(points, weights)| weighted_controls(points, weights))
-                .collect()
-        })
     }
 }
 
@@ -4617,138 +4594,6 @@ impl Surface {
         )?)))
     }
 
-    /// Extracts one exact tensor-product iso-curve.
-    ///
-    /// Rational Bézier surfaces collapse the orthogonal homogeneous control
-    /// direction with de Casteljau. NURBS surfaces use homogeneous de Boor and
-    /// retain the varying direction's authored degree and knot vector.
-    /// `U` holds v fixed and `V` holds u fixed. The constant must be in its
-    /// closed chart. Other families report `UnsupportedSubdivision`. Span
-    /// selection, projection and curve validation errors propagate.
-    pub fn iso_curve(&self, axis: SurfaceIsoAxis, constant: &Real) -> GeometryResult<Curve3> {
-        crate::context::strict(|| {
-            let homogeneous_to_curve_data = |controls: Vec<HomogeneousPoint3>| {
-                let mut points = Vec::with_capacity(controls.len());
-                let mut weights = Vec::with_capacity(controls.len());
-                for control in controls {
-                    weights.push(control.w.clone());
-                    points.push(control.project()?);
-                }
-                Ok::<_, GeometryError>((points, weights))
-            };
-            match &self.data.geometry {
-                SurfaceGeometry::RationalBezier(surface) => {
-                    if !ParameterDomain::unit().contains(constant)? {
-                        return Err(GeometryError::ParameterOutsideDomain);
-                    }
-                    let controls = surface.homogeneous_controls();
-                    let iso_controls = match axis {
-                        SurfaceIsoAxis::U => (0..controls[0].len())
-                            .map(|column| {
-                                evaluate_homogeneous_bezier_value(
-                                    &controls
-                                        .iter()
-                                        .map(|row| row[column].clone())
-                                        .collect::<Vec<_>>(),
-                                    constant,
-                                )
-                                .ok_or(GeometryError::InvalidControlNetShape)
-                            })
-                            .collect::<GeometryResult<Vec<_>>>()?,
-                        SurfaceIsoAxis::V => controls
-                            .iter()
-                            .map(|row| {
-                                evaluate_homogeneous_bezier_value(row, constant)
-                                    .ok_or(GeometryError::InvalidControlNetShape)
-                            })
-                            .collect::<GeometryResult<Vec<_>>>()?,
-                    };
-                    let (points, weights) = homogeneous_to_curve_data(iso_controls)?;
-                    Curve3::rational_bezier(points, weights)
-                }
-                SurfaceGeometry::Nurbs(surface) => {
-                    let (domain, degree, knots, control_count) = match axis {
-                        SurfaceIsoAxis::U => (
-                            match &self.data.domain.v {
-                                SurfaceParameterDomain::Closed(domain) => domain,
-                                _ => return Err(GeometryError::InvalidParameterDomain),
-                            },
-                            surface.v_degree,
-                            &surface.v_knots,
-                            surface.control_points.len(),
-                        ),
-                        SurfaceIsoAxis::V => (
-                            match &self.data.domain.u {
-                                SurfaceParameterDomain::Closed(domain) => domain,
-                                _ => return Err(GeometryError::InvalidParameterDomain),
-                            },
-                            surface.u_degree,
-                            &surface.u_knots,
-                            surface.control_points[0].len(),
-                        ),
-                    };
-                    if !domain.contains_real(constant)? {
-                        return Err(GeometryError::ParameterOutsideDomain);
-                    }
-                    let span = find_span(
-                        constant,
-                        &domain.represented_domain()?,
-                        degree,
-                        control_count,
-                        knots,
-                    )?;
-                    let controls = surface.homogeneous_controls();
-                    let iso_controls = match axis {
-                        SurfaceIsoAxis::U => (0..controls[0].len())
-                            .map(|column| {
-                                evaluate_homogeneous_de_boor_jet(
-                                    &controls
-                                        .iter()
-                                        .map(|row| row[column].clone())
-                                        .collect::<Vec<_>>(),
-                                    &surface.v_knots,
-                                    surface.v_degree,
-                                    span,
-                                    constant,
-                                )
-                                .map(|(value, _)| value)
-                            })
-                            .collect::<GeometryResult<Vec<_>>>()?,
-                        SurfaceIsoAxis::V => controls
-                            .iter()
-                            .map(|row| {
-                                evaluate_homogeneous_de_boor_jet(
-                                    row,
-                                    &surface.u_knots,
-                                    surface.u_degree,
-                                    span,
-                                    constant,
-                                )
-                                .map(|(value, _)| value)
-                            })
-                            .collect::<GeometryResult<Vec<_>>>()?,
-                    };
-                    let (points, weights) = homogeneous_to_curve_data(iso_controls)?;
-                    match axis {
-                        SurfaceIsoAxis::U => Curve3::nurbs(
-                            surface.u_degree,
-                            points,
-                            weights,
-                            surface.u_knots.clone(),
-                        ),
-                        SurfaceIsoAxis::V => Curve3::nurbs(
-                            surface.v_degree,
-                            points,
-                            weights,
-                            surface.v_knots.clone(),
-                        ),
-                    }
-                }
-                _ => Err(GeometryError::UnsupportedSubdivision),
-            }
-        })
-    }
-
     /// Returns the canonical exact parameter domain.
     pub fn domain(&self) -> &SurfaceDomain {
         &self.data.domain
@@ -4851,7 +4696,7 @@ impl Surface {
                     ))
                 }
                 SurfaceGeometry::RationalBezier(surface) => {
-                    evaluate_tensor_bezier(surface.homogeneous_controls(), parameter)
+                    evaluate_tensor_bezier(surface.homogeneous_controls()?, parameter)
                 }
                 SurfaceGeometry::Nurbs(surface) => {
                     evaluate_tensor_nurbs(surface, &self.data.domain, parameter)
@@ -4938,7 +4783,7 @@ impl Surface {
                     Ok(SurfacePartials::from_coordinates(u, v))
                 }
                 SurfaceGeometry::RationalBezier(surface) => {
-                    evaluate_tensor_bezier_partials(surface.homogeneous_controls(), parameter)
+                    evaluate_tensor_bezier_partials(surface.homogeneous_controls()?, parameter)
                 }
                 SurfaceGeometry::Nurbs(surface) => {
                     evaluate_tensor_nurbs_partials(surface, &self.data.domain, parameter)
@@ -5509,6 +5354,7 @@ impl Surface {
     /// increasing along the free coordinate. Whole boundary rulings are
     /// separate cases and can meet a second transverse ruling.
     /// A clamped 2×2 degree-one NURBS keeps its native knot coordinates.
+    /// Translated profiles check their control, weight and knot buffers.
     /// The bilinear solver checks storage for cuts, graph controls and
     /// component arrays. A refused reservation returns numeric exhaustion
     /// without publishing a partial section. Scalar operations, boxed
@@ -7229,34 +7075,24 @@ fn intersect_plane_rational_bezier_surface(
     surface: &RationalBezierSurface,
 ) -> GeometryResult<SurfaceSurfaceIntersection> {
     if let Some(direction) = linear_tensor_u_direction(&surface.control_points, &surface.weights)? {
-        let profile_controls = surface
-            .control_points
-            .iter()
-            .map(|row| row[0].clone())
-            .collect::<Vec<_>>();
-        let profile_weights = surface
-            .weights
-            .iter()
-            .map(|row| row[0].clone())
-            .collect::<Vec<_>>();
-        let profile = Curve3::rational_bezier(profile_controls.clone(), profile_weights)?;
-        match intersect_plane_linear_tensor_graph(
-            plane,
-            profile,
-            &profile_controls,
-            direction,
+        let profile = tensor::profile(
+            &surface.control_points,
+            &surface.weights,
             TensorAxis::V,
             None,
-        ) {
+        )?;
+        match intersect_plane_linear_tensor_graph(plane, profile, direction, TensorAxis::V, None) {
             Ok(intersection) => return Ok(intersection),
             Err(GeometryError::UnsupportedIntersection) => {}
             Err(error) => return Err(error),
         }
     }
     if let Some(direction) = linear_tensor_v_direction(&surface.control_points, &surface.weights)? {
-        let profile = Curve3::rational_bezier(
-            surface.control_points[0].clone(),
-            surface.weights[0].clone(),
+        let profile = tensor::profile(
+            &surface.control_points,
+            &surface.weights,
+            TensorAxis::U,
+            None,
         )?;
         match intersect_plane_v_linear_tensor_iso(
             plane,
@@ -7824,26 +7660,15 @@ fn intersect_plane_native_nurbs(
         && let Some(direction) =
             linear_tensor_u_direction(&surface.control_points, &surface.weights)?
     {
-        let profile_controls = surface
-            .control_points
-            .iter()
-            .map(|row| row[0].clone())
-            .collect::<Vec<_>>();
-        let profile_weights = surface
-            .weights
-            .iter()
-            .map(|row| row[0].clone())
-            .collect::<Vec<_>>();
-        let profile = Curve3::nurbs(
-            surface.v_degree,
-            profile_controls.clone(),
-            profile_weights,
-            surface.v_knots.clone(),
+        let profile = tensor::profile(
+            &surface.control_points,
+            &surface.weights,
+            TensorAxis::V,
+            Some(surface),
         )?;
         match intersect_plane_linear_tensor_graph(
             plane,
             profile,
-            &profile_controls,
             direction,
             TensorAxis::V,
             Some(surface),
@@ -7857,11 +7682,11 @@ fn intersect_plane_native_nurbs(
         && let Some(direction) =
             linear_tensor_v_direction(&surface.control_points, &surface.weights)?
     {
-        let profile = Curve3::nurbs(
-            surface.u_degree,
-            surface.control_points[0].clone(),
-            surface.weights[0].clone(),
-            surface.u_knots.clone(),
+        let profile = tensor::profile(
+            &surface.control_points,
+            &surface.weights,
+            TensorAxis::U,
+            Some(surface),
         )?;
         return intersect_plane_v_linear_tensor_iso(
             plane,
@@ -7972,7 +7797,6 @@ fn ruling_chart(spline: Option<&NurbsSurface>, profile_axis: TensorAxis) -> (Rea
 fn intersect_plane_linear_tensor_graph(
     plane: &PlaneSurface,
     profile: Curve3,
-    profile_controls: &[Point3],
     direction: Vector3,
     profile_axis: TensorAxis,
     spline: Option<&NurbsSurface>,
@@ -7980,10 +7804,13 @@ fn intersect_plane_linear_tensor_graph(
     let (coefficient_scale, coefficient_offset) = ruling_chart(spline, profile_axis);
     let normal = plane.u.cross(&plane.v);
     let signed_plane_value = |point: &Point3| normal.dot(&(point - &plane.origin));
-    let values = profile_controls
-        .iter()
-        .map(signed_plane_value)
-        .collect::<Vec<_>>();
+    let controls = match &profile.data.geometry {
+        CurveGeometry3::RationalBezier(curve) => &curve.control_points,
+        CurveGeometry3::Nurbs(curve) => &curve.control_points,
+        _ => return Err(GeometryError::UnsupportedIntersection),
+    };
+    let mut values = crate::reservation::reserved_geometry_buffer(controls.len())?;
+    values.extend(controls.iter().map(signed_plane_value));
     let denominator = normal.dot(&direction);
     if decided_order(compare_reals(
         &denominator,
@@ -8004,9 +7831,8 @@ fn intersect_plane_linear_tensor_graph(
                 Err(GeometryError::UnsupportedIntersection)
             }
             CurveSurfaceIntersection::Points(points) => {
-                let mut curves = points
-                    .into_iter()
-                    .map(|point| {
+                let mut curves =
+                    crate::reservation::collect_geometry(points.into_iter().map(|point| {
                         let coordinates = point.point.try_coordinates();
                         let parameter = point.parameter.try_real();
                         // The general Bézier pullback can retain this ruling as a
@@ -8048,8 +7874,7 @@ fn intersect_plane_linear_tensor_graph(
                         section.polynomial_contact_exponent =
                             curve_plane::ruling_contact_exponent(&profile, &normal, &point)?;
                         Ok(section)
-                    })
-                    .collect::<GeometryResult<Vec<_>>>()?;
+                    }))?;
                 Ok(match curves.as_mut_slice() {
                     [curve] => SurfaceSurfaceIntersection::Curve(Box::new(curve.clone())),
                     _ => SurfaceSurfaceIntersection::Curves(curves),
@@ -8058,14 +7883,13 @@ fn intersect_plane_linear_tensor_graph(
         };
     }
 
-    let coefficients = values
-        .into_iter()
-        .map(|value| ((-value) / &denominator).map_err(GeometryError::Numeric))
-        .collect::<GeometryResult<Vec<_>>>()?;
-    let coefficient_orders = coefficients
-        .iter()
-        .map(|coefficient| {
-            Ok((
+    let mut coefficients = values;
+    for coefficient in &mut coefficients {
+        *coefficient = ((-&*coefficient) / &denominator).map_err(GeometryError::Numeric)?;
+    }
+    let coefficient_orders =
+        crate::reservation::collect_geometry(coefficients.iter().map(|coefficient| {
+            Ok::<_, GeometryError>((
                 decided_order(compare_reals(
                     coefficient,
                     &Real::zero(),
@@ -8077,8 +7901,7 @@ fn intersect_plane_linear_tensor_graph(
                     crate::STRICT_PREDICATES,
                 ))?,
             ))
-        })
-        .collect::<GeometryResult<Vec<_>>>()?;
+        }))?;
     if coefficient_orders
         .iter()
         .all(|(zero, _)| *zero == Ordering::Less)
@@ -8123,16 +7946,13 @@ fn curve_is_strictly_on_one_plane_side(
     signed_plane_value: &impl Fn(&Point3) -> Real,
 ) -> GeometryResult<bool> {
     let controls_are_strictly_one_sided = |controls: &[Point3]| -> GeometryResult<bool> {
-        let orders = controls
-            .iter()
-            .map(|point| {
-                decided_order(compare_reals(
-                    &signed_plane_value(point),
-                    &Real::zero(),
-                    crate::STRICT_PREDICATES,
-                ))
-            })
-            .collect::<GeometryResult<Vec<_>>>()?;
+        let orders = crate::reservation::collect_geometry(controls.iter().map(|point| {
+            decided_order(compare_reals(
+                &signed_plane_value(point),
+                &Real::zero(),
+                crate::STRICT_PREDICATES,
+            ))
+        }))?;
         let endpoints_are = |side| orders.first() == Some(&side) && orders.last() == Some(&side);
         Ok((endpoints_are(Ordering::Greater)
             && orders
@@ -8422,7 +8242,6 @@ fn intersect_plane_v_linear_tensor_iso(
             return intersect_plane_linear_tensor_graph(
                 plane,
                 profile,
-                profile_controls,
                 direction,
                 TensorAxis::U,
                 spline,
@@ -11054,12 +10873,14 @@ fn update_bound_max(current: &mut Real, candidate: &Real) -> GeometryResult<()> 
 }
 
 /// Pair equally sized control and weight slices in source order to form homogeneous coefficients.
-fn weighted_controls(points: &[Point3], weights: &[Real]) -> Vec<HomogeneousPoint3> {
+fn weighted_controls<'a>(
+    points: &'a [Point3],
+    weights: &'a [Real],
+) -> impl Iterator<Item = HomogeneousPoint3> + 'a {
     points
         .iter()
         .zip(weights)
         .map(|(point, weight)| HomogeneousPoint3::from_affine(point, weight))
-        .collect()
 }
 
 /// Evaluate every row at u and the resulting column at v before projecting.
@@ -11151,7 +10972,7 @@ fn evaluate_tensor_nurbs_homogeneous(
     let SurfaceParameterDomain::Closed(v_domain) = &domain.v else {
         return Err(GeometryError::InvalidParameterDomain);
     };
-    let controls = surface.homogeneous_controls();
+    let controls = surface.homogeneous_controls()?;
     let u_count = controls[0].len();
     let v_count = controls.len();
     let u_span = find_span(
@@ -11217,17 +11038,26 @@ fn evaluate_homogeneous_bezier(
 }
 
 /// Reduce successive adjacent pairs by de Casteljau in four dimensions.
-/// Each level owns its coefficients. An empty input has no value.
+/// The source stays available to callers. An empty input has no value.
 fn evaluate_homogeneous_bezier_value(
     controls: &[HomogeneousPoint3],
     parameter: &Real,
 ) -> Option<HomogeneousPoint3> {
-    let mut level = controls.to_vec();
+    reduce_homogeneous_bezier(&mut controls.to_vec(), parameter)
+}
+
+/// Consume a scratch row left to right. Overwriting the lower index
+/// leaves both inputs of the next interpolation untouched. The empty
+/// buffer retains its capacity for the next row or column.
+fn reduce_homogeneous_bezier(
+    level: &mut Vec<HomogeneousPoint3>,
+    parameter: &Real,
+) -> Option<HomogeneousPoint3> {
     while level.len() > 1 {
-        level = level
-            .windows(2)
-            .map(|pair| pair[0].lerp(&pair[1], parameter))
-            .collect();
+        for i in 0..level.len() - 1 {
+            level[i] = level[i].lerp(&level[i + 1], parameter);
+        }
+        level.pop();
     }
     level.pop()
 }
@@ -11345,7 +11175,8 @@ fn evaluate_homogeneous_de_boor_derivative(
     parameter: &Real,
     order: usize,
 ) -> GeometryResult<Vector3> {
-    let jets = evaluate_homogeneous_de_boor_jets(controls, knots, degree, span, parameter, order)?;
+    let jets =
+        evaluate_homogeneous_de_boor_jets(|i| &controls[i], knots, degree, span, parameter, order)?;
     project_homogeneous_derivative_order(&jets, order)
 }
 
@@ -11357,16 +11188,19 @@ fn evaluate_homogeneous_de_boor_jet(
     span: usize,
     parameter: &Real,
 ) -> GeometryResult<(HomogeneousPoint3, HomogeneousPoint3)> {
-    let jets = evaluate_homogeneous_de_boor_jets(controls, knots, degree, span, parameter, 1)?;
+    let jets =
+        evaluate_homogeneous_de_boor_jets(|i| &controls[i], knots, degree, span, parameter, 1)?;
     Ok((jets[0].clone(), jets[1].clone()))
 }
 
 /// Differentiate de Boor interpolation on the supplied nonempty span. Each
 /// order k adds k times the preceding difference divided by the knot gap.
 /// Store orders zero through the requested order for each active control.
-/// Invalid divisions and refused jet reservations propagate.
-fn evaluate_homogeneous_de_boor_jets(
-    controls: &[HomogeneousPoint3],
+/// Read only indices `span - degree..=span` so a tensor column can
+/// lend its active controls directly. Invalid divisions and refused
+/// jet reservations propagate.
+fn evaluate_homogeneous_de_boor_jets<'a>(
+    control: impl Fn(usize) -> &'a HomogeneousPoint3,
     knots: &[Real],
     degree: usize,
     span: usize,
@@ -11374,16 +11208,13 @@ fn evaluate_homogeneous_de_boor_jets(
     order: usize,
 ) -> GeometryResult<Vec<HomogeneousPoint3>> {
     let zero = homogeneous_zero();
-    let mut level = controls[(span - degree)..=span]
-        .iter()
-        .cloned()
-        .map(|value| {
-            let mut jets = derivative_jet_buffer(order)?;
-            jets.push(value);
-            jets.extend(std::iter::repeat_n(zero.clone(), order));
-            Ok(jets)
-        })
-        .collect::<GeometryResult<Vec<_>>>()?;
+    let mut level = crate::reservation::reserved_geometry_buffer(degree + 1)?;
+    for i in (span - degree)..=span {
+        let mut jets = derivative_jet_buffer(order)?;
+        jets.push(control(i).clone());
+        jets.extend(std::iter::repeat_n(zero.clone(), order));
+        level.push(jets);
+    }
     for stage in 1..=degree {
         for local in (stage..=degree).rev() {
             let knot_index = span - degree + local;
@@ -11593,8 +11424,8 @@ fn rational_bezier_from_homogeneous(
     controls: Vec<HomogeneousPoint3>,
     constant_coordinates: Option<&[Option<Real>; 3]>,
 ) -> GeometryResult<Curve3> {
-    let mut points = Vec::with_capacity(controls.len());
-    let mut weights = Vec::with_capacity(controls.len());
+    let mut points = crate::reservation::reserved_geometry_buffer(controls.len())?;
+    let mut weights = crate::reservation::reserved_geometry_buffer(controls.len())?;
     for control in controls {
         let mut point = control.project()?;
         if let Some(constant_coordinates) = constant_coordinates {
@@ -11613,7 +11444,7 @@ fn split_rational_bezier_surface_u(
 ) -> GeometryResult<(Surface, Surface)> {
     let mut left = Vec::with_capacity(surface.control_points.len());
     let mut right = Vec::with_capacity(surface.control_points.len());
-    for row in surface.homogeneous_controls() {
+    for row in surface.homogeneous_controls()? {
         let (left_row, right_row) = split_homogeneous_bezier(row, parameter);
         left.push(left_row);
         right.push(right_row);
@@ -11629,7 +11460,7 @@ fn split_rational_bezier_surface_v(
     surface: &RationalBezierSurface,
     parameter: &Real,
 ) -> GeometryResult<(Surface, Surface)> {
-    let transposed = transpose_homogeneous_grid(surface.homogeneous_controls());
+    let transposed = transpose_homogeneous_grid(surface.homogeneous_controls()?);
     let mut left = Vec::with_capacity(transposed.len());
     let mut right = Vec::with_capacity(transposed.len());
     for column in &transposed {
@@ -11661,7 +11492,7 @@ fn split_nurbs_surface_u(
     let mut right = Vec::with_capacity(surface.control_points.len());
     let mut left_knots = None;
     let mut right_knots = None;
-    for row in surface.homogeneous_controls() {
+    for row in surface.homogeneous_controls()? {
         let (left_row, row_left_knots, right_row, row_right_knots) = split_nurbs_homogeneous(
             surface.u_degree,
             row.clone(),
@@ -11697,7 +11528,7 @@ fn split_nurbs_surface_v(
     surface: &NurbsSurface,
     parameter: &Real,
 ) -> GeometryResult<(Surface, Surface)> {
-    let transposed = transpose_homogeneous_grid(surface.homogeneous_controls());
+    let transposed = transpose_homogeneous_grid(surface.homogeneous_controls()?);
     let mut left = Vec::with_capacity(transposed.len());
     let mut right = Vec::with_capacity(transposed.len());
     let mut left_knots = None;
@@ -11891,8 +11722,8 @@ fn nurbs_from_homogeneous(
     controls: Vec<HomogeneousPoint3>,
     knots: Vec<Real>,
 ) -> GeometryResult<Curve3> {
-    let mut points = Vec::with_capacity(controls.len());
-    let mut weights = Vec::with_capacity(controls.len());
+    let mut points = crate::reservation::reserved_geometry_buffer(controls.len())?;
+    let mut weights = crate::reservation::reserved_geometry_buffer(controls.len())?;
     for control in controls {
         points.push(control.project()?);
         weights.push(control.w);
@@ -11920,6 +11751,7 @@ pub(crate) fn represented_test_surface_parameter(point: hypercurve::CurvePoint2)
 #[cfg(test)]
 mod tests {
     mod bilinear_storage;
+    mod iso_storage;
 
     /// Keep the two represented coordinates when entering a selected-point API.
     fn retained_uv(point: &super::Point2) -> hypercurve::CurvePoint2 {

@@ -20,7 +20,7 @@ pub(super) fn intersect(
     // deliberately left to complete decomposition (boundary contacts matter).
     let normal = plane.u.cross(&plane.v);
     let mut signs = [false; 3];
-    'controls: for row in surface.homogeneous_controls() {
+    'controls: for row in surface.homogeneous_controls()? {
         for point in row {
             let displacement = Vector3::new([
                 &point.x - &plane.origin.x * &point.w,
@@ -88,7 +88,7 @@ pub(super) fn intersect(
     // coordinate-plane projection still certifies the tensor itself.
     let plane_injective = implicit_tensor::certify_projection(&map, &rectangle)?;
     if !plane_injective {
-        let [x, y, z, weight] = surface_point::tensor_coefficients(surface);
+        let [x, y, z, weight] = surface_point::tensor_coefficients(surface.homogeneous_controls()?);
         super::implicit_tensor::certify_injective_tensor([&x, &y, &z], &weight)?;
     }
     let tensor = Surface::rational_bezier(surface.control_points.clone(), surface.weights.clone())?;
@@ -388,7 +388,10 @@ pub(super) fn pullback(
     plane: &PlaneSurface,
     surface: &RationalBezierSurface,
 ) -> GeometryResult<(BivariatePolynomial, RationalMap2)> {
-    plane_pullback(plane, surface_point::tensor_coefficients(surface))
+    plane_pullback(
+        plane,
+        surface_point::tensor_coefficients(surface.homogeneous_controls()?),
+    )
 }
 
 /// Form the signed plane numerator and the mapping into the exact plane frame

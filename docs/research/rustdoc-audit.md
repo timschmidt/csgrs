@@ -51193,6 +51193,115 @@ Local evidence branch `rustdoc-bilinear-plane-sections-20261222` at
 `8356187e839b52fe0e577c17dc68b7be9af2c49c` retains `docs/evidence/2026-12-22-bilinear-plane-sections`
 (221 files, 7,311,341 bytes, digest `43a19665b7c464cded7de0c6822603461bd9932d85d904cce8ea059a8fa0f0de`).
 
+## Tensor control storage (22 December 2026)
+
+Starting at `bb7eddf74`, traced P4, P6, P8–P10, P19, P20, P30 and
+P35–P37 through `Surface::iso_curve` and the translated profile
+paths of `Surface::intersect_surface`. Reviewed the new
+`crates/hyperbrep/src/geometry/tensor.rs` and
+`crates/hyperbrep/src/geometry/tests/iso_storage.rs` in full.
+Reviewed affected portions of `crates/hyperbrep/src/geometry.rs`,
+the bilinear, plane, line, implicit, tensor graph and tensor image
+consumers, rational surface point coefficients, interval preparation
+and its tests. Followed the iso-curve into sweep Booleans and
+whole-edge validation. This review covers the changed paths.
+
+Rows follow v and columns follow u. Fixing v contracts each column
+to a control of the u curve. Fixing u contracts each row to a
+control of the v curve. Positive weights keep projection defined
+on the closed chart. Each de Casteljau step can overwrite the
+left member of a pair because the next pair starts one place
+later. A single empty workspace serves the next control.
+De Boor keeps the original span and jet calculations, choosing
+the right span at repeated interior knots and the final span at
+the upper bound. Preserve the varying degree and every knot.
+
+Validate the constant before requesting a grid. Reserve all
+weighted rows before publishing the cache. Concurrent cold
+readers can duplicate work. A failed reader can still use a
+concurrently published grid. Range preparation borrows a warm
+grid or weights the authored net privately, leaving a cold
+source cold. Grid refusal propagates through the geometry
+error of the range API. For translated profiles, copy the first
+row or column once and inspect the curve's own controls. Reuse
+the residual array for the solved coefficients. Only unsupported
+intersection permits a later specialization.
+
+Four tests failed against the original production code on
+missing reservations. Check grid, projection, knot, profile
+and temporary storage plus parallel ruling lists and coefficient
+orders. In the rectangular product fixture, controls (i,j,ij)
+with weights (i+1) times the row factors 1, 2, 1 give z = xy.
+The quartic midpoint has x = 7/3. The two quadratic spline spans
+meet at x = 2. Verified output controls, weights, multiplicities,
+domains, reversal, retry and both operand orders. The comparison
+test fixes the original exact rational counts for both policies.
+
+Refusing a 72-byte grid on the parent aborted the release client.
+All 24 targeted grid and 432-byte profile denials now returned
+numeric exhaustion and allowed retry. A separate indiscriminate
+refusal still aborted on an eight-byte request in
+`Rational::subtract_one` while detecting a translation. These
+geometry checks do not cover all scalar, shared handle, transform
+or subsequent polynomial allocations.
+
+The 24 successful section and curve debug representations and
+dispatch traces matched the parent under STRICT and APPROXIMATE_512.
+An initial spline column copy added 168 peak bytes in four of
+48 cold and repeat observations. Dropping it before projection
+did not help. Lending just the active controls to de Boor saved
+408 bytes on each of those calls. Across the 48 calls, cumulative
+requested bytes fell by up to 9,408 and peak bytes by up to
+1,024. Retained bytes matched. Compared 192 range cells across
+polynomial, rational and degree-eight-by-three workloads. The
+reported values and parameter boxes matched. Sixteen independent
+preparations for the largest net saved 113,664 cumulative bytes.
+
+All 66 kernel checksums matched with both CPU assignments. Warm
+iso-curve medians in microseconds per call across the two policies
+were measured on one CPU with 24 batches of 2,000 calls per case.
+
+| Varying axis and carrier | Parent | Checked |
+| --- | ---: | ---: |
+| u Bézier | 28.243 | 25.108 |
+| v Bézier | 46.480 | 46.518 |
+| u NURBS | 74.918 | 68.792 |
+| v NURBS | 28.925 | 27.750 |
+
+The [tradeoff entry](feature-tradeoffs.md#tensor-control-storage-22-december-2026)
+records the slower workloads and development binary sizes.
+These samples establish no general time or memory bound.
+
+Formatting and Clippy passed on the affected library and tests.
+Native debug and WASI each passed 53 focused tests. The release
+suites passed 550 all-feature and 532 minimal unit tests, 525
+integration tests across 50 targets, six downstream I/O tests
+and nine doctests. The 30 plane archives matched byte for byte.
+WASI verified the parent radical and twelve repeated-control
+models, six selected integration cases and 11 range tests.
+The twelfth range test passed natively. WASI returned unsupported
+operation on thread creation. Full CI was waived.
+
+Verified public and private Rustdoc with and without defaults.
+Checked 1,636 local fields with all features and 1,607 in the
+minimal build. Matched 550 expanded unit tests and 17 ownership
+tests to descriptions. All 20 source files absent from the
+library inventory appeared under test. Only derived members
+lacked local JSON prose (865 of 6,149 library items and 869 of
+6,376 test items). Checked 1,208 derived methods on 502 private
+pages, 404 on 159 public pages and the verified test supplement
+for 61 hidden equality checks. Verified links on 1,663 private
+test pages, 427 public pages with all features and 399 minimal
+public pages. All five flagged introductions among 1,457 private
+item pages redirected to documented macros. Checked rendered
+descriptions for grid preparation, publication and iso-curves.
+The tracked inventory counted 5,170 files including 3,453 Rust
+sources. Complete semantic review remains open.
+
+Local evidence branch `rustdoc-tensor-control-storage-20261222` at
+`217cd1cf78dab068f4b907685151ef109740a23f` retains `docs/evidence/2026-12-22-tensor-control-storage`
+(255 files, 4,294,500 bytes, digest `6bd5247e510e9e93449bec10f088292bbaa5d1a098daa5ca3c7ffd61900858e6`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -51216,9 +51325,12 @@ in planar cavity admission. Follow storage in tensor graph
 orders, sweep sections and prism profile reconstruction. Check
 the cap area fallbacks in `crates/hyperbrep/src/topology/measure.rs`
 and verify how resource blockers reach nonnative line cuts.
-Follow the owned net through iso-curve construction and the
-translated tensor profiles. Check which buffers still bypass
-the geometry reservation helpers.
+Check the scalar allocation in
+`crates/hyperreal/src/rational/arithmetic/construction.rs`
+during subtraction of one in translated tensor recognition.
+Trace the projected control and knot copies through curve
+transforms, de Boor derivatives and split nets. Check the
+remaining allocations in tensor coefficient conversion.
 Check interior networks without rim anchors, coincident spatial
 points on different charts, and cuts combining interior crossings
 with endpoint branches. Review the cyclic paths and chain arrays in

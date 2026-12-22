@@ -1,5 +1,6 @@
 //! Exercise the native tensor cache, exact replay and dispatch before and after range preparation.
 use super::*;
+use crate::geometry::RationalBezierSurface;
 use crate::{ArchiveLimits, ArenaModelBuilder, ImportedModel};
 use hyperlattice::Matrix4;
 use std::sync::Arc;
@@ -326,4 +327,25 @@ fn native_dispatch_and_certainty_survive_preparation_in_fresh_processes() {
         println!("NATIVE_TRACE {policy:?} {certainty:?} {values:?} {snapshot:?}");
         drop(prepared);
     }
+}
+
+/// A refused temporary row must propagate the original geometry error
+/// without filling the source cache, even when a retry completes.
+#[test]
+fn iso_storage_range_grid() {
+    let surface = patch();
+    let result =
+        crate::reservation::with_refused_reservation::<crate::geometry::HomogeneousPoint3, _>(
+            1,
+            || prepare_rational_bezier_surface_ranges(&surface, &mut graph()),
+        );
+    assert!(matches!(
+        result,
+        Err(SurfaceRangeError::Geometry(GeometryError::Numeric(
+            hyperreal::Problem::Exhausted
+        )))
+    ));
+    assert!(native(&surface).homogeneous_controls.get().is_none());
+    prepare_rational_bezier_surface_ranges(&surface, &mut graph()).unwrap();
+    assert!(native(&surface).homogeneous_controls.get().is_none());
 }

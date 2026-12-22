@@ -29,7 +29,7 @@ pub(super) fn intersect_line_tensor(
     patch: &RationalBezierSurface,
 ) -> GeometryResult<CurveSurfaceIntersection> {
     let direction = end - start;
-    let [x, y, z, weight] = surface_point::tensor_coefficients(patch);
+    let [x, y, z, weight] = surface_point::tensor_coefficients(patch.homogeneous_controls()?);
     let origin = [&start.x, &start.y, &start.z];
     let coordinates = [&x, &y, &z];
     let displacement: [BivariatePolynomial; 3] = std::array::from_fn(|i| {

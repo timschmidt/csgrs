@@ -1067,7 +1067,7 @@ impl TensorCurve3 {
         let SurfaceGeometry::RationalBezier(patch) = &self.surface.data.geometry else {
             unreachable!("tensor images retain rational Bézier tensors");
         };
-        let [x, y, z, weight] = surface_point::tensor_coefficients(patch);
+        let [x, y, z, weight] = surface_point::tensor_coefficients(patch.homogeneous_controls()?);
         let pullbacks =
             [(&x, &point.x), (&y, &point.y), (&z, &point.z)].map(|(coordinate, value)| {
                 bivariate_subtract(coordinate, &bivariate_scale(weight.clone(), value))

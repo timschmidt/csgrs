@@ -2,7 +2,7 @@
 #[cfg(test)]
 mod tests;
 
-use std::{fmt, sync::OnceLock};
+use std::fmt;
 
 use hyperinterval::{DyadicBudget, DyadicInterval, IntervalError};
 use hyperlattice::{Aabb, BoxN, IntervalLatticeError, Point2, Point3, Real};
@@ -14,10 +14,7 @@ use hypersolve::{
     },
 };
 
-use super::{
-    RationalBezierSurface, Surface, SurfaceGeometry, SurfaceKind, surface_point,
-    validate_surface_parameter,
-};
+use super::{Surface, SurfaceGeometry, SurfaceKind, surface_point, validate_surface_parameter};
 use crate::GeometryError;
 
 /// Original native, graph or interval diagnostic from a surface-range query.
@@ -144,7 +141,8 @@ impl SurfaceRangeBox<'_> {
 /// Existing native coefficient conversion and the Hypersolve graph compiler
 /// retain exact coefficients and the original denominator guard. The source's
 /// homogeneous-control cache is never populated by this operation: a cold source
-/// uses an owned temporary native carrier; an existing cache may be borrowed.
+/// uses a temporary weighted grid. A warm source lends its existing rows.
+/// A refused grid reservation propagates through [`SurfaceRangeError::Geometry`].
 ///
 /// Only [`SurfaceKind::RationalBezier`] is accepted. Even a clamped, single-span
 /// NURBS patch returns [`SurfaceRangeError::UnsupportedSurface`] with its own kind.
@@ -181,17 +179,15 @@ pub fn prepare_rational_bezier_surface_ranges(
         .and_then(|x| x.checked_mul(32))
         .ok_or(ExpressionError::SizeExhausted)?;
     graph.charge(work)?;
-    let temporary = surface
-        .homogeneous_controls
-        .get()
-        .is_none()
-        .then(|| RationalBezierSurface {
-            control_points: surface.control_points.clone(),
-            weights: surface.weights.clone(),
-            homogeneous_controls: OnceLock::new(),
-        });
-    let [x, y, z, weight] =
-        surface_point::tensor_coefficients(temporary.as_ref().unwrap_or(surface));
+    let temporary;
+    let grid = match surface.homogeneous_controls.get() {
+        Some(grid) => grid,
+        None => {
+            temporary = super::tensor::weighted_grid(&surface.control_points, &surface.weights)?;
+            &temporary
+        }
+    };
+    let [x, y, z, weight] = surface_point::tensor_coefficients(grid);
     graph.charge(0)?;
     let variables = [SymbolId(0), SymbolId(1)];
     let program =

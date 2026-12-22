@@ -41,7 +41,7 @@ fn frame_pullbacks(
     {
         return Err(GeometryError::UnsupportedIntersection);
     }
-    let [x, y, z, weight] = surface_point::tensor_coefficients(patch);
+    let [x, y, z, weight] = surface_point::tensor_coefficients(patch.homogeneous_controls()?);
     let origin_coordinates = [&origin.x, &origin.y, &origin.z];
     let displacement: [BivariatePolynomial; 3] = std::array::from_fn(|k| {
         bivariate_subtract(

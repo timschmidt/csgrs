@@ -629,9 +629,7 @@ fn factorized_bilinear_sections(
 fn copy_net<T: Clone>(rows: &[Vec<T>]) -> GeometryResult<Vec<Vec<T>>> {
     let mut net = reserved_geometry_buffer(rows.len())?;
     for row in rows {
-        let mut copy = reserved_geometry_buffer(row.len())?;
-        copy.extend_from_slice(row);
-        net.push(copy);
+        net.push(tensor::copy_slice(row)?);
     }
     Ok(net)
 }

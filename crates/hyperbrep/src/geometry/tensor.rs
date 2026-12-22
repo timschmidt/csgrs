@@ -1,0 +1,197 @@
+//! Weighted tensor controls and exact restriction to a coordinate line.
+//!
+//! Rows follow v and columns follow u. The surface owns the immutable
+//! homogeneous grid. A failed cold build publishes no partial rows.
+
+use super::*;
+use crate::reservation::reserved_geometry_buffer;
+
+/// Weight an already validated rectangular net in row order. Keep this
+/// independent of publication so interval preparation can use a private grid.
+pub(super) fn weighted_grid(
+    points: &[Vec<Point3>],
+    weights: &[Vec<Real>],
+) -> GeometryResult<Vec<Vec<HomogeneousPoint3>>> {
+    let mut grid = reserved_geometry_buffer(points.len())?;
+    for (points, weights) in points.iter().zip(weights) {
+        let mut row = reserved_geometry_buffer(points.len())?;
+        row.extend(weighted_controls(points, weights));
+        grid.push(row);
+    }
+    Ok(grid)
+}
+
+/// Read a complete net or publish the first successful cold computation.
+/// Concurrent readers may duplicate work. A failed attempt can use a
+/// concurrently published grid without retaining its own failure.
+fn cached_grid<'a>(
+    cache: &'a OnceLock<Vec<Vec<HomogeneousPoint3>>>,
+    points: &[Vec<Point3>],
+    weights: &[Vec<Real>],
+) -> GeometryResult<&'a [Vec<HomogeneousPoint3>]> {
+    crate::cache::get_or_try_init(cache, || weighted_grid(points, weights)).map(Vec::as_slice)
+}
+
+impl RationalBezierSurface {
+    /// Borrow the positive-weight Bernstein grid, propagating storage failure.
+    pub(super) fn homogeneous_controls(&self) -> GeometryResult<&[Vec<HomogeneousPoint3>]> {
+        cached_grid(
+            &self.homogeneous_controls,
+            &self.control_points,
+            &self.weights,
+        )
+    }
+}
+
+impl NurbsSurface {
+    /// Borrow the positive-weight spline grid in authored control order.
+    /// The grid is shared across knot spans and failed reservations can be retried.
+    pub(super) fn homogeneous_controls(&self) -> GeometryResult<&[Vec<HomogeneousPoint3>]> {
+        cached_grid(
+            &self.homogeneous_controls,
+            &self.control_points,
+            &self.weights,
+        )
+    }
+}
+
+impl Surface {
+    /// Extract an exact tensor-product iso-curve. [`SurfaceIsoAxis::U`]
+    /// varies u at fixed v. [`SurfaceIsoAxis::V`] varies v at fixed u.
+    ///
+    /// The constant must lie in the closed domain of the fixed axis.
+    /// For a rational Bézier patch, de Casteljau collapses that axis on
+    /// the unit square. For a NURBS patch, de Boor uses the right span at
+    /// an interior knot and the last span at the upper endpoint. The
+    /// result keeps the varying degree, weights from homogeneous contraction
+    /// and the full native knot vector. Singular images can be constant.
+    ///
+    /// Other families return [`GeometryError::UnsupportedSubdivision`].
+    /// An out-of-domain constant returns [`GeometryError::ParameterOutsideDomain`].
+    /// Span selection, projection and curve validation failures propagate.
+    /// Refused grid, contraction, control or knot buffers report numeric
+    /// exhaustion. A complete grid can survive a later failure. Scalar
+    /// operations and shared handles have separate allocation costs.
+    pub fn iso_curve(&self, axis: SurfaceIsoAxis, constant: &Real) -> GeometryResult<Curve3> {
+        crate::context::strict(|| match &self.data.geometry {
+            SurfaceGeometry::RationalBezier(surface) => {
+                if !ParameterDomain::unit().contains(constant)? {
+                    return Err(GeometryError::ParameterOutsideDomain);
+                }
+                let grid = surface.homogeneous_controls()?;
+                let (count, width) = match axis {
+                    SurfaceIsoAxis::U => (grid[0].len(), grid.len()),
+                    SurfaceIsoAxis::V => (grid.len(), grid[0].len()),
+                };
+                let mut controls = reserved_geometry_buffer(count)?;
+                let mut level = reserved_geometry_buffer(width)?;
+                for i in 0..count {
+                    match axis {
+                        SurfaceIsoAxis::U => level.extend(grid.iter().map(|row| row[i].clone())),
+                        SurfaceIsoAxis::V => level.extend_from_slice(&grid[i]),
+                    }
+                    controls.push(
+                        reduce_homogeneous_bezier(&mut level, constant)
+                            .ok_or(GeometryError::InvalidControlNetShape)?,
+                    );
+                }
+                // Release the workspace before allocating the projected controls.
+                drop(level);
+                rational_bezier_from_homogeneous(controls, None)
+            }
+            SurfaceGeometry::Nurbs(surface) => {
+                let (fixed, degree, knots, count) = match axis {
+                    SurfaceIsoAxis::U => (
+                        &self.data.domain.v,
+                        surface.v_degree,
+                        &surface.v_knots,
+                        surface.control_points.len(),
+                    ),
+                    SurfaceIsoAxis::V => (
+                        &self.data.domain.u,
+                        surface.u_degree,
+                        &surface.u_knots,
+                        surface.control_points[0].len(),
+                    ),
+                };
+                let SurfaceParameterDomain::Closed(domain) = fixed else {
+                    return Err(GeometryError::InvalidParameterDomain);
+                };
+                if !domain.contains_real(constant)? {
+                    return Err(GeometryError::ParameterOutsideDomain);
+                }
+                let span = find_span(
+                    constant,
+                    &domain.represented_domain()?,
+                    degree,
+                    count,
+                    knots,
+                )?;
+                let grid = surface.homogeneous_controls()?;
+                let (varying_degree, varying_knots, count) = match axis {
+                    SurfaceIsoAxis::U => (surface.u_degree, &surface.u_knots, grid[0].len()),
+                    SurfaceIsoAxis::V => (surface.v_degree, &surface.v_knots, grid.len()),
+                };
+                // Translate varying and fixed basis indices to the grid's (v, u) order.
+                let control = |varying: usize, fixed: usize| match axis {
+                    SurfaceIsoAxis::U => &grid[fixed][varying],
+                    SurfaceIsoAxis::V => &grid[varying][fixed],
+                };
+                let mut controls = reserved_geometry_buffer(count)?;
+                for i in 0..count {
+                    // Keep the same first-order jet as native evaluation, even
+                    // though only its value contributes to the output curve.
+                    let mut jets = evaluate_homogeneous_de_boor_jets(
+                        |j| control(i, j),
+                        knots,
+                        degree,
+                        span,
+                        constant,
+                        1,
+                    )?;
+                    controls.push(jets.swap_remove(0));
+                }
+                nurbs_from_homogeneous(varying_degree, controls, copy_slice(varying_knots)?)
+            }
+            _ => Err(GeometryError::UnsupportedSubdivision),
+        })
+    }
+}
+
+/// Copy an authored sequence after checking the exact output layout.
+pub(super) fn copy_slice<T: Clone>(source: &[T]) -> GeometryResult<Vec<T>> {
+    let mut copy = reserved_geometry_buffer(source.len())?;
+    copy.extend_from_slice(source);
+    Ok(copy)
+}
+
+/// Take the first row or column of a validated translation net.
+/// The varying axis supplies the degree and full knot vector for a
+/// spline. Propagate storage and curve validation errors before clipping.
+pub(super) fn profile(
+    points: &[Vec<Point3>],
+    weights: &[Vec<Real>],
+    axis: TensorAxis,
+    spline: Option<&NurbsSurface>,
+) -> GeometryResult<Curve3> {
+    let (points, weights) = match axis {
+        TensorAxis::U => (copy_slice(&points[0])?, copy_slice(&weights[0])?),
+        TensorAxis::V => {
+            let mut controls = reserved_geometry_buffer(points.len())?;
+            let mut factors = reserved_geometry_buffer(weights.len())?;
+            controls.extend(points.iter().map(|row| row[0].clone()));
+            factors.extend(weights.iter().map(|row| row[0].clone()));
+            (controls, factors)
+        }
+    };
+    match spline {
+        Some(s) => {
+            let (degree, knots) = match axis {
+                TensorAxis::U => (s.u_degree, &s.u_knots),
+                TensorAxis::V => (s.v_degree, &s.v_knots),
+            };
+            Curve3::nurbs(degree, points, weights, copy_slice(knots)?)
+        }
+        None => Curve3::rational_bezier(points, weights),
+    }
+}
