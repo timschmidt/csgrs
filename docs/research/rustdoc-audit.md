@@ -52324,14 +52324,64 @@ Local evidence branch `rustdoc-retraced-edge-visits-20261222` at
 `51d998717ee9394fe84a8066b97bf2d4a6c3e341` retains `docs/evidence/2026-12-22-retraced-edge-visits`
 (94 files, 12,185,621 bytes, digest `3f19d24ee5c252b2dbea5bf7fce2969e1f07bb189dc1f61e1e18f777892896a8`).
 
+## Edge subdivision storage (22 December 2026)
+
+At `fccc272c4`, checked P5, P6, P15, P19, P20 and P35 on strict
+interior splits of canonical edges in HyperBREP. Reviewed
+`crates/hyperbrep/src/topology/edit/edge.rs` through selected contact
+transport, angular and affine or coordinate chart subdivision, reversed
+wire traversal and validation. In `crates/hyperbrep/src/ownership/changes.rs`
+followed the public split and its revision-bound result references.
+The parent missed a denied vertex buffer. It copied the adjacency,
+prepared a second set of use records, cloned the complete arena and
+allocated an expanded cycle for every wire before full builder replay.
+
+Borrow the adjacency and prepare the four changed record arrays with
+checked capacity. Preserve shared source pcurves and update only the
+incident wire cycles. Angular charts use the same directed fraction
+for a retained contact and for ordinary subdivision. The retained
+point still applies only to its own use. Reviewed the complete and
+selected paths in `crates/hyperbrep/src/topology/transfer.rs`.
+Replay a subdivision through the same builder with original slot order
+and unchanged solid evidence. Fresh incidence and caches belong to the
+result. The removed local use record had ten documented declarations.
+
+Refused nine buffers on a cuboid, including the second wire. A
+separate allocator probe confirmed numeric exhaustion, unchanged
+source bytes and identical retry output on both policies. Check
+reversed occurrences, exact volume, another split after reload,
+shared pcurves on separate cubes, a free edge, invalid cuts and
+layout overflow. Assert warm rational and certified comparison
+counts for the cuboid, cylinder and torus on both policies. The
+[measurements](feature-tradeoffs.md#edge-subdivision-storage-22-december-2026)
+compare native archives and full traces. The changes do not bound
+nested scalar or chart allocation, record cloning or builder replay.
+
+Passed 174 focused debug and all 587 release unit tests, 169 integration
+tests in both modes, 23 each without defaults and on WASI, nine
+doctests and 21 downstream I/O tests. Passed formatting, warning-denied
+Clippy on the library and tests, public and private Rustdoc with all
+features and without defaults, fields, links, HTML and expanded test
+documentation. Verified the companion for 61 hidden equality checks.
+All 236 named declarations in the three edited files have literal
+documentation. Across the repository, 99,062 of 100,809 declarations
+and all 1,244 block locals have literal prose. Resolved 1,744 module
+entries to 1,440 files with inner prose and three README inclusions.
+The owner waived full workflows. Semantic review remains open.
+
+Local evidence branch `rustdoc-edge-subdivision-storage-20261222` at
+`cafbba7ab61b21a653345e1db797385a18b0c903` retains `docs/evidence/2026-12-22-edge-subdivision-storage`
+(87 files, 13,892,532 bytes, digest `eb6c4933c7fd8529e69d71275a492be412604eda48b11b1842438d2abfd10579`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
 Check private and generated bindings separately from the named item
 inventory.
-Follow conic fragment grouping in the Boolean kernel and the
-incident use, chart subdivision and expanded wire buffers in
-`crates/hyperbrep/src/topology/edit/edge.rs`.
+Follow conic fragment grouping in the Boolean kernel. Check
+selection masks and relocation buffers in
+`crates/hyperbrep/src/topology/transfer.rs`, builder wire storage
+and replay of sheets with many uses of one edge.
 Finish the line-by-line pass over embedded construction tests and
 check the cost of Sturm fallback as frame degree increases.
 Review fallback orientation diagnostics outside the certified ring

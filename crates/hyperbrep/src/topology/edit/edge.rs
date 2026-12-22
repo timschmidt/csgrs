@@ -2,7 +2,21 @@
 //! Each half retains the same spatial carrier and a restricted parameter
 //! interval. The pcurve halves follow wire traversal on each incident face.
 
+use crate::reservation::{reserve_geometry_slot, reserved_geometry_buffer};
 use crate::topology::*;
+
+/// Copy a record family once with space for the known additions.
+/// Reject count or layout overflow before allocation. A refused outer
+/// buffer is exhaustion. Individual record clones can also allocate.
+fn copy_for_extension<T: Clone>(source: &[T], additional: usize) -> Result<Vec<T>, GeometryError> {
+    let len = source
+        .len()
+        .checked_add(additional)
+        .ok_or(GeometryError::Numeric(hyperreal::Problem::OutOfRange))?;
+    let mut records = reserved_geometry_buffer(len)?;
+    records.extend_from_slice(source);
+    Ok(records)
+}
 
 impl ArenaModel {
     /// Splits one canonical edge and every incident edge use at an exact
@@ -11,7 +25,7 @@ impl ArenaModel {
     /// The source edge ID is retained for its first canonical half. A vertex,
     /// second edge, split pcurves, and continuation edge uses are appended.
     /// Every owning wire is updated in traversal order, then the entire
-    /// snapshot is replayed through [`ArenaModelBuilder`] before publication.
+    /// arena is replayed through [`ArenaModelBuilder`] before publication.
     pub fn split_edge(
         &self,
         edge_id: EdgeId,
@@ -25,6 +39,9 @@ impl ArenaModel {
     /// that the contact belongs to this edge and use. Angular uses require a
     /// represented sweep fraction. Selected parameters may survive affine or
     /// coordinate transport without an independent Cartesian point.
+    /// Borrow adjacency from the immutable source. Reserve the changed
+    /// record families and expand only the incident wires. Discard staged
+    /// records on a failed comparison, reservation or validation.
     pub(in crate::topology) fn split_edge_with_pcurve_parameter(
         &self,
         edge_id: EdgeId,
@@ -36,8 +53,7 @@ impl ArenaModel {
             .ok_or(TopologyEditError::InvalidReference {
                 kind: EntityKind::Edge,
                 index: edge_id.index(),
-            })?
-            .clone();
+            })?;
         if parameter.compare(edge.domain.start())? != std::cmp::Ordering::Greater
             || parameter.compare(edge.domain.end())? != std::cmp::Ordering::Less
         {
@@ -58,8 +74,7 @@ impl ArenaModel {
         let second_domain = ParameterRange::new(parameter.clone(), edge.domain.end().clone())?;
         let uses = self
             .uses_of_edge(edge_id)
-            .expect("validated edge adjacency")
-            .to_vec();
+            .expect("validated edge adjacency");
 
         // The clipper proved this preimage on the same canonical spatial
         // curve. Keep its affine expression for every incident pcurve, while
@@ -71,30 +86,28 @@ impl ArenaModel {
             .cloned()
             .unwrap_or_else(|| parameter.clone());
 
-        /// Prepared chart subdivisions for one incident use, before topology mutation.
-        struct UseSplit {
-            /// Original directed occurrence, reused for the first piece in wire order.
-            use_id: EdgeUseId,
-            /// Source pcurve slot, replaceable only for a singly used pcurve.
-            original_pcurve: PcurveId,
-            /// Pcurve restriction traversed before the split vertex.
-            first_pcurve: Pcurve,
-            /// Pcurve restriction traversed after the split vertex.
-            second_pcurve: Pcurve,
-            /// Canonical half traversed first by this occurrence.
-            first_edge: EdgeId,
-            /// Canonical half traversed second by this occurrence.
-            second_edge: EdgeId,
-            /// Orientation retained by both occurrences.
-            direction: Direction,
-            /// Chart map for the first traversal interval.
-            first_correspondence: ParameterCorrespondence,
-            /// Chart map for the continuation interval.
-            second_correspondence: ParameterCorrespondence,
+        let mut pcurve_use_counts = reserved_geometry_buffer(self.data.pcurves.len())?;
+        pcurve_use_counts.resize(self.data.pcurves.len(), 0_usize);
+        for edge_use in &self.data.edge_uses {
+            pcurve_use_counts[edge_use.pcurve.index()] += 1;
         }
-
-        let mut splits = Vec::with_capacity(uses.len());
-        for use_id in &uses {
+        // A shared pcurve must keep its complete original record. Each
+        // such occurrence therefore needs two new slots instead of one.
+        let shared = uses
+            .iter()
+            .filter(|id| {
+                let slot = self.data.edge_uses[id.index()].pcurve;
+                pcurve_use_counts[slot.index()] > 1
+            })
+            .count();
+        let additional = uses
+            .len()
+            .checked_add(shared)
+            .ok_or(GeometryError::Numeric(hyperreal::Problem::OutOfRange))?;
+        let mut pcurves = copy_for_extension(&self.data.pcurves, additional)?;
+        let mut edge_uses = copy_for_extension(&self.data.edge_uses, uses.len())?;
+        let mut split_uses = reserved_geometry_buffer(uses.len())?;
+        for use_id in uses {
             let edge_use = self
                 .edge_use(*use_id)
                 .expect("validated edge-use adjacency");
@@ -106,81 +119,43 @@ impl ArenaModel {
                     let parameter = parameter
                         .try_real()
                         .ok_or(GeometryError::UnrepresentableParameter)?;
-                    if let Some((_, contact)) = retained_contact
+                    let arc = pcurve
+                        .circular_arc()
+                        .ok_or(GeometryError::UnsupportedPcurveContour)?;
+                    let (start, end) = match edge_use.direction {
+                        Direction::Forward => (
+                            edge.domain.represented_start()?,
+                            edge.domain.represented_end()?,
+                        ),
+                        Direction::Reversed => (
+                            edge.domain.represented_end()?,
+                            edge.domain.represented_start()?,
+                        ),
+                    };
+                    let fraction =
+                        ((parameter - start) / (end - start)).map_err(GeometryError::Numeric)?;
+                    let fragments = if let Some((_, contact)) = retained_contact
                         .as_ref()
                         .filter(|(retained_use, _)| retained_use == use_id)
                     {
-                        let arc = pcurve
-                            .circular_arc()
-                            .ok_or(GeometryError::UnsupportedPcurveContour)?;
-                        let (start, end) = match edge_use.direction {
-                            Direction::Forward => (
-                                edge.domain.represented_start()?,
-                                edge.domain.represented_end()?,
-                            ),
-                            Direction::Reversed => (
-                                edge.domain.represented_end()?,
-                                edge.domain.represented_start()?,
-                            ),
-                        };
-                        let fraction = ((parameter - start) / (end - start))
-                            .map_err(GeometryError::Numeric)?;
-                        let (first, second) = match crate::error::classified(
-                            arc.split_at_retained_sweep_point(
-                                &fraction,
-                                contact
-                                    .pcurve_point()
-                                    .coordinates()
-                                    .cloned()
-                                    .ok_or(GeometryError::UnsupportedPcurveContour)?,
-                            ),
-                        )
-                        .map_err(GeometryError::from)?
-                        {
-                            Classification::Decided(fragments) => fragments,
-                            Classification::Uncertain(reason) => {
-                                return Err(
-                                    GeometryError::PlanarClassificationUnresolved(reason).into()
-                                );
-                            }
-                        };
-                        (
-                            Pcurve::new(Curve2::from(first)),
-                            Pcurve::new(Curve2::from(second)),
+                        arc.split_at_retained_sweep_point(
+                            &fraction,
+                            contact
+                                .pcurve_point()
+                                .coordinates()
+                                .cloned()
+                                .ok_or(GeometryError::UnsupportedPcurveContour)?,
                         )
                     } else {
-                        let arc = pcurve
-                            .circular_arc()
-                            .ok_or(GeometryError::UnsupportedPcurveContour)?;
-                        let (start, end) = match edge_use.direction {
-                            Direction::Forward => (
-                                edge.domain.represented_start()?,
-                                edge.domain.represented_end()?,
-                            ),
-                            Direction::Reversed => (
-                                edge.domain.represented_end()?,
-                                edge.domain.represented_start()?,
-                            ),
-                        };
-                        let fraction = ((parameter - start) / (end - start))
-                            .map_err(GeometryError::Numeric)?;
-                        let (first, second) =
-                            match crate::error::classified(arc.split_at_sweep_fraction(&fraction))
-                                .map_err(GeometryError::from)?
-                            {
-                                Classification::Decided(fragments) => fragments,
-                                Classification::Uncertain(reason) => {
-                                    return Err(GeometryError::PlanarClassificationUnresolved(
-                                        reason,
-                                    )
-                                    .into());
-                                }
-                            };
-                        (
-                            Pcurve::new(Curve2::from(first)),
-                            Pcurve::new(Curve2::from(second)),
-                        )
-                    }
+                        arc.split_at_sweep_fraction(&fraction)
+                    };
+                    let (first, second) = resolve_planar_classification(
+                        crate::error::classified(fragments).map_err(GeometryError::from)?,
+                    )?;
+                    (
+                        Pcurve::new(Curve2::from(first)),
+                        Pcurve::new(Curve2::from(second)),
+                    )
                 }
                 ParameterCorrespondence::Affine { .. }
                 | ParameterCorrespondence::Coordinate { .. } => {
@@ -219,23 +194,42 @@ impl ArenaModel {
                 second_half_domain,
                 edge_use.direction,
             )?;
-            splits.push(UseSplit {
-                use_id: *use_id,
-                original_pcurve: edge_use.pcurve,
-                first_pcurve,
-                second_pcurve,
-                first_edge,
-                second_edge,
+            let first_pcurve_id = if pcurve_use_counts[edge_use.pcurve.index()] == 1 {
+                pcurves[edge_use.pcurve.index()] = first_pcurve;
+                edge_use.pcurve
+            } else {
+                let id = PcurveId::from_index(pcurves.len())
+                    .ok_or(BuildError::CapacityExceeded(EntityKind::Pcurve))?;
+                pcurves.push(first_pcurve);
+                id
+            };
+            let second_pcurve_id = PcurveId::from_index(pcurves.len())
+                .ok_or(BuildError::CapacityExceeded(EntityKind::Pcurve))?;
+            pcurves.push(second_pcurve);
+            edge_uses[use_id.index()] = EdgeUse {
+                edge: first_edge,
                 direction: edge_use.direction,
-                first_correspondence,
-                second_correspondence,
+                pcurve: first_pcurve_id,
+                parameter_correspondence: first_correspondence,
+                image_certificate: true,
+            };
+            let continuation = EdgeUseId::from_index(edge_uses.len())
+                .ok_or(BuildError::CapacityExceeded(EntityKind::EdgeUse))?;
+            edge_uses.push(EdgeUse {
+                edge: second_edge,
+                direction: edge_use.direction,
+                pcurve: second_pcurve_id,
+                parameter_correspondence: second_correspondence,
+                image_certificate: true,
             });
+            split_uses.push((*use_id, continuation));
         }
 
-        let mut staged = self.clone();
-        let data = Arc::make_mut(&mut staged.data);
-        data.vertices.push(Vertex { point: split_point });
-        data.edges[edge_id.index()] = Edge {
+        drop(pcurve_use_counts);
+        let mut vertices = copy_for_extension(&self.data.vertices, 1)?;
+        let mut edges = copy_for_extension(&self.data.edges, 1)?;
+        vertices.push(Vertex { point: split_point });
+        edges[edge_id.index()] = Edge {
             start: edge.start,
             end: vertex,
             curve: edge.curve,
@@ -245,7 +239,7 @@ impl ArenaModel {
             // certified boundary-contact evidence.
             endpoint_certificate: true,
         };
-        data.edges.push(Edge {
+        edges.push(Edge {
             start: vertex,
             end: edge.end,
             curve: edge.curve,
@@ -253,64 +247,44 @@ impl ArenaModel {
             endpoint_certificate: true,
         });
 
-        let mut pcurve_use_counts = vec![0_usize; data.pcurves.len()];
-        for edge_use in &data.edge_uses {
-            pcurve_use_counts[edge_use.pcurve.index()] += 1;
-        }
-        let mut split_uses = Vec::with_capacity(splits.len());
-        for split in splits {
-            let first_pcurve_id = if pcurve_use_counts[split.original_pcurve.index()] == 1 {
-                data.pcurves[split.original_pcurve.index()] = split.first_pcurve;
-                split.original_pcurve
+        // The source owns one wire per use. Several occurrences on
+        // the same wire update the same staged cycle. Inserting directly
+        // after each source use preserves traversal even in reverse.
+        let mut replacements: Vec<(WireId, Wire)> = reserved_geometry_buffer(uses.len())?;
+        for &(source, continuation) in &split_uses {
+            let owner = self.wire_of_edge_use(source).expect("validated use owner");
+            let wire = if let Some((_, wire)) = replacements.iter_mut().find(|(id, _)| *id == owner)
+            {
+                wire
             } else {
-                let id = PcurveId::from_index(data.pcurves.len())
-                    .ok_or(BuildError::CapacityExceeded(EntityKind::Pcurve))?;
-                data.pcurves.push(split.first_pcurve);
-                id
+                let original = self.wire(owner).expect("validated wire");
+                replacements.push((
+                    owner,
+                    Wire {
+                        edge_uses: copy_for_extension(original.edge_uses(), 1)?,
+                        // Exact restrictions preserve wire simplicity,
+                        // orientation and nesting, including selected endpoints.
+                        simplicity_certificate: true,
+                    },
+                ));
+                &mut replacements.last_mut().expect("just inserted").1
             };
-            let second_pcurve_id = PcurveId::from_index(data.pcurves.len())
-                .ok_or(BuildError::CapacityExceeded(EntityKind::Pcurve))?;
-            data.pcurves.push(split.second_pcurve);
-            data.edge_uses[split.use_id.index()] = EdgeUse {
-                edge: split.first_edge,
-                direction: split.direction,
-                pcurve: first_pcurve_id,
-                parameter_correspondence: split.first_correspondence,
-                image_certificate: true,
-            };
-            let continuation = EdgeUseId::from_index(data.edge_uses.len())
-                .ok_or(BuildError::CapacityExceeded(EntityKind::EdgeUse))?;
-            data.edge_uses.push(EdgeUse {
-                edge: split.second_edge,
-                direction: split.direction,
-                pcurve: second_pcurve_id,
-                parameter_correspondence: split.second_correspondence,
-                image_certificate: true,
-            });
-            split_uses.push((split.use_id, continuation));
+            let position = wire
+                .edge_uses
+                .iter()
+                .position(|id| *id == source)
+                .expect("validated occurrence");
+            reserve_geometry_slot(&mut wire.edge_uses)?;
+            wire.edge_uses.insert(position + 1, continuation);
         }
-        for wire in &mut data.wires {
-            let mut expanded = Vec::with_capacity(wire.edge_uses.len() + split_uses.len());
-            for edge_use in &wire.edge_uses {
-                expanded.push(*edge_use);
-                if let Some((_, continuation)) =
-                    split_uses.iter().find(|(source, _)| source == edge_use)
-                {
-                    expanded.push(*continuation);
-                }
-            }
-            if expanded.len() != wire.edge_uses.len() {
-                // Exact subdivision partitions each old directed pcurve into
-                // two consecutive restrictions with the same complete image.
-                // Simplicity, orientation and nesting therefore remain proved
-                // by the validated source wire, without scalar endpoint views.
-                wire.simplicity_certificate = true;
-            }
-            wire.edge_uses = expanded;
-        }
-        reset_model_caches(data);
-        let validated = staged
-            .revalidated()
+        let validated = self
+            .replay_subdivision(transfer::EdgeRecords {
+                vertices: &vertices,
+                pcurves: &pcurves,
+                edges: &edges,
+                edge_uses: &edge_uses,
+                replacements: &replacements,
+            })
             .map_err(TopologyEditError::Validation)?;
         Ok((
             validated,
@@ -411,5 +385,228 @@ mod retained_contact_tests {
                 .unwrap()
         );
         assert_eq!(replay.to_json().unwrap(), text);
+    }
+}
+
+/// Refuse one split buffer through the public edge reference. Every
+/// failure must preserve the source revision for the same exact retry.
+#[cfg(test)]
+#[test]
+fn edge_split_storage_retry() {
+    use crate::reservation::with_refused_reservation;
+    let cube = crate::builder::cuboid(Point3::origin(), Point3::new(2.into(), 3.into(), 4.into()))
+        .unwrap();
+    let model = cube.model();
+    let before = model.to_json().unwrap();
+    let edge = model.edges().next().unwrap();
+    let half = (Real::one() / Real::from(2)).unwrap();
+    let split = || edge.split(half.clone().into());
+    let exhausted = |result| {
+        assert!(matches!(
+            result,
+            Err(TopologyEditError::Geometry(GeometryError::Numeric(
+                hyperreal::Problem::Exhausted
+            )))
+        ));
+        assert_eq!(model.to_json().unwrap(), before);
+    };
+    exhausted(with_refused_reservation::<Vertex, _>(0, split));
+    exhausted(with_refused_reservation::<Edge, _>(0, split));
+    exhausted(with_refused_reservation::<usize, _>(0, split));
+    exhausted(with_refused_reservation::<Pcurve, _>(0, split));
+    exhausted(with_refused_reservation::<EdgeUse, _>(0, split));
+    exhausted(with_refused_reservation::<(EdgeUseId, EdgeUseId), _>(
+        0, split,
+    ));
+    exhausted(with_refused_reservation::<(WireId, Wire), _>(0, split));
+    for skip in 0..2 {
+        exhausted(with_refused_reservation::<EdgeUseId, _>(skip, split));
+    }
+    let change = split().unwrap();
+    let details = change.details();
+    assert!(change.source_model().same_revision(model));
+    assert_eq!(details.edge_uses().len(), 2);
+    let expected = edge.curve().geometry().point_at(&half.into()).unwrap();
+    assert!(details.vertex().point().coincides_with(&expected).unwrap());
+    for (old, (first, second)) in edge.uses().zip(details.edge_uses()) {
+        assert_eq!(old.index(), first.index());
+        assert_eq!(first.direction(), old.direction());
+        assert_eq!(second.direction(), old.direction());
+        assert_eq!(first.wire(), second.wire());
+        assert_eq!(first.pcurve().index(), old.pcurve().index());
+        let halves = match old.direction() {
+            Direction::Forward => [details.first(), details.second()],
+            Direction::Reversed => [details.second(), details.first()],
+        };
+        assert_eq!([first.edge(), second.edge()], halves);
+        let cycle = first.wire().edge_uses().collect::<Vec<_>>();
+        assert!(cycle.windows(2).any(|pair| pair == [first, second]));
+    }
+    assert_eq!(model.to_json().unwrap(), before);
+    let archive = change.model().to_json().unwrap();
+    let cold = crate::RawModel::from_json(&archive, &crate::ArchiveLimits::default())
+        .unwrap()
+        .validate()
+        .unwrap();
+    assert_eq!(cold.to_json().unwrap(), archive);
+    assert_eq!(
+        cold.solids().next().unwrap().volume().unwrap(),
+        Real::from(24)
+    );
+    let next = cold
+        .edges()
+        .next()
+        .unwrap()
+        .split((Real::one() / Real::from(4)).unwrap().into())
+        .unwrap();
+    assert_eq!(next.details().edge_uses().len(), 2);
+    assert_eq!(
+        next.model().solids().next().unwrap().volume().unwrap(),
+        Real::from(24)
+    );
+}
+
+/// Sharing an identical chart across two independent cubes must keep
+/// the other cube's use and the original full pcurve intact.
+#[cfg(test)]
+#[test]
+fn edge_split_shared_pcurve() {
+    let (cube, _) =
+        crate::construction::cuboid(Point3::origin(), Point3::new(2.into(), 3.into(), 4.into()))
+            .unwrap();
+    let mut builder = ArenaModelBuilder::new();
+    cube.append_to_builder(&mut builder).unwrap();
+    cube.append_to_builder(&mut builder).unwrap();
+    let edge = cube.edges().next().unwrap().0;
+    let usage = cube.uses_of_edge(edge).unwrap()[0];
+    let shared = cube.edge_use(usage).unwrap().pcurve();
+    let other = EdgeUseId::from_index(usage.index() + cube.counts().edge_uses).unwrap();
+    builder.edge_uses[other.index()].pcurve = shared;
+    let model = builder
+        .finish()
+        .unwrap()
+        .to_raw()
+        .unwrap()
+        .validate()
+        .unwrap();
+    let half = Parameter::from_real((Real::one() / Real::from(2)).unwrap());
+    let (result, split) = model.split_edge(edge, half).unwrap();
+    assert_eq!(result.counts().pcurves, model.counts().pcurves + 3);
+    assert_eq!(split.edge_uses[0].0, usage);
+    assert_ne!(result.edge_use(usage).unwrap().pcurve(), shared);
+    assert_eq!(result.edge_use(other).unwrap().pcurve(), shared);
+    for (id, wire) in model.wires() {
+        if !wire
+            .edge_uses()
+            .iter()
+            .any(|&u| model.edge_use(u).unwrap().edge() == edge)
+        {
+            assert_eq!(wire.edge_uses(), result.wire(id).unwrap().edge_uses());
+        }
+    }
+    let replay = result.to_raw().unwrap().validate().unwrap();
+    assert_eq!(replay.to_json().unwrap(), result.to_json().unwrap());
+    for (id, _) in replay.solids() {
+        assert_eq!(replay.solid_volume(id).unwrap(), Real::from(24));
+    }
+}
+
+/// An unattached edge has no wire or pcurve to subdivide. Its two
+/// canonical pieces still retain the original spatial parameter.
+#[cfg(test)]
+#[test]
+fn edge_split_free_curve() {
+    let mut builder = ArenaModelBuilder::new();
+    let a = Point3::origin();
+    let b = Point3::new(2.into(), 0.into(), 0.into());
+    let start = builder.vertex(a.clone().into()).unwrap();
+    let end = builder.vertex(b.clone().into()).unwrap();
+    let line = Curve3::line(a, b).unwrap();
+    let domain = line.domain().clone();
+    let curve = builder.curve(line).unwrap();
+    let edge = builder.edge(start, end, curve, domain).unwrap();
+    let model = builder.finish().unwrap();
+    for t in [-1, 0, 1, 2] {
+        assert!(matches!(
+            model.split_edge(edge, Real::from(t).into()),
+            Err(TopologyEditError::Geometry(
+                GeometryError::InvalidParameterDomain
+            ))
+        ));
+    }
+    let (output, details) = model
+        .split_edge(edge, (Real::one() / Real::from(2)).unwrap().into())
+        .unwrap();
+    assert!(details.edge_uses.is_empty());
+    for piece in [details.first, details.second] {
+        assert_eq!(output.edge(piece).unwrap().curve(), curve);
+        assert!(output.uses_of_edge(piece).unwrap().is_empty());
+    }
+    assert_eq!(
+        output
+            .vertex(details.vertex)
+            .unwrap()
+            .point()
+            .try_coordinates(),
+        Some(&Point3::new(1.into(), 0.into(), 0.into()))
+    );
+    assert!(matches!(
+        copy_for_extension(&[edge], usize::MAX),
+        Err(GeometryError::Numeric(hyperreal::Problem::OutOfRange))
+    ));
+}
+
+/// Count strict rational and certified ordering decisions during a warm
+/// public split. The cylinder exercises the angular chart on its cap.
+#[cfg(all(test, feature = "dispatch-trace"))]
+#[test]
+fn edge_split_dispatch() {
+    use hypercurve::PredicatePolicy;
+    use hyperreal::dispatch_trace;
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        hypercurve::evaluate_under(policy, || {
+            for (body, t, rational, certified) in [
+                (
+                    crate::builder::cuboid(
+                        Point3::origin(),
+                        Point3::new(2.into(), 3.into(), 4.into()),
+                    )
+                    .unwrap(),
+                    (Real::one() / Real::from(2)).unwrap(),
+                    224,
+                    0,
+                ),
+                (
+                    crate::builder::cylinder(2.into(), 3.into()).unwrap(),
+                    (Real::pi() / Real::from(4)).unwrap(),
+                    151,
+                    101,
+                ),
+                (
+                    crate::builder::torus(3.into(), 1.into()).unwrap(),
+                    (Real::pi() / Real::from(4)).unwrap(),
+                    214,
+                    483,
+                ),
+            ] {
+                let edge = body.model().edges().next().unwrap();
+                let run = || edge.split(t.clone().into()).unwrap();
+                let _warm = run();
+                dispatch_trace::reset();
+                let split = dispatch_trace::with_recording(run);
+                let trace = dispatch_trace::take_trace();
+                assert_eq!(split.details().edge_uses().len(), 2);
+                assert_eq!(
+                    trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                    rational
+                );
+                assert_eq!(
+                    trace.path_count("hyperlimit", "compare_reals", "certified-real-ordering"),
+                    certified
+                );
+            }
+        })
+        .certified()
+        .unwrap();
     }
 }

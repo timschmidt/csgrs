@@ -1059,6 +1059,11 @@ impl EdgeRef<'_> {
     /// Split at a strictly interior parameter and update every incident wire.
     /// Endpoints and out-of-range parameters give an invalid parameter domain.
     /// Exact comparison, pcurve subdivision or validation can also fail.
+    /// A refused subdivision buffer for records, chart counts, incident
+    /// wires or continuation pairs returns [`TopologyEditError::Geometry`]
+    /// with numeric exhaustion. The original revision remains available
+    /// for retry. Record cloning, scalar arithmetic and builder validation
+    /// can allocate separately.
     pub fn split(self, parameter: Parameter) -> Result<EdgeSplit, TopologyEditError> {
         let (model, data) = self.model.inner.split_edge(self.id, parameter)?;
         Ok(EdgeSplit::from_parts(self.model, model, data))

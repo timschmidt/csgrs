@@ -14,6 +14,34 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Edge subdivision storage (22 December 2026)
+
+Keep [checked subdivision](rustdoc-audit.md#edge-subdivision-storage-22-december-2026).
+The split stages four record families and the affected cycles,
+preserving the original slots and directed uses through full replay.
+Each row reports reductions per completed split. The final columns
+show median elapsed changes in percent under STRICT and APPROXIMATE_512.
+
+| Fixture | Fewer requests | Fewer requested bytes | Lower peak net bytes | STRICT | APPROXIMATE_512 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Cuboid | 64 | 20,625 | 14,257 | −10.05 | −20.99 |
+| Cylinder | 64 | 20,601 | 14,233 | −4.40 | −4.12 |
+| Torus | 112 | 41,601 | 26,241 | −1.92 | −1.25 |
+
+First and second calls agreed on the reductions with unchanged
+retained net growth. Volumes, serialized models and warm dispatch
+traces matched on both policies. Sixteen alternating pairs on CPU 17
+gave 256 timings per policy and fixture during other checks. These
+samples establish no general speed bound. A sphere and box partition
+saved 134 requests and 42,882 bytes with unchanged peak and retained
+growth. The contained NURBS prism stitching measurements matched.
+
+The development split executable shrank by 39,744 bytes. Partition,
+stitch, graph and contact executables grew by 5,128, 5,112, 824 and
+464 bytes respectively. Shipped size, stack and RSS remain unmeasured.
+Revisit the sparse wire search on high incidence sheets and measure
+the remaining record copies and builder replay independently.
+
 ### Retraced edge visits (22 December 2026)
 
 Keep [complete visit checks](rustdoc-audit.md#retraced-edge-visits-22-december-2026)

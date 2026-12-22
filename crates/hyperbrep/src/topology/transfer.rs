@@ -3,7 +3,49 @@
 use super::*;
 use std::ops::Index;
 
+/// Record families that an exact edge subdivision can change. All
+/// other records and solid certificates come from the source revision.
+/// The four slices include original slots and any appended records.
+pub(super) struct EdgeRecords<'a> {
+    /// Vertex positions including any newly selected split point.
+    pub(super) vertices: &'a [Vertex],
+    /// Face-local restrictions, retaining shared source slots.
+    pub(super) pcurves: &'a [Pcurve],
+    /// Canonical edges in stable slot order.
+    pub(super) edges: &'a [Edge],
+    /// Directed uses with their current parameter correspondences.
+    pub(super) edge_uses: &'a [EdgeUse],
+    /// At most one replacement per changed wire. Other cycles are borrowed.
+    pub(super) replacements: &'a [(WireId, Wire)],
+}
+
 impl ArenaModel {
+    /// Borrow the original incidence for ordinary transfers.
+    fn edge_records(&self) -> EdgeRecords<'_> {
+        EdgeRecords {
+            vertices: &self.data.vertices,
+            pcurves: &self.data.pcurves,
+            edges: &self.data.edges,
+            edge_uses: &self.data.edge_uses,
+            replacements: &[],
+        }
+    }
+
+    /// Replay all records with exact subdivisions of existing directed
+    /// uses. The caller must preserve oriented boundary images and all
+    /// original slots so the source solid proofs still apply. Rebuild
+    /// reverse incidence and caches in the new arena. Discard the builder
+    /// on a failed transfer or validation.
+    pub(super) fn replay_subdivision(
+        &self,
+        records: EdgeRecords<'_>,
+    ) -> Result<Self, ValidationReport> {
+        let mut builder = ArenaModelBuilder::new();
+        self.append_records(&mut builder, None, records)
+            .map_err(single_validation_error)?;
+        builder.finish()
+    }
+
     /// Copy every record, including free geometry and sheet shells. Return
     /// destination solid IDs in source arena order. A build error can leave
     /// earlier records staged in the destination builder.
@@ -12,7 +54,7 @@ impl ArenaModel {
         builder: &mut ArenaModelBuilder,
     ) -> Result<Vec<SolidId>, BuildError> {
         Ok(self
-            .append_records(builder, None)?
+            .append_records(builder, None, self.edge_records())?
             .0
             .into_iter()
             .flatten()
@@ -27,20 +69,23 @@ impl ArenaModel {
         solids: &[SolidId],
     ) -> Result<Vec<SolidId>, BuildError> {
         let selection = Selection::for_solids(self, solids)?;
-        let mapped = self.append_records(builder, Some(&selection))?;
+        let mapped = self.append_records(builder, Some(&selection), self.edge_records())?;
         Ok(solids.iter().map(|id| mapped[id.index()]).collect())
     }
 
     /// Copy selected records in dependency order, relocating each reference to
     /// the new arena. Reuse still-valid local and solid certificates. The
-    /// selection, when supplied, must include every referenced dependency.
+    /// selection, when supplied, must include every referenced dependency
+    /// and use the original records. A subdivision always transfers the
+    /// full arena and substitutes only the affected wire cycles.
     fn append_records(
         &self,
         builder: &mut ArenaModelBuilder,
         selection: Option<&Selection>,
+        records: EdgeRecords<'_>,
     ) -> Result<Mapped<SolidId>, BuildError> {
         let vertices = copy_records(
-            &self.data.vertices,
+            records.vertices,
             selection.map(|s| s.vertices.as_slice()),
             |vertex| builder.vertex(vertex.point.clone()),
         )?;
@@ -50,7 +95,7 @@ impl ArenaModel {
             |curve| builder.curve(curve.clone()),
         )?;
         let pcurves = copy_records(
-            &self.data.pcurves,
+            records.pcurves,
             selection.map(|s| s.pcurves.as_slice()),
             |pcurve| builder.pcurve(pcurve.clone()),
         )?;
@@ -60,7 +105,7 @@ impl ArenaModel {
             |surface| builder.surface(surface.clone()),
         )?;
         let edges = copy_records(
-            &self.data.edges,
+            records.edges,
             selection.map(|s| s.edges.as_slice()),
             |edge| {
                 builder.edge_with_endpoint_certificate(
@@ -73,7 +118,7 @@ impl ArenaModel {
             },
         )?;
         let edge_uses = copy_records(
-            &self.data.edge_uses,
+            records.edge_uses,
             selection.map(|s| s.edge_uses.as_slice()),
             |edge_use| {
                 builder.edge_use_with_image_certificate(
@@ -85,10 +130,15 @@ impl ArenaModel {
                 )
             },
         )?;
-        let wires = copy_records(
+        let wires = copy_records_indexed(
             &self.data.wires,
             selection.map(|s| s.wires.as_slice()),
-            |wire| {
+            |index, original| {
+                let wire = records
+                    .replacements
+                    .iter()
+                    .find(|(id, _)| id.index() == index)
+                    .map_or(original, |(_, replacement)| replacement);
                 builder.wire_with_simplicity_certificate(
                     wire.edge_uses
                         .iter()
