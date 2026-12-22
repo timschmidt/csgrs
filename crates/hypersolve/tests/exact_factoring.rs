@@ -622,6 +622,12 @@ fn linear_root_resultant_matches_the_homogenized_constraint() {
         let (c, l) = (eval2(&constant, s, t), eval2(&linear, s, t));
         -(&c * &c * &c) - r(2) * &l * &l * &l
     });
+    // At (2,0) the eliminated equation is 1 + 0*x = 0. A zero
+    // leading coefficient in the defining constraint makes the padded
+    // resultant vanish here even though there is no common affine root.
+    assert_equal(&eval2(&resultant, &r(2), &r(0)), &r(2));
+    let padded = bivariate_linear_root_resultant(&constant, &linear, &[r(-3), r(5), r(0)]).unwrap();
+    assert_zero(&eval2(&padded, &r(2), &r(0)));
     assert!(bivariate_linear_root_resultant(&constant, &linear, &[r(3)]).is_none());
     assert!(bivariate_linear_root_resultant(&constant, &linear, &[]).is_none());
 }
@@ -682,6 +688,42 @@ fn univariate_reparameterization_division_and_bernstein_conversion() {
             + r(2) * &controls[1] * t * &complement
             + &controls[2] * t * t
     });
+}
+
+/// An undersized destination is untouched. A larger one retains its
+/// suffix, even for a polynomial padded above its actual degree.
+#[test]
+fn linear_quotient_checks_storage_before_writing() {
+    let root = q(3, 2);
+    let dividend = [r(-3), r(2), r(0)];
+    let mut scratch = [r(7), r(8), r(9)];
+    for len in 0..2 {
+        assert!(write_linear_quotient(&dividend[..len], &root, &mut scratch).is_none());
+        assert!(write_linear_quotient(&dividend, &root, &mut scratch[..len]).is_none());
+        assert_eq!(scratch, [r(7), r(8), r(9)]);
+    }
+    let quotient = write_linear_quotient(&dividend, &root, &mut scratch).unwrap();
+    assert_eq!(quotient, [r(2), r(0)]);
+    assert_eq!(scratch[2], r(9));
+
+    // Even with a nonzero remainder the quotient is well-defined.
+    let quotient = write_linear_quotient(&[r(17), r(-3)], &root, &mut scratch).unwrap();
+    assert_eq!(quotient, [r(-3)]);
+    assert_eq!(scratch, [r(-3), r(0), r(9)]);
+}
+
+/// Divide x²−2 by x−√2 and feed the retained quotient into a
+/// second division by x+√2. Both operations use the same storage.
+#[test]
+fn linear_quotient_preserves_a_symbolic_root_and_reuses_storage() {
+    let root = r(2).sqrt().unwrap();
+    let mut scratch = [r(0), r(0)];
+    let result = write_linear_quotient(&[r(-2), r(0), r(1)], &root, &mut scratch).unwrap();
+    assert_zero(&(&result[0] - &root));
+    assert_equal(&result[1], &r(1));
+    let factor = [result[0].clone(), result[1].clone()];
+    let result = write_linear_quotient(&factor, &(-root), &mut scratch).unwrap();
+    assert_eq!(result, [r(1)]);
 }
 
 /// C_0 = 1 + 2a - a^2 b, C_1 = b + 3ab, C_2 = 4a^2, in coordinates (a, b).

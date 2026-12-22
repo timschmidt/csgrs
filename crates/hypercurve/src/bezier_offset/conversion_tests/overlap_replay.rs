@@ -231,6 +231,50 @@ fn reversed_parallel_range_keeps_certified_crossing() {
     }
 }
 
+/// The squared equation for (2t,1) on y=x has two linear factors.
+/// The authored quadratic keeps its zero leading terms in the eliminant.
+/// Leave the caller's previous contact kinds untouched through refusal.
+#[test]
+fn parallel_deflation_storage_refusal_keeps_contact_kinds() {
+    let parallel = QuadraticBezier2::new(pt!(0, 0), pt!(1, 0), pt!(2, 0))
+        .parallel_left(Real::one())
+        .unwrap();
+    let line = LineSeg2::try_new(pt!(0, 0), pt!(1, 1)).unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let mut kinds = vec![Some(BezierLineContactKind::Tangent)];
+        let query = |output: &mut Vec<_>| {
+            parallel.supporting_line_incidence_with_certified_contacts(
+                &line,
+                None,
+                None,
+                &[r!(1 / 2)],
+                &[],
+                false,
+                Some(output),
+                None,
+                None,
+                &policy,
+            )
+        };
+        // Deny the padded quotient, its copy for root isolation and
+        // the two-coefficient polynomial left after trimming.
+        for (size, skip) in [(6, 0), (6, 1), (2, 0)] {
+            let refused =
+                crate::storage::with_refused_workspace(size, skip, || query(&mut kinds)).unwrap();
+            assert!(matches!(
+                refused,
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            ));
+            assert_eq!(kinds, [Some(BezierLineContactKind::Tangent)]);
+        }
+        let BezierParallelIncidence2::Parameters(roots) = decided_ok(query(&mut kinds)) else {
+            panic!("one crossing")
+        };
+        assert_eq!(roots, [BezierParameter2::Exact(r!(1 / 2))]);
+        assert_eq!(kinds, [Some(BezierLineContactKind::Crossing)]);
+    }
+}
+
 /// Identity and order against a known scalar still consume the selected
 /// map. Enter a fresh operation for each query, including a forced strict pass.
 #[test]

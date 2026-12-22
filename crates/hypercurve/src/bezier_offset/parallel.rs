@@ -1,10 +1,10 @@
 //! Exact analytic parallel carrier: construction, evaluation, singularity analysis, incidence and pair intersections.
 
 use super::*;
+use crate::bezier_parameter::deflate_at_root;
 use crate::policy::{
     classification_after_work, decided_after_work, optional_predicate, optional_specialization,
 };
-use hypersolve::exact_factor::divide_by_linear_root;
 use hypersolve::exact_factor::polynomial_restrict_to_interval;
 
 mod circular_incidence;
@@ -3408,19 +3408,13 @@ impl BezierParallel2 {
                     continue;
                 }
                 for _ in previous_multiplicity..multiplicity {
-                    if eliminant.len() < 2 {
-                        return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
-                    }
-                    eliminant = divide_by_linear_root(&eliminant, parameter);
+                    eliminant = decided!(deflate_at_root(&eliminant, parameter), Ok);
                 }
                 certified_parameters[index].1 = multiplicity;
                 continue;
             }
             for _ in 0..multiplicity {
-                if eliminant.len() < 2 {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
-                }
-                eliminant = divide_by_linear_root(&eliminant, parameter);
+                eliminant = decided!(deflate_at_root(&eliminant, parameter), Ok);
             }
             certified_parameters.push((parameter, multiplicity));
         }
@@ -3434,7 +3428,19 @@ impl BezierParallel2 {
             }
         };
         let candidates = decided!(domain.finite_roots(&candidate_polynomial, policy)?, Ok);
-        let simple_roots = candidate_polynomial.simple_root_classifications(&candidates, policy)?;
+        // The batch cannot report uncertainty per root if it could
+        // not reserve the classification list. Preserve that refusal
+        // on the same channel as an individual blocked proof.
+        let simple_roots =
+            match candidate_polynomial.simple_root_classifications(&candidates, policy) {
+                Ok(roots) => roots,
+                Err(CurveError::UncertainFiniteCurveProjection { reason })
+                    if reason.is_resource_failure() =>
+                {
+                    return Ok(Classification::Uncertain(reason));
+                }
+                Err(error) => return Err(error),
+            };
         let candidate_derivative = polynomial_derivative(candidate_polynomial.coefficients());
         let mut retained = decided!(
             crate::storage::workspace(candidates.len().saturating_add(certified_parameters.len())),
@@ -4894,24 +4900,21 @@ impl BezierParallel2 {
             ))
         });
         if let Some((norm, ..)) = &rational_conjugate {
-            squared_relation = norm.clone();
+            squared_relation = decided!(crate::storage::copy(norm), Ok);
         }
         for parameter in certified_crossings {
-            if squared_relation.len() < 2 {
-                return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
-            }
-            squared_relation = divide_by_linear_root(&squared_relation, parameter);
+            squared_relation = decided!(deflate_at_root(&squared_relation, parameter), Ok);
         }
         for parameter in certified_tangencies {
             for _ in 0..2 {
-                if squared_relation.len() < 2 {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
-                }
-                squared_relation = divide_by_linear_root(&squared_relation, parameter);
+                squared_relation = decided!(deflate_at_root(&squared_relation, parameter), Ok);
             }
         }
         let squared_polynomial = decided!(
-            polynomial_from_coefficients(squared_relation.clone(), policy)?,
+            polynomial_from_coefficients(
+                decided!(crate::storage::copy(&squared_relation), Ok),
+                policy
+            )?,
             Ok
         );
         let retained_range_is_strictly_disjoint = match retained_range {

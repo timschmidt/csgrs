@@ -19,7 +19,7 @@ use crate::{
     Aabb2, BezierParameter2, BezierParameterPolynomial, Classification, CubicBezier2, CurveContext,
     CurveError, CurveResult, LineSeg2, LineSide, Point2, QuadraticBezier2, UncertaintyReason,
 };
-use hypersolve::exact_factor::{divide_by_linear_root, quadratic_bernstein_to_power};
+use hypersolve::exact_factor::{quadratic_bernstein_to_power, write_linear_quotient};
 
 /// Nine bisections give the cubic probe 511 distinct interior candidates.
 const DYADIC_CANDIDATE_DENOMINATOR: i32 = 512;
@@ -611,10 +611,11 @@ pub(crate) fn exact_quadratic_line_contact_relation_with_certified_crossing(
         // The fixed three-term basis retains a zero leading coefficient,
         // so synthetic division also covers a linear incidence equation.
         let coefficients = quadratic_bernstein_to_power(distances.each_ref());
-        let quotient = divide_by_linear_root(&coefficients, parameter);
-        let [constant, linear] = quotient.as_slice() else {
-            return Classification::Uncertain(UncertaintyReason::Unsupported);
-        };
+        let zero = Real::zero();
+        let mut quotient = [zero.clone(), zero];
+        write_linear_quotient(&coefficients, parameter, &mut quotient)
+            .expect("a quadratic has exactly two quotient coefficients");
+        let [constant, linear] = &quotient;
         let known = match BezierLineContact::with_crossing_direction(
             BezierParameter2::Exact(parameter.clone()),
             BezierLineContactKind::Crossing,

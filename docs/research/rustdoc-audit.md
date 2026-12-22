@@ -53374,6 +53374,117 @@ Local evidence branch `rustdoc-mixed-angle-projection-20261222` at
 `971afe5ec7b21f60f3305ee8b178f9d5d2573406` retains `docs/evidence/2026-12-22-mixed-angle-projection`
 (107 files, 1,920,501 bytes, digest `a4e1977a5b7df10186c7bb52dcd94a3ab2ffa67798a59d169155dbb0649e6a07`).
 
+## Linear quotient storage (22 December 2026)
+
+**Scope and witness.** Hypersolve owns synthetic division. Hypercurve
+owns the evidence for removing a root and the storage and work failures
+reported to its callers (P5, P6, P14, P20, P35, P37).
+Rechecked all of `crates/hypersolve/src/exact_factor.rs` and the
+division, restriction, resultant and lift checks in
+`crates/hypersolve/tests/exact_factoring.rs`. Clarified the kernel
+contracts for strict decisions, zero padding, bounded proposals,
+scratch state after failed growth, degree loss in resultants and
+factor verification. In particular, a padded resultant can vanish
+at a specialization whose linear equation is 1 = 0. The regression
+checks that specialization against a genuine quadratic constraint.
+
+On `7a713c157`, all ten curve call sites used an ordinary vector
+allocation to divide by a known linear factor. Four injected
+refusals missed the intended reservations. The exact recurrence
+is qₙ₋₁ = aₙ and qᵢ₋₁ = aᵢ + r qᵢ, in descending index order.
+The new `write_linear_quotient` checks the input and destination
+lengths before writing, returns the written prefix and leaves any
+suffix untouched. The constant coefficient affects only the
+remainder. Neither entry point certifies that r is a root.
+`divide_by_linear_root` retains its allocating signature and
+short-input panic and delegates the arithmetic. Tests cover short
+slices, a nonroot, a padded linear equation and successive divisions
+of x²−2 by the two conjugate linear factors.
+
+**Consumer review.** Followed the affected methods and consumers
+in `crates/hypercurve/src/bezier_parameter.rs`,
+`crates/hypercurve/src/bezier_topology.rs`,
+`crates/hypercurve/src/bezier_offset/parallel.rs` and
+`crates/hypercurve/src/bezier_offset/parallel/rational_kernel.rs`.
+Read the reservation and interruption helpers in
+`crates/hypercurve/src/storage.rs`. These are partial reviews of
+the curve implementation except for the storage helper file.
+
+Nine variable-length divisions now reserve all quotient slots and
+check the work scope on entry, after reservation and before publishing.
+The initial coefficient copies for interval isolation, represented
+multiplicity and crossing direction also reserve their slots.
+The fixed quadratic line calculation preserves the leading zero for
+a linear incidence equation. Its two local slots use one zero
+construction and a clone. The original dispatch assertion caught
+the extra construction in an intermediate version.
+
+The new tests deny each division of (2t−1)³ and cancel the last one,
+then verify odd parity and the positive residual. Denying the copy
+or an endpoint division of t²(2t−1) blocks the public result. A
+retry returns zero and one half in order. Check both predicate
+policies, the surviving contact kinds in
+`crates/hypercurve/src/bezier_offset/conversion_tests/overlap_replay.rs`
+and tangency in
+`crates/hypercurve/src/bezier_offset/parallel/circular_incidence_tests.rs`.
+
+The first injection sites followed mathematical degree. Reservation
+traces showed that the padded quadratic takes six slots for the line
+quotient and ten through seven for the circle. The line test now
+denies the quotient and its copy before testing trimmed isolation.
+The circle case raises the supplied order from two to four at the
+same parameter and requires a single tangent on retry. An existing
+inverse-chart test exposed a separate issue when a new reservation
+moved its failure into the per-root multiplicity batch. The batch
+has no vector in which to return individual refusals. The circle
+solver now carries that resource reason on the classification
+channel. The expanded test also denies ordering, retained roots and
+contact staging separately.
+
+The slot checks exclude allocation within exact scalars. Polynomial
+construction, unrelated copies, retained buffers and the cost of
+coefficient growth remain separate concerns. Work polls do not
+charge a total arithmetic or memory budget. No wire format changed.
+The [tradeoff record](feature-tradeoffs.md#linear-quotient-storage-22-december-2026)
+compares six endpoint multiplicities under both policies. The two
+builds agreed in all 48 runs on exact certainty, ordered serialized
+root values, parity, isolation trace, dispatch and heap counts.
+
+**Validation.** All-feature native builds passed 712 Hypersolve
+unit tests and 20 exact-factor integration tests. Hypercurve passed
+169 selected unit tests and 85 tests selected around storage and
+cancellation hooks. These groups overlap. Five Hypercurve integration
+harnesses passed 71 tests and the two crates passed 30 doctests.
+WASI passed 20 exact-factor tests and eight curve tests including
+both original dispatch and inverse-chart controls. Workspace formatting,
+affected all-feature Clippy for both libraries and tests, and diff
+checks passed. Full workflows were waived.
+
+All-feature public and private Rustdoc built with warnings denied.
+Checked 5,715 fields and links across 1,692 public pages. Ordinary
+HTML passed 2,004 public and 3,958 private derived-method checks.
+The library JSON inventories omitted 22 Hypersolve and 93 Hypercurve
+source files. Separate private test builds accounted for all of
+them. Neither configuration had missing authored descriptions in
+the item inventory. The test builds added four and three derived
+methods respectively. The same 199 and 110 compiler-generated
+`Eq::assert_fields_are_eq` methods lack inline prose in both
+hidden builds. Checked the supplementary notes against their
+individual targets. Expanded harnesses matched 712, 20 and 3,034
+documented tests.
+
+In the seven edited files, 757 of 764 parsed declarations have
+literal prose and seven modules have file-level documentation.
+The repository has 99,268 of 101,019 direct and 1,247 of 1,247
+block-local declarations documented literally. The same 1,748
+module declarations resolve to files with inner prose and three
+doctest modules include their package README. This automated
+inventory leaves the wider semantic and configuration review open.
+
+Local evidence branch `rustdoc-linear-quotient-storage-20261222` at
+`8f6b17e401ad5b6d2dd4c2feb9f329deacc022f8` retains `docs/evidence/2026-12-22-linear-quotient-storage`
+(115 files, 6,455,679 bytes, digest `d374bb3f15c35c5601a98eacb941e2e77fc9d0f9fa4466a80d96e7dfc41c6d0d`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -53736,8 +53847,11 @@ and the combined axis list of `crates/hypercurve/src/bezier_retained_measure.rs`
 Check the endpoint and replay buffers in
 `crates/hypercurve/src/rational_bezier_general/intersections.rs` when
 a retained circle meets a finite line.
-Review the temporary quotient in `crates/hypersolve/src/exact_factor.rs`
-for fallible storage across callers of `divide_by_linear_root`.
+Follow storage refusals from simple-root classification into retained
+circle and rational image intersections. Check the two retained
+lists after supporting-line deflation and the represented-root list
+in `crates/hypercurve/src/bezier_parameter.rs`. Check coefficient-grid
+and Taylor-fiber allocations in `crates/hypersolve/src/exact_factor.rs`.
 Check component replay for nonprojective correspondences and retraced
 line images. Trace optional endpoint
 tangency evidence after circle–parallel discovery in

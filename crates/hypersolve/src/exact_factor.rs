@@ -1,5 +1,13 @@
 //! Exact rational roots, bivariate square roots, bilinear factorizations and
 //! constraint resultants for parameter polynomials.
+//!
+//! Coefficients use ascending powers. Bivariate rows index powers of
+//! the first variable and entries within a row index the second. Lifts
+//! add an outer axis whose coefficients are these bivariate grids.
+//! Unless stated otherwise a failed search or undecided strict sign
+//! leaves the proposed identity open. Proposal counts bound only the
+//! indicated search loops. Exact scalar operations and ordinary vector
+//! allocations have no module-wide work or memory budget.
 
 use hyperreal::{Real, RealSign};
 use num::{BigInt, BigUint, Integer, One, Signed, ToPrimitive};
@@ -121,7 +129,10 @@ pub fn bivariate_exact_nonzero_metadata(
     }))
 }
 
-/// Adds one term to a partial exact bivariate square root.
+/// Subtract the square of the new term and twice its product with the
+/// previous root from the residual, then commit the term. The caller
+/// supplies rectangular grids large enough for every product. A failed
+/// slot or sign check may leave the scratch residual partly updated.
 #[cold]
 #[inline(never)]
 fn bivariate_square_root_add_term(
@@ -150,7 +161,13 @@ fn bivariate_square_root_add_term(
     Some(())
 }
 
-/// Recovers an exact bivariate square by descending lexicographic terms.
+/// Recover a polynomial square root with positive leading coefficient,
+/// returning the constant zero polynomial for zero input.
+///
+/// Each step cancels the leading residual term. Success requires the
+/// entire residual to vanish under strict sign checks. Odd degrees,
+/// failed scalar operations, unresolved signs or a refused coefficient
+/// grid can all return `None`. This is a sufficient square test.
 #[cold]
 #[inline(never)]
 pub fn bivariate_exact_square_root(
@@ -226,7 +243,9 @@ pub fn bivariate_exact_square_root(
         .then_some(root)
 }
 
-/// Evaluates an exact bivariate polynomial at two exact values.
+/// Evaluate each row at `second`, then combine the results by Horner
+/// evaluation at `first`. Empty rows and an empty grid contribute zero.
+/// The result is an exact scalar expression without a sign decision.
 #[cold]
 #[inline(never)]
 pub fn bivariate_evaluate_exact(
@@ -317,7 +336,9 @@ fn exact_rational_univariate_roots(mut polynomial: Vec<Real>) -> Option<Rational
     })
 }
 
-/// Returns one 3x3 minor of a 3x4 exact matrix.
+/// Return the determinant after deleting column `omitted` from a 3×4
+/// matrix. The column index must be in 0..4. The caller applies the
+/// alternating sign when constructing the right null vector.
 fn three_by_three_minor(rows: &[[Real; 4]; 3], omitted: usize) -> Real {
     let [first, second, third] = match omitted {
         0 => [1, 2, 3],
@@ -355,7 +376,10 @@ pub fn bivariate_trim_exact(mut polynomial: BivariatePolynomial) -> Option<Bivar
 
 /// Reconstructs the bilinear factor `u0+u1*y+x*(v0+v1*y)` from three exact
 /// specialized roots. Signed maximal minors give the one-dimensional nullspace;
-/// exact bivariate division remains the authority for the proposed factor.
+/// the caller must check the proposed factor by exact bivariate division.
+/// If no minor is proved nonzero, three provably equal roots still give
+/// the factor `x - roots[0]`. Otherwise a missing pivot, failed division
+/// or unproved dependence on x can prevent reconstruction.
 pub fn bivariate_bilinear_factor_from_roots(
     samples: [&Real; 3],
     roots: [&Real; 3],
@@ -446,7 +470,9 @@ fn bivariate_bilinear_factor_matches_roots_at_sample(
     }
 }
 
-/// Returns the exact content in the second parameter.
+/// Find a nonconstant common divisor of the nonzero coefficient rows
+/// in the second variable. Return `None` for zero input, constant
+/// content or a declined exact GCD.
 fn bivariate_second_parameter_content(polynomial: &BivariatePolynomial) -> Option<Vec<Real>> {
     let mut content: Option<Vec<Real>> = None;
     for row in &polynomial.coefficients {
@@ -473,7 +499,10 @@ fn bivariate_second_parameter_content(polynomial: &BivariatePolynomial) -> Optio
     content.filter(|content| content.len() > 1)
 }
 
-/// Multiplies factors by the retained second-parameter content.
+/// For a factor independent of the second variable, attach one linear
+/// factor at a time from rational roots of the quotient's row content.
+/// Return only products that divide the original polynomial exactly.
+/// Missing content, roots or proofs can leave the list empty.
 fn bivariate_attach_second_parameter_content(
     polynomial: &BivariatePolynomial,
     factor: &BivariatePolynomial,
@@ -613,7 +642,10 @@ fn bivariate_bilinear_coefficients(polynomial: &BivariatePolynomial) -> Option<[
     }))
 }
 
-/// Adds a scaled bivariate polynomial in place.
+/// Apply `target += scale * source`, padding both extents of the target
+/// with zeros to fit all stored powers. A refused reservation returns
+/// `None` before any scaled addition. The target may already have more
+/// zero padding or spare capacity, preserving its polynomial value.
 pub fn bivariate_add_scaled_assign(
     target: &mut BivariatePolynomial,
     source: &BivariatePolynomial,
@@ -650,8 +682,14 @@ pub fn bivariate_add_scaled_assign(
     Some(())
 }
 
-/// Returns `linear^degree * defining(-constant / linear)`, whose zero set is
-/// the resultant of the defining polynomial and `constant + axis * linear`.
+/// Evaluate the homogeneous resultant of `defining` and
+/// `constant + axis * linear` using the stored degree `n = len - 1`.
+///
+/// For nonzero `linear` this is `linear^n * defining(-constant / linear)`.
+/// At zero it is the leading coefficient times `(-constant)^n`. No
+/// division occurs. If both leading coefficients vanish, a zero can
+/// reflect degree loss. Check candidate roots in the original equations.
+/// Fewer than two defining entries or a failed grid operation gives `None`.
 pub fn bivariate_linear_root_resultant(
     constant: &BivariatePolynomial,
     linear: &BivariatePolynomial,
@@ -686,6 +724,11 @@ pub fn bivariate_linear_root_resultant(
 /// path's exact divisions. Selected circle-pair projections reach this case
 /// after eliminating their other quadratic source root, and their target-axis
 /// coefficients may already be large exact rationals.
+///
+/// Supply at most three stored rows and exactly three entries for
+/// `G`. Other shapes return `None`. Missing rows count as zero.
+/// The determinant retains the quadratic padding even when a leading
+/// coefficient vanishes. Its zeros require the original incidence checks.
 pub fn bivariate_quadratic_constraint_resultant(
     polynomial: &BivariatePolynomial,
     defining: &[Real],
@@ -721,7 +764,10 @@ pub fn bivariate_quadratic_constraint_resultant(
     ))
 }
 
-/// Reparameterizes a univariate polynomial from an interval onto the unit interval.
+/// Compose `p(start + (end - start) * u)` in ascending powers of `u`.
+/// The supplied order determines traversal. Equal endpoints yield a
+/// padded constant. The output preserves the input length, including
+/// empty input, and uses quadratic scalar work without a range check.
 pub fn polynomial_restrict_to_interval(
     coefficients: &[Real],
     start: &Real,
@@ -744,19 +790,54 @@ pub fn polynomial_restrict_to_interval(
     restricted
 }
 
-/// Divides by `x - root`, given that `root` is a root, by synthetic division.
-/// The caller establishes the zero remainder.
+/// Divide a polynomial by `x - root` and write the quotient in ascending
+/// powers into the first `coefficients.len() - 1` slots of `output`.
+///
+/// Supply coefficients in ascending powers. Returns the written prefix
+/// or `None` before any write if the input has fewer than two entries
+/// or the destination is too short. Extra output slots are untouched.
+/// Trailing zero coefficients keep their
+/// positions, including a zero leading term in a fixed-degree basis.
+///
+/// The recurrence is `q[n-1] = a[n]`, then `q[i-1] = a[i] + root*q[i]`.
+/// It never reads the constant term or tests the remainder. When removing
+/// a factor, the caller must supply evidence that the remainder vanishes.
+/// No coefficient vector is allocated here. Cloning the leading scalar
+/// and evaluating the products and sums may still allocate internally.
+pub fn write_linear_quotient<'a>(
+    coefficients: &[Real],
+    root: &Real,
+    output: &'a mut [Real],
+) -> Option<&'a mut [Real]> {
+    let [_, .., leading] = coefficients else {
+        return None;
+    };
+    let degree = coefficients.len() - 1;
+    let quotient = output.get_mut(..degree)?;
+    quotient[degree - 1] = leading.clone();
+    for index in (1..degree).rev() {
+        quotient[index - 1] = &coefficients[index] + root * &quotient[index];
+    }
+    Some(quotient)
+}
+
+/// Allocate the ascending quotient by `x - root` for a known root.
+///
+/// The caller establishes the zero remainder. This convenience function
+/// uses ordinary vector allocation. Use [`write_linear_quotient`] with
+/// fixed or fallibly reserved storage to control the quotient buffer.
 ///
 /// # Panics
 ///
 /// Panics if fewer than two ascending coefficients are supplied.
 pub fn divide_by_linear_root(coefficients: &[Real], root: &Real) -> Vec<Real> {
-    let degree = coefficients.len() - 1;
-    let mut quotient = vec![Real::zero(); degree];
-    quotient[degree - 1] = coefficients[degree].clone();
-    for index in (1..degree).rev() {
-        quotient[index - 1] = &coefficients[index] + root * &quotient[index];
-    }
+    assert!(
+        coefficients.len() >= 2,
+        "linear division requires at least two coefficients"
+    );
+    let mut quotient = vec![Real::zero(); coefficients.len() - 1];
+    write_linear_quotient(coefficients, root, &mut quotient)
+        .expect("one quotient slot per nonconstant coefficient");
     quotient
 }
 
@@ -794,7 +875,10 @@ fn positive_divisors(value: u64) -> Vec<u64> {
 }
 
 /// Returns one `(axis, retained)` bivariate coefficient slice at a fixed power
-/// of the other coefficient coordinate.
+/// of the other coefficient coordinate. Axis 0 selects rows and axis
+/// 1 selects columns. Missing coefficients contribute zero, even for
+/// a power beyond the degree. An invalid axis or no stored extent
+/// from which to derive the retained width gives `None`.
 pub fn trivariate_axis_lift_power_slice(
     coefficients: &[BivariatePolynomial],
     lift_coordinate: usize,
@@ -874,7 +958,11 @@ pub fn trivariate_axis_lift_degree(
 }
 
 /// Returns the constant or first-order Taylor slice after translating the lift
-/// coordinate by `anchor`. Only coordinates 0 and 1 select a coefficient axis.
+/// coordinate by `anchor`. For each outer power and retained power,
+/// evaluate the lift polynomial at the anchor, or its first derivative
+/// when `derivative` is true. Missing coefficients contribute zero.
+/// An axis outside 0 and 1, missing grid extents or a derivative power
+/// outside `i64` gives `None`.
 pub fn trivariate_axis_lift_taylor_slice(
     coefficients: &[BivariatePolynomial],
     lift_coordinate: usize,
@@ -944,6 +1032,9 @@ pub fn trivariate_axis_lift_taylor_slice(
 
 /// Probe a linear anchor factor against the Taylor slice. A certified nonzero
 /// ratio at a defined sample proposes a lift scale for subsequent exact division.
+/// Try retained coordinates 0, ±1, ±2 and ±3 in that order. Higher anchor
+/// rows must be certified zero. A failed product or lack of a usable sample
+/// returns `None` and does not exclude a lift at other coordinates.
 pub fn rational_multi_affine_lift_scale(
     first_taylor_slice: &BivariatePolynomial,
     anchor_factor: &BivariatePolynomial,
@@ -996,7 +1087,9 @@ pub fn rational_multi_affine_lift_scale(
 
 /// Construct the factor A + (l−anchor) scale T from two bilinear slices A and T.
 /// Return `None` for an invalid lift coordinate or a slice with higher terms
-/// that cannot be certified zero. Exact division verifies the proposed factor.
+/// that cannot be certified zero. The two returned grids multiply the
+/// outer powers zero and one. The caller verifies the proposed factor
+/// by exact division.
 pub fn rational_multi_affine_lift_factor_coefficients(
     anchor_factor: &BivariatePolynomial,
     top_factor: &BivariatePolynomial,
@@ -1033,7 +1126,9 @@ pub fn rational_multi_affine_lift_factor_coefficients(
 /// factors at two lift anchors and at the highest lift coefficient, then
 /// `s_b*B-s_a*A-(b-a)*s_t*T=0`. A right null vector with all three multipliers
 /// nonzero gives the exact lift scale `s_t/s_a`. Complete tensor division
-/// validates the assembled factor.
+/// by the caller validates the assembled factor. Return `None` if the
+/// slices cannot be certified bilinear or no usable scale is recovered,
+/// including underdetermined or undecided alignments.
 pub fn rational_multi_affine_lift_scale_from_anchor_pair(
     anchor_factor: &BivariatePolynomial,
     other_factor: &BivariatePolynomial,

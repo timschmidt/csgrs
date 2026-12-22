@@ -14,6 +14,34 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Linear quotient storage (22 December 2026)
+
+Keep [caller-provided storage for synthetic division](rustdoc-audit.md#linear-quotient-storage-22-december-2026).
+It lets the curve kernels report the refusal of a quotient buffer
+before publishing roots or contacts. The fixed quadratic line kernel
+uses two stack slots. Other kernels reserve each quotient separately.
+Compared with `7a713c157`, the Linux x86-64 development probe's text
+grew from 5,727,489 to 5,733,709 bytes (+6,220). The probe did not
+measure shipped images or completion times.
+
+For xⁿ(2x−1), isolate on [0,1] and classify both roots. On both
+policies the two builds matched on all four calls per n, including
+the first. Selected repeat measurements from the counting allocator
+follow. Requested bytes include growth through reallocation.
+
+| n | Allocations | Reallocations | Requested bytes | Peak additional live bytes |
+| --- | --- | --- | --- | --- |
+| 1 | 91 | 3 | 4,030 | 1,464 |
+| 8 | 127 | 3 | 9,814 | 1,464 |
+| 32 | 199 | 3 | 64,534 | 3,314 |
+
+The measured repeats retained 98 bytes with the result live and
+zero after dropping it. Construction, tracing and the lifetime of
+the input polynomial were outside these windows. Revisit reuse of
+the coefficient vector at the next release or when the polynomial
+storage contract changes. An in-place strategy would also need to
+account for capacity retained after repeated deflations.
+
 ### Mixed angle projection (22 December 2026)
 
 Keep [signed coordinate reuse](rustdoc-audit.md#mixed-angle-projection-22-december-2026).

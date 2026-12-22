@@ -41,15 +41,35 @@ use crate::classify::{
     classified_real_sign, compare_reals, in_closed_unit_interval, is_zero, real_sign,
 };
 use crate::{Classification, CurveContext, CurveError, CurveResult, UncertaintyReason};
-use hypersolve::exact_factor::divide_by_linear_root;
 use hypersolve::exact_factor::polynomial_restrict_to_interval;
 use hypersolve::exact_factor::quadratic_bernstein_to_power;
+use hypersolve::exact_factor::write_linear_quotient;
 use hypersolve::represented_root::scalar_in_open_interval;
 use hypersolve::work_budget::{self, WorkKind};
 
 mod represented_roots;
 use represented_roots::exact_low_degree_root_candidates;
 pub(crate) use represented_roots::selected_quadratic_scalar;
+
+/// Remove one certified linear factor from an ascending polynomial.
+/// The caller retains the root or contact evidence. A constant has no
+/// factor to remove. Reserve the complete quotient before doing arithmetic
+/// and poll for cancelled work before publishing it. This reservation
+/// covers the coefficient slots, excluding scalar internals.
+pub(crate) fn deflate_at_root(coefficients: &[Real], root: &Real) -> Classification<Vec<Real>> {
+    crate::policy::classify_with_work(|| {
+        if coefficients.len() < 2 {
+            return Classification::Uncertain(UncertaintyReason::Boundary);
+        }
+        let degree = coefficients.len() - 1;
+        let mut quotient = decided!(crate::storage::workspace(degree));
+        decided!(crate::policy::decided_after_work(()));
+        quotient.resize(degree, Real::zero());
+        write_linear_quotient(coefficients, root, &mut quotient)
+            .expect("one quotient slot per nonconstant coefficient");
+        Classification::Decided(quotient)
+    })
+}
 
 /// Power-basis polynomial used to define an algebraic Bezier parameter.
 ///
@@ -478,7 +498,7 @@ impl BezierParameterPolynomial {
             loop {
                 match real_sign(&self.evaluate(root), &strict) {
                     Some(RealSign::Zero) if self.degree() > 0 => {
-                        self.coefficients = divide_by_linear_root(&self.coefficients, root);
+                        self.coefficients = decided!(deflate_at_root(&self.coefficients, root), Ok);
                     }
                     Some(RealSign::Positive | RealSign::Negative) => break,
                     Some(RealSign::Zero) => {
@@ -679,7 +699,7 @@ impl BezierParameterPolynomial {
             None => return Ok(Classification::Uncertain(UncertaintyReason::Ordering)),
         }
         Ok(isolate_roots_in_interval(
-            self.coefficients.clone(),
+            decided!(crate::storage::copy(&self.coefficients), Ok),
             lower,
             upper,
             false,
@@ -713,6 +733,8 @@ impl BezierParameterPolynomial {
     /// Isolates every distinct root in `[0, 1]` and reports isolation work.
     /// A policy-qualified midpoint is a represented parameter under the
     /// enclosing observation. Its scalar alone cannot certify incidence.
+    /// Refusal of the input copy or a deflation buffer blocks isolation
+    /// with `StorageUnavailable`, even after earlier roots were found.
     pub fn isolate_unit_interval_roots_with_trace(
         &self,
     ) -> crate::ExactCurveResult<BezierRootIsolationResult2> {
@@ -734,7 +756,10 @@ impl BezierParameterPolynomial {
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierRootIsolationResult2>> {
         crate::policy::classify_result_with_work(|| {
-            isolate_unit_roots(self.coefficients.clone(), policy)
+            isolate_unit_roots(
+                decided!(crate::storage::copy(&self.coefficients), Ok),
+                policy,
+            )
         })
     }
 
@@ -859,6 +884,8 @@ impl BezierParameterPolynomial {
     /// are divided out exactly until the first nonzero residual is reached;
     /// isolated algebraic roots use the certified nonroot signs at the two
     /// isolator boundaries. No approximate root value is introduced.
+    /// For a represented root, refusal of the coefficient copy or any
+    /// quotient buffer blocks the decision with `StorageUnavailable`.
     pub fn changes_sign_at_root(
         &self,
         parameter: &BezierParameter2,
@@ -883,13 +910,13 @@ impl BezierParameterPolynomial {
     ) -> CurveResult<Classification<bool>> {
         match parameter {
             BezierParameter2::Exact(root) => {
-                let mut coefficients = self.coefficients.clone();
+                let mut coefficients = decided!(crate::storage::copy(&self.coefficients), Ok);
                 let mut multiplicity = 0_usize;
                 while coefficients.len() > 1 {
                     match real_sign(&Real::eval_poly(&coefficients, root), policy) {
                         Some(RealSign::Zero) => {
                             multiplicity += 1;
-                            coefficients = divide_by_linear_root(&coefficients, root);
+                            coefficients = decided!(deflate_at_root(&coefficients, root), Ok);
                         }
                         Some(RealSign::Positive | RealSign::Negative) => break,
                         None => {
@@ -1121,13 +1148,13 @@ impl BezierParameterPolynomial {
     ) -> CurveResult<Classification<Option<RealSign>>> {
         match parameter {
             BezierParameter2::Exact(root) => {
-                let mut coefficients = self.coefficients.clone();
+                let mut coefficients = decided!(crate::storage::copy(&self.coefficients), Ok);
                 let mut multiplicity = 0_usize;
                 let residual_sign = loop {
                     match real_sign(&Real::eval_poly(&coefficients, root), policy) {
                         Some(RealSign::Zero) if coefficients.len() > 1 => {
                             multiplicity += 1;
-                            coefficients = divide_by_linear_root(&coefficients, root);
+                            coefficients = decided!(deflate_at_root(&coefficients, root), Ok);
                         }
                         Some(sign @ (RealSign::Positive | RealSign::Negative)) => break sign,
                         Some(RealSign::Zero) => {
@@ -5566,7 +5593,7 @@ fn isolate_roots_in_interval(
             }
             match real_sign(&Real::eval_poly(&coefficients, &endpoint), policy) {
                 Some(RealSign::Zero) => {
-                    coefficients = divide_by_linear_root(&coefficients, &endpoint);
+                    coefficients = decided!(deflate_at_root(&coefficients, &endpoint), Ok);
                     found = true;
                 }
                 Some(_) => break,
@@ -5645,7 +5672,7 @@ fn isolate_roots_in_interval(
                     {
                         break;
                     }
-                    coefficients = divide_by_linear_root(&coefficients, &root);
+                    coefficients = decided!(deflate_at_root(&coefficients, &root), Ok);
                 }
             }
             Classification::Uncertain(reason) => {
@@ -7761,6 +7788,122 @@ mod conversion_tests {
                 );
             });
             simple();
+        }
+    }
+
+    /// For (2t−1)³, three divisions recover the residual. Refuse
+    /// the initial copy and each deflation separately. A retry still sees
+    /// an odd root with positive residual and the original polynomial.
+    #[test]
+    fn repeated_root_storage_refusal_keeps_multiplicity_and_direction() {
+        use crate::storage::with_refused_workspace;
+        let value = rational(1, 2);
+        let root = BezierParameter2::Exact(value.clone());
+        let cubic = polynomial(&[-1, 6, -12, 8]);
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let parity = || cubic.changes_sign_at_root_with_policy(&root, &policy);
+            let direction = || cubic.sign_after_crossing_root(&root, &policy);
+            let remove = || cubic.clone().without_roots_at(&[&value], &policy);
+            for size in 1..=4 {
+                assert_eq!(
+                    with_refused_workspace(size, 0, parity).unwrap(),
+                    Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                );
+                assert_eq!(
+                    with_refused_workspace(size, 0, direction).unwrap(),
+                    Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                );
+                if size < 4 {
+                    assert_eq!(
+                        with_refused_workspace(size, 0, remove).unwrap(),
+                        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                    );
+                }
+            }
+            // Cancel on the last division. There is no later sign test
+            // on this path to protect publication of the parity.
+            let token = crate::CancellationToken::new();
+            let report =
+                work_budget::with_cancellable_budget(crate::WorkBudget::UNLIMITED, &token, || {
+                    assert_eq!(
+                        crate::storage::interrupt_workspace(1, 0, Some(token.clone()), parity)
+                            .unwrap(),
+                        Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                    );
+                });
+            assert_eq!(report.result.unwrap_err().kind(), WorkKind::Cancellation);
+            assert_eq!(parity().unwrap(), Classification::Decided(true));
+            assert_eq!(
+                direction().unwrap(),
+                Classification::Decided(Some(RealSign::Positive))
+            );
+            assert_eq!(remove().unwrap(), Classification::Decided(polynomial(&[8])));
+        }
+        assert_eq!(cubic, polynomial(&[-1, 6, -12, 8]));
+    }
+
+    /// Deflating the double endpoint of t²(2t−1) must finish before
+    /// publishing any roots. Retry returns both distinct roots in order.
+    #[test]
+    fn endpoint_deflation_storage_refusal_blocks_partial_isolation() {
+        let source = polynomial(&[0, 0, -1, 2]);
+        for size in 2..=4 {
+            let error = crate::storage::with_refused_workspace(size, 0, || {
+                source.isolate_unit_interval_roots()
+            })
+            .unwrap_err();
+            assert!(matches!(error, crate::ExactCurveError::Blocked(b)
+                if b.reason() == UncertaintyReason::StorageUnavailable));
+        }
+        assert_eq!(
+            source.isolate_unit_interval_roots().unwrap(),
+            [
+                BezierParameter2::Exact(Real::zero()),
+                BezierParameter2::Exact(rational(1, 2))
+            ]
+        );
+    }
+
+    /// Deflate t², isolate the remaining root and consume both roots.
+    /// Storage admission must preserve the original exact predicate path.
+    #[cfg(feature = "dispatch-trace")]
+    #[test]
+    fn endpoint_deflation_preserves_predicate_counts() {
+        use hyperreal::dispatch_trace::{reset, take_trace, with_recording};
+        for policy in [
+            crate::PredicatePolicy::STRICT,
+            crate::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            let source = polynomial(&[0, 0, -1, 2]);
+            reset();
+            let output = with_recording(|| {
+                crate::evaluate_under(policy, || {
+                    let roots = source.isolate_unit_interval_roots_with_trace().unwrap();
+                    let parity = roots
+                        .roots()
+                        .iter()
+                        .map(|root| source.changes_sign_at_root(root).unwrap())
+                        .collect::<Vec<_>>();
+                    (roots, parity)
+                })
+            });
+            let trace = take_trace();
+            let (roots, parity) = output.certified().unwrap();
+            assert_eq!(parity, [false, true]);
+            assert_eq!(roots.trace().sturm_sequence_builds(), 2);
+            assert_eq!(roots.trace().interval_root_counts(), 3);
+            assert_eq!(
+                trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                10
+            );
+            assert_eq!(
+                trace.path_count(
+                    "hyperlimit",
+                    "resolve_real_sign_direct",
+                    "structural-real-facts"
+                ),
+                4
+            );
         }
     }
 

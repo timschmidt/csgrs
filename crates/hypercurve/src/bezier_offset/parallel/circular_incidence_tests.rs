@@ -84,16 +84,17 @@ fn circle_inverse_chart_preserves_refusal_and_retries() {
             cancelled.result.unwrap_err().kind(),
             crate::WorkKind::Cancellation
         );
-        // Squaring admits both y=15 and y=13. The first four slots
-        // order the two crossings of each sheet before side selection.
+        // Squaring admits both y=15 and y=13. Deflating the first
+        // represented crossing of these sheets needs four slots.
         assert_eq!(
             crate::storage::with_refused_workspace(4, 0, solve).unwrap(),
             Classification::Uncertain(UncertaintyReason::StorageUnavailable)
         );
-        // Deny the retained root list, then the two-contact staging
-        // buffer. Neither refusal may start a second solve.
+        // Refuse root ordering, the batch of multiplicity checks,
+        // the retained root list and the contact staging buffers.
+        // No refusal may start a second solve.
         let intersect = || parallel.intersections(&circle, &policy);
-        for (slots, skip) in [(4, 2), (2, 0)] {
+        for (slots, skip) in [(4, 1), (4, 2), (4, 3), (2, 0)] {
             assert_eq!(
                 crate::storage::with_refused_workspace(slots, skip, intersect).unwrap(),
                 Classification::Uncertain(UncertaintyReason::StorageUnavailable)
@@ -701,5 +702,44 @@ fn denied_circular_component_cannot_publish_a_rational_image() {
                 &policy,
             ));
         assert!(contacts.is_empty());
+    }
+}
+
+/// Both unit parallels of (2t−1,0) touch the unit circle at t=1/2.
+/// The squared eliminant is 4(2t−1)⁴. Increasing the certified order
+/// from two to four must remove just the two remaining factors.
+#[test]
+fn circle_deflation_storage_refusal_preserves_tangent_order() {
+    let parallel = crate::QuadraticBezier2::new(pt!(-1, 0), pt!(0, 0), pt!(1, 0))
+        .parallel_left(Real::one())
+        .unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let query = || {
+            parallel.circle_incidence_with_tangent_field(
+                &pt!(0, 0),
+                &Real::one(),
+                &CurveParameterRange2::unit(),
+                &[(q(1, 2), 2), (q(1, 2), 4)],
+                None,
+                &policy,
+            )
+        };
+        // The authored quadratic keeps its leading zero. Squaring
+        // the radial polynomial and multiplying by squared speed
+        // leaves eleven slots before the four divisions. Also check
+        // the certificate list and the final single-contact result.
+        for size in [10, 9, 8, 7, 2, 1] {
+            assert_eq!(
+                crate::storage::with_refused_workspace(size, 0, query).unwrap(),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+        }
+        assert_eq!(
+            query().unwrap(),
+            Classification::Decided(vec![(
+                BezierParameter2::Exact(q(1, 2)),
+                Some(RealSign::Zero)
+            )])
+        );
     }
 }
