@@ -4142,8 +4142,9 @@ fn model_boundary_contacts(
 /// A midpoint comparison alone cannot establish incidence.
 ///
 /// If any root lacks a scalar view, require direct equality with one root.
-/// Propagate unresolved comparisons if none succeeds. Return `None` without
-/// a usable isolated list. A refused scalar list returns numeric exhaustion.
+/// Only inconclusive comparisons may defer to another root. Propagate
+/// the first such error if none succeeds. Return `None` without a usable
+/// isolated list. A refused scalar list returns numeric exhaustion.
 fn canonical_surface_edge_parameter(
     surface: &Surface,
     curve: &Curve3,
@@ -4157,6 +4158,15 @@ fn canonical_surface_edge_parameter(
     let crate::CurveSurfaceIntersection::Points(points) = intersection else {
         return Ok(None);
     };
+    canonical_isolated_edge_parameter(points, observed)
+}
+
+/// Identify the proved visit among isolated contacts in the original edge
+/// chart. An empty list supplies no canonical representative.
+fn canonical_isolated_edge_parameter(
+    points: Vec<crate::CurveSurfacePoint>,
+    observed: &Real,
+) -> Result<Option<Real>, GeometryError> {
     if points.is_empty() {
         return Ok(None);
     }
@@ -4168,17 +4178,17 @@ fn canonical_surface_edge_parameter(
         // Reuse it only after equality with a retained contact is proved; the
         // absence of a stored scalar view is not proof that this view is wrong.
         let observed_parameter = crate::Parameter::from_real(observed.clone());
-        let mut unresolved = None;
-        for point in &points {
-            match point.parameter.compare(&observed_parameter) {
-                Ok(Ordering::Equal) => return Ok(Some(observed.clone())),
-                Ok(_) => {}
-                Err(error) => {
-                    unresolved.get_or_insert(error);
-                }
-            }
-        }
-        return Err(unresolved.unwrap_or(GeometryError::UnrepresentableParameter));
+        let found = crate::geometry::any_proved(points.iter().map(|point| {
+            point
+                .parameter
+                .compare(&observed_parameter)
+                .map(Ordering::is_eq)
+        }))?;
+        return if found {
+            Ok(Some(observed.clone()))
+        } else {
+            Err(GeometryError::UnrepresentableParameter)
+        };
     }
     let mut parameters = reserved_geometry_buffer(points.len())?;
     for point in points {
@@ -4213,6 +4223,58 @@ fn canonical_surface_edge_parameter(
 #[cfg(test)]
 mod retained_plane_contact_tests {
     use super::*;
+
+    /// The selected root precedes the scalar endpoint. Once the first
+    /// comparison is refused, matching the endpoint cannot finish the query.
+    #[test]
+    fn canonical_edge_comparison_stops_before_scalar_match() {
+        use hypersolve::work_budget::{
+            CancellationToken, WorkKind, consume, with_cancellable_budget,
+        };
+        // z = 10(1-t)(2t²-1)(t²+1) in degree-five Bernstein form.
+        let curve = Curve3::rational_bezier(
+            [-10, -8, -5, -2, 4, 0]
+                .into_iter()
+                .zip(0..6)
+                .map(|(z, x)| Point3::new(x.into(), 0.into(), z.into()))
+                .collect(),
+            vec![Real::one(); 6],
+        )
+        .unwrap();
+        let plane =
+            Surface::plane(Point3::origin(), crate::Vector3::x(), crate::Vector3::y()).unwrap();
+        let crate::CurveSurfaceIntersection::Points(points) =
+            plane.intersect_curve(&curve).unwrap()
+        else {
+            panic!("two isolated visits")
+        };
+        assert_eq!(points.len(), 2);
+        assert!(points[0].parameter.try_real().is_none());
+        assert_eq!(points[1].parameter.try_real(), Some(&Real::one()));
+        let run = || canonical_isolated_edge_parameter(points.clone(), &Real::one());
+        let mut inner = None;
+        let denied = crate::OperationContext::strict(crate::WorkBudget::ZERO).evaluate(|| {
+            consume(WorkKind::RootRefinement, 1).unwrap_err();
+            inner = Some(run());
+        });
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        let token = CancellationToken::new();
+        let mut stopped = None;
+        let cancelled = with_cancellable_budget(crate::WorkBudget::UNLIMITED, &token, || {
+            token.cancel();
+            stopped = Some(run());
+        });
+        assert_eq!(cancelled.result.unwrap_err().kind(), WorkKind::Cancellation);
+        for result in [inner, stopped] {
+            assert!(
+                matches!(result, Some(Err(GeometryError::PlanarCurve(hypercurve::ExactCurveError::Blocked(b))))
+                    if b.operation() == hypercurve::CurveOperation2::Classification
+                        && b.reason() == UncertaintyReason::BudgetExhausted),
+                "{result:?}"
+            );
+        }
+        assert_eq!(run(), Ok(Some(Real::one())));
+    }
 
     /// Match the selected root of (2t²−1)(t²+1) and reject a different scalar.
     #[test]

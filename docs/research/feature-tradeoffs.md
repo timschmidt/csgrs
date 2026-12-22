@@ -14,6 +14,23 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Selected contact ownership (22 December 2026)
+
+Keep [checked attachment](rustdoc-audit.md#selected-contact-ownership-22-december-2026).
+For two spherical sections partitioning a box, both policies saved
+12 requests and 8,832 requested bytes per partition. Peak and net
+requested growth matched. In two alternating process pairs with
+other checks running, eight samples per policy gave median changes
+of −0.89% and −0.68% on CPU 17. These samples support no general
+speed claim. Remeasure on faces with many incident uses.
+
+Reject the trial that formatted the full contact on a length
+invariant failure. It pulled in debug formatting and grew the
+development partition probe by 524,432 bytes. Matching the
+one-element box conversion explicitly reduced growth to 352 bytes.
+The graph probe shrank by 120 bytes and the contact probe grew by
+128. Shipped size, stack and total resident memory remain unmeasured.
+
 ### Boundary contact parameters (22 December 2026)
 
 Keep [checked boundary lists](rustdoc-audit.md#boundary-contact-parameters-22-december-2026)

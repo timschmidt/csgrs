@@ -3,6 +3,7 @@
 //! parameter and can carry a face-local contact into edge subdivision.
 
 use crate::topology::*;
+use std::cmp::Ordering;
 
 impl ArenaModel {
     /// Attach to the outer boundary. Return the source revision for a vertex
@@ -15,13 +16,23 @@ impl ArenaModel {
         intersection: &SurfaceIntersectionCurve,
         operand: SurfaceIntersectionOperand,
     ) -> Result<(Self, VertexId, Option<ArenaEdgeSplit>), TopologyEditError> {
-        match self.locate_surface_curve_split_endpoint(
+        let location = self.locate_surface_curve_split_endpoint(
             face_id,
             endpoint,
             point,
             intersection,
             operand,
-        )? {
+        )?;
+        self.attach_located_endpoint(location)
+    }
+
+    /// Reuse a verified vertex or subdivide the unique incident edge.
+    /// Consume the original use and chart witness together when available.
+    fn attach_located_endpoint(
+        &self,
+        location: FaceSplitEndpointLocation,
+    ) -> Result<(Self, VertexId, Option<ArenaEdgeSplit>), TopologyEditError> {
+        match location {
             FaceSplitEndpointLocation::Vertex(vertex) => Ok((self.clone(), vertex, None)),
             FaceSplitEndpointLocation::Edge {
                 edge,
@@ -31,7 +42,10 @@ impl ArenaModel {
                 let (staged, split) = self.split_edge_with_pcurve_parameter(
                     edge,
                     parameter,
-                    pcurve_split.map(|witness| *witness),
+                    pcurve_split.map(|witness| {
+                        let [contact] = *witness;
+                        contact
+                    }),
                 )?;
                 Ok((staged, split.vertex, Some(split)))
             }
@@ -192,27 +206,15 @@ impl ArenaModel {
             intersection,
             operand,
         )?;
-        match location {
-            FaceSplitEndpointLocation::Vertex(vertex) => Ok((self.clone(), wire, vertex, None)),
-            FaceSplitEndpointLocation::Edge {
-                edge,
-                parameter,
-                pcurve_split,
-            } => {
-                let (model, split) = self.split_edge_with_pcurve_parameter(
-                    edge,
-                    parameter,
-                    pcurve_split.map(|contact| *contact),
-                )?;
-                Ok((model, wire, split.vertex, Some(split)))
-            }
-        }
+        let (model, vertex, split) = self.attach_located_endpoint(location)?;
+        Ok((model, wire, vertex, split))
     }
 
     /// Recover missing boundary incidence in the original operand chart. The
     /// planar owner supplies every preimage; the validated edge correspondence
     /// transports each to the canonical spatial parameter. A failed or absent
     /// scalar view is never a proof that the point is outside the boundary.
+    /// Stop before choosing an owner if the contact list cannot grow.
     fn locate_surface_pcurve_endpoint(
         &self,
         face_id: FaceId,
@@ -252,15 +254,18 @@ impl ArenaModel {
                         usage.direction,
                         &local,
                     )?;
-                    contacts.push(SurfaceIntersectionBoundaryContact::new(
-                        self.curve(edge.curve)
-                            .expect("validated edge curve")
-                            .clone(),
-                        parameter.clone(),
-                        Some(parameter),
-                        uv.clone(),
-                        point.clone(),
-                    ));
+                    crate::reservation::push_geometry(
+                        &mut contacts,
+                        SurfaceIntersectionBoundaryContact::new(
+                            self.curve(edge.curve)
+                                .expect("validated edge curve")
+                                .clone(),
+                            parameter.clone(),
+                            Some(parameter),
+                            uv.clone(),
+                            point.clone(),
+                        ),
+                    )?;
                 }
             }
         }
@@ -269,7 +274,10 @@ impl ArenaModel {
 
     /// Match each contact against the original spatial carrier and current
     /// trim. Prefer a unique boundary vertex, then a unique wire/edge hit
-    /// with its split witness. Multiple candidate owners are ambiguous.
+    /// with its first split witness. Keep only the first owner of each
+    /// kind and whether a distinct owner was seen. Finish the comparisons
+    /// even after ambiguity so an error still stops the edit. Reserve the
+    /// witness only for a unique edge after excluding vertex hits.
     fn locate_retained_contact_endpoint(
         &self,
         face_id: FaceId,
@@ -277,8 +285,10 @@ impl ArenaModel {
         wires: &[WireId],
         contacts: &[SurfaceIntersectionBoundaryContact],
     ) -> Result<(WireId, FaceSplitEndpointLocation), TopologyEditError> {
-        let mut matching_vertices = Vec::new();
-        let mut matching_edges = Vec::new();
+        let mut vertex = None;
+        let mut interior = None;
+        let mut multiple_vertices = false;
+        let mut multiple_edges = false;
         for &wire_id in wires {
             let wire = self.wire(wire_id).expect("validated face boundary wire");
             for use_id in wire.edge_uses() {
@@ -290,63 +300,143 @@ impl ArenaModel {
                         continue;
                     }
                     let start_order = contact.parameter().compare(edge.domain.start())?;
-                    if start_order == std::cmp::Ordering::Equal {
-                        if !matching_vertices.contains(&(wire_id, edge.start)) {
-                            matching_vertices.push((wire_id, edge.start));
+                    let hit = if start_order == Ordering::Equal {
+                        edge.start
+                    } else {
+                        match contact.parameter().compare(edge.domain.end())? {
+                            Ordering::Equal => edge.end,
+                            Ordering::Less if start_order == Ordering::Greater => {
+                                let owner = (wire_id, edge_use.edge);
+                                let first = interior.get_or_insert((owner, *use_id, contact));
+                                multiple_edges |= first.0 != owner;
+                                continue;
+                            }
+                            _ => continue,
                         }
-                        continue;
-                    }
-                    let end_order = contact.parameter().compare(edge.domain.end())?;
-                    if end_order == std::cmp::Ordering::Equal {
-                        if !matching_vertices.contains(&(wire_id, edge.end)) {
-                            matching_vertices.push((wire_id, edge.end));
-                        }
-                        continue;
-                    }
-                    if start_order == std::cmp::Ordering::Greater
-                        && end_order == std::cmp::Ordering::Less
-                        && !matching_edges.iter().any(|(wire, candidate, _, _, _)| {
-                            *wire == wire_id && *candidate == edge_use.edge
-                        })
-                    {
-                        matching_edges.push((
-                            wire_id,
-                            edge_use.edge,
-                            contact.parameter().clone(),
-                            *use_id,
-                            contact.clone(),
-                        ));
-                    }
+                    };
+                    let owner = (wire_id, hit);
+                    multiple_vertices |= *vertex.get_or_insert(owner) != owner;
                 }
             }
         }
-        match matching_vertices.as_slice() {
-            [(wire, vertex)] => return Ok((*wire, FaceSplitEndpointLocation::Vertex(*vertex))),
-            [] => {}
-            _ => {
-                return Err(TopologyEditError::FaceSplitEndpointAmbiguous {
-                    face: face_id,
-                    endpoint,
-                });
-            }
-        }
-        match matching_edges.as_slice() {
-            [(wire, edge, parameter, edge_use, contact)] => Ok((
-                *wire,
-                FaceSplitEndpointLocation::Edge {
-                    edge: *edge,
-                    parameter: parameter.clone(),
-                    pcurve_split: Some(Box::new((*edge_use, contact.clone()))),
-                },
-            )),
-            [] => Err(TopologyEditError::FaceSplitEndpointNotOnOuterBoundary {
+        if multiple_vertices || (vertex.is_none() && multiple_edges) {
+            return Err(TopologyEditError::FaceSplitEndpointAmbiguous {
                 face: face_id,
                 endpoint,
-            }),
-            _ => Err(TopologyEditError::FaceSplitEndpointAmbiguous {
+            });
+        }
+        if let Some((wire, vertex)) = vertex {
+            return Ok((wire, FaceSplitEndpointLocation::Vertex(vertex)));
+        }
+        let Some(((wire, edge), usage, contact)) = interior else {
+            return Err(TopologyEditError::FaceSplitEndpointNotOnOuterBoundary {
                 face: face_id,
                 endpoint,
-            }),
-        }
+            });
+        };
+        let Ok(witness) = crate::reservation::geometry_vec([(usage, contact.clone())])?
+            .into_boxed_slice()
+            .try_into()
+        else {
+            unreachable!("one split witness");
+        };
+        Ok((
+            wire,
+            FaceSplitEndpointLocation::Edge {
+                edge,
+                parameter: contact.parameter().clone(),
+                pcurve_split: Some(witness),
+            },
+        ))
     }
+}
+
+/// Exercise owner selection in isolation. Synthetic lists combine distinct
+/// boundary points to force each ambiguity and priority decision.
+#[cfg(test)]
+#[test]
+fn retained_contact_owners() {
+    let (model, _) =
+        crate::construction::cuboid(Point3::origin(), Point3::new(2.into(), 2.into(), 2.into()))
+            .unwrap();
+    let (face, data) = model.faces().next().unwrap();
+    let wire = data.outer().unwrap();
+    let uses = model.wire(wire).unwrap().edge_uses();
+    let edge = |usage| model.edge(model.edge_use(usage).unwrap().edge()).unwrap();
+    let contact = |usage, parameter: Parameter| {
+        let curve = model.curve(edge(usage).curve()).unwrap();
+        let local = model.pcurve_parameter_at(usage, &parameter).unwrap();
+        let uv = model
+            .pcurve(model.edge_use(usage).unwrap().pcurve())
+            .unwrap()
+            .point_at(&local)
+            .unwrap();
+        let point = curve.point_at(&parameter).unwrap();
+        SurfaceIntersectionBoundaryContact::new(curve.clone(), parameter, None, uv, point)
+    };
+    let half = Parameter::from_real((Real::one() / Real::from(2)).unwrap());
+    let first = contact(uses[0], half.clone());
+    let second = contact(uses[1], half.clone());
+    let start = contact(uses[0], edge(uses[0]).domain().start().clone());
+    let end = contact(uses[0], edge(uses[0]).domain().end().clone());
+    let find = |contacts: &[_]| {
+        model.locate_retained_contact_endpoint(face, Endpoint::Start, &[wire], contacts)
+    };
+    let duplicates = [first.clone(), first.clone()];
+    #[cfg(feature = "dispatch-trace")]
+    for policy in [
+        hypercurve::PredicatePolicy::STRICT,
+        hypercurve::PredicatePolicy::APPROXIMATE_512,
+    ] {
+        use hyperreal::dispatch_trace;
+        hypercurve::evaluate_under(policy, || {
+            dispatch_trace::reset();
+            dispatch_trace::with_recording(|| find(&duplicates)).unwrap();
+            // Compare both visits with both trim limits, even after a match.
+            assert_eq!(
+                dispatch_trace::take_trace().path_count(
+                    "hyperlimit",
+                    "compare_reals",
+                    "exact-rational"
+                ),
+                4
+            );
+        })
+        .certified()
+        .unwrap();
+    }
+    let Ok((
+        owner,
+        FaceSplitEndpointLocation::Edge {
+            edge: id,
+            parameter,
+            pcurve_split: Some(hit),
+        },
+    )) = find(&duplicates)
+    else {
+        panic!("one interior owner")
+    };
+    assert_eq!(owner, wire);
+    assert_eq!(id, model.edge_use(uses[0]).unwrap().edge());
+    assert_eq!(parameter.compare(&half).unwrap(), Ordering::Equal);
+    assert_eq!(hit[0].0, uses[0]);
+    assert!(
+        hit[0]
+            .1
+            .spatial_point()
+            .coincides_with(first.spatial_point())
+            .unwrap()
+    );
+    for pair in [[first.clone(), second.clone()], [start.clone(), end]] {
+        assert!(
+            matches!(find(&pair), Err(TopologyEditError::FaceSplitEndpointAmbiguous { face: id, endpoint: Endpoint::Start }) if id==face)
+        );
+    }
+    let mixed = [first, second, start.clone(), start];
+    assert!(
+        matches!(find(&mixed), Ok((w, FaceSplitEndpointLocation::Vertex(v))) if w==wire && v==edge(uses[0]).start())
+    );
+    assert!(
+        matches!(find(&[]), Err(TopologyEditError::FaceSplitEndpointNotOnOuterBoundary { face: id, endpoint: Endpoint::Start }) if id==face)
+    );
 }

@@ -10385,7 +10385,9 @@ fn decompose_nurbs_into_bezier_segments(
 
 /// A certified witness settles an existential query. Retain the first undecided
 /// comparison if no witness succeeds. Invalid input and resource stops propagate immediately.
-fn any_proved(candidates: impl IntoIterator<Item = GeometryResult<bool>>) -> GeometryResult<bool> {
+pub(crate) fn any_proved(
+    candidates: impl IntoIterator<Item = GeometryResult<bool>>,
+) -> GeometryResult<bool> {
     crate::error::any_proved_by(candidates, GeometryError::allows_alternative_proof)
 }
 
@@ -14152,7 +14154,9 @@ mod tests {
         );
     }
 
-    /// Attach a selected vertical cut, reject forged chord references and refine after confirmed fresh-process replay.
+    /// Retry a selected vertical cut after refusing each endpoint's contact
+    /// or split witness. Reject forged chord references and refine after
+    /// confirmed fresh-process replay.
     #[test]
     fn selected_pcurve_endpoints_attach_without_boundary_contact_records() {
         let (model, _) = crate::construction::cuboid(p(0, 0, 0), p(2, 2, 2)).unwrap();
@@ -14373,9 +14377,28 @@ mod tests {
                 Err(crate::TopologyEditError::SurfaceCurveEndpointImageMismatch { .. })
             ));
             assert_eq!(model.to_json().unwrap(), before);
-            let (split, detail) = model
-                .split_face_by_surface_curve(face, &trace, SurfaceIntersectionOperand::First)
-                .unwrap();
+            let cut = || {
+                model.split_face_by_surface_curve(face, &trace, SurfaceIntersectionOperand::First)
+            };
+            for skip in 0..2 {
+                use crate::reservation::with_refused_reservation;
+                for failure in [
+                    with_refused_reservation::<SurfaceIntersectionBoundaryContact, _>(skip, cut),
+                    with_refused_reservation::<
+                        (crate::EdgeUseId, SurfaceIntersectionBoundaryContact),
+                        _,
+                    >(skip, cut),
+                ] {
+                    assert_eq!(
+                        failure.unwrap_err(),
+                        crate::TopologyEditError::Geometry(GeometryError::Numeric(
+                            hyperreal::Problem::Exhausted
+                        ))
+                    );
+                    assert_eq!(model.to_json().unwrap(), before);
+                }
+            }
+            let (split, detail) = cut().unwrap();
             let edge = split.edge(detail.open().unwrap().face.edge).unwrap();
             assert_eq!(
                 split

@@ -52216,15 +52216,69 @@ Local evidence branch `rustdoc-boundary-contact-parameters-20261222` at
 `e4a2726f1747b89e574674bad290f5de1d9d467a` retains `docs/evidence/2026-12-22-boundary-contact-parameters`
 (84 files, 5,339,032 bytes, digest `f09aa7ab01d4f818dcaf15f7de03aeb954c50a48699d077224c912fb30a03215`).
 
+## Selected contact ownership (22 December 2026)
+
+At `8009cc129`, reviewed contact selection and attachment under P6,
+P15, P19, P20 and P35. In `crates/hyperbrep/src/boolean_kernel.rs`,
+the plane section of a degree-five Bézier with height
+`10(1−t)(2t²−1)(t²+1)` supplies a selected root followed by a
+scalar endpoint. Isolated the original list search to interrupt
+work after constructing both contacts. With a denied refinement
+the inner search returned one even though the enclosing callback
+reported exhaustion. Reuse the existential proof rule in
+`crates/hyperbrep/src/geometry.rs` and `crates/hyperbrep/src/error.rs`.
+Only inconclusive errors may wait for another root. Assert the
+classification blocker inside the callback, the distinct outer
+denial and cancellation receipts and a successful retry.
+
+Read the endpoint routes in
+`crates/hyperbrep/src/topology/edit/attachment.rs` through the
+subdivision consumer in `crates/hyperbrep/src/topology/edit/edge.rs`.
+The selected cut at the root of `t⁵+t−1` missed the contact reservation
+and then the split witness reservation. Check both at each end before
+publication. Preserve the input archive after each failure and refine
+the successful split after fresh-process reload. The one-element box in
+`crates/hyperbrep/src/topology/mod.rs` keeps the directed use and
+contact together. Owner selection retains the first match of each kind
+and tracks distinct owners without growing lists. A unique vertex still
+wins over edge hits. Check duplicate visits, competing owners, missing
+incidence and both trim comparisons per visit under both policies.
+The key remains the wire and vertex or edge. This does not distinguish
+several interior visits on the same retraced edge.
+
+The [partition measurements](feature-tradeoffs.md#selected-contact-ownership-22-december-2026)
+preserved native models, predicate traces and peak requested growth.
+The 112 spatial contact rows and both sphere and box graph orders
+also matched. These probes do not cover all staged topology storage.
+
+Passed 113 unit and 108 integration tests in debug and release,
+11 without defaults, nine doctests and 21 downstream I/O tests.
+WASI cannot launch a libtest child. Using the native producer's
+archive in the existing receiver passed all 11 WASI cases. The
+parent and final producers transmitted identical bytes. Passed
+formatting, warning-denied Clippy on the library and tests and
+public and private Rustdoc with all features and without defaults.
+Checked fields, HTML, links and all 579 expanded tests. Verified
+the companion for 61 hidden equality checks. Literal source coverage
+was 99,051 of 100,798 declarations plus all 1,254 block locals.
+Resolved 1,744 module entries to 1,440 files with inner prose and
+the other three to README inclusions. Semantic review of the full
+repository remains open. The owner waived the full workflows.
+
+Local evidence branch `rustdoc-selected-contact-ownership-20261222` at
+`2b6b64eb2875796d0bde4c63e2de0e03f2b1d164` retains `docs/evidence/2026-12-22-selected-contact-ownership`
+(134 files, 15,270,118 bytes, digest `269e0285efe98d3ee260e891ff89fa64056eb6fc89a17fc92f722eb902e870ec`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
 Check private and generated bindings separately from the named item
 inventory.
-Check failure precedence when an earlier selected root comparison
-is blocked and a later scalar root matches. Follow boundary contact
-and owner list storage in `crates/hyperbrep/src/topology/edit/attachment.rs`
-and conic fragment grouping in the Boolean kernel.
+Follow conic fragment grouping in the Boolean kernel and the
+incident use, chart subdivision and expanded wire buffers in
+`crates/hyperbrep/src/topology/edit/edge.rs`. Check whether a
+validated boundary edge can carry distinct interior visits at one
+attachment point.
 Finish the line-by-line pass over embedded construction tests and
 check the cost of Sturm fallback as frame degree increases.
 Review fallback orientation diagnostics outside the certified ring

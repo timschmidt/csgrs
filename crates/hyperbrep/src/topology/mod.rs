@@ -112,7 +112,9 @@ enum FaceSplitEndpointLocation {
         /// Selected position on the spatial carrier.
         parameter: Parameter,
         /// Use and chart contact for a split backed by intersection evidence.
-        pcurve_split: Option<Box<(EdgeUseId, SurfaceIntersectionBoundaryContact)>>,
+        /// A one-element array keeps the checked allocation and its length
+        /// invariant without placing the full contact in every location.
+        pcurve_split: Option<Box<[(EdgeUseId, SurfaceIntersectionBoundaryContact); 1]>>,
     },
 }
 
