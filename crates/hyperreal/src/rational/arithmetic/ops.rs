@@ -1113,7 +1113,7 @@ impl Rational {
         }
         owner
             .linear_cache
-            .set(Box::new(CachedRationalArithmetic {
+            .set(CachedRationalArithmetic {
                 primary: CachedRationalLinearEntry {
                     other: Arc::downgrade(&other.0),
                     kind,
@@ -1124,8 +1124,7 @@ impl Rational {
                 quaternary: OnceLock::new(),
                 quinary: OnceLock::new(),
                 square_reduction: OnceLock::new(),
-            }))
-            .is_ok()
+            })
     }
 
     /// Observe whether an owner has enough arithmetic history to admit retention.
@@ -1426,7 +1425,7 @@ impl Rational {
             ),
         };
         self.linear_cache
-            .set(Box::new(CachedRationalArithmetic {
+            .set(CachedRationalArithmetic {
                 primary: CachedRationalLinearEntry {
                     other,
                     kind,
@@ -1437,8 +1436,7 @@ impl Rational {
                 quaternary: OnceLock::new(),
                 quinary: OnceLock::new(),
                 square_reduction: OnceLock::new(),
-            }))
-            .is_ok()
+            })
     }
 
     /// Install a weak backlink on a fresh negative before a strong forward link.
@@ -1550,6 +1548,8 @@ impl Rational {
     ///
     /// Zero identities precede lazy canonicalization. Unit shortcuts precede
     /// retained differences, word arithmetic, wide dyadics and general alignment.
+    /// Opposite units select the signed integer directly. A transient lookup
+    /// reuses a warm slot but keeps a cold result private to the caller.
     /// For canonical inputs, only the denominator GCD can cancel from the final
     /// cross-difference. Cancellation yields exact zero; eligible results retain
     /// their directed relation on an operand owner.
@@ -1573,6 +1573,9 @@ impl Rational {
             return self.subtract_one();
         }
         if self.is_one() {
+            if other.is_minus_one() {
+                return Self::new(2);
+            }
             return -other.subtract_one();
         }
         if let Some(result) = self.retained_difference(other) {

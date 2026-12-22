@@ -252,7 +252,7 @@ impl Rational {
             ),
         };
         self.linear_cache
-            .set(Box::new(CachedRationalArithmetic {
+            .set(CachedRationalArithmetic {
                 primary: CachedRationalLinearEntry {
                     other,
                     kind,
@@ -263,8 +263,7 @@ impl Rational {
                 quaternary: OnceLock::new(),
                 quinary: OnceLock::new(),
                 square_reduction: OnceLock::new(),
-            }))
-            .is_ok()
+            })
     }
 
     /// Best-effort installation of a proved reciprocal pair without a strong cycle.
@@ -426,8 +425,9 @@ impl Rational {
     /// Construct the exact signed integer n, including the full i64 range.
     ///
     /// Uses unsigned_abs, so i64::MIN is preserved without signed-negation overflow.
-    /// Zero, units and magnitudes through 64 use shared static values; larger values
-    /// construct integer magnitudes directly without an intermediate BigInt.
+    /// Zero and units use shared static values. Magnitudes 2 through 64 use
+    /// signed pool entries unless a transient lookup finds a cold slot. That
+    /// miss and larger magnitudes construct exact integer parts directly.
     ///
     /// ```
     /// use hyperreal::Rational;
@@ -720,16 +720,17 @@ impl Rational {
 
     /// Subtract exact positive one while preserving a reduced denominator.
     ///
-    /// Canonicalizes marked input first. Zero becomes minus one; positive values
-    /// compare numerator with denominator to decide their sign or zero, and negative
-    /// values increase magnitude. The identity gcd(n-d,d)=gcd(n,d) justifies omitting
-    /// a GCD for valid reduced input.
+    /// Canonicalizes marked input first. Zero returns the shared negative unit.
+    /// Positive values compare numerator with denominator to decide the sign.
+    /// Negative values increase in magnitude, reusing a warm signed integer
+    /// for -1 - 1. The identity gcd(n-d,d)=gcd(n,d) justifies omitting a GCD
+    /// for reduced input. Cold construction and wider arithmetic can allocate.
     pub(crate) fn subtract_one(&self) -> Self {
         if self.is_internally_unreduced() {
             return self.canonicalized_ref().subtract_one();
         }
         if self.sign == NoSign {
-            return Self::from_integer_magnitude(Minus, ONE.deref().clone());
+            return Self::minus_one();
         }
 
         match self.sign {
@@ -746,6 +747,7 @@ impl Rational {
                     self.denominator.clone(),
                 ),
             },
+            Minus if self.is_minus_one() => Self::new(-2),
             Minus => Self::from_fraction_parts(
                 Minus,
                 &self.numerator + &self.denominator,

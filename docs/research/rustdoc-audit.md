@@ -51302,6 +51302,88 @@ Local evidence branch `rustdoc-tensor-control-storage-20261222` at
 `217cd1cf78dab068f4b907685151ef109740a23f` retains `docs/evidence/2026-12-22-tensor-control-storage`
 (255 files, 4,294,500 bytes, digest `6bd5247e510e9e93449bec10f088292bbaa5d1a098daa5ca3c7ffd61900858e6`).
 
+## Opposite unit differences (22 December 2026)
+
+At `8b8d3a0f6`, followed the [tensor control storage](#opposite-unit-differences-22-december-2026)
+refusal through point subtraction, same-basis real arithmetic and
+Hyperreal rational construction under P1, P3, P4, P6, P8–P10,
+P20 and P35–P37. Reconciled the prior reviews with the changes to
+`crates/hyperreal/src/rational/arithmetic/` in `construction.rs`,
+`ops.rs`, `representation.rs`, `squares_powers.rs`,
+`retention_tests.rs` and `tests.rs`. Reviewed the allocator hook
+and single test in `crates/hyperreal/examples/allocation_profile.rs`.
+
+The old positive difference negated a newly constructed negative two.
+Refusing the first eight-byte limb request aborted a translated plane
+intersection even with two already available. Both directed differences
+now select their signed integer after lazy reduction. Subtracting one
+from zero in the private helper also returns the shared negative unit
+directly. Warm scalar requests fell from three to zero in each direction
+for borrowed rational, transient rational and rational-backed real inputs.
+Cold transient values remained separate. Ordinary construction can still
+allocate. Tests check the exact difference of one and marked −5/5
+against BigRational, one initial reduction, one temporary per warm
+difference and no extra negation or generic subtraction dispatch.
+
+With that change alone the same intersection aborted on the first
+176-byte cache request. `CompactOnceBox::set` now accepts the value
+before allocating. It initializes nonempty global storage with the
+layout required for eventual boxed destruction. Zero-sized values use
+the standard box pointer. A null return drops the local candidate.
+A publication loser releases its initialized box. Only the winner
+transfers ownership to the slot. Reviewed linear, inverse, negation
+and square publishers, including the independent weak backlink and
+strong forward writes. An optional entry can be missing without
+invalidating the arithmetic result. The regression denies both sum
+cache writes, checks the exact translated endpoint, then verifies
+a successful installation and a retained lookup. Required owner and
+limb storage and allocators that abort internally remain outside
+this recovery path.
+
+Both initial storage tests failed on the parent. The cache test
+reproduced the abort on the intermediate build. With the complete
+change, the first translated profile completed under refusal and
+agreed with retry. The other 23 first-request refusals returned
+numeric exhaustion and retried successfully. All 24 output descriptions,
+30 serialized plane section files and 66 kernel checksums matched.
+Direct subtraction traces and eight iso-curve traces matched. In
+each of 16 translated profiles under the two policies the shared
+direction gave two more retained sums, two fewer word additions
+and unit results, one fewer first observation and two fewer
+temporaries. All other recorded counts matched. Adding fallible
+cache publication preserved the entire successful trace of the
+intermediate build. The [tradeoff entry](feature-tradeoffs.md#opposite-unit-differences-22-december-2026)
+records mixed timings and size changes. Two runs of five composition
+chains each preserved all 70 certified steps and recorded geometry
+statistics. These counts alone cannot establish geometric equality.
+
+Hyperreal passed 1,153 library tests with three existing large
+allocation ignores, 56 selected integration tests, the allocation
+example test and 46 doctests. Also checked the minimal features,
+release regressions, 26 host AddressSanitizer tests, 77 HyperBREP
+library and 12 plane section tests, focused Clippy with warnings
+denied, package formatting and patch whitespace. The last test-only
+edit covered rejected zero-sized writes, exclusive clear and reuse.
+The repository-wide workflow matrix was waived.
+
+Library Rustdoc with all features inventoried 3,767 items and the
+test configuration 4,023. Only the CLI source remained outside the
+combined source inventory. An isolated build checked its three items
+and the example's 62 without Cargo's shared output path. The expanded
+harness checks covered all 1,156 library tests and the single example
+test. Checked 530 fields and 457 with minimal features. Ordinary
+renderings covered 450 private and 171 public derived methods including
+re-exports. Link checks passed on 969 hidden private test pages, 137
+public test pages and 110 minimal public pages. The hidden build still
+lacks inline descriptions on 51 compiler-generated equality checks,
+including `CachedRationalLinearKind::assert_fields_are_eq`. Verified
+the companion links and annotated pages separately. The wider audit
+remains open.
+
+Local evidence branch `rustdoc-opposite-unit-differences-20261222` at
+`1f8fa4b51def7b6b09d6738c5cdaa579937df87e` retains `docs/evidence/2026-12-22-opposite-unit-differences`
+(141 files, 2,470,863 bytes, digest `f3684d5929191c6385b44882e3368fdd420b2a2b8637ce9f494a1bd2862b5e8c`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -51325,9 +51407,8 @@ in planar cavity admission. Follow storage in tensor graph
 orders, sweep sections and prism profile reconstruction. Check
 the cap area fallbacks in `crates/hyperbrep/src/topology/measure.rs`
 and verify how resource blockers reach nonnative line cuts.
-Check the scalar allocation in
-`crates/hyperreal/src/rational/arithmetic/construction.rs`
-during subtraction of one in translated tensor recognition.
+Check required scalar storage on cold signed integer misses and
+other arithmetic results with fresh owner or limb allocations.
 Trace the projected control and knot copies through curve
 transforms, de Boor derivatives and split nets. Check the
 remaining allocations in tensor coefficient conversion.

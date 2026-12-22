@@ -55,6 +55,11 @@ static LIVE_BYTES: AtomicU64 = AtomicU64::new(0);
 /// Maximum observed live-byte count since the current measurement reset.
 static PEAK_LIVE_BYTES: AtomicU64 = AtomicU64::new(0);
 
+/// Nonzero only while testing cache publication. Counts from one so the
+/// witness can distinguish a refused request from an unexercised path.
+#[cfg(test)]
+static REFUSALS: AtomicU64 = AtomicU64::new(0);
+
 /// Process-wide allocator used by this executable, including its output and runtime support.
 #[global_allocator]
 static GLOBAL_ALLOCATOR: CountingAllocator = CountingAllocator;
@@ -103,6 +108,11 @@ unsafe impl GlobalAlloc for CountingAllocator {
     /// # Safety
     /// The caller must satisfy GlobalAlloc::alloc layout requirements.
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        #[cfg(test)]
+        if REFUSALS.load(Ordering::Relaxed) != 0 {
+            REFUSALS.fetch_add(1, Ordering::Relaxed);
+            return std::ptr::null_mut();
+        }
         let pointer = unsafe { System.alloc(layout) };
         if !pointer.is_null() {
             record_allocation(layout.size());
@@ -431,5 +441,61 @@ fn main() {
             result.retained_bytes,
         )
         .expect("write profile row");
+    }
+}
+
+/// Isolate the unit difference used by translated tensor controls. Keep this
+/// test alone in its executable because the allocator counters are process-wide.
+/// Two live transient results must stay distinct until ordinary construction
+/// fills the signed slot. With both operands and the result warm, even a
+/// temporary limb allocation would make the subtraction vulnerable to refusal.
+/// The next translation must survive refusal of both optional cache writes
+/// and install a reusable sum on a later attempt.
+#[test]
+fn opposite_units_reuse_warm_storage_without_allocating() {
+    for sign in [1, -1] {
+        let left = Rational::new(sign);
+        let right = Rational::new(-sign);
+        let subtract = || black_box(&left) - black_box(&right);
+        let first = Rational::with_transient_arithmetic(subtract);
+        let second = Rational::with_transient_arithmetic(subtract);
+        assert_ne!(first.storage_identity(), second.storage_identity());
+        let expected = Rational::new(2 * sign);
+        assert_eq!(first, expected);
+        assert_eq!(second, expected);
+
+        let before = snapshot();
+        let ordinary = subtract();
+        let transient = Rational::with_transient_arithmetic(subtract);
+        let after = snapshot();
+        assert_eq!(after.allocations, before.allocations);
+        for result in [ordinary, transient] {
+            assert_eq!(result.storage_identity(), expected.storage_identity());
+            assert_eq!(result, expected);
+        }
+    }
+
+    let start = Rational::new(-1);
+    let end = Rational::one();
+    let direction = &end - &start;
+    let translate = || black_box(&start) + black_box(&direction);
+    assert_eq!(translate(), end);
+    REFUSALS.store(1, Ordering::Relaxed);
+    let translated = translate();
+    let refused = REFUSALS.swap(0, Ordering::Relaxed) - 1;
+    assert_eq!(translated, end);
+    assert_eq!(refused, 2);
+    let before = snapshot();
+    assert_eq!(translate(), end);
+    assert_eq!(snapshot().allocations - before.allocations, 1);
+    #[cfg(feature = "dispatch-trace")]
+    {
+        use hyperreal::dispatch_trace::{reset, take_trace, with_recording};
+        reset();
+        let repeated = with_recording(translate);
+        let trace = take_trace();
+        assert_eq!(repeated, end);
+        assert_eq!(trace.path_count("rational", "linear", "retained-sum"), 1);
+        assert_eq!(trace.operation_count("rational", "add"), 0);
     }
 }

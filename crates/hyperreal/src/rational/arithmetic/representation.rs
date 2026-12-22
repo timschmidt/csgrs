@@ -10,7 +10,9 @@
 /// preserve their mathematical value; a consuming operation may reuse uniquely
 /// owned storage after invalidating affected evidence. These caches accelerate
 /// arithmetic but do not provide a total work, memory or cancellation budget.
-/// Fixed slot counts do not bound the size of retained integer values or graphs.
+/// Refusal of storage for an optional linear, unary or square cache leaves
+/// the computed value intact. Integer limbs and shared owners can still
+/// require infallible allocation. Fixed slot counts do not bound graph size.
 ///
 /// Finite float imports preserve the exact binary value: `0.3_f64` is not `3/10`.
 /// Use a fraction or decimal string for that rational value; NaN and infinities
@@ -59,7 +61,7 @@ pub struct Rational(
 /// Owning, write-once heap slot with a null pointer as its uninitialized state.
 ///
 /// Release publication and acquire reads permit shared access after construction.
-/// A failed publisher receives its box back. Exclusive `clear` or destruction
+/// A failed publisher drops its candidate. Exclusive `clear` or destruction
 /// drops the installed value, and `clear` permits later reuse. No reader may
 /// outlive the slot. This compact state avoids a separate initialization word;
 /// it is not a byte budget or an eviction policy for the pointed-to object.
@@ -97,14 +99,28 @@ impl<T> CompactOnceBox<T> {
         }
     }
 
-    /// Publish a box only if the slot is empty, returning ownership on conflict.
+    /// Try to retain a completed result without requiring cache storage.
     ///
-    /// Release ordering exposes the fully initialized `T` to acquiring readers.
-    /// A failed compare-exchange reconstructs exactly the submitted box; it neither
-    /// replaces nor drops the winning allocation. Concurrent publishers may prepare
-    /// duplicate boxes, so write-once retention does not bound temporary work.
-    fn set(&self, value: Box<T>) -> Result<(), Box<T>> {
-        let pointer = Box::into_raw(value);
+    /// A null allocation or a lost publication race drops the candidate and
+    /// returns false. A refusal leaves the slot available for retry. Release
+    /// publication makes the initialized value visible to acquiring readers.
+    /// This cannot recover from an allocator that aborts internally or from
+    /// failures while computing the value itself.
+    fn set(&self, value: T) -> bool {
+        let layout = std::alloc::Layout::new::<T>();
+        let pointer = if layout.size() == 0 {
+            Box::into_raw(Box::new(value))
+        } else {
+            // SAFETY: the layout is nonempty and exactly matches Box<T>.
+            // The global allocator supplies aligned, uniquely owned storage.
+            let pointer = unsafe { std::alloc::alloc(layout) }.cast::<T>();
+            if pointer.is_null() {
+                return false;
+            }
+            // SAFETY: initialize the fresh allocation before sharing it.
+            unsafe { pointer.write(value) };
+            pointer
+        };
         if self
             .0
             .compare_exchange(
@@ -115,10 +131,11 @@ impl<T> CompactOnceBox<T> {
             )
             .is_ok()
         {
-            Ok(())
+            true
         } else {
             // SAFETY: the failed exchange never transferred ownership.
-            Err(unsafe { Box::from_raw(pointer) })
+            drop(unsafe { Box::from_raw(pointer) });
+            false
         }
     }
 

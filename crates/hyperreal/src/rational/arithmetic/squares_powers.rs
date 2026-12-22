@@ -379,7 +379,7 @@ impl Rational {
         let _ = square_reduction.set(reduction);
         let _ = self
             .linear_cache
-            .set(Box::new(CachedRationalArithmetic {
+            .set(CachedRationalArithmetic {
                 primary: CachedRationalLinearEntry {
                     other: std::sync::Weak::new(),
                     kind: CachedRationalLinearKind::SquareReductionPlaceholder,
@@ -390,7 +390,7 @@ impl Rational {
                 quaternary: OnceLock::new(),
                 quinary: OnceLock::new(),
                 square_reduction,
-            }));
+            });
     }
 
     /// Reuse partial square extraction after repeated requests on one owner.

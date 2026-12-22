@@ -14,6 +14,36 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Opposite unit differences (22 December 2026)
+
+Keep [signed integer reuse and fallible arithmetic cache publication](rustdoc-audit.md#opposite-unit-differences-22-december-2026)
+for the translated tensor case that aborted twice under allocator
+refusal. A warm unit difference now makes zero requests, down from
+three totaling 120 bytes. In 32 translated profile calls, requests
+fell from 527 to 401 and traffic from 218,160 to 209,040 bytes.
+The maximum observed heap growth stayed at 6,896 bytes. Ordinary
+arithmetic can populate the signed pool and reuse later sums. New
+entries persist for the process lifetime.
+
+On the measured host, median warm subtraction fell from 118 to 36 ns
+and from 94 to 38 ns in reverse. The general benchmarks were mixed.
+Two follow-up estimates for borrowed real subtraction rose from
+56.66–56.67 to 56.90–57.04 ns. Owned irrational subtraction moved
+from 312.58–314.22 to 314.02–315.47 ns. Recheck these rows at phase
+close. The selected composition chains saved 16,320 requested bytes
+per run. Their step times were 730 and 439 ms before, 663 and 441 ms
+after. No uniform speedup or instruction count is established.
+
+The release Hyperreal CLI shrank 320 bytes with `simple`. The
+all-feature diagnostic build grew 136 bytes. Text shrank 220 and
+136 bytes respectively. Development binaries for borrowed operations,
+successive operations, the BREP kernel and plane sections shrank
+104, 176, 208 and 208 bytes. The direct and tensor allocation probes
+shrank 224 and 256 bytes. The intermediate debug test binary grew
+10,560 bytes before the final zero-size fixture. Net Rust source
+grew 138 lines including comments and tests. Revisit the cache cost
+when required scalar storage gains a fallible construction path.
+
 ### Tensor control storage (22 December 2026)
 
 Keep [checked grid and iso-curve storage](rustdoc-audit.md#tensor-control-storage-22-december-2026)

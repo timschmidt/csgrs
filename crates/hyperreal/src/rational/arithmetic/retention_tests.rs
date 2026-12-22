@@ -610,3 +610,43 @@ fn transient_arithmetic_keeps_cold_slots_empty() {
     let warm = Rational::with_transient_arithmetic(read).unwrap();
     assert!(Arc::ptr_eq(&warm.0, &normal.0));
 }
+
+/// Check directed subtraction after one lazy reduction of -5/5. Each warm
+/// difference must still report one temporary, without a retained negation,
+/// word fallback or additional reduction. Compare the value independently
+/// before checking that both orientations reuse the appropriate signed pool.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn opposite_units_preserve_lazy_reduction_and_dispatch() {
+    use crate::dispatch_trace::{reset, take_trace, with_recording};
+
+    for sign in [1, -1] {
+        let one = Rational::one();
+        let negative = Rational::from_parts_raw_unreduced(Minus, 5_u8.into(), 5_u8.into());
+        let (left, right) = if sign > 0 {
+            (&one, &negative)
+        } else {
+            (&negative, &one)
+        };
+        let pooled = Rational::new(2 * sign);
+        for cold in [1, 0] {
+            reset();
+            let result = with_recording(|| left - right);
+            let trace = take_trace();
+            assert_eq!(
+                trace.path_count("rational", "canonicalization", "lazy-internal-coordinate"),
+                cold
+            );
+            assert_eq!(trace.rational.temporary_rationals, 1 + cold);
+            assert_eq!(trace.rational.reductions, cold);
+            assert_eq!(trace.rational.gcds, cold);
+            assert_eq!(trace.operation_count("rational", "neg"), 0);
+            assert_eq!(trace.operation_count("rational", "sub"), 0);
+            assert_eq!(
+                exact_reference(&result),
+                exact_reference(left) - exact_reference(right)
+            );
+            assert!(Arc::ptr_eq(&result.0, &pooled.0));
+        }
+    }
+}

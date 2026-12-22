@@ -1455,11 +1455,13 @@ mod tests {
 
     /// Exercise concurrent slot publication and total candidate destruction with eight threads.
     ///
-    /// Each scoped worker submits one uniquely labeled box and drops the set result,
-    /// so rejected boxes are released. After joining, the slot must hold a label in
+    /// Each scoped worker submits one uniquely labeled candidate. The slot releases
+    /// rejected values. After joining, the slot must hold a label in
     /// 0..8; dropping the final slot must bring the shared destructor count to eight.
     /// This checks the installed range and aggregate destruction, not a per-label
     /// drop tally, a deterministic winner, or every possible concurrent interleaving.
+    /// A zero-sized candidate also has to distinguish occupied from empty
+    /// across a rejected write, exclusive clear and reuse.
     #[test]
     fn compact_once_box_publishes_one_value_and_drops_every_candidate() {
         /// Carry a publisher label and shared destructor count through slot ownership.
@@ -1491,12 +1493,20 @@ mod tests {
             for value in 0..8 {
                 let cell = Arc::clone(&cell);
                 let drops = Arc::clone(&drops);
-                scope.spawn(move || drop(cell.set(Box::new(Counted(value, drops)))));
+                scope.spawn(move || cell.set(Counted(value, drops)));
             }
         });
         assert!(cell.get().is_some_and(|value| value.0 < 8));
         drop(cell);
         assert_eq!(drops.load(std::sync::atomic::Ordering::Relaxed), 8);
+
+        let mut slot = CompactOnceBox::new();
+        assert!(slot.set(()));
+        assert!(!slot.set(()));
+        assert_eq!(slot.get(), Some(&()));
+        slot.clear();
+        assert_eq!(slot.get(), None);
+        assert!(slot.set(()));
     }
 
     /// Construct a power of the native-word base with the requested original limb count.
