@@ -10,7 +10,7 @@ use crate::error::{Error, Result};
 use crate::predicate_evaluator::PredicateEvaluator;
 use crate::types::ExactPoint;
 
-/// Reserve a known number of polygon records before filling the array.
+/// Reserve a known number of planar records before filling the array.
 /// Preserve the failing operation and the collection's original cause for
 /// both unaddressable capacities and allocator refusal.
 pub(crate) fn polygon_buffer<T>(count: usize, operation: &'static str) -> Result<Vec<T>> {
@@ -18,6 +18,15 @@ pub(crate) fn polygon_buffer<T>(count: usize, operation: &'static str) -> Result
     buffer
         .try_reserve_exact(count)
         .map_err(|source| Error::ReservationFailed { operation, source })?;
+    Ok(buffer)
+}
+
+/// Copy a slice into one fallibly reserved table. Nested storage owned by
+/// each cloned element can still allocate independently.
+#[cfg(any(feature = "cdt", feature = "runtime-select"))]
+pub(crate) fn copy_buffer<T: Clone>(values: &[T], operation: &'static str) -> Result<Vec<T>> {
+    let mut buffer = polygon_buffer(values.len(), operation)?;
+    buffer.extend_from_slice(values);
     Ok(buffer)
 }
 
@@ -129,8 +138,11 @@ pub fn rings_from_hole_indices(
 
 /// Collect a validated in-bounds range in order, omitting one repeated closing
 /// point when equality is decided. Its predicate certainty joins the evaluator;
-/// undecided equality leaves the operation incomplete.
-#[cfg(any(feature = "earcut", all(feature = "cdt", feature = "runtime-select")))]
+/// undecided equality leaves the operation incomplete. Propagate a refused index table.
+#[cfg(any(
+    feature = "earcut",
+    all(test, feature = "cdt", feature = "runtime-select")
+))]
 pub(crate) fn open_ring_indices(
     evaluator: &PredicateEvaluator,
     vertices: &[ExactPoint],

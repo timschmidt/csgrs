@@ -3,10 +3,14 @@
 //! Recognize degree-two components after index validation and planarization.
 //! A single outer cycle may enclose disjoint holes. Other graphs go through
 //! convex-hull constraint recovery. Ring traversal retains caller site indices.
+//! A refused adjacency, traversal, ordering or flattening table propagates
+//! as a reservation error. It cannot justify switching to the hull.
 
 use std::cmp::Ordering;
 
+use crate::cdt::try_push;
 use crate::error::Result;
+use crate::polygon::polygon_buffer;
 use crate::predicate_evaluator::PredicateEvaluator;
 use crate::predicates;
 #[cfg(feature = "earcut")]
@@ -44,15 +48,21 @@ impl ConstraintPolygon {
 
     /// Clone ring sites into Earcut order and return the hole starts and flat-to-source index map.
     /// Ring indices must refer to the same validated point table used by the recognizer.
+    /// Reserve all three tables before cloning sites. Nested scalar allocations
+    /// remain outside this storage check.
     #[cfg(feature = "earcut")]
     pub(crate) fn to_flat_polygon(
         &self,
         points: &[ExactPoint],
-    ) -> (Vec<ExactPoint>, Vec<usize>, Vec<usize>) {
+    ) -> Result<(Vec<ExactPoint>, Vec<usize>, Vec<usize>)> {
+        // The cycles are vertex-disjoint, so the sum fits the input table.
         let total_len = self.rings.iter().map(Vec::len).sum();
-        let mut flat_points = Vec::with_capacity(total_len);
-        let mut hole_indices = Vec::with_capacity(self.rings.len().saturating_sub(1));
-        let mut source_indices = Vec::with_capacity(total_len);
+        let mut flat_points = polygon_buffer(total_len, "flatten constraint sites")?;
+        let mut hole_indices = polygon_buffer(
+            self.rings.len().saturating_sub(1),
+            "flatten constraint holes",
+        )?;
+        let mut source_indices = polygon_buffer(total_len, "map constraint sites")?;
 
         for (ring_index, ring) in self.rings.iter().enumerate() {
             if ring_index > 0 {
@@ -64,7 +74,7 @@ impl ConstraintPolygon {
             }
         }
 
-        (flat_points, hole_indices, source_indices)
+        Ok((flat_points, hole_indices, source_indices))
     }
 }
 
@@ -81,88 +91,78 @@ pub(crate) fn polygon_from_closed_constraints(
     points: &[Point2],
     constraints: &[Constraint],
 ) -> Result<Option<ConstraintPolygon>> {
-    let rings = extract_closed_rings(points.len(), constraints);
-    let Some(rings) = rings else {
+    let Some(rings) = extract_closed_rings(points.len(), constraints)? else {
         return Ok(None);
     };
 
     order_polygon_rings(evaluator, points, rings)
 }
 
-/// Walk each nonempty degree-two component once by edge identity. Ignore isolated sites.
-/// The caller has checked endpoint bounds. Short cycles and other vertex degrees decline recognition.
-/// Detecting a repeated vertex scans the in-progress ring and can take quadratic total time.
-fn extract_closed_rings(point_count: usize, constraints: &[Constraint]) -> Option<Vec<Vec<usize>>> {
-    if constraints.is_empty() || point_count < 3 {
-        return None;
+/// Walk disjoint degree-two components in linear time. The first
+/// constraint of each cycle determines its start and direction. Isolated
+/// sites are allowed. An open chain, branch, loop or two-edge cycle
+/// declines polygon dispatch. A refused table propagates as an error.
+/// The caller has checked the endpoint bounds.
+fn extract_closed_rings(
+    point_count: usize,
+    constraints: &[Constraint],
+) -> Result<Option<Vec<Vec<usize>>>> {
+    if constraints.len() < 3 || point_count < 3 || constraints.len() > point_count {
+        return Ok(None);
     }
 
-    let mut adjacency = vec![Vec::<(usize, usize)>::new(); point_count];
-    for (edge_index, edge) in constraints.iter().enumerate() {
-        adjacency[edge.from].push((edge_index, edge.to));
-        adjacency[edge.to].push((edge_index, edge.from));
+    // A valid cycle uses exactly two neighbors at each participating site.
+    // The out-of-range sentinel also marks a site whose cycle was consumed.
+    let empty = [point_count; 2];
+    let mut adjacency = polygon_buffer(point_count, "index constraint neighbors")?;
+    adjacency.resize(point_count, empty);
+    for edge in constraints {
+        for (i, j) in [(edge.from, edge.to), (edge.to, edge.from)] {
+            let [a, b] = &mut adjacency[i];
+            if *a == point_count {
+                *a = j;
+            } else if *b == point_count {
+                *b = j;
+            } else {
+                return Ok(None);
+            }
+        }
     }
-
     if adjacency
         .iter()
-        .any(|neighbors| !neighbors.is_empty() && neighbors.len() != 2)
+        .any(|&[a, b]| a != point_count && (b == point_count || a == b))
     {
-        return None;
+        return Ok(None);
     }
 
-    let mut used_edges = vec![false; constraints.len()];
     let mut rings = Vec::new();
-
-    for (edge_index, edge) in constraints.iter().enumerate() {
-        if used_edges[edge_index] {
+    for edge in constraints {
+        let start = edge.from;
+        if adjacency[start] == empty {
             continue;
         }
-
         let mut ring = Vec::new();
-        let start = edge.from;
-        let mut current = edge.to;
         let mut previous = start;
-        used_edges[edge_index] = true;
-        ring.push(start);
-
+        let mut current = edge.to;
+        adjacency[start] = empty;
+        try_push(&mut ring, start, "walk constraint cycle")?;
         while current != start {
-            if ring.contains(&current) {
-                return None;
-            }
-            ring.push(current);
-
-            let next = adjacency[current]
-                .iter()
-                .copied()
-                .find(|(candidate_edge, candidate_next)| {
-                    !used_edges[*candidate_edge] && *candidate_next != previous
-                })
-                .or_else(|| {
-                    adjacency[current]
-                        .iter()
-                        .copied()
-                        .find(|(candidate_edge, _)| !used_edges[*candidate_edge])
-                })?;
-
-            used_edges[next.0] = true;
+            try_push(&mut ring, current, "walk constraint cycle")?;
+            let [a, b] = std::mem::replace(&mut adjacency[current], empty);
+            let next = if a == previous { b } else { a };
             previous = current;
-            current = next.1;
+            current = next;
         }
-
-        if ring.len() < 3 {
-            return None;
-        }
-        rings.push(ring);
+        try_push(&mut rings, ring, "collect constraint cycles")?;
     }
-
-    used_edges.iter().all(|used| *used).then_some(rings)
+    Ok(Some(rings))
 }
 
 /// Retain a single cycle directly. For multiple cycles require one containing exterior and mutually unnested holes.
 fn order_polygon_rings(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
-    rings: Vec<Vec<usize>>,
+    mut rings: Vec<Vec<usize>>,
 ) -> Result<Option<ConstraintPolygon>> {
     if rings.len() == 1 {
         return Ok(Some(ConstraintPolygon { rings }));
@@ -172,34 +172,43 @@ fn order_polygon_rings(
         return Ok(None);
     };
 
-    let mut ordered = Vec::with_capacity(rings.len());
-    ordered.push(rings[exterior_index].clone());
-
-    let mut holes = Vec::<Vec<usize>>::with_capacity(rings.len() - 1);
-    for (ring_index, ring) in rings.iter().enumerate() {
+    // Keep every cycle available for containment checks until the final
+    // ordering is known. Move the index buffers only after all decisions.
+    let mut holes = polygon_buffer(rings.len() - 1, "order constraint holes")?;
+    for ring_index in 0..rings.len() {
         if ring_index == exterior_index {
             continue;
         }
         if ring_is_inside_any_other_hole(evaluator, points, &rings, exterior_index, ring_index)? {
             return Ok(None);
         }
-        insert_hole_sorted(evaluator, points, &mut holes, ring.clone())?;
+        insert_hole_sorted(evaluator, points, &rings, &mut holes, ring_index)?;
     }
-    ordered.extend(holes);
+    let mut ordered = polygon_buffer(rings.len(), "order constraint rings")?;
+    ordered.push(std::mem::take(&mut rings[exterior_index]));
+    ordered.extend(
+        holes
+            .into_iter()
+            .map(|index| std::mem::take(&mut rings[index])),
+    );
 
     Ok(Some(ConstraintPolygon { rings: ordered }))
 }
 
-/// Insert after equal representatives, propagating any undecided ordering before modifying the hole list.
+/// Insert a ring index after equal representatives in the preallocated
+/// hole list. An undecided comparison leaves the order unchanged.
 fn insert_hole_sorted(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
-    holes: &mut Vec<Vec<usize>>,
-    hole: Vec<usize>,
+    rings: &[Vec<usize>],
+    holes: &mut Vec<usize>,
+    hole: usize,
 ) -> Result<()> {
     let mut insert_at = holes.len();
     for (candidate_at, candidate) in holes.iter().enumerate() {
-        if compare_ring_representatives(evaluator, points, &hole, candidate)? == Ordering::Less {
+        if compare_ring_representatives(evaluator, points, &rings[hole], &rings[*candidate])?
+            == Ordering::Less
+        {
             insert_at = candidate_at;
             break;
         }
@@ -337,21 +346,87 @@ mod tests {
     /// Reject open, repeated and undersized components and preserve the traversal of two complete cycles.
     #[test]
     fn closed_ring_extraction_rejects_noncycles_and_keeps_all_cycles() {
-        assert_eq!(extract_closed_rings(0, &[]), None);
-        assert_eq!(extract_closed_rings(2, &[Constraint::new(0, 1)]), None);
-        assert_eq!(extract_closed_rings(3, &[Constraint::new(0, 1)]), None);
-        assert_eq!(extract_closed_rings(3, &[Constraint::new(0, 0)]), None);
+        assert_eq!(extract_closed_rings(0, &[]).unwrap(), None);
         assert_eq!(
-            extract_closed_rings(3, &[Constraint::new(0, 1), Constraint::new(0, 1)]),
+            extract_closed_rings(2, &[Constraint::new(0, 1)]).unwrap(),
+            None
+        );
+        assert_eq!(
+            extract_closed_rings(3, &[Constraint::new(0, 1)]).unwrap(),
+            None
+        );
+        assert_eq!(
+            extract_closed_rings(3, &[Constraint::new(0, 0)]).unwrap(),
+            None
+        );
+        assert_eq!(
+            extract_closed_rings(3, &[Constraint::new(0, 1), Constraint::new(0, 1)]).unwrap(),
             None
         );
 
         let mut constraints = cycle(&[0, 1, 2]);
         constraints.extend(cycle(&[3, 4, 5, 6]));
-        let rings = extract_closed_rings(7, &constraints).unwrap();
+        let rings = extract_closed_rings(7, &constraints).unwrap().unwrap();
         assert_eq!(rings.len(), 2);
         assert_eq!(rings[0], vec![0, 1, 2]);
         assert_eq!(rings[1], vec![3, 4, 5, 6]);
+    }
+
+    /// A simple graph on six sites is a union of cycles and isolated
+    /// vertices exactly when every participating site has degree two.
+    /// Compare all edge subsets, alternating direction and mixing the
+    /// site order. Check edge conservation and each cycle's first edge.
+    #[test]
+    fn all_six_site_graphs_preserve_cycle_edges_and_caller_order() {
+        let mut edges = Vec::new();
+        for i in 0..6 {
+            for j in i + 1..6 {
+                edges.push(if (i + j) % 2 == 0 {
+                    Constraint::new(i, j)
+                } else {
+                    Constraint::new(j, i)
+                });
+            }
+        }
+        edges.rotate_left(7);
+        for mask in 0..1u32 << edges.len() {
+            let mut degree = [0; 6];
+            let mut input = Vec::new();
+            for (position, &edge) in edges.iter().enumerate() {
+                if mask & (1 << position) != 0 {
+                    input.push(edge);
+                    degree[edge.from] += 1;
+                    degree[edge.to] += 1;
+                }
+            }
+            let result = extract_closed_rings(6, &input).unwrap();
+            assert_eq!(
+                result.is_some(),
+                mask != 0 && degree.iter().all(|&n| n == 0 || n == 2),
+                "{input:?}"
+            );
+            if let Some(rings) = result {
+                let mut visited = [false; 6];
+                for ring in rings {
+                    assert!(ring.len() >= 3);
+                    assert_eq!(input[0], Constraint::new(ring[0], ring[1]));
+                    for e in cycle(&ring) {
+                        assert!(!std::mem::replace(&mut visited[e.from], true));
+                        let index = input
+                            .iter()
+                            .position(|&pair| pair == e || pair == Constraint::new(e.to, e.from))
+                            .unwrap();
+                        input.remove(index);
+                    }
+                }
+                assert!(input.is_empty());
+            }
+        }
+        for invalid in [Constraint::new(3, 3), Constraint::new(4, 3)] {
+            let mut mixed = cycle(&[0, 1, 2]);
+            mixed.extend([Constraint::new(3, 4), invalid]);
+            assert_eq!(extract_closed_rings(6, &mixed).unwrap(), None);
+        }
     }
 
     /// Place the exterior first and verify that flattening sorted holes recovers their original site indices.
@@ -384,7 +459,7 @@ mod tests {
 
         #[cfg(feature = "earcut")]
         {
-            let (flat, hole_indices, source_indices) = polygon.to_flat_polygon(&points);
+            let (flat, hole_indices, source_indices) = polygon.to_flat_polygon(&points).unwrap();
             assert_eq!(flat.len(), 12);
             assert_eq!(hole_indices, vec![4, 8]);
             assert_eq!(source_indices, vec![0, 1, 2, 3, 8, 9, 10, 11, 4, 5, 6, 7]);
@@ -406,9 +481,15 @@ mod tests {
             point(8, 8),
             point(9, 5),
         ];
-        let mut holes = vec![vec![5, 6, 7, 8]];
-        insert_hole_sorted(&evaluator(), &points, &mut holes, vec![4]).unwrap();
-        assert_eq!(holes, vec![vec![4], vec![5, 6, 7, 8]]);
+        let candidates = [vec![5, 6, 7, 8], vec![4]];
+        let mut holes = Vec::with_capacity(2);
+        holes.push(0);
+        insert_hole_sorted(&evaluator(), &points, &candidates, &mut holes, 1).unwrap();
+        assert_eq!(holes, [1, 0]);
+        assert_eq!(
+            holes.iter().map(|&i| &candidates[i]).collect::<Vec<_>>(),
+            [&vec![4], &vec![5, 6, 7, 8]]
+        );
 
         let rings = vec![vec![0, 1, 2, 3], vec![5, 6, 7, 8], vec![9]];
         assert!(ring_is_inside_any_other_hole(&evaluator(), &points, &rings, 0, 2).unwrap());

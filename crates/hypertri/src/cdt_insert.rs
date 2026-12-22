@@ -115,7 +115,7 @@ fn recover_constraints(
     // exact-rational denominator classes without changing the topology
     // contract. Useful structure stays beside exact arithmetic rather than
     // leaking scalar internals into topology code.
-    let approximate_points = crate::cdt::exact_points_f64(points);
+    let approximate_points = crate::cdt::rounded_sites(points)?;
     let mut constrained_edges = Vec::new();
     let mut topology = initial_topology;
     let mut cavity = Vec::new();
@@ -163,14 +163,14 @@ fn recover_constraints(
 /// When constraints properly cross or pass through existing vertices, the
 /// intersection becomes a graph vertex and each original segment is normalized
 /// into subsegments. Constraint recovery then operates only on a valid planar
-/// straight-line graph.
+/// straight-line graph. Take ownership of the original site table.
+/// A refused projection, new site or subsegment table aborts the build.
 pub(crate) fn planarize_constraints(
     evaluator: &PredicateEvaluator,
-    points: &[Point2],
+    mut planar_points: Vec<Point2>,
     constraints: &[Constraint],
 ) -> Result<PlanarConstraints> {
-    let mut planar_points = points.to_vec();
-    let approximate_points = crate::cdt::exact_points_f64(points);
+    let approximate_points = crate::cdt::rounded_sites(&planar_points)?;
 
     // Rational-to-binary64 rounding is monotone. Disjoint rounded bounds
     // therefore certify disjoint exact bounds, while every survivor still
@@ -214,15 +214,18 @@ pub(crate) fn planarize_constraints(
 /// of the resulting undirected edges. Endpoints must index distinct sites.
 /// Construction supplies newly inserted crossing sites. Raw validation uses
 /// only the stored sites so it cannot silently repair a missing intersection.
+/// Reuse the incident-site list between segments. Failure to grow either
+/// list returns a reservation error without a partial constraint set.
 pub(crate) fn split_constraints_at_sites(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
     constraints: &[Constraint],
 ) -> Result<Vec<Constraint>> {
-    let approximate_points = crate::cdt::exact_points_f64(points);
+    let approximate_points = crate::cdt::rounded_sites(points)?;
     let mut split = Vec::new();
+    let mut on_segment = Vec::new();
     for constraint in constraints {
-        let mut on_segment = Vec::new();
+        on_segment.clear();
         for point_index in 0..points.len() {
             if approximate_points.as_ref().is_some_and(|points| {
                 !crate::cdt::approximate_point_within_constraint_bounds(
@@ -239,13 +242,13 @@ pub(crate) fn split_constraints_at_sites(
                 &points[constraint.to],
                 &points[point_index],
             )? {
-                on_segment.push(point_index);
+                crate::cdt::try_push(&mut on_segment, point_index, "collect sites on constraint")?;
             }
         }
 
         sort_indices_on_segment(evaluator, points, constraint, &mut on_segment)?;
         for pair in on_segment.windows(2) {
-            push_unique_constraint(&mut split, Constraint::new(pair[0], pair[1]));
+            push_unique_constraint(&mut split, Constraint::new(pair[0], pair[1]))?;
         }
     }
 
@@ -303,7 +306,7 @@ fn push_unique_point(
     }
 
     let index = points.len();
-    points.push(point);
+    crate::cdt::try_push(points, point, "append constraint intersection")?;
     Ok(index)
 }
 
@@ -395,15 +398,16 @@ fn compare_segment_axis_reals(
 }
 
 /// Append only the first occurrence of each undirected subsegment, retaining its position
-/// and endpoint order.
-fn push_unique_constraint(constraints: &mut Vec<Constraint>, constraint: Constraint) {
+/// and endpoint order. Propagate any refused growth of the edge table.
+fn push_unique_constraint(constraints: &mut Vec<Constraint>, constraint: Constraint) -> Result<()> {
     let edge = EdgeKey::new(constraint.from, constraint.to);
     if !constraints
         .iter()
         .any(|existing| EdgeKey::new(existing.from, existing.to) == edge)
     {
-        constraints.push(constraint);
+        crate::cdt::try_push(constraints, constraint, "append split constraint")?;
     }
+    Ok(())
 }
 
 /// Result of searching the incident fan for a route from the first endpoint.
@@ -1265,7 +1269,7 @@ fn complete_lexicographic_edges(
         return Ok(());
     }
 
-    let approximate_points = crate::cdt::exact_points_f64(points);
+    let approximate_points = crate::cdt::rounded_sites(points)?;
     let mut topology = None;
     let mut cavity = Vec::new();
     let mut incident_triangles = Vec::new();
@@ -2093,11 +2097,12 @@ impl TopologyEdges {
     /// Builds one deterministic edge-use stream for the current triangulation.
     /// Sorted owners make every adjacency lookup local and detect malformed or
     /// nonmanifold incidence without a per-edge scan of all triangles.
+    /// A refused incidence table returns the original reservation failure.
     fn new(triangles: &[Triangle]) -> Result<Self> {
         let capacity = triangles.len().checked_mul(3).ok_or(Error::InvalidInput {
             reason: "triangle topology capacity overflow",
         })?;
-        let mut uses = Vec::with_capacity(capacity);
+        let mut uses = crate::polygon::polygon_buffer(capacity, "scan triangle neighbors")?;
         for (triangle, indices) in triangles.iter().copied().enumerate() {
             if indices[0] == indices[1] || indices[1] == indices[2] || indices[2] == indices[0] {
                 return Err(Error::InvalidInput {
@@ -2510,7 +2515,7 @@ mod tests {
         ];
         let constraints = [Constraint::new(0, 1), Constraint::new(2, 3)];
 
-        let planar = planarize_constraints(&evaluator, &points, &constraints)
+        let planar = planarize_constraints(&evaluator, points, &constraints)
             .expect("strict policy should construct the certified crossing");
         assert_eq!(planar.points.len(), 5);
         assert_eq!(
@@ -2858,7 +2863,7 @@ mod tests {
         let points = vec![p(-2, 0), p(-2, 2), p(0, 2), p(2, 2), p(2, 0), p(0, -3)];
         let original = vec![[5, 0, 1], [5, 1, 2], [5, 2, 3], [5, 3, 4]];
         let constraint = Constraint::new(0, 4);
-        let approximate = crate::cdt::exact_points_f64(&points);
+        let approximate = crate::cdt::rounded_sites(&points).unwrap();
 
         for policy in [
             hyperlimit::PredicatePolicy::STRICT,
@@ -3137,7 +3142,7 @@ mod tests {
         let protected = Constraint::new(5, 6);
         let target = Constraint::new(0, 1);
         let protected_edges = [EdgeKey::new(protected.from, protected.to)];
-        let approximate = crate::cdt::exact_points_f64(&points);
+        let approximate = crate::cdt::rounded_sites(&points).unwrap();
 
         for policy in [
             hyperlimit::PredicatePolicy::STRICT,
@@ -3226,7 +3231,7 @@ mod tests {
             [6, 5, 7],
         ];
         let target = Constraint::new(0, 1);
-        let approximate = crate::cdt::exact_points_f64(&points);
+        let approximate = crate::cdt::rounded_sites(&points).unwrap();
 
         for policy in [
             hyperlimit::PredicatePolicy::STRICT,

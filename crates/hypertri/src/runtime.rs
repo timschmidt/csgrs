@@ -14,6 +14,12 @@
 //! [`triangulate_polygon_points`] skips this check for borrowed buffers.
 //! Explicit choices bypass automatic selection.
 //!
+//! CDT opens rings in caller order, retaining a map back to the original
+//! indices. Failure to reserve that map, boundary constraints, compacted
+//! sites or the tables for selecting interior faces returns
+//! [`crate::Error::ReservationFailed`]. Scalar clones and other steps
+//! of hull construction can still allocate outside these reservations.
+//!
 //! This example runs inside Hypertri, so `cfg!` sees Hypertri’s own features.
 //!
 //! ```
@@ -39,7 +45,7 @@
 use crate::context::{TriangulationContext, TriangulationOutcome};
 use crate::error::Result;
 #[cfg(feature = "cdt")]
-use crate::polygon::{open_ring_indices, rings_from_hole_indices};
+use crate::polygon::{open_ring_range, polygon_buffer, rings_from_hole_indices};
 use crate::predicate_evaluator::PredicateEvaluator;
 use crate::types::{Point2, PolygonInput, PolygonInputFacts, TriangleIndices};
 
@@ -112,7 +118,9 @@ pub fn triangulate_polygon(
     Ok(evaluator.finish(triangles))
 }
 
-/// Return the same indexed result, the actual algorithm and a clone of the cached input facts.
+/// Return the same indexed result, the actual algorithm and a copy of the cached input facts.
+/// Failure to reserve the per-ring report after triangulation returns
+/// [`crate::Error::ReservationFailed`] without publishing the triangles.
 pub fn triangulate_polygon_with_report(
     context: &TriangulationContext,
     input: &PolygonInput,
@@ -125,7 +133,13 @@ pub fn triangulate_polygon_with_report(
         PolygonTriangulationReport {
             algorithm,
             quality: options.quality,
-            facts: input.facts().clone(),
+            facts: PolygonInputFacts {
+                rings: crate::polygon::copy_buffer(
+                    &input.facts().rings,
+                    "retain polygon ring facts",
+                )?,
+                ..*input.facts()
+            },
         },
     )))
 }
@@ -202,8 +216,9 @@ fn triangulate_polygon_with_cdt(
         return Ok(Vec::new());
     }
 
-    let mut sources = Vec::with_capacity(vertices.len());
-    let mut constraints = Vec::with_capacity(vertices.len());
+    // Each raw position contributes at most one site and one outgoing edge.
+    let mut sources = polygon_buffer(vertices.len(), "map polygon source indices")?;
+    let mut constraints = polygon_buffer(vertices.len(), "assemble polygon constraints")?;
     append_ring_constraints(
         evaluator,
         vertices,
@@ -219,12 +234,9 @@ fn triangulate_polygon_with_cdt(
     let points = if sources.len() == vertices.len() {
         std::borrow::Cow::Borrowed(vertices)
     } else {
-        std::borrow::Cow::Owned(
-            sources
-                .iter()
-                .map(|&index| vertices[index].clone())
-                .collect(),
-        )
+        let mut compact = polygon_buffer(sources.len(), "compact polygon sites")?;
+        compact.extend(sources.iter().map(|&index| vertices[index].clone()));
+        std::borrow::Cow::Owned(compact)
     };
     let hull = crate::cdt::constrained_delaunay_convex_hull_inner(evaluator, points, &constraints)?;
     crate::cdt_validate::polygon_interior_indices(
@@ -237,6 +249,7 @@ fn triangulate_polygon_with_cdt(
 
 /// Append the open ring in source order. Each compact vertex owns the directed
 /// edge to its successor, including the last vertex’s edge back to the first.
+/// Both buffers have room for the raw ring. Opening it can only shorten the range.
 #[cfg(feature = "cdt")]
 fn append_ring_constraints(
     evaluator: &PredicateEvaluator,
@@ -245,7 +258,7 @@ fn append_ring_constraints(
     sources: &mut Vec<usize>,
     constraints: &mut Vec<crate::Constraint>,
 ) -> Result<()> {
-    let ring = open_ring_indices(evaluator, vertices, range)?;
+    let ring = open_ring_range(evaluator, vertices, range)?;
     if ring.len() < 3 {
         return Err(crate::Error::InvalidInput {
             reason: "polygon ring is degenerate",

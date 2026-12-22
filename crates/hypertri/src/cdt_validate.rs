@@ -8,6 +8,7 @@
 
 use crate::cdt_insert::signs_strictly_differ;
 use crate::error::{Error, Result};
+use crate::polygon::polygon_buffer;
 use crate::predicate_evaluator::PredicateEvaluator;
 use crate::predicates;
 use crate::types::Sign;
@@ -20,7 +21,7 @@ pub(crate) fn validate_delaunay(
     triangles: &[Triangle],
 ) -> Result<()> {
     let winding = validate_triangles(evaluator, points, triangles)?;
-    let edge_uses = sorted_edge_uses(triangles);
+    let edge_uses = sorted_edge_uses(triangles)?;
     validate_edge_adjacency(triangles, &edge_uses)?;
     if !triangulates_convex_hull_with_edge_uses(evaluator, points, triangles, &edge_uses)? {
         return Err(Error::InvalidInput {
@@ -42,7 +43,7 @@ pub(crate) fn triangulates_convex_hull(
     points: &[ExactPoint],
     triangles: &[Triangle],
 ) -> Result<bool> {
-    let edge_uses = sorted_edge_uses(triangles);
+    let edge_uses = sorted_edge_uses(triangles)?;
     triangulates_convex_hull_with_edge_uses(evaluator, points, triangles, &edge_uses)
 }
 
@@ -165,7 +166,9 @@ fn triangulates_convex_hull_with_edge_uses(
 /// the hull. Every exterior edge must separate the same material component
 /// from the unbounded face. Each hole edge must separate that material from
 /// a bounded void. This criterion is independent of ring winding and rejects
-/// holes outside the declared exterior, reversed ring roles and nested holes. Publish only original vertex indices.
+/// holes outside the declared exterior, reversed ring roles and nested holes.
+/// Publish only original vertex indices. Refused component, incidence,
+/// side or result arrays return a reservation error with no partial result.
 #[cfg(feature = "runtime-select")]
 pub(crate) fn polygon_interior_indices(
     triangles: &[Triangle],
@@ -177,9 +180,10 @@ pub(crate) fn polygon_interior_indices(
         reason: "polygon rings must bound one exterior with disjoint interior holes",
     };
     let unbounded = triangles.len();
-    let mut components: Vec<_> = (0..=unbounded).collect();
-    let mut sides = Vec::with_capacity(boundary.len());
-    let uses = sorted_edge_uses(triangles);
+    let mut components = polygon_buffer(unbounded + 1, "label polygon components")?;
+    components.extend(0..=unbounded);
+    let mut sides = polygon_buffer(boundary.len(), "record polygon boundary sides")?;
+    let uses = sorted_edge_uses(triangles)?;
     for group in uses.chunk_by(|a, b| a.edge == b.edge) {
         let first = group[0];
         let neighbor = match group {
@@ -226,12 +230,19 @@ pub(crate) fn polygon_interior_indices(
             return Err(invalid);
         }
     }
-    Ok(triangles
+    // The final component belongs to the unbounded face. Count only
+    // retained triangles before reserving the complete index array.
+    let count = components[..unbounded]
         .iter()
-        .zip(components)
-        .filter(|(_, component)| *component == material)
-        .flat_map(|(triangle, _)| triangle.iter().map(|&i| sources[i]))
-        .collect())
+        .filter(|&&id| id == material)
+        .count();
+    let mut indices = polygon_buffer(count * 3, "publish polygon triangles")?;
+    for (triangle, component) in triangles.iter().zip(components) {
+        if component == material {
+            indices.extend(triangle.map(|i| sources[i]));
+        }
+    }
+    Ok(indices)
 }
 
 /// Accept a coincident set or use its first distinct pair to check every orientation.
@@ -295,7 +306,7 @@ fn validated_constrained_edge_uses(
 ) -> Result<(Vec<EdgeUse>, Option<Sign>)> {
     validate_constraints(points.len(), constraints)?;
     let winding = validate_triangles(evaluator, points, triangles)?;
-    let edge_uses = sorted_edge_uses(triangles);
+    let edge_uses = sorted_edge_uses(triangles)?;
     validate_edge_adjacency(triangles, &edge_uses)?;
     for &constraint in constraints {
         if !triangulation_has_edge(&edge_uses, EdgeKey::from_constraint(constraint)) {
@@ -359,7 +370,7 @@ fn validate_embedding(
             Constraint::new(edge.from, edge.to)
         })
         .collect();
-    let approximate = crate::cdt::exact_points_f64(points);
+    let approximate = crate::cdt::rounded_sites(points)?;
     if crate::cdt::crossing_or_overlap(evaluator, points, &edges, approximate.as_deref())?.is_some()
     {
         return Err(Error::InvalidInput {
@@ -475,12 +486,13 @@ fn validate_constraints(point_count: usize, constraints: &[Constraint]) -> Resul
 }
 
 /// Check source indices, unique cells and consistent nonzero winding. An empty triangle list has no winding.
+/// Reserve space for the normalized triples before inspecting faces.
 fn validate_triangles(
     evaluator: &PredicateEvaluator,
     points: &[ExactPoint],
     triangles: &[Triangle],
 ) -> Result<Option<Sign>> {
-    let mut seen = Vec::with_capacity(triangles.len());
+    let mut seen = polygon_buffer(triangles.len(), "check triangle uniqueness")?;
     let mut winding = None;
     for &triangle in triangles {
         if triangle[0] == triangle[1] || triangle[1] == triangle[2] || triangle[2] == triangle[0] {
@@ -666,8 +678,10 @@ impl EdgeUse {
 }
 
 /// Group the three incidences of each source triangle by their unordered endpoint pair.
-fn sorted_edge_uses(triangles: &[Triangle]) -> Vec<EdgeUse> {
-    let mut edge_uses = Vec::with_capacity(triangles.len().saturating_mul(3));
+/// Each triangle is an array of three indices, so the incidence count
+/// fits in usize. A larger record size can still exceed addressable storage.
+fn sorted_edge_uses(triangles: &[Triangle]) -> Result<Vec<EdgeUse>> {
+    let mut edge_uses = polygon_buffer(triangles.len() * 3, "index triangle edge uses")?;
     for (triangle_index, triangle) in triangles.iter().copied().enumerate() {
         edge_uses.extend([
             EdgeUse {
@@ -688,7 +702,7 @@ fn sorted_edge_uses(triangles: &[Triangle]) -> Vec<EdgeUse> {
         ]);
     }
     edge_uses.sort_unstable();
-    edge_uses
+    Ok(edge_uses)
 }
 
 /// Search the sorted incidence table for either traversal of one edge.

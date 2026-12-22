@@ -8,6 +8,12 @@
 //! differs from the rational `1/10`. Use an exact ratio with the native point
 //! APIs when the decimal value is authoritative. NaNs and infinities fail
 //! validation. The supplied context governs all subsequent predicates.
+//!
+//! Each adapter rejects nonfinite sites before reserving
+//! one exact point table. A refused table returns [`crate::Error::ReservationFailed`]
+//! with its original cause. CDT takes ownership of the lifted sites.
+//! Scalar arithmetic and later triangulation steps can still allocate
+//! independently. No adapter sets a total work or memory budget.
 
 #[cfg(feature = "cdt")]
 use crate::cdt::{ConstrainedTriangulation, DelaunayTriangulation};
@@ -34,6 +40,7 @@ pub fn earcut(
     vertices: &[[f64; 2]],
     hole_indices: &[usize],
 ) -> Result<TriangulationOutcome<TriangleIndices>> {
+    validate_f64_vertices(vertices)?;
     crate::earcut::triangulate(context, &lift_vertices(vertices)?, hole_indices)
 }
 
@@ -45,8 +52,7 @@ pub fn delaunay(
     points: &[[f64; 2]],
 ) -> Result<TriangulationOutcome<DelaunayTriangulation>> {
     validate_f64_vertices(points)?;
-    let exact = lift_vertices(points)?;
-    crate::cdt::delaunay(context, &exact)
+    crate::cdt::delaunay_inner(context, lift_vertices(points)?.into())
 }
 
 /// Triangulate finite `f64` points with the BRIO-style batch schedule after
@@ -57,8 +63,7 @@ pub fn delaunay_spatial(
     points: &[[f64; 2]],
 ) -> Result<TriangulationOutcome<DelaunayTriangulation>> {
     validate_f64_vertices(points)?;
-    let exact = lift_vertices(points)?;
-    crate::cdt::delaunay_spatial(context, &exact)
+    crate::cdt::delaunay_spatial_inner(context, lift_vertices(points)?.into())
 }
 
 /// Check finiteness and constraint endpoint indices before lifting the sites.
@@ -71,9 +76,8 @@ pub fn constrained_delaunay(
     constraints: &[Constraint],
 ) -> Result<TriangulationOutcome<ConstrainedTriangulation>> {
     validate_f64_vertices(points)?;
-    validate_constraints(points.len(), constraints)?;
-    let exact = lift_vertices(points)?;
-    crate::cdt::constrained_delaunay(context, &exact, constraints)
+    crate::cdt::validate_constraints(points.len(), constraints)?;
+    crate::cdt::constrained_delaunay_inner(context, lift_vertices(points)?.into(), constraints)
 }
 
 #[cfg(any(feature = "earcut", feature = "cdt"))]
@@ -91,13 +95,14 @@ fn validate_f64_vertices(vertices: &[[f64; 2]]) -> Result<()> {
 }
 
 #[cfg(any(feature = "earcut", feature = "cdt"))]
-/// Lift each validated coordinate in source order, retaining the index space for constraints.
+/// Reserve before decoding the prechecked sites in source order. A failed
+/// reservation or conversion publishes no partial point table.
 fn lift_vertices(vertices: &[[f64; 2]]) -> Result<Vec<ExactPoint>> {
-    validate_f64_vertices(vertices)?;
-    vertices
-        .iter()
-        .map(|point| Ok(Point2::new(lift_real(point[0])?, lift_real(point[1])?)))
-        .collect()
+    let mut points = crate::polygon::polygon_buffer(vertices.len(), "lift binary64 sites")?;
+    for &[x, y] in vertices {
+        points.push(Point2::new(lift_real(x)?, lift_real(y)?));
+    }
+    Ok(points)
 }
 
 #[cfg(any(feature = "earcut", feature = "cdt"))]
@@ -106,25 +111,6 @@ fn lift_real(value: f64) -> Result<Real> {
     Real::try_from(value).map_err(|_| Error::InvalidInput {
         reason: "f64 coordinates must be finite",
     })
-}
-
-#[cfg(feature = "cdt")]
-/// Require distinct, in-range endpoint indices. Geometric incidence is decided after lifting.
-fn validate_constraints(point_count: usize, constraints: &[Constraint]) -> Result<()> {
-    for constraint in constraints {
-        if constraint.from >= point_count || constraint.to >= point_count {
-            return Err(Error::InvalidInput {
-                reason: "constraint index out of bounds",
-            });
-        }
-        if constraint.from == constraint.to {
-            return Err(Error::InvalidInput {
-                reason: "constraint endpoints must differ",
-            });
-        }
-    }
-
-    Ok(())
 }
 
 #[cfg(all(test, feature = "earcut"))]
@@ -173,4 +159,26 @@ mod tests {
             }
         );
     }
+}
+
+/// Verify the retained dyadic values independently of a float round trip.
+/// The smallest subnormal and the largest finite value need wide integers.
+/// The two signed zeros denote the same mathematical coordinate.
+#[cfg(all(test, any(feature = "cdt", feature = "earcut")))]
+#[test]
+fn lift_preserves_extreme_dyadics_and_order() {
+    use crate::Rational;
+    let points = lift_vertices(&[[0.1, -0.0], [f64::from_bits(1), f64::MAX], [0.0, -0.1]]).unwrap();
+    let tenth = Rational::fraction(3602879701896397, 36028797018963968).unwrap();
+    let tiny = Rational::new(2).powi((-1074).into()).unwrap();
+    let huge = Rational::new((1_i64 << 53) - 1) * Rational::new(2).powi(971.into()).unwrap();
+    assert_eq!(
+        points,
+        [
+            Point2::new(Real::from(tenth.clone()), Real::zero()),
+            Point2::new(Real::from(tiny), Real::from(huge)),
+            Point2::new(Real::zero(), Real::from(-tenth))
+        ]
+    );
+    assert_ne!(points[0].x, Real::from(Rational::fraction(1, 10).unwrap()));
 }

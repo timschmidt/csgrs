@@ -2,6 +2,11 @@
 
 ## [0.5.0] - Unreleased
 
+- Report reservation failures when lifting binary64 sites, preparing
+  planar constraints and selecting runtime polygon faces. Delaunay
+  builders reuse lifted sites. Closed constraint cycles retain their
+  input traversal without per-vertex neighbor allocations.
+
 - Preserve the requested capability and stage on unresolved predicates
   and D-dimensional validation reports. See the
   [error and report migration](../../docs/MIGRATIONS.md#predicate-refinement-diagnostics-2026-12-21).

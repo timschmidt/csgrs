@@ -254,7 +254,20 @@ Combine `f64-interop` with `earcut` for `f64::earcut` and with `cdt` for
 `f64::delaunay`, `f64::delaunay_spatial` and `f64::constrained_delaunay`.
 Without either algorithm the module is empty. The adapters reject
 non-finite coordinates and lift finite pairs to their exact binary values
-before deciding topology.
+before deciding topology. For example, `0.1_f64` is exactly
+`3602879701896397 / 36028797018963968`. For one tenth, construct
+the coordinate with `Rational::fraction(1, 10)` and use the exact API.
+
+The adapters check finiteness before reserving the exact site table.
+The constrained adapter also checks the endpoint indices first.
+Delaunay builders take ownership of the lifted sites. Exact intersections
+can extend the table, so use the returned sites when reading faces.
+
+If storage for the lifted sites or runtime CDT polygon buffers is
+unavailable, `Error::ReservationFailed` names the operation and retains
+the collection error. Retry with the original input. Scalar arithmetic,
+incremental insertion and recovery can still allocate independently.
+The policy controls predicate decisions and sets no total memory limit.
 
 ### Predicate ownership
 

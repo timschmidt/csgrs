@@ -5,6 +5,14 @@
 //! Delaunay legality. Topology-only consumers can choose deterministic endpoint
 //! order without empty-circle tests. Each operation reports its weakest consumed
 //! predicate decision, including any authorized approximation.
+//!
+//! A refused site table, rational projection, direct triangle result
+//! through four sites, planarization array or retained constraint table
+//! returns [`Error::ReservationFailed`] with the collection error.
+//! Nested scalar allocations, incremental insertion and recovery scratch
+//! are outside this guarantee. There is no cumulative work or memory cap.
+//! On a reservation error the caller retains the original inputs and
+//! can retry the entire operation.
 
 use crate::cdt_constraints;
 /// Caller-supplied line memberships for constrained triangulation of the indexed point slice.
@@ -12,10 +20,12 @@ use crate::cdt_constraints;
 pub use crate::collinear::CollinearPointFacts;
 use crate::context::{TriangulationContext, TriangulationOutcome};
 use crate::error::{Error, Result};
+use crate::polygon::copy_buffer;
 use crate::predicate_evaluator::PredicateEvaluator;
 use crate::predicates;
 use crate::types::{Constraint, ExactPoint, Point2, Real, Triangle};
 use crate::types::{Sign, TriangleLocation};
+use std::borrow::Cow;
 
 mod topology;
 /// Reuse the point splitter when constraint recovery reinserts sites inside a cavity.
@@ -218,27 +228,28 @@ pub fn delaunay(
     context: &TriangulationContext,
     points: &[ExactPoint],
 ) -> Result<TriangulationOutcome<DelaunayTriangulation>> {
+    delaunay_inner(context, points.into())
+}
+
+/// Keep an owned table, or copy a checked borrowed slice once for the
+/// result. The outer reservation does not bound nested scalar clones.
+fn retain_sites(points: Cow<'_, [ExactPoint]>) -> Result<Vec<ExactPoint>> {
+    match points {
+        Cow::Borrowed(sites) => copy_buffer(sites, "retain triangulation sites"),
+        Cow::Owned(sites) => Ok(sites),
+    }
+}
+
+/// Check uniqueness before taking ownership. The same evaluator records
+/// validation and insertion decisions for both native and lifted sites.
+pub(crate) fn delaunay_inner(
+    context: &TriangulationContext,
+    points: Cow<'_, [ExactPoint]>,
+) -> Result<TriangulationOutcome<DelaunayTriangulation>> {
     let evaluator = PredicateEvaluator::new(context);
-    let triangulation = delaunay_inner(&evaluator, points)?;
-    Ok(evaluator.finish(triangulation))
-}
-
-/// Reject coincident sites before building a caller-order mesh with the same operation
-/// receipt.
-fn delaunay_inner(
-    evaluator: &PredicateEvaluator,
-    points: &[ExactPoint],
-) -> Result<DelaunayTriangulation> {
-    validate_unique_points(evaluator, points)?;
-    delaunay_from_validated(evaluator, points)
-}
-
-/// Copy an already checked site slice once so the result owns its original index table.
-fn delaunay_from_validated(
-    evaluator: &PredicateEvaluator,
-    points: &[ExactPoint],
-) -> Result<DelaunayTriangulation> {
-    delaunay_from_validated_owned(evaluator, points.to_vec())
+    validate_unique_points(&evaluator, &points)?;
+    let mesh = delaunay_from_validated_owned(&evaluator, retain_sites(points)?)?;
+    Ok(evaluator.finish(mesh))
 }
 
 /// Move distinct sites into the result after triangulating their indices. Propagate
@@ -274,27 +285,19 @@ pub fn delaunay_spatial(
     context: &TriangulationContext,
     points: &[ExactPoint],
 ) -> Result<TriangulationOutcome<DelaunayTriangulation>> {
+    delaunay_spatial_inner(context, points.into())
+}
+
+/// Validate distinctness before spatial scheduling. Retain caller order
+/// in the result and combine validation and insertion certainty.
+pub(crate) fn delaunay_spatial_inner(
+    context: &TriangulationContext,
+    points: Cow<'_, [ExactPoint]>,
+) -> Result<TriangulationOutcome<DelaunayTriangulation>> {
     let evaluator = PredicateEvaluator::new(context);
-    let triangulation = delaunay_spatial_inner(&evaluator, points)?;
-    Ok(evaluator.finish(triangulation))
-}
-
-/// Check uniqueness before spatial reordering. These decisions contribute to the same
-/// receipt as insertion.
-fn delaunay_spatial_inner(
-    evaluator: &PredicateEvaluator,
-    points: &[ExactPoint],
-) -> Result<DelaunayTriangulation> {
-    validate_unique_points(evaluator, points)?;
-    delaunay_spatial_from_validated(evaluator, points)
-}
-
-/// Copy distinct sites in caller order. Spatial scheduling permutes indices only.
-fn delaunay_spatial_from_validated(
-    evaluator: &PredicateEvaluator,
-    points: &[ExactPoint],
-) -> Result<DelaunayTriangulation> {
-    delaunay_spatial_from_validated_owned(evaluator, points.to_vec())
+    validate_unique_points(&evaluator, &points)?;
+    let mesh = delaunay_spatial_from_validated_owned(&evaluator, retain_sites(points)?)?;
+    Ok(evaluator.finish(mesh))
 }
 
 /// Pair spatially scheduled faces with the unchanged owned site buffer. A failed schedule
@@ -329,9 +332,8 @@ pub fn constrained_delaunay(
     points: &[ExactPoint],
     constraints: &[Constraint],
 ) -> Result<TriangulationOutcome<ConstrainedTriangulation>> {
-    let evaluator = PredicateEvaluator::new(context);
-    let triangulation = constrained_delaunay_inner(&evaluator, points, constraints)?;
-    Ok(evaluator.finish(triangulation))
+    validate_constraints(points.len(), constraints)?;
+    constrained_delaunay_inner(context, points.into(), constraints)
 }
 
 /// Triangulate a planar straight-line graph over its complete convex hull.
@@ -361,7 +363,7 @@ pub fn constrained_delaunay_convex_hull(
 /// All geometric decisions contribute to the supplied evaluator’s receipt.
 pub(crate) fn constrained_delaunay_convex_hull_inner(
     evaluator: &PredicateEvaluator,
-    points: std::borrow::Cow<'_, [ExactPoint]>,
+    points: Cow<'_, [ExactPoint]>,
     constraints: &[Constraint],
 ) -> Result<ConstrainedTriangulation> {
     validate_constraints(points.len(), constraints)?;
@@ -369,9 +371,9 @@ pub(crate) fn constrained_delaunay_convex_hull_inner(
     validate_constraint_geometry(evaluator, &points, constraints, true)?;
     constrained_delaunay_planar_inner(
         evaluator,
-        points.into_owned(),
+        retain_sites(points)?,
         constraints,
-        constraints.to_vec(),
+        copy_buffer(constraints, "retain planar constraints")?,
         false,
     )
 }
@@ -469,50 +471,26 @@ fn constrained_triangulation_convex_hull_with_evaluator(
     Ok(evaluator.finish(triangles))
 }
 
-/// Share the caller's predicate history while permitting closed cycles to select a
-/// polygonal domain.
+/// Both callers check constraint indices before entry. Validate distinct
+/// sites and move their table into planarization, preserving the receipt
+/// through crossing insertion, subsegment checks and triangulation.
 pub(crate) fn constrained_delaunay_inner(
-    evaluator: &PredicateEvaluator,
-    points: &[ExactPoint],
+    context: &TriangulationContext,
+    points: Cow<'_, [ExactPoint]>,
     constraints: &[Constraint],
-) -> Result<ConstrainedTriangulation> {
-    constrained_delaunay_inner_with_polygon_dispatch(evaluator, points, constraints, true)
-}
-
-/// Validate site and edge indices before splitting crossings and vertices on constraints.
-/// Recheck the resulting subsegments for conflicts. Empty constraints bypass
-/// planarization.
-fn constrained_delaunay_inner_with_polygon_dispatch(
-    evaluator: &PredicateEvaluator,
-    points: &[ExactPoint],
-    constraints: &[Constraint],
-    dispatch_closed_polygon: bool,
-) -> Result<ConstrainedTriangulation> {
-    validate_constraints(points.len(), constraints)?;
-    validate_unique_points(evaluator, points)?;
-
-    if constraints.is_empty() {
-        return constrained_delaunay_planar_inner(
-            evaluator,
-            points.to_vec(),
-            constraints,
-            Vec::new(),
-            dispatch_closed_polygon,
-        );
-    }
-
-    let planar = crate::cdt_insert::planarize_constraints(evaluator, points, constraints)?;
-    let points = planar.points;
-    let internal_constraints = planar.constraints;
-    validate_constraint_geometry(evaluator, &points, &internal_constraints, false)?;
-
-    constrained_delaunay_planar_inner(
-        evaluator,
-        points,
-        constraints,
-        internal_constraints,
-        dispatch_closed_polygon,
-    )
+) -> Result<TriangulationOutcome<ConstrainedTriangulation>> {
+    let evaluator = PredicateEvaluator::new(context);
+    validate_unique_points(&evaluator, &points)?;
+    let points = retain_sites(points)?;
+    let (points, edges) = if constraints.is_empty() {
+        (points, Vec::new())
+    } else {
+        let planar = crate::cdt_insert::planarize_constraints(&evaluator, points, constraints)?;
+        validate_constraint_geometry(&evaluator, &planar.points, &planar.constraints, false)?;
+        (planar.points, planar.constraints)
+    };
+    let mesh = constrained_delaunay_planar_inner(&evaluator, points, constraints, edges, true)?;
+    Ok(evaluator.finish(mesh))
 }
 
 /// Keep caller segments separate from the planarized edges. With polygon dispatch and
@@ -552,7 +530,7 @@ fn constrained_delaunay_planar_inner(
             let triangles = triangulate_constraint_polygon(evaluator, &points, &polygon)?;
             let triangulation = ConstrainedTriangulation::from_parts_with_constraint_edges(
                 points,
-                public_constraints.to_vec(),
+                copy_buffer(public_constraints, "retain source constraints")?,
                 internal_constraints,
                 triangles,
             );
@@ -578,17 +556,42 @@ fn constrained_delaunay_planar_inner(
         }
     }
 
-    let base = match constrained_edges_already_delaunay(
-        evaluator,
-        points,
-        &internal_constraints,
-        public_constraints,
-    )? {
-        Ok(triangulation) => return Ok(triangulation),
-        Err(base) => base,
+    // Use spatial scheduling from 32 sites. If the mesh already contains
+    // every protected segment, transfer both tables without recovery.
+    let triangulation = if points.len() >= 32 {
+        delaunay_spatial_from_validated_owned(evaluator, points)?
+    } else {
+        delaunay_from_validated_owned(evaluator, points)?
     };
 
-    let (points, base_triangles) = base.into_parts();
+    // Preserve the four-site rejection for protected segments. An empty
+    // point-set triangulation cannot realize a segment as a triangle edge.
+    if triangulation.points.len() == 4 && triangulation.triangles.is_empty() {
+        return Err(Error::InvalidInput {
+            reason: "four-point set is degenerate",
+        });
+    }
+
+    let (points, base_triangles) = triangulation.into_parts();
+    if internal_constraints
+        .iter()
+        .all(|edge| triangulation_has_edge(&base_triangles, *edge))
+    {
+        // Keep spare capacity from planarization out of the published mesh.
+        let internal_constraints = if internal_constraints.capacity() == internal_constraints.len()
+        {
+            internal_constraints
+        } else {
+            copy_buffer(&internal_constraints, "retain planar constraints")?
+        };
+        return Ok(ConstrainedTriangulation::from_parts_with_constraint_edges(
+            points,
+            copy_buffer(public_constraints, "retain source constraints")?,
+            internal_constraints,
+            base_triangles,
+        ));
+    }
+
     let triangles = crate::cdt_insert::insert_constraints(
         evaluator,
         &points,
@@ -597,7 +600,7 @@ fn constrained_delaunay_planar_inner(
     )?;
     let triangulation = ConstrainedTriangulation::from_parts_with_constraint_edges(
         points,
-        public_constraints.to_vec(),
+        copy_buffer(public_constraints, "retain source constraints")?,
         internal_constraints,
         triangles,
     );
@@ -618,7 +621,7 @@ fn triangulate_constraint_polygon(
     points: &[ExactPoint],
     polygon: &cdt_constraints::ConstraintPolygon,
 ) -> Result<Vec<Triangle>> {
-    let (flat_points, hole_indices, mut source_indices) = polygon.to_flat_polygon(points);
+    let (flat_points, hole_indices, mut source_indices) = polygon.to_flat_polygon(points)?;
     let flat = crate::earcut::triangulate_inner(evaluator, &flat_points, &hole_indices)?;
     if !flat.len().is_multiple_of(3) {
         return Err(Error::InvalidInput {
@@ -630,18 +633,10 @@ fn triangulate_constraint_polygon(
             reason: "polygon triangulation index is out of bounds",
         });
     }
-    let mut triangles = flat
-        .as_chunks::<3>()
-        .0
-        .iter()
-        .map(|tri| {
-            [
-                source_indices[tri[0]],
-                source_indices[tri[1]],
-                source_indices[tri[2]],
-            ]
-        })
-        .collect::<Vec<_>>();
+    let mut triangles = crate::polygon::polygon_buffer(flat.len() / 3, "remap polygon faces")?;
+    for &[a, b, c] in flat.as_chunks::<3>().0 {
+        triangles.push([source_indices[a], source_indices[b], source_indices[c]]);
+    }
 
     let mut topology = None;
     if source_indices.len() < points.len() {
@@ -674,8 +669,10 @@ fn triangulate_constraint_polygon(
 fn delaunay_triangles(evaluator: &PredicateEvaluator, points: &[Point2]) -> Result<Vec<Triangle>> {
     match points.len() {
         0..=2 => Ok(Vec::new()),
-        3 => triangle_if_not_degenerate(evaluator, points, [0, 1, 2])
-            .map(|triangle| triangle.into_iter().collect()),
+        3 => {
+            let face = triangle_if_not_degenerate(evaluator, points, [0, 1, 2])?;
+            copy_buffer(face.as_slice(), "store direct Delaunay faces")
+        }
         4 => delaunay_quad(evaluator, points),
         _ => incremental_delaunay(evaluator, points),
     }
@@ -737,10 +734,13 @@ fn delaunay_quad(evaluator: &PredicateEvaluator, points: &[Point2]) -> Result<Ve
         }
 
         if diagonal_is_delaunay(evaluator, points, a, b, c, d)? {
-            return Ok(vec![
-                oriented_triangle(ac, [a, b, c]),
-                oriented_triangle(ad.reversed(), [a, d, b]),
-            ]);
+            return copy_buffer(
+                &[
+                    oriented_triangle(ac, [a, b, c]),
+                    oriented_triangle(ad.reversed(), [a, d, b]),
+                ],
+                "store direct Delaunay faces",
+            );
         }
     }
 
@@ -757,10 +757,11 @@ fn triangulate_interior_point(
     points: &[Point2],
 ) -> Result<Option<Vec<Triangle>>> {
     let mut all_degenerate = true;
-    for interior in 0..4 {
-        let outer = (0..4)
-            .filter(|&index| index != interior)
-            .collect::<Vec<_>>();
+    // Preserve the increasing order of the other three indices.
+    for (interior, outer) in [[1, 2, 3], [0, 2, 3], [0, 1, 3], [0, 1, 2]]
+        .into_iter()
+        .enumerate()
+    {
         let location = evaluator.classify_point_triangle(
             &points[outer[0]],
             &points[outer[1]],
@@ -769,20 +770,19 @@ fn triangulate_interior_point(
         )?;
         match location {
             TriangleLocation::Inside => {
-                return Ok(Some(vec![
-                    make_oriented(evaluator, points, [interior, outer[0], outer[1]])?,
-                    make_oriented(evaluator, points, [interior, outer[1], outer[2]])?,
-                    make_oriented(evaluator, points, [interior, outer[2], outer[0]])?,
-                ]));
-            }
-            TriangleLocation::OnEdge => {
-                return triangulate_point_on_triangle_edge(
-                    evaluator,
-                    points,
-                    interior,
-                    [outer[0], outer[1], outer[2]],
+                return copy_buffer(
+                    &[
+                        make_oriented(evaluator, points, [interior, outer[0], outer[1]])?,
+                        make_oriented(evaluator, points, [interior, outer[1], outer[2]])?,
+                        make_oriented(evaluator, points, [interior, outer[2], outer[0]])?,
+                    ],
+                    "store direct Delaunay faces",
                 )
                 .map(Some);
+            }
+            TriangleLocation::OnEdge => {
+                return triangulate_point_on_triangle_edge(evaluator, points, interior, outer)
+                    .map(Some);
             }
             TriangleLocation::Degenerate => {}
             TriangleLocation::Outside | TriangleLocation::OnVertex => all_degenerate = false,
@@ -806,10 +806,13 @@ fn triangulate_point_on_triangle_edge(
         let b = triangle[(edge_index + 1) % 3];
         let c = triangle[(edge_index + 2) % 3];
         if predicates::point_on_segment(evaluator, &points[a], &points[b], &points[point])? {
-            return Ok(vec![
-                make_oriented(evaluator, points, [a, point, c])?,
-                make_oriented(evaluator, points, [point, b, c])?,
-            ]);
+            return copy_buffer(
+                &[
+                    make_oriented(evaluator, points, [a, point, c])?,
+                    make_oriented(evaluator, points, [point, b, c])?,
+                ],
+                "store direct Delaunay faces",
+            );
         }
     }
 
@@ -1502,7 +1505,7 @@ fn validate_constraint_geometry(
     constraints: &[Constraint],
     reject_unsplit_points: bool,
 ) -> Result<()> {
-    let approximate_points = exact_points_f64(points);
+    let approximate_points = rounded_sites(points)?;
     if let Some(intersection) = crossing_or_overlap(
         evaluator,
         points,
@@ -1596,50 +1599,6 @@ fn constraints_share_endpoint(first: Constraint, second: Constraint) -> bool {
         || first.to == second.to
 }
 
-/// Use spatial scheduling from 32 sites. The inner result carries a finished constrained
-/// mesh when every protected edge exists, or the reusable Delaunay base for recovery. The
-/// outer error propagates construction failures.
-fn constrained_edges_already_delaunay(
-    evaluator: &PredicateEvaluator,
-    points: Vec<ExactPoint>,
-    constraints: &[Constraint],
-    public_constraints: &[Constraint],
-) -> Result<std::result::Result<ConstrainedTriangulation, DelaunayTriangulation>> {
-    let triangulation = if points.len() >= 32 {
-        delaunay_spatial_from_validated_owned(evaluator, points)?
-    } else {
-        delaunay_from_validated_owned(evaluator, points)?
-    };
-
-    // Preserve the four-site rejection for protected segments. An empty
-    // point-set triangulation cannot realize a segment as a triangle edge.
-    if triangulation.points.len() == 4 && triangulation.triangles.is_empty() {
-        return Err(Error::InvalidInput {
-            reason: "four-point set is degenerate",
-        });
-    }
-
-    // Exact fast path: if every requested constrained segment already exists
-    // in the unconstrained Delaunay triangulation, no topology mutation or
-    // legalization is required. The empty-circumcircle property is inherited
-    // from the Delaunay triangulation itself.
-    if constraints
-        .iter()
-        .all(|constraint| triangulation_has_edge(triangulation.triangles(), *constraint))
-    {
-        let (points, triangles) = triangulation.into_parts();
-        let constrained = ConstrainedTriangulation::from_parts_with_constraint_edges(
-            points,
-            public_constraints.to_vec(),
-            constraints.to_vec(),
-            triangles,
-        );
-        return Ok(Ok(constrained));
-    }
-
-    Ok(Err(triangulation))
-}
-
 /// Search the faces for both constraint endpoints on a common edge, regardless of
 /// traversal.
 fn triangulation_has_edge(triangles: &[Triangle], constraint: Constraint) -> bool {
@@ -1659,7 +1618,7 @@ pub(super) fn validate_unique_points(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
 ) -> Result<()> {
-    let approximate_points = exact_points_f64(points);
+    let approximate_points = rounded_sites(points)?;
     for i in 0..points.len() {
         for j in i + 1..points.len() {
             if approximate_points
@@ -1683,16 +1642,31 @@ pub(super) fn validate_unique_points(
 /// monotone projection can prove disjoint bounds from strict inequalities.
 /// Equal rounded coordinates still require exact comparison. Decline the
 /// entire filter if any coordinate lacks a rational or a finite rounded view.
-pub(crate) fn exact_points_f64(points: &[Point2]) -> Option<Vec<[f64; 2]>> {
-    points
-        .iter()
-        .map(|point| {
-            Some([
-                point.x.exact_rational_ref()?.to_f64_lossy()?,
-                point.y.exact_rational_ref()?.to_f64_lossy()?,
-            ])
-        })
-        .collect()
+/// A missing projection keeps the exact path available. A failed
+/// allocation is a separate error. Grow only for successfully projected
+/// points so an early symbolic site need not reserve the whole table.
+pub(crate) fn rounded_sites(points: &[Point2]) -> Result<Option<Vec<[f64; 2]>>> {
+    let mut projected = Vec::new();
+    for point in points {
+        let Some(x) = point.x.exact_rational_ref().and_then(|r| r.to_f64_lossy()) else {
+            return Ok(None);
+        };
+        let Some(y) = point.y.exact_rational_ref().and_then(|r| r.to_f64_lossy()) else {
+            return Ok(None);
+        };
+        try_push(&mut projected, [x, y], "project rational sites")?;
+    }
+    Ok(Some(projected))
+}
+
+/// Grow a data-dependent table only when another element is needed.
+/// Failed growth leaves the previous contents intact.
+pub(super) fn try_push<T>(values: &mut Vec<T>, value: T, operation: &'static str) -> Result<()> {
+    values
+        .try_reserve(1)
+        .map_err(|source| Error::ReservationFailed { operation, source })?;
+    values.push(value);
+    Ok(())
 }
 
 /// Compare closed boxes in the monotone rational projection; touching boxes are candidates.

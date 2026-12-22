@@ -54378,6 +54378,105 @@ Local evidence branch `rustdoc-parity-replay-20261222` at
 `08a3e9ada5730d61d997624c5972aac119f0fd3d` retains `docs/evidence/2026-12-22-parity-replay`
 (104 files, 1,699,719 bytes, digest `b090fe9d9f264e95a198b630851ac7f97ab0dd4143106d01664284b16e7c8df2`).
 
+## Planar triangulation storage (22 December 2026)
+
+Reviewed Hypertri's binary64 adapters, native site ownership,
+constraint planarization and runtime CDT polygon buffers under
+P1, P4–P6, P8–P11 and P35–P37. On `b101827be`, refusing
+the first point table on a finite square aborted the process.
+An explicitly closed polygon with a hole also aborted during
+point-table growth or compaction. Reproduced 50 selected refusals
+and 14 further closed-cycle refusals in separate baseline processes.
+The first two builds exposed more aborts in graph recognition,
+legalization and validation. The final probes delivered 250 typed
+refusals across both policies, including those operations. Each
+retained its collection cause, released temporary heap storage
+and reproduced the complete warm result on retry.
+
+- `crates/hypertri/src/f64.rs` checks finiteness before reserving
+  one exact table. The constrained adapter checks endpoint bounds
+  and distinctness next, before any conversion. Both input forms
+  share the constraint validator. The import test checks the smallest
+  positive subnormal, largest finite value, signed zeros and both
+  signs of binary64 0.1 against independently specified dyadics.
+- In `crates/hypertri/src/cdt.rs`, the same evaluator checks site
+  uniqueness and records insertion decisions. Exact slices need
+  one retained copy. Lifted and compacted vectors move into the
+  result or planarizer. Up to four sites use fallible face storage.
+  The other three indices of each four-site containment candidate
+  stay in their original order. A missing rational projection
+  leaves exact predicates available. Failure to allocate the filter
+  propagates separately.
+- `crates/hypertri/src/cdt_insert.rs` grows the intersection,
+  incident-site and split-edge tables fallibly. One incident-site
+  buffer serves successive segments. The original constraint
+  directions remain distinct from sorted subsegments.
+  `crates/hypertri/src/cdt_constraints.rs` checks for exactly two
+  distinct neighbors at every participating site. Each connected
+  component is then a simple cycle. Its first edge fixes the start
+  and direction, and each subsequent site has one neighbor other
+  than its predecessor. Clearing each visited pair skips completed
+  cycles. Extraction takes linear time in sites and edges. Containment
+  and ordering still require geometric decisions. Ordering indices
+  lets the recognizer move completed cycles after the final check.
+- `crates/hypertri/src/runtime.rs` uses the borrowed open range in
+  `crates/hypertri/src/polygon.rs`. The source and constraint arrays
+  need at most one entry per raw vertex. Closing duplicates can
+  shorten the range. Only changed layouts require compaction.
+  `crates/hypertri/src/cdt_validate.rs` reserves face identifiers,
+  edge incidences, boundary sides and the exact number of material
+  indices. Report construction can fail after triangulation if the
+  ring-fact copy is refused. No partial result escapes.
+- `crates/hypertri/tests/planar_storage.rs` uses the thread-local
+  allocator in `crates/hypermesh/src/test_allocation.rs`. The square
+  fixtures assert the failing operation at each allocation, the
+  retry, tie topology, source mapping and certainty. The diagonal
+  case counts 22 filtered orientations and two lifted determinants.
+  Crossing-growth refusal precedes insertion of the common midpoint.
+  `crates/hypertri/README.md` and `crates/hypertri/CHANGELOG.md`
+  describe the supported buffers. Scalar allocation, incremental
+  insertion, recovery and validation still have infallible paths.
+  There is no total work, memory or cancellation bound.
+
+**Evidence.** Checked all 32,768 simple labeled graphs on six
+sites against degrees, edge conservation and traversal order.
+For 18,648 ordered selections of three to five distinct sites from
+a 3 by 3 grid, both schedules under both policies passed 74,592
+checks against integer winding, empty circles, hull support, incidence
+and face counts, including the empty collinear case. All 34 measured
+results, receipts, dispatch traces and serialized geometries matched
+the parent. See [measurements](feature-tradeoffs.md#planar-triangulation-storage-22-december-2026).
+
+**Documentation.** Seven builds covered all features, no defaults,
+the two binary64 executors separately, runtime CDT and each adapter
+without an executor. Public and private HTML, fields, derived methods
+and public links passed. Expanded test prose covered 157 library and
+eight storage tests. Verified supplements for 44 hidden Eq methods.
+Of 423 declarations in eight edited Rust files, 421 have literal docs
+and two refer to modules with inner docs. Repository scans counted
+99,373 of 101,125 declarations and 1,247 of 1,247 block locals with
+literal docs. Another 1,749 declarations resolve to 1,444 documented
+files and three include README examples. Semantic and configuration
+review continues.
+
+**Checks.** Passed 279 all-feature cases including doctests,
+274 release tests, eight benchmark smoke cases, 183 WASI cases,
+the selected feature combinations and four representation cache
+builds. A CDT-only lint found an unused test import. Gated it on
+binary64 interop and reran the matrix. Formatting and focused Clippy
+passed. Also passed 86 Hypermesh surface arrangement cases, 29
+modeling storage tests, 15 UI tests and private browser UI Rustdoc.
+Three saved topology inputs passed. The time-limited ASan run
+completed 977 executions from 64 initial seeds. The production
+line gate reported 7,076 of 7,383 mapped lines (95.84%) across
+six configurations. Branch coverage was unavailable. The external
+comparison could not build without exactCorelib and MPFR headers.
+Full workflows were waived.
+
+Local evidence branch `rustdoc-planar-triangulation-storage-20261222` at
+`be5510d7418da4009adcf6ac7e6659fd9d3c5609` retains `docs/evidence/2026-12-22-planar-triangulation-storage`
+(97 files, 2,879,090 bytes, digest `83accb1da5c48a4311142ba7c975ea157c7b46c2b317553b9de81394ec336c40`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -54414,13 +54513,15 @@ Check projected extrema on more faces with overlapping shared edges.
 Check BigUint scratch and result storage for scalar products and
 wedge construction, including denominator growth in
 `crates/hyperreal/src/rational/arithmetic/aggregate_products.rs`.
-Review lifted planar coordinates in `crates/hypertri/src`.
 Check the two measured summary slowdowns when revisiting symbolic
 orientation and structural edge counts. Revisit direct parity replay
 costs and check certainty in the remaining triangle, plane and
 coplanar source comparisons in `crates/hyperlimit/src`.
-Review the binary64 lift and the runtime CDT point and constraint
-arrays separately.
+Check incremental insertion, BRIO scheduling and cavity recovery
+storage in `crates/hypertri/src/cdt.rs` and
+`crates/hypertri/src/cdt_insert.rs`. Trace the remaining validation
+arrays in `crates/hypertri/src/cdt_validate.rs` and nested scalar
+allocations for lifted and compacted sites.
 Follow storage in tensor graph
 orders, sweep sections and prism profile reconstruction. Check
 the cap area fallbacks in `crates/hyperbrep/src/topology/measure.rs`

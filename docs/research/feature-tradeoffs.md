@@ -14,6 +14,41 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Planar triangulation storage (22 December 2026)
+
+Keep the [fallible planar buffers](rustdoc-audit.md#planar-triangulation-storage-22-december-2026).
+Move the lifted sites into the triangulator and preserve separate
+source and planar constraints. The initial transfer kept 48 extra
+bytes of spare capacity for one diagonal. The final fast path
+copies a split table only when it has spare capacity, restoring
+464 retained bytes on that fixture. The four containment candidates
+use fixed indices. Cycle extraction replaces per-site vectors and
+repeated membership scans with two neighbor slots per site.
+
+Rust 1.95.0 on Linux x86-64, release Hypertri with all features.
+Each pair shows parent and current results for a completed STRICT
+call. Heap totals exclude fixture setup. Times are median nanoseconds
+per call in 12 alternating process pairs on CPU 18, including
+comparison with the warm result and dropping the output.
+
+| Input | Allocation requests | Peak additional bytes | ns per call |
+| --- | ---: | ---: | ---: |
+| Binary64 square, Delaunay | 8 → 3 | 816 → 448 | 3,727.6 → 2,936.8 |
+| Binary64 square, one diagonal | 18 → 10 | 1,056 → 608 | 5,684.1 → 4,628.2 |
+| Binary64 square, crossing diagonals | 119 → 111 | 5,505 → 5,121 | 29,533.8 → 28,032.2 |
+| Binary64 boundary with one hole | 83 → 63 | 3,936 → 3,168 | 27,881.5 → 25,689.4 |
+| Runtime CDT, repeated closing site | 19 → 12 | 992 → 992 | 4,427.5 → 3,865.0 |
+| Binary64 parabola, 64 sites, spatial | 803 → 798 | 49,391 → 43,247 | 393,787.7 → 385,842.5 |
+
+Under APPROXIMATE_512 the Delaunay square took 3,742.7 and
+2,929.2 ns. Both calls were certified. The 64-site runtime CDT
+was slower in five of twelve pairs under this policy. Recheck
+long inputs on an idle host at release. Other checks shared
+this machine. The general, cycle and serialization probes lost
+4,508, 4,436 and 4,412 bytes of text respectively. These are
+development artifacts. Shipped size and general performance
+remain unmeasured.
+
 ### Even-odd report replay (22 December 2026)
 
 Keep [qualified replay](rustdoc-audit.md#even-odd-report-replay-22-december-2026)
