@@ -48637,6 +48637,70 @@ Local evidence branch `rustdoc-parallel-circle-contacts-20261221` at
 `fd40a677f4de40a2ea4b1efe059151950e105994` retains `docs/evidence/2026-12-21-parallel-circle-contacts`
 (80 files, 405,068 bytes, digest `21342f8924091a4e0378eb67c8c8839e25544cd78b39709ab60905b725e45b45`).
 
+## Retained tangencies and span pairs (21 December 2026)
+
+Reviewed `crates/hypercurve/src/rational_bezier.rs` throughout, including
+its tests, under P6, P14, P17–P20 and P35–P37. Checked the circle
+equation, strict tangent transfer, similarity, retained conic evidence,
+homogeneous projection and inversion, line contacts, extrema, bounds,
+weight classes and mixed signs. Followed the parallel and arc cases in
+`crates/hypercurve/src/bezier_offset/parallel/rational_kernel.rs`,
+`crates/hypercurve/src/curve_region_boolean/pair_kernels.rs` and
+`crates/hypercurve/src/curve_region_boolean/certified_successor_tests.rs`.
+Checked direction versus incidence and repeated concentric scaling in
+`crates/hypercurve/src/bezier_region/tests.rs`. Traced the separate
+direction proof in `crates/hypercurve/src/bezier_region/offset_spans.rs`
+to the cross and opposite-direction checks in
+`crates/hypercurve/src/bezier_region/offset_joins.rs`.
+
+At `3b501e163`, denied refinement during recovery of a concentric
+tangency gave an empty vector. The witness collection also bypassed
+the reservation hook. Recovery now separates missing geometric proof
+from refused work, and the two consumers reserve the root and multiplicity
+table before deflation. A probe of the public intersection path and a
+strengthened prepared-overlap test each found a missing second family.
+Checked support dispatch, native replay, prepared overlap and error
+mapping in `crates/hypercurve/src/curve_support_intersection.rs` and
+the entry in `crates/hypercurve/src/curve_intersection.rs`. Pair discovery
+now preserves both supports in operand order on a resource refusal.
+
+For the unit left parallel of `(4t−2,−1)` and a radius-four circle
+centered at `(0,4)`, signed scale `s` moves the contact at `t=1/2`
+to `(0,4(1−s))`. Checked the unscaled circle and both signs of a half
+scale, refusal of either table, certified retry, exact chart parameters,
+zero tangent cross sign and both operand orders. A zero-distance
+parallel can use rational dispatch before tangent transfer. Kept that
+initial probe separately and shifted the source, preserving the contact.
+
+The weight discriminant and a collinear supporting-line test each
+returned an answer after refused work. Both now check the work scope.
+New tests cover all three discriminant classes, collinearity and hull
+exclusion. Corrected the explanation of the middle Bernstein control
+in the derivative. The calculation already passed the independent
+test of `x=(12t−11t²)/(3−2t²)` with either weight sign, stationary at
+`3/4` with value `3/2`.
+
+Formatting, warnings-denied all-feature library and test Clippy, 70
+focused all-feature Linux tests and 21 cases each on default Linux
+and WASI passed. Both rational quadratic doctests and 181 Hypercurve
+integration cases passed across analytic regions, intersections,
+Booleans, rational curves, fidelity, circle and line contacts, SVG
+replay, tangents and work budgets. All 19 downstream HyperBREP
+archive and extrusion cases passed on the final revision.
+
+Warnings-denied public and private HTML passed. Checked the revised
+text in both views, 674 derived methods on 240 public pages and 2,327
+on 995 private pages. Raw direct-text gaps remain on 1,783 derived
+members in the library and 1,786 in the test view. All 91 source paths
+absent from ordinary library JSON appeared in the test view. Checked
+3,443 library fields, 3,456 test fields and all 2,954 expanded test
+registrations. See the [development measurements](feature-tradeoffs.md#retained-tangencies-and-span-pairs-21-december-2026).
+The wider audit remains open. Full workflows waived. No push.
+
+Local evidence branch `rustdoc-retained-tangencies-and-span-pairs-20261221` at
+`079e9555d347684a67f15f5f463acf344d17cd23` retains `docs/evidence/2026-12-21-retained-tangencies-and-span-pairs`
+(86 files, 458,529 bytes, digest `3c87b9b305fdee4ac673bc4391769f2f8ec9b8249d1908c0b169a46a6c1f5a84`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -48909,9 +48973,15 @@ In `crates/hypercurve/src/bezier_arrangement.rs`, audit storage growth
 in endpoint, adjacency and traversal index collections.
 In `crates/hypercurve/src/bezier_offset/parallel/rational_kernel.rs`,
 trace resource refusals during component projection and residual branch
-selection. Check the concentric tangent transfer in
-`crates/hypercurve/src/rational_bezier.rs` and allocation of selected
-image polynomials in `crates/hypercurve/src/bezier_offset/parallel_construction.rs`.
+selection. Check allocation of selected image polynomials in
+`crates/hypercurve/src/bezier_offset/parallel_construction.rs`.
+In `crates/hypercurve/src/rational_bezier.rs`, check reservations
+when transforming a circle's contact list and collecting candidates
+for point inversion. Trace optional direction proofs through
+`crates/hypercurve/src/bezier_region/offset_joins.rs` when work is
+denied during a point comparison. Check the polynomial line fallback
+in `crates/hypercurve/src/bezier_region/point_location.rs` after a
+resource refusal.
 Check component replay for nonprojective correspondences and retraced
 line images. Trace optional endpoint
 tangency evidence after circle–parallel discovery in

@@ -289,6 +289,7 @@ fn concentric_circle_contacts_keep_directions_without_false_incidence() {
         RationalQuadraticCircle2, RationalQuadraticCircleTangentContact2 as Contact,
         RationalQuadraticParallelCircleContact2,
     };
+    use crate::test_support::decided;
     // R(t) = (t, t^2), tangent to the unit circle about (0, 1) at t = 0.
     let source = QuadraticBezier2::new(p(0, 0), Point2::new(q(1, 2), Real::zero()), p(1, 1));
     let parallel = source.parallel_left(Real::zero()).unwrap();
@@ -322,15 +323,11 @@ fn concentric_circle_contacts_keep_directions_without_false_incidence() {
                     .distance_squared(&image.center),
                 image.radius_squared
             );
-            assert!(
-                image
-                    .parallel_tangent_contacts_for(&query, policy)
-                    .is_empty()
-            );
+            assert!(decided(image.parallel_tangent_contacts_for(&query, policy)).is_empty());
             // The concentric image is incident to the shifted parallel at
             // q' = 1-s, including continuation across the circle center.
             let incident = parallel.with_distance(Real::one() - &scale);
-            let contacts = image.parallel_tangent_contacts_for(&incident, policy);
+            let contacts = decided(image.parallel_tangent_contacts_for(&incident, policy));
             let [contact] = contacts.as_slice() else {
                 panic!("one transported tangent incidence");
             };
@@ -395,7 +392,7 @@ fn concentric_circle_contacts_keep_directions_without_false_incidence() {
                 let transformed = image.transform_similarity(&transform).unwrap();
                 let mapped_incident = incident.transform_similarity(&transform).unwrap();
                 let mapped_contacts =
-                    transformed.parallel_tangent_contacts_for(&mapped_incident, policy);
+                    decided(transformed.parallel_tangent_contacts_for(&mapped_incident, policy));
                 let [mapped_contact] = mapped_contacts.as_slice() else {
                     panic!("similarity must preserve the transported tangent incidence");
                 };

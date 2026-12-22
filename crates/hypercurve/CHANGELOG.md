@@ -2,6 +2,15 @@
 
 ## [0.4.0] - Unreleased
 
+- Tangency proofs retained on a circle or transferred by concentric
+  scaling now report refused work and storage before intersection or
+  Boolean discovery can discard a witness. Intersection failures during
+  span pair discovery identify both supports in operand order.
+
+- Rational quadratic weight classification and supporting-line contact
+  tests now stop on denied work, including direct decisions from exact
+  weights or collinear controls.
+
 - Intersections between analytic parallels and rational circle arcs
   preserve denied work and storage through circle recognition, root
   selection and inverse parameter mapping. Boolean discovery reports

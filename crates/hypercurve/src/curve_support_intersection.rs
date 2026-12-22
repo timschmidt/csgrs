@@ -2317,8 +2317,15 @@ fn prepared_lineage_refuses_work_before_retaining_a_map() {
         };
         let mut evidence = Evidence::default();
         crate::test_support::after_denial(|| {
-            assert!(matches!(pair.evidence(Some(&prepared), &mut evidence),
-                Err(ExactCurveError::Blocked(b)) if b.reason() == UncertaintyReason::BudgetExhausted));
+            assert_eq!(
+                pair.evidence(Some(&prepared), &mut evidence),
+                Err(ExactCurveError::blocked_pair(
+                    CurveOperation2::Intersection,
+                    first.support.family(),
+                    second.support.family(),
+                    UncertaintyReason::BudgetExhausted
+                ))
+            );
         });
         assert!(evidence.overlaps.is_empty());
         pair.evidence(Some(&prepared), &mut evidence).unwrap();
@@ -2551,13 +2558,28 @@ fn span_self_intersections(
 impl Pair<'_> {
     /// Dispatch prepared or native support evidence for one pair. Record
     /// geometric uncertainty by span indices. Refuse the whole operation
-    /// on invalid inputs, denied work or storage failure.
+    /// on invalid inputs, denied work or storage failure. Attribute resource
+    /// refusals during pair discovery to both supports in operand order.
     fn evidence(
         &self,
         prepared: Option<&PreparedRationalPair>,
         result: &mut Evidence,
     ) -> ExactCurveResult<()> {
         let pair = self;
+        let attribute_refusal = |error| match error {
+            ExactCurveError::Blocked(blocker)
+                if blocker.reason().is_resource_failure()
+                    && blocker.counterpart_family().is_none() =>
+            {
+                ExactCurveError::blocked_pair(
+                    blocker.operation(),
+                    self.first.support.family(),
+                    self.second.support.family(),
+                    blocker.reason(),
+                )
+            }
+            error => error,
+        };
         let rational = |curve: &BezierSubcurve2| {
             RationalBezier2::try_from_subcurve(curve).map_err(|cause| {
                 ExactCurveError::invalid(
@@ -2578,21 +2600,24 @@ impl Pair<'_> {
                 second_range,
                 orientation,
             }) => {
-                result.overlaps.push(pair.overlap(
-                    [
-                        CurveParameterRange2::new_validated(
-                            first_range.start().clone().into(),
-                            first_range.end().clone().into(),
-                        ),
-                        CurveParameterRange2::new_validated(
-                            second_range.start().clone().into(),
-                            second_range.end().clone().into(),
-                        ),
-                    ],
-                    *orientation,
-                    [true, true],
-                    CurveOverlapCorrespondence2::affine(first_range, second_range),
-                )?);
+                result.overlaps.push(
+                    pair.overlap(
+                        [
+                            CurveParameterRange2::new_validated(
+                                first_range.start().clone().into(),
+                                first_range.end().clone().into(),
+                            ),
+                            CurveParameterRange2::new_validated(
+                                second_range.start().clone().into(),
+                                second_range.end().clone().into(),
+                            ),
+                        ],
+                        *orientation,
+                        [true, true],
+                        CurveOverlapCorrespondence2::affine(first_range, second_range),
+                    )
+                    .map_err(attribute_refusal)?,
+                );
                 Ok(())
             }
             Some(PreparedRationalPair::Blocked(reason)) => Err(ExactCurveError::blocked_pair(
@@ -2668,7 +2693,7 @@ impl Pair<'_> {
                 );
                 Ok(())
             }
-            Err(error) => Err(error),
+            Err(error) => Err(attribute_refusal(error)),
         }
     }
 }

@@ -14,6 +14,22 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Retained tangencies and span pairs (21 December 2026)
+
+Keep the [fallible tangent recovery and paired diagnostics](rustdoc-audit.md#retained-tangencies-and-span-pairs-21-december-2026).
+The circle now appends proved matches directly to one fallible list.
+Both consumers reserve a separate table of roots and multiplicities.
+Revisit the table if the incidence solver accepts borrowed witnesses.
+
+Three Linux processes per revision ran the same ten tests sequentially.
+Median elapsed time was 906 ms at `3b501e163` and 869 ms after the change.
+Maximum process RSS was 41,108 and 40,844 KiB respectively. Other checks
+ran concurrently. These observations include the test harness and do
+not establish a performance trend. The all-feature development test
+executable grew by 63,976 bytes on disk and 47,884 text bytes including
+the conic work checks and four new tests. Shipped size and heap traffic
+per query remain unmeasured.
+
 ### Parallel and circle contacts (21 December 2026)
 
 Keep the [resource checks in circle incidence and inverse replay](rustdoc-audit.md#parallel-and-circle-contacts-21-december-2026).

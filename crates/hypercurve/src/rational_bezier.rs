@@ -90,6 +90,72 @@ pub(crate) struct RationalQuadraticParallelCircleContact2 {
     pub(crate) eliminant_root_multiplicity: u8,
 }
 
+impl RationalQuadraticParallelCircleContact2 {
+    /// Transfer a tangent witness about the source center only when the
+    /// signed normal distance matches the requested parallel. A geometric
+    /// decline leaves incidence unproved. Keep resource failures distinct.
+    fn concentric_image_on(
+        &self,
+        source: &RationalQuadraticCircle2,
+        scale: &Real,
+        parallel: &crate::BezierParallel2,
+        policy: &CurveContext,
+    ) -> Classification<Option<Self>> {
+        use crate::policy::{decided_after_work, optional_coordinate_proof};
+        if !parallel
+            .with_distance(Real::zero())
+            .shares_parameterized_curve_evidence(&self.parallel.with_distance(Real::zero()))
+        {
+            return decided_after_work(None);
+        }
+        let Some((tx, ty)) = decided!(optional_coordinate_proof(
+            parallel.source_tangent_at(&self.parameter, policy)
+        )) else {
+            return decided_after_work(None);
+        };
+        let (rx, ry) = source.center.delta_from(&self.point);
+        let Ok(radius) = source.radius_squared.clone().sqrt() else {
+            return decided_after_work(None);
+        };
+        let side = decided!(decided_after_work(real_sign(
+            &(&tx * ry - &ty * rx),
+            policy
+        )));
+        let center_normal_distance = match side {
+            Some(RealSign::Positive) => radius,
+            Some(RealSign::Negative) => -radius,
+            Some(RealSign::Zero) | None => return decided_after_work(None),
+        };
+        // C = P_q + delta N, so C+s(P_q-C) lies on
+        // P_(q+(1-s)delta). The unsquared sign selects the normal side.
+        let distance = self.parallel.distance() + (Real::one() - scale) * center_normal_distance;
+        let order = crate::classify::compare_reals(&distance, parallel.distance(), policy);
+        if decided!(decided_after_work(order)) != Some(std::cmp::Ordering::Equal) {
+            return decided_after_work(None);
+        }
+        let (x, y) = self.point.delta_from(&source.center);
+        decided_after_work(Some(Self {
+            parallel: parallel.clone(),
+            parameter: self.parameter.clone(),
+            point: source.center.translated(x * scale, y * scale),
+            eliminant_root_multiplicity: 2,
+        }))
+    }
+
+    /// Copy the source roots and their certified multiplicities for deflation.
+    /// Preserve witness order and fail before publishing a partial table.
+    pub(crate) fn deflation_roots(contacts: &[Self]) -> Classification<Vec<(Real, u8)>> {
+        let mut roots = decided!(crate::storage::workspace(contacts.len()));
+        roots.extend(contacts.iter().map(|contact| {
+            (
+                contact.parameter.clone(),
+                contact.eliminant_root_multiplicity,
+            )
+        }));
+        crate::policy::decided_after_work(roots)
+    }
+}
+
 /// A contact established directly by construction or transported by concentric scaling.
 /// Derived equality and debug formatting include the construction variant and
 /// its data. Cloning a concentric contact shares the original circle.
@@ -119,86 +185,46 @@ pub(crate) enum RationalQuadraticCircleTangentContact2 {
 }
 
 impl RationalQuadraticCircle2 {
-    /// Recover the retained contacts incident to the requested parallel. For
-    /// a concentric image, replay the source tangent, its normal side and the
-    /// signed image distance under strict comparisons. Omit unproved matches.
+    /// Return only proven contacts of this parallel with the supporting circle.
+    /// A concentric image must also match the signed normal distance under
+    /// strict comparisons. A missing proof omits that witness. Denied work
+    /// or storage blocks the whole list, even after an earlier match.
     pub(crate) fn parallel_tangent_contacts_for(
         &self,
         parallel: &crate::BezierParallel2,
         policy: &CurveContext,
-    ) -> Vec<RationalQuadraticParallelCircleContact2> {
+    ) -> Classification<Vec<RationalQuadraticParallelCircleContact2>> {
+        use crate::policy::decided_after_work;
+
         let strict = policy.strict_counterpart();
         let policy = &strict;
-        let Some(contacts) = self.tangent_contacts.as_deref() else {
-            return Vec::new();
-        };
-        contacts
-            .iter()
-            .flat_map(|contact| match contact {
-                RationalQuadraticCircleTangentContact2::Parallel(contact) => (contact.parallel
-                    == *parallel)
-                    .then(|| contact.clone())
-                    .into_iter()
-                    .collect(),
-                RationalQuadraticCircleTangentContact2::Line { .. } => Vec::new(),
-                RationalQuadraticCircleTangentContact2::Concentric { source, scale } => {
-                    source
-                        .tangent_contacts
-                        .as_deref()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|contact| {
-                            let RationalQuadraticCircleTangentContact2::Parallel(contact) = contact
-                            else {
-                                return None;
-                            };
-                            if !parallel
-                                .with_distance(Real::zero())
-                                .shares_parameterized_curve_evidence(
-                                    &contact.parallel.with_distance(Real::zero()),
-                                )
-                            {
-                                return None;
-                            }
-                            let Classification::Decided((tx, ty)) = parallel
-                                .source_tangent_at(&contact.parameter, policy)
-                                .ok()?
-                            else {
-                                return None;
-                            };
-                            let (rx, ry) = source.center.delta_from(&contact.point);
-                            let radius = source.radius_squared.clone().sqrt().ok()?;
-                            let center_normal_distance =
-                                match real_sign(&(&tx * ry - &ty * rx), policy)? {
-                                    RealSign::Positive => radius,
-                                    RealSign::Negative => -radius,
-                                    RealSign::Zero => return None,
-                                };
-                            // C = P_q + delta N, so C+s(P_q-C) lies on
-                            // P_(q+(1-s)delta). The unsquared normal-side sign above
-                            // selects the same sheet; squaring alone is insufficient.
-                            let distance = contact.parallel.distance()
-                                + (Real::one() - scale) * center_normal_distance;
-                            if crate::classify::compare_reals(
-                                &distance,
-                                parallel.distance(),
-                                policy,
-                            ) != Some(std::cmp::Ordering::Equal)
-                            {
-                                return None;
-                            }
-                            let (x, y) = contact.point.delta_from(&source.center);
-                            Some(RationalQuadraticParallelCircleContact2 {
-                                parallel: parallel.clone(),
-                                parameter: contact.parameter.clone(),
-                                point: source.center.translated(x * scale, y * scale),
-                                eliminant_root_multiplicity: 2,
-                            })
-                        })
-                        .collect()
+        let mut retained = Vec::new();
+        for witness in self.tangent_contacts.as_deref().unwrap_or_default() {
+            decided!(decided_after_work(()));
+            match witness {
+                RationalQuadraticCircleTangentContact2::Parallel(contact) => {
+                    if contact.parallel == *parallel {
+                        decided!(crate::storage::push(&mut retained, contact.clone()));
+                    }
                 }
-            })
-            .collect()
+                RationalQuadraticCircleTangentContact2::Line { .. } => {}
+                RationalQuadraticCircleTangentContact2::Concentric { source, scale } => {
+                    for original in source.tangent_contacts.as_deref().unwrap_or_default() {
+                        decided!(decided_after_work(()));
+                        let RationalQuadraticCircleTangentContact2::Parallel(contact) = original
+                        else {
+                            continue;
+                        };
+                        if let Some(image) =
+                            decided!(contact.concentric_image_on(source, scale, parallel, policy))
+                        {
+                            decided!(crate::storage::push(&mut retained, image));
+                        }
+                    }
+                }
+            }
+        }
+        decided_after_work(retained)
     }
 
     /// The caller has certified that `scale` is nonzero. Keep one shared
@@ -566,7 +592,9 @@ impl RationalQuadraticBezier2 {
         self
     }
 
-    /// Constructs the common conic form with endpoint weights equal to one.
+    /// Use unit endpoint weights and the supplied middle weight.
+    /// As in [`Self::try_new`], a known zero weight is invalid. Negative
+    /// middle weights can admit a pole on the unit interval.
     pub fn try_unit_end_weights(
         start: Point2,
         control: Point2,
@@ -613,12 +641,12 @@ impl RationalQuadraticBezier2 {
         &self.end_weight
     }
 
-    /// Returns the control points in polynomial order.
+    /// Borrow the start, interior control and end in quadratic Bernstein order.
     pub fn control_points(&self) -> [&Point2; 3] {
         [&self.start, &self.control, &self.end]
     }
 
-    /// Returns the weights in polynomial order.
+    /// Borrow the three homogeneous weights in the same order as [`Self::control_points`].
     pub fn weights(&self) -> [&Real; 3] {
         [&self.start_weight, &self.control_weight, &self.end_weight]
     }
@@ -814,8 +842,8 @@ impl RationalQuadraticBezier2 {
 
     /// Classifies exact conic/supporting-line contacts as crossings or tangencies.
     ///
-    /// The signed affine line predicate for a rational quadratic is the
-    /// weighted Bernstein numerator `sum B_i(t) w_i orient(line, P_i)`. A root
+    /// The affine line determinant has Bernstein numerator
+    /// `sum B_i(t) w_i orient(line, P_i)` and denominator `sum B_i(t) w_i`. A root
     /// becomes a finite conic contact only when the homogeneous denominator is
     /// certified nonzero at the same parameter; denominator zeros remain
     /// explicit projective-boundary uncertainty. Contacts retain represented or
@@ -823,66 +851,73 @@ impl RationalQuadraticBezier2 {
     /// multiplicity parity. A retained circle delegates to the general span's
     /// circle-aware predicate. For a finite mixed-weight chart, the denominator
     /// sign orients the crossing and the Cartesian control hull is inapplicable.
+    /// Denied work blocks even a collinearity or control hull shortcut.
     pub(crate) fn relation_to_line_with_contacts(
         &self,
         line: &LineSeg2,
         policy: &CurveContext,
     ) -> Classification<BezierLineContactRelation> {
-        if let (Some(implicit_conic), Some(circular_conic)) = (
-            self.retained_implicit_quadratic_conic(),
-            self.retained_circular_conic(),
-        ) {
-            let promoted = RationalBezier2::try_new(
-                self.control_points().into_iter().cloned().collect(),
-                self.weights().into_iter().cloned().collect(),
-            )
-            .map(|curve| {
-                curve.with_implicit_quadratic_conic(
-                    implicit_conic.clone(),
-                    Some(circular_conic.clone()),
+        crate::policy::classify_with_work(|| {
+            if let (Some(implicit_conic), Some(circular_conic)) = (
+                self.retained_implicit_quadratic_conic(),
+                self.retained_circular_conic(),
+            ) {
+                let promoted = RationalBezier2::try_new(
+                    self.control_points().into_iter().cloned().collect(),
+                    self.weights().into_iter().cloned().collect(),
                 )
-            });
-            return match promoted {
-                Ok(promoted) => promoted.relation_to_line_with_contacts(line, policy),
-                Err(_) => Classification::Uncertain(UncertaintyReason::Unsupported),
-            };
-        }
-        let (denominator_sign, control_sign) = if let Some(sign) = self.common_weight_sign {
-            (sign, sign)
-        } else {
-            let Some(signs) = decided!(pole_free_quadratic_weight_signs(self.weights(), policy))
-            else {
-                return Classification::Uncertain(UncertaintyReason::Boundary);
-            };
-            signs
-        };
-        let weighted_distances = self.weighted_line_distances(line);
-        if weighted_distances
-            .iter()
-            .all(|value| is_zero(value, policy) == Some(true))
-        {
-            return Classification::Decided(BezierLineContactRelation::OnSupportingLine);
-        }
-        if denominator_sign == control_sign {
-            for side in [LineSide::Left, LineSide::Right] {
-                if self.control_points().iter().all(|point| {
-                    matches!(
-                        classify_oriented_line(line.start(), line.end(), point, policy),
-                        Classification::Decided(candidate) if candidate == side
+                .map(|curve| {
+                    curve.with_implicit_quadratic_conic(
+                        implicit_conic.clone(),
+                        Some(circular_conic.clone()),
                     )
-                }) {
-                    return Classification::Decided(
-                        BezierLineContactRelation::ControlHullDisjoint { side },
-                    );
+                });
+                return match promoted {
+                    Ok(promoted) => promoted.relation_to_line_with_contacts(line, policy),
+                    Err(_) => Classification::Uncertain(UncertaintyReason::Unsupported),
+                };
+            }
+            let (denominator_sign, control_sign) = if let Some(sign) = self.common_weight_sign {
+                (sign, sign)
+            } else {
+                let Some(signs) =
+                    decided!(pole_free_quadratic_weight_signs(self.weights(), policy))
+                else {
+                    return Classification::Uncertain(UncertaintyReason::Boundary);
+                };
+                signs
+            };
+            let weighted_distances = self.weighted_line_distances(line);
+            if weighted_distances
+                .iter()
+                .all(|value| is_zero(value, policy) == Some(true))
+            {
+                return Classification::Decided(BezierLineContactRelation::OnSupportingLine);
+            }
+            if denominator_sign == control_sign {
+                for side in [LineSide::Left, LineSide::Right] {
+                    if self.control_points().iter().all(|point| {
+                        matches!(
+                            classify_oriented_line(line.start(), line.end(), point, policy),
+                            Classification::Decided(candidate) if candidate == side
+                        )
+                    }) {
+                        return Classification::Decided(
+                            BezierLineContactRelation::ControlHullDisjoint { side },
+                        );
+                    }
                 }
             }
-        }
-        let weighted_distances = if denominator_sign == RealSign::Negative {
-            weighted_distances.map(|distance| -distance)
-        } else {
-            weighted_distances
-        };
-        exact_line_contact_relation_from_bernstein_distances(weighted_distances.to_vec(), policy)
+            let weighted_distances = if denominator_sign == RealSign::Negative {
+                weighted_distances.map(|distance| -distance)
+            } else {
+                weighted_distances
+            };
+            exact_line_contact_relation_from_bernstein_distances(
+                weighted_distances.to_vec(),
+                policy,
+            )
+        })
     }
 
     /// Returns quotient-derivative roots that split this conic into monotone spans.
@@ -890,7 +925,10 @@ impl RationalQuadraticBezier2 {
     /// For a rational coordinate `N(t) / D(t)`, extrema occur where
     /// `N'(t)D(t) - N(t)D'(t) = 0` and `D(t) != 0`. The cubic terms cancel for
     /// rational quadratics, leaving a quadratic root problem on the unit
-    /// interval. A denominator zero at a candidate yields a boundary blocker.
+    /// interval. The result includes stationary endpoints. A constant
+    /// coordinate contributes no isolated roots. A denominator zero at
+    /// a candidate yields a boundary blocker. Other poles must be checked
+    /// separately before using the cuts to split a finite chart.
     pub fn axis_monotone_parameters(&self, axis: Axis2) -> crate::ExactCurveResult<Vec<Real>> {
         crate::ExactCurveError::decided_for(
             crate::CurveOperation2::Classification,
@@ -919,13 +957,9 @@ impl RationalQuadraticBezier2 {
         denominator: &[Real; 3],
         policy: &CurveContext,
     ) -> Classification<Vec<Real>> {
-        // After removing the irrelevant common factor two, the quotient
-        // derivative has these quadratic Bernstein controls:
-        //
-        //   w0 w1 (p1 - p0), w0 w2 (p2 - p0), w1 w2 (p2 - p1).
-        //
-        // Forming them directly avoids separately expanding N, D, N', and D'
-        // and then cancelling their cubic terms.
+        // With u = 1 − t, (N'D − ND') / 2 = a u² + b u t + c t².
+        // The middle Bernstein control is b/2 because its basis is 2ut.
+        // Expanding these three terms directly avoids forming cubic terms.
         let a = &weight_products.0
             * &(coordinate(self.control(), axis) - coordinate(self.start(), axis));
         let b =
@@ -974,7 +1008,8 @@ impl RationalQuadraticBezier2 {
 
     /// Classifies the sign of `w₁² − w₀w₂` under the active predicate policy.
     /// Negative, zero and positive select the elliptic, parabolic and hyperbolic
-    /// classes respectively. An unresolved sign yields a typed evaluation blocker.
+    /// classes respectively. An unresolved sign or exhausted work scope
+    /// yields a typed evaluation blocker, even for constant controls.
     /// This comparison uses only the weights. Noncollinearity of the controls
     /// is a separate precondition for a nondegenerate conic. A finite chart
     /// also requires a nonvanishing denominator on the relevant parameter interval.
@@ -1010,18 +1045,22 @@ impl RationalQuadraticBezier2 {
         &self,
         policy: &CurveContext,
     ) -> Classification<RationalQuadraticConicKind> {
-        let discriminant =
-            (&self.control_weight * &self.control_weight) - (&self.start_weight * &self.end_weight);
-        match real_sign(&discriminant, policy) {
-            Some(RealSign::Negative) => {
-                Classification::Decided(RationalQuadraticConicKind::EllipseLike)
+        crate::policy::classify_with_work(|| {
+            let discriminant = (&self.control_weight * &self.control_weight)
+                - (&self.start_weight * &self.end_weight);
+            match real_sign(&discriminant, policy) {
+                Some(RealSign::Negative) => {
+                    Classification::Decided(RationalQuadraticConicKind::EllipseLike)
+                }
+                Some(RealSign::Zero) => {
+                    Classification::Decided(RationalQuadraticConicKind::Parabola)
+                }
+                Some(RealSign::Positive) => {
+                    Classification::Decided(RationalQuadraticConicKind::HyperbolaLike)
+                }
+                None => Classification::Uncertain(UncertaintyReason::RealSign),
             }
-            Some(RealSign::Zero) => Classification::Decided(RationalQuadraticConicKind::Parabola),
-            Some(RealSign::Positive) => {
-                Classification::Decided(RationalQuadraticConicKind::HyperbolaLike)
-            }
-            None => Classification::Uncertain(UncertaintyReason::RealSign),
-        }
+        })
     }
 
     /// Returns conservative structural facts for exact predicate scheduling.
@@ -1320,6 +1359,105 @@ mod tests {
     /// Build a Cartesian fixture point from exact signed integers.
     fn point(x: i32, y: i32) -> Point2 {
         Point2::new(Real::from(x), Real::from(y))
+    }
+
+    /// Weight classification still needs live work even when the
+    /// discriminant is a structural zero or has an immediate rational sign.
+    #[test]
+    fn conic_kind_refuses_denied_work_and_retries() {
+        use RationalQuadraticConicKind::{EllipseLike, HyperbolaLike, Parabola};
+        for (middle, expected) in [
+            (r!(1 / 2), EllipseLike),
+            (r!(-1), Parabola),
+            (r!(2), HyperbolaLike),
+        ] {
+            let curve = RationalQuadraticBezier2::try_unit_end_weights(
+                pt!(0, 0),
+                pt!(1, 1),
+                pt!(2, 0),
+                middle,
+            )
+            .unwrap();
+            let query = || curve.conic_kind();
+            crate::test_support::after_denial(|| {
+                assert_eq!(
+                    query(),
+                    Err(crate::ExactCurveError::blocked(
+                        crate::CurveOperation2::Evaluation,
+                        crate::CurveFamily2::RationalQuadraticBezier,
+                        UncertaintyReason::BudgetExhausted,
+                    ))
+                );
+            });
+            assert_eq!(query().unwrap(), expected);
+            assert_eq!(
+                crate::provisional(query).certified().unwrap().unwrap(),
+                expected
+            );
+        }
+    }
+
+    /// A collinear span and a strict control hull exclusion can finish
+    /// without solving a root. Neither shortcut can publish after refusal.
+    #[test]
+    fn conic_line_shortcuts_require_live_work() {
+        use BezierLineContactRelation::{ControlHullDisjoint, OnSupportingLine};
+        let axis = LineSeg2::try_new(pt!(-1, 0), pt!(3, 0)).unwrap();
+        let below = LineSeg2::try_new(pt!(-1, -1), pt!(3, -1)).unwrap();
+        let curve =
+            RationalQuadraticBezier2::try_unit_end_weights(pt!(0, 0), pt!(1, 0), pt!(2, 0), r!(2))
+                .unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for (line, expected) in [
+                (&axis, OnSupportingLine),
+                (
+                    &below,
+                    ControlHullDisjoint {
+                        side: LineSide::Left,
+                    },
+                ),
+            ] {
+                let query = || curve.relation_to_line_with_contacts(line, &policy);
+                crate::test_support::after_denial(|| {
+                    assert_eq!(
+                        query(),
+                        Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                    );
+                });
+                assert_eq!(
+                    crate::evaluate_under(policy.predicate_policy(), query)
+                        .certified()
+                        .unwrap(),
+                    Classification::Decided(expected)
+                );
+            }
+        }
+    }
+
+    /// For x=(12t−11t²)/(3−2t²), the derivative numerator is
+    /// 6(3−4t)(2−t). Only 3/4 is in the unit chart and x(3/4)=3/2.
+    #[test]
+    fn conic_derivative_uses_the_single_mixed_term() {
+        for gauge in [Real::one(), -Real::one()] {
+            let curve = RationalQuadraticBezier2::try_new(
+                pt!(0, 0),
+                pt!(2, 1),
+                pt!(1, 2),
+                gauge.clone(),
+                gauge.clone(),
+                &gauge * r!(1 / 3),
+            )
+            .unwrap();
+            let check = || {
+                assert_eq!(
+                    curve.axis_monotone_parameters(Axis2::X).unwrap(),
+                    [r!(3 / 4)]
+                );
+                assert_eq!(curve.point_at(r!(3 / 4)).unwrap().x(), &r!(3 / 2));
+            };
+            check();
+            crate::provisional(check).certified().unwrap();
+        }
     }
 
     /// Both coordinates trace 4t(1−t)/(1+2t(1−t)). Each inverse image is

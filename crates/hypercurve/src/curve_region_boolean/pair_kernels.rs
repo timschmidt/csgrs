@@ -782,22 +782,24 @@ impl<'a> CurveRegionBooleanContext<'a> {
         let Segment2::Arc(arc) = segment else {
             return Ok(Classification::Decided(None));
         };
-        let certified_tangent_contacts = match curve {
+        let circle = match curve {
             BezierSubcurve2::RationalQuadratic(curve) => curve.retained_circular_conic(),
             BezierSubcurve2::Rational(curve) => curve.retained_circular_conic(),
             BezierSubcurve2::Quadratic(_) | BezierSubcurve2::Cubic(_) => None,
-        }
-        .map(|circle| circle.parallel_tangent_contacts_for(parallel, &self.data.policy))
-        .unwrap_or_default();
-        let certified_tangent_parameters = certified_tangent_contacts
-            .iter()
-            .map(|contact| {
-                (
-                    contact.parameter.clone(),
-                    contact.eliminant_root_multiplicity,
-                )
-            })
-            .collect::<Vec<_>>();
+        };
+        let certified_tangent_contacts = match circle {
+            Some(circle) => decided!(
+                circle.parallel_tangent_contacts_for(parallel, &self.data.policy),
+                Ok
+            ),
+            None => Vec::new(),
+        };
+        let certified_tangent_parameters = decided!(
+            crate::rational_bezier::RationalQuadraticParallelCircleContact2::deflation_roots(
+                &certified_tangent_contacts
+            ),
+            Ok
+        );
         let incidence = decided!(
             parallel.circle_incidence_with_point_evidence(
                 arc.center(),

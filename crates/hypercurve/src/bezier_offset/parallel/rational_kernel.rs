@@ -359,13 +359,17 @@ impl BezierParallel2 {
         ) else {
             return Ok(no_fast_path());
         };
-        let certified_tangent_parameters = other
-            .retained_circular_conic()
-            .map(|circle| circle.parallel_tangent_contacts_for(self, policy))
-            .unwrap_or_default()
-            .into_iter()
-            .map(|contact| (contact.parameter, contact.eliminant_root_multiplicity))
-            .collect::<Vec<_>>();
+        let certified_tangent_parameters = if let Some(circle) = other.retained_circular_conic() {
+            let contacts = decided!(circle.parallel_tangent_contacts_for(self, policy), Ok);
+            decided!(
+                crate::rational_bezier::RationalQuadraticParallelCircleContact2::deflation_roots(
+                    &contacts
+                ),
+                Ok
+            )
+        } else {
+            Vec::new()
+        };
         let incidence = self.circle_incidence_with_tangent_field(
             support.center(),
             support.radius_squared_ref(),

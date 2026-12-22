@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercurve retained tangencies and span pairs (2026-12-21)
+
+When a curve intersection stops during span pair discovery, read
+`family()` and `counterpart_family()` in operand order. A resource
+failure can now identify both supports even when one kernel computed
+the predicate. This includes replay of a known overlap and recovery
+of a parallel tangent to a circular arc. A missing geometric proof
+can still trigger another exact method. Retry a refused calculation
+with available resources before using its contacts.
+
+`RationalQuadraticBezier2::conic_kind` can now report
+`BudgetExhausted` during evaluation even when the three weights have
+immediate rational values. Retry under a fresh work budget. The weight
+discriminant alone still cannot establish a finite chart or rule out
+collinear controls.
+
 ## Hypercurve parallel and circle contacts (2026-12-21)
 
 When intersecting an analytic parallel with a rational circular arc,

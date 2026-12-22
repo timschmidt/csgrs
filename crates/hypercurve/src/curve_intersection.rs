@@ -2679,7 +2679,9 @@ impl Curve2 {
     /// Rational multi-span dispatch reserves one entry
     /// per span pair, including pairs later rejected by certified bounds.
     /// An unrepresentable count or failed pair-table reservation returns
-    /// a `StorageUnavailable` blocker identifying both families.
+    /// a `StorageUnavailable` blocker identifying both families. A work or
+    /// storage refusal while solving a support pair identifies the two
+    /// participating supports in operand order and stops publication.
     pub fn intersect_curve(
         &self,
         other: &Self,

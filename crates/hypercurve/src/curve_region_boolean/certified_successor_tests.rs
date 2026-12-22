@@ -10068,3 +10068,157 @@ fn parallel_arc_root_refusal_precedes_fallback() {
         }
     }
 }
+
+/// The unit left parallel of (4t−2,−1) touches the radius-four
+/// circle at (0,0). Its normal at t=1/2 points to (0,4). Scaling the
+/// radius by s about that center moves the contact to y=4(1−s).
+/// Both intersection consumers must stop before deflating a missing root.
+#[test]
+fn retained_parallel_tangent_refusal_and_retry() {
+    use crate::rational_bezier::{
+        RationalQuadraticCircle2, RationalQuadraticCircleTangentContact2 as Contact,
+        RationalQuadraticParallelCircleContact2,
+    };
+    use crate::test_support::{after_denial, assert_same_point, decided_ok};
+    let line = QuadraticBezier2::new(pt!(-2, -1), pt!(0, -1), pt!(2, -1));
+    let source = line.parallel_left(Real::one()).unwrap();
+    let center = pt!(0, 4);
+    let original = Arc::new(RationalQuadraticCircle2 {
+        center: center.clone(),
+        radius_squared: r!(16),
+        tangent_contacts: Some(Arc::from([Contact::Parallel(
+            RationalQuadraticParallelCircleContact2 {
+                parallel: source.clone(),
+                parameter: r!(1 / 2),
+                point: pt!(0, 0),
+                eliminant_root_multiplicity: 2,
+            },
+        )])),
+    });
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let empty = CurveRegion2::empty();
+        let context = CurveRegionBooleanContext::try_new_unary(&empty, &policy).unwrap();
+        for (scale, y, end) in [
+            (r!(1 / 2), 2, pt!(2, 4)),
+            (r!(-1 / 2), 6, pt!(-2, 4)),
+            (Real::one(), 0, pt!(4, 4)),
+        ] {
+            let image = original.concentric_image(&scale);
+            let parallel = source.with_distance(Real::from(y + 1));
+            let point = Point2::new(Real::zero(), Real::from(y));
+            let recover = || image.parallel_tangent_contacts_for(&parallel, &policy);
+            after_denial(|| {
+                assert_eq!(
+                    recover(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                );
+            });
+            let refused = UncertaintyReason::StorageUnavailable;
+            assert_eq!(
+                crate::storage::with_refused_workspace(1, 0, recover),
+                Classification::Uncertain(refused)
+            );
+            let retained = decided(
+                crate::evaluate_under(policy.predicate_policy(), recover)
+                    .certified()
+                    .unwrap(),
+            );
+            let [witness] = retained.as_slice() else {
+                panic!("one tangent witness")
+            };
+            assert_eq!(witness.point, point);
+            assert_eq!(witness.parameter, r!(1 / 2));
+            assert_eq!(witness.eliminant_root_multiplicity, 2);
+            let arc =
+                crate::CircularArc2::try_from_center(point.clone(), end, center.clone(), false)
+                    .unwrap()
+                    .with_retained_circular_conic(Some(image.clone()));
+            let span = arc.rational_bezier_decomposition().unwrap().spans()[0]
+                .curve()
+                .clone();
+            assert_eq!(span.retained_circular_conic(), Some(&image));
+            let rational = RationalBezier2::from(span.clone());
+            let a = crate::Curve2::try_analytic_parallel(
+                parallel.clone(),
+                BezierParameterRange2::from_exact(Real::zero(), Real::one()),
+            )
+            .unwrap();
+            let b = crate::Curve2::from(rational.clone());
+            let intersect = || parallel.intersections(&rational, &policy);
+            let curve = BezierSubcurve2::RationalQuadratic(span);
+            let discover = || {
+                context.parallel_arc_pair_result(
+                    &parallel,
+                    &CurveParameterRange2::unit(),
+                    &curve,
+                    true,
+                )
+            };
+            // Refuse the witness list and then the multiplicity table.
+            for skip in [0, 1] {
+                assert_eq!(
+                    crate::storage::with_refused_workspace(1, skip, intersect).unwrap(),
+                    Classification::Uncertain(refused)
+                );
+                assert!(matches!(
+                    crate::storage::with_refused_workspace(1, skip, discover).unwrap(),
+                    Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                ));
+            }
+            for (first, second) in [(&a, &b), (&b, &a)] {
+                let query = || first.intersect_curve_with_policy(second, &policy);
+                for skip in [0, 1] {
+                    let error = crate::storage::with_refused_workspace(1, skip, query).unwrap_err();
+                    assert_eq!(
+                        error,
+                        crate::ExactCurveError::blocked_pair(
+                            crate::CurveOperation2::Intersection,
+                            first.family(),
+                            second.family(),
+                            refused
+                        )
+                    );
+                }
+                let result = crate::test_support::certified(query().unwrap());
+                assert!(result.is_complete() && result.overlaps().is_empty());
+                let [contact] = result.contacts() else {
+                    panic!("one exact tangent")
+                };
+                assert_same_point(contact.point(), &point.clone().into(), &policy);
+                assert_eq!(contact.tangent_cross_sign(), Some(RealSign::Zero));
+            }
+            let direct = decided_ok(
+                crate::evaluate_under(policy.predicate_policy(), intersect)
+                    .certified()
+                    .unwrap(),
+            );
+            assert!(direct.is_complete() && direct.overlaps().is_empty());
+            let [contact] = direct.contacts() else {
+                panic!("one supporting circle contact")
+            };
+            assert_eq!(
+                contact.parallel_parameter(),
+                &BezierParameter2::Exact(r!(1 / 2))
+            );
+            assert_eq!(
+                contact.other_parameter(),
+                &BezierParameter2::Exact(Real::zero())
+            );
+            assert_same_point(contact.point(), &point.clone().into(), &policy);
+            assert_eq!(contact.tangent_cross_sign(), Some(RealSign::Zero));
+            let result = decided_ok(
+                crate::evaluate_under(policy.predicate_policy(), discover)
+                    .certified()
+                    .unwrap(),
+            )
+            .unwrap();
+            assert!(result.overlaps.is_empty() && result.blockers.is_empty());
+            let [contact] = result.contacts.as_slice() else {
+                panic!("one arc contact")
+            };
+            assert_eq!(contact.tangent_cross_sign, Some(RealSign::Zero));
+            assert!(!contact.certified_transverse);
+            assert_same_point(contact.point.as_ref().unwrap(), &point.into(), &policy);
+        }
+    }
+}
