@@ -14,6 +14,44 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Boolean graph refusals (22 December 2026)
+
+Keep the [graph changes](rustdoc-audit.md#boolean-graph-refusals-22-december-2026).
+The partitioner checks sparse face rows and reuses the input buffer
+after comparing chart images. The graph reads shell faces directly
+and reserves one bound per face. The two release development callers
+shrank by 1,104 and 608 bytes relative to `bac74a6ba`. The all-feature
+debug unit executable grew 67,752 bytes with the new regressions.
+Recheck shipped size at release.
+
+| Warm public call | Previous median (µs) | Current median (µs) | Change in requested bytes |
+| --- | ---: | ---: | ---: |
+| Cube pair graph | 2,038.64 | 2,021.89 | −3,600 |
+| First cube, planar | 5,827.44 | 5,771.45 | −240 |
+| Second cube, full | 6,082.95 | 6,035.45 | −240 |
+| First cube, selection | 12,509.61 | 12,451.82 | −2,276 |
+| Unit cube stitch | 26,633.94 | 26,512.66 | −4,552 |
+| Second sphere, latitude | 184.67 | 182.21 | −1,688 |
+
+Each median pools 24 groups of five completed calls on one CPU
+across both ambient policies. The kernel uses strict predicates.
+Checks of counts, topology and replay ran outside the timed calls.
+Byte deltas are for the warm strict call. They measure requests,
+excluding peak memory and retained allocator capacity. The clipping
+controls for a sphere, cylinder and frustum also requested fewer
+bytes in both orders. No general speedup is inferred.
+
+Across four runs per binary the median process peak changed from
+19,960 to 20,082 KiB for the graph caller and from 33,762 to
+33,462 KiB for clipping. These Linux measurements include startup,
+both policies, output checks and replay. The observed ranges overlap
+for each pair. They cannot isolate the live size of a graph table.
+
+The row search is logarithmic. Inserting faces in reverse order
+can move a quadratic number of row headers. Measure large,
+out-of-order face sets and retained memory before extending this
+choice to other tables.
+
 ### Planar partition provenance (22 December 2026)
 
 Keep the [line partition fixes](rustdoc-audit.md#planar-partition-provenance-22-december-2026).

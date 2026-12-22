@@ -50387,6 +50387,92 @@ Local evidence branch `rustdoc-planar-partition-provenance-20261222` at
 `70971c68178f8d890016b3d6bb9d8a7742b096e1` retains `docs/evidence/2026-12-22-planar-partition-provenance`
 (202 files, 5,321,080 bytes, digest `9c93361a9e4f757a4106e1f31af83f3af3280e54b1fcd19d5e297a25e6c49a28`).
 
+## Boolean graph refusals (22 December 2026)
+
+At `bac74a6ba`, reviewed graph construction and partition consumers
+in `crates/hyperbrep/src/boolean_kernel.rs` against P4–P6, P8–P10,
+P19, P20, P30 and P35–P37. Two public calls missed checked storage
+for face bounds and chart rows. On a planar cut the first checked
+curve allocation came inside the later topology edit. Direct graph
+collection had already grown its buffers without a refusal path.
+
+The graph now walks the outer and void shells in stored order,
+reserving one bound per face. Check pair growth as intersections
+survive rejection. Selection reserves one classification per face.
+Moved the planar and general partition passes, supporting lines,
+duplicate proofs and region transfers to
+`crates/hyperbrep/src/boolean_kernel/partition.rs`. Reviewed the
+module including the sparse row insertion and retry test. Preserve
+encounter order within each row and process line-only faces before
+charted faces. One face can appear in only one output partition, so
+the final sort needs no stable tie order. Staging still includes
+arena clones and allocations inside individual geometric algorithms.
+These changes do not bound the entire Cartesian walk or its storage.
+
+Reviewed public graph construction, both partition routes and
+selection in `crates/hyperbrep/src/ownership/boolean.rs`. Added
+refusal and retry tests for both operands' bounds, pair growth,
+planar and chart rows, opposite edges, chart images, partition and
+classification tables. A release allocator separately denied each
+of the two initial 1,776-byte requests in the warm cube graph.
+Both attempts returned numeric exhaustion and the same operands
+then recovered the original six pairs. In
+`crates/hyperbrep/src/ownership/changes.rs`, distinguished the
+indices of prepared per-face cuts from graph pair positions and
+caller indices on direct face edits.
+
+In `crates/hyperbrep/src/boolean_kernel/seam_tests.rs`, two constant-v
+sections of a translation extrusion have independently selected
+abscissas solving 32t⁵ − 2t − 1 = 0 on the unit interval. Under zero
+work the exact spatial comparison failed at classification. The old
+code tried chart intersection and returned its line-pair diagnostic
+instead. A reason-only test passed on both paths. The regression
+now requires the original classification operation and a successful
+retry retaining both sections.
+
+Extended the blocker fixtures in
+`crates/hyperbrep/src/error/refusals.rs` to retained chart and
+supporting line clipping, conic quarter trimming and native span
+extraction. Before the fix all four returned a graph after injected
+storage refusal. Reused `error::classified` so a resource blocker
+keeps its operation and family while geometric uncertainty can still
+yield an unresolved trim. Tested actual planar blocker values injected
+after successful queries under both policies. The public controls in
+`crates/hyperbrep/tests/ownership.rs` check both orders for two
+sphere–box, eight cylinder–slab and six frustum–box fragments.
+The cube controls check face ownership, unit areas and a stitched
+unit volume. The release callers matched outputs and all recorded
+dispatch counts across 24 cases, including native validation of the
+partition and stitched models. See the
+[cost evidence](feature-tradeoffs.md#boolean-graph-refusals-22-december-2026).
+
+Passed 496 release unit tests with all features and 481 without
+defaults, 33 focused WASI tests, 159 HyperBREP and six HyperBREP IO
+release integration tests, and nine doctests. Formatting, Clippy for
+both library and test configurations, property, register, scope,
+field and evidence checks passed. Updated the migration digest after
+the first scope check caught the edited guide.
+
+Built public and private Rustdoc with warnings denied, with all
+features and without defaults. Checked 427 and 399 public pages
+and 1,638 and 1,609 local fields respectively. Verified 1,212
+derived methods on 504 private pages and 404 on 159 public pages.
+Corrected a missing unstable-options flag in the hidden HTML probe.
+Matched 496 unit and 14 ownership test descriptions to the registered
+lists. Only derived members lacked JSON prose in the two inventories
+(869 of 6,130 library items and 873 of 6,335 test items). The test
+inventory included all 16 paths absent from the library. Verified the
+supplement for 61 hidden equality checks. Checked links across
+1,624 pages in the private test build. Of 1,427 item filenames
+scanned for missing or duplicated introductions, five were redirects
+from macro names with a trailing bang. Verified all five targets and
+their introductions. The scan covers separate item pages. It does
+not establish a whole-crate semantic review.
+
+Local evidence branch `rustdoc-boolean-graph-refusals-20261222` at
+`3569f6bbeb3fd8bfac953adb7521037cf2413e6b` retains `docs/evidence/2026-12-22-boolean-graph-refusals`
+(157 files, 2,897,814 bytes, digest `d74096dea4e4f700af2fa45b070daf6fe243a53c99d6df50d15b9adce5692c82`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -50400,8 +50486,12 @@ torus grid. Check longer spherical band chains and measure repeated
 cap validation for distinct spheres sharing a rim.
 Beyond the two-hole revolution tests, check disconnected angular
 spans at a common profile level and shifted seams on curved meridians.
-Follow the remaining direct conversions to unresolved trims in
-`crates/hyperbrep/src/boolean_kernel.rs` through graph aggregation.
+Check incomplete planar curve and region intersection reports in
+`crates/hyperbrep/src/boolean_kernel.rs` and
+`crates/hyperbrep/src/boolean_kernel/partition.rs`. Follow resource
+reasons in mixed lists of blockers and the duplicate, boundary contact
+and unsupported-contour paths. Check domain comparison refusals
+before merging repeated circle traces.
 Check interior networks without rim anchors, coincident spatial
 points on different charts, and cuts combining interior crossings
 with endpoint branches. Review the cyclic paths and chain arrays in
@@ -50414,8 +50504,11 @@ from `retained_loop_query_bounds` during algebraic point location
 in `crates/hypercurve/src/bezier_region/point_location.rs`.
 Check the bridge incidence maps, boundary path vectors and
 topology growth in `crates/hyperbrep/src/topology/edit/partition.rs`.
-Follow planar graph trace collection and partition tables through
-`crates/hyperbrep/src/boolean_kernel.rs`. Check cycles sharing only
+Check interval and grouping buffers in
+`crates/hyperbrep/src/boolean_kernel/circle_traces.rs` and
+`crates/hyperbrep/src/boolean_kernel/periodic.rs`. Follow allocations
+in witness creation, retained pcurve contacts and graph stitching.
+Check cycles sharing only
 one vertex and cuts following a covered edge before branching into
 the interior.
 In Hypercurve,

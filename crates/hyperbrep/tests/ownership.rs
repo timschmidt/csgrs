@@ -909,3 +909,128 @@ fn planar_partition_dispatch_and_ownership() {
         }
     }
 }
+
+/// Record only the repeated operation, excluding construction of
+/// its inputs and subsequent checks on the published result.
+#[cfg(feature = "dispatch-trace")]
+fn measured_graph_call<T>(expected: u64, run: impl Fn() -> T) -> T {
+    use hyperreal::dispatch_trace;
+    let _warm = run();
+    dispatch_trace::reset();
+    let result = dispatch_trace::with_recording(run);
+    assert_eq!(
+        dispatch_trace::take_trace().path_count("hyperlimit", "compare_reals", "exact-rational"),
+        expected
+    );
+    result
+}
+
+/// Check strict rational comparisons after warming each public graph
+/// operation. Three faces of each cube have two local cuts apiece.
+/// Their indices restart on each face despite six retained pairs.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn graph_dispatch_and_local_indices() {
+    use hypercurve::PredicatePolicy;
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        hypercurve::evaluate_under(policy, || {
+            let first = builder::cuboid(point(0, 0, 0), point(2, 2, 2)).unwrap();
+            let second = builder::cuboid(point(1, 1, 1), point(3, 3, 3)).unwrap();
+            let a = first.bodies().next().unwrap();
+            let b = second.bodies().next().unwrap();
+            let graph = measured_graph_call(469, || boolean::intersection_graph(a, b).unwrap());
+            assert_eq!(graph.intersections().len(), 6);
+            let left = measured_graph_call(5754, || graph.partition_first_planar_faces().unwrap());
+            let right = measured_graph_call(5806, || graph.partition_second_faces().unwrap());
+            for (parts, source) in [(&left, first.model()), (&right, second.model())] {
+                assert_eq!(parts.partitions().len(), 3);
+                let mut previous = None;
+                for row in parts.partitions() {
+                    assert!(row.source_face().model().same_revision(source));
+                    let face = row.source_face().index();
+                    assert!(previous.is_none_or(|i| i < face));
+                    previous = Some(face);
+                    let mut indices = row
+                        .traces()
+                        .map(|trace| trace.source_index())
+                        .collect::<Vec<_>>();
+                    indices.sort_unstable();
+                    assert_eq!(indices, [0, 1]);
+                    assert_eq!(row.faces().len(), 4);
+                    for piece in row.faces() {
+                        assert!(piece.model().same_revision(parts.model()));
+                        assert_eq!(piece.area().unwrap(), Real::one());
+                    }
+                }
+            }
+            let op = BooleanOperation::Intersection;
+            let selection = measured_graph_call(5784, || graph.select_first_faces(op).unwrap());
+            assert_eq!(
+                selection
+                    .faces()
+                    .filter(|f| f.action() == FaceSelectionAction::Keep)
+                    .count(),
+                3
+            );
+            let body = measured_graph_call(13467, || graph.stitch_selected_faces(op).unwrap());
+            assert_eq!(body.len(), 1);
+            assert_eq!(body.bodies().next().unwrap().volume().unwrap(), Real::one());
+
+            let sphere = builder::sphere(Real::from(2)).unwrap();
+            let other = sphere
+                .transformed(&Matrix4::affine_translation([0.into(), 0.into(), 2.into()]))
+                .unwrap();
+            let graph = boolean::intersection_graph(
+                sphere.bodies().next().unwrap(),
+                other.bodies().next().unwrap(),
+            )
+            .unwrap();
+            let caps = measured_graph_call(49, || graph.partition_second_faces().unwrap());
+            assert_eq!(caps.model().counts().faces, 2);
+            assert_eq!(caps.partitions().len(), 1);
+            assert_eq!(caps.partitions().next().unwrap().traces().len(), 1);
+        })
+        .certified()
+        .unwrap();
+    }
+}
+
+/// Check graph clipping on non-axial conics, periodic charts and
+/// generator rays in both operand orders. Swapping operands changes
+/// which surface owns each chart but preserves the fragment count.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn graph_clipping_dispatch() {
+    use hypercurve::PredicatePolicy;
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        hypercurve::evaluate_under(policy, || {
+            let sphere = builder::sphere(2.into()).unwrap();
+            let block = builder::cuboid(point(1, 1, -3), point(3, 3, 3)).unwrap();
+            let cylinder = builder::cylinder(2.into(), 4.into()).unwrap();
+            let slab = builder::cuboid(point(-3, -3, 1), point(3, 3, 3)).unwrap();
+            let frustum = builder::cone_frustum(4.into(), 1.into(), 3.into()).unwrap();
+            let cutter = builder::cuboid(point(0, -5, -1), point(5, 5, 4)).unwrap();
+            for (first, second, fragments, [forward, reverse]) in [
+                (&sphere, &block, 2, [220, 222]),
+                (&cylinder, &slab, 8, [967, 967]),
+                (&frustum, &cutter, 6, [1686, 1707]),
+            ] {
+                for (a, b, expected) in [(first, second, forward), (second, first, reverse)] {
+                    let left = a.bodies().next().unwrap();
+                    let right = b.bodies().next().unwrap();
+                    let graph = measured_graph_call(expected, || {
+                        boolean::intersection_graph(left, right).unwrap()
+                    });
+                    assert_eq!(graph.trimmed_curve_fragments(), fragments);
+                    assert_eq!(graph.unresolved_trim_pairs(), 0);
+                    for pair in graph.intersections() {
+                        assert!(pair.first_face().model().same_revision(a.model()));
+                        assert!(pair.second_face().model().same_revision(b.model()));
+                    }
+                }
+            }
+        })
+        .certified()
+        .unwrap();
+    }
+}

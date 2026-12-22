@@ -12,6 +12,14 @@ use hyperreal::Real;
 /// One exact planar decision to replace after a successful query.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Query {
+    /// Clip a retained spatial section through one operand's chart.
+    RetainedTrim,
+    /// Clip a supporting line in the parameter plane of a face.
+    LineTrim,
+    /// Clip one rational quarter of a full conic on a plane.
+    ConicTrim,
+    /// Extract the native span of a clipped rational quarter.
+    ConicSpan,
     /// Outer chart extents for the face witness grid.
     Bounds,
     /// Outer wire membership of an interior candidate.

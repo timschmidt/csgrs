@@ -2,6 +2,7 @@
 use super::*;
 use crate::Vector3;
 use crate::error::refusals::{Query, check};
+use hypercurve::ExactCurveError;
 
 /// Keep the planar blocker through the Boolean API, including its operation.
 fn geometry_cause(error: BooleanError) -> GeometryError {
@@ -790,4 +791,108 @@ fn frustum_sectors_exclude_the_apex() {
         }
     }
     assert_eq!(count, 4);
+}
+
+/// Compare independently selected copies of the same abscissa before
+/// comparing their heights. The two translation curves are distinct
+/// constant-v sections of the same extrusion. A refused root comparison
+/// must stop duplicate removal even though the chart lines are disjoint.
+#[test]
+fn graph_trace_comparison_retry() {
+    let section = |height: i32| {
+        let roots = hypercurve::BezierParameterPolynomial::try_new_power_basis(
+            [-1, -2, 0, 0, 0, 32].map(Real::from).to_vec(),
+        )
+        .unwrap()
+        .isolate_unit_interval_roots()
+        .unwrap();
+        assert_eq!(roots.len(), 1);
+        let parameter = crate::Parameter::from_curve(&roots[0].clone().into()).unwrap();
+        let origin = Curve3::line(p(0, 0, height), p(1, 0, height))
+            .unwrap()
+            .point_at(&parameter)
+            .unwrap();
+        Curve3::translation(origin, Vector3::y()).unwrap()
+    };
+    let base = section(0);
+    let surface = Surface::extrusion(base.clone(), Vector3::z()).unwrap();
+    let curves = vec![
+        SurfaceIntersectionCurve::from_iso_v_pcurves(base, 0.into(), 0.into()),
+        SurfaceIntersectionCurve::from_iso_v_pcurves(section(2), 2.into(), 2.into()),
+    ];
+    let run = || unique_surface_traces(curves.clone(), SurfaceIntersectionOperand::First, &surface);
+    let mut observed = None;
+    let denied = crate::OperationContext::strict(crate::WorkBudget::ZERO)
+        .evaluate(|| observed = Some(run()));
+    assert_eq!(
+        denied.result.unwrap_err().kind(),
+        crate::WorkKind::RootRefinement
+    );
+    assert!(
+        matches!(observed, Some(Err(BooleanError::Geometry(
+        GeometryError::PlanarCurve(ExactCurveError::Blocked(b))
+    ))) if b.reason() == UncertaintyReason::BudgetExhausted && b.operation() == hypercurve::CurveOperation2::Classification),
+        "{observed:?}"
+    );
+    assert_eq!(run().unwrap().len(), 2);
+}
+
+/// An ordinary unsupported clip remains queryable in a partial graph.
+/// A resource refusal must instead reach the caller with the original
+/// planar operation. Retry on the same sphere and box in both orders.
+fn check_conic_graph(stage: Query) {
+    let (sphere, solid) = crate::construction::sphere(2.into()).unwrap();
+    let (block, other) = crate::construction::cuboid(p(1, 1, -3), p(3, 3, 3)).unwrap();
+    for swap in [false, true] {
+        let run = || {
+            if swap {
+                intersection_graph(&block, other, &sphere, solid)
+            } else {
+                intersection_graph(&sphere, solid, &block, other)
+            }
+        };
+        check(stage, run, geometry_cause);
+        let graph = run().unwrap();
+        assert_eq!(graph.unresolved_trim_pairs(), 0);
+        assert_eq!(graph.trimmed_curve_fragments(), 2);
+    }
+}
+
+/// A rejected conic clip must not be counted as an unresolved pair.
+#[test]
+fn graph_refusal_at_conic_trim() {
+    check_conic_graph(Query::ConicTrim);
+}
+
+/// A refused span must not discard a clipped conic's contact evidence.
+#[test]
+fn graph_refusal_at_conic_span() {
+    check_conic_graph(Query::ConicSpan);
+}
+
+/// The slab cuts two cylinder latitudes in four quadrants apiece.
+/// A refused chart clipping step prevents publication of the graph.
+#[test]
+fn graph_refusal_at_retained_trim() {
+    let (cylinder, solid) = crate::construction::cylinder(2.into(), 4.into()).unwrap();
+    let (slab, other) = crate::construction::cuboid(p(-3, -3, 1), p(3, 3, 3)).unwrap();
+    let run = || intersection_graph(&cylinder, solid, &slab, other);
+    check(Query::RetainedTrim, run, geometry_cause);
+    let graph = run().unwrap();
+    assert_eq!(graph.unresolved_trim_pairs(), 0);
+    assert_eq!(graph.trimmed_curve_fragments(), 8);
+}
+
+/// The plane through the cone axis intersects the frustum along
+/// two generators. Refusal at the supporting line must survive the
+/// subsequent ray restriction and face-pair aggregation.
+#[test]
+fn graph_refusal_at_line_trim() {
+    let (frustum, solid) = crate::construction::cone_frustum(4.into(), 1.into(), 3.into()).unwrap();
+    let (cut, other) = crate::construction::cuboid(p(0, -5, -1), p(5, 5, 4)).unwrap();
+    let run = || intersection_graph(&frustum, solid, &cut, other);
+    check(Query::LineTrim, run, geometry_cause);
+    let graph = run().unwrap();
+    assert_eq!(graph.unresolved_trim_pairs(), 0);
+    assert_eq!(graph.trimmed_curve_fragments(), 6);
 }

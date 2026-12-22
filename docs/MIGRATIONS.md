@@ -5,6 +5,29 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperBREP Boolean graph refusals (2026-12-22)
+
+During graph construction, a work or storage refusal while clipping
+a retained chart, a supporting line or a full conic now returns
+`BooleanError::Geometry(GeometryError::PlanarCurve(...))`. The same
+applies to native span extraction on a clipped conic. Inspect the
+original blocker for the operation, families and reason. Previously
+the graph could carry only an unresolved trim. Geometrically
+undecided trims can still appear in a successful diagnostic graph.
+
+A refused reservation for face bounds, retained pairs, graph trace
+rows, partition records or face classifications now returns
+`BooleanError::Geometry(GeometryError::Numeric(Problem::Exhausted))`.
+Retry graph construction on the source solids or a failed partition
+or selection on the existing graph. During duplicate removal a
+failed spatial comparison can now identify the classification that
+exhausted work before the planar intersection starts.
+
+A graph prepares a separate list of cuts for each face. The
+`source_index()` of a partition trace addresses that list. Use
+`intersections()` for the original face pairs and trim evidence.
+Direct face splits still use the caller's input positions.
+
 ## HyperBREP planar partition provenance (2026-12-22)
 
 `FaceRef::split_by_curves` can now use the retained surface planner

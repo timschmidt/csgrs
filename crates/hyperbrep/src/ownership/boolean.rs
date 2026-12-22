@@ -226,7 +226,10 @@ impl<'a> FacePairIntersectionRef<'a> {
 ///
 /// The point test does not recover isolated contacts omitted
 /// by curve clipping. Strict predicate and geometry failures propagate
-/// as [`BooleanError`].
+/// as [`BooleanError`]. A refused chart, line or conic clip, including
+/// native span extraction on a conic, preserves the planar blocker
+/// through [`BooleanError::Geometry`]. Geometric uncertainty can
+/// still leave [`FacePairTrim::Unresolved`] on a returned pair.
 pub fn intersect_faces(
     first: FaceRef<'_>,
     second: FaceRef<'_>,
@@ -307,7 +310,9 @@ impl PartitionedModel {
     pub fn source_model(&self) -> &Model {
         &self.source
     }
-    /// Iterates over exact partition details.
+    /// Visit the edited faces in original face order. Trace indices are
+    /// local to the cuts prepared for each face. Several pairs may supply
+    /// one cut and a supporting line may extend past the original contact.
     pub fn partitions(&self) -> impl ExactSizeIterator<Item = FacePartitionRef<'_>> {
         self.partitions.iter().map(FacePartition::details)
     }
@@ -405,9 +410,14 @@ pub struct SolidIntersectionGraph {
 /// Check the Cartesian product of the face counts before enumerating pairs.
 /// If that count exceeds `usize`, return [`BooleanError::Geometry`] with
 /// `GeometryError::Numeric(Problem::OutOfRange)`. Even a representable
-/// product can require extensive work and storage. A successful graph
+/// product can require extensive work and storage. If reserving the
+/// face bounds or growing the retained pairs fails, the geometry error
+/// carries `Problem::Exhausted`. Neither array bounds the work or
+/// temporary storage used to intersect one pair. A successful graph
 /// can retain unsupported or unresolved pairs. Inspect the relation and
-/// trim of each pair before attempting a partition.
+/// trim of each pair before attempting a partition. As in
+/// [`intersect_faces`], work or storage refusal during chart, line
+/// or conic clipping aborts construction with the original blocker.
 pub fn intersection_graph(
     first: SolidRef<'_>,
     second: SolidRef<'_>,
@@ -481,8 +491,9 @@ impl SolidIntersectionGraph {
     /// Partition the first operand's planes using available straight cuts
     /// and coplanar edge supports. This diagnostic pass skips nonplanes
     /// and unresolved trims. Unusable coincident cuts or failed edits
-    /// can still return an error. A refused partition history reservation
-    /// gives [`BooleanError::Geometry`]. Use [full partitioning](Self::partition_first_faces)
+    /// can still return an error. Refused graph trace, opposite edge,
+    /// partition table or history reservations give [`BooleanError::Geometry`].
+    /// Use [full partitioning](Self::partition_first_faces)
     /// before relying on a complete set of face fragments.
     pub fn partition_first_planar_faces(&self) -> Result<PartitionedModel, BooleanError> {
         self.inner
@@ -503,7 +514,11 @@ impl SolidIntersectionGraph {
     /// charts remain available through [the graph](Self::intersections).
     /// When extending a cylinder meridian, an undecided geometric bound
     /// or clip can leave the original trace in use. Work exhaustion or
-    /// unavailable storage stops partitioning with [`BooleanError::Geometry`].
+    /// storage refusal in that extension, graph trace collection or
+    /// comparison of duplicate traces stops partitioning with
+    /// [`BooleanError::Geometry`]. An edit can also report failure
+    /// through [`BooleanError::Topology`]. A failed attempt leaves the
+    /// original graph available for retry.
     pub fn partition_first_faces(&self) -> Result<PartitionedModel, BooleanError> {
         self.inner
             .partition_first_faces()
@@ -520,7 +535,8 @@ impl SolidIntersectionGraph {
     /// A finite search for an interior witness can fail even for a valid
     /// face. A planar work or storage refusal during the search stops selection
     /// with [`BooleanError::Geometry`], even if another probe could succeed.
-    /// A refused reservation for the partition history also stops selection.
+    /// Refusal of the classification table or partition histories also
+    /// stops selection before any partial set of faces is exposed.
     /// Inspect [boundary actions](FaceSelectionAction::BoundaryNeedsResolution)
     /// before treating a selection as a resolved result.
     pub fn select_first_faces(
@@ -550,5 +566,119 @@ impl SolidIntersectionGraph {
         operation: BooleanOperation,
     ) -> Result<BodySet, BooleanError> {
         self.inner.stitch_selected_faces(operation).map(bodies)
+    }
+}
+
+/// Refuse graph storage before publication and reuse the same public operands.
+#[cfg(test)]
+mod graph_storage {
+    use super::*;
+    use crate::boolean_kernel::{ArenaClassifiedFace, ArenaFacePairIntersection};
+    use crate::reservation::with_refused_reservation;
+
+    /// A refused buffer must reach the Boolean boundary as numeric exhaustion.
+    #[track_caller]
+    fn refused<T, R>(skip: usize, run: impl FnOnce() -> Result<R, BooleanError>) {
+        let result = with_refused_reservation::<T, _>(skip, run);
+        assert!(matches!(
+            result,
+            Err(BooleanError::Geometry(GeometryError::Numeric(
+                hyperreal::Problem::Exhausted
+            )))
+        ));
+    }
+
+    /// Intersect cubes in one unit cube, cutting three faces on each operand.
+    fn boxes() -> (BodySet, BodySet) {
+        let point = |n: i32| Point3::new(n.into(), n.into(), n.into());
+        (
+            builder::cuboid(point(0), point(2)).unwrap(),
+            builder::cuboid(point(1), point(3)).unwrap(),
+        )
+    }
+
+    /// Check both bound arrays and pair growth after the first retained pair.
+    /// Rebuilding from the same operands must recover all six intersections.
+    #[test]
+    fn pair_tables() {
+        let (a, b) = boxes();
+        let run = || intersection_graph(a.bodies().next().unwrap(), b.bodies().next().unwrap());
+        for skip in 0..2 {
+            refused::<(FaceId, Option<crate::Aabb>), _>(skip, run);
+        }
+        refused::<ArenaFacePairIntersection, _>(0, run);
+        refused::<ArenaFacePairIntersection, _>(1, run);
+        let graph = run().unwrap();
+        assert_eq!(graph.candidate_pairs(), 36);
+        assert_eq!(graph.intersections().len(), 6);
+        assert_eq!(graph.trimmed_curve_fragments(), 6);
+        assert_eq!(graph.unsupported_pairs(), 0);
+        assert_eq!(graph.unresolved_trim_pairs(), 0);
+    }
+
+    /// Check a clipped support, its face row, opposite edges and both partition
+    /// tables. The graph remains usable for selection and a unit-volume stitch.
+    #[test]
+    fn planar_tables() {
+        let (a, b) = boxes();
+        let graph =
+            intersection_graph(a.bodies().next().unwrap(), b.bodies().next().unwrap()).unwrap();
+        let diagnostic = || graph.partition_first_planar_faces();
+        let full = || graph.partition_second_faces();
+        refused::<Curve3, _>(0, diagnostic);
+        refused::<(FaceId, Vec<Curve3>), _>(0, full);
+        refused::<EdgeId, _>(0, full);
+        refused::<ArenaFacePartition, _>(0, diagnostic);
+        refused::<ArenaFacePartition, _>(0, full);
+        let operation = BooleanOperation::Intersection;
+        refused::<ArenaClassifiedFace, _>(0, || graph.select_second_faces(operation));
+        for (model, partitioned) in [
+            (a.model(), diagnostic().unwrap()),
+            (b.model(), full().unwrap()),
+        ] {
+            assert!(partitioned.source_model().same_revision(model));
+            assert_eq!(partitioned.partitions().len(), 3);
+            assert_eq!(
+                partitioned
+                    .model()
+                    .solids()
+                    .next()
+                    .unwrap()
+                    .volume()
+                    .unwrap(),
+                Real::from(8)
+            );
+        }
+        let stitched = graph.stitch_selected_faces(operation).unwrap();
+        assert_eq!(stitched.bodies().len(), 1);
+        assert_eq!(
+            stitched.bodies().next().unwrap().volume().unwrap(),
+            Real::one()
+        );
+    }
+
+    /// Two axial spheres share a latitude. Refuse the chart row, its trace
+    /// and the comparison image, then recover both caps on the second sphere.
+    #[test]
+    fn chart_tables() {
+        let a = builder::sphere(Real::from(2)).unwrap();
+        let b = a
+            .transformed(&Matrix4::affine_translation([
+                Real::zero(),
+                Real::zero(),
+                Real::from(2),
+            ]))
+            .unwrap();
+        let graph =
+            intersection_graph(a.bodies().next().unwrap(), b.bodies().next().unwrap()).unwrap();
+        let run = || graph.partition_second_faces();
+        refused::<(FaceId, Vec<SurfaceIntersectionCurve>), _>(0, run);
+        refused::<SurfaceIntersectionCurve, _>(0, run);
+        refused::<(SurfaceIntersectionCurve, hypercurve::Curve2), _>(0, run);
+        let parts = run().unwrap();
+        assert!(parts.source_model().same_revision(b.model()));
+        assert_eq!(parts.partitions().len(), 1);
+        assert_eq!(parts.partitions().next().unwrap().traces().len(), 1);
+        assert_eq!(parts.model().counts().faces, 2);
     }
 }

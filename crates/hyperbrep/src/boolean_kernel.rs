@@ -10,7 +10,14 @@
 
 mod circle_traces;
 mod coincident;
+mod partition;
 mod periodic;
+use crate::reservation::{push_geometry, reserved_geometry_buffer};
+use partition::{
+    partition_graph_faces, partition_graph_planar_faces, planar_line_support_split_traces,
+};
+#[cfg(test)]
+use partition::{push_unique_planar_trace, unique_surface_traces};
 mod revolution;
 pub(crate) mod sets;
 mod sweep;
@@ -27,7 +34,7 @@ use std::fmt;
 use hypercurve::{
     Aabb2, BezierLineImageFitRelation, BooleanOp, Classification, Contour2, ContourPointLocation,
     Curve2, CurveGeometry2, CurvePath2, CurveRegion2, CurveRegionBoundaryContact2,
-    CurveRegionBoundaryKind2, CurveRegionLoopRole, ExactCurveError, FillRule, LineArcIntersection,
+    CurveRegionBoundaryKind2, CurveRegionLoopRole, FillRule, LineArcIntersection,
     LineLineIntersection, LineSeg2, RationalBezier2, RationalQuadraticBezier2, RegionPointLocation,
     Segment2, UncertaintyReason,
 };
@@ -338,45 +345,36 @@ impl ArenaSolidIntersectionGraph {
         &self.intersections
     }
 
-    /// Partitions every planar first-model face that has retained curve
-    /// fragments.
-    ///
-    /// Source faces are processed by stable face ID. Each face's traces are
-    /// independently canonicalized by [`ArenaModel::split_face_by_curves`], so
-    /// face-pair enumeration and curve direction cannot alter result topology.
+    /// Apply available line supports on first-operand planes in face order.
+    /// This diagnostic skips unresolved trims and nonplanes. A retained
+    /// nonlinear cut can still fail in the line splitter. Collection and
+    /// partition storage failures discard the entire staged revision.
     pub fn partition_first_planar_faces(
         &self,
     ) -> Result<(ArenaModel, Vec<ArenaFacePartition>), BooleanError> {
         crate::context::strict(|| partition_graph_planar_faces(&self.first_model, self, true))
     }
 
-    /// Partitions every planar second-model face that has retained curve
-    /// fragments.
-    ///
-    /// Curved traces remain an explicit topology error until the curved-face
-    /// splitter is available.
+    /// Run the same partial line diagnostic on the second operand.
+    /// Use full partitioning for faces that require curved traces.
     pub fn partition_second_planar_faces(
         &self,
     ) -> Result<(ArenaModel, Vec<ArenaFacePartition>), BooleanError> {
         crate::context::strict(|| partition_graph_planar_faces(&self.second_model, self, false))
     }
 
-    /// Partitions every first-model face carrying a transferable exact curve.
-    ///
-    /// Planar support traces and retained two-pcurve surface traces share one
-    /// exact arrangement. A positive-length carrier without a transferable
-    /// pcurve is an explicit error rather than a silently skipped face.
+    /// Partition the first operand, processing line-only faces before
+    /// charted faces. Return records sorted by original face. An unresolved
+    /// trim, missing required chart or refused trace table stops the edit.
     pub fn partition_first_faces(
         &self,
     ) -> Result<(ArenaModel, Vec<ArenaFacePartition>), BooleanError> {
         crate::context::strict(|| partition_graph_faces(&self.first_model, self, true))
     }
 
-    /// Partitions every second-model face carrying a transferable exact curve.
-    ///
-    /// Planar support traces and retained two-pcurve surface traces share one
-    /// exact arrangement. A positive-length carrier without a transferable
-    /// pcurve is an explicit error rather than a silently skipped face.
+    /// Partition the second operand, processing line-only faces before
+    /// charted faces. Return records sorted by original face. An unresolved
+    /// trim, missing required chart or refused trace table stops the edit.
     pub fn partition_second_faces(
         &self,
     ) -> Result<(ArenaModel, Vec<ArenaFacePartition>), BooleanError> {
@@ -630,568 +628,6 @@ impl From<QueryError> for BooleanError {
     }
 }
 
-/// Split planar faces of the chosen operand using available graph traces and coplanar
-/// straight supports from the other solid. Skip nonplanes and point-only or
-/// unresolved trims. Reject unavailable coincident cuts and unsupported region
-/// transfers. Edits run in face order on a clone. This partial diagnostic pass does
-/// not establish readiness for selection.
-fn partition_graph_planar_faces(
-    model: &ArenaModel,
-    graph: &ArenaSolidIntersectionGraph,
-    first: bool,
-) -> Result<(ArenaModel, Vec<ArenaFacePartition>), BooleanError> {
-    let mut traces = BTreeMap::<FaceId, Vec<Curve3>>::new();
-    for pair in &graph.intersections {
-        let face = if first {
-            pair.first_face
-        } else {
-            pair.second_face
-        };
-        let Some(face_record) = model.face(face) else {
-            return Err(BooleanError::Topology(
-                TopologyEditError::InvalidReference {
-                    kind: crate::EntityKind::Face,
-                    index: face.index(),
-                },
-            ));
-        };
-        if model
-            .surface(face_record.surface())
-            .expect("validated graph face surface")
-            .kind()
-            != crate::SurfaceKind::Plane
-        {
-            continue;
-        }
-        if matches!(
-            (&pair.relation, &pair.trim),
-            (
-                FacePairRelation::Exact(SurfaceSurfaceIntersection::Coincident),
-                FacePairTrim::NotAvailable
-            )
-        ) {
-            return Err(BooleanError::CoplanarPartitionUnsupported {
-                first_face: pair.first_face,
-                second_face: pair.second_face,
-            });
-        }
-        match &pair.trim {
-            FacePairTrim::CurveFragments(fragments) => {
-                for fragment in planar_line_support_split_traces(model, face, fragments)? {
-                    push_unique_planar_trace(traces.entry(face).or_default(), fragment)?;
-                }
-            }
-            FacePairTrim::SurfaceCurveFragments(fragments) => {
-                let curves = fragments
-                    .iter()
-                    .map(|fragment| fragment.curve().clone())
-                    .collect::<Vec<_>>();
-                for fragment in planar_line_support_split_traces(model, face, &curves)? {
-                    push_unique_planar_trace(traces.entry(face).or_default(), fragment)?;
-                }
-            }
-            FacePairTrim::Components {
-                surface_curve_fragments,
-                ..
-            } => {
-                let curves = surface_curve_fragments
-                    .iter()
-                    .map(|fragment| fragment.curve().clone())
-                    .collect::<Vec<_>>();
-                for fragment in planar_line_support_split_traces(model, face, &curves)? {
-                    push_unique_planar_trace(traces.entry(face).or_default(), fragment)?;
-                }
-            }
-            FacePairTrim::CoincidentFaces {
-                first_traces,
-                second_traces,
-            } => {
-                let fragments = if first { first_traces } else { second_traces };
-                if !fragments.is_empty() {
-                    for fragment in fragments {
-                        push_unique_planar_trace(
-                            traces.entry(face).or_default(),
-                            fragment.curve().clone(),
-                        )?;
-                    }
-                }
-            }
-            FacePairTrim::SurfaceRegion {
-                parameterized_on, ..
-            } => {
-                let operand = if first {
-                    SurfaceIntersectionOperand::First
-                } else {
-                    SurfaceIntersectionOperand::Second
-                };
-                if operand != *parameterized_on {
-                    return Err(BooleanError::FacePartitionUnsupported { face });
-                }
-                let Some(region_traces) = surface_region_plane_traces(graph, pair)? else {
-                    return Err(BooleanError::FacePartitionUnsupported { face });
-                };
-                for fragment in region_traces {
-                    push_unique_planar_trace(traces.entry(face).or_default(), fragment)?;
-                }
-            }
-            FacePairTrim::NotAvailable
-            | FacePairTrim::CompleteCarrier
-            | FacePairTrim::PointContact(_)
-            | FacePairTrim::NoContact
-            | FacePairTrim::PlanarBoundaryContact { .. }
-            | FacePairTrim::NoCurveInterior
-            | FacePairTrim::Unresolved(_) => {}
-        }
-    }
-    let (source_solid, opposite_model, opposite_solid) = if first {
-        (graph.first_solid, &graph.second_model, graph.second_solid)
-    } else {
-        (graph.second_solid, &graph.first_model, graph.first_solid)
-    };
-    add_opposite_planar_edge_supports(
-        model,
-        source_solid,
-        opposite_model,
-        opposite_solid,
-        &mut traces,
-    )?;
-
-    let mut staged = model.clone();
-    let mut partitions = Vec::with_capacity(traces.len());
-    for (face, curves) in traces {
-        let (next, partition) = staged.split_face_by_curves(face, &curves)?;
-        staged = next;
-        partitions.push(partition);
-    }
-    Ok((staged, partitions))
-}
-
-/// Partition the chosen operand before classifying material. Collect straight planar
-/// cuts and charted traces by face, converting cuts to charted intervals when both
-/// occur. Reject unresolved trims, unsupported carriers, missing target charts and
-/// failed edits. Isolated points and boundary-only evidence require no split. Return
-/// the staged revision and partitions in source face order.
-fn partition_graph_faces(
-    model: &ArenaModel,
-    graph: &ArenaSolidIntersectionGraph,
-    first: bool,
-) -> Result<(ArenaModel, Vec<ArenaFacePartition>), BooleanError> {
-    let mut planar_traces = BTreeMap::<FaceId, Vec<Curve3>>::new();
-    let mut surface_traces = BTreeMap::<FaceId, Vec<SurfaceIntersectionCurve>>::new();
-    for pair in &graph.intersections {
-        let face = if first {
-            pair.first_face
-        } else {
-            pair.second_face
-        };
-        let face_record = model.face(face).ok_or(BooleanError::Topology(
-            TopologyEditError::InvalidReference {
-                kind: crate::EntityKind::Face,
-                index: face.index(),
-            },
-        ))?;
-        let surface = model
-            .surface(face_record.surface())
-            .expect("validated graph face surface");
-        match &pair.trim {
-            FacePairTrim::SurfaceCurveFragments(fragments) => {
-                if surface.kind() == crate::SurfaceKind::Plane
-                    && fragments
-                        .iter()
-                        .all(|fragment| fragment.curve().kind() == crate::Curve3Kind::Line)
-                {
-                    let curves = fragments
-                        .iter()
-                        .map(|fragment| fragment.curve().clone())
-                        .collect::<Vec<_>>();
-                    for fragment in planar_line_support_split_traces(model, face, &curves)? {
-                        push_unique_planar_trace(planar_traces.entry(face).or_default(), fragment)?;
-                    }
-                } else {
-                    surface_traces
-                        .entry(face)
-                        .or_default()
-                        .extend(fragments.iter().cloned());
-                }
-            }
-            FacePairTrim::Components {
-                surface_curve_fragments,
-                ..
-            } => {
-                if surface.kind() == crate::SurfaceKind::Plane
-                    && surface_curve_fragments
-                        .iter()
-                        .all(|fragment| fragment.curve().kind() == crate::Curve3Kind::Line)
-                {
-                    let curves = surface_curve_fragments
-                        .iter()
-                        .map(|fragment| fragment.curve().clone())
-                        .collect::<Vec<_>>();
-                    for fragment in planar_line_support_split_traces(model, face, &curves)? {
-                        push_unique_planar_trace(planar_traces.entry(face).or_default(), fragment)?;
-                    }
-                } else {
-                    surface_traces
-                        .entry(face)
-                        .or_default()
-                        .extend(surface_curve_fragments.iter().cloned());
-                }
-            }
-            FacePairTrim::CurveFragments(fragments) => {
-                if surface.kind() != crate::SurfaceKind::Plane {
-                    return Err(BooleanError::FacePartitionUnsupported { face });
-                }
-                for fragment in planar_line_support_split_traces(model, face, fragments)? {
-                    push_unique_planar_trace(planar_traces.entry(face).or_default(), fragment)?;
-                }
-            }
-            FacePairTrim::CoincidentFaces {
-                first_traces,
-                second_traces,
-            } => {
-                let fragments = if first { first_traces } else { second_traces };
-                for fragment in fragments {
-                    if surface.kind() == crate::SurfaceKind::Plane
-                        && fragment.curve().kind() == crate::Curve3Kind::Line
-                    {
-                        push_unique_planar_trace(
-                            planar_traces.entry(face).or_default(),
-                            fragment.curve().clone(),
-                        )?;
-                    } else {
-                        surface_traces
-                            .entry(face)
-                            .or_default()
-                            .push(fragment.clone());
-                    }
-                }
-            }
-            FacePairTrim::Unresolved(reason) => return Err(BooleanError::Unresolved(*reason)),
-            FacePairTrim::SurfaceRegion {
-                parameterized_on,
-                covers_contained_face,
-                ..
-            } => {
-                let operand = if first {
-                    SurfaceIntersectionOperand::First
-                } else {
-                    SurfaceIntersectionOperand::Second
-                };
-                if operand == *parameterized_on {
-                    if surface.kind() != crate::SurfaceKind::Plane {
-                        return Err(BooleanError::FacePartitionUnsupported { face });
-                    }
-                    let Some(region_traces) = surface_region_plane_traces(graph, pair)? else {
-                        return Err(BooleanError::FacePartitionUnsupported { face });
-                    };
-                    for fragment in region_traces {
-                        push_unique_planar_trace(planar_traces.entry(face).or_default(), fragment)?;
-                    }
-                } else if !covers_contained_face {
-                    let Some(region_traces) = surface_region_contained_traces(graph, pair)? else {
-                        return Err(BooleanError::FacePartitionUnsupported { face });
-                    };
-                    surface_traces
-                        .entry(face)
-                        .or_default()
-                        .extend(region_traces);
-                }
-            }
-            FacePairTrim::NotAvailable | FacePairTrim::CompleteCarrier => match &pair.relation {
-                FacePairRelation::Unsupported => {
-                    return Err(BooleanError::FacePartitionUnsupported { face });
-                }
-                FacePairRelation::Exact(
-                    SurfaceSurfaceIntersection::None
-                    | SurfaceSurfaceIntersection::Point(_)
-                    | SurfaceSurfaceIntersection::Points(_),
-                ) => {}
-                FacePairRelation::Exact(_) => {
-                    return Err(BooleanError::FacePartitionUnsupported { face });
-                }
-            },
-            FacePairTrim::PointContact(_)
-            | FacePairTrim::NoContact
-            | FacePairTrim::PlanarBoundaryContact { .. }
-            | FacePairTrim::NoCurveInterior => {}
-        }
-    }
-
-    let (source_solid, opposite_model, opposite_solid) = if first {
-        (graph.first_solid, &graph.second_model, graph.second_solid)
-    } else {
-        (graph.second_solid, &graph.first_model, graph.first_solid)
-    };
-    add_opposite_planar_edge_supports(
-        model,
-        source_solid,
-        opposite_model,
-        opposite_solid,
-        &mut planar_traces,
-    )?;
-
-    let operand = if first {
-        SurfaceIntersectionOperand::First
-    } else {
-        SurfaceIntersectionOperand::Second
-    };
-    let mut staged = model.clone();
-    let mut partitions = Vec::new();
-    for (face, curves) in planar_traces {
-        let requires_surface_partition = surface_traces.contains_key(&face)
-            || curves
-                .iter()
-                .any(|curve| curve.kind() != crate::Curve3Kind::Line);
-        if requires_surface_partition {
-            let surface = model
-                .surface(model.face(face).expect("validated graph face").surface())
-                .expect("validated graph face surface");
-            let retained = surface_traces.entry(face).or_default();
-            for curve in curves {
-                retained.extend(retain_planar_surface_trace_boundary_contacts(
-                    model, face, curve, surface, operand,
-                )?);
-            }
-        } else {
-            let (next, partition) = staged.split_face_by_curves(face, &curves)?;
-            staged = next;
-            partitions.push(partition);
-        }
-    }
-    for (face, mut curves) in surface_traces {
-        if curves.is_empty() {
-            continue;
-        }
-        if curves
-            .iter()
-            .any(|curve| !curve.pcurve(operand).is_available())
-        {
-            return Err(BooleanError::FacePartitionUnsupported { face });
-        }
-        let surface = staged
-            .surface(staged.face(face).expect("validated graph face").surface())
-            .expect("validated graph face surface");
-        if matches!(
-            surface.kind(),
-            crate::SurfaceKind::Plane | crate::SurfaceKind::Sphere
-        ) {
-            curves = coalesce_circle_traces(surface, curves, operand)?;
-        } else if surface.kind() == crate::SurfaceKind::Cylinder {
-            curves = periodic::axial_support_traces(&staged, face, curves, operand)?;
-            curves = periodic::disjoint_iso_traces(curves, operand)?;
-        }
-        // Several face pairs can trace the same curve on this face (for
-        // example a curved edge shared by coincident walls): keep one.
-        curves = unique_surface_traces(curves, operand, surface)?;
-        let (next, partition) = staged.split_face_by_surface_curves(face, &curves, operand)?;
-        staged = next;
-        partitions.push(partition);
-    }
-    partitions.sort_by_key(|partition| partition.source_face);
-    Ok((staged, partitions))
-}
-
-/// Drops traces proved to repeat an earlier trace on the same face: equal
-/// exact spatial data, or face-parameter curves whose complete relation is a
-/// single closed overlap spanning both whole parameter domains.
-fn unique_surface_traces(
-    curves: Vec<SurfaceIntersectionCurve>,
-    operand: SurfaceIntersectionOperand,
-    surface: &Surface,
-) -> Result<Vec<SurfaceIntersectionCurve>, BooleanError> {
-    // Among proved repeats keep the authored native form (line, circle,
-    // rational Bézier) over a generated image, so it stitches to the
-    // operand edge it repeats.
-    let rank = |curve: &SurfaceIntersectionCurve| match curve.curve().kind() {
-        Curve3Kind::Line => 0,
-        Curve3Kind::CircleArc => 1,
-        Curve3Kind::RationalBezier => 2,
-        _ => 3,
-    };
-    let mut kept: Vec<(SurfaceIntersectionCurve, Curve2)> = Vec::with_capacity(curves.len());
-    'candidates: for curve in curves {
-        // Compare a certified tensor iso-curve through its native projection
-        // when this face is planar. The existing iso-curve chart law proves
-        // the entire spatial image, and the trace proves incidence with this
-        // plane. Keep the original trace/pcurve for subsequent face editing.
-        let image = if surface.kind() == crate::SurfaceKind::Plane
-            && let Some(iso) = curve.curve().tensor_image_as_iso_curve()?
-        {
-            SurfaceIntersectionCurve::on_plane(iso, surface)?
-                .pcurve(SurfaceIntersectionOperand::First)
-                .materialize()?
-                .curve()
-                .clone()
-        } else {
-            curve.pcurve(operand).materialize()?.curve().clone()
-        };
-        for (existing, existing_image) in kept.iter_mut() {
-            if matches!(
-                crate::topology::compare_curve3_exact_data(
-                    &curve.curve().exact_data(),
-                    &existing.curve().exact_data(),
-                ),
-                Ok(Ordering::Equal)
-            ) {
-                continue 'candidates;
-            }
-            let relation = image
-                .intersect_curve(existing_image)
-                .map_err(GeometryError::from)?;
-            if relation.is_complete()
-                && relation.contacts().is_empty()
-                && let [overlap] = relation.overlaps()
-                && overlap.includes_start()
-                && overlap.includes_end()
-                && covers_whole_domain(overlap.first_range(), &image)?
-                && covers_whole_domain(overlap.second_range(), existing_image)?
-            {
-                if rank(&curve) < rank(existing) {
-                    *existing = curve;
-                    *existing_image = image;
-                }
-                continue 'candidates;
-            }
-        }
-        kept.push((curve, image));
-    }
-    Ok(kept.into_iter().map(|(curve, _)| curve).collect())
-}
-
-/// Whether an overlap range spans the curve's whole scalar parameter domain;
-/// unrepresentable endpoints prove nothing.
-fn covers_whole_domain(
-    range: &hypercurve::CurveParameterRange2,
-    curve: &Curve2,
-) -> Result<bool, GeometryError> {
-    let domain = curve.parameter_domain();
-    let (Some(start), Some(end), Some(lower), Some(upper)) = (
-        range.start().scalar(),
-        range.end().scalar(),
-        domain.start().scalar(),
-        domain.end().scalar(),
-    ) else {
-        return Ok(false);
-    };
-    let equal = |a: &Real, b: &Real| -> Result<bool, GeometryError> {
-        Ok(exact_order(a, b)? == Ordering::Equal)
-    };
-    Ok(
-        (equal(start, lower)? && equal(end, upper)?)
-            || (equal(start, upper)? && equal(end, lower)?),
-    )
-}
-
-/// Prepare a planar support for splitting alongside charted traces. Clip in the
-/// selected operand and keep the incident boundary records at each retained interval
-/// end. Distinguish missing interval support from an unresolved classification.
-fn retain_planar_surface_trace_boundary_contacts(
-    model: &ArenaModel,
-    face: FaceId,
-    curve: Curve3,
-    surface: &Surface,
-    operand: SurfaceIntersectionOperand,
-) -> Result<Vec<SurfaceIntersectionCurve>, BooleanError> {
-    let trace = SurfaceIntersectionCurve::on_plane(curve, surface)?;
-    let intervals = match retained_curve_face_intervals(
-        model,
-        face,
-        trace.pcurve(operand),
-        trace.curve(),
-        None,
-    )? {
-        Classification::Decided(Some(intervals)) => intervals,
-        Classification::Decided(None) => {
-            return Err(BooleanError::FacePartitionUnsupported { face });
-        }
-        Classification::Uncertain(reason) => {
-            return Err(GeometryError::PlanarClassificationUnresolved(reason).into());
-        }
-    };
-    intervals
-        .into_iter()
-        .map(
-            |interval| -> Result<SurfaceIntersectionCurve, BooleanError> {
-                Ok(trace
-                    .trimmed_interval(&interval.start, &interval.end)?
-                    .with_boundary_contacts(
-                        operand,
-                        interval.start_contacts,
-                        interval.end_contacts,
-                    ))
-            },
-        )
-        .collect()
-}
-
-/// Identify the containing plane and contained face from the original graph
-/// revisions. Request plane cuts from the projected boundary. Return `None` without
-/// the containment relation or an admitted transfer and propagate proof failures.
-fn surface_region_plane_traces(
-    graph: &ArenaSolidIntersectionGraph,
-    pair: &ArenaFacePairIntersection,
-) -> Result<Option<Vec<Curve3>>, BooleanError> {
-    let FacePairRelation::Exact(SurfaceSurfaceIntersection::ContainedSurface(contained)) =
-        &pair.relation
-    else {
-        return Ok(None);
-    };
-    let (contained_model, contained_face, plane_model, plane_face) = match contained {
-        SurfaceIntersectionOperand::First => (
-            &graph.first_model,
-            pair.first_face,
-            &graph.second_model,
-            pair.second_face,
-        ),
-        SurfaceIntersectionOperand::Second => (
-            &graph.second_model,
-            pair.second_face,
-            &graph.first_model,
-            pair.first_face,
-        ),
-    };
-    contained_face_boundary_traces_on_plane(
-        contained_model,
-        contained_face,
-        plane_model,
-        plane_face,
-    )
-}
-
-/// Transfer the plane boundary into the chart of the partially covered face in the
-/// original operand order. Return `None` when containment or the inverse transfer is
-/// unavailable. Propagate geometric and topology errors.
-fn surface_region_contained_traces(
-    graph: &ArenaSolidIntersectionGraph,
-    pair: &ArenaFacePairIntersection,
-) -> Result<Option<Vec<SurfaceIntersectionCurve>>, BooleanError> {
-    let FacePairRelation::Exact(SurfaceSurfaceIntersection::ContainedSurface(contained)) =
-        &pair.relation
-    else {
-        return Ok(None);
-    };
-    let (contained_model, contained_face, plane_model, plane_face) = match contained {
-        SurfaceIntersectionOperand::First => (
-            &graph.first_model,
-            pair.first_face,
-            &graph.second_model,
-            pair.second_face,
-        ),
-        SurfaceIntersectionOperand::Second => (
-            &graph.second_model,
-            pair.second_face,
-            &graph.first_model,
-            pair.first_face,
-        ),
-    };
-    contained_face_boundary_traces_from_plane(
-        contained_model,
-        contained_face,
-        plane_model,
-        plane_face,
-    )
-}
-
 /// Prepare circular cuts for one plane or sphere. With at least two circles normalize
 /// traversal, group by common angular parameterization and join proved ranges. Planes
 /// also admit a separate image-based pass. Preserve noncircles and propagate failed
@@ -1391,244 +827,6 @@ fn coalesce_circle_group(
     }
 }
 
-/// Collect opposite edges once and visit them in index order for every source plane.
-/// Extend a coplanar segment only if clipping proves an interior crossing. Skip
-/// unsupported classifications of this optional probe. Propagate other undecided
-/// tests, missing coordinates and construction errors. The supplementary cuts can
-/// partition beyond the original segment.
-fn add_opposite_planar_edge_supports(
-    source_model: &ArenaModel,
-    source_solid: SolidId,
-    opposite_model: &ArenaModel,
-    opposite_solid: SolidId,
-    traces: &mut BTreeMap<FaceId, Vec<Curve3>>,
-) -> Result<(), BooleanError> {
-    let mut opposite_edges = Vec::new();
-    for face_id in solid_faces(opposite_model, opposite_solid)? {
-        let face = opposite_model
-            .face(face_id)
-            .expect("validated opposite face");
-        for wire_id in face.outer().into_iter().chain(face.inner().iter().copied()) {
-            for edge_use in opposite_model
-                .wire(wire_id)
-                .expect("validated opposite wire")
-                .edge_uses()
-            {
-                let edge = opposite_model
-                    .edge_use(*edge_use)
-                    .expect("validated opposite use")
-                    .edge();
-                if !opposite_edges.contains(&edge) {
-                    opposite_edges.push(edge);
-                }
-            }
-        }
-    }
-    opposite_edges.sort_unstable();
-
-    for face_id in solid_faces(source_model, source_solid)? {
-        let face = source_model.face(face_id).expect("validated source face");
-        let surface = source_model
-            .surface(face.surface())
-            .expect("validated source surface");
-        if surface.kind() != crate::SurfaceKind::Plane {
-            continue;
-        }
-        let origin = surface
-            .plane_origin()
-            .expect("planar support collection requires a plane");
-        let (u, v) = surface
-            .plane_directions()
-            .expect("planar support collection requires a plane");
-        let normal = u.cross(v);
-        for edge_id in &opposite_edges {
-            let edge = opposite_model
-                .edge(*edge_id)
-                .expect("validated opposite edge");
-            let curve = opposite_model
-                .curve(edge.curve())
-                .expect("validated opposite curve");
-            if curve.kind() != crate::Curve3Kind::Line {
-                continue;
-            }
-            let start = opposite_model
-                .vertex(edge.start())
-                .expect("validated opposite vertex")
-                .point();
-            let end = opposite_model
-                .vertex(edge.end())
-                .expect("validated opposite vertex")
-                .point();
-            let plane_value = normal.dot(&crate::Vector3::from(origin.clone()));
-            if start.compare_linear_form(&normal, &plane_value)? != Ordering::Equal
-                || end.compare_linear_form(&normal, &plane_value)? != Ordering::Equal
-            {
-                continue;
-            }
-            let start = start
-                .try_coordinates()
-                .ok_or(GeometryError::UnrepresentablePoint)?;
-            let end = end
-                .try_coordinates()
-                .ok_or(GeometryError::UnrepresentablePoint)?;
-            let relevant = match trim_segment_to_planar_face(source_model, face_id, start, end)? {
-                Classification::Decided(fragments) => {
-                    let mut crosses_interior = false;
-                    for fragment in &fragments {
-                        if planar_trace_crosses_face_interior(source_model, face_id, fragment)? {
-                            crosses_interior = true;
-                            break;
-                        }
-                    }
-                    crosses_interior
-                }
-                Classification::Uncertain(UncertaintyReason::Unsupported) => false,
-                Classification::Uncertain(reason) => {
-                    return Err(BooleanError::Unresolved(reason));
-                }
-            };
-            if !relevant {
-                continue;
-            }
-            let support = Curve3::line(start.clone(), end.clone())?;
-            for trace in planar_line_support_split_traces(
-                source_model,
-                face_id,
-                std::slice::from_ref(&support),
-            )? {
-                if planar_trace_crosses_face_interior(source_model, face_id, &trace)? {
-                    push_unique_planar_trace(traces.entry(face_id).or_default(), trace)?;
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Test the represented midpoint of an already clipped planar interval. Require
-/// strict interior membership and propagate undecided location. The caller supplies a
-/// single cell between boundary events.
-fn planar_trace_crosses_face_interior(
-    model: &ArenaModel,
-    face: FaceId,
-    trace: &Curve3,
-) -> Result<bool, GeometryError> {
-    let middle = ((trace.domain().represented_start()? + trace.domain().represented_end()?)
-        / Real::from(2))
-    .map_err(GeometryError::Numeric)?;
-    let point = trace.evaluate_real(&middle)?;
-    let surface = face_surface(model, face);
-    let parameter = project_to_plane(surface, &point)?;
-    match crate::error::classified(
-        planar_face_region(model, face)?.classify_point(&parameter.clone().into()),
-    )? {
-        Classification::Decided(RegionPointLocation::Inside) => Ok(true),
-        Classification::Decided(RegionPointLocation::Outside | RegionPointLocation::Boundary) => {
-            Ok(false)
-        }
-        Classification::Uncertain(reason) => {
-            Err(GeometryError::PlanarClassificationUnresolved(reason))
-        }
-    }
-}
-
-/// Extend each straight cut to the chart bounds, clip its entire support to the face
-/// interior and combine repeated intervals. Pass nonlines through unchanged and
-/// preserve unresolved classifications or geometry errors.
-fn planar_line_support_split_traces(
-    model: &ArenaModel,
-    face: FaceId,
-    fragments: &[Curve3],
-) -> Result<Vec<Curve3>, BooleanError> {
-    let mut traces = Vec::new();
-    for fragment in fragments {
-        if fragment.kind() != crate::Curve3Kind::Line {
-            traces.push(fragment.clone());
-            continue;
-        }
-        let start = fragment.evaluate_real(fragment.domain().represented_start()?)?;
-        let end = fragment.evaluate_real(fragment.domain().represented_end()?)?;
-        let direction = &end - &start;
-        let span = match spanning_segment_on_planar_face(model, face, &start, &direction)? {
-            Classification::Decided(span) => span,
-            Classification::Uncertain(reason) => return Err(BooleanError::Unresolved(reason)),
-        };
-        let Some((span_start, span_end)) = span else {
-            continue;
-        };
-        match trim_segment_to_planar_face(model, face, &span_start, &span_end)? {
-            Classification::Decided(fragments) => {
-                for fragment in fragments {
-                    push_unique_planar_trace(&mut traces, fragment)?;
-                }
-            }
-            Classification::Uncertain(reason) => return Err(BooleanError::Unresolved(reason)),
-        }
-    }
-    Ok(traces)
-}
-
-/// Skip certified duplicate parameterized traces. Union collinear closed line
-/// intervals that meet, restarting the scan after each extension. Keep strict gaps
-/// and other curve families separate. Propagate ordering or construction errors.
-/// Discard the staged vector on failure since earlier merges can have removed
-/// entries.
-fn push_unique_planar_trace(
-    traces: &mut Vec<Curve3>,
-    mut candidate: Curve3,
-) -> Result<(), GeometryError> {
-    let mut index = 0;
-    while index < traces.len() {
-        let trace = &traces[index];
-        if curve_domains_certify_same_parameterization(
-            &candidate,
-            candidate.domain(),
-            trace,
-            trace.domain(),
-        ) {
-            return Ok(());
-        }
-        if candidate.kind() == Curve3Kind::Line && trace.kind() == Curve3Kind::Line {
-            let start = trace.start()?;
-            let direction = trace.end()? - &start;
-            let a = candidate.start()? - &start;
-            let b = candidate.end()? - &start;
-            if exact_order(&direction.cross(&a).norm_squared(), &Real::zero())? == Ordering::Equal
-                && exact_order(&direction.cross(&b).norm_squared(), &Real::zero())?
-                    == Ordering::Equal
-            {
-                let norm = direction.norm_squared();
-                let a = (a.dot(&direction) / &norm).map_err(GeometryError::Numeric)?;
-                let b = (b.dot(&direction) / norm).map_err(GeometryError::Numeric)?;
-                let lower = exact_min(&a, &b)?;
-                let upper = exact_max(&a, &b)?;
-                if exact_order(&lower, &Real::one())? != Ordering::Greater
-                    && exact_order(&upper, &Real::zero())? != Ordering::Less
-                {
-                    if exact_order(&lower, &Real::zero())? != Ordering::Less
-                        && exact_order(&upper, &Real::one())? != Ordering::Greater
-                    {
-                        return Ok(());
-                    }
-                    // The complete collinear intervals overlap or meet. Their
-                    // union is one split trace; the graph retains both source
-                    // incidences. Strict separation, however tiny, is a gap.
-                    candidate = Curve3::line(
-                        start.clone() + direction.clone() * exact_min(&lower, &Real::zero())?,
-                        start + direction * exact_max(&upper, &Real::one())?,
-                    )?;
-                    traces.remove(index);
-                    index = 0;
-                    continue;
-                }
-            }
-        }
-        index += 1;
-    }
-    traces.push(candidate);
-    Ok(())
-}
-
 /// Partition one operand, then classify interior witnesses against the opposite
 /// solid. Try direct coincident ownership for cylinders before spatial
 /// classification. Prefer a nonboundary witness when possible. Resolve remaining
@@ -1655,8 +853,9 @@ fn select_graph_faces(
         )
     };
     let (model, partitions) = partition_graph_faces(source_model, graph, first)?;
-    let mut faces = Vec::new();
-    for face in solid_faces(&model, source_solid)? {
+    let source_faces = solid_faces(&model, source_solid)?;
+    let mut faces = reserved_geometry_buffer(source_faces.clone().count())?;
+    for face in source_faces {
         let face_record = model.face(face).expect("validated solid face");
         let surface = model
             .surface(face_record.surface())
@@ -3377,12 +2576,28 @@ fn face_pair_count(first: usize, second: usize) -> Result<usize, GeometryError> 
         .ok_or(GeometryError::Numeric(hyperreal::Problem::OutOfRange))
 }
 
+/// Keep one bound per face in shell order. An unavailable enclosure
+/// leaves the face eligible for exact testing. A failed reservation or
+/// bound computation aborts the graph before pair enumeration.
+fn solid_face_bounds(
+    model: &ArenaModel,
+    solid: SolidId,
+) -> Result<Vec<(FaceId, Option<Aabb>)>, BooleanError> {
+    let faces = solid_faces(model, solid)?;
+    let mut bounds = reserved_geometry_buffer(faces.clone().count())?;
+    for face in faces {
+        bounds.push((face, certified_face_bounds(model, face)?));
+    }
+    Ok(bounds)
+}
+
 /// Builds certified face-pair broad-phase and exact carrier-intersection
 /// evidence for two solids.
 ///
 /// An unrepresentable Cartesian face count fails with `Problem::OutOfRange`
 /// before pair enumeration. Retained memory can grow with the number of
-/// pairs and their traces. Solver counters do not bound this walk.
+/// pairs and their traces. Bound and pair array refusals propagate
+/// before the graph is published. Solver counters do not bound this walk.
 ///
 /// Use [`intersect_faces`] when the operands are validated faces that do not
 /// belong to solids, such as open tensor patches.
@@ -3393,14 +2608,8 @@ pub fn intersection_graph(
     second_solid: SolidId,
 ) -> Result<ArenaSolidIntersectionGraph, BooleanError> {
     crate::context::strict(|| {
-        let first_faces = solid_faces(first_model, first_solid)?
-            .into_iter()
-            .map(|face| Ok((face, certified_face_bounds(first_model, face)?)))
-            .collect::<Result<Vec<_>, GeometryError>>()?;
-        let second_faces = solid_faces(second_model, second_solid)?
-            .into_iter()
-            .map(|face| Ok((face, certified_face_bounds(second_model, face)?)))
-            .collect::<Result<Vec<_>, GeometryError>>()?;
+        let first_faces = solid_face_bounds(first_model, first_solid)?;
+        let second_faces = solid_face_bounds(second_model, second_solid)?;
         let candidate_pairs = face_pair_count(first_faces.len(), second_faces.len())?;
         let mut broad_phase_rejections = 0;
         let mut exact_disjoint_pairs = 0;
@@ -3446,11 +2655,11 @@ pub fn intersection_graph(
                                 | FacePairTrim::PlanarBoundaryContact { .. }
                                 | FacePairTrim::NoCurveInterior => {}
                             }
-                            intersections.push(pair);
+                            push_geometry(&mut intersections, pair)?;
                         }
                         FacePairRelation::Unsupported => {
                             unsupported_pairs += 1;
-                            intersections.push(pair);
+                            push_geometry(&mut intersections, pair)?;
                         }
                     },
                 }
@@ -4952,8 +4161,9 @@ type ExactParameterIntervals = Vec<FaceRetainedParameterInterval>;
 /// available carrier against the closed face region, including coincident boundary
 /// ranges. Convert endpoints back to the spatial chart, reversing their contacts with
 /// their order. Use a polynomial abscissa only after proving equality to the selected
-/// parameter. Return `None` for unavailable charts, uncertainty for blocked clipping
-/// or missing selected contacts, and errors for failed inversions.
+/// parameter. Return `None` for unavailable charts and uncertainty for
+/// geometrically undecided clips or missing selected contacts. Propagate
+/// inversion errors and resource refusals, including the planar operation.
 fn retained_curve_face_intervals(
     model: &ArenaModel,
     face: FaceId,
@@ -4986,13 +4196,10 @@ fn retained_curve_face_intervals(
             })
             .map(|branch| branch.topology().geometric_equation());
         let mapped = carrier.curve().polynomial_branch();
-        let trimmed = match carrier.curve().trim_inside_region_with_parameters(&region) {
-            Ok(fragments) => fragments,
-            Err(ExactCurveError::Blocked(blocker)) => {
-                return Ok(Classification::Uncertain(blocker.reason()));
-            }
-            Err(error) => return Err(GeometryError::from(error)),
-        };
+        let result = carrier.curve().trim_inside_region_with_parameters(&region);
+        #[cfg(test)]
+        let result = crate::error::refusals::Query::RetainedTrim.inject(result);
+        let trimmed = hypersolve::decided!(crate::error::classified(result)?, Ok);
         for fragment in trimmed {
             let represented = match fragment.represented_parameter_range() {
                 Some(range) => Some(range),
@@ -5665,8 +4872,8 @@ fn ray_face_trim_intervals(
 
 /// Span the trim bounds on each UV line, clip against the closed region and map
 /// represented ends back into spatial line parameters. Keep distinct positive
-/// intervals. Expose selected-only ranges as unsupported and blocked clipping as
-/// uncertain.
+/// intervals. Selected-only ranges are unsupported. Preserve geometric
+/// uncertainty and propagate work or storage refusal from path clipping.
 fn parameter_lines_face_trim_intervals(
     model: &ArenaModel,
     face: FaceId,
@@ -5688,13 +4895,10 @@ fn parameter_lines_face_trim_intervals(
         let end = point_on_parameter_line(&origin, &direction, &span_end);
         let source_line = LineSeg2::try_new(start, end)?;
         let source = CurvePath2::try_new(vec![source_line.clone().into()])?;
-        let trimmed = match source.trim_inside_region(&region) {
-            Ok(paths) => paths,
-            Err(ExactCurveError::Blocked(blocker)) => {
-                return Ok(Classification::Uncertain(blocker.reason()));
-            }
-            Err(error) => return Err(GeometryError::from(error)),
-        };
+        let result = source.trim_inside_region(&region);
+        #[cfg(test)]
+        let result = crate::error::refusals::Query::LineTrim.inject(result);
+        let trimmed = hypersolve::decided!(crate::error::classified(result)?, Ok);
         for retained_path in trimmed {
             for fragment in retained_path.fragments() {
                 let Some((start_parameter, end_parameter)) =
@@ -6784,15 +5988,24 @@ fn face_surface(model: &ArenaModel, face: FaceId) -> &Surface {
         .expect("validated graph surface")
 }
 
-/// Collect outer faces followed by each void's faces in stored shell order. Reject an
-/// absent solid before following validated shell references.
-fn solid_faces(model: &ArenaModel, solid: SolidId) -> Result<Vec<FaceId>, BooleanError> {
+/// Visit the outer shell then each void in stored order. Validate the solid
+/// before borrowing its shells. The iterator can be counted without storing
+/// a duplicate list of face IDs.
+fn solid_faces(
+    model: &ArenaModel,
+    solid: SolidId,
+) -> Result<impl Iterator<Item = FaceId> + Clone + '_, BooleanError> {
     let solid = model.solid(solid).ok_or(BooleanError::UnsupportedOperand)?;
-    let mut faces = Vec::new();
-    for shell in std::iter::once(solid.outer()).chain(solid.voids().iter().copied()) {
-        faces.extend_from_slice(model.shell(shell).expect("validated solid shell").faces());
-    }
-    Ok(faces)
+    Ok(std::iter::once(solid.outer())
+        .chain(solid.voids().iter().copied())
+        .flat_map(|shell| {
+            model
+                .shell(shell)
+                .expect("validated solid shell")
+                .faces()
+                .iter()
+                .copied()
+        }))
 }
 
 /// Enclose an entire face for broad-phase rejection. Use a bounded carrier directly.
@@ -8263,8 +7476,9 @@ fn exact_max(left: &Real, right: &Real) -> Result<Real, GeometryError> {
 /// Clip a full elliptic or circular turn against a plane face opposite an untrimmed
 /// surface. Represent each quarter as an exact rational quadratic and retain endpoint
 /// incidence while clipping. The resulting spatial fragments have a plane chart only.
-/// Reject partial turns as unavailable and preserve blocked trim or contact proofs as
-/// unresolved.
+/// Partial turns are unavailable. Missing contact proofs and geometric
+/// uncertainty leave the trim unresolved. A work or storage refusal during
+/// clipping or span extraction stops the graph with the original blocker.
 fn trim_conic_to_planar_face(
     curve: &Curve3,
     model: &ArenaModel,
@@ -8302,12 +7516,12 @@ fn trim_conic_to_planar_face(
             weight.clone(),
             Real::one(),
         )?);
-        let fragments = match planar.trim_inside_region_with_parameters(&region) {
-            Ok(fragments) => fragments,
-            Err(ExactCurveError::Blocked(blocker)) => {
-                return Ok(FacePairTrim::Unresolved(blocker.reason()));
-            }
-            Err(error) => return Err(GeometryError::from(error)),
+        let result = planar.trim_inside_region_with_parameters(&region);
+        #[cfg(test)]
+        let result = crate::error::refusals::Query::ConicTrim.inject(result);
+        let fragments = match crate::error::classified(result)? {
+            Classification::Decided(value) => value,
+            Classification::Uncertain(reason) => return Ok(FacePairTrim::Unresolved(reason)),
         };
         for fragment in fragments {
             let Some(start_contacts) = model_boundary_contacts(
@@ -8332,12 +7546,12 @@ fn trim_conic_to_planar_face(
             else {
                 return Ok(FacePairTrim::Unresolved(UncertaintyReason::Unsupported));
             };
-            let spans = match fragment.curve().native_bezier_fragments() {
-                Ok(spans) => spans,
-                Err(ExactCurveError::Blocked(blocker)) => {
-                    return Ok(FacePairTrim::Unresolved(blocker.reason()));
-                }
-                Err(error) => return Err(GeometryError::from(error)),
+            let result = fragment.curve().native_bezier_fragments();
+            #[cfg(test)]
+            let result = crate::error::refusals::Query::ConicSpan.inject(result);
+            let spans = match crate::error::classified(result)? {
+                Classification::Decided(value) => value,
+                Classification::Uncertain(reason) => return Ok(FacePairTrim::Unresolved(reason)),
             };
             let [span] = spans else {
                 return Ok(FacePairTrim::Unresolved(UncertaintyReason::Unsupported));
@@ -13573,7 +12787,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             selected.faces.len(),
-            solid_faces(&selected.model, sweep_solid).unwrap().len()
+            solid_faces(&selected.model, sweep_solid).unwrap().count()
         );
         assert!(selected.faces.iter().any(|classified| {
             let face = selected.model.face(classified.face).unwrap();

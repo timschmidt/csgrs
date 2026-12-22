@@ -914,7 +914,7 @@ impl<'a> FacePartitionRef<'a> {
     }
 }
 
-/// Arranged pieces and boundary or split evidence for one caller-supplied trace.
+/// Arranged pieces and boundary or split evidence for one face-local trace.
 #[derive(Clone, Copy, Debug)]
 pub struct FaceTracePartitionRef<'a> {
     /// Final revision containing the descendant faces.
@@ -938,7 +938,10 @@ impl<'a> FaceTracePartitionRef<'a> {
         self.source
     }
 
-    /// Returns the original trace position in the caller's input slice.
+    /// Index before the face edit orders the cuts. For a direct split this
+    /// addresses the caller's input slice. A Boolean graph prepares its own
+    /// list per face, extending or combining supports as needed. This index
+    /// cannot identify an intersection pair in that graph.
     pub fn source_index(self) -> usize {
         self.data.source_index
     }
