@@ -225,7 +225,8 @@ fn planar_refusal_at_clipped_spans() {
     assert_eq!(run().unwrap().unwrap().len(), 4);
 }
 
-/// A native line inverse must not hide refusal of the early side test.
+/// A native line inverse must propagate refusal of the early side test
+/// or the visit list and recover the midpoint on retry.
 #[test]
 fn planar_refusal_at_pcurve_side() {
     let line = crate::Pcurve::new(
@@ -238,6 +239,10 @@ fn planar_refusal_at_pcurve_side() {
     );
     let run = || line.parameters_at_point(&hypercurve::Point2::from_values(1, 0).into());
     check(Query::Side, run, std::convert::identity);
+    assert_eq!(
+        crate::reservation::with_refused_reservation::<crate::Parameter, _>(0, run).unwrap_err(),
+        GeometryError::Numeric(hyperreal::Problem::Exhausted)
+    );
     let visits = run().unwrap();
     assert_eq!(visits.len(), 1);
     let half = (Real::one() / Real::from(2)).unwrap();
@@ -1128,6 +1133,108 @@ fn check_conic_graph(stage: Query) {
         let graph = run().unwrap();
         assert_eq!(graph.unresolved_trim_pairs(), 0);
         assert_eq!(graph.trimmed_curve_fragments(), 2);
+    }
+}
+
+/// The line y=4, z=0 meets the radius-five sphere at x=±3.
+/// Retry selection on both sides of the separator after refusing its root list.
+#[test]
+fn canonical_edge_storage_retry() {
+    let sphere = Surface::sphere(
+        Point3::origin(),
+        Vector3::x(),
+        Vector3::y(),
+        Vector3::z(),
+        5.into(),
+    )
+    .unwrap();
+    let line = Curve3::line(p(-6, 4, 0), p(6, 4, 0)).unwrap();
+    for (n, x) in [(1, -3), (3, 3)] {
+        let observed = (Real::from(n) / Real::from(4)).unwrap();
+        let run = || canonical_surface_edge_parameter(&sphere, &line, &observed);
+        assert_eq!(
+            crate::reservation::with_refused_reservation::<Real, _>(0, run).unwrap_err(),
+            GeometryError::Numeric(hyperreal::Problem::Exhausted)
+        );
+        let chosen = run().unwrap().unwrap();
+        assert_eq!(exact_order(&chosen, &observed).unwrap(), Ordering::Equal);
+        assert_eq!(line.evaluate_real(&chosen).unwrap(), p(x, 4, 0));
+    }
+}
+
+/// The equator and the transverse section both end on the same box edge.
+/// Each trim must recover both sphere roots and the correct visit at each end.
+#[test]
+fn canonical_edge_visits_on_both_sphere_sections() {
+    let (sphere, solid) = crate::construction::sphere(5.into()).unwrap();
+    let (block, other) = crate::construction::cuboid(p(-6, 4, 0), p(6, 7, 7)).unwrap();
+    for policy in [
+        hypercurve::PredicatePolicy::STRICT,
+        hypercurve::PredicatePolicy::APPROXIMATE_512,
+    ] {
+        let graph = hypercurve::evaluate_under(policy, || {
+            let run = || intersection_graph(&sphere, solid, &block, other);
+            let error = crate::reservation::with_refused_reservation::<crate::Parameter, _>(0, run);
+            assert_eq!(
+                geometry_cause(error.unwrap_err()),
+                GeometryError::Numeric(hyperreal::Problem::Exhausted)
+            );
+            #[cfg(feature = "dispatch-trace")]
+            {
+                use hyperreal::dispatch_trace;
+                run().unwrap();
+                dispatch_trace::reset();
+                dispatch_trace::with_recording(run).unwrap();
+                assert_eq!(
+                    dispatch_trace::take_trace().path_count(
+                        "hyperlimit",
+                        "compare_reals",
+                        "exact-rational"
+                    ),
+                    297
+                );
+            }
+            run().unwrap()
+        })
+        .certified()
+        .unwrap();
+        assert_eq!(graph.unresolved_trim_pairs(), 0);
+        assert_eq!(graph.trimmed_curve_fragments(), 2);
+        let mut sections = [false; 2];
+        for pair in graph.intersections() {
+            let FacePairTrim::SurfaceCurveFragments(fragments) = pair.trim() else {
+                continue;
+            };
+            let [fragment] = fragments.as_slice() else {
+                panic!("one arc per face")
+            };
+            sections[usize::from(fragment.first_pcurve().is_available())] = true;
+            let operand = SurfaceIntersectionOperand::Second;
+            let mut visits = [false; 2];
+            for (end, contacts) in [
+                (
+                    fragment.curve().domain().start(),
+                    fragment.start_boundary_contacts(operand),
+                ),
+                (
+                    fragment.curve().domain().end(),
+                    fragment.end_boundary_contacts(operand),
+                ),
+            ] {
+                let [contact] = contacts else {
+                    panic!("one edge at the section endpoint")
+                };
+                let point = fragment.curve().point_at(end).unwrap();
+                assert!(point.coincides_with(contact.spatial_point()).unwrap());
+                let edge_point = contact.curve().point_at(contact.parameter()).unwrap();
+                assert!(point.coincides_with(&edge_point).unwrap());
+                for (seen, x) in visits.iter_mut().zip([-3, 3]) {
+                    *seen |= edge_point.coincides_with(&p(x, 4, 0).into()).unwrap();
+                }
+            }
+            assert_eq!(visits, [true; 2]);
+        }
+        assert_eq!(sections, [true; 2]);
     }
 }
 

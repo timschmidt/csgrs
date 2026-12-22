@@ -4133,12 +4133,17 @@ fn model_boundary_contacts(
     Ok(Some(translated))
 }
 
-/// Choose a canonical parameter for a contact already proved by the boundary
-/// correspondence. A complete represented point list allows midpoint comparisons
-/// between sorted roots to identify that contact. This requires the incidence
-/// precondition. For selected roots require an equality proof, propagating an
-/// unresolved comparison if none succeeds. Return `None` when the support supplies no
-/// usable point list.
+/// Recover a canonical parameter for a proved contact. The clipped section
+/// lies on the opposite surface. The boundary inverse and validated edge
+/// correspondence place `curve(observed)` at that same section endpoint.
+/// Thus `observed` belongs to any complete isolated root list returned here.
+/// Midpoints between distinct sorted scalar roots separate their visits
+/// even when equality of two expressions for the same root is undecided.
+/// A midpoint comparison alone cannot establish incidence.
+///
+/// If any root lacks a scalar view, require direct equality with one root.
+/// Propagate unresolved comparisons if none succeeds. Return `None` without
+/// a usable isolated list. A refused scalar list returns numeric exhaustion.
 fn canonical_surface_edge_parameter(
     surface: &Surface,
     curve: &Curve3,
@@ -4175,7 +4180,7 @@ fn canonical_surface_edge_parameter(
         }
         return Err(unresolved.unwrap_or(GeometryError::UnrepresentableParameter));
     }
-    let mut parameters = Vec::with_capacity(points.len());
+    let mut parameters = reserved_geometry_buffer(points.len())?;
     for point in points {
         let parameter = point
             .parameter

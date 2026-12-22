@@ -52162,12 +52162,69 @@ Local evidence branch `rustdoc-decimal-input-power-table-20261222` at
 `c8b7c919de7013f80c8cccf19f150eb629621a60` retains `docs/evidence/2026-12-22-decimal-input-power-table`
 (191 files, 5,332,253 bytes, digest `86a77e3ef389af8734071c3d4c092d7b7c768235145e2d8c20ee5d74b12415ad`).
 
+## Boundary contact parameters (22 December 2026)
+
+At `985e1f525` reviewed the midpoint selection flagged by audit
+entry `aa2db30c2`. In
+`crates/hyperbrep/src/boolean_kernel.rs` both authored chart clipping
+and planar conic clipping supply an endpoint on the opposite surface.
+`model_boundary_contacts` recovers each incident use from its chart
+point. The validated correspondence in
+`crates/hyperbrep/src/topology/query.rs` maps that visit back to the
+edge. The observed parameter must therefore occur in a complete
+isolated intersection list. Midpoints separate the sorted scalar
+roots. They cannot certify incidence on their own. The selected-root
+route still requires an equality proof.
+
+In `crates/hyperbrep/src/boolean_kernel/seam_tests.rs` the equator
+and the transverse section of a radius-five sphere meet the same
+box edge at (±3, 4, 0). On the parent both sections already retained
+the correct visits. Check the two fragment ends against their spatial
+contacts, edge evaluations and independent coordinates. Require
+certified results under both ambient policies and 297 warmed exact
+rational comparisons in the traced graph. Retain the existing quartic
+test for a selected root and a mismatched scalar.
+
+For P6, P15, P19, P20 and P35, the parent missed both simulated
+reservations. Check the converted visit array in
+`crates/hyperbrep/src/geometry.rs` and the sorted root buffer before
+publication. In separate release processes, refusing each of four
+visit arrays and four root arrays aborted the parent under each
+policy. All 16 attempts now return numeric exhaustion through the
+public Boolean error and recover both original trims on retry.
+The [cost record](feature-tradeoffs.md#boundary-contact-parameters-22-december-2026)
+separates the 672-byte reduction in traffic from identical graph
+descriptions and traces in both orders. All 112 spatial contact
+descriptions, allocation rows and traces also matched. These tests
+cover the two buffers and assume valid section and correspondence
+certificates. They provide no total storage bound.
+
+Passed 83 unit and 99 integration tests in both debug and release,
+seven without defaults, seven under WASI, nine doctests and 21 HyperBREP I/O tests.
+Passed formatting, warning-denied library and test Clippy,
+public and private Rustdoc with all features and without defaults,
+field, link and HTML checks. All 577 expanded tests had prose.
+The test build's 61 hidden equality checks still require the
+verified companion. The repository scan found literal documentation
+on 99,047 of 100,794 parsed declarations and all 1,254 block locals.
+Reconciled the remaining module declarations with 1,440 documented
+source files and three README inclusions. All 3,457 Rust files have
+audit references. Line-by-line review remains open. The owner waived
+the complete workflow suite.
+
+Local evidence branch `rustdoc-boundary-contact-parameters-20261222` at
+`e4a2726f1747b89e574674bad290f5de1d9d467a` retains `docs/evidence/2026-12-22-boundary-contact-parameters`
+(84 files, 5,339,032 bytes, digest `f09aa7ab01d4f818dcaf15f7de03aeb954c50a48699d077224c912fb30a03215`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
 Check private and generated bindings separately from the named item
 inventory.
-Review incidence proofs for nearest represented parameters.
+Check failure precedence when an earlier selected root comparison
+is blocked and a later scalar root matches. Follow boundary contact
+and owner list storage in `crates/hyperbrep/src/topology/edit/attachment.rs`
+and conic fragment grouping in the Boolean kernel.
 Finish the line-by-line pass over embedded construction tests and
 check the cost of Sturm fallback as frame degree increases.
 Review fallback orientation diagnostics outside the certified ring

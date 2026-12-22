@@ -432,8 +432,9 @@ impl Pcurve {
     /// chart or discarding selected-root authority. A certified side test
     /// excludes points off a native supporting line. The finite inverse
     /// decides on-line visits and geometrically uncertain sides. Resource
-    /// refusals propagate. An entire preimage or a result requiring
-    /// component charts cannot be expressed by this list.
+    /// refusals propagate, including storage for the converted visits.
+    /// An entire preimage or a result requiring component charts cannot
+    /// be expressed by this list.
     pub(crate) fn parameters_at_point(
         &self,
         point: &hypercurve::CurvePoint2,
@@ -457,10 +458,13 @@ impl Pcurve {
                 }
             }
             match self.curve.point_locations(point)? {
-                hypercurve::CurvePointLocations2::Locations(locations) => locations
-                    .iter()
-                    .map(|location| Parameter::from_curve(&location.parameter()?))
-                    .collect(),
+                hypercurve::CurvePointLocations2::Locations(locations) => {
+                    crate::reservation::collect_geometry(
+                        locations
+                            .iter()
+                            .map(|location| Parameter::from_curve(&location.parameter()?)),
+                    )
+                }
                 hypercurve::CurvePointLocations2::EntireCurve
                 | hypercurve::CurvePointLocations2::Components(_) => {
                     Err(GeometryError::UnsupportedPcurveContour)

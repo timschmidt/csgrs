@@ -14,6 +14,20 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Boundary contact parameters (22 December 2026)
+
+Keep [checked boundary lists](rustdoc-audit.md#boundary-contact-parameters-22-december-2026)
+for typed failure and retry. On the sphere and box each successful
+graph requested 672 fewer bytes. Four single-visit lists each requested
+56 bytes instead of 224. Both policies and operand orders preserved
+the number of calls, peak and net requested growth. Across 60 samples
+per combination during concurrent builds the median changes ranged
+from +0.15% to +0.39%. After the builds, 120 samples each gave
++0.18% to +0.38%. The release graph and curve contact probes
+shrank by 336 and 152 bytes. These are development images. Shipped
+size, stack and total resident memory remain unmeasured. Revisit if
+clips with many visits change the reservation strategy.
+
 ### Decimal input power table (22 December 2026)
 
 Keep the [fallible power table](rustdoc-audit.md#decimal-input-power-table-22-december-2026)
