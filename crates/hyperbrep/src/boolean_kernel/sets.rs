@@ -1,9 +1,9 @@
 //! Finite regularized unions over the native single-solid kernel.
 //!
-//! Intersection distributes over both input unions; difference distributes
+//! Intersection distributes over both input unions. Difference distributes
 //! over the minuend union and subtracts the subtrahend bodies successively.
 //! Normalize the resulting union so overlapping selections are never counted
-//! as separate material. This is not a shared multi-root arrangement.
+//! as separate material. Pairs share no arrangement.
 
 use super::*;
 
@@ -16,6 +16,8 @@ type Component = (ArenaModel, SolidId);
 /// Intersection tests every input pair. Successive differences can split
 /// each surviving component again. The strict scope inherits solver limits
 /// but places no separate cap on pair count or intermediate solids.
+/// Refused component storage returns numeric exhaustion through
+/// [`BooleanError::Geometry`]. Discard the accumulated prefix on failure.
 pub(crate) fn boolean(
     first: &ArenaModel,
     first_solids: &[SolidId],
@@ -41,16 +43,18 @@ pub(crate) fn boolean(
             return pair(first, *a, second, *b, operation);
         }
         let components = match operation {
-            BooleanOperation::Union => first_solids
-                .iter()
-                .map(|&id| (first.clone(), id))
-                .chain(second_solids.iter().map(|&id| (second.clone(), id)))
-                .collect(),
+            BooleanOperation::Union => {
+                let inputs = first_solids
+                    .iter()
+                    .map(|&id| (first.clone(), id))
+                    .chain(second_solids.iter().map(|&id| (second.clone(), id)));
+                return pack(normalize(inputs)?);
+            }
             BooleanOperation::Intersection => {
                 let mut result = Vec::new();
                 for &a in first_solids {
                     for &b in second_solids {
-                        result.extend(unpack(pair(first, a, second, b, operation)?));
+                        append_result(&mut result, pair(first, a, second, b, operation)?)?;
                     }
                 }
                 result
@@ -58,18 +62,18 @@ pub(crate) fn boolean(
             BooleanOperation::Difference => {
                 let mut result = Vec::new();
                 for &a in first_solids {
-                    let mut remaining = vec![(first.clone(), a)];
+                    let mut remaining = geometry_vec([(first.clone(), a)])?;
+                    let mut next = Vec::new();
                     for &b in second_solids {
-                        let mut next = Vec::new();
-                        for (model, solid) in remaining {
-                            next.extend(unpack(pair(&model, solid, second, b, operation)?));
+                        for (model, solid) in remaining.drain(..) {
+                            append_result(&mut next, pair(&model, solid, second, b, operation)?)?;
                         }
-                        remaining = next;
+                        std::mem::swap(&mut remaining, &mut next);
                         if remaining.is_empty() {
                             break;
                         }
                     }
-                    result.extend(remaining);
+                    append_geometry(&mut result, remaining)?;
                 }
                 result
             }
@@ -93,15 +97,23 @@ fn pair(
     }
 }
 
-/// Recover each selected solid with its owning revision, preserving result order.
-fn unpack(result: ArenaBooleanResult) -> Vec<Component> {
+/// Move a pair result directly into the current pass. Every appended
+/// index stays paired with its revision, even when one cut creates
+/// several pieces. Discard the pass if the buffer cannot grow.
+fn append_result(
+    target: &mut Vec<Component>,
+    result: ArenaBooleanResult,
+) -> Result<(), GeometryError> {
     match result {
-        ArenaBooleanResult::Empty => Vec::new(),
-        ArenaBooleanResult::Solid { model, solid } => vec![(model, solid)],
+        ArenaBooleanResult::Empty => {}
+        ArenaBooleanResult::Solid { model, solid } => push_geometry(target, (model, solid))?,
         ArenaBooleanResult::Solids { model, solids } => {
-            solids.into_iter().map(|id| (model.clone(), id)).collect()
+            for id in solids {
+                push_geometry(target, (model.clone(), id))?;
+            }
         }
     }
+    Ok(())
 }
 
 /// Return canonical empty, reuse a single component, or import multiple
@@ -118,10 +130,12 @@ fn pack(mut components: Vec<Component>) -> Result<ArenaBooleanResult, BooleanErr
 }
 
 /// Accumulate the union into separate connected components. Retain originals
-/// when strictly separated or proved separate by the pair kernel. Drop a
-/// duplicate only on matching revision and index. A connected pair union
-/// replaces both components for subsequent tests.
-fn normalize(components: Vec<Component>) -> Result<Vec<Component>, BooleanError> {
+/// when strictly separated or proved separate by the pair kernel. Only a
+/// matching revision and index permit deduplication without geometry tests.
+/// A connected pair union replaces both components for subsequent tests.
+fn normalize(
+    components: impl IntoIterator<Item = Component>,
+) -> Result<Vec<Component>, BooleanError> {
     let mut separate: Vec<Component> = Vec::new();
     for mut candidate in components {
         let mut i = 0;
@@ -153,14 +167,17 @@ fn normalize(components: Vec<Component>) -> Result<Vec<Component>, BooleanError>
                     // original representations and source identities.
                     i += 1;
                 }
-                result => {
+                ArenaBooleanResult::Solids { solids, .. } => {
                     return Err(BooleanError::InvalidUnionComponentCount {
-                        count: unpack(result).len(),
+                        count: solids.len(),
                     });
+                }
+                ArenaBooleanResult::Empty => {
+                    return Err(BooleanError::InvalidUnionComponentCount { count: 0 });
                 }
             }
         }
-        separate.push(candidate);
+        push_geometry(&mut separate, candidate)?;
     }
     Ok(separate)
 }
@@ -189,7 +206,7 @@ pub(super) fn solid_bounds(
 }
 
 #[cfg(test)]
-/// Validate internal selection checks even when a public operand is empty.
+/// Selection validity, checked component storage and reuse across operations.
 mod tests {
     use super::*;
 
@@ -216,6 +233,129 @@ mod tests {
                     }))
                 ));
             }
+        }
+    }
+
+    /// Full-height slab over an integer interval with cross section four.
+    fn block(lo: i32, hi: i32) -> crate::BodySet {
+        crate::builder::cuboid(
+            Point3::new(lo.into(), 0.into(), 0.into()),
+            Point3::new(hi.into(), 2.into(), 2.into()),
+        )
+        .unwrap()
+    }
+
+    /// Exercise each component accumulator on a box cut by two disjoint
+    /// slabs. After refusal both complete operands must remain reusable.
+    #[test]
+    fn component_storage_retry() {
+        use crate::reservation::with_refused_reservation;
+        let a = block(0, 9);
+        let b = crate::boolean::union(&block(1, 2), &block(4, 6)).unwrap();
+        let archive = || (a.model().to_json().unwrap(), b.model().to_json().unwrap());
+        let before = archive();
+        // Include growth after the first cut, and the independent list
+        // used to normalize the result of intersection and difference.
+        for (operation, reservations, bodies) in [
+            (BooleanOperation::Union, 1, 1),
+            (BooleanOperation::Intersection, 2, 2),
+            (BooleanOperation::Difference, 4, 3),
+        ] {
+            let run = || crate::boolean::boolean(&a, &b, operation);
+            for skip in 0..reservations {
+                assert!(matches!(
+                    with_refused_reservation::<Component, _>(skip, run),
+                    Err(BooleanError::Geometry(GeometryError::Numeric(
+                        hyperreal::Problem::Exhausted
+                    )))
+                ));
+                assert_eq!(archive(), before);
+            }
+            let result = run().unwrap();
+            assert_eq!(result.len(), bodies);
+            for x in 0..9 {
+                let cut = matches!(x, 1 | 4 | 5);
+                let expected = match operation {
+                    BooleanOperation::Union => true,
+                    BooleanOperation::Intersection => cut,
+                    BooleanOperation::Difference => !cut,
+                };
+                let probe = Point3::new(
+                    (Real::from(2 * x + 1) / Real::from(2)).unwrap(),
+                    Real::one(),
+                    Real::one(),
+                );
+                let owners = result
+                    .bodies()
+                    .filter(|s| {
+                        s.classify_point(&probe).unwrap() == crate::SolidPointLocation::Inside
+                    })
+                    .count();
+                assert_eq!(owners, usize::from(expected));
+            }
+        }
+    }
+
+    /// Both revision identity and an empty operand preserve a selection
+    /// that may exclude siblings. Refusal must never widen that selection.
+    #[test]
+    fn component_identity_storage_retry() {
+        use crate::reservation::with_refused_reservation;
+        let pair = crate::boolean::union(&block(0, 1), &block(3, 4)).unwrap();
+        let one = crate::BodySet::from_solid(pair.bodies().nth(1).unwrap());
+        let empty = crate::BodySet::empty();
+        for other in [&one, &empty] {
+            let run = || crate::boolean::union(&one, other);
+            assert!(matches!(
+                with_refused_reservation::<SolidId, _>(0, run),
+                Err(BooleanError::Geometry(GeometryError::Numeric(
+                    hyperreal::Problem::Exhausted
+                )))
+            ));
+            let result = run().unwrap();
+            assert!(result.model().same_revision(pair.model()));
+            assert_eq!(result.len(), 1);
+            assert_eq!(result.bodies().next(), pair.bodies().nth(1));
+        }
+    }
+
+    /// The two cutters leave three disconnected boxes. Pin the warmed
+    /// comparison counts for all three operations in both outer policies.
+    #[cfg(feature = "dispatch-trace")]
+    #[test]
+    fn component_dispatch() {
+        use hypercurve::PredicatePolicy;
+        use hyperreal::dispatch_trace;
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            hypercurve::evaluate_under(policy, || {
+                for (operation, count) in [
+                    (BooleanOperation::Difference, 2915),
+                    (BooleanOperation::Union, 1307),
+                    (BooleanOperation::Intersection, 1393),
+                ] {
+                    let a = block(0, 9);
+                    let b = crate::boolean::union(&block(1, 2), &block(4, 6)).unwrap();
+                    let run = || crate::boolean::boolean(&a, &b, operation).unwrap();
+                    let warm = run();
+                    dispatch_trace::reset();
+                    let result = dispatch_trace::with_recording(run);
+                    let trace = dispatch_trace::take_trace();
+                    assert_eq!(
+                        trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                        count
+                    );
+                    assert_eq!(
+                        trace.path_count("hyperlimit", "compare_reals", "certified-real-ordering"),
+                        0
+                    );
+                    assert_eq!(
+                        result.model().to_json().unwrap(),
+                        warm.model().to_json().unwrap()
+                    );
+                }
+            })
+            .certified()
+            .unwrap();
         }
     }
 }

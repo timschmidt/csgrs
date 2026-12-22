@@ -1641,3 +1641,163 @@ fn stitch_retraced_plateau() {
         Some(&(Real::one() / Real::from(2)).unwrap())
     );
 }
+
+/// Join two spans of y=x²/4 presented in reverse storage order. The
+/// second span uses twice the homogeneous scale of the first. Keep
+/// only the two exterior contacts and the original operand's chart.
+#[test]
+fn conic_group_storage_retry() {
+    use crate::reservation::with_refused_reservation;
+    let plane = Surface::plane(p(0, 0, 0), Vector3::x(), Vector3::y()).unwrap();
+    let contact = |x: i32, y: i32| {
+        SurfaceIntersectionBoundaryContact::new(
+            Curve3::line(p(x, y, 0), p(x, y + 1, 0)).unwrap(),
+            Real::zero().into(),
+            None,
+            hypercurve::Point2::new(x.into(), y.into()).into(),
+            p(x, y, 0).into(),
+        )
+    };
+    for operand in [
+        SurfaceIntersectionOperand::First,
+        SurfaceIntersectionOperand::Second,
+    ] {
+        let span = |points: [Point3; 3], weight: i32, start, end| {
+            let curve =
+                Curve3::rational_bezier(points.to_vec(), vec![Real::from(weight); 3]).unwrap();
+            SurfaceIntersectionCurve::on_single_plane(curve, &plane, operand)
+                .unwrap()
+                .with_boundary_contacts(operand, vec![start], vec![end])
+        };
+        let spans = [
+            span(
+                [p(2, 1, 0), p(3, 2, 0), p(4, 4, 0)],
+                2,
+                contact(2, 1),
+                contact(4, 4),
+            ),
+            span(
+                [p(0, 0, 0), p(1, 0, 0), p(2, 1, 0)],
+                1,
+                contact(0, 0),
+                contact(2, 1),
+            ),
+        ];
+        let run = || merge_adjacent_planar_surface_fragments(&plane, operand, spans.to_vec());
+        // Both singletons, the joined group and the output sequence.
+        for skip in 0..4 {
+            let result = with_refused_reservation::<SurfaceIntersectionCurve, _>(skip, run);
+            assert_eq!(
+                result.unwrap_err(),
+                GeometryError::Numeric(hyperreal::Problem::Exhausted)
+            );
+        }
+        for result in [
+            with_refused_reservation::<Vec<SurfaceIntersectionCurve>, _>(0, run),
+            with_refused_reservation::<SurfaceIntersectionBoundaryContact, _>(0, run),
+            with_refused_reservation::<SurfaceIntersectionBoundaryContact, _>(1, run),
+            with_refused_reservation::<Point3, _>(0, run),
+            with_refused_reservation::<Real, _>(0, run),
+            with_refused_reservation::<Real, _>(1, run),
+        ] {
+            assert_eq!(
+                result.unwrap_err(),
+                GeometryError::Numeric(hyperreal::Problem::Exhausted)
+            );
+        }
+        let joined = run().unwrap();
+        let [trace] = joined.as_slice() else {
+            panic!("expected a single connected trace")
+        };
+        let net = trace.curve().nurbs_geometry().unwrap();
+        assert_eq!(net.degree, 2);
+        assert_eq!(
+            net.control_points,
+            [p(0, 0, 0), p(1, 0, 0), p(2, 1, 0), p(3, 2, 0), p(4, 4, 0)]
+        );
+        assert_eq!(net.weights, [1, 1, 1, 1, 1].map(Real::from));
+        assert_eq!(net.knots, [0, 0, 0, 1, 1, 2, 2, 2].map(Real::from));
+        assert!(trace.pcurve(operand).is_available());
+        assert_ne!(
+            trace.first_pcurve().is_available(),
+            trace.second_pcurve().is_available()
+        );
+        for (contacts, expected) in [
+            (trace.start_boundary_contacts(operand), p(0, 0, 0)),
+            (trace.end_boundary_contacts(operand), p(4, 4, 0)),
+        ] {
+            assert_eq!(contacts.len(), 1);
+            assert_eq!(contacts[0].curve().start().unwrap(), expected);
+        }
+    }
+}
+
+/// The plane x=0 cuts the radius-five sphere in four complete quarters.
+/// Exercise the joined NURBS in both ownership orders and require a
+/// storage refusal to escape graph construction before publication.
+#[test]
+fn conic_quarter_graph_retry() {
+    use hypercurve::PredicatePolicy;
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        hypercurve::evaluate_under(policy, || {
+            let (sphere, solid) = crate::construction::sphere(5.into()).unwrap();
+            let (block, other) = crate::construction::cuboid(p(0, -6, -6), p(7, 6, 6)).unwrap();
+            for swap in [false, true] {
+                let run = || {
+                    if swap {
+                        intersection_graph(&block, other, &sphere, solid)
+                    } else {
+                        intersection_graph(&sphere, solid, &block, other)
+                    }
+                };
+                let failure = crate::reservation::with_refused_reservation::<
+                    Vec<SurfaceIntersectionCurve>,
+                    _,
+                >(0, run);
+                assert_eq!(
+                    geometry_cause(failure.unwrap_err()),
+                    GeometryError::Numeric(hyperreal::Problem::Exhausted)
+                );
+                let graph = run().unwrap();
+                assert_eq!(graph.trimmed_curve_fragments(), 1);
+                let FacePairTrim::SurfaceCurveFragments(fragments) =
+                    graph.intersections()[0].trim()
+                else {
+                    panic!("missing full section")
+                };
+                let trace = &fragments[0];
+                let net = trace.curve().nurbs_geometry().unwrap();
+                assert_eq!(net.degree, 2);
+                assert_eq!(net.control_points.len(), 9);
+                assert_eq!(
+                    net.knots,
+                    [0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 4].map(Real::from)
+                );
+                assert_eq!(trace.first_pcurve().is_available(), swap);
+                assert_eq!(trace.second_pcurve().is_available(), !swap);
+                for t in 0..=4 {
+                    let point = trace.curve().evaluate_real(&Real::from(t)).unwrap();
+                    assert_eq!(point.x, Real::zero());
+                    assert_eq!(&point.y * &point.y + &point.z * &point.z, Real::from(25));
+                }
+                #[cfg(feature = "dispatch-trace")]
+                {
+                    use hyperreal::dispatch_trace;
+                    dispatch_trace::reset();
+                    dispatch_trace::with_recording(run).unwrap();
+                    let counts = dispatch_trace::take_trace();
+                    assert_eq!(
+                        counts.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                        if swap { 222 } else { 221 }
+                    );
+                    assert_eq!(
+                        counts.path_count("hyperlimit", "compare_reals", "certified-real-ordering"),
+                        139
+                    );
+                }
+            }
+        })
+        .certified()
+        .unwrap();
+    }
+}

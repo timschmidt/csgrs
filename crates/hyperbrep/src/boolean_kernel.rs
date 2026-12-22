@@ -15,7 +15,8 @@ use intervals::{RetainedInterval, copy_contacts};
 mod partition;
 mod periodic;
 use crate::reservation::{
-    append_geometry, geometry_vec, push_geometry, reserve_geometry_slot, reserved_geometry_buffer,
+    append_geometry, collect_geometry, geometry_vec, push_geometry, reserve_geometry_slot,
+    reserved_geometry_buffer,
 };
 use partition::{
     partition_graph_faces, partition_graph_planar_faces, planar_line_support_split_traces,
@@ -72,14 +73,14 @@ pub enum ArenaBooleanResult {
     Empty,
     /// One validated connected solid represents the exact result.
     Solid {
-        /// Newly validated result model.
+        /// Validated result model, possibly shared with an input.
         model: ArenaModel,
         /// Result solid in `model`.
         solid: SolidId,
     },
     /// Multiple validated connected solids represent a disconnected result.
     Solids {
-        /// Newly validated result model.
+        /// Validated result model, possibly shared with an input.
         model: ArenaModel,
         /// Result solids in deterministic component order.
         solids: Vec<SolidId>,
@@ -441,7 +442,9 @@ pub enum BooleanError {
         /// Original uncertainty from the unresolved decision.
         UncertaintyReason,
     ),
-    /// A geometry evaluation, strict predicate or count calculation failed.
+    /// A geometry evaluation, strict predicate, count calculation or
+    /// checked storage reservation failed. A refused component buffer
+    /// reports numeric exhaustion without returning a partial selection.
     Geometry(
         /// Original geometry or predicate failure.
         GeometryError,
@@ -7105,7 +7108,8 @@ fn exact_max(left: &Real, right: &Real) -> Result<Real, GeometryError> {
 /// incidence while clipping. The resulting spatial fragments have a plane chart only.
 /// Partial turns are unavailable. Missing contact proofs and geometric
 /// uncertainty leave the trim unresolved. A work or storage refusal during
-/// clipping or span extraction stops the graph with the original blocker.
+/// clipping, span extraction or fragment grouping stops the graph
+/// with the original blocker.
 fn trim_conic_to_planar_face(
     curve: &Curve3,
     model: &ArenaModel,
@@ -7183,14 +7187,15 @@ fn trim_conic_to_planar_face(
             let [span] = spans else {
                 return Ok(FacePairTrim::Unresolved(UncertaintyReason::Unsupported));
             };
-            retained_fragments.push(
+            push_geometry(
+                &mut retained_fragments,
                 SurfaceIntersectionCurve::on_single_plane(
                     lift_planar_bezier(surface, &span.curve())?,
                     surface,
                     operand,
                 )?
                 .with_boundary_contacts(operand, start_contacts, end_contacts),
-            );
+            )?;
         }
     }
     let retained_fragments =
@@ -7212,10 +7217,14 @@ fn merge_adjacent_planar_surface_fragments(
     operand: SurfaceIntersectionOperand,
     fragments: Vec<SurfaceIntersectionCurve>,
 ) -> Result<Vec<SurfaceIntersectionCurve>, GeometryError> {
-    let mut groups = fragments
-        .into_iter()
-        .map(|fragment| vec![fragment])
-        .collect::<Vec<_>>();
+    if fragments.len() < 2 {
+        return Ok(fragments);
+    }
+    let mut groups = collect_geometry(
+        fragments
+            .into_iter()
+            .map(|fragment| geometry_vec([fragment])),
+    )?;
     loop {
         let mut merged = false;
         'pairs: for first in 0..groups.len() {
@@ -7244,7 +7253,7 @@ fn merge_adjacent_planar_surface_fragments(
                 }
                 let appended = groups.remove(second);
                 let destination = if second < first { first - 1 } else { first };
-                groups[destination].extend(appended);
+                append_geometry(&mut groups[destination], appended)?;
                 merged = true;
                 break 'pairs;
             }
@@ -7253,87 +7262,90 @@ fn merge_adjacent_planar_surface_fragments(
             break;
         }
     }
-    groups
-        .into_iter()
-        .map(|group| {
-            if group.len() == 1 {
-                Ok(group.into_iter().next().expect("singleton group"))
-            } else {
-                let start_contacts = group
-                    .first()
-                    .expect("fragment group is nonempty")
-                    .start_boundary_contacts(operand)
-                    .to_vec();
-                let end_contacts = group
-                    .last()
-                    .expect("fragment group is nonempty")
-                    .end_boundary_contacts(operand)
-                    .to_vec();
-                let curves = group
-                    .iter()
-                    .map(|fragment| fragment.curve().clone())
-                    .collect::<Vec<_>>();
-                Ok(SurfaceIntersectionCurve::on_single_plane(
-                    concatenate_spatial_rational_beziers(&curves)?,
-                    surface,
-                    operand,
-                )?
-                .with_boundary_contacts(operand, start_contacts, end_contacts))
-            }
-        })
-        .collect()
+    collect_geometry(groups.into_iter().map(|mut group| {
+        if group.len() == 1 {
+            return Ok(group.pop().expect("singleton group"));
+        }
+        let start_contacts = copy_contacts(group[0].start_boundary_contacts(operand))?;
+        let end_contacts = copy_contacts(
+            group
+                .last()
+                .expect("nonempty group")
+                .end_boundary_contacts(operand),
+        )?;
+        Ok(SurfaceIntersectionCurve::on_single_plane(
+            concatenate_spatial_rational_beziers(&group)?,
+            surface,
+            operand,
+        )?
+        .with_boundary_contacts(operand, start_contacts, end_contacts))
+    }))
 }
 
 /// Join a nonempty, already connected chain of rational Bézier spans of equal degree.
 /// Rescale each span to match the shared endpoint weight and use one unit knot
 /// interval per span, with degree-fold interior knots for positional continuity.
-/// Reject other families or degrees and propagate division and validation failures.
-fn concatenate_spatial_rational_beziers(curves: &[Curve3]) -> Result<Curve3, GeometryError> {
-    let mut degree = None;
-    let mut control_points = Vec::new();
-    let mut weights = Vec::new();
-    for (index, curve) in curves.iter().enumerate() {
-        let Curve3ExactData::RationalBezier {
-            control_points: mut curve_points,
-            weights: mut curve_weights,
-        } = curve.exact_data()
-        else {
-            return Err(GeometryError::UnsupportedIntersection);
-        };
-        let curve_degree = curve_points.len() - 1;
-        if degree.is_some_and(|degree| degree != curve_degree) {
+/// Borrow the individual nets and reserve the combined net and knot vector
+/// from the first degree. Reject other families or degrees and propagate
+/// count, storage, division and validation failures.
+fn concatenate_spatial_rational_beziers(
+    fragments: &[SurfaceIntersectionCurve],
+) -> Result<Curve3, GeometryError> {
+    let first = fragments.first().ok_or(GeometryError::InvalidDegree)?;
+    let first = first
+        .curve()
+        .rational_bezier_geometry()
+        .ok_or(GeometryError::UnsupportedIntersection)?;
+    let degree = first.control_points.len() - 1;
+    let count = degree
+        .checked_mul(fragments.len())
+        .and_then(|n| n.checked_add(1))
+        .ok_or(GeometryError::Numeric(hyperreal::Problem::OutOfRange))?;
+    let mut control_points = reserved_geometry_buffer(count)?;
+    let mut weights = reserved_geometry_buffer(count)?;
+    control_points.extend_from_slice(first.control_points);
+    weights.extend_from_slice(first.weights);
+    for fragment in &fragments[1..] {
+        let span = fragment
+            .curve()
+            .rational_bezier_geometry()
+            .ok_or(GeometryError::UnsupportedIntersection)?;
+        if span.control_points.len() != first.control_points.len() {
             return Err(GeometryError::InvalidDegree);
         }
-        degree = Some(curve_degree);
-        if index > 0 {
-            let preceding_weight = weights
-                .last()
-                .expect("preceding span has an endpoint weight");
-            if exact_order(preceding_weight, &curve_weights[0])? != Ordering::Equal {
-                let scale =
-                    (preceding_weight / &curve_weights[0]).map_err(GeometryError::Numeric)?;
-                for weight in &mut curve_weights {
-                    *weight = &*weight * &scale;
+        let preceding_weight = weights
+            .last()
+            .expect("preceding span has an endpoint weight");
+        if exact_order(preceding_weight, &span.weights[0])? != Ordering::Equal {
+            let scale = (preceding_weight / &span.weights[0]).map_err(GeometryError::Numeric)?;
+            // Preserve the original rescaling order, including the joint
+            // weight that is already present in the previous span.
+            for (index, weight) in span.weights.iter().enumerate() {
+                let scaled = weight * &scale;
+                if index != 0 {
+                    weights.push(scaled);
                 }
             }
-            curve_points.remove(0);
-            curve_weights.remove(0);
+        } else {
+            weights.extend_from_slice(&span.weights[1..]);
         }
-        control_points.extend(curve_points);
-        weights.extend(curve_weights);
+        control_points.extend_from_slice(&span.control_points[1..]);
     }
-    let degree = degree.ok_or(GeometryError::InvalidDegree)?;
-    let mut knots = vec![Real::zero(); degree + 1];
-    for boundary in 1..curves.len() {
+    let knot_count = count
+        .checked_add(first.control_points.len())
+        .ok_or(GeometryError::Numeric(hyperreal::Problem::OutOfRange))?;
+    let mut knots = reserved_geometry_buffer(knot_count)?;
+    knots.resize(degree + 1, Real::zero());
+    for boundary in 1..fragments.len() {
         knots.extend(std::iter::repeat_n(
             Real::from(u64::try_from(boundary).expect("curve count fits u64")),
             degree,
         ));
     }
-    knots.extend(std::iter::repeat_n(
-        Real::from(u64::try_from(curves.len()).expect("curve count fits u64")),
-        degree + 1,
-    ));
+    knots.resize(
+        knot_count,
+        Real::from(u64::try_from(fragments.len()).expect("curve count fits u64")),
+    );
     Curve3::nurbs(degree, control_points, weights, knots)
 }
 

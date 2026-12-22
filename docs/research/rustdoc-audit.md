@@ -52425,14 +52425,72 @@ Local evidence branch `rustdoc-solid-transfer-storage-20261222` at
 `f34a83b6248c4461b7c7402464a354a8f115fe0a` retains `docs/evidence/2026-12-22-solid-transfer-storage`
 (108 files, 14,673,294 bytes, digest `f53089066330cec436fec0979b3a717f601f38b9298efef145fd3c81c982354c`).
 
+## Boolean components and planar conics (22 December 2026)
+
+At `de41270f4`, checked P5, P6, P15, P18–P20, P35 and P36 for
+HyperBREP operations on finite selections and full conic turns
+clipped by a planar face. Reviewed `crates/hyperbrep/src/boolean_kernel/sets.rs`
+through validation, pair dispatch, normalization, bounds and publication.
+Followed the public identity, stitching and selection paths in
+`crates/hyperbrep/src/ownership/boolean.rs`, and the conic trim,
+grouping and spatial spline assembly in
+`crates/hyperbrep/src/boolean_kernel.rs`.
+
+Three parent regressions missed refused component, selection and
+conic group storage. Stream union inputs in their original order.
+Keep intersection and successive difference pair order, including
+surviving components from earlier cuts. Refuse allocation before
+publishing a partial set, even on an identity or singleton result.
+A model can still include unselected siblings. Component count and
+pair work have no separate total bound.
+
+For directed conic fragments, retain the original strict join scan
+and only the outside contacts on the plane chart. Reuse a singleton
+list. Join n spans of degree d with nd + 1 controls and nd + d + 2
+knots. Borrow the individual nets, preserve the weight rescaling
+sequence and check combined storage. The planar curve concatenator
+uses different parameter boundaries and endpoint predicates.
+Nested geometry allocations remain outside this check.
+
+Six new tests exercise retries, selected sibling identity, exact
+cell ownership, dispatch counts, unequal weight scales and reversed
+storage order. In `crates/hyperbrep/src/boolean_kernel/seam_tests.rs`
+the radius-five sphere and x = 0 face require a four-quarter NURBS
+in either operand order. A z = 0 comparison used the native circle.
+An independent allocator probe confirmed twelve public refusals,
+unchanged inputs and identical retry output across both policies.
+See the [two timing runs and allocation comparisons](feature-tradeoffs.md#boolean-components-and-planar-conics-22-december-2026).
+
+Passed 199 focused debug and all 599 optimized unit tests, 169
+integration tests in both modes, 47 without defaults, 48 on WASI,
+nine doctests and 21 downstream I/O tests. Passed formatting, Clippy
+with warnings denied, public and private Rustdoc with all features
+and without defaults, fields, HTML and links. Verified documentation
+for 599 expanded tests and companion coverage for the 61 compiler
+equality checks absent from the private pages. After a prose-only
+clarification, rechecked the affected pages, Clippy, seven unit
+tests, eleven selection tests and the doctests.
+
+Of 550 declarations in four files, 540 have literal documentation
+and ten modules resolve to files with inner prose. Repository totals
+are 99,085 of 100,832 literal declarations and all 1,244 block
+locals. Resolved 1,744 module entries to 1,440 distinct files and
+checked three README inclusions. Full workflows were waived.
+The repository-wide semantic review remains open.
+
+Local evidence branch `rustdoc-boolean-component-storage-20261222` at
+`0d416673fb2527cdf494df443a0d1cf22bffd51a` retains `docs/evidence/2026-12-22-boolean-component-storage`
+(110 files, 17,169,581 bytes, digest `924a842e8eabc84b8bd091b728cbba3e389f18ec35c11014f08445c163e111af`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
 Check private and generated bindings separately from the named item
 inventory.
-Follow conic fragment grouping in the Boolean kernel and component buffers
-in `crates/hyperbrep/src/boolean_kernel/sets.rs`. Check the remaining
-builder arrays, duplicate sets, proof copies and reverse incidence in
+Check singleton and multi-body publication in
+`crates/hyperbrep/src/ownership/builder.rs`, selection copies in
+`crates/hyperbrep/src/ownership/mod.rs` and the remaining staging
+arrays, duplicate sets, proof copies and reverse incidence in
 `crates/hyperbrep/src/topology/builder.rs`. Review mixed line and curve
 scratch space and replay of sheets with many uses of one edge.
 Finish the line-by-line pass over embedded construction tests and

@@ -11,15 +11,30 @@ pub use crate::boolean_kernel::FacePairRelation;
 pub use crate::boolean_kernel::FacePairTrim;
 /// Interpret a fragment's orientation and ownership in the result.
 pub use crate::boolean_kernel::FaceSelectionAction;
+use crate::reservation::{geometry_vec, reserved_geometry_buffer};
 
 /// Publish all selected solids from a successful kernel result, including the
 /// canonical empty selection. Each index remains attached to its result arena.
-fn bodies(result: ArenaBooleanResult) -> BodySet {
-    match result {
+/// Refuse publication if the singleton ID cannot be stored.
+fn bodies(result: ArenaBooleanResult) -> Result<BodySet, BooleanError> {
+    Ok(match result {
         ArenaBooleanResult::Empty => BodySet::empty(),
-        ArenaBooleanResult::Solid { model, solid } => BodySet::from_parts(model, vec![solid]),
+        ArenaBooleanResult::Solid { model, solid } => {
+            BodySet::from_parts(model, geometry_vec([solid])?)
+        }
         ArenaBooleanResult::Solids { model, solids } => BodySet::from_parts(model, solids),
-    }
+    })
+}
+
+/// Share the complete backing revision on identity paths. Copy only
+/// the selected IDs, preserving order and reporting storage failure.
+fn copy_selection(source: &BodySet) -> Result<BodySet, BooleanError> {
+    let mut solids = reserved_geometry_buffer(source.solids.len())?;
+    solids.extend_from_slice(&source.solids);
+    Ok(BodySet {
+        model: source.model.clone(),
+        solids,
+    })
 }
 
 /// Returns material in either selection, counting overlaps once.
@@ -63,9 +78,13 @@ pub fn symmetric_difference(first: &BodySet, second: &BodySet) -> Result<BodySet
 /// A failed constituent operation fails the whole call without changing
 /// either input. A refused reservation while relocating disjoint solids
 /// reports numeric exhaustion through the construction error. Allocating
-/// the result ID list can report it through [`BooleanError::Geometry`].
-/// Multi-body operations use the same single-solid kernels
-/// and inherit their geometric restrictions.
+/// the result ID list, copying an identity selection or growing an
+/// intermediate component list can report it through [`BooleanError::Geometry`].
+///
+/// Outside the identity cases, multi-body intersection tests every pair.
+/// Difference subtracts each body of the second selection in order from
+/// the surviving parts of the first. Both normalize the resulting union.
+/// Each pair inherits the restrictions of the single-solid kernels.
 /// Certified full-turn revolutions of strictly positive-radius profiles use
 /// the same Hypercurve filled-region operation when their exact axis lines
 /// coincide. Native and retained procedural boundaries, cavities, opposite
@@ -102,21 +121,20 @@ pub fn boolean(
     operation: BooleanOperation,
 ) -> Result<BodySet, BooleanError> {
     if first.is_empty() || second.is_empty() {
-        return Ok(match operation {
-            BooleanOperation::Union if first.is_empty() => second.clone(),
-            BooleanOperation::Union => first.clone(),
-            BooleanOperation::Intersection => BodySet::empty(),
-            BooleanOperation::Difference => first.clone(),
-        });
+        return match operation {
+            BooleanOperation::Union if first.is_empty() => copy_selection(second),
+            BooleanOperation::Union | BooleanOperation::Difference => copy_selection(first),
+            BooleanOperation::Intersection => Ok(BodySet::empty()),
+        };
     }
     // Identity is a proof about the complete selected sets, independent of the
     // geometric family's intersection support. Both revision AND selection
     // must match: different solids may belong to the same model.
     if first.model.same_revision(&second.model) && first.solids == second.solids {
-        return Ok(match operation {
-            BooleanOperation::Union | BooleanOperation::Intersection => first.clone(),
-            BooleanOperation::Difference => BodySet::empty(),
-        });
+        return match operation {
+            BooleanOperation::Union | BooleanOperation::Intersection => copy_selection(first),
+            BooleanOperation::Difference => Ok(BodySet::empty()),
+        };
     }
     crate::boolean_kernel::sets::boolean(
         &first.model.inner,
@@ -125,7 +143,7 @@ pub fn boolean(
         &second.solids,
         operation,
     )
-    .map(bodies)
+    .and_then(bodies)
 }
 
 /// Evidence for one face pair, retaining both immutable source revisions.
@@ -575,14 +593,15 @@ impl SolidIntersectionGraph {
     /// [`GeometryError::UnsupportedIntersection`].
     /// Inverse failures, unresolved ownership, failed transfers and
     /// uncertified shell nesting also block publication.
-    /// Refused storage for retained visits or ordered cuts propagates as
-    /// numeric exhaustion through the geometry error. All edits use staged
-    /// revisions and leave the graph intact for retry.
+    /// Refused storage for retained visits, ordered cuts or a singleton
+    /// result ID propagates as numeric exhaustion through the geometry
+    /// error. All edits use staged revisions and leave the graph intact
+    /// for retry.
     pub fn stitch_selected_faces(
         &self,
         operation: BooleanOperation,
     ) -> Result<BodySet, BooleanError> {
-        self.inner.stitch_selected_faces(operation).map(bodies)
+        self.inner.stitch_selected_faces(operation).and_then(bodies)
     }
 }
 
@@ -612,6 +631,23 @@ mod graph_storage {
             builder::cuboid(point(0), point(2)).unwrap(),
             builder::cuboid(point(1), point(3)).unwrap(),
         )
+    }
+
+    /// Subtracting a separated body reuses the first revision. A
+    /// refused singleton list must fail before publishing that result.
+    #[test]
+    fn component_publication_retry() {
+        let a = builder::sphere(Real::one()).unwrap();
+        let b = builder::cuboid(
+            Point3::new(3.into(), 0.into(), 0.into()),
+            Point3::new(4.into(), 1.into(), 1.into()),
+        )
+        .unwrap();
+        let run = || difference(&a, &b);
+        refused::<SolidId, _>(0, run);
+        let result = run().unwrap();
+        assert!(result.model().same_revision(a.model()));
+        assert!(result.bodies().eq(a.bodies()));
     }
 
     /// Check both bound arrays and pair growth after the first retained pair.

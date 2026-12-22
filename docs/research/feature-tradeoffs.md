@@ -14,6 +14,44 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Boolean components and planar conics (22 December 2026)
+
+Keep [checked component and conic storage](rustdoc-audit.md#boolean-components-and-planar-conics-22-december-2026).
+Stream union inputs, reuse buffers between successive cuts and
+append pair results directly. Borrow rational span nets while joining
+the clipped sections. The x86-64 Linux comparisons below use one box
+and two separated cutters, a four-quarter sphere section and a second
+sphere cut through a box edge.
+
+| Fixture | Fewer allocations | Fewer requested bytes | Fewer peak bytes | Fewer retained bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Union | 1 | 48 | 48 | 0 |
+| Intersection | 2 | 32 | 0 | 0 |
+| Difference | 4 | 144 | 0 | 0 |
+| Four quarters | 14 | 6,352 | 0 | 1,344 |
+| Edge section | 8 | 3,104 | 0 | 768 |
+
+Both policies, both graph operand orders and the first two calls
+agreed on each saving. Model archives, graph trim records and warm
+dispatch traces matched. The native circle section and the previous
+disjoint union, partition, stitching, contact and split fixtures
+showed no change in these allocation columns.
+
+On CPU 17, warm medians over 16 alternating process pairs during
+compilation ranged from 35.80% faster to 4.03% slower. A repeat
+after the release tests used 24 pairs, with 384 timings per Boolean
+operation and policy and 120 per graph, policy and order. Median
+times fell 0.69–1.05% on the box operations and 0.10–0.33% on
+the graphs. Several paired graph ranges crossed zero. Other checks
+were running in both trials. Treat these as observations only.
+
+The multi-body development executable shrank by 1,584 bytes and
+the four-quarter probe by 4,520. The edge split probe grew by 64
+bytes. Six other development probes shrank by 312 to 5,136 bytes.
+Shipped size, stack and RSS remain unmeasured. Revisit temporary
+component capacity after a large split followed by removal, and
+the cubic join search on faces with many disconnected trims.
+
 ### Solid transfer storage (22 December 2026)
 
 Keep [checked solid transfer](rustdoc-audit.md#solid-transfer-storage-22-december-2026).
