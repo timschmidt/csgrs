@@ -17562,3 +17562,216 @@ fn retained_evidence_preserves_explicit_resource_errors() {
         Err(CurveError::Topology(message)) if message=="missing join")
     );
 }
+
+/// Check the signed line determinant, including the odd stationary root
+/// for which the first derivative alone cannot prove a crossing.
+fn assert_midpoint_crossing(relation: Classification<BezierLineContactRelation>) {
+    let BezierLineContactRelation::Contacts { contacts } = crate::test_support::decided(relation)
+    else {
+        panic!("expected an isolated crossing")
+    };
+    assert_eq!(contacts.len(), 1);
+    assert_eq!(contacts[0].parameter(), &BezierParameter2::Exact(q(1, 2)));
+    assert_eq!(contacts[0].kind(), BezierLineContactKind::Crossing);
+    assert_eq!(
+        contacts[0].crossing_direction(),
+        Some(BezierLineCrossingDirection::PositiveToNegative)
+    );
+}
+
+/// The left edge crosses the negative x ray at t=1/2. Its ordinate
+/// is 4t²−1 or (2t−1)³, so even the stationary cubic crosses upwards.
+/// Both closed loops contain the origin exactly once.
+#[test]
+fn polynomial_ray_preserves_storage_refusal_and_retries() {
+    use crate::storage::with_refused_workspace;
+    use crate::test_support::{after_denial, certified};
+    let refused = UncertaintyReason::StorageUnavailable;
+    let origin = p(0, 0);
+    let ray = &ray_candidates(&origin)[0];
+    let edge = |a, b| {
+        BezierSubcurve2::Quadratic(QuadraticBezier2::from_line_segment(
+            LineSeg2::try_new(a, b).unwrap(),
+        ))
+    };
+    for (first, height, slots, skip) in [
+        (
+            BezierSubcurve2::Quadratic(QuadraticBezier2::new(p(-2, -1), p(-3, -1), p(-2, 3))),
+            3,
+            1,
+            0,
+        ),
+        (
+            BezierSubcurve2::Cubic(CubicBezier2::new(p(-2, -1), p(-3, 1), p(-3, -1), p(-2, 1))),
+            1,
+            4,
+            1,
+        ),
+    ] {
+        let native = BezierBoundaryLoop2 {
+            fragments: vec![
+                first,
+                edge(p(-2, height), p(2, height)),
+                edge(p(2, height), p(2, -1)),
+                edge(p(2, -1), p(-2, -1)),
+            ],
+        };
+        let retained = CurveRegionBoundaryLoop2::from(native.clone());
+        let region = CurveRegion2::new(vec![retained.clone()]).unwrap();
+        let query = CurvePoint2::from(origin.clone());
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let contact = |direction| {
+                subcurve_relation_to_line_with_contacts(
+                    &native.fragments()[0],
+                    &ray.line,
+                    direction,
+                    &policy,
+                )
+            };
+            let directed = || contact(Some((&ray.direction_x, &ray.direction_y)));
+            let locate = || region.classify_point_with_policy(&query, &policy);
+
+            // Deny the single ordered root or the cubic coefficient workspace.
+            assert_eq!(
+                with_refused_workspace(slots, skip, directed),
+                Classification::Uncertain(refused)
+            );
+            assert_eq!(
+                with_refused_workspace(slots, skip, || contact(None)),
+                Classification::Uncertain(refused)
+            );
+            // The separate direction route must also preserve a refusal.
+            let projected = |controls: &[&Point2]| {
+                crate::bezier_topology::exact_polynomial_line_contact_relation_from_direction(
+                    controls,
+                    &origin,
+                    &ray.direction_x,
+                    &ray.direction_y,
+                    &policy,
+                )
+            };
+            let controls = match &native.fragments()[0] {
+                BezierSubcurve2::Quadratic(curve) => curve.control_points().to_vec(),
+                BezierSubcurve2::Cubic(curve) => curve.control_points().to_vec(),
+                _ => unreachable!(),
+            };
+            let retry = || projected(&controls);
+            assert_eq!(
+                with_refused_workspace(slots, skip, retry),
+                Classification::Uncertain(refused)
+            );
+            assert_eq!(
+                with_refused_workspace(controls.len(), 0, retry),
+                Classification::Uncertain(refused)
+            );
+            assert_midpoint_crossing(retry());
+            // Refuse contact collection after isolation, then the initial distances.
+            assert_eq!(
+                with_refused_workspace(1, 1, directed),
+                Classification::Uncertain(refused)
+            );
+            assert_eq!(
+                with_refused_workspace(controls.len(), 0, directed),
+                Classification::Uncertain(refused)
+            );
+            after_denial(|| {
+                assert_eq!(
+                    directed(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                )
+            });
+            assert_midpoint_crossing(directed());
+            let plain = || {
+                classify_point_with_ray(&native, &origin, ray, FillRule::NonZero, &policy).unwrap()
+            };
+            let retained_ray = || {
+                classify_point_with_retained_ray(
+                    &retained,
+                    &origin,
+                    ray,
+                    FillRule::NonZero,
+                    &policy,
+                )
+                .unwrap()
+            };
+            for classify in [&plain as &dyn Fn() -> _, &retained_ray] {
+                assert_eq!(
+                    with_refused_workspace(slots, skip, classify),
+                    Classification::Uncertain(refused)
+                );
+                assert_eq!(
+                    classify(),
+                    Classification::Decided(ContourPointLocation::Inside)
+                );
+            }
+            assert_eq!(
+                certified(with_refused_workspace(slots, skip, locate).unwrap()),
+                Classification::Uncertain(refused)
+            );
+            assert_eq!(
+                certified(locate().unwrap()),
+                Classification::Decided(RegionPointLocation::Inside)
+            );
+
+            crate::evaluate_under(policy.predicate_policy(), || {
+                let batch = [p(5, 5).into(), query.clone()];
+                let blocked = crate::ExactCurveError::blocked_unattributed(
+                    crate::CurveOperation2::Classification,
+                    refused,
+                );
+                assert_eq!(
+                    with_refused_workspace(slots, skip, || region.classify_point(&query)),
+                    Err(blocked.clone())
+                );
+                assert_eq!(
+                    with_refused_workspace(slots, skip, || region.classify_points(&batch)),
+                    Err(blocked)
+                );
+                assert_eq!(
+                    region.classify_point(&query),
+                    Ok(RegionPointLocation::Inside)
+                );
+                assert_eq!(
+                    region.classify_points(&batch),
+                    Ok(vec![
+                        RegionPointLocation::Outside,
+                        RegionPointLocation::Inside
+                    ])
+                );
+            })
+            .certified()
+            .unwrap();
+        }
+    }
+}
+
+/// A cubic ordinate proportional to (2t−1)³ crosses y=0 once.
+/// Reversing the homogeneous gauge leaves both the root and direction unchanged.
+#[test]
+fn rational_ray_coefficient_refusal_survives_restriction() {
+    let ray = &ray_candidates(&p(0, 0))[0];
+    for gauge in [Real::one(), -Real::one()] {
+        let span = RationalBezier2::try_new(
+            vec![p(-2, -1), p(-3, 1), p(-3, -1), p(-2, 1)],
+            vec![gauge; 4],
+        )
+        .unwrap();
+        let range = CurveParameterRange2::new_validated(q(1, 4).into(), q(3, 4).into());
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let full = || span.relation_to_line_with_contacts(&ray.line, &policy);
+            let trim = || span.relation_to_line_on_range(&ray.line, &range, &policy);
+
+            // The full chart checks the control hull first. Both charts
+            // then reserve distances and the converted power coefficients.
+            for (query, last) in [(&full as &dyn Fn() -> _, 2), (&trim, 1)] {
+                for skip in 0..=last {
+                    assert_eq!(
+                        crate::storage::with_refused_workspace(4, skip, query),
+                        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                    );
+                }
+                assert_midpoint_crossing(query());
+            }
+        }
+    }
+}

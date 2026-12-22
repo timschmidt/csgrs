@@ -5,6 +5,15 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercurve polynomial ray contacts (2026-12-21)
+
+`CurveRegion2::classify_point` and `classify_points` can now report
+`StorageUnavailable` when a supporting-line solve previously retried
+and returned a location. A refused batch has no usable prefix. Retry
+the whole query once storage is available. The same refusal during
+rational Bézier coefficient conversion now retains its cause on both
+full and trimmed spans.
+
 ## Hypercurve retained tangencies and span pairs (2026-12-21)
 
 When a curve intersection stops during span pair discovery, read

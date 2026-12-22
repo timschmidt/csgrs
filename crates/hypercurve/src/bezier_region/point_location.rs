@@ -2378,14 +2378,14 @@ pub(super) fn classify_point_with_retained_ray_skipping_origin(
             Ok(Some(relation)) => relation,
             Ok(None) if !unit_covers_range => RationalBezier2::try_from_subcurve(curve)
                 .map(|curve| curve.relation_to_line_on_range(&ray.line, active_range, policy))
-                .unwrap_or(Classification::Uncertain(UncertaintyReason::Unsupported)),
+                .unwrap_or_else(crate::policy::projection_failure),
             Ok(None) => subcurve_relation_to_line_with_contacts(
                 curve,
                 &ray.line,
                 Some((direction_x, direction_y)),
                 policy,
             ),
-            Err(_) => Classification::Uncertain(UncertaintyReason::Unsupported),
+            Err(error) => crate::policy::projection_failure(error),
         };
         let relation = crate::policy::classification_after_work(relation);
         let relation = if unit_covers_range
@@ -2394,9 +2394,11 @@ pub(super) fn classify_point_with_retained_ray_skipping_origin(
         {
             // The unused part of the unit chart may contain a pole even
             // though this retained range is finite.
-            RationalBezier2::try_from_subcurve(curve)
-                .map(|curve| curve.relation_to_line_on_range(&ray.line, active_range, policy))
-                .unwrap_or(relation)
+            let lifted = RationalBezier2::try_from_subcurve(curve).map(Classification::Decided);
+            match decided!(crate::policy::optional_coordinate_proof(lifted), Ok) {
+                Some(curve) => curve.relation_to_line_on_range(&ray.line, active_range, policy),
+                None => relation,
+            }
         } else {
             relation
         };
@@ -3295,7 +3297,8 @@ pub(super) fn subcurve_contains_point(
 }
 
 /// Return contacts with the supporting line, including tangency or coincidence.
-/// Polynomial spans can retry an unresolved contact using the supplied line direction.
+/// Polynomial spans retry a geometric decline with the supplied direction.
+/// Work or storage refusal ends the query even if another direction exists.
 /// A retained circular conic uses its quadratic representative when available.
 pub(super) fn subcurve_relation_to_line_with_contacts(
     curve: &BezierSubcurve2,
@@ -3303,42 +3306,29 @@ pub(super) fn subcurve_relation_to_line_with_contacts(
     direction: Option<(&Real, &Real)>,
     policy: &CurveContext,
 ) -> Classification<BezierLineContactRelation> {
+    let polynomial = |original, controls: &[&Point2]| {
+        let Some((dx, dy)) = direction else {
+            return original;
+        };
+        match decided!(crate::policy::optional_predicate(original)) {
+            Some(relation) => Classification::Decided(relation),
+            None => exact_polynomial_line_contact_relation_from_direction(
+                controls,
+                line.start(),
+                dx,
+                dy,
+                policy,
+            ),
+        }
+    };
     match curve {
-        BezierSubcurve2::Quadratic(curve) => direction.map_or_else(
-            || curve.relation_to_line_with_contacts(line, policy),
-            |(direction_x, direction_y)| {
-                let original = curve.relation_to_line_with_contacts(line, policy);
-                match original {
-                    Classification::Decided(_) => original,
-                    Classification::Uncertain(_) => {
-                        exact_polynomial_line_contact_relation_from_direction(
-                            &curve.control_points(),
-                            line.start(),
-                            direction_x,
-                            direction_y,
-                            policy,
-                        )
-                    }
-                }
-            },
+        BezierSubcurve2::Quadratic(curve) => polynomial(
+            curve.relation_to_line_with_contacts(line, policy),
+            &curve.control_points(),
         ),
-        BezierSubcurve2::Cubic(curve) => direction.map_or_else(
-            || curve.relation_to_line_with_contacts(line, policy),
-            |(direction_x, direction_y)| {
-                let original = curve.relation_to_line_with_contacts(line, policy);
-                match original {
-                    Classification::Decided(_) => original,
-                    Classification::Uncertain(_) => {
-                        exact_polynomial_line_contact_relation_from_direction(
-                            &curve.control_points(),
-                            line.start(),
-                            direction_x,
-                            direction_y,
-                            policy,
-                        )
-                    }
-                }
-            },
+        BezierSubcurve2::Cubic(curve) => polynomial(
+            curve.relation_to_line_with_contacts(line, policy),
+            &curve.control_points(),
         ),
         BezierSubcurve2::RationalQuadratic(curve) => {
             curve.relation_to_line_with_contacts(line, policy)
@@ -3353,9 +3343,7 @@ pub(super) fn subcurve_relation_to_line_with_contacts(
                     Ok(Classification::Uncertain(reason)) => {
                         return Classification::Uncertain(reason);
                     }
-                    Err(_) => {
-                        return Classification::Uncertain(UncertaintyReason::Unsupported);
-                    }
+                    Err(error) => return crate::policy::projection_failure(error),
                 }
             }
             curve.relation_to_line_with_contacts(line, policy)

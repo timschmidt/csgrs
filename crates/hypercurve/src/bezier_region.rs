@@ -5617,6 +5617,8 @@ impl CurveRegion2 {
     /// Scalar coordinates and selected algebraic fields keep their specialized
     /// predicates. Generated points reuse their retained evidence and the same
     /// boundary ownership as Boolean operations, without materializing coordinates.
+    /// A work or storage refusal during polynomial ray intersection blocks
+    /// the query. A fresh call can retry with resources available.
     pub fn classify_point(
         &self,
         point: &CurvePoint2,
@@ -5643,7 +5645,8 @@ impl CurveRegion2 {
     /// Native query indexes and generated-point boundary preparation are shared
     /// within the batch. Input order, selected evidence and the operation-wide
     /// policy terminal are preserved, including in mixed-representation batches.
-    /// An exhausted query returns a typed blocker before a complete batch is published.
+    /// A work or storage refusal during a query blocks the batch. No partial
+    /// list of locations is returned.
     pub fn classify_points(
         &self,
         points: &[CurvePoint2],

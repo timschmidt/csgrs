@@ -2,6 +2,11 @@
 
 ## [0.4.0] - Unreleased
 
+- Polynomial ray intersections now preserve storage refusals through
+  coefficient conversion, root ordering and contact collection. Point
+  queries stop before retrying another direction or publishing a batch.
+  Rational spans keep the same diagnostic on a restricted chart.
+
 - Tangency proofs retained on a circle or transferred by concentric
   scaling now report refused work and storage before intersection or
   Boolean discovery can discard a witness. Intersection failures during

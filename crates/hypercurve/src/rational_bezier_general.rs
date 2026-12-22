@@ -2709,12 +2709,17 @@ impl RationalBezier2 {
         } else {
             None
         };
-        let control_sides = self.affine_control_points().map(|points| {
-            points
-                .iter()
-                .map(|point| classify_oriented_line(line.start(), line.end(), point, policy))
-                .collect::<Vec<_>>()
-        });
+        let control_sides = if let Some(points) = self.affine_control_points() {
+            let mut sides = decided!(crate::storage::workspace(points.len()));
+            sides.extend(
+                points
+                    .iter()
+                    .map(|point| classify_oriented_line(line.start(), line.end(), point, policy)),
+            );
+            Some(sides)
+        } else {
+            None
+        };
         if matches!(self.control_weight_sign(), Classification::Decided(_))
             && let Some(control_sides) = &control_sides
         {
@@ -2858,7 +2863,8 @@ impl RationalBezier2 {
             });
         }
         let weight_sign = decided!(weight_sign);
-        let weighted_distances = self.homogeneous_line_distances(line, weight_sign, policy);
+        let weighted_distances =
+            decided!(self.homogeneous_line_distances(line, weight_sign, policy));
 
         exact_line_contact_relation_from_bernstein_distances(weighted_distances, policy)
     }
@@ -2866,42 +2872,42 @@ impl RationalBezier2 {
     /// Form Bernstein coefficients for the oriented line test in homogeneous
     /// coordinates. Normalize by the certified denominator sign so crossing
     /// directions agree with the affine chart. Preserve known line endpoints
-    /// as zero coefficients even when their expressions differ.
+    /// as zero coefficients even when their expressions differ. Refuse
+    /// unavailable storage before evaluating any control.
     fn homogeneous_line_distances(
         &self,
         line: &LineSeg2,
         weight_sign: RealSign,
         policy: &CurveContext,
-    ) -> Vec<Real> {
+    ) -> Classification<Vec<Real>> {
         let (dx, dy) = line.delta();
-        self.homogeneous_controls()
-            .iter()
-            .enumerate()
-            .map(|(index, control)| {
-                let endpoint = if index == 0 {
-                    Some(self.start())
-                } else if index == self.degree() {
-                    Some(self.end())
-                } else {
-                    None
-                };
-                if endpoint.is_some_and(|point| {
-                    point == line.start()
-                        || point == line.end()
-                        || is_zero(&point.distance_squared(line.start()), policy) == Some(true)
-                        || is_zero(&point.distance_squared(line.end()), policy) == Some(true)
-                }) {
-                    return Real::zero();
-                }
-                let value = &dx * (&control.y - line.start().y() * &control.weight)
-                    - &dy * (&control.x - line.start().x() * &control.weight);
-                if weight_sign == RealSign::Negative {
-                    -value
-                } else {
-                    value
-                }
-            })
-            .collect()
+        let controls = self.homogeneous_controls();
+        let mut distances = decided!(crate::storage::workspace(controls.len()));
+        distances.extend(controls.iter().enumerate().map(|(index, control)| {
+            let endpoint = if index == 0 {
+                Some(self.start())
+            } else if index == self.degree() {
+                Some(self.end())
+            } else {
+                None
+            };
+            if endpoint.is_some_and(|point| {
+                point == line.start()
+                    || point == line.end()
+                    || is_zero(&point.distance_squared(line.start()), policy) == Some(true)
+                    || is_zero(&point.distance_squared(line.end()), policy) == Some(true)
+            }) {
+                return Real::zero();
+            }
+            let value = &dx * (&control.y - line.start().y() * &control.weight)
+                - &dy * (&control.x - line.start().x() * &control.weight);
+            if weight_sign == RealSign::Negative {
+                -value
+            } else {
+                value
+            }
+        }));
+        crate::policy::decided_after_work(distances)
     }
 
     /// Certifies a finite quadratic projective chart without requiring every
@@ -2940,7 +2946,8 @@ impl RationalBezier2 {
             return self.relation_to_line_with_contacts(line, policy);
         }
         let weight_sign = decided!(self.denominator_sign(&crate::CurveParameterRange2::unit()));
-        let weighted_distances = self.homogeneous_line_distances(line, weight_sign, policy);
+        let weighted_distances =
+            decided!(self.homogeneous_line_distances(line, weight_sign, policy));
         let Ok(distances) = <Vec<Real> as TryInto<[Real; 3]>>::try_into(weighted_distances) else {
             return Classification::Uncertain(UncertaintyReason::Unsupported);
         };
@@ -2969,7 +2976,7 @@ impl RationalBezier2 {
             }
             Classification::Uncertain(reason) => return Classification::Uncertain(reason),
         };
-        let distances = self.homogeneous_line_distances(line, weight_sign, policy);
+        let distances = decided!(self.homogeneous_line_distances(line, weight_sign, policy));
         let polynomial =
             match BezierParameterPolynomial::try_new_bernstein_basis_with_policy(distances, policy)
             {
@@ -2978,7 +2985,7 @@ impl RationalBezier2 {
                 Err(CurveError::InvalidBezierPolynomial) => {
                     return Classification::Decided(BezierLineContactRelation::OnSupportingLine);
                 }
-                Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
+                Err(error) => return crate::policy::projection_failure(error),
             };
         crate::bezier_topology::exact_line_contact_relation_from_polynomial(
             polynomial, range, policy,

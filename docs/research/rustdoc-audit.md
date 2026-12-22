@@ -48701,6 +48701,61 @@ Local evidence branch `rustdoc-retained-tangencies-and-span-pairs-20261221` at
 `079e9555d347684a67f15f5f463acf344d17cd23` retains `docs/evidence/2026-12-21-retained-tangencies-and-span-pairs`
 (86 files, 458,529 bytes, digest `3c87b9b305fdee4ac673bc4391769f2f8ec9b8249d1908c0b169a46a6c1f5a84`).
 
+## Polynomial ray contacts (21 December 2026)
+
+Reviewed the polynomial and rational supporting-line routes under
+P6, P14, P17–P20 and P35–P37. Traced the ordinary and retained ray
+consumers in `crates/hypercurve/src/bezier_region/point_location.rs`,
+the public point and batch queries in `crates/hypercurve/src/bezier_region.rs`
+and the projection and optional evidence adapters in
+`crates/hypercurve/src/policy.rs`. Checked conversions and root ordering
+in `crates/hypercurve/src/bezier_parameter.rs` against the contact solvers
+in `crates/hypercurve/src/bezier_topology.rs` and the full and restricted
+chart paths in `crates/hypercurve/src/rational_bezier_general.rs`.
+
+At `1516d7d93`, a refused quadratic root list reached the ray solver
+as `StorageUnavailable`. It retried with the direction and returned
+a crossing. A cubic lost the refusal when converting the Bernstein
+coefficients to powers, then retried after reporting `Unsupported`.
+The public query returned `Inside` for both loops. A rational cubic reported
+`Unsupported` on the full chart and the central half. Reproduced the
+two failures with assertions before changing the solver.
+
+The direction retry now runs only after a geometric decline.
+Projection errors preserve the refusal through normalization, isolation
+and crossing classification. Control-side, distance, direction and
+isolated contact buffers use fallible reservations. The regression
+cases in `crates/hypercurve/src/bezier_region/tests.rs` use a negative
+horizontal ray. The left edges have ordinates `4t²−1` and `(2t−1)³`.
+Both cross upward at `1/2`, so the signed line determinant changes from
+positive to negative even for the stationary cubic. Checked the
+individual solves, both loop representations, batch refusal after an
+exterior point, certified retry and both homogeneous weight signs
+under STRICT and APPROXIMATE_512. The range keeps the original
+parameter. Verified all 64 refused allocations in a traced copy, including
+24 at coefficient conversion and 14 at root ordering.
+
+Formatting and warnings-denied all-feature library and test Clippy passed.
+On Linux 143 focused all-feature and 26 default tests, three doctests
+and 162 integration tests passed. The same 26 default tests passed on
+WASI. HyperBREP passed 19 archive and extrusion cases.
+
+Warnings-denied public and private HTML passed. Checked both point
+query descriptions, the private projection and retry rules, the new
+test helper and 2,956 expanded test registrations. Checked 3,443 library
+and 3,456 test fields. All 91 paths absent from library JSON appeared in
+the test build. Direct text remains absent on 1,783 derived members in
+the library and 1,786 in the test inventory. Separate rendered checks
+passed for 674 derived methods on 240 public pages and 2,327 on 995
+private pages.
+
+See the [development measurements](feature-tradeoffs.md#polynomial-ray-contacts-21-december-2026).
+The wider audit remains open. Full workflows waived. No push.
+
+Local evidence branch `rustdoc-polynomial-ray-contacts-20261221` at
+`9df3914171f802ed894c3bdd21fbc9ce5b834b4d` retains `docs/evidence/2026-12-21-polynomial-ray-contacts`
+(48 files, 255,726 bytes, digest `378ab60c8b3e56684aca555c1f33336b9204e08a9dc6c1c188efdf85574ffca1`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -48979,9 +49034,11 @@ In `crates/hypercurve/src/rational_bezier.rs`, check reservations
 when transforming a circle's contact list and collecting candidates
 for point inversion. Trace optional direction proofs through
 `crates/hypercurve/src/bezier_region/offset_joins.rs` when work is
-denied during a point comparison. Check the polynomial line fallback
-in `crates/hypercurve/src/bezier_region/point_location.rs` after a
-resource refusal.
+denied during a point comparison. Review the lazy affine control cache
+and the retained circle contact buffer in
+`crates/hypercurve/src/rational_bezier_general.rs`. Follow storage growth
+through direct quadratic roots, sorted parameter insertion and
+certified crossing deflation in `crates/hypercurve/src/bezier_topology.rs`.
 Check component replay for nonprojective correspondences and retraced
 line images. Trace optional endpoint
 tangency evidence after circle–parallel discovery in

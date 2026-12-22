@@ -13,7 +13,8 @@ use crate::classify::{
     classify_oriented_line, compare_reals, in_closed_unit_interval, is_zero, orient2_real_expr,
     real_sign,
 };
-use crate::policy::{classify_with_work, optional_predicate};
+use crate::policy::{classify_with_work, optional_predicate, projection_failure};
+use crate::storage::workspace;
 use crate::{
     Aabb2, BezierParameter2, BezierParameterPolynomial, Classification, CubicBezier2, CurveContext,
     CurveError, CurveResult, LineSeg2, LineSide, Point2, QuadraticBezier2, UncertaintyReason,
@@ -538,17 +539,20 @@ fn relation_to_line_with_contacts(
         });
     }
 
-    let distances = controls
-        .iter()
-        .map(|point| orient2_real_expr(line.start(), line.end(), point))
-        .collect::<Vec<_>>();
+    let mut distances = decided!(workspace(controls.len()));
+    distances.extend(
+        controls
+            .iter()
+            .map(|point| orient2_real_expr(line.start(), line.end(), point)),
+    );
     exact_line_contact_relation_from_bernstein_distances(distances, policy)
 }
 
 /// Solve the signed Bernstein equation on the unit interval. Rational
 /// callers supply numerator controls adjusted for denominator sign.
 /// A nonrational quadratic may use direct roots before general isolation.
-/// Only an ordinary predicate decline permits fallback.
+/// Only an ordinary predicate decline permits fallback. Failed coefficient,
+/// root or contact reservations block the entire relation.
 pub(crate) fn exact_line_contact_relation_from_bernstein_distances(
     distances: Vec<Real>,
     policy: &CurveContext,
@@ -565,8 +569,9 @@ pub(crate) fn exact_line_contact_relation_from_bernstein_distances(
         {
             return Classification::Decided(relation);
         }
-        let Ok(coefficients) = bernstein_to_power_coefficients(distances) else {
-            return Classification::Uncertain(UncertaintyReason::Unsupported);
+        let coefficients = match bernstein_to_power_coefficients(distances) {
+            Ok(coefficients) => coefficients,
+            Err(error) => return projection_failure(error),
         };
         let Some(polynomial) = decided!(line_polynomial(coefficients, policy)) else {
             return Classification::Decided(BezierLineContactRelation::OnSupportingLine);
@@ -596,7 +601,7 @@ pub(crate) fn exact_quadratic_line_contact_relation_with_certified_crossing(
     classify_with_work(|| {
         let coefficients = match bernstein_to_power_coefficients(distances.to_vec()) {
             Ok(coefficients) => coefficients,
-            Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
+            Err(error) => return projection_failure(error),
         };
         let quotient = divide_by_linear_root(&coefficients, parameter);
         let known = match BezierLineContact::with_crossing_direction(
@@ -692,10 +697,12 @@ pub(crate) fn exact_polynomial_line_contact_relation_from_direction(
 ) -> Classification<BezierLineContactRelation> {
     classify_with_work(|| {
         let origin_projection = oriented_projection(direction_x, direction_y, origin);
-        let projections = controls
-            .iter()
-            .map(|point| oriented_projection(direction_x, direction_y, point))
-            .collect::<Vec<_>>();
+        let mut projections = decided!(workspace(controls.len()));
+        projections.extend(
+            controls
+                .iter()
+                .map(|point| oriented_projection(direction_x, direction_y, point)),
+        );
         if let [p0, p1, p2] = projections.as_slice() {
             let distances = [
                 p0 - &origin_projection,
@@ -711,7 +718,7 @@ pub(crate) fn exact_polynomial_line_contact_relation_from_direction(
         }
         let mut coefficients = match bernstein_to_power_coefficients(projections) {
             Ok(coefficients) => coefficients,
-            Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
+            Err(error) => return projection_failure(error),
         };
         coefficients[0] = &coefficients[0] - &origin_projection;
         exact_line_contact_relation_from_power_coefficients(coefficients, policy)
@@ -731,7 +738,7 @@ fn line_polynomial(
     policy: &CurveContext,
 ) -> Classification<Option<BezierParameterPolynomial>> {
     BezierParameterPolynomial::power_basis_or_zero(coefficients, policy)
-        .unwrap_or(Classification::Uncertain(UncertaintyReason::Unsupported))
+        .unwrap_or_else(projection_failure)
 }
 
 /// Classify a direction-based equation by its normalized degree, using
@@ -766,27 +773,21 @@ pub(crate) fn exact_line_contact_relation_from_polynomial(
     policy: &CurveContext,
 ) -> Classification<BezierLineContactRelation> {
     classify_with_work(|| {
-        let parameters = match crate::bezier_split::CurveParameterDomain2::new(range, None)
-            .finite_roots(&polynomial, policy)
-        {
-            Ok(Classification::Decided(parameters)) => parameters,
-            Ok(Classification::Uncertain(reason)) => {
-                return Classification::Uncertain(reason);
-            }
-            Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
-        };
+        let parameters = decided!(
+            crate::bezier_split::CurveParameterDomain2::new(range, None)
+                .finite_roots(&polynomial, policy)
+                .unwrap_or_else(projection_failure)
+        );
         if parameters.is_empty() {
             return Classification::Decided(BezierLineContactRelation::NoContact);
         }
-        let mut contacts = Vec::with_capacity(parameters.len());
+        let mut contacts = decided!(workspace(parameters.len()));
         for parameter in parameters {
-            let sign_after = match polynomial.sign_after_crossing_root(&parameter, policy) {
-                Ok(Classification::Decided(sign_after)) => sign_after,
-                Ok(Classification::Uncertain(reason)) => {
-                    return Classification::Uncertain(reason);
-                }
-                Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
-            };
+            let sign_after = decided!(
+                polynomial
+                    .sign_after_crossing_root(&parameter, policy)
+                    .unwrap_or_else(projection_failure)
+            );
             let kind = if sign_after.is_some() {
                 BezierLineContactKind::Crossing
             } else {
@@ -831,7 +832,7 @@ fn low_degree_line_contacts(
         Some(parameters) => parameters,
     };
     let two = Real::from(2_i8);
-    let mut contacts = Vec::with_capacity(parameters.len());
+    let mut contacts = decided!(workspace(parameters.len()));
     for parameter in parameters {
         let derivative = &c1 + &two * &c2 * &parameter;
         let (kind, crossing_direction) = match real_sign(&derivative, policy) {

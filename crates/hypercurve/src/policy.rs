@@ -1353,20 +1353,25 @@ pub(crate) fn require_projection<T>(projection: Classification<T>) -> crate::Cur
     }
 }
 
+/// Recover the reason carried by a required projection on a path that
+/// returns only a classification. Other kernel errors mean the attempted
+/// representation is unsupported. Only geometric declines allow a retry.
+pub(crate) fn projection_failure<T>(error: crate::CurveError) -> Classification<T> {
+    match error {
+        crate::CurveError::UncertainFiniteCurveProjection { reason } => {
+            Classification::Uncertain(reason)
+        }
+        _ => Classification::Uncertain(UncertaintyReason::Unsupported),
+    }
+}
+
 /// Optional projection evidence may decline when an image has no usable
 /// representation in that chart. Preserve work or storage denial from
 /// either the projection error or the underlying classification.
 pub(crate) fn optional_coordinate_proof<T>(
     proof: crate::CurveResult<Classification<T>>,
 ) -> Classification<Option<T>> {
-    let value = match proof {
-        Ok(value) => value,
-        Err(crate::CurveError::UncertainFiniteCurveProjection { reason }) => {
-            Classification::Uncertain(reason)
-        }
-        Err(_) => Classification::Uncertain(UncertaintyReason::Unsupported),
-    };
-    optional_predicate(value)
+    optional_predicate(proof.unwrap_or_else(projection_failure))
 }
 
 /// Evaluate one kernel operation whose predicate calls use the supplied context.

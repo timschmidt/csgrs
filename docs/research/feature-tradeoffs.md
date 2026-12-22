@@ -14,6 +14,21 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Polynomial ray contacts (21 December 2026)
+
+Keep the [fallible line solver and refusal propagation](rustdoc-audit.md#polynomial-ray-contacts-21-december-2026).
+The solver reserves control sides, signed distances or projections and
+the isolated contact list before filling them. The hull and direction
+tests retain their predicate order. Revisit these allocations when
+reviewing the fixed-size quadratic root paths.
+
+Three fresh Linux processes per revision ran the same 19 tests serially.
+Median elapsed time was 1,159 ms at `1516d7d93` and 1,012 ms after the
+change. Maximum RSS was 40,916 and 40,708 KiB respectively. Concurrent
+builds and short runs limit the comparison. The all-feature development
+test executable grew by 57,168 bytes on disk and 38,740 bytes in text,
+including both regressions. No shipped size or speed claim.
+
 ### Retained tangencies and span pairs (21 December 2026)
 
 Keep the [fallible tangent recovery and paired diagnostics](rustdoc-audit.md#retained-tangencies-and-span-pairs-21-december-2026).
