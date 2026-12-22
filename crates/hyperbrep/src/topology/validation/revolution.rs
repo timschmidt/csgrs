@@ -10,7 +10,7 @@ impl ArenaModelBuilder {
     /// An image certificate for each boundary alone does not establish this.
     pub(in crate::topology) fn validate_retained_revolution_chart(
         &self,
-        wires: &[WireId],
+        wires: impl Iterator<Item = WireId>,
         surface: SurfaceId,
     ) -> Result<(), BuildError> {
         let surface = self.surface_ref(surface)?;
@@ -18,7 +18,7 @@ impl ArenaModelBuilder {
             return Ok(());
         }
         for wire in wires {
-            for edge_use in &self.wire_ref(*wire)?.edge_uses {
+            for edge_use in &self.wire_ref(wire)?.edge_uses {
                 if matches!(
                     self.edge_use_ref(*edge_use)?.parameter_correspondence,
                     ParameterCorrespondence::Coordinate { .. }

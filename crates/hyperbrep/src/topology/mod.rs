@@ -1,6 +1,6 @@
 //! Immutable typed-arena topology and validated construction.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::{Arc, OnceLock};
 
@@ -300,19 +300,18 @@ enum BuilderSolidCertificates {
 }
 
 impl BuilderSolidCertificates {
-    /// Return a transferred slot verbatim, even an absent family. For new
-    /// admissions only an eligible positive proof can skip reconstruction.
-    /// An outer `None` returns control to the caller's normal dispatch.
-    fn reuse<T: Clone>(
-        &self,
-        family: impl FnOnce(&CertifiedSolid) -> &Option<T>,
+    /// Move one family into the final model, once per field at commit.
+    /// A transfer carries even an absent slot. An admitted record supplies
+    /// only eligible positive evidence. Outer `None` asks the caller to
+    /// run the original recognition path for this family.
+    fn take_family<T>(
+        &mut self,
+        family: impl FnOnce(&mut CertifiedSolid) -> &mut Option<T>,
         admissible: bool,
     ) -> Option<Option<T>> {
         match self {
-            Self::Transferred(certificates) => Some(family(certificates).clone()),
-            Self::Admitted(certificates) if admissible => family(certificates)
-                .as_ref()
-                .map(|proof| Some(proof.clone())),
+            Self::Transferred(proofs) => Some(family(proofs).take()),
+            Self::Admitted(proofs) if admissible => family(proofs).take().map(Some),
             Self::Admitted(_) => None,
         }
     }

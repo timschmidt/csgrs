@@ -1,7 +1,34 @@
 //! Stage exact geometry and incidence in dependency order, then publish an immutable revision.
 
-use crate::reservation::{reserve_geometry_slot, reserved_geometry_buffer, reserved_geometry_set};
+use crate::reservation::{
+    collect_geometry, push_geometry, reserve_geometry_slot, reserved_geometry_buffer,
+    reserved_geometry_set,
+};
 use crate::topology::*;
+
+/// Turn a refused commit buffer into a single validation finding.
+/// No provisional arena is exposed to the caller.
+fn storage_report(error: GeometryError) -> ValidationReport {
+    single_validation_error(error.into())
+}
+
+/// Materialize a fixed table after checking the entire output layout.
+/// The iterator supplies exactly one record per slot in arena order.
+fn commit_table<T>(records: impl ExactSizeIterator<Item = T>) -> Result<Vec<T>, ValidationReport> {
+    let mut values = reserved_geometry_buffer(records.len()).map_err(storage_report)?;
+    values.extend(records);
+    Ok(values)
+}
+
+/// Remove the optional staging layer only after the complete orphan
+/// check. Keep every owner at the index of the entity that refers to it.
+fn commit_owners<T>(owners: Vec<Option<T>>) -> Result<Vec<T>, ValidationReport> {
+    commit_table(
+        owners
+            .into_iter()
+            .map(|owner| owner.expect("all owners checked before commit")),
+    )
+}
 
 impl ArenaModelBuilder {
     /// Constructs an empty model builder.
@@ -287,13 +314,11 @@ impl ArenaModelBuilder {
         crate::context::strict(|| {
             let spherical = self.surface_ref(surface)?.kind() == SurfaceKind::Sphere;
             self.wire_ref(outer)?;
-            let mut wires = Vec::with_capacity(inner.len() + 1);
-            wires.push(outer);
-            wires.extend(inner.iter().copied());
-            let mut unique = HashSet::with_capacity(wires.len());
-            for wire in &wires {
+            let wires = std::iter::once(&outer).chain(&inner);
+            let mut unique = reserved_geometry_set(inner.len())?;
+            for (index, wire) in wires.clone().enumerate() {
                 self.wire_ref(*wire)?;
-                if !unique.insert(*wire) {
+                if index != 0 && (*wire == outer || !unique.insert(*wire)) {
                     return Err(BuildError::DuplicateWire(*wire));
                 }
                 if self.wire_face[wire.index()].is_some() {
@@ -301,7 +326,7 @@ impl ArenaModelBuilder {
                 }
                 self.validate_wire_image(*wire, surface)?;
             }
-            self.validate_retained_revolution_chart(&wires, surface)?;
+            self.validate_retained_revolution_chart(wires.clone().copied(), surface)?;
             if spherical {
                 if inner.len() > 1 {
                     return Err(BuildError::UnsupportedSphericalTrim(outer));
@@ -338,7 +363,7 @@ impl ArenaModelBuilder {
                     }
                 }
             } else {
-                for wire in &wires {
+                for wire in wires {
                     if !self.wire_ref(*wire)?.simplicity_certificate {
                         self.validate_wire_simplicity(*wire)?;
                     }
@@ -357,19 +382,28 @@ impl ArenaModelBuilder {
                 }
             }
 
-            let id = FaceId::from_index(self.faces.len())
-                .ok_or(BuildError::CapacityExceeded(EntityKind::Face))?;
-            self.faces.push(Face {
+            self.insert_face(Face {
                 surface,
                 orientation,
                 boundary: FaceBoundary::Trimmed { outer, inner },
-            });
-            self.face_shell.push(None);
-            for wire in wires {
-                self.wire_face[wire.index()] = Some(id);
-            }
-            Ok(id)
+            })
         })
+    }
+
+    /// Reserve both tables before claiming the verified boundary. A
+    /// refusal can increase capacity but leaves every wire available
+    /// and does not consume a face ID. Whole surfaces claim no wires.
+    fn insert_face(&mut self, face: Face) -> Result<FaceId, BuildError> {
+        let id = FaceId::from_index(self.faces.len())
+            .ok_or(BuildError::CapacityExceeded(EntityKind::Face))?;
+        reserve_geometry_slot(&mut self.faces)?;
+        reserve_geometry_slot(&mut self.face_shell)?;
+        for wire in face.boundary_wires() {
+            self.wire_face[wire.index()] = Some(id);
+        }
+        self.faces.push(face);
+        self.face_shell.push(None);
+        Ok(id)
     }
 
     /// Adds the complete closed support surface as one boundaryless face.
@@ -387,48 +421,44 @@ impl ArenaModelBuilder {
             if support.kind() != SurfaceKind::Sphere {
                 return Err(BuildError::UnsupportedWholeSurface(support.kind()));
             }
-            let id = FaceId::from_index(self.faces.len())
-                .ok_or(BuildError::CapacityExceeded(EntityKind::Face))?;
-            self.faces.push(Face {
+            self.insert_face(Face {
                 surface,
                 orientation,
                 boundary: FaceBoundary::WholeSurface,
-            });
-            self.face_shell.push(None);
-            Ok(id)
+            })
         })
     }
 
     /// Require a nonempty collection of distinct unowned faces connected
     /// through shared edges. A sheet needs no closed-volume certificate.
+    /// Check both arena slots before binding a face. Preserve the caller's
+    /// face order even when connectivity visits the faces out of order.
     pub fn shell(&mut self, faces: Vec<FaceId>) -> Result<ShellId, BuildError> {
         crate::context::strict(|| {
-            if faces.is_empty() {
-                return Err(BuildError::EmptyShell);
-            }
-            let mut unique = HashSet::with_capacity(faces.len());
-            for face in &faces {
+            let (&first, rest) = faces.split_first().ok_or(BuildError::EmptyShell)?;
+            let mut remaining = reserved_geometry_set(rest.len())?;
+            for (index, face) in faces.iter().enumerate() {
                 self.face_ref(*face)?;
-                if !unique.insert(*face) {
+                if index != 0 && (*face == first || !remaining.insert(*face)) {
                     return Err(BuildError::DuplicateFace(*face));
                 }
                 if self.face_shell[face.index()].is_some() {
                     return Err(BuildError::FaceAlreadyOwned(*face));
                 }
             }
-            if !self.faces_connected(&faces)? {
+            if !remaining.is_empty() && !self.faces_connected(first, remaining)? {
                 return Err(BuildError::DisconnectedShell);
             }
 
             let id = ShellId::from_index(self.shells.len())
                 .ok_or(BuildError::CapacityExceeded(EntityKind::Shell))?;
-            self.shells.push(Shell {
-                faces: faces.clone(),
-            });
-            self.shell_solid.push(None);
-            for face in faces {
+            reserve_geometry_slot(&mut self.shells)?;
+            reserve_geometry_slot(&mut self.shell_solid)?;
+            for face in &faces {
                 self.face_shell[face.index()] = Some(id);
             }
+            self.shells.push(Shell { faces });
+            self.shell_solid.push(None);
             Ok(id)
         })
     }
@@ -441,25 +471,9 @@ impl ArenaModelBuilder {
     /// and unresolved comparisons remain separate errors.
     pub fn solid(&mut self, outer: ShellId, voids: Vec<ShellId>) -> Result<SolidId, BuildError> {
         crate::context::strict(|| {
-            self.shell_ref(outer)?;
-            let mut shells = Vec::with_capacity(voids.len() + 1);
-            shells.push(outer);
-            shells.extend(voids.iter().copied());
-            let mut unique = HashSet::with_capacity(shells.len());
-            for shell in &shells {
-                self.shell_ref(*shell)?;
-                if !unique.insert(*shell) {
-                    return Err(BuildError::DuplicateShell(*shell));
-                }
-                if self.shell_solid[shell.index()].is_some() {
-                    return Err(BuildError::ShellAlreadyOwned(*shell));
-                }
-                self.validate_closed_shell(*shell)?;
-            }
-            let candidate = Solid {
-                outer,
-                voids: voids.clone(),
-            };
+            self.check_solid_shells(outer, &voids)?;
+            let candidate = Solid { outer, voids };
+            let voids = &candidate.voids;
             let sphere = self.certified_sphere_solid(&candidate)?;
             let sphere_pair = self.certified_sphere_pair_shell(outer)?;
             let revolution = self.certified_revolution_shell(outer)?;
@@ -570,7 +584,7 @@ impl ArenaModelBuilder {
             {
                 return Err(BuildError::UnsupportedSolidShell(outer));
             }
-            for void_shell in &voids {
+            for void_shell in voids {
                 let sphere_void = self
                     .certified_oriented_sphere_shell(*void_shell, Orientation::Reversed)?
                     .is_some();
@@ -603,34 +617,24 @@ impl ArenaModelBuilder {
                     return Err(BuildError::UnsupportedSolidShell(*void_shell));
                 }
             }
-            self.validate_void_shell_nesting(outer, &voids)?;
+            self.validate_void_shell_nesting(outer, voids)?;
 
-            let id = SolidId::from_index(self.solids.len())
-                .ok_or(BuildError::CapacityExceeded(EntityKind::Solid))?;
-            self.solids.push(Solid {
-                outer,
-                voids: voids.clone(),
+            // Only whole-solid proofs cover cavities. Outer-shell facts
+            // alone cannot justify reusing a measurement after subtraction.
+            let proofs = BuilderSolidCertificates::Admitted(CertifiedSolid {
+                cylinder,
+                sphere,
+                sphere_pair: if voids.is_empty() { sphere_pair } else { None },
+                cone_frustum: if voids.is_empty() { cone_frustum } else { None },
+                torus: if voids.is_empty() { torus } else { None },
+                revolution: if voids.is_empty() { revolution } else { None },
+                loft: if voids.is_empty() { loft } else { None },
+                curve_sweep: if voids.is_empty() { curve_sweep } else { None },
+                prism: None,
+                axial,
+                tensor_graph,
             });
-            // Retain only completed strict proofs, after all admission and
-            // nesting checks succeed. Shell-only facts do not certify cavities.
-            self.solid_certificates
-                .push(BuilderSolidCertificates::Admitted(CertifiedSolid {
-                    cylinder,
-                    sphere,
-                    sphere_pair: if voids.is_empty() { sphere_pair } else { None },
-                    cone_frustum: if voids.is_empty() { cone_frustum } else { None },
-                    torus: if voids.is_empty() { torus } else { None },
-                    revolution: if voids.is_empty() { revolution } else { None },
-                    loft: if voids.is_empty() { loft } else { None },
-                    curve_sweep: if voids.is_empty() { curve_sweep } else { None },
-                    prism: None,
-                    axial,
-                    tensor_graph,
-                }));
-            for shell in shells {
-                self.shell_solid[shell.index()] = Some(id);
-            }
-            Ok(id)
+            self.insert_solid(candidate, proofs)
         })
     }
 
@@ -644,33 +648,49 @@ impl ArenaModelBuilder {
         voids: Vec<ShellId>,
         certificate: CertifiedSolid,
     ) -> Result<SolidId, BuildError> {
+        self.check_solid_shells(outer, &voids)?;
+        self.insert_solid(
+            Solid { outer, voids },
+            BuilderSolidCertificates::Transferred(certificate),
+        )
+    }
+
+    /// Visit the exterior before the cavities. Check each reference,
+    /// uniqueness, ownership and closed incidence in that order for both
+    /// fresh admission and proof transfer. Only cavities need a set.
+    fn check_solid_shells(&self, outer: ShellId, voids: &[ShellId]) -> Result<(), BuildError> {
         self.shell_ref(outer)?;
-        let mut shells = Vec::with_capacity(voids.len() + 1);
-        shells.push(outer);
-        shells.extend(voids.iter().copied());
-        let mut unique = HashSet::with_capacity(shells.len());
-        for shell in &shells {
-            self.shell_ref(*shell)?;
-            if !unique.insert(*shell) {
-                return Err(BuildError::DuplicateShell(*shell));
+        let mut unique = reserved_geometry_set(voids.len())?;
+        for (index, &shell) in std::iter::once(&outer).chain(voids).enumerate() {
+            self.shell_ref(shell)?;
+            if index != 0 && (shell == outer || !unique.insert(shell)) {
+                return Err(BuildError::DuplicateShell(shell));
             }
             if self.shell_solid[shell.index()].is_some() {
-                return Err(BuildError::ShellAlreadyOwned(*shell));
+                return Err(BuildError::ShellAlreadyOwned(shell));
             }
-            self.validate_closed_shell(*shell)?;
+            self.validate_closed_shell(shell)?;
         }
+        Ok(())
+    }
 
+    /// Publish one checked shell group and its proof at the same index.
+    /// On either reservation failure leave every shell unclaimed so a
+    /// retry can use the same IDs and retain the original cavity order.
+    fn insert_solid(
+        &mut self,
+        solid: Solid,
+        proofs: BuilderSolidCertificates,
+    ) -> Result<SolidId, BuildError> {
         let id = SolidId::from_index(self.solids.len())
             .ok_or(BuildError::CapacityExceeded(EntityKind::Solid))?;
-        self.solids.push(Solid {
-            outer,
-            voids: voids.clone(),
-        });
-        self.solid_certificates
-            .push(BuilderSolidCertificates::Transferred(certificate));
-        for shell in shells {
+        reserve_geometry_slot(&mut self.solids)?;
+        reserve_geometry_slot(&mut self.solid_certificates)?;
+        for shell in std::iter::once(&solid.outer).chain(&solid.voids) {
             self.shell_solid[shell.index()] = Some(id);
         }
+        self.solids.push(solid);
+        self.solid_certificates.push(proofs);
         Ok(id)
     }
 
@@ -713,26 +733,34 @@ impl ArenaModelBuilder {
     }
 
     /// Consume the staging area. Report all orphan uses, wires and faces
-    /// together. Free geometry and sheet shells may remain. Reuse transferred
-    /// records and eligible admission proofs, deriving missing families where
-    /// applicable. A failed derivation prevents publication. On success each
-    /// edge use carries image evidence and query caches start empty.
+    /// together when diagnostic storage permits. Free geometry and sheet
+    /// shells may remain. Move transferred records and eligible admission
+    /// proofs into per-family tables, deriving missing families in order.
+    /// A failed derivation or refused table prevents publication. On success
+    /// each edge use carries image evidence and query caches start empty.
+    /// The report itself and shared model header still require allocation.
     pub fn finish(mut self) -> Result<ArenaModel, ValidationReport> {
         crate::context::strict(|| {
             let mut errors = Vec::new();
             for (index, owner) in self.edge_use_wire.iter().enumerate() {
                 if owner.is_none() {
-                    errors.push(BuildError::OrphanEdgeUse(EdgeUseId(index as u32)));
+                    push_geometry(
+                        &mut errors,
+                        BuildError::OrphanEdgeUse(EdgeUseId(index as u32)),
+                    )
+                    .map_err(storage_report)?;
                 }
             }
             for (index, owner) in self.wire_face.iter().enumerate() {
                 if owner.is_none() {
-                    errors.push(BuildError::OrphanWire(WireId(index as u32)));
+                    push_geometry(&mut errors, BuildError::OrphanWire(WireId(index as u32)))
+                        .map_err(storage_report)?;
                 }
             }
             for (index, owner) in self.face_shell.iter().enumerate() {
                 if owner.is_none() {
-                    errors.push(BuildError::OrphanFace(FaceId(index as u32)));
+                    push_geometry(&mut errors, BuildError::OrphanFace(FaceId(index as u32)))
+                        .map_err(storage_report)?;
                 }
             }
             if !errors.is_empty() {
@@ -742,13 +770,11 @@ impl ArenaModelBuilder {
                 edge_use.image_certificate = true;
             }
             let face_count = self.faces.len();
-            let certified_prisms = self
-                .solids
-                .iter()
-                .enumerate()
-                .map(|(index, solid)| {
-                    if let Some(certificate) = self.solid_certificates[index]
-                        .reuse(|certificate| &certificate.prism, solid.voids.is_empty())
+            let mut proofs = std::mem::take(&mut self.solid_certificates);
+            let certified_prisms =
+                collect_geometry(self.solids.iter().enumerate().map(|(index, solid)| {
+                    if let Some(certificate) = proofs[index]
+                        .take_family(|certificate| &mut certificate.prism, solid.voids.is_empty())
                     {
                         Ok(certificate)
                     } else if solid.voids.is_empty() {
@@ -756,35 +782,23 @@ impl ArenaModelBuilder {
                     } else {
                         Ok(None)
                     }
-                })
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|error| ValidationReport {
-                    errors: vec![error],
-                })?;
-            let certified_cylinders = self
-                .solids
-                .iter()
-                .enumerate()
-                .map(|(index, solid)| {
-                    if let Some(certificate) = self.solid_certificates[index]
-                        .reuse(|certificate| &certificate.cylinder, true)
+                }))
+                .map_err(single_validation_error)?;
+            let certified_cylinders =
+                collect_geometry(self.solids.iter().enumerate().map(|(index, solid)| {
+                    if let Some(certificate) =
+                        proofs[index].take_family(|certificate| &mut certificate.cylinder, true)
                     {
                         Ok(certificate)
                     } else {
                         self.certified_cylinder_solid(solid)
                     }
-                })
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|error| ValidationReport {
-                    errors: vec![error],
-                })?;
-            let certified_lofts = self
-                .solids
-                .iter()
-                .enumerate()
-                .map(|(index, solid)| {
-                    if let Some(certificate) = self.solid_certificates[index].reuse(
-                        |certificate| &certificate.loft,
+                }))
+                .map_err(single_validation_error)?;
+            let certified_lofts =
+                collect_geometry(self.solids.iter().enumerate().map(|(index, solid)| {
+                    if let Some(certificate) = proofs[index].take_family(
+                        |certificate| &mut certificate.loft,
                         solid.voids.is_empty() && certified_prisms[index].is_none(),
                     ) {
                         Ok(certificate)
@@ -793,18 +807,12 @@ impl ArenaModelBuilder {
                     } else {
                         Ok(None)
                     }
-                })
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|error| ValidationReport {
-                    errors: vec![error],
-                })?;
-            let certified_curve_sweeps = self
-                .solids
-                .iter()
-                .enumerate()
-                .map(|(index, solid)| {
-                    if let Some(certificate) = self.solid_certificates[index].reuse(
-                        |certificate| &certificate.curve_sweep,
+                }))
+                .map_err(single_validation_error)?;
+            let certified_curve_sweeps =
+                collect_geometry(self.solids.iter().enumerate().map(|(index, solid)| {
+                    if let Some(certificate) = proofs[index].take_family(
+                        |certificate| &mut certificate.curve_sweep,
                         solid.voids.is_empty(),
                     ) {
                         Ok(certificate)
@@ -813,35 +821,23 @@ impl ArenaModelBuilder {
                     } else {
                         Ok(None)
                     }
-                })
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|error| ValidationReport {
-                    errors: vec![error],
-                })?;
-            let certified_spheres = self
-                .solids
-                .iter()
-                .enumerate()
-                .map(|(index, solid)| {
-                    if let Some(certificate) = self.solid_certificates[index]
-                        .reuse(|certificate| &certificate.sphere, true)
+                }))
+                .map_err(single_validation_error)?;
+            let certified_spheres =
+                collect_geometry(self.solids.iter().enumerate().map(|(index, solid)| {
+                    if let Some(certificate) =
+                        proofs[index].take_family(|certificate| &mut certificate.sphere, true)
                     {
                         Ok(certificate)
                     } else {
                         self.certified_sphere_solid(solid)
                     }
-                })
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|error| ValidationReport {
-                    errors: vec![error],
-                })?;
-            let certified_sphere_pairs = self
-                .solids
-                .iter()
-                .enumerate()
-                .map(|(index, solid)| {
-                    if let Some(certificate) = self.solid_certificates[index].reuse(
-                        |certificate| &certificate.sphere_pair,
+                }))
+                .map_err(single_validation_error)?;
+            let certified_sphere_pairs =
+                collect_geometry(self.solids.iter().enumerate().map(|(index, solid)| {
+                    if let Some(certificate) = proofs[index].take_family(
+                        |certificate| &mut certificate.sphere_pair,
                         solid.voids.is_empty(),
                     ) {
                         Ok(certificate)
@@ -850,18 +846,12 @@ impl ArenaModelBuilder {
                     } else {
                         Ok(None)
                     }
-                })
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|error| ValidationReport {
-                    errors: vec![error],
-                })?;
-            let certified_cone_frustums = self
-                .solids
-                .iter()
-                .enumerate()
-                .map(|(index, solid)| {
-                    if let Some(certificate) = self.solid_certificates[index].reuse(
-                        |certificate| &certificate.cone_frustum,
+                }))
+                .map_err(single_validation_error)?;
+            let certified_cone_frustums =
+                collect_geometry(self.solids.iter().enumerate().map(|(index, solid)| {
+                    if let Some(certificate) = proofs[index].take_family(
+                        |certificate| &mut certificate.cone_frustum,
                         solid.voids.is_empty(),
                     ) {
                         Ok(certificate)
@@ -870,18 +860,12 @@ impl ArenaModelBuilder {
                     } else {
                         Ok(None)
                     }
-                })
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|error| ValidationReport {
-                    errors: vec![error],
-                })?;
-            let certified_tori = self
-                .solids
-                .iter()
-                .enumerate()
-                .map(|(index, solid)| {
-                    if let Some(certificate) = self.solid_certificates[index]
-                        .reuse(|certificate| &certificate.torus, solid.voids.is_empty())
+                }))
+                .map_err(single_validation_error)?;
+            let certified_tori =
+                collect_geometry(self.solids.iter().enumerate().map(|(index, solid)| {
+                    if let Some(certificate) = proofs[index]
+                        .take_family(|certificate| &mut certificate.torus, solid.voids.is_empty())
                     {
                         Ok(certificate)
                     } else if solid.voids.is_empty() {
@@ -889,34 +873,22 @@ impl ArenaModelBuilder {
                     } else {
                         Ok(None)
                     }
-                })
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|error| ValidationReport {
-                    errors: vec![error],
-                })?;
-            let certified_revolutions = self
-                .solids
-                .iter()
-                .enumerate()
-                .map(|(index, solid)| {
-                    if let Some(certificate) = self.solid_certificates[index].reuse(
-                        |certificate| &certificate.revolution,
+                }))
+                .map_err(single_validation_error)?;
+            let certified_revolutions =
+                collect_geometry(self.solids.iter().enumerate().map(|(index, solid)| {
+                    if let Some(certificate) = proofs[index].take_family(
+                        |certificate| &mut certificate.revolution,
                         solid.voids.is_empty(),
                     ) {
                         Ok(certificate)
                     } else {
                         self.certified_revolution_solid(solid)
                     }
-                })
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|error| ValidationReport {
-                    errors: vec![error],
-                })?;
-            let certified_axial_shells = self
-                .solids
-                .iter()
-                .enumerate()
-                .map(|(index, solid)| {
+                }))
+                .map_err(single_validation_error)?;
+            let certified_axial_shells =
+                collect_geometry(self.solids.iter().enumerate().map(|(index, solid)| {
                     let eligible = solid.voids.is_empty()
                         && certified_prisms[index].is_none()
                         && certified_cylinders[index].is_none()
@@ -928,7 +900,7 @@ impl ArenaModelBuilder {
                         && certified_tori[index].is_none()
                         && certified_revolutions[index].is_none();
                     if let Some(certificate) =
-                        self.solid_certificates[index].reuse(|proof| &proof.axial, eligible)
+                        proofs[index].take_family(|proof| &mut proof.axial, eligible)
                     {
                         Ok(certificate)
                     } else if eligible {
@@ -936,16 +908,10 @@ impl ArenaModelBuilder {
                     } else {
                         Ok(None)
                     }
-                })
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|error| ValidationReport {
-                    errors: vec![error],
-                })?;
-            let certified_tensor_graphs = self
-                .solids
-                .iter()
-                .enumerate()
-                .map(|(index, solid)| {
+                }))
+                .map_err(single_validation_error)?;
+            let certified_tensor_graphs =
+                collect_geometry(self.solids.iter().enumerate().map(|(index, solid)| {
                     let eligible = solid.voids.is_empty()
                         && certified_prisms[index].is_none()
                         && certified_cylinders[index].is_none()
@@ -958,7 +924,7 @@ impl ArenaModelBuilder {
                         && certified_revolutions[index].is_none()
                         && certified_axial_shells[index].is_none();
                     if let Some(certificate) =
-                        self.solid_certificates[index].reuse(|proof| &proof.tensor_graph, eligible)
+                        proofs[index].take_family(|proof| &mut proof.tensor_graph, eligible)
                     {
                         Ok(certificate)
                     } else if eligible {
@@ -966,11 +932,9 @@ impl ArenaModelBuilder {
                     } else {
                         Ok(None)
                     }
-                })
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|error| ValidationReport {
-                    errors: vec![error],
-                })?;
+                }))
+                .map_err(single_validation_error)?;
+            drop(proofs);
             Ok(ArenaModel {
                 data: Arc::new(ModelData {
                     vertices: self.vertices,
@@ -985,11 +949,14 @@ impl ArenaModelBuilder {
                     solids: self.solids,
                     vertex_edges: self.vertex_edges,
                     edge_uses_by_edge: self.edge_uses_by_edge,
-                    edge_use_wire: self.edge_use_wire.into_iter().flatten().collect(),
-                    wire_face: self.wire_face.into_iter().flatten().collect(),
-                    face_shell: self.face_shell.into_iter().flatten().collect(),
+                    edge_use_wire: commit_owners(self.edge_use_wire)?,
+                    wire_face: commit_owners(self.wire_face)?,
+                    face_shell: commit_owners(self.face_shell)?,
                     shell_solid: self.shell_solid,
-                    solid_certificates_valid: vec![true; certified_cylinders.len()],
+                    solid_certificates_valid: commit_table(std::iter::repeat_n(
+                        true,
+                        certified_cylinders.len(),
+                    ))?,
                     certified_cylinders,
                     certified_spheres,
                     certified_sphere_pairs,
@@ -1002,7 +969,7 @@ impl ArenaModelBuilder {
                     certified_axial_shells,
                     certified_tensor_graphs,
                     bounds: OnceLock::new(),
-                    face_contours: (0..face_count).map(|_| OnceLock::new()).collect(),
+                    face_contours: commit_table((0..face_count).map(|_| OnceLock::new()))?,
                 }),
             })
         })

@@ -60,9 +60,10 @@ construction_key!(SolidKey, SolidId, Solid);
 ///
 /// Foreign keys are rejected before any staging mutation. Finishing consumes
 /// the builder and publishes an immutable model after complete validation.
-/// When resolving a slice of construction keys, a refused ID buffer
-/// reports numeric exhaustion through [`BuildError::Geometry`] before
-/// any ownership changes.
+/// A refused buffer for resolved keys, face or shell ownership,
+/// solid records or their proofs reports numeric exhaustion through
+/// [`BuildError::Geometry`] before any ownership changes. These
+/// reservations do not bound the total memory used by validation.
 #[derive(Debug)]
 pub struct ModelBuilder {
     /// Mutable arenas and validation state used to stage geometry and topology.
@@ -259,8 +260,10 @@ impl ModelBuilder {
             })
     }
     /// Claim a nonempty set of distinct, unowned faces connected through
-    /// shared edges. A single face suffices. Shells may remain open sheets
-    /// until submitted for volume validation with [`Self::solid`].
+    /// shared edges. A single face suffices. Paths through excluded faces
+    /// and contacts at vertices alone cannot join components. A sheet can
+    /// have more than two uses of an edge. [`Self::solid`] requires two
+    /// opposite uses in the shell and checks the vertex links as well.
     pub fn shell(&mut self, faces: &[FaceKey]) -> Result<ShellKey, BuildError> {
         let faces = self.resolve_keys(faces)?;
         self.inner.shell(faces).map(|id| ShellKey {
@@ -303,8 +306,10 @@ impl ModelBuilder {
         })
     }
     /// Finish global ownership checks and publish the staged records with their
-    /// validated geometry. Unowned edge uses, wires or faces appear in the
-    /// validation report. On success this builder’s keys resolve in the model.
+    /// validated geometry. The report identifies unowned edge uses, wires
+    /// and faces. A refused proof, owner or cache table aborts publication
+    /// with a storage error. Only success binds this builder's keys to the
+    /// model. A failed finish consumes the builder and leaves its keys unbound.
     pub fn finish(self) -> Result<Model, ValidationReport> {
         let inner = self.inner.finish()?;
         self.scope.publish(&inner);
@@ -340,4 +345,54 @@ fn transfer_key_storage_retry() {
         ))
     ));
     assert_eq!(run().unwrap(), [b.id, a.id, b.id]);
+}
+
+/// Fail on the last face-cache table after constructing a complete ball.
+/// Only the retry's keys may resolve in the separately published revision.
+#[cfg(test)]
+#[test]
+fn builder_commit_scope_retry() {
+    let stage = || {
+        let mut builder = ModelBuilder::new();
+        let surface = builder
+            .surface(
+                crate::Surface::sphere(
+                    crate::Point3::origin(),
+                    crate::Vector3::x(),
+                    crate::Vector3::y(),
+                    crate::Vector3::z(),
+                    3.into(),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        let face = builder.whole_face(&surface, Orientation::Forward).unwrap();
+        let shell = builder.shell(&[face]).unwrap();
+        let solid = builder.solid(&shell, &[]).unwrap();
+        (builder, solid)
+    };
+    let (builder, key) = stage();
+    let report = crate::reservation::with_refused_reservation::<
+        std::sync::OnceLock<Vec<hypercurve::Contour2>>,
+        _,
+    >(0, || builder.finish())
+    .unwrap_err();
+    assert_eq!(
+        report.errors(),
+        &[BuildError::Geometry(crate::GeometryError::Numeric(
+            hyperreal::Problem::Exhausted
+        ))]
+    );
+    let (builder, retry) = stage();
+    let model = builder.finish().unwrap();
+    assert_eq!(
+        model.solid(&key).unwrap_err(),
+        GeometryReferenceError::ForeignModel {
+            kind: EntityKind::Solid
+        }
+    );
+    assert_eq!(
+        model.solid(&retry).unwrap().volume().unwrap(),
+        crate::Real::from(36) * crate::Real::pi()
+    );
 }

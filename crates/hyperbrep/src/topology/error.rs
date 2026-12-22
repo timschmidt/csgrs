@@ -711,8 +711,9 @@ impl From<GeometryError> for BuildError {
 }
 
 /// Blockers reported by one failed validation pass. Finishing a builder groups
-/// orphan uses, wires and faces in arena order. A failed record replay or
-/// solid-certificate check can stop the pass at its first error.
+/// orphan uses, wires and faces in arena order. If that list cannot grow,
+/// the storage error replaces its incomplete prefix. A failed replay,
+/// proof check or final table reservation can stop at the first error.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ValidationReport {
     /// Typed findings in the order the failing pass reported them.

@@ -534,3 +534,283 @@ fn transfer_disjoint_union_dispatch() {
         .unwrap();
     }
 }
+
+/// Require exact exhaustion on the selected growth attempt. The caller
+/// checks ownership separately before retrying on the same builder.
+#[track_caller]
+fn refuse_slot<T, R: std::fmt::Debug>(run: impl FnOnce() -> Result<R, BuildError>) {
+    assert_eq!(
+        crate::reservation::with_refused_reservation::<T, _>(0, run).unwrap_err(),
+        BuildError::Geometry(GeometryError::Numeric(hyperreal::Problem::Exhausted))
+    );
+}
+
+/// Rebuild the last face on its actual trim. Neither an absent face
+/// slot nor a missing shell back-reference may claim the loop.
+#[test]
+fn builder_trimmed_face_storage_retry() {
+    let (source, _) = construction::cuboid(point(0, 0, 0), point(2, 3, 4)).unwrap();
+    let mut builder = ArenaModelBuilder::new();
+    source.append_to_builder(&mut builder).unwrap();
+    let face = builder.faces.pop().unwrap();
+    let owner = builder.face_shell.pop().unwrap();
+    let outer = face.outer().unwrap();
+    builder.wire_face[outer.index()] = None;
+    builder.faces.shrink_to_fit();
+    builder.face_shell.shrink_to_fit();
+    let mut run = || builder.face(face.surface, face.orientation, outer, Vec::new());
+    refuse_slot::<Face, _>(&mut run);
+    refuse_slot::<Option<ShellId>, _>(&mut run);
+    assert!(builder.wire_face[outer.index()].is_none());
+    assert_eq!((builder.faces.len(), builder.face_shell.len()), (5, 5));
+    let rebuilt = builder
+        .face(face.surface, face.orientation, outer, Vec::new())
+        .unwrap();
+    assert_eq!(rebuilt.index(), 5);
+    assert_eq!(builder.wire_face[outer.index()], Some(rebuilt));
+    builder.face_shell[rebuilt.index()] = owner;
+    assert_eq!(
+        builder.finish().unwrap().to_json().unwrap(),
+        source.to_json().unwrap()
+    );
+}
+
+/// Whole spherical supports have no wires. Still publish a face and
+/// its reverse link together, then keep the sheet free of any solid.
+#[test]
+fn builder_whole_face_storage_retry() {
+    let mut builder = ArenaModelBuilder::new();
+    let surface = builder
+        .surface(
+            Surface::sphere(
+                Point3::origin(),
+                Vector3::x(),
+                Vector3::y(),
+                Vector3::z(),
+                3.into(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let mut run = || builder.whole_face(surface, Orientation::Forward);
+    refuse_slot::<Face, _>(&mut run);
+    refuse_slot::<Option<ShellId>, _>(&mut run);
+    assert!(builder.faces.is_empty() && builder.face_shell.is_empty());
+    let face = builder.whole_face(surface, Orientation::Forward).unwrap();
+    assert_eq!(face.index(), 0);
+    builder.shell(vec![face]).unwrap();
+    assert_eq!(builder.finish().unwrap().data.shell_solid, [None]);
+}
+
+/// Re-admit a connected box after refusing the duplicate set, search
+/// frontier and both shell slots. Preserve the original face order.
+#[test]
+fn builder_shell_storage_retry() {
+    let (source, _) = construction::cuboid(point(0, 0, 0), point(2, 3, 4)).unwrap();
+    let mut builder = ArenaModelBuilder::new();
+    source.append_to_builder(&mut builder).unwrap();
+    let faces = builder.shells.pop().unwrap().faces;
+    let owner = builder.shell_solid.pop().unwrap();
+    builder.shells.shrink_to_fit();
+    builder.shell_solid.shrink_to_fit();
+    builder.face_shell.fill(None);
+    let mut run = || builder.shell(faces.clone());
+    for skip in 0..2 {
+        assert_eq!(
+            crate::reservation::with_refused_reservation::<FaceId, _>(skip, &mut run),
+            Err(BuildError::Geometry(GeometryError::Numeric(
+                hyperreal::Problem::Exhausted
+            )))
+        );
+    }
+    refuse_slot::<Shell, _>(&mut run);
+    refuse_slot::<Option<SolidId>, _>(&mut run);
+    assert!(builder.shells.is_empty() && builder.shell_solid.is_empty());
+    assert!(builder.face_shell.iter().all(Option::is_none));
+    let shell = builder.shell(faces).unwrap();
+    assert_eq!(shell.index(), 0);
+    builder.shell_solid[0] = owner;
+    assert_eq!(
+        builder.finish().unwrap().to_json().unwrap(),
+        source.to_json().unwrap()
+    );
+}
+
+/// A failed proof slot must leave both concentric boundaries unowned.
+/// Admitted and transferred cavity evidence should move into the
+/// immutable model without allocating a second list of sphere voids.
+#[test]
+fn builder_solid_storage_retry() {
+    let mut builder = ArenaModelBuilder::new();
+    let outer = sphere_shell(&mut builder, Point3::origin(), 5, Orientation::Forward);
+    let void = sphere_shell(&mut builder, Point3::origin(), 1, Orientation::Reversed);
+    let mut run = || builder.solid(outer, vec![void]);
+    refuse_slot::<ShellId, _>(&mut run);
+    refuse_slot::<Solid, _>(&mut run);
+    refuse_slot::<BuilderSolidCertificates, _>(&mut run);
+    assert!(builder.solids.is_empty() && builder.solid_certificates.is_empty());
+    assert_eq!(builder.shell_solid, [None, None]);
+    let id = builder.solid(outer, vec![void]).unwrap();
+    assert_eq!(id.index(), 0);
+    for transfer in [false, true] {
+        let staged = match &builder.solid_certificates[0] {
+            BuilderSolidCertificates::Admitted(proof) => {
+                assert!(!transfer);
+                proof
+            }
+            BuilderSolidCertificates::Transferred(proof) => {
+                assert!(transfer);
+                proof
+            }
+        };
+        let cavities = &staged.sphere.as_ref().unwrap().voids;
+        assert_eq!(cavities.len(), 1);
+        let storage = cavities.as_ptr();
+        let model = builder.finish().unwrap();
+        assert_eq!(
+            model.data.certified_spheres[0]
+                .as_ref()
+                .unwrap()
+                .voids
+                .as_ptr(),
+            storage
+        );
+        assert_eq!(model.data.shell_solid, [Some(id), Some(id)]);
+        exact(
+            model.solid_volume(id).unwrap(),
+            (Real::from(496) * Real::pi() / Real::from(3)).unwrap(),
+        );
+        builder = ArenaModelBuilder::new();
+        if !transfer {
+            model.append_to_builder(&mut builder).unwrap();
+        }
+    }
+}
+
+/// Deny a final table after admission. Recreate the consumed builder
+/// from the immutable source and check the full report and replay.
+#[test]
+fn builder_commit_storage_retry() {
+    let (model, id) = construction::cuboid(point(0, 0, 0), point(2, 3, 4)).unwrap();
+    let original = model.to_json().unwrap();
+    let stage = || {
+        let mut builder = ArenaModelBuilder::new();
+        model.append_to_builder(&mut builder).unwrap();
+        builder
+    };
+    /// Stage before injecting a refusal so only commit allocations can consume it.
+    fn refuse<T>(builder: ArenaModelBuilder) {
+        let result = crate::reservation::with_refused_reservation::<T, _>(0, || builder.finish());
+        assert_eq!(
+            result.unwrap_err().errors(),
+            &[BuildError::Geometry(GeometryError::Numeric(
+                hyperreal::Problem::Exhausted
+            ))]
+        );
+    }
+    refuse::<Option<CertifiedPrismShell>>(stage());
+    refuse::<Option<CertifiedTensorGraphShell>>(stage());
+    refuse::<WireId>(stage());
+    refuse::<FaceId>(stage());
+    refuse::<ShellId>(stage());
+    refuse::<bool>(stage());
+    refuse::<OnceLock<Vec<Contour2>>>(stage());
+    let committed = stage().finish().unwrap();
+    exact(committed.solid_volume(id).unwrap(), 24.into());
+    assert_eq!(committed.to_json().unwrap(), original);
+}
+
+/// A candidate cannot reach the opposite face of a box through
+/// excluded walls. Coincident copies with distinct uses of the same
+/// spatial edges are connected sheets, even at high edge valence.
+#[test]
+fn builder_sheet_connectivity_scope() {
+    let (source, _) = construction::cuboid(point(0, 0, 0), point(2, 3, 4)).unwrap();
+    let mut builder = ArenaModelBuilder::new();
+    source.append_to_builder(&mut builder).unwrap();
+    builder.solids.clear();
+    builder.solid_certificates.clear();
+    builder.shell_solid.clear();
+    let faces = builder.shells.pop().unwrap().faces;
+    builder.face_shell.fill(None);
+    let first = faces[0];
+    let face = builder.face_ref(first).unwrap().clone();
+    let wire = face.outer().unwrap();
+    let uses = builder.wire_ref(wire).unwrap().edge_uses.clone();
+    let opposite = *faces
+        .iter()
+        .find(|&&id| {
+            let other = builder.face_ref(id).unwrap().outer().unwrap();
+            builder.wire_ref(other).unwrap().edge_uses.iter().all(|id| {
+                let edge = builder.edge_use_ref(*id).unwrap().edge;
+                uses.iter()
+                    .all(|id| builder.edge_use_ref(*id).unwrap().edge != edge)
+            })
+        })
+        .unwrap();
+    let mut copies = vec![first];
+    for _ in 0..64 {
+        let ids = uses
+            .iter()
+            .map(|id| {
+                let usage = builder.edge_use_ref(*id).unwrap().clone();
+                builder
+                    .edge_use(
+                        usage.edge,
+                        usage.direction,
+                        usage.pcurve,
+                        usage.parameter_correspondence,
+                    )
+                    .unwrap()
+            })
+            .collect();
+        let copy = builder.wire(ids).unwrap();
+        copies.push(
+            builder
+                .face(face.surface, face.orientation, copy, Vec::new())
+                .unwrap(),
+        );
+    }
+    assert_eq!(
+        builder.shell(vec![first, opposite]),
+        Err(BuildError::DisconnectedShell)
+    );
+    assert_eq!(
+        builder.shell(vec![first, first]),
+        Err(BuildError::DuplicateFace(first))
+    );
+    assert!(builder.face_shell.iter().all(Option::is_none));
+    let sheet = builder.shell(copies.clone()).unwrap();
+    for &single in &faces[1..] {
+        builder.shell(vec![single]).unwrap();
+    }
+    let model = builder.finish().unwrap();
+    assert_eq!(model.data.shells[sheet.index()].faces, copies);
+    let archive = model.to_json().unwrap();
+    let replayed = crate::ImportedModel::from_json(&archive, &crate::ArchiveLimits::default())
+        .unwrap()
+        .validate()
+        .unwrap();
+    assert_eq!(replayed.data.shells[sheet.index()].faces, copies);
+    assert_eq!(replayed.to_json().unwrap(), archive);
+}
+
+/// A refused vertex fan must prevent closed-shell admission without
+/// claiming the otherwise valid shell. Retry from the same incidence.
+#[test]
+fn builder_manifold_storage_retry() {
+    let (model, _) = construction::cuboid(point(0, 0, 0), point(2, 3, 4)).unwrap();
+    let mut builder = ArenaModelBuilder::new();
+    model.append_to_builder(&mut builder).unwrap();
+    builder.solid_certificates.clear();
+    let solid = builder.solids.pop().unwrap();
+    builder.shell_solid.fill(None);
+    refuse_slot::<(VertexId, (EdgeUseId, usize)), _>(|| builder.solid(solid.outer, Vec::new()));
+    assert!(builder.solids.is_empty() && builder.solid_certificates.is_empty());
+    assert_eq!(builder.shell_solid, [None]);
+    let id = builder.solid(solid.outer, Vec::new()).unwrap();
+    exact(
+        builder.finish().unwrap().solid_volume(id).unwrap(),
+        24.into(),
+    );
+}

@@ -1,48 +1,56 @@
 //! Shell connectivity, manifold incidence, material orientation and strict cavity nesting.
 
+use crate::reservation::{geometry_entry, reserved_geometry_buffer};
 use crate::topology::*;
 
 impl ArenaModelBuilder {
-    /// Traverse the nonempty, duplicate-free face set through shared edge IDs.
-    /// A single boundaryless face is connected. Mere vertex contact or geometric
-    /// coincidence cannot join two components. Lookup failures propagate.
+    /// Search the distinct candidate faces through the builder's reverse
+    /// incidence. Start at `first` with the nonempty set of other faces.
+    /// Remove each face when scheduled. After popping the start, the
+    /// frontier needs at most one slot per remaining face. Unbound uses
+    /// and faces outside this shell cannot connect two candidates.
+    ///
+    /// Inspect each edge with more than two uses only once, even when a
+    /// sheet revisits it. This bounds work by face incidences plus the
+    /// uses of touched edges, including uses outside the candidate set.
     pub(in crate::topology) fn faces_connected(
         &self,
-        faces: &[FaceId],
+        first: FaceId,
+        mut remaining: HashSet<FaceId>,
     ) -> Result<bool, BuildError> {
-        if faces.len() == 1 {
-            return Ok(true);
-        }
-        let face_set = faces.iter().copied().collect::<HashSet<_>>();
-        let mut edge_faces: HashMap<EdgeId, Vec<FaceId>> = HashMap::new();
-        for face_id in faces {
-            let face = self.face_ref(*face_id)?;
-            for wire_id in face.boundary_wires() {
-                for edge_use_id in &self.wire_ref(*wire_id)?.edge_uses {
-                    let edge = self.edge_use_ref(*edge_use_id)?.edge;
-                    edge_faces.entry(edge).or_default().push(*face_id);
-                }
-            }
-        }
-        let mut visited = HashSet::new();
-        let mut queue = VecDeque::from([faces[0]]);
-        while let Some(face) = queue.pop_front() {
-            if !visited.insert(face) {
-                continue;
-            }
-            let record = self.face_ref(face)?;
-            for wire_id in record.boundary_wires() {
-                for edge_use_id in &self.wire_ref(*wire_id)?.edge_uses {
-                    let edge = self.edge_use_ref(*edge_use_id)?.edge;
-                    for neighbor in edge_faces.get(&edge).into_iter().flatten() {
-                        if face_set.contains(neighbor) && !visited.contains(neighbor) {
-                            queue.push_back(*neighbor);
+        let mut frontier = reserved_geometry_buffer(remaining.len())?;
+        let mut expanded = HashSet::new();
+        frontier.push(first);
+        while let Some(face) = frontier.pop() {
+            for wire in self.face_ref(face)?.boundary_wires() {
+                for &id in &self.wire_ref(*wire)?.edge_uses {
+                    let edge = self.edge_use_ref(id)?.edge;
+                    let uses = &self.edge_uses_by_edge[edge.index()];
+                    if uses.len() > 2 {
+                        if expanded.contains(&edge) {
+                            continue;
+                        }
+                        expanded
+                            .try_reserve(1)
+                            .map_err(|_| GeometryError::Numeric(hyperreal::Problem::Exhausted))?;
+                        expanded.insert(edge);
+                    }
+                    for &other in uses {
+                        if other != id
+                            && let Some(wire) = self.edge_use_wire[other.index()]
+                            && let Some(neighbor) = self.wire_face[wire.index()]
+                            && remaining.remove(&neighbor)
+                        {
+                            if remaining.is_empty() {
+                                return Ok(true);
+                            }
+                            frontier.push(neighbor);
                         }
                     }
                 }
             }
         }
-        Ok(visited.len() == faces.len())
+        Ok(false)
     }
 
     /// Require opposite edge pairs and one circular link per incident vertex.
@@ -74,11 +82,11 @@ impl ArenaModelBuilder {
                 let uses = &self.wire_ref(*wire)?.edge_uses;
                 for (i, &id) in uses.iter().enumerate() {
                     let usage = self.edge_use_ref(id)?;
-                    let corners = edges.entry(usage.edge).or_default();
+                    let corners = geometry_entry(&mut edges, usage.edge)?.or_default();
                     corners.count += 1;
                     corners.next[usage.direction as usize] = Some(uses[(i + 1) % uses.len()]);
                     let (start, _) = self.directed_vertices(id)?;
-                    vertices.entry(start).or_insert((id, 0)).1 += 1;
+                    geometry_entry(&mut vertices, start)?.or_insert((id, 0)).1 += 1;
                 }
             }
         }

@@ -26,6 +26,26 @@ pub(crate) fn reserved_geometry_set<T: Eq + std::hash::Hash>(
     Ok(set)
 }
 
+/// Look up an incidence record, reserving room before a new key
+/// can grow the table. At capacity an existing entry still needs no
+/// allocation. The minimum layout covers entries, excluding buckets.
+pub(crate) fn geometry_entry<K: Eq + std::hash::Hash, V>(
+    table: &mut std::collections::HashMap<K, V>,
+    key: K,
+) -> GeometryResult<std::collections::hash_map::Entry<'_, K, V>> {
+    if table.len() == table.capacity() && !table.contains_key(&key) {
+        let count = table
+            .len()
+            .checked_add(1)
+            .ok_or(GeometryError::Numeric(hyperreal::Problem::OutOfRange))?;
+        check_layout::<(K, V)>(count)?;
+        table
+            .try_reserve(1)
+            .map_err(|_| GeometryError::Numeric(hyperreal::Problem::Exhausted))?;
+    }
+    Ok(table.entry(key))
+}
+
 /// Collect in traversal order, dropping the partial array on failure.
 /// Read the first result before reserving so an immediately unsupported
 /// representation needs no buffer. Reserve the iterator's lower bound

@@ -1125,9 +1125,10 @@ fn bridge_record_reservation_retry() {
     check(with_refused_reservation::<Curve3, _>(2, run).unwrap_err());
     check(with_refused_reservation::<ArenaSurfaceCurveFaceSplit, _>(2, run).unwrap_err());
     check(with_refused_reservation::<(ArenaModel, ArenaModel), _>(2, run).unwrap_err());
-    // Shell replay precedes the final face list.
-    check_replay_refusals::<FaceId, _>(&model, 0..7, run);
-    check(with_refused_reservation::<FaceId, _>(7, run).unwrap_err());
+    // Six subdivisions copy shell members and commit wire owners.
+    // The two-face replay also reserves its duplicate set and frontier.
+    check_replay_refusals::<FaceId, _>(&model, 0..16, run);
+    check(with_refused_reservation::<FaceId, _>(16, run).unwrap_err());
     let (cut, result) = run().unwrap();
     let json = cut.to_json().unwrap();
     assert_eq!(result.traces.len(), 3);
@@ -1541,11 +1542,11 @@ fn crossing_trace_storage_retry() {
     ];
     let run =
         || model.split_face_by_surface_curves(face, &pieces, SurfaceIntersectionOperand::First);
-    // The initial face list grows after three shell replays.
-    check_replay_refusals::<FaceId, _>(&model, 1..4, run);
+    // Two single-face replays and one connected pair precede list growth.
+    check_replay_refusals::<FaceId, _>(&model, 1..9, run);
     for failure in [
         with_refused_reservation::<Parameter, _>(2, run),
-        with_refused_reservation::<FaceId, _>(4, run),
+        with_refused_reservation::<FaceId, _>(9, run),
         with_refused_reservation::<ArenaSurfaceCurveFaceSplit, _>(1, run),
     ] {
         assert_eq!(
@@ -1677,8 +1678,8 @@ fn planar_crossing_storage_retry() {
     };
     check(with_refused_reservation::<OrderedFaceSplitTrace, _>(0, run).unwrap_err());
     check(with_refused_reservation::<FaceId, _>(0, run).unwrap_err());
-    check_replay_refusals::<FaceId, _>(&model, 1..4, run);
-    check(with_refused_reservation::<FaceId, _>(4, run).unwrap_err());
+    check_replay_refusals::<FaceId, _>(&model, 1..9, run);
+    check(with_refused_reservation::<FaceId, _>(9, run).unwrap_err());
     check(with_refused_reservation::<(usize, LineSeg2), _>(0, run).unwrap_err());
     check(with_refused_reservation::<ArenaFaceTracePartition, _>(0, run).unwrap_err());
     check(with_refused_reservation::<Curve3, _>(1, run).unwrap_err());

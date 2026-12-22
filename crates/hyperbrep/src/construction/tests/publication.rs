@@ -88,8 +88,20 @@ fn publication_singleton_retry() {
         ball.bodies().next().unwrap().volume().unwrap(),
         r(36) * Real::pi()
     );
-    for skip in 0..2 {
-        let sheet = retry::<FaceId, _>(skip, || builder::rational_bezier_patch(net(0), weights(1)));
+    // Shell membership, final wire owners and public selection all store face IDs.
+    let run = || builder::rational_bezier_patch(net(0), weights(1));
+    let Err(ConstructionError::Validation(report)) = with_refused_reservation::<FaceId, _>(1, run)
+    else {
+        panic!("wire owners must fail during model validation");
+    };
+    assert_eq!(
+        report.errors(),
+        &[BuildError::Geometry(GeometryError::Numeric(
+            hyperreal::Problem::Exhausted
+        ))]
+    );
+    for skip in [0, 2] {
+        let sheet = retry::<FaceId, _>(skip, run);
         assert_eq!(sheet.faces().next().unwrap().area().unwrap(), r(6));
     }
     assert!(matches!(
@@ -264,7 +276,7 @@ fn publication_boundary_retry() {
 }
 
 /// Pin the parent comparison and scalar construction paths and native
-/// bytes on warmed singleton, batch, stitching and transform calls.
+/// bytes on warmed construction, transfer, replay and transform calls.
 #[cfg(feature = "dispatch-trace")]
 #[test]
 fn publication_dispatch() {
@@ -332,6 +344,50 @@ fn publication_dispatch() {
                 67,
             );
             check(&|| builder::sphere(r(3)).unwrap().into_model(), 8, 1, 14, 4);
+            let cavity = || {
+                builder::sphere_with_voids(
+                    r(5),
+                    &[SphereVoid {
+                        center: Point3::origin(),
+                        radius: r(1),
+                    }],
+                )
+                .unwrap()
+                .into_model()
+            };
+            check(&cavity, 18, 2, 32, 9);
+            let archive = cavity().to_json().unwrap();
+            check(
+                &|| {
+                    crate::RawModel::from_json(&archive, &crate::ArchiveLimits::default())
+                        .unwrap()
+                        .validate()
+                        .unwrap()
+                },
+                18,
+                2,
+                14,
+                2,
+            );
+            // All 65 sheet faces share the same four spatial edges.
+            check(
+                &|| {
+                    builder::tensor_patch_shell(
+                        (0..65)
+                            .map(|_| TensorPatch::RationalBezier {
+                                control_points: net(0),
+                                weights: weights(1),
+                            })
+                            .collect(),
+                    )
+                    .unwrap()
+                    .into_model()
+                },
+                22539,
+                0,
+                23985,
+                8905,
+            );
         })
         .certified()
         .unwrap();

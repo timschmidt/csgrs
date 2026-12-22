@@ -14,6 +14,60 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Topology builder ownership and proof tables (22 December 2026)
+
+Keep [checked topology admission and commit](rustdoc-audit.md#topology-builder-ownership-and-proof-tables-22-december-2026).
+Reserve the record and its ownership or proof slot before claiming
+children. Reuse the face duplicate set during connectivity checks.
+Move each reusable proof into its final slot. Allocate one slot per
+solid for each family and one owner per use, wire and face.
+
+Savings below compare the first two completed calls with `787af3960`
+on x86-64 Linux. Each row agreed under both policies. The probes
+measure requested heap bytes with the complete model live. Peak
+and retained growth exclude stack, allocator overhead and RSS.
+
+| Fixture | Fewer requests | Fewer requested bytes | Lower peak bytes | Fewer retained bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Sphere | 4 | 18,164 | 19,097 | 18,084 |
+| Hollow sphere, construction or replay | 8 | 18,368 | 19,321 | 18,080 |
+| Two extrusions | 78 | 15,776 | 13,058 | 12,144 |
+| Two stitched NURBS patches | 17 | 732 | 40 | 16 |
+| 65 coincident sheet faces | 193 | 144,636 | 40 | 1,512 |
+| Clipped box difference | 272 | 43,576 | 22,362 | 6,360 |
+| Retained graph partition | 184 | 82,496 | 18,128 | 36,160 |
+
+All ten development probes shrank, by 824 to 19,968 bytes.
+Shipped size remains unmeasured. Native models, trim records and
+warmed dispatch traces matched. The sheet benchmark includes all
+65 faces sharing four edges. During concurrent builds its warm
+medians rose 8.41% and 46.09% over 16 alternating process pairs.
+With 24 pairs after compilation they fell 7.06% and 7.18% on CPU 18.
+Without the allocation wrapper on CPU 19 they fell 9.26% and 9.35%.
+The uninstrumented single Bézier timings ranged from 6.05% faster
+to 7.23% slower. Repeat on isolated cores before claiming speedups.
+
+For translation of 2, 8 and 32 disjoint prisms, compared one selected
+body, all selected bodies and the backing model alone. Each selection
+added exactly one allocation of four bytes per selected ID to the same
+model transform. Under strict policy the 32-prism medians across 33
+warm calls were 2.299, 2.297 and 2.293 ms respectively. The one-body
+case still transported all 32 prisms. Verified each selected index,
+volume and three point locations, and matched native model bytes across
+the three calls. The cost comparison held under both policies and
+on both revisions. It does not explain the earlier timing difference
+between versions of the two-prism fixture.
+
+The 64 kernel workloads retained their checksums and all nine
+similarity workloads retained their receipts. Median kernel timing
+changes were +19.76% during compilation, −0.62% when paired across
+CPUs 17 and 18, and +1.32% with cores exchanged. Six alternating
+pairs on CPU 17 gave median changes of +0.21% for the cuboid,
+−4.97% for the cylinder, −10.02% for the sphere, −2.95% for the
+frustum and −3.66% for the torus. The paired quartiles for the
+cuboid, cylinder and torus crossed zero. Keep separate timing of
+admission and queries open, particularly on these three primitives.
+
 ### Constructor selections and tensor boundaries (22 December 2026)
 
 Keep [checked body and sheet publication](rustdoc-audit.md#constructor-selections-and-tensor-boundaries-22-december-2026).

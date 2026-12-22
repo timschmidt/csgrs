@@ -52541,18 +52541,93 @@ Local evidence branch `rustdoc-constructor-selection-storage-20261222` at
 `70295fbac5f29876c5a94d04ec1792226d6891a5` retains `docs/evidence/2026-12-22-constructor-selection-storage`
 (162 files, 20,582,028 bytes, digest `9d1fbd57e0d7fcb8a55e048289a4adaa93c45708608e429d9a44ffc1b2c983f6`).
 
+## Topology builder ownership and proof tables (22 December 2026)
+
+At `787af3960`, checked P5, P6, P15, P18–P20, P35 and P36 for
+HyperBREP construction, transfer and replay of finite trimmed or
+whole faces, sheets, closed shells and solids with cavities. Five
+parent tests failed on missing reservations for the two face paths,
+shell staging, solid staging and final tables.
+
+Reviewed face admission through publication in
+`crates/hyperbrep/src/topology/builder.rs`. Check both record and
+owner slots before binding any loops or faces. Check the solid and
+proof slots before claiming the exterior and cavities. Failure can
+change spare capacity without consuming any new ID. Move the
+verified shell members and cavity list. Check duplicate holes and
+cavities in order without copying the whole boundary. Kept the
+coordinate-chart clearance test in
+`crates/hyperbrep/src/topology/validation/revolution.rs` after image
+validation. In `crates/hyperbrep/src/topology/validation/shell.rs`
+reuse the candidate set and the reverse incidence of edges, uses and
+wires. Only a candidate can enter the frontier. Expand a shared edge
+of valence above two once, including its uses outside the candidate
+set. Checked the growing edge-corner and vertex-fan maps through
+`crates/hyperbrep/src/reservation.rs`.
+
+Traced the eleven family slots in `crates/hyperbrep/src/topology/mod.rs`.
+A transferred absence is definitive for this commit. An admission
+can skip derivation only with eligible positive evidence. Move the
+proofs once in the original family order. Check the per-solid arrays,
+owner tables, validity flags and initially empty contour caches.
+In `crates/hyperbrep/src/topology/error.rs`, distinguish a complete
+orphan report from exhaustion while collecting its findings. The
+single-error report and shared header still need allocation. In
+`crates/hyperbrep/src/ownership/staging.rs`, follow generated keys
+through a failed final cache allocation and a new builder. The old
+keys remain foreign to its model.
+
+The ten new cases in `crates/hyperbrep/src/topology/builder_tests.rs`,
+`crates/hyperbrep/src/topology/tests/planar.rs` and the public staging
+module check retries, ownership, hole area, cavity volume, proof
+storage, diagnostics and connectivity. The 65-face sheet replays
+with all edge uses. Opposite box faces cannot connect through
+excluded walls. Extended `crates/hyperbrep/src/topology/edit/boundary/tests.rs`
+and `crates/hyperbrep/src/construction/tests/publication.rs` to check
+new intermediate replay failures and the original output failures
+separately. Added comparison and scalar constructor counts for hollow
+sphere construction, replay and the 65-face sheet under both policies.
+An optimized allocator probe refused 31 individual requests per
+policy on the sphere and NURBS sheet. All 62 failures preserved the
+expected error layer, immutable operands and successful retry bytes.
+See [costs and timing variability](feature-tradeoffs.md#topology-builder-ownership-and-proof-tables-22-december-2026).
+
+Passed 615 optimized and 238 focused debug unit tests, 70 without
+defaults, 89 on WASI, nine doctests and 81 downstream I/O tests.
+Passed all 738 distinct optimized integration tests across 87
+HyperBREP targets, including cold replay. Also passed 169 of those
+tests in debug mode. Excluded repeated child output from the totals.
+Formatting,
+Clippy with warnings denied, public and private Rustdoc with all
+features and without defaults, fields, HTML and links passed. Checked
+615 documented expanded tests and verified companion coverage of
+61 compiler equality checks absent from the private pages. Of 751
+declarations in eleven files, 733 have literal prose and 18 resolve
+to documented modules. Repository totals are 99,123 of 100,871
+literal declarations and all 1,245 block locals. Resolved 1,745
+modules to 1,441 files and verified three README inclusions. Complete
+workflows were waived. The repository-wide semantic review remains open.
+
+Local evidence branch `rustdoc-topology-builder-storage-20261222` at
+`da4fd94eb92a90e02767661cfcda485507e08526` retains `docs/evidence/2026-12-22-topology-builder-storage`
+(188 files, 23,914,151 bytes, digest `bc54e8c9501f0fe316e815d65ec3ec8719536a415aa8b08bdfc78516aeb00c5f`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
 Check private and generated bindings separately from the named item
 inventory.
-Check face, shell and solid staging, duplicate sets, proof copies
-and reverse incidence in
-`crates/hyperbrep/src/topology/builder.rs`. Review mixed line and curve
-scratch space and replay of sheets with many uses of one edge.
+Check allocation failures before vertex, curve, pcurve, surface,
+edge and directed-use insertion, including the reverse links at
+both endpoints in `crates/hyperbrep/src/topology/builder.rs`.
+Review mixed line and curve scratch space, proof copies from borrowed
+source models in `crates/hyperbrep/src/topology/transfer.rs` and
+construction-side shell lists. Check how a heavily shared edge affects
+many small shell queries over the same staging arena.
 Review infallible single-solid selection and cloning separately
-from fallible constructors. Measure subset transforms across larger
-models and isolate the small timing increase on two prisms. Separate
+from fallible constructors. Follow whole-model transform allocations
+in `crates/hyperbrep/src/topology/transform.rs`, including chart
+variants, selected points, proof transport and topology copies. Separate
 construction from measurement and classification for the cylinder,
 frustum and torus timings.
 Finish the line-by-line pass over embedded construction tests and

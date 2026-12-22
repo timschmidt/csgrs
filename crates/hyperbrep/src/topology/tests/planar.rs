@@ -336,3 +336,62 @@ fn planar_face_query_storage_retry() {
         assert_eq!(classify(x).unwrap(), Classification::Decided(expected));
     }
 }
+
+/// An unavailable duplicate set must leave both loops available. Reject
+/// the exterior reused as a hole and a repeated hole before admitting the
+/// original ordered pair with its exact area.
+#[test]
+fn builder_hole_set_retry() {
+    let (mut builder, id) = square_with_hole();
+    let face = builder.faces.pop().unwrap();
+    assert_eq!(builder.face_shell.pop(), Some(None));
+    builder.wire_face.fill(None);
+    let outer = face.outer().unwrap();
+    let inner = face.inner()[0];
+    let mut run = |holes| builder.face(face.surface(), face.orientation(), outer, holes);
+    exhausted(with_refused_reservation::<WireId, _>(0, || {
+        run(vec![inner])
+    }));
+    assert_eq!(run(vec![outer]), Err(BuildError::DuplicateWire(outer)));
+    assert_eq!(
+        run(vec![inner, inner]),
+        Err(BuildError::DuplicateWire(inner))
+    );
+    assert_eq!(builder.wire_face, [None, None]);
+    let retry = builder
+        .face(face.surface(), face.orientation(), outer, vec![inner])
+        .unwrap();
+    assert_eq!(retry, id);
+    assert_eq!(builder.wire_face, [Some(id), Some(id)]);
+    builder.shell(vec![id]).unwrap();
+    assert_eq!(builder.finish().unwrap().face_area(id).unwrap(), r(84));
+}
+
+/// If the orphan list cannot grow, report exhaustion alone. On replay
+/// all nine unclaimed wires precede the face missing its shell.
+#[test]
+fn builder_orphan_report_retry() {
+    let stage = || {
+        let (mut builder, face) = square_with_hole();
+        let mut expected = Vec::new();
+        for i in 1..=9 {
+            let wire = add_planar_wire(&mut builder, &[(0, 0), (i, 0), (0, i)]);
+            expected.push(BuildError::OrphanWire(wire));
+        }
+        expected.push(BuildError::OrphanFace(face));
+        (builder, expected)
+    };
+    for skip in 0..2 {
+        let (builder, _) = stage();
+        let report =
+            with_refused_reservation::<BuildError, _>(skip, || builder.finish()).unwrap_err();
+        assert_eq!(
+            report.errors(),
+            &[BuildError::Geometry(GeometryError::Numeric(
+                hyperreal::Problem::Exhausted
+            ))]
+        );
+    }
+    let (builder, expected) = stage();
+    assert_eq!(builder.finish().unwrap_err().into_errors(), expected);
+}
