@@ -1618,3 +1618,70 @@ fn refused_edge_reports_retry_and_replay_without_a_copy() {
         );
     }
 }
+
+/// The wide square's bottom edge is stretched to M = (2^63 − 1)^4.
+/// Its two live shoelace products give 4M + 16. The previous wide
+/// fallback reserved four slots for signs, factor pairs and denominator
+/// digits, even on this walk. Deny that layout across all four callers.
+#[test]
+fn wide_area_and_earcut_do_not_retain_a_product_table() {
+    use hyperlimit::{
+        Certainty, CoplanarProjection, Escalation, Point2, Point3, PredicateOutcome,
+        PredicatePolicy, Sign,
+    };
+    use hyperreal::{Rational, Real};
+    let wide = Rational::new(i64::MAX).powi(4.into()).unwrap();
+    let ring = [
+        Point2::new(0.into(), 0.into()),
+        Point2::new(Real::new(wide), 0.into()),
+        Point2::new(4.into(), 4.into()),
+        Point2::new(0.into(), 4.into()),
+    ];
+    let xyz = ring
+        .each_ref()
+        .map(|p| Point3::new(p.x.clone(), p.y.clone(), Real::zero()));
+    let table = std::alloc::Layout::array::<(Sign, [&Rational; 2], Vec<usize>)>(4).unwrap();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let areas = || {
+            [
+                hyperlimit::ring_area_sign(&ring, policy),
+                hyperlimit::indexed_ring_area_sign(&ring, &[3, 2, 1, 0], policy),
+                hyperlimit::projected_polygon_area2_sign(&xyz, CoplanarProjection::Xy, policy),
+            ]
+        };
+        let expected = [Sign::Positive, Sign::Negative, Sign::Positive]
+            .map(|sign| PredicateOutcome::decided(sign, Certainty::Exact, Escalation::Exact));
+        let (results, refused) = test_allocation::try_refuse(Some(table), 0, areas);
+        assert!(refused.is_none());
+        assert_eq!(results, expected);
+        #[cfg(feature = "dispatch-trace")]
+        {
+            use hyperreal::dispatch_trace as trace;
+            trace::reset();
+            assert_eq!(trace::with_recording(areas), expected);
+            let rows = trace::take_trace();
+            assert_eq!(
+                rows.path_count(
+                    "rational",
+                    "product_sum_ordering_slice",
+                    "arbitrary-precision"
+                ),
+                3
+            );
+            assert_eq!(rows.path_count("rational_algorithm", "gcd", "binary-word"), 6);
+            assert_eq!(rows.layer_count("rational"), 3);
+            assert_eq!(rows.layer_count("rational_algorithm"), 6);
+        }
+        let context = hypertri::TriangulationContext::new(policy);
+        let triangulate = || hypertri::earcut_report(&context, &ring, &[]);
+        let expected = triangulate().unwrap();
+        assert_eq!(expected.value.triangles, [3, 0, 1, 1, 2, 3]);
+        assert_eq!(
+            expected.certainty,
+            hypertri::TriangulationCertainty::Certified
+        );
+        let (result, refused) = test_allocation::try_refuse(Some(table), 0, triangulate);
+        assert!(refused.is_none());
+        assert_eq!(result.unwrap(), expected);
+    }
+}

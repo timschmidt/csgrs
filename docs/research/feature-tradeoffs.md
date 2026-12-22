@@ -14,6 +14,62 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Wide rational product storage (22 December 2026)
+
+Keep the [running rational subtotals](rustdoc-audit.md#wide-rational-product-storage-22-december-2026).
+This removes the live product table and its allocation failure.
+An increasing denominator can require repeated multiplication of
+both totals. Recheck long walks with growing coefficient widths
+when revisiting the reducer or at release.
+
+Rust 1.95.0 on Linux x86-64 with all Hypertri features. The heap
+probe counts warm requests including reallocations. Peak is the
+increase in live requested bytes over the input baseline. These
+figures exclude allocator overhead, internal realloc copies, stack
+and tracing. The scalar calls retained zero additional bytes.
+The four-site example gave the same changes under both policies.
+
+| Input | Requests before → after | Total bytes before → after | Peak bytes before → after |
+| --- | ---: | ---: | ---: |
+| Two cancelling wide products | 11 → 10 | 416 → 224 | 304 → 144 |
+| 4,096 cancelling wide products | 14,352 → 14,341 | 704,520 → 311,496 | 229,472 → 216 |
+| Mixed small fractions | 1,034 → 962 | 59,664 → 22,904 | 14,536 → 472 |
+| Large odd denominators | 1,266 → 1,138 | 190,000 → 119,048 | 15,760 → 2,432 |
+| Increasing powers of two | 2,897 → 2,059 | 209,256 → 99,632 | 36,472 → 840 |
+| Wide XY area | 9 → 8 | 352 → 160 | 280 → 112 |
+| Wide Earcut | 35 → 34 | 1,340 → 1,148 | 312 → 228 |
+
+Optimized system allocator probes checked every result. The
+medians below use 24 process triples on CPU 18 in balanced order.
+The middle version owned the first two pairs inside the iterator.
+The retained version borrows them for both passes. Its timing
+binaries matched the final rebuild byte for byte.
+
+| Nanoseconds per call | Parent | Owned | Borrowed |
+| --- | ---: | ---: | ---: |
+| 131 native products | 2,319.7 | 2,404.3 | 2,296.6 |
+| Two cancelling wide products | 380.9 | 331.8 | 330.3 |
+| 4,096 cancelling wide products | 597,485.5 | 485,106.8 | 468,152.0 |
+| Large odd denominators | 515,090.5 | 417,460.6 | 421,348.5 |
+| Reversed closed rectangle, strict | 231.0 | 235.3 | 181.4 |
+| Reversed fractional ring, strict | 422.3 | 428.5 | 374.0 |
+| Reversed wide ring, strict | 1,598.9 | 1,392.2 | 1,293.4 |
+| Reversed wide ring, approximate policy | 1,596.7 | 1,390.3 | 1,296.3 |
+
+The reversed wide timing case has different coordinates from
+the storage fixture. Symbolic cases retained their allocations
+and traces. Timing differences near parity on the triangle and
+sparse 130-site walk are inconclusive.
+
+The indexed ring probe's reducer reserved 1,144, 1,160 and 776
+local stack bytes respectively. An earlier separate wide function
+added a nested frame. These are individual prologues. Whole-call
+stack use remains unmeasured. Development probe text changed
+by −348 bytes for scalar timing, +592 with allocation tracking,
+−1,136 for indexed timing, −876 for ring decisions and −676 for
+mixed consumers. These probes do not measure shipped size or
+establish general performance bounds.
+
 ### Projected area and ring reports (22 December 2026)
 
 Keep the [checked ring storage and borrowed projection](rustdoc-audit.md#projected-ring-area-and-even-odd-reports-22-december-2026).

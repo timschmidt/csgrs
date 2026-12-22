@@ -466,6 +466,8 @@ fn main() {
 /// For a wider denominator, extra digits must reuse the remainder storage.
 /// Refusing a long decimal parser's first cache request must return typed
 /// exhaustion before any limb work. Retrying must preserve every digit.
+/// Finally compare peak live storage during exact wide cancellation without
+/// running a second allocator-sensitive test in parallel.
 #[test]
 fn opposite_units_reuse_warm_storage_without_allocating() {
     let axis = Rational::new(63);
@@ -687,4 +689,33 @@ fn opposite_units_reuse_warm_storage_without_allocating() {
             }
         }
     }
+
+    wide_product_storage();
+}
+
+/// Compare two lengths whose unsigned subtotals need the same number
+/// of limbs. Each side sums copies of (2^63 − 1)^4, with identical
+/// product denominators. The input iterator stores no table. The long
+/// walk must release its scratch and fit the short walk's peak despite
+/// using sixteen times as many live products.
+#[cfg(test)]
+fn wide_product_storage() {
+    let one = Rational::one();
+    let wide = Rational::new(i64::MAX).powi(4.into()).unwrap();
+    let peak = |pairs: usize| {
+        let terms = (0..2 * pairs).map(|i| (i < pairs, [&wide, &one]));
+        let base = snapshot().live_bytes;
+        PEAK_LIVE_BYTES.store(base, Ordering::Relaxed);
+        let sign = Rational::signed_product_sum2_ordering_iter(black_box(terms));
+        let peak = PEAK_LIVE_BYTES.load(Ordering::Relaxed) - base;
+        assert_eq!(sign, std::cmp::Ordering::Equal);
+        assert_eq!(snapshot().live_bytes, base);
+        peak
+    };
+    let short = peak(128);
+    let long = peak(2048);
+    assert!(
+        long <= short,
+        "wide cancellation grew from {short} to {long} bytes"
+    );
 }

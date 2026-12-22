@@ -7469,6 +7469,47 @@ mod tests {
         );
     }
 
+    /// A/6 − A/15 − A/10 vanishes for A = 2^192. Insert a
+    /// tiny residual after both subtotals become nonzero so that a
+    /// later LCM increase must rescale both. Keep the stored factors
+    /// unreduced and exercise every cyclic position of the residual.
+    #[test]
+    fn dynamic_signed_product_sum_rescales_both_wide_subtotals() {
+        let one = Rational::one();
+        let fraction = |d: u32| {
+            Rational::from_parts_raw_unreduced(Plus, BigUint::one() << 192_usize, BigUint::from(d))
+        };
+        let sixth = fraction(6);
+        let fifteenth = fraction(15);
+        let tenth = fraction(10);
+        let tiny = Rational::from_parts_raw(Plus, BigUint::one(), BigUint::one() << 367_usize);
+        let zero = Rational::zero();
+        for (add, tail, expected) in [
+            (true, &zero, Ordering::Equal),
+            (true, &tiny, Ordering::Greater),
+            (false, &tiny, Ordering::Less),
+        ] {
+            let mut products = [
+                [&sixth, &one],
+                [&one, &fifteenth],
+                [tail, &one],
+                [&tenth, &one],
+            ];
+            let mut signs = [true, false, add, false];
+            for _ in 0..4 {
+                assert_eq!(
+                    Rational::signed_product_sum2_ordering_slice(&signs, &products),
+                    expected
+                );
+                products.rotate_left(1);
+                signs.rotate_left(1);
+            }
+        }
+        for value in [&sixth, &fifteenth, &tenth] {
+            assert!(value.is_internally_unreduced());
+        }
+    }
+
     /// Compare runtime-slice ordering with fixed-shape materialized sums.
     ///
     /// Uses three small non-dyadic products and two wide raw-fraction products

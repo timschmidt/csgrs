@@ -6521,12 +6521,15 @@ impl Rational {
     /// sequences compare equal. One nonzero product needs only its sign, even
     /// for wide or unreduced factors.
     ///
-    /// With multiple live products the reducer keeps two unsigned subtotals
-    /// and a shared denominator in native words, without allocating term arrays.
-    /// On overflow it discards those totals and replays the original products
-    /// with arbitrary precision. That path retains one denominator and the
-    /// borrowed factors per live term. Iterator costs, coefficient growth,
-    /// allocation and work have no local budget or cancellation check.
+    /// Two or more live products first use checked native arithmetic.
+    /// On overflow the entire sequence of live products is replayed with
+    /// arbitrary precision. Both paths keep two unsigned subtotals over
+    /// the running least common denominator. Neither stores a term array.
+    ///
+    /// The limb counts can grow with the products, their count and the
+    /// common denominator, even when the final sum cancels. Iterator and
+    /// big-integer allocations can fail independently. There is no local
+    /// work or memory limit, cancellation check or typed allocation error.
     pub fn signed_product_sum2_ordering_iter<'a>(
         terms: impl Iterator<Item = (bool, [&'a Self; 2])> + Clone,
     ) -> Ordering {
@@ -6550,8 +6553,9 @@ impl Rational {
                 NoSign => unreachable!("the retained product term is nonzero"),
             };
         };
-        let products = [first, second].into_iter().chain(live);
-        if let Some(ordering) = Self::compare_word_products(products.clone()) {
+        let prefix = [first, second];
+        let native = prefix.iter().copied().chain(live.clone());
+        if let Some(ordering) = Self::compare_word_products(native) {
             crate::trace_dispatch!("rational", "product_sum_ordering_slice", "word-sized");
             return ordering;
         }
@@ -6561,23 +6565,33 @@ impl Rational {
             "product_sum_ordering_slice",
             "arbitrary-precision"
         );
-        let mut retained = Vec::new();
         let mut common = BigUint::one();
-        for (sign, term) in products {
-            let denominator = Self::product_term_denominator(term);
-            let divisor = Self::gcd_magnitudes_with_mixed_width_fast_path(&common, &denominator);
-            // When the LCM already contains this denominator, the scale is one.
-            if divisor != denominator {
-                common *= &denominator / &divisor;
-            }
-            retained.push((sign, term, denominator));
-        }
         let mut positive = BigUint::ZERO;
         let mut negative = BigUint::ZERO;
-        for (sign, term, denominator) in retained {
+        for (sign, term) in prefix.iter().copied().chain(live) {
+            let denominator = Self::product_term_denominator(term);
+            let divisor = Self::gcd_magnitudes_with_mixed_width_fast_path(&common, &denominator);
             let mut magnitude = Self::product_term_magnitude(term);
-            if denominator != common {
-                magnitude *= &common / denominator;
+            // With old denominator D, incoming d and g = gcd(D, d),
+            // multiply the term by D/g before changing the common scale.
+            if divisor != common {
+                if divisor.is_one() {
+                    magnitude *= &common;
+                } else {
+                    magnitude *= &common / &divisor;
+                }
+            }
+            // Both unsigned subtotals move to D * (d/g), even when
+            // only one of them receives this term.
+            if divisor != denominator {
+                let scale = if divisor.is_one() {
+                    denominator
+                } else {
+                    denominator / divisor
+                };
+                positive *= &scale;
+                negative *= &scale;
+                common *= scale;
             }
             match sign {
                 Plus => positive += magnitude,

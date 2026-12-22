@@ -54117,6 +54117,100 @@ Local evidence branch `rustdoc-ring-report-storage-20261222` at
 `f6435274870eda970ba2c95f121bceab537084e5` retains `docs/evidence/2026-12-22-ring-report-storage`
 (266 files, 2,598,588 bytes, digest `73929b3c3277fbf16f7b7dc08012a1811c8953df840e073381b6b5abbe01dc2d`).
 
+## Wide rational product storage (22 December 2026)
+
+On `a8f297968` the three dynamic ordering tests and the GMP
+comparison passed. Refusing storage for the wide product table
+aborted the process in 20 separate runs. Two live products needed
+one allocation. A 4,096-product walk needed eleven, up to 196,608
+bytes. Direct, indexed and projected ring area and Earcut each
+reached that first request under both policies.
+
+Reviewed exact reduction and replay under P1, P4, P6, P8–P11,
+P17–P20, P27, P30 and P35–P37. In
+`crates/hyperreal/src/rational/arithmetic/aggregate_products.rs`,
+the input is a finite sequence of signed pairs of valid rationals.
+A clone must replay the same remainder independently. The slice
+entry checks lengths first. Zero factors are skipped. A single
+live term needs only its sign. The checked word pass borrows
+the first two live pairs and takes a clone of the remaining walk.
+
+If the word pass declines, replay all live pairs with BigUint.
+Before each addition the two unsigned totals have common
+denominator D. For product denominator d and g = gcd(D, d),
+scale the incoming magnitude by D/g and both previous totals
+by d/g. The new denominator is D(d/g). Both sides therefore
+represent exactly their previous values plus the relevant
+contribution, including with unreduced input. Compare them once
+at the end. This preserves the GCD sequence and eliminates the
+table. Totals, denominators, intermediate products and the
+iterator can still require unbounded storage. Other allocation
+failures can still abort. See the [measurements](feature-tradeoffs.md#wide-rational-product-storage-22-december-2026).
+
+**Regressions.** In `crates/hyperreal/src/rational/arithmetic/tests.rs`,
+A/6 − A/15 − A/10 cancels for A = 2^192. Rotate the inputs with
+a zero or a signed residual of magnitude 2^−367. The raw factors
+stay unreduced. In `crates/hyperreal/examples/allocation_profile.rs`
+the single allocator test compares 256 and 4,096 live products
+of equal limb width. The parent grew from 14,408 to 229,448 peak
+bytes. The longer call must now stay within the shorter call's
+peak and release its scratch.
+
+In `tests/storage_failures.rs`, stretching the bottom edge of
+a square to M = (2^63 − 1)^4 gives signed double area 4M + 16.
+Deny the old first table layout. Check the direct and projected
+signs, reversed index order, exact escalation, dispatch counts
+and certified Earcut indices under both policies. The parent
+aborted on the 192-byte request on x86-64. The revised tests
+passed on the host and WASI.
+
+**Evidence.** Python Fraction agreed on 1,728 prefix signs across
+64 signed walks, including 71 exact zeros. The host parent, final
+host and final WASI outputs matched. Compared ten scalar and
+216 ring outcomes and traces, plus 76 predicate and Earcut runs
+with 28 checked refusals and retries. Rechecked 14 Earcut runs
+with 150 targeted refusals and 20 prism mesh settings with 56
+nested refusals against the previous archive. Mesh comparisons
+include the archive, UV and XYZ coordinates, oriented triangles
+and traces.
+
+**Documentation.** Checked public and private pages, fields,
+visible derived members and public links for minimal and all-feature
+Hyperreal, Hyperlimit and Hypertri, plus Earcut and runtime CDT.
+Checked the separate Hyperreal calculator and its recovery after
+a parse error. Expanded test prose covered 1,176 Hyperreal, 12 GMP,
+one allocator, 282 Hyperlimit, 155 Hypertri and 29 focused storage
+tests. Verified supplements for the 51, 78 and 44 hidden Eq checks
+in the three libraries respectively. Of 607 parsed declarations in
+the four edited files, 606 carry literal prose and one points to
+the documented test allocator. Across the repository, 99,336 of
+101,087 parsed declarations and all 1,247 block locals have literal
+prose. Another 1,748 declarations resolve to 1,444 documented files
+and three include README material. Semantic review and configuration
+coverage remain incomplete.
+
+**Checks.** Passed 233 arithmetic and 12 GMP cases, four minimal
+ordering tests and both allocator configurations. Passed 444
+Hyperlimit and 269 Hypertri all-feature tests including doctests,
+41 minimal predicate, 69 Earcut, four minimal Hypertri and 97 runtime
+CDT cases. Release passed 264 Hypertri, 21 ring, 29 storage,
+four ordering and one allocator test. Focused and all-feature
+storage and scalar failure suites passed 34 and 40 cases.
+Downstream checks passed 47 HyperBREP, ten Hypercurve and 116
+Hypermesh cases. Formatting, focused Clippy with warnings denied
+and diff checks passed. Full workflows were waived.
+
+WASI passed 69 Earcut and 40 predicate cases. One expected panic
+was ignored there and passed on the host. The Hyperreal Cargo
+test harness could not build on WASI because proptest pulls in
+wait-timeout 0.2.1, which lacks its platform module there.
+Direct WASI runs covered the independent oracle, allocator example,
+wide consumer test and a refusal control.
+
+Local evidence branch `rustdoc-wide-product-storage-20261222` at
+`c2e6d42578e77a2a3cc263003fa096873860629f` retains `docs/evidence/2026-12-22-wide-product-storage`
+(464 files, 3,691,540 bytes, digest `34f4223b589f5053f2da694b71bf69b43c3101789bbf08fb89ac69e86f2b3759`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -54150,9 +54244,9 @@ queries and whether complete injectivity proofs can avoid repeated
 work on matching spline charts. Review spline decomposition storage
 and the remaining geometric buffers in shell assembly.
 Check projected extrema on more faces with overlapping shared edges.
-Check wide term retention in
-`crates/hyperreal/src/rational/arithmetic/aggregate_products.rs` and
-the storage needed for scalar products and wedge construction.
+Check BigUint scratch and result storage for scalar products and
+wedge construction, including denominator growth in
+`crates/hyperreal/src/rational/arithmetic/aggregate_products.rs`.
 Trace optional use of bare summaries that drop failure reasons.
 Review the binary64 lift and the runtime CDT point and constraint
 arrays separately.
