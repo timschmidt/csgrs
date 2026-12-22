@@ -608,3 +608,182 @@ fn incremental_fan_dispatch() {
         }
     }
 }
+
+/// A protected long diagonal crosses several faces of the initial
+/// octagon fan. The queue then chooses the least admissible diagonals
+/// on each side without consuming any empty-circle decisions.
+#[cfg(feature = "cdt")]
+#[test]
+fn corridor_storage_and_dispatch() {
+    let points = [
+        (0, 0),
+        (4, 0),
+        (7, 2),
+        (7, 5),
+        (4, 7),
+        (0, 7),
+        (-2, 5),
+        (-2, 2),
+    ]
+    .map(|(x, y)| Point2::new(x.into(), y.into()));
+    let segment = [hypertri::Constraint::new(0, 4)];
+    for context in CONTEXTS {
+        let build =
+            || hypertri::cdt::constrained_triangulation_convex_hull(&context, &points, &segment);
+        let faces = sweep(
+            &[
+                "project rational sites",
+                "project rational sites",
+                "project rational sites",
+                "project rational sites",
+                "order hull sites",
+                "merge hull order",
+                "trace upper hull",
+                "store hull faces",
+                "index triangle edge uses",
+                "mark hull sites",
+                "connect hull faces",
+                "link hull boundary",
+                "walk hull boundary",
+                "project rational sites",
+                "project rational sites",
+                "index incident triangles",
+                "link triangle neighbors",
+                "index neighboring edges",
+                "walk incident faces",
+                "trace constraint corridor",
+                "trace constraint corridor",
+                "mark corridor faces",
+                "trace constraint corridor",
+                "collect corridor sites",
+                "rebuild corridor faces",
+                "clip corridor side",
+                "clip corridor side",
+                "stage patch boundary",
+                "stage patch boundary",
+                "stage patch edge uses",
+                "stage patch neighbors",
+                "stage reciprocal links",
+                "protect triangulation edge",
+                "queue triangulation edge",
+                "queue triangulation edge",
+                "copy protected edges",
+                "scan triangle neighbors",
+                "protect triangulation edge",
+                "protect triangulation edge",
+                "protect triangulation edge",
+                "project rational sites",
+                "project rational sites",
+                "check triangle uniqueness",
+                "index triangle edge uses",
+                "mark hull sites",
+                "connect hull faces",
+                "link hull boundary",
+                "walk hull boundary",
+            ],
+            build,
+        );
+        assert_eq!(
+            faces,
+            [
+                [0, 4, 5],
+                [0, 1, 2],
+                [0, 2, 3],
+                [3, 4, 0],
+                [0, 5, 6],
+                [6, 7, 0]
+            ]
+        );
+        #[cfg(feature = "dispatch-trace")]
+        {
+            use hyperreal::dispatch_trace as trace;
+            trace::reset();
+            assert_eq!(trace::with_recording(build).unwrap().value, faces);
+            let counts = trace::take_trace();
+            assert_eq!(
+                counts.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                18
+            );
+            assert_eq!(
+                counts.path_count("hyperlimit", "orient2d", "certified-real-det2-filter"),
+                105
+            );
+            assert_eq!(counts.layer_count("hyperlimit"), 123);
+        }
+    }
+}
+
+/// Ten interior sites in a row activate retained adjacency. Both
+/// extreme sites and every consecutive interval on that row must be
+/// present in the two fans of the completed enclosing triangle.
+#[cfg(feature = "cdt")]
+#[test]
+fn retained_hull_storage() {
+    let mut points = vec![(0, 0), (12, 0), (0, 12)];
+    points.extend((1..=10).map(|i| (i, 1)));
+    let points = points
+        .into_iter()
+        .map(|(x, y)| Point2::new(x.into(), y.into()))
+        .collect::<Vec<_>>();
+    let mut ops = vec!["project rational sites"; 6];
+    ops.push("store hull faces");
+    let walk = [
+        "link triangle neighbors",
+        "index neighboring edges",
+        "track face visits",
+    ];
+    for _ in 0..6 {
+        ops.extend(walk);
+    }
+    ops.push("index incident triangles");
+    ops.extend(walk);
+    ops.extend([
+        "stage patch boundary",
+        "stage patch edge uses",
+        "stage patch neighbors",
+        "stage reciprocal links",
+        "append patch neighbors",
+        "track face visits",
+    ]);
+    ops.extend(["project rational sites"; 3]);
+    ops.extend(["queue triangulation edge"; 5]);
+    ops.extend(["scan triangle neighbors", "protect triangulation edge"]);
+    ops.extend(["project rational sites"; 3]);
+    ops.extend(["protect triangulation edge"; 4]);
+    ops.extend([
+        "check triangle uniqueness",
+        "index triangle edge uses",
+        "mark hull sites",
+        "connect hull faces",
+        "link hull boundary",
+        "walk hull boundary",
+    ]);
+    let mut expected = vec![[0, 1, 12], [1, 2, 12], [2, 0, 3]];
+    for i in 3..12 {
+        expected.extend([[2, i, i + 1], [i + 1, i, 0]]);
+    }
+    for context in CONTEXTS {
+        let build = || hypertri::cdt::constrained_triangulation_convex_hull(&context, &points, &[]);
+        assert_eq!(sweep(&ops, build), expected);
+        #[cfg(feature = "dispatch-trace")]
+        {
+            use hyperreal::dispatch_trace as trace;
+            trace::reset();
+            assert_eq!(trace::with_recording(build).unwrap().value, expected);
+            let counts = trace::take_trace();
+            assert_eq!(
+                counts.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                216
+            );
+            assert_eq!(
+                counts.path_count("hyperlimit", "orient2d", "certified-real-det2-filter"),
+                882
+            );
+            assert_eq!(
+                counts.path_count("hyperlimit", "orient2d", "exact-word-rational-det2-filter"),
+                444
+            );
+            assert_eq!(counts.layer_count("hyperlimit"), 1542);
+        }
+    }
+}

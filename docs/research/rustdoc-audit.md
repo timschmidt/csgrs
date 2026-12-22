@@ -54564,6 +54564,102 @@ Local evidence branch `rustdoc-incremental-delaunay-storage-20261222` at
 `253c79ae88c6fb97145fdaedc29efb0bd4204a57` retains `docs/evidence/2026-12-22-incremental-delaunay-storage`
 (91 files, 2,463,875 bytes, digest `e96af9925381d5e7d038b0ebf409be7613a94c91c135cd30c41817a22f2e62e3`).
 
+## Constraint corridor storage (22 December 2026)
+
+Reviewed the planar graph builders and their consumers under
+P1, P4–P6, P8–P11 and P35–P37. Two independent failures on
+`36ab1ab52` concerned storage and the topology of a walk that
+visits a collinear site twice. The inputs are planar graphs with
+distinct sites, unsplit noncrossing edges and a noncollinear hull.
+
+**Geometry.** A constraint crosses a sequence of faces. Each
+side of that sequence is a walk. A protected chord can occur in
+both directions on one walk. Dropping B on the way into
+A–B–C–B–A can hide the protected step B–C before clipping
+reaches the reversal at C. In a second case, dropping one visit
+to B spanned a boundary site that still appeared in another face.
+Reinserting absent sites cannot restore either lost incidence.
+
+- In `crates/hypertri/src/cdt_insert.rs`, keep the direct attempt.
+  If it fails geometrically, absorb only enclosed unprotected
+  components and prune detours made internal by that change.
+  During the protected retry keep the existing reversal check.
+  After a zero turn, retain the current site if the walk still
+  visits it elsewhere. Check face count, target, protected steps
+  and reciprocal adjacency before accepting the replacement.
+  Storage and undecided predicate errors propagate.
+- `crates/hypertri/src/cdt_insert/tests/lattice_corridors.rs`
+  keeps both eight-site reductions and all five original failures
+  with 25, 42 or 64 sites. Each small test checks nine independent
+  faces in 16 combinations of policy, traversal and segment order.
+  The larger fixtures check hull counts, edge coverage, both
+  owners of an interior chord, full topology, certification and
+  equality after reversing the constraints and their directions.
+- An independent integer oracle selected every admissible segment
+  in endpoint order and checked complete directed incidence,
+  positive winding and Euler counts. All 303,840 five-site checks
+  on a 3 by 3 grid and 600 seeded multisegment checks passed.
+  In another 2,880 checks the parent rejected four inputs. An
+  intermediate guard for protected endpoints left one rejection
+  and changed face ordering on six successes. The final rule
+  passed all four and matched all 2,876 prior successes in order.
+
+**Storage.** In `crates/hypertri/src/cdt/topology.rs`, reuse
+the merge scratch for the lower hull. With h extreme vertices
+and n sites, reserve h − 2 fan faces and at most two more per
+remaining site. An enclosing first triangle needs at most 2n − 5.
+Reserve before overwriting a split face or its other owner.
+Retain adjacency by value and borrow the current tables during
+recovery. In `crates/hypertri/src/cdt.rs` and the insertion
+module, grow the protected set, incident fans, walks, component
+searches, candidate faces and legalization queue fallibly.
+Build candidate links in scratch and reserve both live tables
+before changing either. A refusal can warm capacity. A later
+failure can follow earlier local edits. The public operation
+discards the private mesh.
+
+The parent aborted on 483 of 1,331 isolated STRICT refusals.
+The final probes returned `Error::ReservationFailed` with its
+collection cause on all 2,484 refusals across twelve controls
+and 1,878 more on four corridor witnesses across both policies.
+Every refusal left zero extra live bytes and allowed an identical
+retry. The Delaunay octagon with independent scalar allocations
+was excluded from refusal sweeps. Nested scalar storage and
+unchecked record construction remain outside this guarantee.
+There is no cumulative work, memory or cancellation contract.
+
+`crates/hypertri/src/lib.rs` imports the shared refusal helper
+for private tests. These cover both unretained split types, all
+six patch reservations including a reciprocal outside link, and
+the enclosed-face retry. `crates/hypertri/tests/planar_storage.rs`
+pins the complete octagon and retained hull, allocation order
+and dispatch. Updated `crates/hypertri/README.md` and
+`crates/hypertri/CHANGELOG.md`. All 26 [release controls](feature-tradeoffs.md#constraint-corridor-storage-22-december-2026)
+matched output, serialized faces, certainty and dispatch.
+
+**Documentation and checks.** Checked public and private pages,
+derived methods, fields and links in seven configurations, expanded
+prose for 168 library and 14 storage tests, and supplements for
+44 hidden Eq methods. In the six Rust files, 331 declarations have literal
+prose and 19 module references have inner documentation.
+The repository has 99,400 of 101,153 declarations with literal
+prose, 1,750 module references to 1,444 documented files, three
+README inclusions and 1,247 of 1,247 documented block locals.
+Semantic review continues.
+
+Passed formatting, focused Clippy, 296 all-feature cases including
+doctests, 291 release tests, eight benchmark smoke cases, seven
+feature combinations, four cache combinations and 200 WASI cases.
+Passed 29 modeling storage, 86 Hypermesh arrangement and 15 UI
+tests, private browser UI Rustdoc, three topology fixtures and
+969 time-limited ASan fuzz executions. Six configurations covered
+7,185 of 7,464 mapped production lines (96.26%).
+Branch coverage was unavailable. Full workflows were waived.
+
+Local evidence branch `rustdoc-constraint-corridor-storage-20261222` at
+`b07ee582a452e37ff95b6094a1e391a0bd8b8e7e` retains `docs/evidence/2026-12-22-constraint-corridor-storage`
+(153 files, 3,642,327 bytes, digest `bababab2377994ba14eacb48305c6b93d3085bc42e65a5671be91ea5d09736f9`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -54604,12 +54700,10 @@ Check the two measured summary slowdowns when revisiting symbolic
 orientation and structural edge counts. Revisit direct parity replay
 costs and check certainty in the remaining triangle, plane and
 coplanar source comparisons in `crates/hyperlimit/src`.
-Check orientation-only insertion and retained adjacency in
-`crates/hypertri/src/cdt/topology.rs`, then cavity recovery,
-legalization and atomic replacement in
-`crates/hypertri/src/cdt_insert.rs`. Trace nested scalar allocations
-for lifted and compacted sites and the primitive view cache on
-larger mixed symbolic inputs.
+Trace nested scalar allocations for lifted and compacted sites
+and the primitive view cache on larger mixed symbolic inputs in
+`crates/hypertri/src`. Recheck short flip and direct corridor
+costs when revisiting patch storage and the queue.
 Follow storage in tensor graph
 orders, sweep sections and prism profile reconstruction. Check
 the cap area fallbacks in `crates/hyperbrep/src/topology/measure.rs`

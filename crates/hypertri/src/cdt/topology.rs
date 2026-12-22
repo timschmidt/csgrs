@@ -1,11 +1,17 @@
-//! Orientation-only point-set triangulation for constrained topology.
+//! Point-set triangulation for constrained topology without empty-circle tests.
+//!
+//! The optional strict prefix proof can select an insertion schedule.
+//! Otherwise use a monotone hull and insert the remaining sites in input
+//! order. The caller then enforces constraints and canonical diagonals.
+//! Failed reservations and required predicate failures stop construction.
 
 use super::{
     LOCATED_CAVITY_THRESHOLD, RETAINED_ADJACENCY_THRESHOLD, locate_triangle, make_oriented,
-    spatial_point_cmp, triangle_if_not_degenerate, triangle_neighbors,
+    reserve_more, spatial_point_cmp, triangle_if_not_degenerate, triangle_neighbors,
 };
 use crate::cdt_insert::TriangleTopology;
 use crate::error::{Error, Result};
+use crate::polygon::{copy_buffer, polygon_buffer};
 use crate::predicate_evaluator::PredicateEvaluator;
 use crate::predicates;
 use crate::types::{Point2, Sign, Triangle, TriangleLocation};
@@ -15,7 +21,7 @@ pub(super) struct PointTriangulation {
     /// Positive-winding faces in caller site indices, ready for constraint recovery.
     pub(super) triangles: Vec<Triangle>,
     /// Reusable face-neighbor and incident-vertex records for this triangle ordering.
-    pub(super) topology: Option<Box<TriangleTopology>>,
+    pub(super) topology: Option<TriangleTopology>,
 }
 
 impl PointTriangulation {
@@ -37,12 +43,15 @@ pub(super) fn triangulate_point_set(
     match points.len() {
         0..=2 => return Ok(PointTriangulation::without_topology(Vec::new())),
         3 => {
-            return triangle_if_not_degenerate(evaluator, points, [0, 1, 2])?
-                .map(|triangle| vec![triangle])
-                .map(PointTriangulation::without_topology)
-                .ok_or(Error::InvalidInput {
+            let face = triangle_if_not_degenerate(evaluator, points, [0, 1, 2])?.ok_or(
+                Error::InvalidInput {
                     reason: "point set is collinear",
-                });
+                },
+            )?;
+            return Ok(PointTriangulation::without_topology(copy_buffer(
+                &[face],
+                "store hull faces",
+            )?));
         }
         _ => {}
     }
@@ -51,15 +60,21 @@ pub(super) fn triangulate_point_set(
         return Ok(triangles);
     }
 
-    let order = lexicographic_point_order(evaluator, points)?;
-    let mut hull = convex_hull_from_order(evaluator, points, &order)?;
+    let mut hull = {
+        let (order, scratch) = lexicographic_point_order(evaluator, points)?;
+        convex_hull_from_order(evaluator, points, &order, scratch)?
+    };
     if hull.len() < 3 {
         return Err(Error::InvalidInput {
             reason: "point set is collinear",
         });
     }
 
-    let mut triangles = Vec::with_capacity(points.len().saturating_mul(2));
+    // Start with h-2 fan triangles. Each remaining site adds at most
+    // two. Collinear sites on the hull add only one.
+    let fan_len = hull.len() - 2;
+    let additional = points.len().saturating_sub(hull.len());
+    let mut triangles = polygon_buffer(fan_len + 2 * additional, "store hull faces")?;
     for index in 1..hull.len() - 1 {
         triangles.push(make_oriented(
             evaluator,
@@ -109,7 +124,7 @@ fn triangulate_from_enclosing_prefix_triangle(
     // A planar triangulation of n unique points has at most 2n - 5
     // triangles. Reserve that upper bound once instead of growing the
     // one-triangle seed.
-    let mut triangles = Vec::with_capacity(points.len().saturating_mul(2).saturating_sub(5));
+    let mut triangles = polygon_buffer(2 * points.len() - 5, "store hull faces")?;
     if let Some([from, to, opposite]) = first_edge {
         triangles.extend([[from, 3, opposite], [3, to, opposite]]);
     } else {
@@ -163,13 +178,17 @@ fn prove_enclosing_prefix_triangle(
     Ok(Some((seed, first_edge)))
 }
 
-/// Stable bottom-up merge sort of source indices by policy-decided planar order. Propagate an unresolved comparison.
+/// Stably sort caller indices by policy-decided planar order. Alternate
+/// between two tables and return the cleared spare for hull construction.
+/// Propagate failed storage or comparison before inserting any site.
 fn lexicographic_point_order(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
-) -> Result<Vec<usize>> {
-    let mut order = (0..points.len()).collect::<Vec<_>>();
-    let mut merged = order.clone();
+) -> Result<(Vec<usize>, Vec<usize>)> {
+    let mut order = polygon_buffer(points.len(), "order hull sites")?;
+    order.extend(0..points.len());
+    let mut merged = polygon_buffer(points.len(), "merge hull order")?;
+    merged.resize(points.len(), 0);
     let mut width = 1_usize;
     while width < order.len() {
         let mut start = 0;
@@ -192,17 +211,22 @@ fn lexicographic_point_order(
             }
             start = end;
         }
-        order.copy_from_slice(&merged);
+        std::mem::swap(&mut order, &mut merged);
         width = width.saturating_mul(2);
     }
-    Ok(order)
+    merged.clear();
+    Ok((order, merged))
 }
 
-/// Build the counterclockwise convex hull from sorted, unique sites. Discard collinear edge interiors for later insertion.
+/// Build both monotone chains from sorted unique sites, omitting
+/// collinear interiors for later insertion. The lower chain reuses
+/// the empty site-sized merge buffer. Return counterclockwise indices
+/// or fewer than three extremes when all sites are collinear.
 fn convex_hull_from_order(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
     order: &[usize],
+    mut lower: Vec<usize>,
 ) -> Result<Vec<usize>> {
     /// Pop non-left turns before extending the directed monotone chain by one site.
     fn append(
@@ -228,16 +252,17 @@ fn convex_hull_from_order(
         Ok(())
     }
 
-    let mut lower = Vec::with_capacity(order.len());
+    debug_assert!(lower.is_empty() && lower.capacity() >= order.len());
     for &point in order {
         append(evaluator, points, &mut lower, point)?;
     }
-    let mut upper = Vec::with_capacity(order.len());
+    let mut upper = polygon_buffer(order.len(), "trace upper hull")?;
     for &point in order.iter().rev() {
         append(evaluator, points, &mut upper, point)?;
     }
     lower.pop();
     upper.pop();
+    reserve_more(&mut lower, upper.len(), "join hull chains")?;
     lower.extend(upper);
     Ok(lower)
 }
@@ -245,19 +270,21 @@ fn convex_hull_from_order(
 /// Insert one indexed point while retaining exact triangle topology once the
 /// located schedule has paid to construct it. Faces must have positive orientation.
 /// A site must lie in a face or its edge and be distinct from its vertices.
-/// Polygon callers first exclude holes and exterior sites.
+/// Polygon callers first exclude holes and exterior sites. A failed split
+/// preserves all live faces and reciprocal links. A valid adjacency table
+/// built for the search can remain attached after a failure.
 pub(crate) fn insert_point(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
     triangles: &mut Vec<Triangle>,
     point: usize,
-    topology: &mut Option<Box<TriangleTopology>>,
+    topology: &mut Option<TriangleTopology>,
 ) -> Result<()> {
     let mut located = None;
     if triangles.len() >= LOCATED_CAVITY_THRESHOLD {
         let mut temporary_neighbors = None;
         if topology.is_none() && triangles.len() >= RETAINED_ADJACENCY_THRESHOLD {
-            *topology = Some(Box::new(TriangleTopology::new(triangles, points.len())?));
+            *topology = Some(TriangleTopology::new(triangles, points.len())?);
         } else if topology.is_none() {
             temporary_neighbors = Some(triangle_neighbors(triangles)?);
         }
@@ -323,6 +350,7 @@ pub(crate) fn insert_point(
             if let Some(topology) = topology {
                 topology.replace_point_region(triangles, &[triangle_index], &replacement, None)?;
             } else {
+                reserve_more(triangles, 2, "split triangle interior")?;
                 triangles[triangle_index] = replacement[0];
                 triangles.extend_from_slice(&replacement[1..]);
             }
@@ -355,7 +383,7 @@ fn split_edge(
     triangles: &mut Vec<Triangle>,
     triangle_index: usize,
     point: usize,
-    topology: &mut Option<Box<TriangleTopology>>,
+    topology: &mut Option<TriangleTopology>,
 ) -> Result<()> {
     let triangle = triangles[triangle_index];
     let mut edge = None;
@@ -433,6 +461,7 @@ fn split_edge(
             Some((edge.0, edge.1, point)),
         )?;
     } else {
+        reserve_more(triangles, incident_len, "split triangle edge")?;
         for (position, &index) in incident[..incident_len].iter().enumerate() {
             triangles[index] = first[position];
         }
@@ -460,9 +489,7 @@ mod tests {
         mut triangles: Vec<Triangle>,
         point: usize,
     ) -> Vec<Triangle> {
-        let mut topology = Some(Box::new(
-            TriangleTopology::new(&triangles, points.len()).unwrap(),
-        ));
+        let mut topology = Some(TriangleTopology::new(&triangles, points.len()).unwrap());
         insert_point(evaluator, points, &mut triangles, point, &mut topology).unwrap();
         assert_eq!(
             topology
@@ -471,6 +498,51 @@ mod tests {
             triangle_neighbors(&triangles).unwrap(),
         );
         triangles
+    }
+
+    /// With no retained topology the face buffer can still need growth,
+    /// particularly when inserting free sites into an Earcut polygon.
+    /// Neither a face nor either owner of a shared side may be overwritten
+    /// if the additional faces do not fit.
+    #[test]
+    fn unretained_split_reserves_before_writing() {
+        use crate::test_allocation::try_refuse;
+        for policy in [
+            hyperlimit::PredicatePolicy::STRICT,
+            hyperlimit::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            let context = TriangulationContext::new(policy);
+            let evaluator = PredicateEvaluator::new(&context);
+            for (point, expected, faces) in [
+                (
+                    p(3, 1),
+                    "split triangle interior",
+                    vec![[0, 1, 4], [0, 2, 3], [1, 2, 4], [2, 0, 4]],
+                ),
+                (
+                    p(2, 2),
+                    "split triangle edge",
+                    vec![[2, 4, 1], [2, 3, 4], [4, 0, 1], [4, 3, 0]],
+                ),
+            ] {
+                let points = [p(0, 0), p(4, 0), p(4, 4), p(0, 4), point];
+                let original = [[0, 1, 2], [0, 2, 3]];
+                let mut triangles = original.to_vec();
+                let mut topology = None;
+                let (result, refused) = try_refuse(None, 0, || {
+                    insert_point(&evaluator, &points, &mut triangles, 4, &mut topology)
+                });
+                assert!(refused.is_some());
+                assert!(
+                    matches!(result,Err(Error::ReservationFailed{operation,..}) if operation==expected),
+                    "{result:?}"
+                );
+                assert_eq!(triangles, original);
+                assert!(topology.is_none());
+                insert_point(&evaluator, &points, &mut triangles, 4, &mut topology).unwrap();
+                assert_eq!(triangles, faces);
+            }
+        }
     }
 
     /// Compare retained neighbors after splitting an interior face, a boundary edge and a shared edge under both policies.

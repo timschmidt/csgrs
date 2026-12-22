@@ -48,6 +48,10 @@ mod predicates;
 pub mod runtime;
 #[cfg(all(test, any(feature = "earcut", feature = "cdt", feature = "nd")))]
 mod test_uncertainty;
+
+#[cfg(all(test, feature = "cdt"))]
+#[path = "../../hypermesh/src/test_allocation.rs"]
+mod test_allocation;
 pub mod types;
 
 /// Weakest predicate certainty consumed during a completed operation.

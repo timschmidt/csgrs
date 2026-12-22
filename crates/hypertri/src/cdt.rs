@@ -6,12 +6,15 @@
 //! order without empty-circle tests. Each operation reports its weakest consumed
 //! predicate decision, including any authorized approximation.
 //!
-//! Delaunay site tables, projections, insertion schedules, cavity searches,
-//! face and hull tables, planarized segments and the two mesh validators
-//! report refused storage as [`Error::ReservationFailed`] with the original
-//! collection error. Nested scalar allocations, orientation-only point
-//! insertion and constraint recovery have independent allocation paths.
-//! There is no cumulative work or memory cap.
+//! The checked builders and mesh validators report refused site, projection,
+//! face and adjacency tables as [`Error::ReservationFailed`] with the original
+//! collection error. This includes orientation-only insertion, constraint
+//! recovery and the queue of edges awaiting legalization. A failed edit
+//! can follow earlier changes to a private working mesh. The builder
+//! discards that mesh and returns no partial result.
+//!
+//! Nested scalar allocations and unchecked record construction remain
+//! outside this guarantee. There is no cumulative work or memory cap.
 //! On a reservation error the caller retains the original inputs and
 //! can retry the entire operation.
 
@@ -390,8 +393,10 @@ pub(crate) fn constrained_delaunay_convex_hull_inner(
 /// Triangulate a planar straight-line graph over its complete convex hull
 /// without imposing a Delaunay quality policy.
 ///
-/// Build the hull using orientation predicates, then recover every
-/// protected PSLG edge through the same flip and cavity machinery as
+/// Use the first triangle as a seed if a strict check proves it contains
+/// every other site. Otherwise find the hull by coordinate order and
+/// orientation. Recover each protected edge with the same flips and
+/// corridor reconstruction as
 /// [`constrained_delaunay_convex_hull`]. Three or more collinear sites
 /// with no off-line site are rejected even when no constraint is supplied.
 /// The result covers both sides of closed
@@ -410,6 +415,9 @@ pub(crate) fn constrained_delaunay_convex_hull_inner(
 /// entry point never inserts Steiner points, the returned triangles index the
 /// caller's point slice directly. The active policy and aggregate certainty
 /// govern every predicate used to establish those postconditions.
+/// A refused hull, corridor or edge table returns [`Error::ReservationFailed`].
+/// The endpoint search can visit quadratically many pairs and performs
+/// further incidence and predicate checks for each candidate.
 pub fn constrained_triangulation_convex_hull(
     context: &TriangulationContext,
     points: &[ExactPoint],
@@ -662,7 +670,7 @@ fn triangulate_constraint_polygon(
     }
     if triangles.len() > 1 {
         let adjacency = match topology {
-            Some(retained) => Some(*retained),
+            Some(retained) => Some(retained),
             None if triangles.len() >= RETAINED_ADJACENCY_THRESHOLD => Some(
                 crate::cdt_insert::TriangleTopology::new(&triangles, points.len())?,
             ),
@@ -1207,7 +1215,7 @@ fn mark_bad_triangles_exhaustive(
 /// Reinitialize every active slot, including previously paired edges and
 /// visited faces. Reuse capacity and propagate any growth failure before
 /// consuming the table.
-fn reset_buffer<T: Copy>(
+pub(super) fn reset_buffer<T: Copy>(
     buffer: &mut Vec<T>,
     len: usize,
     value: T,
@@ -1740,12 +1748,22 @@ pub(crate) fn rounded_sites(points: &[Point2]) -> Result<Option<Vec<[f64; 2]>>> 
     Ok(Some(projected))
 }
 
+/// Make room for a batch before editing a live table. Growth can change
+/// the allocation, but leaves existing entries and length intact on error.
+pub(super) fn reserve_more<T>(
+    values: &mut Vec<T>,
+    additional: usize,
+    operation: &'static str,
+) -> Result<()> {
+    values
+        .try_reserve(additional)
+        .map_err(|source| Error::ReservationFailed { operation, source })
+}
+
 /// Grow a data-dependent table only when another element is needed.
 /// Failed growth leaves the previous contents intact.
 pub(super) fn try_push<T>(values: &mut Vec<T>, value: T, operation: &'static str) -> Result<()> {
-    values
-        .try_reserve(1)
-        .map_err(|source| Error::ReservationFailed { operation, source })?;
+    reserve_more(values, 1, operation)?;
     values.push(value);
     Ok(())
 }

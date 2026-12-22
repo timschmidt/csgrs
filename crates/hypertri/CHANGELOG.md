@@ -2,6 +2,14 @@
 
 ## [0.5.0] - Unreleased
 
+- Preserve repeated visits to collinear sites when retrying a constraint
+  corridor around protected edges. Erasing one visit could lose a protected
+  chord or a face and reject a valid graph.
+
+- Report storage refusals while constructing the orientation-only hull,
+  splitting faces, recovering constrained edges and scheduling flips.
+  Local face replacement reserves all new slots before editing live links.
+
 - Report reservation failures during incremental Delaunay insertion,
   spatial scheduling, hull checks and planar mesh validation. Insertion
   borrows the retained sites and reuses face and adjacency storage.

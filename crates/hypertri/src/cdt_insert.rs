@@ -9,8 +9,15 @@
 //! Finish with local empty-circle checks or deterministic endpoint ordering.
 //! The builders check the resulting topology before publishing it. The shared
 //! evaluator tracks any qualified predicates across all these steps.
+//!
+//! A single local replacement checks and reserves its new links and slots
+//! before changing live topology. A batch can fail after earlier flips.
+//! Callers must discard that working mesh on error. A refused buffer
+//! preserves its collection cause and never triggers a geometric retry.
 
+use crate::cdt::{reserve_more, reset_buffer, try_push};
 use crate::error::{Error, Result};
+use crate::polygon::{copy_buffer, polygon_buffer};
 use crate::predicate_evaluator::PredicateEvaluator;
 use crate::predicates;
 use crate::types::Sign;
@@ -27,16 +34,6 @@ pub(crate) struct PlanarConstraints {
     pub(crate) constraints: Vec<Constraint>,
 }
 
-/// State passed from ordered segment recovery to the requested diagonal selection rule.
-struct RecoveredConstraints {
-    /// Current faces over the original point indices, before the final flip pass.
-    triangles: Vec<Triangle>,
-    /// Sorted, distinct undirected keys that later flips and insertions must preserve.
-    constrained_edges: Vec<EdgeKey>,
-    /// Reusable adjacency when supplied by point insertion or built for a missing edge.
-    topology: Option<TriangleTopology>,
-}
-
 /// Insert all constraints into an existing triangulation.
 ///
 /// `triangles` must triangulate the convex hull of `points`. The function keeps
@@ -46,14 +43,17 @@ struct RecoveredConstraints {
 pub(crate) fn insert_constraints(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
-    triangles: Vec<Triangle>,
+    mut triangles: Vec<Triangle>,
     constraints: &[Constraint],
 ) -> Result<Vec<Triangle>> {
-    let RecoveredConstraints {
-        mut triangles,
-        constrained_edges,
-        topology,
-    } = recover_constraints(evaluator, points, triangles, constraints, None)?;
+    let mut topology = None;
+    let constrained_edges = recover_constraints(
+        evaluator,
+        points,
+        &mut triangles,
+        constraints,
+        &mut topology,
+    )?;
     legalize_unconstrained_edges(
         evaluator,
         points,
@@ -73,20 +73,16 @@ pub(crate) fn insert_constraints(
 pub(crate) fn insert_constraints_topology(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
-    triangles: Vec<Triangle>,
+    mut triangles: Vec<Triangle>,
     constraints: &[Constraint],
-    initial_topology: Option<Box<TriangleTopology>>,
+    mut topology: Option<TriangleTopology>,
 ) -> Result<Vec<Triangle>> {
-    let RecoveredConstraints {
-        mut triangles,
-        constrained_edges,
-        topology,
-    } = recover_constraints(
+    let constrained_edges = recover_constraints(
         evaluator,
         points,
-        triangles,
+        &mut triangles,
         constraints,
-        initial_topology.map(|topology| *topology),
+        &mut topology,
     )?;
     canonicalize_unconstrained_edges(
         evaluator,
@@ -100,43 +96,36 @@ pub(crate) fn insert_constraints_topology(
 
 /// Protect planar subsegments in input order. Scan for existing edges until a mutation
 /// needs adjacency, then share that topology and the corridor buffers across targets.
-/// Propagate the first failed insertion without publishing a partial mesh.
+/// Return sorted, distinct protected keys. A later failure can follow
+/// successful edits. The caller discards the entire working mesh on error.
 fn recover_constraints(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
-    mut triangles: Vec<Triangle>,
+    triangles: &mut Vec<Triangle>,
     constraints: &[Constraint],
-    initial_topology: Option<TriangleTopology>,
-) -> Result<RecoveredConstraints> {
-    // Structural-dispatch note: constraint recovery processes the planarized
-    // subsegments in caller-derived order. The retained PSLG facts already
-    // keep intersection vertices and split subsegments explicit; richer
-    // prepared objects can add axis-alignment, endpoint order, and
-    // exact-rational denominator classes without changing the topology
-    // contract. Useful structure stays beside exact arithmetic rather than
-    // leaking scalar internals into topology code.
+    topology: &mut Option<TriangleTopology>,
+) -> Result<Vec<EdgeKey>> {
     let approximate_points = crate::cdt::rounded_sites(points)?;
     let mut constrained_edges = Vec::new();
-    let mut topology = initial_topology;
     let mut cavity = Vec::new();
     let mut incident_triangles = Vec::new();
     let mut left_chain = Vec::new();
     let mut right_chain = Vec::new();
     for &constraint in constraints {
         let edge = EdgeKey::new(constraint.from, constraint.to);
-        if topology.is_none() && triangulation_has_edge(&triangles, edge) {
-            push_unique_edge(&mut constrained_edges, edge);
+        if topology.is_none() && triangulation_has_edge(triangles, edge) {
+            push_unique_edge(&mut constrained_edges, edge)?;
             continue;
         }
-        let topology = match &mut topology {
+        let topology = match topology {
             Some(topology) => topology,
-            None => topology.insert(TriangleTopology::new(&triangles, points.len())?),
+            None => topology.insert(TriangleTopology::new(triangles, points.len())?),
         };
         recover_constraint(
             ConstraintRecovery {
                 evaluator,
                 points,
-                triangles: &mut triangles,
+                triangles,
                 topology,
                 constrained_edges: &constrained_edges,
                 approximate_points: approximate_points.as_deref(),
@@ -147,14 +136,10 @@ fn recover_constraints(
             },
             constraint,
         )?;
-        push_unique_edge(&mut constrained_edges, edge);
+        push_unique_edge(&mut constrained_edges, edge)?;
     }
 
-    Ok(RecoveredConstraints {
-        triangles,
-        constrained_edges,
-        topology,
-    })
+    Ok(constrained_edges)
 }
 
 /// Planarize caller constraints into exact PSLG subsegments.
@@ -242,7 +227,7 @@ pub(crate) fn split_constraints_at_sites(
                 &points[constraint.to],
                 &points[point_index],
             )? {
-                crate::cdt::try_push(&mut on_segment, point_index, "collect sites on constraint")?;
+                try_push(&mut on_segment, point_index, "collect sites on constraint")?;
             }
         }
 
@@ -306,7 +291,7 @@ fn push_unique_point(
     }
 
     let index = points.len();
-    crate::cdt::try_push(points, point, "append constraint intersection")?;
+    try_push(points, point, "append constraint intersection")?;
     Ok(index)
 }
 
@@ -405,7 +390,7 @@ fn push_unique_constraint(constraints: &mut Vec<Constraint>, constraint: Constra
         .iter()
         .any(|existing| EdgeKey::new(existing.from, existing.to) == edge)
     {
-        crate::cdt::try_push(constraints, constraint, "append split constraint")?;
+        try_push(constraints, constraint, "append split constraint")?;
     }
     Ok(())
 }
@@ -510,7 +495,7 @@ fn locate_constraint_from_endpoint(
             reason: "constraint endpoint is absent from triangulation topology",
         });
     };
-    incident_triangles.push(start);
+    try_push(incident_triangles, start, "walk incident faces")?;
     let mut cursor = 0;
     let mut crossing = None;
     while cursor < incident_triangles.len() {
@@ -531,7 +516,7 @@ fn locate_constraint_from_endpoint(
                 if let Some(neighbor) = topology.neighbor_across(triangles, triangle_index, edge)?
                     && !incident_triangles.contains(&neighbor)
                 {
-                    incident_triangles.push(neighbor);
+                    try_push(incident_triangles, neighbor, "walk incident faces")?;
                 }
                 continue;
             }
@@ -608,15 +593,15 @@ fn recover_constraint_cavity(
     // they protect or searching the global cavity boundary afterward.
     left_chain.clear();
     right_chain.clear();
-    left_chain.push(constraint.from);
-    right_chain.push(constraint.from);
+    try_push(left_chain, constraint.from, "trace constraint corridor")?;
+    try_push(right_chain, constraint.from, "trace constraint corridor")?;
     for (vertex, side) in [first_edge.from, first_edge.to]
         .into_iter()
         .zip(first_edge_sides)
     {
         match side {
-            Sign::Positive => left_chain.push(vertex),
-            Sign::Negative => right_chain.push(vertex),
+            Sign::Positive => try_push(left_chain, vertex, "trace constraint corridor")?,
+            Sign::Negative => try_push(right_chain, vertex, "trace constraint corridor")?,
             Sign::Zero => {
                 return Err(Error::InvalidInput {
                     reason: "constraint corridor contains an unsplit collinear vertex",
@@ -686,8 +671,8 @@ fn recover_constraint_cavity(
             });
         };
         match next_side {
-            Sign::Positive => left_chain.push(next_vertex),
-            Sign::Negative => right_chain.push(next_vertex),
+            Sign::Positive => try_push(left_chain, next_vertex, "trace constraint corridor")?,
+            Sign::Negative => try_push(right_chain, next_vertex, "trace constraint corridor")?,
             Sign::Zero => {
                 return Err(Error::InvalidInput {
                     reason: "constraint corridor contains an unsplit collinear vertex",
@@ -701,8 +686,7 @@ fn recover_constraint_cavity(
             });
         }
         if crossing_count == 2 {
-            cavity.resize(triangles.len(), false);
-            cavity.fill(false);
+            reset_buffer(cavity, triangles.len(), false, "mark corridor faces")?;
             mark_cavity_triangles(cavity, first_adjacent);
         }
         mark_cavity_triangles(
@@ -712,8 +696,8 @@ fn recover_constraint_cavity(
         incoming = edge;
         current = next;
     }
-    left_chain.push(constraint.to);
-    right_chain.push(constraint.to);
+    try_push(left_chain, constraint.to, "trace constraint corridor")?;
+    try_push(right_chain, constraint.to, "trace constraint corridor")?;
     if crossing_count == 1 {
         let replacement = EdgeKey::new(first_adjacent[0].opposite, first_adjacent[1].opposite);
         // A proper crossing between the shared edge and the opposite-vertex
@@ -729,17 +713,10 @@ fn recover_constraint_cavity(
                 first_adjacent,
             );
         }
-        cavity.resize(triangles.len(), false);
-        cavity.fill(false);
+        reset_buffer(cavity, triangles.len(), false, "mark corridor faces")?;
         mark_cavity_triangles(cavity, first_adjacent);
     }
-    incident_triangles.clear();
-    incident_triangles.extend(
-        cavity
-            .iter()
-            .enumerate()
-            .filter_map(|(index, &in_cavity)| in_cavity.then_some(index)),
-    );
+    collect_cavity_indices(incident_triangles, cavity)?;
     let cavity_indices = incident_triangles;
     let target = EdgeKey::new(constraint.from, constraint.to);
     let mut replacement = match triangulate_cavity_region(
@@ -771,13 +748,7 @@ fn recover_constraint_cavity(
         // components, then erase only the boundary detours that became
         // internal. Protected detours remain in the ordered half-hole.
         close_constraint_cavity_holes(topology, triangles, constrained_edges, cavity)?;
-        cavity_indices.clear();
-        cavity_indices.extend(
-            cavity
-                .iter()
-                .enumerate()
-                .filter_map(|(index, &in_cavity)| in_cavity.then_some(index)),
-        );
+        collect_cavity_indices(cavity_indices, cavity)?;
         let mut boundary_edges = Vec::new();
         collect_cavity_boundary(
             topology,
@@ -825,6 +796,18 @@ fn recover_constraint_cavity(
     Ok(())
 }
 
+/// Reuse the incident fan buffer for the sorted faces of a corridor.
+/// Recompute from the mask after absorbing enclosed components.
+fn collect_cavity_indices(indices: &mut Vec<usize>, cavity: &[bool]) -> Result<()> {
+    indices.clear();
+    for (index, &selected) in cavity.iter().enumerate() {
+        if selected {
+            try_push(indices, index, "collect corridor faces")?;
+        }
+    }
+    Ok(())
+}
+
 /// Include both owners of a crossed edge in the removal mask, allowing consecutive edges
 /// to share a face.
 fn mark_cavity_triangles(cavity: &mut [bool], adjacent: [AdjacentTriangle; 2]) {
@@ -833,24 +816,26 @@ fn mark_cavity_triangles(cavity: &mut [bool], adjacent: [AdjacentTriangle; 2]) {
 }
 
 /// Triangulate the positive and negative walks with their known opposite windings, then
-/// reinsert absent cavity sites in index order. The retry identifies protected
-/// backtracking edges whose tips must remain during ear selection.
+/// reinsert absent cavity sites in index order. On retry retain protected
+/// reversals and repeated visits around protected components.
 fn triangulate_cavity_region(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
     triangles: &[Triangle],
     cavity_indices: &[usize],
     sides: [&[usize]; 2],
-    protected_spikes: &[EdgeKey],
+    protected_edges: &[EdgeKey],
 ) -> Result<Vec<Triangle>> {
-    let mut cavity_vertices = cavity_indices
-        .iter()
-        .flat_map(|&triangle| triangles[triangle])
-        .collect::<Vec<_>>();
+    // Each selected face contributes three vertex indices. Both
+    // selections come from a mask over the same triangle table.
+    let mut cavity_vertices = polygon_buffer(cavity_indices.len() * 3, "collect corridor sites")?;
+    for &index in cavity_indices {
+        cavity_vertices.extend(triangles[index]);
+    }
     cavity_vertices.sort_unstable();
     cavity_vertices.dedup();
 
-    let mut replacement = Vec::with_capacity(cavity_indices.len());
+    let mut replacement = polygon_buffer(cavity_indices.len(), "rebuild corridor faces")?;
     // The corridor walk orders both half-hole chains from the constraint's
     // start to its end and classifies every interior vertex against that
     // directed line. Closing the positive-side (left) chain along the
@@ -860,13 +845,14 @@ fn triangulate_cavity_region(
     // fact into ear selection instead of rebuilding the whole-ring area.
     for (side, winding) in sides.into_iter().zip([Sign::Negative, Sign::Positive]) {
         if side.len() >= 3 {
-            replacement.extend(triangulate_cavity_side(
+            triangulate_cavity_side(
                 evaluator,
                 points,
-                side.to_vec(),
+                copy_buffer(side, "clip corridor side")?,
                 winding,
-                protected_spikes,
-            )?);
+                protected_edges,
+                &mut replacement,
+            )?;
         }
     }
     let mut replacement_topology = None;
@@ -920,10 +906,11 @@ fn collect_cavity_boundary(
     boundary_edges.clear();
     for &triangle_index in cavity_indices {
         for edge in triangle_edges(triangles[triangle_index]) {
-            match topology.neighbor_across(triangles, triangle_index, edge)? {
-                None => boundary_edges.push(edge),
-                Some(neighbor) if !cavity[neighbor] => boundary_edges.push(edge),
-                Some(_) => {}
+            if topology
+                .neighbor_across(triangles, triangle_index, edge)?
+                .is_none_or(|neighbor| !cavity[neighbor])
+            {
+                try_push(boundary_edges, edge, "collect corridor boundary")?;
             }
         }
     }
@@ -966,7 +953,8 @@ fn close_constraint_cavity_holes(
     constrained_edges: &[EdgeKey],
     cavity: &mut [bool],
 ) -> Result<()> {
-    let mut visited = vec![false; cavity.len()];
+    let mut visited = polygon_buffer(cavity.len(), "mark corridor components")?;
+    visited.resize(cavity.len(), false);
     let mut stack = Vec::new();
     let mut component = Vec::new();
     for seed in 0..cavity.len() {
@@ -976,10 +964,10 @@ fn close_constraint_cavity_holes(
         visited[seed] = true;
         stack.clear();
         component.clear();
-        stack.push(seed);
+        try_push(&mut stack, seed, "visit corridor components")?;
         let mut enclosed = true;
         while let Some(triangle) = stack.pop() {
-            component.push(triangle);
+            try_push(&mut component, triangle, "collect corridor component")?;
             for edge in triangle_edges(triangles[triangle]) {
                 if constrained_edges.binary_search(&edge).is_ok() {
                     enclosed = false;
@@ -991,7 +979,7 @@ fn close_constraint_cavity_holes(
                 };
                 if !cavity[neighbor] && !visited[neighbor] {
                     visited[neighbor] = true;
-                    stack.push(neighbor);
+                    try_push(&mut stack, neighbor, "visit corridor components")?;
                 }
             }
         }
@@ -1004,17 +992,21 @@ fn close_constraint_cavity_holes(
     Ok(())
 }
 
-/// Clip ears in the supplied winding, first removing intermediate zero turns except
-/// protected reversals on retry. Reject a collapsed side or stalled scan with
-/// `NoEarFound`. A zero final triangle or an unresolved predicate propagates its own
-/// error.
+/// Clip ears in the supplied winding, first removing intermediate zero turns
+/// except at protected reversals or repeated visits on a protected walk.
+/// A collapsed side or stalled scan returns `NoEarFound`. A zero final
+/// triangle or an unresolved predicate propagates its own
+/// error. Append directly to the candidate replacement. A failure
+/// can leave earlier ears in this private table, so the caller must
+/// discard the entire candidate before a geometric retry.
 fn triangulate_cavity_side(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
     mut ring: Vec<usize>,
     winding: Sign,
-    protected_spikes: &[EdgeKey],
-) -> Result<Vec<Triangle>> {
+    protected_edges: &[EdgeKey],
+    triangles: &mut Vec<Triangle>,
+) -> Result<()> {
     // Remove straight-chain vertices before emitting any ears. If a vertex is
     // discarded after an adjacent ear has already been committed, it remains
     // present in that ear while its newly exposed sliver is silently omitted.
@@ -1027,10 +1019,8 @@ fn triangulate_cavity_side(
             let current = ring[position];
             let next = ring[position + 1];
             // A–B–A has zero turn but carries both sides of the chord A–B.
-            // On retry keep the tip in the ring so an ear cannot cover it.
-            // Reinsertion alone restores B without guaranteeing its edge to A.
             if previous == next
-                && protected_spikes
+                && protected_edges
                     .binary_search(&EdgeKey::new(previous, current))
                     .is_ok()
             {
@@ -1043,6 +1033,15 @@ fn triangulate_cavity_side(
                 &points[next],
             )? == Sign::Zero
             {
+                // Reinsertion restores only absent sites. On retry, erasing
+                // one visit to B in A–B–C–B–A can lose the protected chord
+                // B–C or span across B while another face still uses it.
+                if !protected_edges.is_empty()
+                    && (ring[..position].contains(&current)
+                        || ring[position + 1..].contains(&current))
+                {
+                    continue;
+                }
                 collinear = Some(position);
                 break;
             }
@@ -1056,7 +1055,7 @@ fn triangulate_cavity_side(
         return Err(Error::NoEarFound);
     }
 
-    let mut triangles = Vec::with_capacity(ring.len().saturating_sub(2));
+    reserve_more(triangles, ring.len() - 2, "rebuild corridor faces")?;
     while ring.len() > 3 {
         let mut ear = None;
         for position in 0..ring.len() {
@@ -1110,7 +1109,7 @@ fn triangulate_cavity_side(
             [ring[0], ring[1], ring[2]],
         )?);
     }
-    Ok(triangles)
+    Ok(())
 }
 
 /// Return the edge endpoints' sides of the directed target only when both segments
@@ -1255,14 +1254,14 @@ fn complete_lexicographic_edges(
     triangles: &mut Vec<Triangle>,
     constrained_edges: &[EdgeKey],
 ) -> Result<()> {
-    let mut protected = constrained_edges.to_vec();
+    let mut protected = copy_buffer(constrained_edges, "copy protected edges")?;
     let mut edge_count = 0;
     for entry in TopologyEdges::new(triangles)?.iter() {
         let (edge, owners) = entry?;
         edge_count += 1;
         // Every triangulation contains the same subdivided convex-hull edges.
         if owners.is_none() {
-            push_unique_edge(&mut protected, edge);
+            push_unique_edge(&mut protected, edge)?;
         }
     }
     if protected.len() == edge_count {
@@ -1314,7 +1313,7 @@ fn complete_lexicographic_edges(
             }
             // An existing edge already has the required incidence proof.
             // Keeping it avoids changing an already canonical triangle stream.
-            push_unique_edge(&mut protected, edge);
+            push_unique_edge(&mut protected, edge)?;
             if protected.len() == edge_count {
                 return Ok(());
             }
@@ -1391,7 +1390,7 @@ fn restore_unconstrained_edges(
             if neighbor.is_some_and(|neighbor| triangle < neighbor)
                 && constrained_edges.binary_search(&edge).is_err()
             {
-                pending.push(Reverse((edge, triangle)));
+                queue_edge(&mut pending, edge, triangle)?;
             }
         }
     }
@@ -1438,7 +1437,7 @@ fn restore_unconstrained_edges(
                 constrained_edges,
                 triangle,
                 &mut pending,
-            );
+            )?;
         }
     }
     Ok(())
@@ -1495,6 +1494,23 @@ fn restore_unconstrained_edges_by_scan(
     }
 }
 
+/// Reserve one heap slot before adding an edge. Keep the original
+/// endpoint and owner ordering even for duplicate or stale entries.
+fn queue_edge(
+    pending: &mut BinaryHeap<Reverse<(EdgeKey, usize)>>,
+    edge: EdgeKey,
+    triangle: usize,
+) -> Result<()> {
+    pending
+        .try_reserve(1)
+        .map_err(|source| Error::ReservationFailed {
+            operation: "queue triangulation edge",
+            source,
+        })?;
+    pending.push(Reverse((edge, triangle)));
+    Ok(())
+}
+
 /// Queue each unprotected shared edge of a changed face with its current owner. Stale and
 /// duplicate entries are checked when popped.
 fn enqueue_triangle_edges(
@@ -1503,13 +1519,14 @@ fn enqueue_triangle_edges(
     constrained_edges: &[EdgeKey],
     triangle: usize,
     pending: &mut BinaryHeap<Reverse<(EdgeKey, usize)>>,
-) {
+) -> Result<()> {
     for (slot, edge) in triangle_edges(triangles[triangle]).into_iter().enumerate() {
         let neighbor = topology.neighbors[triangle][slot];
         if neighbor.is_some() && constrained_edges.binary_search(&edge).is_err() {
-            pending.push(Reverse((edge, triangle)));
+            queue_edge(pending, edge, triangle)?;
         }
     }
+    Ok(())
 }
 
 /// Require a flippable pair and a nonzero incircle sign agreeing with the first triangle's
@@ -1700,7 +1717,8 @@ impl TriangleTopology {
     /// represented site and build reciprocal adjacency. Edge incidence can fail even for
     /// valid site indices. Geometric coverage is checked separately.
     pub(crate) fn new(triangles: &[Triangle], point_count: usize) -> Result<Self> {
-        let mut vertex_triangles = vec![None; point_count];
+        let mut vertex_triangles = polygon_buffer(point_count, "index incident triangles")?;
+        vertex_triangles.resize(point_count, None);
         for (triangle_index, triangle) in triangles.iter().copied().enumerate() {
             if triangle[0] == triangle[1]
                 || triangle[1] == triangle[2]
@@ -1804,6 +1822,8 @@ impl TriangleTopology {
     /// triangulation has exactly the old region boundary. Point insertion may
     /// append slots and may refine one hull edge through its inserted vertex;
     /// constraint recovery and flips preserve both boundary and slot count.
+    /// Failed reservations leave faces, neighbor links and vertex owners
+    /// unchanged. Capacity and reusable scratch may have changed.
     fn replace_region(
         &mut self,
         triangles: &mut Vec<Triangle>,
@@ -1888,7 +1908,7 @@ impl TriangleTopology {
             for edge in triangle_edges(triangles[triangle_index]) {
                 let neighbor = self.neighbor_across(triangles, triangle_index, edge)?;
                 if neighbor.is_none_or(|neighbor| indices.binary_search(&neighbor).is_err()) {
-                    old_boundary.push((edge, neighbor));
+                    try_push(old_boundary, (edge, neighbor), "stage patch boundary")?;
                 }
             }
         }
@@ -1915,6 +1935,7 @@ impl TriangleTopology {
                             reason: "split edge omitted an adjacent triangle",
                         });
                     }
+                    reserve_more(old_boundary, 1, "stage patch boundary")?;
                     old_boundary.swap_remove(position);
                     old_boundary.extend([
                         (EdgeKey::new(split.from, point), None),
@@ -1943,7 +1964,7 @@ impl TriangleTopology {
         }
 
         edge_uses.clear();
-        edge_uses.reserve(replacement.len().saturating_mul(3));
+        reserve_more(edge_uses, replacement.len() * 3, "stage patch edge uses")?;
         for (local, triangle) in replacement.iter().enumerate() {
             for edge in triangle_edges(*triangle) {
                 edge_uses.push(EdgeUse {
@@ -1953,8 +1974,12 @@ impl TriangleTopology {
             }
         }
         edge_uses.sort_unstable();
-        new_neighbors.clear();
-        new_neighbors.resize(replacement.len(), [None; 3]);
+        reset_buffer(
+            new_neighbors,
+            replacement.len(),
+            [None; 3],
+            "stage patch neighbors",
+        )?;
         outside_updates.clear();
         let mut boundary_count = 0usize;
         let mut start = 0;
@@ -1994,7 +2019,11 @@ impl TriangleTopology {
                                 reason: "topology replacement boundary is not reciprocal",
                             });
                         }
-                        outside_updates.push((outside, outside_slot, triangle));
+                        try_push(
+                            outside_updates,
+                            (outside, outside_slot, triangle),
+                            "stage reciprocal links",
+                        )?;
                     }
                 }
                 2 => {
@@ -2023,8 +2052,9 @@ impl TriangleTopology {
             });
         }
 
-        triangles.reserve(appended);
-        self.neighbors.reserve(appended);
+        // Both tables must admit all new slots before any live assignment.
+        reserve_more(triangles, appended, "append patch faces")?;
+        reserve_more(&mut self.neighbors, appended, "append patch neighbors")?;
         for (local, (triangle, neighbors)) in replacement
             .iter()
             .zip(new_neighbors.iter().copied())
@@ -2102,7 +2132,7 @@ impl TopologyEdges {
         let capacity = triangles.len().checked_mul(3).ok_or(Error::InvalidInput {
             reason: "triangle topology capacity overflow",
         })?;
-        let mut uses = crate::polygon::polygon_buffer(capacity, "scan triangle neighbors")?;
+        let mut uses = polygon_buffer(capacity, "scan triangle neighbors")?;
         for (triangle, indices) in triangles.iter().copied().enumerate() {
             if indices[0] == indices[1] || indices[1] == indices[2] || indices[2] == indices[0] {
                 return Err(Error::InvalidInput {
@@ -2271,10 +2301,12 @@ fn triangle_edge_slot(triangle: Triangle, edge: EdgeKey) -> Result<usize> {
 
 /// Insert a new key at its ordered position in a sorted protection list, leaving an
 /// existing key untouched.
-fn push_unique_edge(edges: &mut Vec<EdgeKey>, edge: EdgeKey) {
+fn push_unique_edge(edges: &mut Vec<EdgeKey>, edge: EdgeKey) -> Result<()> {
     if let Err(position) = edges.binary_search(&edge) {
+        reserve_more(edges, 1, "protect triangulation edge")?;
         edges.insert(position, edge);
     }
+    Ok(())
 }
 
 /// Index-based undirected edge identity used for lookup, deterministic ordering and
@@ -2607,6 +2639,59 @@ mod tests {
             topology.neighbor_across(&triangles, 1, replacement),
             Ok(Some(0))
         );
+    }
+
+    /// Split face zero while its third edge borders an unchanged outside
+    /// face. Deny each staging and commit reservation in turn. Reuse the
+    /// very same scratch, representatives and triangles on retry.
+    #[test]
+    fn patch_refusal_keeps_live_incidence_and_allows_retry() {
+        use crate::test_allocation::refuse;
+        let original = [[0, 1, 2], [0, 2, 3]];
+        let replacement = [[0, 1, 4], [1, 2, 4], [2, 0, 4]];
+        for (skip, expected) in [
+            "stage patch boundary",
+            "stage patch edge uses",
+            "stage patch neighbors",
+            "stage reciprocal links",
+            "append patch faces",
+            "append patch neighbors",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut triangles = original.to_vec();
+            let mut topology = TriangleTopology::new(&triangles, 5).unwrap();
+            let before = topology.neighbors.clone();
+            let representatives = topology.vertex_triangles.clone();
+            let error = refuse(None, skip, || {
+                topology.replace_point_region(&mut triangles, &[0], &replacement, None)
+            })
+            .unwrap_err();
+            assert!(
+                matches!(&error,Error::ReservationFailed{operation,..} if *operation==expected),
+                "{error:?}"
+            );
+            assert!(
+                std::error::Error::source(&error)
+                    .unwrap()
+                    .is::<std::collections::TryReserveError>()
+            );
+            assert_eq!(triangles, original);
+            assert_eq!(topology.neighbors, before);
+            assert_eq!(topology.vertex_triangles, representatives);
+            topology
+                .replace_point_region(&mut triangles, &[0], &replacement, None)
+                .unwrap();
+            assert_eq!(triangles, [[0, 1, 4], [0, 2, 3], [1, 2, 4], [2, 0, 4]]);
+            assert_eq!(
+                topology.neighbors,
+                crate::cdt::triangle_neighbors(&triangles).unwrap()
+            );
+            for site in 0..5 {
+                assert!(triangles[topology.vertex_triangle(site).unwrap()].contains(&site));
+            }
+        }
     }
 
     /// Reject a new boundary endpoint without changing faces, neighbor rows or incident
@@ -2944,12 +3029,14 @@ mod tests {
         ] {
             let context = TriangulationContext::new(policy);
             let evaluator = PredicateEvaluator::new(&context);
-            let mut triangles = triangulate_cavity_side(
+            let mut triangles = Vec::new();
+            triangulate_cavity_side(
                 &evaluator,
                 &points,
                 (0..points.len()).collect(),
                 Sign::Negative,
                 &[],
+                &mut triangles,
             )
             .unwrap();
             for vertex in 0..points.len() {
@@ -2980,6 +3067,9 @@ mod tests {
             );
         }
     }
+
+    /// Regressions for collinear backtracking in protected walks.
+    mod lattice_corridors;
 
     /// The target crosses all seven faces. Removing the tip of 3–4–3 lets
     /// ear 1–0–2 capture site 4, so reinsertion misses its edge to site 3.
@@ -3020,14 +3110,20 @@ mod tests {
                 )
                 .unwrap();
                 let constraints = [protected, target];
-                let recovered =
-                    recover_constraints(&evaluator, &points, original.clone(), &constraints, None)
-                        .unwrap();
-                assert_eq!(recovered.triangles.len(), original.len());
+                let mut triangles = original.clone();
+                let mut topology = None;
+                recover_constraints(
+                    &evaluator,
+                    &points,
+                    &mut triangles,
+                    &constraints,
+                    &mut topology,
+                )
+                .unwrap();
+                assert_eq!(triangles.len(), original.len());
                 for [a, b] in [[3, 4], [0, 1]] {
                     assert_eq!(
-                        recovered
-                            .triangles
+                        triangles
                             .iter()
                             .filter(|t| t.contains(&a) && t.contains(&b))
                             .count(),
@@ -3038,12 +3134,12 @@ mod tests {
                     &evaluator,
                     &points,
                     &constraints,
-                    &recovered.triangles,
+                    &triangles,
                 )
                 .unwrap();
                 assert_eq!(
-                    recovered.topology.unwrap().neighbors(),
-                    crate::cdt::triangle_neighbors(&recovered.triangles).unwrap()
+                    topology.unwrap().neighbors(),
+                    crate::cdt::triangle_neighbors(&triangles).unwrap()
                 );
                 assert_eq!(
                     evaluator.finish(()).certainty,
@@ -3195,13 +3291,10 @@ mod tests {
         }
     }
 
-    /// Recover a target whose corridor surrounds a free triangle. Check the restored face
-    /// count, target incidence, topology and certified receipt.
-    #[test]
-    fn exact_corridor_absorbs_an_unprotected_enclosed_face() {
-        // The target's dual walk surrounds triangle 6--5--7 without crossing
-        // it. The direct half-hole is therefore weak; the local closure path
-        // absorbs that unconstrained face and reconstructs one simple cavity.
+    /// The center triangle 6–5–7 has no protected side. The corridor
+    /// wraps around it without crossing it, forcing a second ear pass
+    /// after the component has been absorbed.
+    fn enclosed_corridor() -> (Vec<Point2>, Vec<Triangle>) {
         let points = vec![
             p(35, 28),
             p(36, 28),
@@ -3230,6 +3323,106 @@ mod tests {
             [11, 10, 3],
             [6, 5, 7],
         ];
+        (points, original)
+    }
+
+    /// A reservation failure in either clipping pass must not trigger
+    /// another geometric strategy or change any live incidence. Sweep
+    /// the full enclosed-face regression and retry with the same scratch.
+    #[test]
+    fn enclosed_corridor_storage_is_atomic() {
+        let (points, original) = enclosed_corridor();
+        let approximate = crate::cdt::rounded_sites(&points).unwrap();
+        for policy in [
+            hyperlimit::PredicatePolicy::STRICT,
+            hyperlimit::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            let context = TriangulationContext::new(policy);
+            let mut operations = Vec::new();
+            loop {
+                let evaluator = PredicateEvaluator::new(&context);
+                let mut triangles = original.clone();
+                let mut topology = TriangleTopology::new(&triangles, points.len()).unwrap();
+                let neighbors = topology.neighbors.clone();
+                let sites = topology.vertex_triangles.clone();
+                let mut cavity = Vec::new();
+                let mut incident_triangles = Vec::new();
+                let mut left_chain = Vec::new();
+                let mut right_chain = Vec::new();
+                let mut recover =
+                    |triangles: &mut Vec<Triangle>, topology: &mut TriangleTopology| {
+                        recover_constraint(
+                            ConstraintRecovery {
+                                evaluator: &evaluator,
+                                points: &points,
+                                triangles,
+                                topology,
+                                constrained_edges: &[],
+                                approximate_points: approximate.as_deref(),
+                                cavity: &mut cavity,
+                                incident_triangles: &mut incident_triangles,
+                                left_chain: &mut left_chain,
+                                right_chain: &mut right_chain,
+                            },
+                            Constraint::new(0, 1),
+                        )
+                    };
+                let (result, refused) =
+                    crate::test_allocation::try_refuse(None, operations.len(), || {
+                        recover(&mut triangles, &mut topology)
+                    });
+                if refused.is_none() {
+                    result.unwrap();
+                    break;
+                }
+                let error = result.unwrap_err();
+                assert!(
+                    std::error::Error::source(&error)
+                        .unwrap()
+                        .is::<std::collections::TryReserveError>()
+                );
+                let Error::ReservationFailed { operation, .. } = error else {
+                    panic!("{error:?}")
+                };
+                operations.push(operation);
+                assert_eq!(triangles, original);
+                assert_eq!(topology.neighbors, neighbors);
+                assert_eq!(topology.vertex_triangles, sites);
+                recover(&mut triangles, &mut topology).unwrap();
+                assert_eq!(
+                    topology.neighbors,
+                    crate::cdt::triangle_neighbors(&triangles).unwrap()
+                );
+                assert_eq!(triangles.len(), original.len());
+                assert!(triangulation_has_edge(&triangles, EdgeKey::new(0, 1)));
+                assert_eq!(
+                    evaluator.finish(()).certainty,
+                    crate::TriangulationCertainty::Certified
+                );
+            }
+            for operation in [
+                "mark corridor components",
+                "visit corridor components",
+                "collect corridor component",
+                "collect corridor boundary",
+            ] {
+                assert!(operations.contains(&operation), "{operation}");
+            }
+            assert_eq!(
+                operations
+                    .iter()
+                    .filter(|&&op| op == "collect corridor sites")
+                    .count(),
+                2
+            );
+        }
+    }
+
+    /// Recover a target whose corridor surrounds a free triangle. Check the restored face
+    /// count, target incidence, topology and certified receipt.
+    #[test]
+    fn exact_corridor_absorbs_an_unprotected_enclosed_face() {
+        let (points, original) = enclosed_corridor();
         let target = Constraint::new(0, 1);
         let approximate = crate::cdt::rounded_sites(&points).unwrap();
 

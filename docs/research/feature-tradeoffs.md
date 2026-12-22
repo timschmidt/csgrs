@@ -14,6 +14,55 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Constraint corridor storage (22 December 2026)
+
+Keep [protected walk recovery and fallible storage](rustdoc-audit.md#constraint-corridor-storage-22-december-2026).
+The two eight-site graphs and five original lattice graphs now
+produce certified meshes. The parent rejected those inputs.
+On a protected retry each zero turn can require a linear search
+for another visit to the same site. The direct attempt does
+no such search. The public builder can still examine quadratically
+many endpoint pairs, with additional crossing and predicate work.
+Refused local edits leave the live incidence intact. The caller
+discards the entire working mesh on a later batch failure.
+
+Linux x86-64, Rust 1.95.0, release, STRICT. Heap measurements
+use all features, count resizes and include the returned faces.
+Times use just the `cdt` feature and the system allocator. Each
+warm median covers 12 alternating process pairs on CPU 18,
+including result comparison and drop. Input preparation is excluded.
+
+| Input | Allocation requests | Peak additional bytes | ns per call |
+| --- | ---: | ---: | ---: |
+| Three sites | 13 → 13 | 203 → 203 | 1,028.0 → 1,006.4 |
+| Square and center | 28 → 27 | 853 → 669 | 7,832.0 → 7,918.7 |
+| Protected square diagonal | 33 → 32 | 1,040 → 800 | 4,518.8 → 4,716.1 |
+| Protected octagon diagonal | 51 → 48 | 1,992 → 1,750 | 14,034.6 → 14,354.1 |
+| Ten interior sites in a triangle | 59 → 58 | 4,512 → 4,464 | 162,067.2 → 161,222.4 |
+| 64-site grid with one constraint | 746 → 687 | 24,144 → 23,344 | 4,012,761.8 → 4,004,243.8 |
+| Delaunay octagon with a constraint | 66 → 66 | 4,126 → 4,126 | 31,093.1 → 30,858.6 |
+
+The square diagonal took longer in 11 of 12 pairs under each
+policy. Its APPROXIMATE_512 median rose from 4,549.1 to 4,742.4 ns.
+The STRICT octagon took longer in all 12 pairs. Retain the
+correctness improvement and revisit short flips and direct
+corridors when changing the queue or patch scratch. The metered
+all-feature grid also showed a warm increase from 4,081,613.8
+to 4,129,190.0 ns. Its first-call median fell from 4,200,569.5
+to 4,163,374.0 ns. Other jobs shared the host.
+
+The newly completed 64-site cases with 18 and 25 constraints
+used 406 and 397 requests, peaking at 23,464 and 23,176 extra
+bytes. Warm all-feature STRICT medians were 4,128,406.8 and
+4,034,069.5 ns. The initial inline topology added a resident
+stack page on a flip. Borrowing the tables removed that increase.
+In the final 26 paired controls no calibrated page count rose.
+The orientation-only octagon dropped from one 4 KiB page to
+below resolution under each policy on both calls. The metered,
+serialization and CDT-only clients gained 5,948, 5,916 and
+3,640 text bytes. These are development clients. Shipped sizes
+and general performance remain unmeasured.
+
 ### Incremental Delaunay storage (22 December 2026)
 
 Keep [fallible insertion and validation](rustdoc-audit.md#incremental-delaunay-storage-22-december-2026).
