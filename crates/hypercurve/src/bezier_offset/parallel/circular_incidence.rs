@@ -47,7 +47,7 @@ impl BezierParallel2 {
             let radius_squared = arc.radius_squared_ref() * &radius_scale * &radius_scale;
             let two = Real::from(2_i8);
             curve.with_implicit_quadratic_conic(
-                Arc::new([
+                crate::storage::share([
                     Real::one(),
                     Real::zero(),
                     Real::one(),
@@ -55,12 +55,8 @@ impl BezierParallel2 {
                     -(&two * arc.center().y()),
                     arc.center().x() * arc.center().x() + arc.center().y() * arc.center().y()
                         - &radius_squared,
-                ]),
-                Some(
-                    crate::arc_bezier::circular_conic_provenance(&arc)
-                        .1
-                        .concentric_image(&radius_scale),
-                ),
+                ])?,
+                Some(crate::arc_bezier::concentric_image(&arc, &radius_scale)?),
             )
         } else {
             curve

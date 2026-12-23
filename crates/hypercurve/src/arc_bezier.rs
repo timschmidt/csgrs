@@ -1,7 +1,7 @@
 //! Exact circular-arc decomposition into rational quadratic Bezier spans.
 
 use std::cmp::Ordering;
-use std::sync::Arc;
+use triomphe::Arc as Shared;
 
 use hyperreal::RealSign;
 
@@ -55,6 +55,11 @@ impl CircularArc2 {
     /// the native rational Bezier parameter locally. A stored radius inconsistent
     /// with either endpoint gives [`CurveError::RadiusMismatch`]. Unresolved radial
     /// incidence or sweep classification can block decomposition.
+    ///
+    /// The first complete set of charts is shared with clones of this arc.
+    /// Refusal of the chart buffers, generated points or conic owners returns
+    /// [`UncertaintyReason::StorageUnavailable`] and leaves decomposition
+    /// retryable. Scalar arithmetic may allocate separately.
     #[inline(always)]
     pub fn rational_bezier_decomposition(
         &self,
@@ -142,15 +147,6 @@ impl CircularArcBezierSpan2 {
     }
 }
 
-/// Clone the ordered spans from the arc’s policy-aware decomposition.
-pub(crate) fn decompose_circular_arc(
-    arc: &CircularArc2,
-    policy: &CurveContext,
-) -> ExactCurveResult<Classification<CircularArcBezierDecomposition2>> {
-    arc.rational_bezier_decomposition_raw(policy)
-        .map(|classification| classification.map(Clone::clone))
-}
-
 /// Build rational charts for finite subdivision. A proved obtuse final minor
 /// arc is split at a quarter turn to avoid an ill-conditioned half-angle chart.
 pub(crate) fn display_charts(
@@ -171,24 +167,31 @@ fn build_arc_charts(
         return Ok(Classification::Uncertain(reason));
     }
     let kind = decided!(classify_sweep_with_policy(arc, policy)?, Ok);
-    let mut points = match kind {
-        ArcSweepKind::Minor => vec![arc.start().clone(), arc.end().clone()],
-        ArcSweepKind::Semicircle => vec![
-            arc.start().clone(),
-            perpendicular_midpoint(arc),
-            arc.end().clone(),
-        ],
+    let chart_error = |cause| arc_error(CurveOperation2::BezierDecomposition, cause);
+    let point_count = match kind {
+        ArcSweepKind::Minor => 2,
+        ArcSweepKind::Semicircle => 3,
+        ArcSweepKind::Major => 4,
+        ArcSweepKind::FullCircle => 5,
+    };
+    let mut points = decided!(crate::storage::workspace(point_count), Ok);
+    points.push(arc.start().clone());
+    match kind {
+        ArcSweepKind::Minor => {}
+        ArcSweepKind::Semicircle => points.push(perpendicular_midpoint(arc).map_err(chart_error)?),
         ArcSweepKind::Major => {
             let radius = arc.start().delta_from(arc.center());
-            vec![
-                arc.start().clone(),
-                perpendicular_midpoint(arc),
-                Point2::new(arc.center().x() - radius.0, arc.center().y() - radius.1),
-                arc.end().clone(),
-            ]
+            points.push(perpendicular_midpoint(arc).map_err(chart_error)?);
+            points.push(
+                Point2::try_new(arc.center().x() - radius.0, arc.center().y() - radius.1)
+                    .map_err(chart_error)?,
+            );
         }
-        ArcSweepKind::FullCircle => full_circle_quarter_points(arc),
-    };
+        ArcSweepKind::FullCircle => {
+            points.extend(full_circle_quarter_points(arc).map_err(chart_error)?)
+        }
+    }
+    points.push(arc.end().clone());
     if split_obtuse && matches!(kind, ArcSweepKind::Minor | ArcSweepKind::Major) {
         let index = points.len() - 1;
         let start = points[index - 1].delta_from(arc.center());
@@ -197,13 +200,15 @@ fn build_arc_charts(
         if crate::classify::real_sign(&dot, &policy.strict_counterpart())
             == Some(RealSign::Negative)
         {
-            points.insert(index, quarter_turn(arc, start));
+            decided!(crate::storage::reserve_for_append(&mut points, 1), Ok);
+            points.insert(index, quarter_turn(arc, start).map_err(chart_error)?);
         }
     }
     let span_count = points.len() - 1;
     let denominator = Real::from(span_count as u8);
-    let (implicit_quadratic_conic, circular_conic) = circular_conic_provenance(arc);
-    let mut spans = Vec::with_capacity(span_count);
+    let (implicit_quadratic_conic, circular_conic) =
+        circular_conic_provenance(arc).map_err(chart_error)?;
+    let mut spans = decided!(crate::storage::workspace(span_count), Ok);
     for (span_index, endpoints) in points.windows(2).enumerate() {
         let parameter_start = (Real::from(span_index as u8) / &denominator)
             .map_err(|cause| arc_error(CurveOperation2::BezierDecomposition, cause.into()))?;
@@ -211,7 +216,7 @@ fn build_arc_charts(
             .map_err(|cause| arc_error(CurveOperation2::BezierDecomposition, cause.into()))?;
         spans.push(CircularArcBezierSpan2 {
             curve: rational_minor_arc_span(&implicit_quadratic_conic, &circular_conic, endpoints)
-                .map_err(|cause| arc_error(CurveOperation2::BezierDecomposition, cause))?,
+                .map_err(chart_error)?,
             parameter_start,
             parameter_end,
         });
@@ -364,23 +369,23 @@ fn classify_sweep_uncached(
 
 /// Rotate the start radius a quarter turn in traversal order. This is the angular
 /// midpoint of a semicircle.
-fn perpendicular_midpoint(arc: &CircularArc2) -> Point2 {
+fn perpendicular_midpoint(arc: &CircularArc2) -> CurveResult<Point2> {
     quarter_turn(arc, arc.start().delta_from(arc.center()))
 }
 
 /// Rotate a radius vector by a directed quarter turn and translate it to the center.
-fn quarter_turn(arc: &CircularArc2, radius: (Real, Real)) -> Point2 {
+fn quarter_turn(arc: &CircularArc2, radius: (Real, Real)) -> CurveResult<Point2> {
     let (x, y) = if arc.is_clockwise() {
         (radius.1, -radius.0)
     } else {
         (-radius.1, radius.0)
     };
-    Point2::new(arc.center().x() + x, arc.center().y() + y)
+    Point2::try_new(arc.center().x() + x, arc.center().y() + y)
 }
 
-/// Return the start, three successive quarter-turn points and the stored end for a full-
-/// circle traversal.
-fn full_circle_quarter_points(arc: &CircularArc2) -> Vec<Point2> {
+/// Return the three interior quarter turns in traversal order. The
+/// caller supplies the stored endpoints on either side of this array.
+fn full_circle_quarter_points(arc: &CircularArc2) -> CurveResult<[Point2; 3]> {
     let radius = arc.start().delta_from(arc.center());
     let first_quarter = if arc.is_clockwise() {
         (radius.1.clone(), -radius.0.clone())
@@ -390,15 +395,13 @@ fn full_circle_quarter_points(arc: &CircularArc2) -> Vec<Point2> {
     let opposite = (-radius.0.clone(), -radius.1.clone());
     let third_quarter = (-first_quarter.0.clone(), -first_quarter.1.clone());
     let point = |vector: (Real, Real)| {
-        Point2::new(arc.center().x() + vector.0, arc.center().y() + vector.1)
+        Point2::try_new(arc.center().x() + vector.0, arc.center().y() + vector.1)
     };
-    vec![
-        arc.start().clone(),
-        point(first_quarter),
-        point(opposite),
-        point(third_quarter),
-        arc.end().clone(),
-    ]
+    Ok([
+        point(first_quarter)?,
+        point(opposite)?,
+        point(third_quarter)?,
+    ])
 }
 
 /// Builds the normalized implicit and metric certificates for one exact circle.
@@ -407,15 +410,24 @@ fn full_circle_quarter_points(arc: &CircularArc2) -> Vec<Point2> {
 /// representation so a circle does not acquire operation-specific provenance.
 pub(crate) fn circular_conic_provenance(
     arc: &CircularArc2,
-) -> (Arc<[Real; 6]>, Arc<RationalQuadraticCircle2>) {
-    let circle = arc.retained_circular_conic().cloned().unwrap_or_else(|| {
-        Arc::new(RationalQuadraticCircle2 {
-            center: arc.center().clone(),
-            radius_squared: arc.radius_squared_ref().clone(),
-            tangent_contacts: None,
-        })
-    });
-    (circle.implicit_coefficients(), circle)
+) -> CurveResult<crate::rational_bezier::CircularConic> {
+    match arc.retained_circular_conic() {
+        Some(circle) => Ok((circle.implicit_coefficients()?, circle.clone())),
+        None => RationalQuadraticCircle2::support(
+            arc.center().clone(),
+            arc.radius_squared_ref().clone(),
+        ),
+    }
+}
+
+/// Scale the supported radius about its center. The caller proves a
+/// nonzero scale. Retain any tangent witnesses through the source circle.
+pub(crate) fn concentric_image(
+    arc: &CircularArc2,
+    scale: &Real,
+) -> CurveResult<Shared<RationalQuadraticCircle2>> {
+    let (_, circle) = circular_conic_provenance(arc)?;
+    RationalQuadraticCircle2::concentric_image(&circle, scale)
 }
 
 /// Recover a directed arc from an admissible rational chart. A retained circle needs a
@@ -464,7 +476,7 @@ pub(crate) fn rational_bezier_circular_arc(
                 clockwise,
                 None,
             )
-            .with_retained_circular_conic(Some(Arc::clone(circle))),
+            .with_retained_circular_conic(Some(Shared::clone(circle))),
         )));
     }
     let controls = match curve.quadratic_homogeneous_controls(policy)? {
@@ -594,7 +606,7 @@ fn homogeneous_quadratic_circular_arc(
                 clockwise,
                 None,
             )
-            .with_retained_circular_conic(Some(Arc::clone(circle))),
+            .with_retained_circular_conic(Some(Shared::clone(circle))),
         )));
     }
 
@@ -684,8 +696,8 @@ fn homogeneous_quadratic_circular_arc(
 /// supplied circle. The caller supplies a minor sweep with nonzero half-angle
 /// denominator.
 pub(crate) fn rational_minor_arc_span(
-    implicit_quadratic_conic: &Arc<[Real; 6]>,
-    circular_conic: &Arc<RationalQuadraticCircle2>,
+    implicit_quadratic_conic: &Shared<[Real; 6]>,
+    circular_conic: &Shared<RationalQuadraticCircle2>,
     endpoints: &[Point2],
 ) -> CurveResult<RationalQuadraticBezier2> {
     let center = &circular_conic.center;
@@ -695,10 +707,10 @@ pub(crate) fn rational_minor_arc_span(
     let dot = (&start.0 * &end.0) + (&start.1 * &end.1);
     let cross = (&start.0 * &end.1) - (&start.1 * &end.0);
     let tangent_half = (cross / (radius_squared + dot))?;
-    let control = Point2::new(
+    let control = Point2::try_new(
         center.x() + &start.0 - &tangent_half * &start.1,
         center.y() + &start.1 + &tangent_half * &start.0,
-    );
+    )?;
     let end_weight = Real::one() + &tangent_half * &tangent_half;
     RationalQuadraticBezier2::try_new_with_common_weight_sign_and_implicit_conic(
         endpoints[0].clone(),
@@ -708,8 +720,8 @@ pub(crate) fn rational_minor_arc_span(
         Real::one(),
         end_weight,
         None,
-        Some(Arc::clone(implicit_quadratic_conic)),
-        Some(Arc::clone(circular_conic)),
+        Some(Shared::clone(implicit_quadratic_conic)),
+        Some(Shared::clone(circular_conic)),
     )
 }
 
@@ -761,7 +773,7 @@ mod tests {
                 for weight_sign in [-1, 1] {
                     // s=4t(1-t), C(s)=((1-s²)/(1+s²),2s/(1+s²)).
                     // The genuine circle certificate permits repeated traversal.
-                    let (implicit, circle) = super::circular_conic_provenance(&source_arc);
+                    let (implicit, circle) = super::circular_conic_provenance(&source_arc).unwrap();
                     let curve = RationalBezier2::try_new(
                         vec![
                             shifted(Real::one(), Real::zero()),
@@ -918,7 +930,7 @@ mod tests {
         let radius = Real::from(2).powi_i64(-3000).unwrap();
         let start = Point2::new(radius.clone(), Real::zero());
         let end = Point2::new(Real::zero(), radius.clone());
-        let circle = Arc::new(RationalQuadraticCircle2 {
+        let circle = triomphe::Arc::new(RationalQuadraticCircle2 {
             center: point(0, 0),
             radius_squared: &radius * &radius,
             tangent_contacts: Some(Arc::from([RationalQuadraticCircleTangentContact2::Line {
@@ -942,7 +954,7 @@ mod tests {
             vec![Real::one(), Real::one(), Real::from(2)],
         )
         .unwrap()
-        .with_implicit_quadratic_conic(circle.implicit_coefficients(), Some(circle));
+        .with_implicit_quadratic_conic(circle.implicit_coefficients().unwrap(), Some(circle));
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             for (chart, clockwise) in [(chart.clone(), false), (chart.reversed(), true)] {
                 let outcome = crate::evaluate_under(policy.predicate_policy(), || {
@@ -974,7 +986,7 @@ mod tests {
     fn stationary_endpoint_recovers_the_oriented_quarter_circle() {
         let arc =
             CircularArc2::try_from_center(point(1, 0), point(0, 1), point(0, 0), false).unwrap();
-        let (implicit, circle) = super::circular_conic_provenance(&arc);
+        let (implicit, circle) = super::circular_conic_provenance(&arc).unwrap();
         // W=1+t⁴, X=1−t⁴, Y=2t² in the degree-four Bernstein basis.
         let chart = crate::RationalBezier2::try_new(
             vec![
@@ -1010,6 +1022,35 @@ mod tests {
         }
     }
 
+    /// An obtuse minor sweep needs a display-only quarter turn. Deny the
+    /// additional point slot, then the span list. The native partition must
+    /// remain one span even after a successful display retry.
+    #[test]
+    fn obtuse_display_chart_refusal_keeps_the_native_partition() {
+        let arc =
+            CircularArc2::try_from_center(point(5, 0), point(-3, 4), point(0, 0), false).unwrap();
+        let display = || super::display_charts(&arc, &CurveContext::STRICT).unwrap();
+        for (len, skip) in [(1, 0), (2, 1)] {
+            assert!(matches!(
+                crate::storage::with_refused_workspace(len, skip, display),
+                Classification::Uncertain(crate::UncertaintyReason::StorageUnavailable)
+            ));
+            assert!(arc.retained_facts.bezier_decomposition.is_empty());
+        }
+        let Classification::Decided(charts) = display() else {
+            panic!("display retry failed")
+        };
+        let [first, second] = charts.spans() else {
+            panic!("expected two display charts")
+        };
+        assert_eq!(first.curve().end(), &point(0, 5));
+        assert_eq!(first.curve().end(), second.curve().start());
+        assert_eq!(second.curve().end(), arc.end());
+        let native = arc.rational_bezier_decomposition().unwrap();
+        assert_eq!(native.spans().len(), 1);
+        assert_eq!(native.spans()[0].curve().end(), arc.end());
+    }
+
     /// Verify that cloning an arc reuses its retained sweep and chart evaluations.
     #[test]
     fn arc_clones_share_sweep_and_decomposition_caches() {
@@ -1041,11 +1082,11 @@ mod tests {
             panic!("a full circle must retain four spans")
         };
         for span in [second, third, fourth] {
-            assert!(Arc::ptr_eq(
+            assert!(triomphe::Arc::ptr_eq(
                 first.curve().retained_circular_conic().unwrap(),
                 span.curve().retained_circular_conic().unwrap(),
             ));
-            assert!(Arc::ptr_eq(
+            assert!(triomphe::Arc::ptr_eq(
                 first.curve().retained_implicit_quadratic_conic().unwrap(),
                 span.curve().retained_implicit_quadratic_conic().unwrap(),
             ));

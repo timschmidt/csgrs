@@ -13,7 +13,6 @@ use crate::{
     Classification, CurveContext, CurveDerivative2, CurveError, CurveFamily2, CurveParameterRange2,
     CurvePoint2, CurveResult, RationalBezier2, UncertaintyReason,
 };
-use std::sync::Arc;
 
 /// Equations and retained evidence used to evaluate and restrict an arrangement span.
 #[derive(Clone, Debug)]
@@ -116,8 +115,8 @@ fn native_subcurve_outer_bounds(curve: &BezierSubcurve2) -> Classification<Aabb2
 pub(crate) fn retained_circular_support(
     curve: &BezierSubcurve2,
 ) -> Option<(
-    &Arc<[crate::Real; 6]>,
-    &Arc<crate::rational_bezier::RationalQuadraticCircle2>,
+    &triomphe::Arc<[crate::Real; 6]>,
+    &triomphe::Arc<crate::rational_bezier::RationalQuadraticCircle2>,
 )> {
     let (implicit, circular) = match curve {
         BezierSubcurve2::RationalQuadratic(curve) => (
@@ -1006,7 +1005,7 @@ mod tests {
                 false,
             )
             .unwrap();
-            let (implicit, circle) = crate::arc_bezier::circular_conic_provenance(&arc);
+            let (implicit, circle) = crate::arc_bezier::circular_conic_provenance(&arc).unwrap();
             let quadratic = RationalBezier2::try_new(
                 vec![
                     Point2::from_values(1, 0),

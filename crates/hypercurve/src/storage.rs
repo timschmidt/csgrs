@@ -3,6 +3,12 @@
 
 use crate::{Classification, UncertaintyReason::StorageUnavailable};
 
+/// Allocate a single immutable owner, with no weak references. A refused
+/// allocation drops the supplied value before it can enter any proof cache.
+pub(crate) fn share<T>(value: T) -> crate::CurveResult<triomphe::Arc<T>> {
+    triomphe::Arc::try_new(value).map_err(|_| crate::CurveError::StorageUnavailable)
+}
+
 /// Reserve all slots before forming any values. An unaddressable element
 /// layout and a refused allocation both prevent publication of the result.
 pub(crate) fn workspace<T>(len: usize) -> Classification<Vec<T>> {

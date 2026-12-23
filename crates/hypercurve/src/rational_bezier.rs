@@ -6,6 +6,7 @@
 //! may also supply a circle equation used by later intersection and offset queries.
 
 use std::sync::Arc;
+use triomphe::Arc as Shared;
 
 use hyperreal::{Real, RealSign, ZeroKnowledge};
 
@@ -16,8 +17,8 @@ use crate::bezier_topology::{
 };
 use crate::classify::{classify_oriented_line, is_zero, orient2_real_expr, real_sign};
 use crate::{
-    Aabb2, Axis2, BezierLineContactRelation, Classification, CurveContext, CurveError, LineSeg2,
-    LineSide, Point2, QuadraticBezier2, RationalBezier2, UncertaintyReason,
+    Aabb2, Axis2, BezierLineContactRelation, Classification, CurveContext, CurveError, CurveResult,
+    LineSeg2, LineSide, Point2, QuadraticBezier2, RationalBezier2, UncertaintyReason,
 };
 use hypersolve::exact_factor::quadratic_bernstein_to_power;
 
@@ -55,9 +56,9 @@ pub struct RationalQuadraticBezier2 {
     /// Proved common sign of all three weights, sufficient to exclude poles on `[0, 1]`.
     common_weight_sign: Option<RealSign>,
     /// Retained equation of the supporting conic in x², xy, y², x, y, 1 order.
-    implicit_quadratic_conic: Option<Arc<[Real; 6]>>,
+    implicit_quadratic_conic: Option<Shared<[Real; 6]>>,
     /// Circle construction shared across charts and restrictions on the same support.
-    circular_conic: Option<Arc<RationalQuadraticCircle2>>,
+    circular_conic: Option<Shared<RationalQuadraticCircle2>>,
 }
 
 /// Exact supporting circle, optionally retaining tangencies established at construction.
@@ -176,13 +177,28 @@ pub(crate) enum RationalQuadraticCircleTangentContact2 {
     /// original line or parallel, which generally remains at another distance.
     Concentric {
         /// Circle carrying the original tangent witnesses.
-        source: Arc<RationalQuadraticCircle2>,
+        source: Shared<RationalQuadraticCircle2>,
         /// Signed nonzero radial scale about the common center.
         scale: Real,
     },
 }
 
+/// Shared implicit equation and the corresponding metric circle, in that order.
+/// Cloned spans can reuse both without copying the six coefficients.
+pub(crate) type CircularConic = (Shared<[Real; 6]>, Shared<RationalQuadraticCircle2>);
+
 impl RationalQuadraticCircle2 {
+    /// Package a circle and its equation together. The caller is responsible
+    /// for verifying incidence before publishing them as curve evidence.
+    pub(crate) fn support(center: Point2, radius_squared: Real) -> CurveResult<CircularConic> {
+        let circle = crate::storage::share(Self {
+            center,
+            radius_squared,
+            tangent_contacts: None,
+        })?;
+        Ok((circle.implicit_coefficients()?, circle))
+    }
+
     /// Return only proven contacts of this parallel with the supporting circle.
     /// A concentric image must also match the signed normal distance under
     /// strict comparisons. A missing proof omits that witness. Denied work
@@ -227,25 +243,30 @@ impl RationalQuadraticCircle2 {
 
     /// The caller has certified that `scale` is nonzero. Keep one shared
     /// construction edge; repeated concentric maps compose their scales.
-    pub(crate) fn concentric_image(self: &Arc<Self>, scale: &Real) -> Arc<Self> {
+    /// A new image can fail to acquire its owner. The separate tangent
+    /// contact slice still uses infallible allocation.
+    pub(crate) fn concentric_image(
+        circle: &Shared<Self>,
+        scale: &Real,
+    ) -> CurveResult<Shared<Self>> {
         if scale == &Real::one() {
-            return Arc::clone(self);
+            return Ok(Shared::clone(circle));
         }
-        let tangent_contacts = self.tangent_contacts.as_ref().map(|contacts| {
+        let tangent_contacts = circle.tangent_contacts.as_ref().map(|contacts| {
             let (source, scale) = match contacts.as_ref() {
                 [
                     RationalQuadraticCircleTangentContact2::Concentric {
                         source,
                         scale: previous,
                     },
-                ] => (Arc::clone(source), previous * scale),
-                _ => (Arc::clone(self), scale.clone()),
+                ] => (Shared::clone(source), previous * scale),
+                _ => (Shared::clone(circle), scale.clone()),
             };
             Arc::from([RationalQuadraticCircleTangentContact2::Concentric { source, scale }])
         });
-        Arc::new(Self {
-            center: self.center.clone(),
-            radius_squared: &self.radius_squared * scale * scale,
+        crate::storage::share(Self {
+            center: circle.center.clone(),
+            radius_squared: &circle.radius_squared * scale * scale,
             tangent_contacts,
         })
     }
@@ -305,9 +326,9 @@ impl RationalQuadraticCircle2 {
     }
 
     /// Expand the supporting circle equation in the order x², xy, y², x, y, 1.
-    pub(crate) fn implicit_coefficients(&self) -> Arc<[Real; 6]> {
+    pub(crate) fn implicit_coefficients(&self) -> CurveResult<Shared<[Real; 6]>> {
         let two = Real::from(2);
-        Arc::new([
+        crate::storage::share([
             Real::one(),
             Real::zero(),
             Real::one(),
@@ -356,7 +377,9 @@ impl RationalQuadraticCircle2 {
                                 source,
                                 scale,
                             } => RationalQuadraticCircleTangentContact2::Concentric {
-                                source: Arc::new(source.transform_similarity(transform)?),
+                                source: crate::storage::share(
+                                    source.transform_similarity(transform)?,
+                                )?,
                                 scale: scale.clone(),
                             },
                         })
@@ -397,7 +420,11 @@ impl RationalQuadraticBezier2 {
         let circle = self
             .circular_conic
             .as_ref()
-            .map(|circle| circle.transform_similarity(transform).map(Arc::new))
+            .map(|circle| {
+                circle
+                    .transform_similarity(transform)
+                    .and_then(crate::storage::share)
+            })
             .transpose()?;
         Self::try_new_with_common_weight_sign_and_implicit_conic(
             transform.transform_point(&self.start),
@@ -407,7 +434,10 @@ impl RationalQuadraticBezier2 {
             self.control_weight.clone(),
             self.end_weight.clone(),
             self.common_weight_sign,
-            circle.as_ref().map(|circle| circle.implicit_coefficients()),
+            circle
+                .as_ref()
+                .map(|circle| circle.implicit_coefficients())
+                .transpose()?,
             circle,
         )
     }
@@ -470,8 +500,8 @@ impl RationalQuadraticBezier2 {
         control_weight: Real,
         end_weight: Real,
         retained_common_weight_sign: Option<RealSign>,
-        implicit_quadratic_conic: Option<Arc<[Real; 6]>>,
-        circular_conic: Option<Arc<RationalQuadraticCircle2>>,
+        implicit_quadratic_conic: Option<Shared<[Real; 6]>>,
+        circular_conic: Option<Shared<RationalQuadraticCircle2>>,
     ) -> Result<Self, CurveError> {
         if [
             start_weight.zero_status(),
@@ -517,12 +547,12 @@ impl RationalQuadraticBezier2 {
     }
 
     /// Borrow the retained supporting equation in x², xy, y², x, y, 1 order.
-    pub(crate) fn retained_implicit_quadratic_conic(&self) -> Option<&Arc<[Real; 6]>> {
+    pub(crate) fn retained_implicit_quadratic_conic(&self) -> Option<&Shared<[Real; 6]>> {
         self.implicit_quadratic_conic.as_ref()
     }
 
     /// Borrow the certified circle and its available construction contacts.
-    pub(crate) fn retained_circular_conic(&self) -> Option<&Arc<RationalQuadraticCircle2>> {
+    pub(crate) fn retained_circular_conic(&self) -> Option<&Shared<RationalQuadraticCircle2>> {
         self.circular_conic.as_ref()
     }
 
@@ -572,23 +602,22 @@ impl RationalQuadraticBezier2 {
                 None => return Classification::Uncertain(UncertaintyReason::RealSign),
             }
         }
-        let circle = Arc::new(RationalQuadraticCircle2 {
-            center,
-            radius_squared,
-            tangent_contacts: None,
-        });
-        Classification::Decided(Some(self.clone().with_retained_conic_provenance(
-            Some(circle.implicit_coefficients()),
-            Some(circle),
-        )))
+        let (implicit, circle) = match RationalQuadraticCircle2::support(center, radius_squared) {
+            Ok(pair) => pair,
+            Err(error) => return crate::policy::projection_failure(error),
+        };
+        Classification::Decided(Some(
+            self.clone()
+                .with_retained_conic_provenance(Some(implicit), Some(circle)),
+        ))
     }
 
     /// Attach or clear the supporting equation and circle on an existing span.
     /// The caller supplies the incidence proof for these exact controls and weights.
     pub(crate) fn with_retained_conic_provenance(
         mut self,
-        implicit_quadratic_conic: Option<Arc<[Real; 6]>>,
-        circular_conic: Option<Arc<RationalQuadraticCircle2>>,
+        implicit_quadratic_conic: Option<Shared<[Real; 6]>>,
+        circular_conic: Option<Shared<RationalQuadraticCircle2>>,
     ) -> Self {
         self.implicit_quadratic_conic = implicit_quadratic_conic;
         self.circular_conic = circular_conic;
@@ -1583,7 +1612,7 @@ mod tests {
         };
         assert_eq!(support.center(), &point(-1, 1));
         assert_eq!(support.radius_squared_ref(), &Real::one());
-        let (implicit, circular) = crate::arc_bezier::circular_conic_provenance(&support);
+        let (implicit, circular) = crate::arc_bezier::circular_conic_provenance(&support).unwrap();
         let conic = conic.with_retained_conic_provenance(Some(implicit), Some(circular));
         let promoted = RationalBezier2::from(conic.clone());
         let disjoint = LineSeg2::try_new(point(-2, 3), point(2, 3)).unwrap();

@@ -3230,8 +3230,8 @@ mod finite_conic_split_regression {
             false,
         )
         .unwrap();
-        let (implicit, mut circle) = crate::arc_bezier::circular_conic_provenance(&arc);
-        Arc::make_mut(&mut circle).tangent_contacts = Some(Arc::from([
+        let (implicit, mut circle) = crate::arc_bezier::circular_conic_provenance(&arc).unwrap();
+        triomphe::Arc::make_mut(&mut circle).tangent_contacts = Some(Arc::from([
             crate::rational_bezier::RationalQuadraticCircleTangentContact2::Line {
                 line: LineSeg2::try_new(start.clone(), Point2::new(q(-7, 5), q(1, 5))).unwrap(),
                 point: start.clone(),
@@ -3265,12 +3265,12 @@ mod finite_conic_split_regression {
                 assert!(
                     rational
                         .retained_implicit_quadratic_conic()
-                        .is_some_and(|value| Arc::ptr_eq(value, &implicit))
+                        .is_some_and(|value| triomphe::Arc::ptr_eq(value, &implicit))
                 );
                 assert!(
                     rational
                         .retained_circular_conic()
-                        .is_some_and(|value| Arc::ptr_eq(value, &circle))
+                        .is_some_and(|value| triomphe::Arc::ptr_eq(value, &circle))
                 );
                 assert!(matches!(
                     rational.denominator_sign(&crate::CurveParameterRange2::unit()),

@@ -14,6 +14,51 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Circular chart storage (23 December 2026)
+
+**Keep for recoverable failure.** The [chart constructors](rustdoc-audit.md#circular-chart-storage-23-december-2026)
+reported storage refusal and retried in 64 chart cases and 72 disk
+offset cases that aborted on `5c9e1459c`. Both policies preserved
+dispatch traces, disk SVG bytes, point locations and the next offset
+after replay. A full circle released all temporary storage at each
+of 11 refusals across 256 repetitions per request. A clone could
+then retry and outlive the original.
+
+On Linux x86-64 the point, circle and equation allocations each shrank
+by eight bytes. The chart measurements use a fresh arc with warmed
+small scalars. Counts include replacements. Peak is requested heap
+above entry and retained is the net increase at return, both in bytes.
+
+| Operation | Requests | Requested bytes | Peak | Retained |
+| --- | ---: | ---: | ---: | ---: |
+| Quarter turn | 5 | 808 → 784 | 808 → 784 | 792 → 768 |
+| Semicircle | 7 | 1,328 → 1,288 | 1,328 → 1,288 | 1,304 → 1,264 |
+| Three quarters | 9 | 1,848 → 1,792 | 1,848 → 1,792 | 1,816 → 1,760 |
+| Full circle | 11 | 2,368 → 2,296 | 2,368 → 2,296 | 2,328 → 2,256 |
+| Disk +1, both policies | 834 | 84,732 → 84,540 | 19,258 → 19,098 | 16,600 → 16,440 |
+| Disk −1, strict | 20,221 | 1,942,664 → 1,917,568 | 228,288 → 225,408 | 83,864 → 83,704 |
+| Disk −1, approximate 512 | 20,608 | 1,977,432 → 1,949,200 | 215,528 → 212,904 | 84,368 → 84,208 |
+
+The arc benchmark agreed on checksums. For 12 alternating pairs on
+CPU 4 with 301 iterations, median cold promotion of 64 semicircles
+went from 745.796 to 741.436 µs and sparse intersection from 193.363
+to 185.157 µs. Region containment on 64 touching disks (128 semicircles)
+slowed from 2,381.615 to 2,504.089 µs. The chain-only run measured
++3.28% and eight shorter pairs on CPU 13 measured +4.27%. Recheck
+containment and the 6.193 → 6.384 ns structural facts replay at the
+next review. Recovery takes priority over these costs.
+
+A separate metered containment probe matched traces at one, eight and
+64 disks under both policies. At 64 disks, 10,593 requests used 996,760
+→ 940,760 bytes, with peak 2,264 → 2,152 and zero retained. This probe
+did not reproduce the timing increase. Its instrumentation and client
+differ. The cause remains open.
+
+Development text, data and BSS totals changed from 4,386,372 to
+4,398,644 bytes for the chart probe, 19,022,524 to 19,083,968 for
+the disk probe and 17,106,803 to 17,160,055 for the benchmark.
+Shipped size remains unmeasured here.
+
 ### Rational shared storage (23 December 2026)
 
 **Keep for recoverable failure.** The [rational span and lineage owners](rustdoc-audit.md#rational-shared-storage-23-december-2026)

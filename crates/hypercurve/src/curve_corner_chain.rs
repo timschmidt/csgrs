@@ -697,7 +697,8 @@ impl<'a> CurveCornerChain2<'a> {
         operation: CurveOperation2,
         policy: &CurveContext,
     ) -> ExactCurveResult<Vec<BezierSplitFragment2>> {
-        let decomposition = match crate::arc_bezier::decompose_circular_arc(arc, policy)
+        let decomposition = match arc
+            .rational_bezier_decomposition_raw(policy)
             .map_err(|error| error.with_operation(operation))?
         {
             Classification::Decided(decomposition) => decomposition,
@@ -709,15 +710,19 @@ impl<'a> CurveCornerChain2<'a> {
                 ));
             }
         };
-        Ok(decomposition
-            .spans()
-            .iter()
-            .map(|span| BezierSplitFragment2::Materialized {
+        let mut fragments = ExactCurveError::decided_for(
+            operation,
+            CurveFamily2::CircularArc,
+            crate::storage::workspace(decomposition.spans().len()),
+        )?;
+        fragments.extend(decomposition.spans().iter().map(|span| {
+            BezierSplitFragment2::Materialized {
                 start: BezierParameter2::Exact(Real::zero()),
                 end: BezierParameter2::Exact(Real::one()),
                 curve: BezierSubcurve2::RationalQuadratic(span.curve().clone()),
-            })
-            .collect())
+            }
+        }));
+        Ok(fragments)
     }
 
     /// Publishes the directed sweep between two certified incident points.
@@ -3380,11 +3385,12 @@ impl<'a> CurveCornerChain2<'a> {
             .into_iter()
             .flatten()
             .collect::<Vec<_>>();
-            let circle = Arc::new(crate::rational_bezier::RationalQuadraticCircle2 {
+            let circle = crate::storage::share(crate::rational_bezier::RationalQuadraticCircle2 {
                 center: center.clone(),
                 radius_squared: radius * radius,
                 tangent_contacts: (!contacts.is_empty()).then(|| Arc::from(contacts)),
-            });
+            })
+            .map_err(|cause| curve_region_edit_error(CurveOperation2::Fillet, cause))?;
             let arc = CircularArc2::new_with_certified_radius(
                 previous_point.clone(),
                 next_point.clone(),
@@ -4123,6 +4129,43 @@ impl<'a> CurveCornerChain2<'a> {
 /// Open-chain edits and exact extended-fillet path and region regressions.
 mod tests {
     use super::*;
+
+    /// A cached semicircle still needs two owned fillet fragments. A
+    /// failed publication must keep the original conic witnesses reusable.
+    #[test]
+    fn fillet_fragment_refusal_keeps_the_cached_semicircle() {
+        let arc = CircularArc2::try_from_center(pt!(1, 0), pt!(-1, 0), pt!(0, 0), false).unwrap();
+        let charts = arc.rational_bezier_decomposition().unwrap();
+        let fragments = || {
+            CurveCornerChain2::materialized_corner_arc_fragments(
+                &arc,
+                CurveOperation2::Fillet,
+                &CurveContext::STRICT,
+            )
+        };
+        assert!(
+            matches!(crate::storage::with_refused_workspace(2, 0, fragments),
+            Err(ExactCurveError::Blocked(b)) if b.operation() == CurveOperation2::Fillet
+                && b.family() == Some(CurveFamily2::CircularArc)
+                && b.reason() == UncertaintyReason::StorageUnavailable)
+        );
+        let retry = fragments().unwrap();
+        assert_eq!(retry.len(), 2);
+        for (part, chart) in retry.iter().zip(charts.spans()) {
+            let BezierSplitFragment2::Materialized {
+                curve: BezierSubcurve2::RationalQuadratic(span),
+                ..
+            } = part
+            else {
+                panic!("a circle requires a rational quadratic")
+            };
+            assert_eq!(span, chart.curve());
+            assert!(triomphe::Arc::ptr_eq(
+                span.retained_circular_conic().unwrap(),
+                chart.curve().retained_circular_conic().unwrap()
+            ));
+        }
+    }
 
     /// Return the terminal half of a counterclockwise unit fillet from
     /// (0, −1) to (4/5, −3/5) or its antipode. Input signs refer to

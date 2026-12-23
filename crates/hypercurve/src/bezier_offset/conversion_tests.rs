@@ -4640,7 +4640,7 @@ fn nonuniform_rational_cusp_parallel_intersects_round_join_quarter() {
         panic!("a quarter circle must have one rational-quadratic span");
     };
     let base = span.curve().clone();
-    let circle = Arc::new(crate::rational_bezier::RationalQuadraticCircle2 {
+    let circle = triomphe::Arc::new(crate::rational_bezier::RationalQuadraticCircle2 {
         center,
         radius_squared: &quarter * &quarter,
         tangent_contacts: Some(Arc::from([
@@ -14512,7 +14512,7 @@ fn algebraic_cusp_semicircle_replays_a_selected_circle_component() {
         )
         .map(|curve| {
             curve.with_implicit_quadratic_conic(
-                Arc::new([
+                triomphe::Arc::new([
                     Real::one(),
                     Real::zero(),
                     Real::one(),
@@ -15418,7 +15418,7 @@ fn algebraic_cusp_semicircle_replays_a_selected_circle_component() {
         )
         .map(|curve| {
             curve.with_implicit_quadratic_conic(
-                Arc::new([
+                triomphe::Arc::new([
                     Real::one(),
                     Real::zero(),
                     Real::one(),
@@ -17510,7 +17510,7 @@ fn nonrepresented_center_rational_quarter() -> (Real, RationalBezier2) {
     )
     .map(|curve| {
         curve.with_implicit_quadratic_conic(
-            Arc::new([
+            triomphe::Arc::new([
                 Real::one(),
                 Real::zero(),
                 Real::one(),
@@ -17518,11 +17518,13 @@ fn nonrepresented_center_rational_quarter() -> (Real, RationalBezier2) {
                 Real::zero(),
                 &third - Real::one(),
             ]),
-            Some(Arc::new(crate::rational_bezier::RationalQuadraticCircle2 {
-                center: Point2::new(center_x.clone(), Real::zero()),
-                radius_squared: Real::one(),
-                tangent_contacts: None,
-            })),
+            Some(triomphe::Arc::new(
+                crate::rational_bezier::RationalQuadraticCircle2 {
+                    center: Point2::new(center_x.clone(), Real::zero()),
+                    radius_squared: Real::one(),
+                    tangent_contacts: None,
+                },
+            )),
         )
     })
     .unwrap();
@@ -18375,7 +18377,7 @@ fn algebraic_cusp_semicircle_reoffsets_two_analytic_parallel_mapped_cuts() {
                 )
                 .map(|curve| {
                     curve.with_implicit_quadratic_conic(
-                        Arc::new([
+                        triomphe::Arc::new([
                             Real::one(),
                             Real::zero(),
                             Real::one(),
@@ -33937,12 +33939,12 @@ fn recursive_projective_oblique_chord_handles_even_contact_multiplicity() {
 fn recursively_pair_radial_rational_circle_component_maps_both_directions_exactly() {
     let half = r!(1 / 2);
     let three_halves = r!(3 / 2);
-    let circular_conic = Arc::new(RationalQuadraticCircle2 {
+    let circular_conic = triomphe::Arc::new(RationalQuadraticCircle2 {
         center: Point2::new(Real::zero(), Real::from(-1_i8)),
         radius_squared: &half * &half,
         tangent_contacts: None,
     });
-    let implicit_conic = Arc::new([
+    let implicit_conic = triomphe::Arc::new([
         Real::one(),
         Real::zero(),
         Real::one(),
@@ -33975,8 +33977,8 @@ fn recursively_pair_radial_rational_circle_component_maps_both_directions_exactl
     .map(|(start, control, end)| {
         RationalBezier2::from(
             rational_unit_circle_quarter(start, control, end, 1).with_retained_conic_provenance(
-                Some(Arc::clone(&implicit_conic)),
-                Some(Arc::clone(&circular_conic)),
+                Some(triomphe::Arc::clone(&implicit_conic)),
+                Some(triomphe::Arc::clone(&circular_conic)),
             ),
         )
     });

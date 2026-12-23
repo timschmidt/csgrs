@@ -343,7 +343,7 @@ impl CircularArc2 {
             .bulge()
             .map(|value| if reflected { -value } else { value.clone() });
         if let Some(circle) = self.retained_circular_conic() {
-            let circle = std::sync::Arc::new(circle.transform_similarity(transform)?);
+            let circle = crate::storage::share(circle.transform_similarity(transform)?)?;
             let constructor = if self.endpoints_on_stored_circle_are_certified() {
                 Self::new_with_certified_radius
             } else {

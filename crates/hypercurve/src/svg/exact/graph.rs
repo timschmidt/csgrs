@@ -622,14 +622,14 @@ fn read_definitions(
                 };
                 let center = reader.read_point()?;
                 let radius_squared = reader.read_real()?;
-                let circle = certified(source.checked_circle_support(center, radius_squared))?
-                    .ok_or_else(|| {
-                        malformed("exact circle certificate does not hold for its curve")
-                    })?;
+                let (implicit, circle) = certified(
+                    source.checked_circle_support(center, radius_squared),
+                )?
+                .ok_or_else(|| malformed("exact circle certificate does not hold for its curve"))?;
                 Definition::Curve(
                     source
                         .clone()
-                        .with_implicit_quadratic_conic(circle.implicit_coefficients(), Some(circle))
+                        .with_implicit_quadratic_conic(implicit, Some(circle))
                         .into(),
                 )
             }

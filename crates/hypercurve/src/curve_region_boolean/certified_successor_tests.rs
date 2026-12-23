@@ -176,7 +176,7 @@ fn split_circle_interval(
 fn interior_circular_split_preserves_major_sweep_through_native_recovery() {
     let arc =
         crate::CircularArc2::try_from_center(pt!(3, 4), pt!(3, -4), pt!(0, 0), false).unwrap();
-    let (implicit, circle) = crate::arc_bezier::circular_conic_provenance(&arc);
+    let (implicit, circle) = crate::arc_bezier::circular_conic_provenance(&arc).unwrap();
     let quadratic = crate::RationalQuadraticBezier2::try_unit_end_weights(
         pt!(3, 4),
         Point2::new(r!(25 / 3), Real::zero()),
@@ -237,7 +237,7 @@ fn interior_circular_split_preserves_major_sweep_through_native_recovery() {
 #[test]
 fn retraced_circular_split_preserves_the_turn_between_equal_endpoints() {
     let arc = crate::CircularArc2::try_from_center(pt!(1, 0), pt!(0, 1), pt!(0, 0), false).unwrap();
-    let (implicit, circle) = crate::arc_bezier::circular_conic_provenance(&arc);
+    let (implicit, circle) = crate::arc_bezier::circular_conic_provenance(&arc).unwrap();
     let source = BezierSubcurve2::Rational(
         RationalBezier2::try_new(
             vec![
@@ -3194,7 +3194,7 @@ fn extended_conic_retains_certified_tangency_in_its_interior() {
                 .spans()[0]
                 .curve()
                 .clone();
-        let circle = Arc::new(crate::rational_bezier::RationalQuadraticCircle2 {
+        let circle = triomphe::Arc::new(crate::rational_bezier::RationalQuadraticCircle2 {
             center: center.clone(),
             radius_squared: Real::one(),
             tangent_contacts: Some(Arc::from([
@@ -8577,7 +8577,7 @@ fn native_circular_parallel_pair_retries_an_exhausted_trim() {
     let origin = pt!(0, 0);
     let arc =
         crate::CircularArc2::try_from_center(pt!(1, 0), pt!(0, 1), origin.clone(), false).unwrap();
-    let (implicit, circle) = crate::arc_bezier::circular_conic_provenance(&arc);
+    let (implicit, circle) = crate::arc_bezier::circular_conic_provenance(&arc).unwrap();
     let source = RationalBezier2::try_new(
         vec![arc.start().clone(), pt!(1, 1), arc.end().clone()],
         vec![Real::one(), Real::one(), Real::from(2)],
@@ -9785,7 +9785,7 @@ fn cusp_cut_order_preserves_refusal() {
 /// Elevate the homogeneous quarter circle (1-t²,2t,1+t²) once by
 /// hand so no retained quadratic frame can bypass the reduction workspace.
 fn cubic_quarter_carrier(arc: &crate::CircularArc2, policy: &CurveContext) -> RegionCarrier {
-    let (implicit, circle) = crate::arc_bezier::circular_conic_provenance(arc);
+    let (implicit, circle) = crate::arc_bezier::circular_conic_provenance(arc).unwrap();
     let source = RationalBezier2::try_new(
         vec![
             pt!(1, 0),
@@ -10084,7 +10084,7 @@ fn retained_parallel_tangent_refusal_and_retry() {
     let line = QuadraticBezier2::new(pt!(-2, -1), pt!(0, -1), pt!(2, -1));
     let source = line.parallel_left(Real::one()).unwrap();
     let center = pt!(0, 4);
-    let original = Arc::new(RationalQuadraticCircle2 {
+    let original = triomphe::Arc::new(RationalQuadraticCircle2 {
         center: center.clone(),
         radius_squared: r!(16),
         tangent_contacts: Some(Arc::from([Contact::Parallel(
@@ -10104,7 +10104,7 @@ fn retained_parallel_tangent_refusal_and_retry() {
             (r!(-1 / 2), 6, pt!(-2, 4)),
             (Real::one(), 0, pt!(4, 4)),
         ] {
-            let image = original.concentric_image(&scale);
+            let image = RationalQuadraticCircle2::concentric_image(&original, &scale).unwrap();
             let parallel = source.with_distance(Real::from(y + 1));
             let point = Point2::new(Real::zero(), Real::from(y));
             let recover = || image.parallel_tangent_contacts_for(&parallel, &policy);

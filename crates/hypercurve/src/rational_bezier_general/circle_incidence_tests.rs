@@ -46,7 +46,7 @@ fn circle_source(center: &Point2, weight: i32) -> RationalBezier2 {
         false,
     )
     .unwrap();
-    let (implicit, circle) = crate::arc_bezier::circular_conic_provenance(&arc);
+    let (implicit, circle) = crate::arc_bezier::circular_conic_provenance(&arc).unwrap();
     // Homogeneous coordinates (1-t^2, 2t, 1+t^2).
     RationalBezier2::try_new(
         vec![
@@ -185,7 +185,7 @@ fn native_arc_reconstruction_preserves_circle_tangent_contacts() {
             eliminant_root_multiplicity: 2,
         }),
     ]));
-    let circle = Arc::new(circle);
+    let circle = triomphe::Arc::new(circle);
     let source = RationalBezier2::try_new(
         vec![
             point.clone(),
@@ -195,14 +195,17 @@ fn native_arc_reconstruction_preserves_circle_tangent_contacts() {
         vec![Real::from(-3), Real::from(-3), Real::from(-6)],
     )
     .unwrap()
-    .with_implicit_quadratic_conic(circle.implicit_coefficients(), Some(Arc::clone(&circle)));
+    .with_implicit_quadratic_conic(
+        circle.implicit_coefficients().unwrap(),
+        Some(triomphe::Arc::clone(&circle)),
+    );
     assert_eq!(source.retained_circular_conic(), Some(&circle));
     let Classification::Decided(Some(native)) =
         crate::arc_bezier::rational_bezier_circular_arc(&source, &policy).unwrap()
     else {
         panic!("the retained circle has one native arc");
     };
-    let (_, promoted_circle) = crate::arc_bezier::circular_conic_provenance(&native);
+    let (_, promoted_circle) = crate::arc_bezier::circular_conic_provenance(&native).unwrap();
     assert_eq!(
         promoted_circle, circle,
         "native promotion keeps both contact proofs"
@@ -236,7 +239,7 @@ fn native_arc_reconstruction_preserves_circle_tangent_contacts() {
         (first, true),
         (second, false),
     ] {
-        let (_, support) = crate::arc_bezier::circular_conic_provenance(&arc);
+        let (_, support) = crate::arc_bezier::circular_conic_provenance(&arc).unwrap();
         assert_eq!(support, circle);
         assert_eq!(arc.contains_point(&point).unwrap(), contains_contact);
         for span in arc.rational_bezier_decomposition().unwrap().spans() {
@@ -259,7 +262,7 @@ fn native_arc_reconstruction_preserves_circle_tangent_contacts() {
                 arc.is_clockwise() ^ transform.reverses_orientation()
             );
             let expected = circle.transform_similarity(&transform).unwrap();
-            let (_, image_circle) = crate::arc_bezier::circular_conic_provenance(&image);
+            let (_, image_circle) = crate::arc_bezier::circular_conic_provenance(&image).unwrap();
             assert_eq!(image_circle.as_ref(), &expected);
             assert_eq!(
                 is_zero(
@@ -311,7 +314,7 @@ fn similarity_transports_circle_tangent_relations_and_invalidates_affine_metric(
         Real::one(),
     );
     assert_eq!(parallel.point_at(&q(1, 2)).unwrap(), point);
-    let circle = Arc::new(RationalQuadraticCircle2 {
+    let circle = triomphe::Arc::new(RationalQuadraticCircle2 {
         center: center.clone(),
         radius_squared: Real::one(),
         tangent_contacts: Some(Arc::from([
@@ -336,7 +339,7 @@ fn similarity_transports_circle_tangent_relations_and_invalidates_affine_metric(
         Real::from(2),
     )
     .unwrap()
-    .with_retained_conic_provenance(Some(circle.implicit_coefficients()), Some(circle));
+    .with_retained_conic_provenance(Some(circle.implicit_coefficients().unwrap()), Some(circle));
     let rational = RationalBezier2::from(conic.clone());
     for entries in [[3, -4, 4, 3, 7, -2], [3, 4, 4, -3, 1, 5]] {
         let [a, b, c, d, x, y] = entries.map(Real::from);
@@ -357,7 +360,7 @@ fn similarity_transports_circle_tangent_relations_and_invalidates_affine_metric(
             .expect("curve dispatch must transport circular contact evidence");
         assert_eq!(
             mapped.retained_implicit_quadratic_conic(),
-            Some(&retained.implicit_coefficients())
+            Some(&retained.implicit_coefficients().unwrap())
         );
         for circle in [
             retained,

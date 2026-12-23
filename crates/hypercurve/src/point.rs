@@ -1,7 +1,8 @@
 //! Two-dimensional points backed by [`hyperreal::Real`].
 
 use hyperreal::{Real, ZeroKnowledge};
-use std::{fmt, sync::Arc};
+use std::fmt;
+use triomphe::Arc;
 
 /// A two-dimensional point with independently represented [`Real`] coordinates.
 ///
@@ -53,11 +54,21 @@ impl PartialEq for Point2 {
 mod equality_tests;
 
 impl Point2 {
-    /// Constructs a point from Real coordinates.
+    /// Store the two coordinates in one shared allocation. This constructor
+    /// uses infallible allocation. Cloning the point shares that storage.
     pub fn new(x: Real, y: Real) -> Self {
         Self(Arc::new(Point2Data {
             coordinates: [x, y],
         }))
+    }
+
+    /// Keep exact coordinates together for a fallible construction.
+    /// Refusing the point allocation releases both scalar handles.
+    pub(crate) fn try_new(x: Real, y: Real) -> crate::CurveResult<Self> {
+        crate::storage::share(Point2Data {
+            coordinates: [x, y],
+        })
+        .map(Self)
     }
 
     /// Whether both handles retain the same live allocation.

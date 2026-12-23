@@ -894,7 +894,7 @@ impl BezierSubcurve2 {
                 return Ok(Classification::Uncertain(reason));
             }
         };
-        let (implicit, circular) = crate::arc_bezier::circular_conic_provenance(&support);
+        let (implicit, circular) = crate::arc_bezier::circular_conic_provenance(&support)?;
         Ok(Classification::Decided(Some(
             quadratic.with_retained_conic_provenance(
                 Some(retained_implicit.unwrap_or(implicit)),

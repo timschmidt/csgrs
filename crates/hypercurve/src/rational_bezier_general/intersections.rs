@@ -1553,7 +1553,7 @@ impl RationalBezier2 {
                 Classification::Decided(None) => return Ok(None),
                 Classification::Uncertain(reason) => return Ok(declined_orientation(reason)),
             };
-            let (implicit, circular) = crate::arc_bezier::circular_conic_provenance(&arc);
+            let (implicit, circular) = crate::arc_bezier::circular_conic_provenance(&arc)?;
             let _ = curve
                 .data
                 .lineage

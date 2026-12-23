@@ -42,7 +42,7 @@ pub(crate) enum CurveTangent2 {
         /// Incident point on the circle, retained in its original representation.
         point: CurvePoint2,
         /// Circle relation supplying the exact center and any known tangencies.
-        circle: Arc<crate::rational_bezier::RationalQuadraticCircle2>,
+        circle: triomphe::Arc<crate::rational_bezier::RationalQuadraticCircle2>,
         /// Select the clockwise quarter-turn of the radius when true.
         clockwise: bool,
     },
@@ -482,7 +482,7 @@ pub(super) fn exact_circular_algebraic_endpoint_tangent(
     curve: &RationalBezier2,
     parameter: &BezierParameter2,
     point: &CurvePoint2,
-    circle: &Arc<crate::rational_bezier::RationalQuadraticCircle2>,
+    circle: &triomphe::Arc<crate::rational_bezier::RationalQuadraticCircle2>,
     clockwise: bool,
     reversed: bool,
     policy: &CurveContext,
@@ -501,7 +501,7 @@ pub(super) fn exact_circular_algebraic_endpoint_tangent(
         BezierParameter2::Algebraic(_) => {
             Classification::Decided(Some(CurveTangent2::CircularPoint {
                 point: point.clone(),
-                circle: Arc::clone(circle),
+                circle: triomphe::Arc::clone(circle),
                 clockwise: clockwise != reversed,
             }))
         }
@@ -585,7 +585,7 @@ pub(super) fn exact_offset_spans_from_algebraic_endpoint_images(
     };
     let radius_squared = source_arc.radius_squared_ref() * &radial_scale * &radial_scale;
     let two = Real::from(2_i8);
-    let implicit = Arc::new([
+    let implicit = crate::storage::share([
         Real::one(),
         Real::zero(),
         Real::one(),
@@ -594,10 +594,8 @@ pub(super) fn exact_offset_spans_from_algebraic_endpoint_images(
         source_arc.center().x() * source_arc.center().x()
             + source_arc.center().y() * source_arc.center().y()
             - &radius_squared,
-    ]);
-    let offset_circle = crate::arc_bezier::circular_conic_provenance(&source_arc)
-        .1
-        .concentric_image(&radial_scale);
+    ])?;
+    let offset_circle = crate::arc_bezier::concentric_image(&source_arc, &radial_scale)?;
     let offset_curve =
         crate::RationalQuadraticBezier2::try_new_with_common_weight_sign_and_implicit_conic(
             scale_point(source_curve.start()),
@@ -608,7 +606,7 @@ pub(super) fn exact_offset_spans_from_algebraic_endpoint_images(
             source_curve.end_weight().clone(),
             source_curve.common_nonzero_weight_sign(policy),
             Some(implicit),
-            Some(Arc::clone(&offset_circle)),
+            Some(offset_circle.clone()),
         )?;
     let offset_subcurve = BezierSubcurve2::RationalQuadratic(offset_curve);
     let endpoint_image = |parameter: &BezierParameter2| -> CurveResult<_> {
@@ -1137,11 +1135,10 @@ pub(super) fn exact_offset_span_from_native_arc(
                 arc.is_clockwise(),
                 arc.bulge().cloned(),
             )?
-            .with_retained_circular_conic(Some(
-                crate::arc_bezier::circular_conic_provenance(arc)
-                    .1
-                    .concentric_image(&radius_scale),
-            ));
+            .with_retained_circular_conic(Some(crate::arc_bezier::concentric_image(
+                arc,
+                &radius_scale,
+            )?));
             exact_offset_span_from_native_segment(source, &Segment2::Arc(offset), policy)
         }
         None => Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
@@ -2600,7 +2597,7 @@ pub(super) fn exact_offset_span_from_native_segment(
         {
             CurveTangent2::CircularPoint {
                 point: point.clone().into(),
-                circle: Arc::clone(circle),
+                circle: triomphe::Arc::clone(circle),
                 clockwise: arc.is_clockwise(),
             }
         } else {

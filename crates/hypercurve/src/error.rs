@@ -389,7 +389,7 @@ impl std::error::Error for ExactCurveError {
 /// Principal exact operations add operation context through [`ExactCurveError`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CurveError {
-    /// The requested collection could not be reserved. No geometry was published.
+    /// A required buffer or shared allocation was refused. No geometry was published.
     /// A fresh attempt may succeed when storage becomes available.
     StorageUnavailable,
     /// Retained evidence is valid under its construction policy, but the

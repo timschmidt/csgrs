@@ -56386,6 +56386,93 @@ Local evidence branch `rustdoc-rational-shared-storage-20261223` at
 `5ea513ecb32522693f163fc26358e4b66998d065` retains `docs/evidence/2026-12-23-rational-shared-storage`
 (136 files, 1,068,142 bytes, digest `79c0838991c5d60fd44e20ead43903ed9ca3cd7d626f993514eac94c33cd1675`).
 
+## Circular chart storage (23 December 2026)
+
+**Reproduction.** On `5c9e1459c`, denying any of the 2n+3 chart
+allocations aborted decomposition of a fresh radius-two arc spanning
+n quarter turns (1 through 4). Warm small scalars on a different arc
+before selecting a request. The first cold attempt hit a separate
+scalar cache. The release client reproduced 64 aborts across both
+policies. Refusing the initial 448-byte homogeneous frame also aborted
+quadratic elevation. Hypercurve owns these constructions under P6,
+P14–P20 and P30. Failure has to preserve the operation and permit
+retry on the same source without publishing incomplete geometry.
+
+**Review.** Read the complete current files below, including private
+helpers and tests. Other changed files received a review of the affected
+paths, including circle identity, transformation, corner edits, Boolean
+incidence, offset consumers and graph decoding.
+
+- `crates/hypercurve/src/arc_bezier.rs` and
+  `crates/hypercurve/tests/hypercurve_arc_bezier.rs`. Checked endpoint
+  radii, chart order and seam selection. A major sweep begins with two
+  quarter turns and assigns one third of the parameter to each chart.
+  Angular thirds need not give these seams. Checked the mixed-weight
+  denominator, stationary endpoint sign and reversal, including the
+  retracing parameter 4t(1−t) and the monotone restrictions.
+- `crates/hypercurve/src/point.rs` and
+  `crates/hypercurve/src/point/equality_tests.rs`. Allocation identity
+  suffices for a positive comparison while distinct allocations still
+  use scalar proofs. Reviewed scale, overlap, cancellation and concurrent
+  comparison fixtures, including unresolved symbolic zero.
+- `crates/hypercurve/src/storage.rs`. Reservations cover slots, and the
+  new shared allocation covers one value. Neither bounds scalar work.
+  The one-shot workspace hook only observes matching vector reservations.
+- `crates/hypercurve/src/svg/exact/graph/circle_certificate_tests.rs`.
+  Checked the reflected center that preserves both endpoints but changes
+  the interior, the middle control at infinity, the selected parallel
+  source and forged radius. Graph decoding now publishes the same
+  equation used for the homogeneous substitution after all residual
+  coefficients are proved zero.
+
+**Recovery.** The public signatures are unchanged. The point handle
+still occupies one word. The point, circle, implicit equation and
+quadratic parameter frame use strong references with fallible creation
+on these paths. Existing tangent lists keep their own owners. The two
+corner callers borrow the cached decomposition and reserve their own
+outputs. The new tests in `tests/storage_failures.rs` deny each chart
+allocation, both initial offset equations and the elevation frame.
+They check the cause chain, the quarter-turn seams through a clone,
+a warm cache hit without allocation, the elevated point (3/5, 4/5)
+and the offset boundary on retry. Private tests deny the extra display
+split and the two-span display buffer on an obtuse arc, and the fillet
+fragment buffer on a cached semicircle.
+
+**Limits.** Public point construction still allocates infallibly.
+Scalar arithmetic, retained arc facts, tangent slices, inverse parameter
+lists, infallible transforms and conversions require separate checks.
+The [release measurements](feature-tradeoffs.md#circular-chart-storage-23-december-2026)
+include an open containment slowdown despite fewer requested bytes.
+
+**Validation.** Formatting, Clippy with warnings denied on Hypercurve
+and the modeling storage tests, and public and private Rustdoc passed.
+The two focused native unit runs passed 487 and 32 cases. Another 39
+public cases and 172 release integration cases passed, including fresh
+SVG replay. Passed 123 cases without defaults and 131 portable WASI
+cases. Node on wasm32-wasip1 returned OS error 58 on thread creation.
+That concurrency case passed natively. HyperBREP passed 36 tests.
+The final modeling runs passed six adapter and 38 storage tests,
+39 with dispatch tracing. Earlier concurrent inventories raced on a
+changing test list. Verified the final 39-test expansion separately.
+The session waiver covers full CI.
+
+**Documentation.** Checked rendered allocation contracts and links
+with no defaults and all features (497 and 606 public pages, 3,701
+and 4,054 private). The expanded test inventory covered 3,068 unit
+tests and the field audit covered 3,462 fields. The 110 hidden
+compiler equality checks among 1,783 derived methods remain gaps
+in raw output with a separately checked companion. The repository
+scan counted 99,599 literal descriptions among 101,353 declarations,
+including all 1,248 block locals. The 1,751 module references resolve
+to 1,445 files with inner docs. Three README inclusions account for
+the remaining declarations.
+All 3,466 Rust paths have ledger references. Manual coverage remains
+open.
+
+Local evidence branch `rustdoc-circular-chart-storage-20261223` at
+`0553d1b8404800eaa087e9b4515be16bf6b0d82f` retains `docs/evidence/2026-12-23-circular-chart-storage`
+(164 files, 1,269,598 bytes, digest `7ff69d92cc49fb7b8ca28d67f6ca2d0aaaed2fd4c68b46cb33e312907aab73a7`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -56439,7 +56526,7 @@ Check the bivariate arithmetic and isolated crossing buffers used by
 tensor graph height queries. Locate the source of the measured
 tensor slowdown on default builds, especially the clipped ramp.
 Follow [native fragment storage](#native-fragment-storage-23-december-2026)
-into arc chart construction, fidelity replay and the remaining
+into fidelity replay and the remaining
 infallible conversions and optional views. Follow
 [tangent proof storage](#tangent-proof-storage-23-december-2026)
 into reversed chord owners, strict line
@@ -56780,8 +56867,13 @@ trace the cloned homogeneous rows, derivatives, squared speed and
 signed cusp numerator in the parallel kernel. Check the corresponding
 rational parametric tangent construction. Follow
 [rational shared storage](#rational-shared-storage-23-december-2026)
-through the remaining conic owners, infallible conversion, reversal
-and transforms. Investigate the slower cold 64-control evaluation.
+and [circular chart storage](#circular-chart-storage-23-december-2026)
+through infallible conversion, reversal, transforms, circle tangent
+slices and retained arc facts. Check the parameter and filtering lists
+in `rational_bezier_general/circle_incidence.rs`, including resource
+reasons lost on an optional inverse. Investigate the slower cold
+64-control evaluation and the 7,000 requests matching the point
+layout per containment query on the 64-disk chain.
 Check infallible growth and degree arithmetic in
 `crates/hypersolve/src/bivariate_arithmetic.rs`, especially power
 tables, homogeneous composition and the cleared lift.

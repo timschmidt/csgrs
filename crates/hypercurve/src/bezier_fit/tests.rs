@@ -10,11 +10,11 @@ fn q(n: i32, d: i32) -> Real {
 /// Recover the implicit circle equation and selected circular support from a unit quarter
 /// arc.
 fn unit_circle() -> (
-    std::sync::Arc<[Real; 6]>,
-    std::sync::Arc<crate::rational_bezier::RationalQuadraticCircle2>,
+    triomphe::Arc<[Real; 6]>,
+    triomphe::Arc<crate::rational_bezier::RationalQuadraticCircle2>,
 ) {
     let arc = CircularArc2::try_from_center(pt!(1, 0), pt!(0, 1), pt!(0, 0), false).unwrap();
-    crate::arc_bezier::circular_conic_provenance(&arc)
+    crate::arc_bezier::circular_conic_provenance(&arc).unwrap()
 }
 
 /// Build the rational quarter-circle chart with all homogeneous weights scaled by the same

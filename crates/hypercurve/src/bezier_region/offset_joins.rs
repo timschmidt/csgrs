@@ -1117,15 +1117,17 @@ pub(super) fn append_exact_round_join(
                 .flatten(),
             )
             .collect::<Vec<_>>();
-        let circular_conic = Arc::new(crate::rational_bezier::RationalQuadraticCircle2 {
-            center: center.clone(),
-            radius_squared,
-            tangent_contacts: (!tangent_contacts.is_empty()).then(|| Arc::from(tangent_contacts)),
-        });
+        let circular_conic =
+            crate::storage::share(crate::rational_bezier::RationalQuadraticCircle2 {
+                center: center.clone(),
+                radius_squared,
+                tangent_contacts: (!tangent_contacts.is_empty())
+                    .then(|| Arc::from(tangent_contacts)),
+            })?;
         fragments.extend(decomposition.spans().iter().map(|span| {
             let curve = span.curve().clone().with_retained_conic_provenance(
                 span.curve().retained_implicit_quadratic_conic().cloned(),
-                Some(Arc::clone(&circular_conic)),
+                Some(circular_conic.clone()),
             );
             materialized_offset_fragment(BezierSubcurve2::RationalQuadratic(curve))
         }));

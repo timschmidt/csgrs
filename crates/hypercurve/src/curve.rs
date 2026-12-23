@@ -68,8 +68,7 @@ use std::sync::OnceLock;
 use hyperreal::RealSign;
 
 use crate::arc_bezier::{
-    circular_conic_provenance, decompose_circular_arc, rational_bezier_circular_arc,
-    rational_quadratic_circular_arc,
+    circular_conic_provenance, rational_bezier_circular_arc, rational_quadratic_circular_arc,
 };
 use crate::policy::{
     PolicyEvaluationCache, resolve_cached_evaluation, resolve_certified_operation,
@@ -704,7 +703,7 @@ impl CurveGeometry2 {
     /// require separate construction evidence.
     pub(crate) fn retained_bezier_circle(
         &self,
-    ) -> Option<&Arc<crate::rational_bezier::RationalQuadraticCircle2>> {
+    ) -> Option<&triomphe::Arc<crate::rational_bezier::RationalQuadraticCircle2>> {
         match self {
             Self::RationalQuadraticBezier(curve) => curve.retained_circular_conic(),
             Self::RationalBezier(curve) => curve.retained_circular_conic(),
@@ -4973,7 +4972,8 @@ impl RetainedRationalCornerArc2 {
             ) {
             evaluator
         } else {
-            let (implicit_conic, circular_conic) = circular_conic_provenance(support);
+            let (implicit_conic, circular_conic) = circular_conic_provenance(support)
+                .map_err(|cause| ExactCurveError::invalid(operation, family, cause))?;
             evaluator.with_implicit_quadratic_conic(implicit_conic, Some(circular_conic))
         };
         // Collapse degree elevation once, before either contact enumeration
@@ -4982,7 +4982,10 @@ impl RetainedRationalCornerArc2 {
             .materialized_quadratic_representative(policy)
             .map_err(|cause| ExactCurveError::invalid(operation, family, cause))?
         {
-            Classification::Decided(Some(quadratic)) => Ok(quadratic.into()),
+            Classification::Decided(Some(quadratic)) => {
+                RationalBezier2::promote_rational_quadratic(&quadratic)
+                    .map_err(|cause| ExactCurveError::invalid(operation, family, cause))
+            }
             Classification::Decided(None) => Ok(evaluator),
             Classification::Uncertain(reason) => {
                 Err(ExactCurveError::blocked(operation, family, reason))
@@ -5394,7 +5397,7 @@ pub(crate) fn retained_arc_complement_projective_spans(
 
     let mut current = support.end().clone();
     let target = support.start();
-    let mut spans = Vec::with_capacity(4);
+    let mut spans = ExactCurveError::decided_for(operation, family, crate::storage::workspace(4))?;
     for _ in 0..4 {
         if &current == target {
             return Ok(spans);
@@ -5435,7 +5438,8 @@ pub(crate) fn retained_arc_complement_projective_spans(
         } else {
             quarter
         };
-        let decomposition = match decompose_circular_arc(&cell, policy)
+        let decomposition = match cell
+            .rational_bezier_decomposition_raw(policy)
             .map_err(|error| error.with_operation(operation))?
         {
             Classification::Decided(decomposition) => decomposition,
@@ -5443,6 +5447,11 @@ pub(crate) fn retained_arc_complement_projective_spans(
                 return Err(ExactCurveError::blocked(operation, family, reason));
             }
         };
+        ExactCurveError::decided_for(
+            operation,
+            family,
+            crate::storage::reserve_for_append(&mut spans, decomposition.spans().len()),
+        )?;
         spans.extend(
             decomposition
                 .spans()

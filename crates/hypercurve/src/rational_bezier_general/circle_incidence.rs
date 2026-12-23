@@ -11,24 +11,17 @@ impl RationalBezier2 {
         &self,
         center: Point2,
         radius_squared: Real,
-    ) -> CurveResult<Classification<Option<Arc<crate::rational_bezier::RationalQuadraticCircle2>>>>
-    {
+    ) -> CurveResult<Classification<Option<crate::rational_bezier::CircularConic>>> {
         let policy = &CurveContext::STRICT;
         match real_sign(&radius_squared, policy) {
             Some(RealSign::Positive) => {}
             Some(_) => return Ok(Classification::Decided(None)),
             None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
         }
-        let circle = Arc::new(crate::rational_bezier::RationalQuadraticCircle2 {
-            center,
-            radius_squared,
-            tangent_contacts: None,
-        });
+        let (implicit, circle) =
+            crate::rational_bezier::RationalQuadraticCircle2::support(center, radius_squared)?;
         let residual = decided!(
-            substitute_implicit_conic(
-                &circle.implicit_coefficients(),
-                self.homogeneous_power_basis()?,
-            ),
+            substitute_implicit_conic(&implicit, self.homogeneous_power_basis()?,),
             Ok
         );
         for coefficient in residual {
@@ -38,7 +31,7 @@ impl RationalBezier2 {
                 None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
             }
         }
-        Ok(Classification::Decided(Some(circle)))
+        Ok(Classification::Decided(Some((implicit, circle))))
     }
 
     /// The caller has proved the requested range lies in the finite unit chart.

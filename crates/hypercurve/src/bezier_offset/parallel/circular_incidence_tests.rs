@@ -19,7 +19,7 @@ fn circular_source(center: &Point2, weight: i32) -> RationalBezier2 {
         false,
     )
     .unwrap();
-    let (implicit, circle) = crate::arc_bezier::circular_conic_provenance(&arc);
+    let (implicit, circle) = crate::arc_bezier::circular_conic_provenance(&arc).unwrap();
     // C + ((1-t^2)/(1+t^2), 2t/(1+t^2)), with the original parameter.
     RationalBezier2::try_new(
         vec![
@@ -140,7 +140,7 @@ fn circle_inverse_chart_preserves_refusal_and_retries() {
 fn circular_component_does_not_fill_a_stationary_normal_parameter() {
     let policy = CurveContext::STRICT;
     let arc = crate::CircularArc2::try_from_center(pt!(1, 0), pt!(0, 1), pt!(0, 0), false).unwrap();
-    let (implicit, circle) = crate::arc_bezier::circular_conic_provenance(&arc);
+    let (implicit, circle) = crate::arc_bezier::circular_conic_provenance(&arc).unwrap();
     // C(s)=((1-s²)/(1+s²),2s/(1+s²)), s=4t³-6t²+3t.
     // This chart is injective, but ds/dt=3(2t-1)² vanishes at t=1/2.
     let bernstein = |coefficients: &[i32]| {
@@ -468,7 +468,7 @@ fn circular_parallel_internal_tangency_retains_the_original_parameter() {
     let arc =
         crate::CircularArc2::try_from_center(start.clone(), end.clone(), center.clone(), true)
             .unwrap();
-    let (implicit, circle) = crate::arc_bezier::circular_conic_provenance(&arc);
+    let (implicit, circle) = crate::arc_bezier::circular_conic_provenance(&arc).unwrap();
     let source = RationalBezier2::try_new(
         vec![start, center.translated(radius.clone(), -radius), end],
         vec![Real::one(), Real::one(), Real::from(2)],

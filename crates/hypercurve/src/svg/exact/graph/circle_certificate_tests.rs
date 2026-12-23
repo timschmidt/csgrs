@@ -1,7 +1,6 @@
 //! Circle evidence through native curve graphs and single-path format dispatch.
 use super::*;
 use crate::{Point2, RationalQuadraticBezier2};
-use std::sync::Arc;
 
 /// Builds an exact integer fixture coordinate.
 fn point(x: i32, y: i32) -> Point2 {
@@ -28,14 +27,15 @@ fn quarter() -> RationalQuadraticBezier2 {
 
 /// Attaches a certificate without checking it, as a live construction would.
 fn with_circle(conic: RationalQuadraticBezier2, center: Point2, radius_squared: Real) -> Curve2 {
-    let circle = Arc::new(crate::rational_bezier::RationalQuadraticCircle2 {
+    let circle = triomphe::Arc::new(crate::rational_bezier::RationalQuadraticCircle2 {
         center,
         radius_squared,
         tangent_contacts: None,
     });
-    Curve2::from(
-        conic.with_retained_conic_provenance(Some(circle.implicit_coefficients()), Some(circle)),
-    )
+    Curve2::from(conic.with_retained_conic_provenance(
+        Some(circle.implicit_coefficients().unwrap()),
+        Some(circle),
+    ))
 }
 
 /// Writes and verifies the definition table independently of path version selection.
@@ -138,14 +138,14 @@ fn nested_sources_keep_the_checked_homogeneous_circle() {
     use crate::{HomogeneousControl2, RationalBezier2};
     let controls = [(1, 0, 1), (0, 1, 0), (-1, 0, 1)]
         .map(|(x, y, w)| HomogeneousControl2::new(Real::from(x), Real::from(y), Real::from(w)));
-    let circle = Arc::new(crate::rational_bezier::RationalQuadraticCircle2 {
+    let circle = triomphe::Arc::new(crate::rational_bezier::RationalQuadraticCircle2 {
         center: point(0, 0),
         radius_squared: Real::one(),
         tangent_contacts: None,
     });
     let source = RationalBezier2::from_homogeneous_controls(controls.to_vec())
         .unwrap()
-        .with_implicit_quadratic_conic(circle.implicit_coefficients(), Some(circle));
+        .with_implicit_quadratic_conic(circle.implicit_coefficients().unwrap(), Some(circle));
     let mut graph = GraphWriter::new(1_048_576, 256);
     let point_source = graph.point_source(&source).unwrap();
     let parallel = graph

@@ -126,31 +126,90 @@ fn rational_owner_refusal_preserves_the_elevation_prefix() {
     );
 }
 
-/// Exercise both shared owners while promoting a circular span. Dilation
-/// knows the curvature support. Erosion can fail while gathering the whole
-/// span list. Both paths must allow retry under the same policy.
+/// The first elevation of a quadratic retains its original inverse
+/// parameter frame. Failure must leave both the frame and higher
+/// degree available on retry with the same parameterization.
 #[test]
-fn circular_offset_owner_refusal_is_retryable() {
+fn refused_quadratic_frame_keeps_the_exact_chart() {
     use hypercurve::{
-        CurveFamily2, CurveOperation2, ExactCurveError, OffsetCornerStyle2, Point2,
-        PredicatePolicy, RegionPointLocation, evaluate_under,
+        CurveFamily2, CurveOperation2, ExactCurveError, Point2, RationalBezier2, Real,
     };
-    for layout in rational_owner_layouts() {
-        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
-            for distance in [1, -1] {
-                let disk = radius_two_disk();
-                let offset = || {
-                    evaluate_under(policy, || {
-                        disk.offset(distance.into(), &OffsetCornerStyle2::Round)
-                    })
-                    .certified()
-                    .unwrap()
+    let source = || {
+        RationalBezier2::try_new(
+            vec![
+                Point2::from_values(1, 0),
+                Point2::from_values(1, 1),
+                Point2::from_values(0, 1),
+            ],
+            vec![Real::one(), Real::one(), Real::from(2)],
+        )
+        .unwrap()
+    };
+    source().elevated_to_degree(3).unwrap();
+    let curve = source();
+    let denied = refuse(None, 0, || curve.elevated_to_degree(3)).unwrap_err();
+    assert!(matches!(denied, ExactCurveError::Blocked(b)
+        if b.operation() == CurveOperation2::DegreeElevation
+            && b.family() == Some(CurveFamily2::RationalBezier)
+            && b.reason() == UncertaintyReason::StorageUnavailable));
+    // At t = 1/2, (1−t², 2t, 1+t²) projects to (3/5, 4/5).
+    let half = (Real::one() / Real::from(2)).unwrap();
+    let expected = Point2::new(
+        (Real::from(3) / Real::from(5)).unwrap(),
+        (Real::from(4) / Real::from(5)).unwrap(),
+    );
+    assert_eq!(
+        curve.elevated_to_degree(3).unwrap().point_at(&half).unwrap(),
+        expected
+    );
+    let (cached, refused) =
+        test_allocation::try_refuse(None, 0, || curve.elevated_to_degree(3));
+    assert_eq!(refused, None);
+    assert_eq!(cached.unwrap().point_at(&half).unwrap(), expected);
+}
+
+/// Each n-quarter sweep needs two vectors, a circle and its equation,
+/// n−1 intermediate endpoints and n controls. Deny all 2n+3 allocations
+/// independently. A retry through a clone must populate the shared cache.
+#[test]
+fn circular_chart_storage_retries_through_a_clone() {
+    use hypercurve::{
+        CircularArc2, CurveFamily2, CurveOperation2, ExactCurveError, Point2, PredicatePolicy,
+        Real, evaluate_under,
+    };
+    let points =
+        [(2, 0), (0, 2), (-2, 0), (0, -2), (2, 0)].map(|(x, y)| Point2::from_values(x, y));
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for n in 1..=4 {
+            let arc = || {
+                CircularArc2::try_from_center(
+                    points[0].clone(),
+                    points[n].clone(),
+                    Point2::from_values(0, 0),
+                    false,
+                )
+                .unwrap()
+            };
+            // Warm small exact scalars without warming any arc under test.
+            let seed = arc();
+            evaluate_under(policy, || seed.rational_bezier_decomposition())
+                .certified()
+                .unwrap()
+                .unwrap();
+            for request in 0..2 * n + 3 {
+                let arc = arc();
+                let alias = arc.clone();
+                let run = || {
+                    evaluate_under(policy, || arc.rational_bezier_decomposition())
+                        .certified()
+                        .unwrap()
                 };
-                let denied = refuse(Some(layout), 0, offset).unwrap_err();
+                let denied = refuse(None, request, run)
+                    .expect_err("refusal must block chart construction");
                 assert!(matches!(&denied, ExactCurveError::Blocked(b)
-                    if b.operation() == CurveOperation2::Offset
-                        && b.family() == (distance > 0).then_some(CurveFamily2::RationalQuadraticBezier)
-                        && b.reason() == UncertaintyReason::StorageUnavailable));
+                if b.operation() == CurveOperation2::BezierDecomposition
+                    && b.family() == Some(CurveFamily2::CircularArc)
+                    && b.reason() == UncertaintyReason::StorageUnavailable));
                 let error = ValidationError::from(denied.clone());
                 assert_eq!(error.kind(), ValidationErrorKind::ResourceUnavailable);
                 assert_eq!(
@@ -159,17 +218,106 @@ fn circular_offset_owner_refusal_is_retryable() {
                         .downcast_ref::<ExactCurveError>(),
                     Some(&denied)
                 );
-                let radius = 2 + distance;
-                let result = offset().unwrap();
-                assert_eq!(result.boundary_loops().len(), 1);
-                assert_eq!(
-                    result
-                        .classify_point(&Point2::from_values(radius, 0).into())
-                        .unwrap(),
-                    RegionPointLocation::Boundary
-                );
+                let charts = alias.rational_bezier_decomposition().unwrap();
+                assert_eq!(charts.spans().len(), n);
+                for (i, point) in points[..=n].iter().enumerate() {
+                    let t = (Real::from(i as i32) / Real::from(n as i32)).unwrap();
+                    assert_eq!(&charts.point_at(&t).unwrap(), point);
+                }
+                let (warm, request) = test_allocation::try_refuse(None, 0, run);
+                assert_eq!(request, None);
+                assert!(std::ptr::eq(charts, warm.unwrap()));
             }
         }
+    }
+}
+
+/// Exercise both shared owners while promoting a circular span. Dilation
+/// knows the curvature support. Erosion can fail while gathering the whole
+/// span list. Both paths must allow retry under the same policy.
+#[test]
+fn circular_offset_owner_refusal_is_retryable() {
+    for layout in rational_owner_layouts() {
+        for distance in [1, -1] {
+            let family =
+                (distance > 0).then_some(hypercurve::CurveFamily2::RationalQuadraticBezier);
+            check_disk_owner_refusal(layout, 0, distance, family);
+        }
+    }
+}
+
+/// A quarter turn allocates its endpoint list, circle and equation in
+/// sequence. Use the equation layout to interrupt both the source and
+/// image certificates on the first offset span. Neither failure carries
+/// a specific operand family at the region boundary.
+#[test]
+fn disk_offset_retries_source_and_image_equation_refusals() {
+    use hypercurve::{CircularArc2, ExactCurveError, Point2};
+    let quarter = || {
+        CircularArc2::try_from_center(
+            Point2::from_values(2, 0),
+            Point2::from_values(0, 2),
+            Point2::from_values(0, 0),
+            false,
+        )
+        .unwrap()
+    };
+    quarter().rational_bezier_decomposition().unwrap();
+    let arc = quarter();
+    let (attempt, layout) =
+        test_allocation::try_refuse(None, 2, || arc.rational_bezier_decomposition());
+    assert!(matches!(attempt, Err(ExactCurveError::Blocked(b))
+        if b.reason() == UncertaintyReason::StorageUnavailable));
+    for distance in [1, -1] {
+        for skip in 0..2 {
+            check_disk_owner_refusal(layout.unwrap(), skip, distance, None);
+        }
+    }
+}
+
+/// Require an offset blocker and its original cause, then locate the
+/// predicted point on the retried disk under the same policy.
+fn check_disk_owner_refusal(
+    layout: std::alloc::Layout,
+    skip: usize,
+    distance: i32,
+    expected_family: Option<hypercurve::CurveFamily2>,
+) {
+    use hypercurve::{
+        CurveOperation2, ExactCurveError, OffsetCornerStyle2, Point2, PredicatePolicy,
+        RegionPointLocation, evaluate_under,
+    };
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let disk = radius_two_disk();
+        let offset = || {
+            evaluate_under(policy, || {
+                disk.offset(distance.into(), &OffsetCornerStyle2::Round)
+            })
+            .certified()
+            .unwrap()
+        };
+        let denied = refuse(Some(layout), skip, offset).unwrap_err();
+        assert!(matches!(&denied, ExactCurveError::Blocked(b)
+                    if b.operation() == CurveOperation2::Offset
+                        && b.family() == expected_family
+                        && b.reason() == UncertaintyReason::StorageUnavailable));
+        let error = ValidationError::from(denied.clone());
+        assert_eq!(error.kind(), ValidationErrorKind::ResourceUnavailable);
+        assert_eq!(
+            std::error::Error::source(&error)
+                .unwrap()
+                .downcast_ref::<ExactCurveError>(),
+            Some(&denied)
+        );
+        let radius = 2 + distance;
+        let result = offset().unwrap();
+        assert_eq!(result.boundary_loops().len(), 1);
+        assert_eq!(
+            result
+                .classify_point(&Point2::from_values(radius, 0).into())
+                .unwrap(),
+            RegionPointLocation::Boundary
+        );
     }
 }
 

@@ -138,7 +138,7 @@ impl RationalBezierData {
     /// Refusal drops the net and releases this span's reference to the root.
     fn share(self) -> CurveResult<RationalBezier2> {
         Ok(RationalBezier2 {
-            data: Shared::try_new(self).map_err(|_| CurveError::StorageUnavailable)?,
+            data: crate::storage::share(self)?,
         })
     }
 }
@@ -158,11 +158,11 @@ struct RationalBezierLineageRoot {
     /// Positive injectivity witness for the whole original unit interval.
     unit_image_is_injective: OnceLock<bool>,
     /// Six coefficients of an established implicit quadratic conic.
-    implicit_quadratic_conic: OnceLock<Arc<[Real; 6]>>,
+    implicit_quadratic_conic: OnceLock<Shared<[Real; 6]>>,
     /// Circular specialization with its exact center and radius evidence.
-    circular_conic: OnceLock<Arc<crate::rational_bezier::RationalQuadraticCircle2>>,
+    circular_conic: OnceLock<Shared<crate::rational_bezier::RationalQuadraticCircle2>>,
     /// Three homogeneous controls used to recover parameters on the root conic.
-    quadratic_conic_parameter_frame: OnceLock<Arc<[HomogeneousControl2; 3]>>,
+    quadratic_conic_parameter_frame: OnceLock<Shared<[HomogeneousControl2; 3]>>,
 }
 
 /// One exact homogeneous Bernstein control `(X, Y, W)`.
@@ -198,8 +198,7 @@ impl RationalBezierLineage {
     /// may reuse its parameter frame and unit injectivity certificate.
     fn fresh() -> CurveResult<Self> {
         Ok(Self {
-            root: Shared::try_new(RationalBezierLineageRoot::default())
-                .map_err(|_| CurveError::StorageUnavailable)?,
+            root: crate::storage::share(RationalBezierLineageRoot::default())?,
             range: ParamRange::new(Real::zero(), Real::one()),
         })
     }
@@ -1685,14 +1684,14 @@ impl RationalBezier2 {
     }
 
     /// Borrow the source conic equation if already established for this lineage.
-    pub(crate) fn retained_implicit_quadratic_conic(&self) -> Option<&Arc<[Real; 6]>> {
+    pub(crate) fn retained_implicit_quadratic_conic(&self) -> Option<&Shared<[Real; 6]>> {
         self.data.lineage.root.implicit_quadratic_conic.get()
     }
 
     /// Borrow the original circle certificate without trying to recognize a new one.
     pub(crate) fn retained_circular_conic(
         &self,
-    ) -> Option<&Arc<crate::rational_bezier::RationalQuadraticCircle2>> {
+    ) -> Option<&Shared<crate::rational_bezier::RationalQuadraticCircle2>> {
         self.data.lineage.root.circular_conic.get()
     }
 
@@ -1834,8 +1833,8 @@ impl RationalBezier2 {
     /// Attaches a certified implicit support without rebuilding controls.
     pub(crate) fn with_implicit_quadratic_conic(
         self,
-        implicit_quadratic_conic: Arc<[Real; 6]>,
-        circular_conic: Option<Arc<crate::rational_bezier::RationalQuadraticCircle2>>,
+        implicit_quadratic_conic: Shared<[Real; 6]>,
+        circular_conic: Option<Shared<crate::rational_bezier::RationalQuadraticCircle2>>,
     ) -> Self {
         let _ = self
             .data
@@ -2014,7 +2013,10 @@ impl RationalBezier2 {
     /// addressable targets the retained control count grows quadratically
     /// in the target degree for a fixed source. A refused reservation or
     /// shared work denial blocks the request. Retry reuses completed
-    /// degrees only, with no failed result retained. The shared scope
+    /// degrees only, with no failed result retained. A complete quadratic
+    /// also needs storage for its original homogeneous parameter frame.
+    /// Refusal blocks elevation before any higher degree is cached.
+    /// The shared scope
     /// is polled without charging a root refinement or promotion.
     pub fn elevated_to_degree(&self, target_degree: usize) -> ExactCurveResult<Self> {
         let source_degree = self.degree();
@@ -2049,7 +2051,14 @@ impl RationalBezier2 {
             ));
         }
         if source_degree == 2 {
-            self.retain_quadratic_conic_parameter_frame(&CurveContext::STRICT);
+            self.retain_quadratic_conic_parameter_frame(&CurveContext::STRICT)
+                .map_err(|cause| {
+                    ExactCurveError::invalid(
+                        CurveOperation2::DegreeElevation,
+                        CurveFamily2::RationalBezier,
+                        cause,
+                    )
+                })?;
         }
         let elevations = self
             .data
@@ -3433,10 +3442,10 @@ impl RationalBezier2 {
                 let _ = lineage
                     .root
                     .implicit_quadratic_conic
-                    .set(Arc::clone(implicit));
+                    .set(Shared::clone(implicit));
             }
             if let Some(circle) = self.data.lineage.root.circular_conic.get() {
-                let _ = lineage.root.circular_conic.set(Arc::clone(circle));
+                let _ = lineage.root.circular_conic.set(Shared::clone(circle));
             }
             let mut curve = decided!(from_homogeneous(controls, lineage, policy)?, Ok);
             if self.data.exact_line_image.is_some() {
@@ -3627,32 +3636,32 @@ impl RationalBezier2 {
             let _ = lineage.root.unit_image_is_injective.set(*injective);
         }
         if let Some(frame) = self.data.lineage.root.quadratic_conic_parameter_frame.get() {
-            let _ =
-                lineage
-                    .root
-                    .quadratic_conic_parameter_frame
-                    .set(Arc::new(std::array::from_fn(|index| {
-                        let control = &frame[index];
-                        let (x, y) = transform.transform_homogeneous_coordinates(
-                            &control.x,
-                            &control.y,
-                            &control.weight,
-                        );
-                        HomogeneousControl2::new(x, y, control.weight.clone())
-                    })));
+            let _ = lineage
+                .root
+                .quadratic_conic_parameter_frame
+                .set(Shared::new(std::array::from_fn(|index| {
+                    let control = &frame[index];
+                    let (x, y) = transform.transform_homogeneous_coordinates(
+                        &control.x,
+                        &control.y,
+                        &control.weight,
+                    );
+                    HomogeneousControl2::new(x, y, control.weight.clone())
+                })));
         }
         if let Some(circle) = self.retained_circular_conic() {
             // These contacts were certified when authored. An invertible
             // similarity preserves their nonzero line spans and source weights.
-            let circle = Arc::new(
+            let circle = Shared::new(
                 circle
                     .transform_similarity(transform)
                     .expect("a certified similarity preserves valid circle contacts"),
             );
-            let _ = lineage
-                .root
-                .implicit_quadratic_conic
-                .set(circle.implicit_coefficients());
+            let _ = lineage.root.implicit_quadratic_conic.set(
+                circle
+                    .implicit_coefficients()
+                    .expect("infallible similarity requires storage for the conic"),
+            );
             let _ = lineage.root.circular_conic.set(circle);
         }
         image
@@ -5479,7 +5488,9 @@ impl RationalBezier2 {
         if self.degree() != 2 {
             return Classification::Decided(None);
         }
-        self.retain_quadratic_conic_parameter_frame(policy);
+        if let Err(error) = self.retain_quadratic_conic_parameter_frame(policy) {
+            return crate::policy::projection_failure(error);
+        }
         let (controls, _) = quadratic_conic_parameter_frame(self);
         let first = homogeneous_control_vector(&controls[0]);
         let middle = homogeneous_control_vector(&controls[1]);
@@ -5507,12 +5518,16 @@ impl RationalBezier2 {
             &lambda_1[2] * &lambda_1[2] - &four * &lambda_0[2] * &lambda_2[2],
         ];
         decided!(decided_after_work(()));
+        let coefficients = match crate::storage::share(coefficients) {
+            Ok(value) => value,
+            Err(error) => return crate::policy::projection_failure(error),
+        };
         let _ = self
             .data
             .lineage
             .root
             .implicit_quadratic_conic
-            .set(Arc::new(coefficients));
+            .set(coefficients);
         Classification::Decided(Some(
             self.data
                 .lineage
@@ -5525,10 +5540,11 @@ impl RationalBezier2 {
 
     /// Retain the quadratic control frame in original forward order only for a complete
     /// unit traversal. A restriction cannot supply the missing source endpoints.
-    fn retain_quadratic_conic_parameter_frame(&self, policy: &CurveContext) {
+    /// Allocation failure leaves the frame uninitialized for a later attempt.
+    fn retain_quadratic_conic_parameter_frame(&self, policy: &CurveContext) -> CurveResult<()> {
         let root = &self.data.lineage.root;
         if self.degree() != 2 || root.quadratic_conic_parameter_frame.get().is_some() {
-            return;
+            return Ok(());
         }
         let range = self.source_parameter_range();
         let forward = compare_reals(range.start(), &Real::zero(), policy)
@@ -5538,7 +5554,7 @@ impl RationalBezier2 {
             == Some(std::cmp::Ordering::Equal)
             && compare_reals(range.end(), &Real::zero(), policy) == Some(std::cmp::Ordering::Equal);
         if !forward && !reversed {
-            return;
+            return Ok(());
         }
         let controls = self.homogeneous_controls();
         let frame = if forward {
@@ -5554,7 +5570,10 @@ impl RationalBezier2 {
                 controls[0].clone(),
             ]
         };
-        let _ = root.quadratic_conic_parameter_frame.set(Arc::new(frame));
+        let _ = root
+            .quadratic_conic_parameter_frame
+            .set(crate::storage::share(frame)?);
+        Ok(())
     }
 
     /// Returns the exact quadratic Bernstein frame in homogeneous coordinates.
@@ -5567,7 +5586,7 @@ impl RationalBezier2 {
         decided!(decided_after_work(()), Ok);
         let strict = policy.strict_counterpart();
         if self.degree() == 2 {
-            self.retain_quadratic_conic_parameter_frame(&strict);
+            self.retain_quadratic_conic_parameter_frame(&strict)?;
         }
         let range = self.source_parameter_range();
         let forward = range.start() == &Real::zero() && range.end() == &Real::one();
@@ -11852,7 +11871,8 @@ mod tests {
                     false,
                 )
                 .unwrap();
-                let (implicit, circle) = crate::arc_bezier::circular_conic_provenance(&arc);
+                let (implicit, circle) =
+                    crate::arc_bezier::circular_conic_provenance(&arc).unwrap();
                 for common_weight in [1, -3] {
                     for ((sn, sd), (en, ed)) in
                         [((0, 1), (1, 1)), ((1, 4), (3, 4)), ((1, 3), (1, 2))]
@@ -11874,7 +11894,8 @@ mod tests {
                             .with_implicit_quadratic_conic(implicit.clone(), Some(circle.clone()));
                             if warm_source_frame {
                                 source
-                                    .retain_quadratic_conic_parameter_frame(&CurveContext::STRICT);
+                                    .retain_quadratic_conic_parameter_frame(&CurveContext::STRICT)
+                                    .unwrap();
                             }
                             let root_curve = source.clone();
                             let Classification::Decided(source) = source
@@ -11910,9 +11931,11 @@ mod tests {
                                         Some(circle.clone()),
                                     );
                                     if warm_target_frame {
-                                        target.retain_quadratic_conic_parameter_frame(
-                                            &CurveContext::STRICT,
-                                        );
+                                        target
+                                            .retain_quadratic_conic_parameter_frame(
+                                                &CurveContext::STRICT,
+                                            )
+                                            .unwrap();
                                     }
                                     let expected = q(
                                         if reversed_curve {

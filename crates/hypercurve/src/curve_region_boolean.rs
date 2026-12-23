@@ -9094,7 +9094,7 @@ fn contacts_decided_same_from_shared_circle_and_line(
         return Classification::Uncertain(UncertaintyReason::Unsupported);
     };
     if !(existing_circle_index == current_circle_index
-        || Arc::ptr_eq(existing_circle, current_circle))
+        || triomphe::Arc::ptr_eq(existing_circle, current_circle))
         || !(existing_line_index == current_line_index
             || existing_line.shares_support_line(current_line))
     {

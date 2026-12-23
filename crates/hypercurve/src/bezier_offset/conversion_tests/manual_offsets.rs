@@ -19,8 +19,8 @@ use super::{
 use crate::test_support::certified;
 use cavalier_contours::polyline::{PlineSource, PlineSourceMut as _, Polyline};
 use std::hint::black_box;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
+use triomphe::Arc;
 
 /// An undecided contact or fragment prevents building the benchmark input.
 /// The corresponding construction mode records zero and reports incomplete.

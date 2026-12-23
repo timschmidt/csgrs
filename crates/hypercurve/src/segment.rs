@@ -660,7 +660,7 @@ pub(crate) struct CircularArcRetainedFacts2 {
     /// Original signed CAD bulge when retained by construction.
     source_bulge: Option<Real>,
     /// Proved rational quadratic circle support carrying reusable contact witnesses.
-    circular_conic: Option<Arc<crate::rational_bezier::RationalQuadraticCircle2>>,
+    circular_conic: Option<triomphe::Arc<crate::rational_bezier::RationalQuadraticCircle2>>,
     /// Lazily computed structural facts shared across clones.
     structural_facts: OnceLock<Box<crate::CircularArc2Facts>>,
     /// Policy-aware classification of the directed sweep, including the full-circle case.
@@ -770,7 +770,7 @@ impl CircularArc2 {
     /// Borrow the proved rational quadratic supporting circle, if the arc retained one.
     pub(crate) fn retained_circular_conic(
         &self,
-    ) -> Option<&Arc<crate::rational_bezier::RationalQuadraticCircle2>> {
+    ) -> Option<&triomphe::Arc<crate::rational_bezier::RationalQuadraticCircle2>> {
         self.data().circular_conic.as_ref()
     }
 
@@ -780,7 +780,7 @@ impl CircularArc2 {
     /// the support's contacts even when a contact lies outside the new sweep.
     pub(crate) fn with_retained_circular_conic(
         mut self,
-        circle: Option<Arc<crate::rational_bezier::RationalQuadraticCircle2>>,
+        circle: Option<triomphe::Arc<crate::rational_bezier::RationalQuadraticCircle2>>,
     ) -> Self {
         if circle.is_some() {
             Arc::get_mut(&mut self.retained_facts)

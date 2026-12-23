@@ -3506,7 +3506,8 @@ mod circle_dispatch_tests {
             for major in [false, true] {
                 let arc =
                     crate::CircularArc2::try_from_center(p(1, 0), p(0, 1), p(0, 0), major).unwrap();
-                let (implicit, circle) = crate::arc_bezier::circular_conic_provenance(&arc);
+                let (implicit, circle) =
+                    crate::arc_bezier::circular_conic_provenance(&arc).unwrap();
                 let weight = q(1, 2).sqrt().unwrap();
                 let source = RationalBezier2::try_new(
                     vec![p(1, 0), p(1, 1), p(0, 1)],

@@ -283,7 +283,7 @@ fn shared_line_vertices_keep_support_offset_and_traversal() {
 /// multiplicity two. Supply that construction evidence to its consumers.
 fn parabola_circle_contact() -> (
     BezierParallel2,
-    Arc<crate::rational_bezier::RationalQuadraticCircle2>,
+    triomphe::Arc<crate::rational_bezier::RationalQuadraticCircle2>,
 ) {
     use crate::rational_bezier::{
         RationalQuadraticCircle2, RationalQuadraticCircleTangentContact2 as Contact,
@@ -291,7 +291,7 @@ fn parabola_circle_contact() -> (
     };
     let source = QuadraticBezier2::new(p(0, 0), Point2::new(q(1, 2), Real::zero()), p(1, 1));
     let parallel = source.parallel_left(Real::zero()).unwrap();
-    let circle = Arc::new(RationalQuadraticCircle2 {
+    let circle = triomphe::Arc::new(RationalQuadraticCircle2 {
         center: p(0, 1),
         radius_squared: Real::one(),
         tangent_contacts: Some(Arc::from([Contact::Parallel(
@@ -335,7 +335,8 @@ fn selected_circle_tangents(
     assert!(point.coordinates().is_none());
     let circular = CurveTangent2::CircularPoint {
         point,
-        circle: circle.concentric_image(scale),
+        circle: crate::rational_bezier::RationalQuadraticCircle2::concentric_image(&circle, scale)
+            .unwrap(),
         clockwise,
     };
     let tangent = CurveTangent2::RetainedParallel {
@@ -460,7 +461,9 @@ fn concentric_circle_contacts_keep_directions_without_false_incidence() {
     let (parallel, circle) = parabola_circle_contact();
     let policy = &CurveContext::STRICT;
     for scale in [q(3, 4), q(-3, 4), Real::one()] {
-        let image = circle.concentric_image(&scale);
+        let image =
+            crate::rational_bezier::RationalQuadraticCircle2::concentric_image(&circle, &scale)
+                .unwrap();
         let point = Point2::new(Real::zero(), Real::one() - &scale);
         assert_eq!(point.distance_squared(&image.center), image.radius_squared);
         // These different parallel distances preserve direction. Their
@@ -491,7 +494,7 @@ fn concentric_circle_contacts_keep_directions_without_false_incidence() {
             for clockwise in [false, true] {
                 let tangent = CurveTangent2::CircularPoint {
                     point: point.clone().into(),
-                    circle: Arc::clone(&image),
+                    circle: triomphe::Arc::clone(&image),
                     clockwise,
                 };
                 for direction in [RealSign::Positive, RealSign::Negative] {
@@ -572,13 +575,16 @@ fn concentric_circle_contacts_keep_directions_without_false_incidence() {
             }
         }
     }
-    let repeated = circle
-        .concentric_image(&q(3, 4))
-        .concentric_image(&Real::from(-2));
+    let first =
+        crate::rational_bezier::RationalQuadraticCircle2::concentric_image(&circle, &q(3, 4))
+            .unwrap();
+    let repeated =
+        crate::rational_bezier::RationalQuadraticCircle2::concentric_image(&first, &Real::from(-2))
+            .unwrap();
     let Some([Contact::Concentric { source, scale }]) = repeated.tangent_contacts.as_deref() else {
         panic!("one normalized concentric construction edge");
     };
-    assert!(Arc::ptr_eq(source, &circle));
+    assert!(triomphe::Arc::ptr_eq(source, &circle));
     assert_eq!(scale, &q(-3, 2));
     assert_eq!(
         decided(repeated.parallel_tangent_direction_witness(
@@ -7270,7 +7276,7 @@ fn nonlinear_retained_rational_circle_corner_edits_keep_algebraic_source_cuts() 
     // parameter until the retained circle sweep is rebuilt.
     let support = CircularArc2::try_from_center(p(1, 0), p(0, 1), p(0, 0), false)
         .expect("the unit quarter circle is valid");
-    let (implicit, circular) = crate::arc_bezier::circular_conic_provenance(&support);
+    let (implicit, circular) = crate::arc_bezier::circular_conic_provenance(&support).unwrap();
     let nonlinear = RationalBezier2::try_new(
         vec![
             p(1, 0),
@@ -17807,7 +17813,7 @@ fn tangent_family_with_cardinal_direction(
         }
         3 => CurveTangent2::CircularPoint {
             point: p(-dy, dx).into(),
-            circle: Arc::new(crate::rational_bezier::RationalQuadraticCircle2 {
+            circle: triomphe::Arc::new(crate::rational_bezier::RationalQuadraticCircle2 {
                 center: p(0, 0),
                 radius_squared: Real::one(),
                 tangent_contacts: None,
@@ -18819,7 +18825,9 @@ fn cross_family_concentric_contact_retries() {
     use crate::storage::with_refused_workspace;
     use crate::test_support::decided;
     let (_, circle) = parabola_circle_contact();
-    let image = circle.concentric_image(&q(3, 4));
+    let image =
+        crate::rational_bezier::RationalQuadraticCircle2::concentric_image(&circle, &q(3, 4))
+            .unwrap();
     let point = Point2::new(Real::zero(), q(1, 4));
     let rational = RationalBezier2::try_new(
         vec![p(0, 0), Point2::new(q(1, 2), Real::zero()), p(1, 1)],
