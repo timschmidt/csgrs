@@ -641,7 +641,7 @@ impl RationalBezier2 {
         other: &Self,
         policy: &CurveContext,
     ) -> CurveResult<Option<Classification<RationalBezierIntersectionContacts2>>> {
-        if !Arc::ptr_eq(&self.data.lineage.root, &other.data.lineage.root)
+        if !Shared::ptr_eq(&self.data.lineage.root, &other.data.lineage.root)
             || self == other
             || (self
                 .homogeneous_controls()

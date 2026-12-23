@@ -5,6 +5,7 @@ use crate::CurvePointData2;
 use std::cmp::Ordering;
 use std::sync::Arc;
 use std::sync::{Mutex, OnceLock};
+use triomphe::Arc as Shared;
 
 use hyperreal::Rational as HyperRational;
 use hyperreal::{Real, RealSign, ZeroKnowledge};
@@ -67,7 +68,7 @@ use crate::{BezierAlgebraicParameter2, BezierParameterInterval};
 #[derive(Clone, Debug)]
 pub struct RationalBezier2 {
     /// Shared control net, parameter lineage and lazily derived evidence.
-    data: Arc<RationalBezierData>,
+    data: Shared<RationalBezierData>,
 }
 
 #[derive(Debug)]
@@ -107,11 +108,46 @@ struct RationalBezierData {
     degree_elevations: OnceLock<Mutex<Vec<RationalBezier2>>>,
 }
 
+impl RationalBezierData {
+    /// Install the validated projective net, finite endpoints and source relation.
+    /// Clones share the same initially empty projection, derivative and elevation caches.
+    fn new(
+        homogeneous_controls: Vec<HomogeneousControl2>,
+        endpoints: [Point2; 2],
+        lineage: RationalBezierLineage,
+        exact_line_image: Option<LineSeg2>,
+    ) -> Self {
+        Self {
+            homogeneous_controls,
+            affine_control_points: OnceLock::new(),
+            weights: OnceLock::new(),
+            endpoints,
+            exact_line_image,
+            lineage,
+            homogeneous_power_basis: OnceLock::new(),
+            x_derivative_numerator_bernstein: Default::default(),
+            y_derivative_numerator_bernstein: Default::default(),
+            x_axis_monotonicity: PolicyClassificationCache::new(),
+            y_axis_monotonicity: PolicyClassificationCache::new(),
+            unit_weight_sign: OnceLock::new(),
+            degree_elevations: OnceLock::new(),
+        }
+    }
+
+    /// Publish a complete control net and its caches in one shared allocation.
+    /// Refusal drops the net and releases this span's reference to the root.
+    fn share(self) -> CurveResult<RationalBezier2> {
+        Ok(RationalBezier2 {
+            data: Shared::try_new(self).map_err(|_| CurveError::StorageUnavailable)?,
+        })
+    }
+}
+
 /// Parameter correspondence of a rational span with its original homogeneous curve.
 #[derive(Clone, Debug)]
 struct RationalBezierLineage {
     /// Geometric proofs shared by restrictions, reversals and degree elevations.
-    root: Arc<RationalBezierLineageRoot>,
+    root: Shared<RationalBezierLineageRoot>,
     /// Root parameters corresponding to local zero and one.
     range: ParamRange,
 }
@@ -158,10 +194,20 @@ struct PolynomialGraph2 {
 }
 
 impl RationalBezierLineage {
+    /// Start an independent unit chart. Only descendants of this root
+    /// may reuse its parameter frame and unit injectivity certificate.
+    fn fresh() -> CurveResult<Self> {
+        Ok(Self {
+            root: Shared::try_new(RationalBezierLineageRoot::default())
+                .map_err(|_| CurveError::StorageUnavailable)?,
+            range: ParamRange::new(Real::zero(), Real::one()),
+        })
+    }
+
     /// Retain the shared proofs with a new oriented interval in the root chart.
     fn with_root_range(&self, start: Real, end: Real) -> Self {
         Self {
-            root: Arc::clone(&self.root),
+            root: Shared::clone(&self.root),
             range: ParamRange::new(start, end),
         }
     }
@@ -1594,7 +1640,7 @@ impl PartialEq for RationalBezier2 {
     /// Compare shared storage or the full ordered homogeneous net. Equivalent
     /// images can differ under rescaling or parameter reversal.
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.data, &other.data)
+        Shared::ptr_eq(&self.data, &other.data)
             || self.homogeneous_controls() == other.homogeneous_controls()
     }
 }
@@ -1616,7 +1662,7 @@ impl From<RationalQuadraticBezier2> for RationalBezier2 {
     /// # Panics
     ///
     /// This conversion panics if it cannot reserve the affine controls,
-    /// weights or homogeneous controls. Native curve queries can instead
+    /// weights, homogeneous controls or shared owners. Native curve queries can
     /// report a storage blocker while promoting the same span.
     fn from(curve: RationalQuadraticBezier2) -> Self {
         Self::promote_rational_quadratic(&curve)
@@ -1635,7 +1681,7 @@ pub(crate) use parameter_images::{
 impl RationalBezier2 {
     /// Test whether both handles use the very same control and cache storage.
     pub(crate) fn shares_retained_data(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.data, &other.data)
+        Shared::ptr_eq(&self.data, &other.data)
     }
 
     /// Borrow the source conic equation if already established for this lineage.
@@ -1767,17 +1813,12 @@ impl RationalBezier2 {
 
     /// Retain at least two affine controls and one weight per control.
     /// Reject known zero weights. Mixed signs can produce interior poles,
-    /// so evaluation still checks the denominator. A refused homogeneous
-    /// control buffer returns [`CurveError::StorageUnavailable`].
+    /// so evaluation still checks the denominator. Refusal of the shared
+    /// lineage, homogeneous control buffer or shared span returns
+    /// [`CurveError::StorageUnavailable`]. Scalar operations may allocate
+    /// separately.
     pub fn try_new(control_points: Vec<Point2>, weights: Vec<Real>) -> CurveResult<Self> {
-        Self::try_new_with_lineage(
-            control_points,
-            weights,
-            RationalBezierLineage {
-                root: Arc::new(RationalBezierLineageRoot::default()),
-                range: ParamRange::new(Real::zero(), Real::one()),
-            },
-        )
+        Self::from_affine_controls(control_points, weights, None, None)
     }
 
     /// Validate the controls and weights in a fresh unit chart, taking the
@@ -1787,15 +1828,7 @@ impl RationalBezier2 {
         weights: Vec<Real>,
         exact_line_image: LineSeg2,
     ) -> CurveResult<Self> {
-        Self::try_new_with_lineage_and_exact_line_image(
-            control_points,
-            weights,
-            RationalBezierLineage {
-                root: Arc::new(RationalBezierLineageRoot::default()),
-                range: ParamRange::new(Real::zero(), Real::one()),
-            },
-            Some(exact_line_image),
-        )
+        Self::from_affine_controls(control_points, weights, None, Some(exact_line_image))
     }
 
     /// Attaches a certified implicit support without rebuilding controls.
@@ -1816,22 +1849,15 @@ impl RationalBezier2 {
         self
     }
 
-    /// Lift affine controls into an existing source lineage without a construction-supplied line witness.
-    fn try_new_with_lineage(
-        control_points: Vec<Point2>,
-        weights: Vec<Real>,
-        lineage: RationalBezierLineage,
-    ) -> CurveResult<Self> {
-        Self::try_new_with_lineage_and_exact_line_image(control_points, weights, lineage, None)
-    }
-
     /// Require at least two controls, a matching weight per point, and no known zero
     /// weight. Store the affine net beside its homogeneous image. Interior poles
     /// depend on the denominator polynomial and are checked at use.
-    fn try_new_with_lineage_and_exact_line_image(
+    /// Only a restriction supplies a lineage. Validate the inputs before
+    /// reserving a new root for an independent chart.
+    fn from_affine_controls(
         control_points: Vec<Point2>,
         weights: Vec<Real>,
-        lineage: RationalBezierLineage,
+        lineage: Option<RationalBezierLineage>,
         exact_line_image: Option<LineSeg2>,
     ) -> CurveResult<Self> {
         if control_points.len() < 2 || control_points.len() != weights.len() {
@@ -1843,6 +1869,10 @@ impl RationalBezier2 {
         {
             return Err(CurveError::ZeroRationalBezierWeight);
         }
+        let lineage = match lineage {
+            Some(lineage) => lineage,
+            None => RationalBezierLineage::fresh()?,
+        };
         let endpoints = [
             control_points[0].clone(),
             control_points[control_points.len() - 1].clone(),
@@ -1853,7 +1883,7 @@ impl RationalBezier2 {
             return Err(CurveError::StorageUnavailable);
         };
         let curve =
-            Self::from_validated_homogeneous(controls, endpoints, lineage, exact_line_image);
+            RationalBezierData::new(controls, endpoints, lineage, exact_line_image).share()?;
         let _ = curve.data.affine_control_points.set(control_points);
         let _ = curve.data.weights.set(weights);
         Ok(curve)
@@ -1861,6 +1891,8 @@ impl RationalBezier2 {
 
     /// Constructs a rational Bezier from exact homogeneous Bernstein controls.
     /// Only the two finite endpoints are projected; interior weights may be zero.
+    /// Refusing the root or span allocation blocks construction without
+    /// publishing a partial curve.
     pub fn from_homogeneous_controls(
         controls: Vec<HomogeneousControl2>,
     ) -> crate::ExactCurveResult<Self> {
@@ -1888,39 +1920,9 @@ impl RationalBezier2 {
     ) -> CurveResult<Classification<Self>> {
         from_homogeneous(
             controls,
-            RationalBezierLineage {
-                root: Arc::new(RationalBezierLineageRoot::default()),
-                range: ParamRange::new(Real::zero(), Real::one()),
-            },
+            RationalBezierLineage::fresh()?,
             &policy.strict_counterpart(),
         )
-    }
-
-    /// Install the validated projective net, finite endpoints and source relation.
-    /// Clones share the same initially empty projection, derivative and elevation caches.
-    fn from_validated_homogeneous(
-        homogeneous_controls: Vec<HomogeneousControl2>,
-        endpoints: [Point2; 2],
-        lineage: RationalBezierLineage,
-        exact_line_image: Option<LineSeg2>,
-    ) -> Self {
-        Self {
-            data: Arc::new(RationalBezierData {
-                homogeneous_controls,
-                affine_control_points: OnceLock::new(),
-                weights: OnceLock::new(),
-                endpoints,
-                exact_line_image,
-                lineage,
-                homogeneous_power_basis: OnceLock::new(),
-                x_derivative_numerator_bernstein: Default::default(),
-                y_derivative_numerator_bernstein: Default::default(),
-                x_axis_monotonicity: PolicyClassificationCache::new(),
-                y_axis_monotonicity: PolicyClassificationCache::new(),
-                unit_weight_sign: OnceLock::new(),
-                degree_elevations: OnceLock::new(),
-            }),
-        }
     }
 
     /// Returns the polynomial degree of the homogeneous Bernstein curve.
@@ -2078,20 +2080,23 @@ impl RationalBezier2 {
     /// Elevate the homogeneous net by one degree and carry its endpoints, parameter
     /// lineage and any line witness into the successor owned by the elevation cache.
     fn elevate_once_uncached(&self) -> ExactCurveResult<Self> {
+        let error = |cause| {
+            ExactCurveError::invalid(
+                CurveOperation2::DegreeElevation,
+                CurveFamily2::RationalBezier,
+                cause,
+            )
+        };
         let homogeneous =
-            elevate_homogeneous_controls_once(self.homogeneous_controls()).map_err(|cause| {
-                ExactCurveError::invalid(
-                    CurveOperation2::DegreeElevation,
-                    CurveFamily2::RationalBezier,
-                    cause,
-                )
-            })?;
-        Ok(Self::from_validated_homogeneous(
+            elevate_homogeneous_controls_once(self.homogeneous_controls()).map_err(error)?;
+        RationalBezierData::new(
             homogeneous,
             self.data.endpoints.clone(),
             self.data.lineage.clone(),
             self.data.exact_line_image.clone(),
-        ))
+        )
+        .share()
+        .map_err(error)
     }
 
     /// Returns the exact start point.
@@ -3185,6 +3190,8 @@ impl RationalBezier2 {
     /// Both children inherit the oriented source chart. Unproved unit membership
     /// or a blocked endpoint projection withholds both children. The working
     /// triangle uses a shrinking row and checks for cancellation between levels.
+    /// Storage refusal for either child withholds the pair and leaves
+    /// the source available for another attempt.
     pub fn split_at_exact(&self, parameter: &Real) -> crate::ExactCurveResult<(Self, Self)> {
         self.split_at_exact_with_policy(parameter, &crate::policy::principal_context())
             .map_err(|cause| {
@@ -3323,13 +3330,14 @@ impl RationalBezier2 {
                     let mut weights = decided!(crate::storage::workspace(len), Ok);
                     points.resize(len, point);
                     weights.resize(len, Real::one());
-                    return Self::try_new_with_lineage(
+                    return Self::from_affine_controls(
                         points,
                         weights,
-                        self.data.lineage.with_root_range(
+                        Some(self.data.lineage.with_root_range(
                             self.data.lineage.range.parameter_at_unit(start),
                             self.data.lineage.range.parameter_at_unit(end),
-                        ),
+                        )),
+                        None,
                     )
                     .map(Classification::Decided);
                 }
@@ -3420,32 +3428,22 @@ impl RationalBezier2 {
                 start_at_one,
                 policy,
             )?;
-            let root = Arc::new(RationalBezierLineageRoot::default());
+            let lineage = RationalBezierLineage::fresh()?;
             if let Some(implicit) = self.data.lineage.root.implicit_quadratic_conic.get() {
-                let _ = root.implicit_quadratic_conic.set(Arc::clone(implicit));
+                let _ = lineage
+                    .root
+                    .implicit_quadratic_conic
+                    .set(Arc::clone(implicit));
             }
             if let Some(circle) = self.data.lineage.root.circular_conic.get() {
-                let _ = root.circular_conic.set(Arc::clone(circle));
+                let _ = lineage.root.circular_conic.set(Arc::clone(circle));
             }
-            let curve = decided!(
-                from_homogeneous(
-                    controls,
-                    RationalBezierLineage {
-                        root,
-                        range: ParamRange::new(Real::zero(), Real::one()),
-                    },
-                    policy,
-                )?,
-                Ok
-            );
+            let mut curve = decided!(from_homogeneous(controls, lineage, policy)?, Ok);
             if self.data.exact_line_image.is_some() {
                 let line = LineSeg2::try_new(curve.start().clone(), curve.end().clone()).ok();
-                let mut data =
-                    Arc::try_unwrap(curve.data).expect("newly materialized curve is unshared");
-                data.exact_line_image = line;
-                return Ok(Classification::Decided(Self {
-                    data: Arc::new(data),
-                }));
+                Shared::get_mut(&mut curve.data)
+                    .expect("newly materialized curve is unshared")
+                    .exact_line_image = line;
             }
             Ok(Classification::Decided(curve))
         })
@@ -3579,7 +3577,7 @@ impl RationalBezier2 {
             line.map_points_between(endpoints[0].clone(), endpoints[1].clone(), point)
                 .ok()
         });
-        let curve = Self::from_validated_homogeneous(
+        let data = RationalBezierData::new(
             self.homogeneous_controls()
                 .iter()
                 .map(|control| {
@@ -3592,11 +3590,14 @@ impl RationalBezier2 {
                 .collect(),
             endpoints,
             RationalBezierLineage {
-                root: Arc::new(RationalBezierLineageRoot::default()),
+                root: Shared::new(RationalBezierLineageRoot::default()),
                 range: ParamRange::new(Real::zero(), Real::one()),
             },
             exact_line_image,
         );
+        let curve = Self {
+            data: Shared::new(data),
+        };
         if let Some(points) = self.data.affine_control_points.get() {
             let _ = curve
                 .data
@@ -3610,12 +3611,13 @@ impl RationalBezier2 {
     /// the selected parameter range, available quadratic frame and any known
     /// injectivity through the invertible map. A retained circle supplies
     /// the transformed implicit equation, metric and tangent contact records.
+    /// This transformation uses infallible allocation for the new chart and span.
     pub fn transform_similarity(&self, transform: &crate::Similarity2) -> Self {
         let (a, b, d, e, xoff, yoff) = transform.affine_components();
         let mut image = self.transformed_affine([a, b, d, e, xoff, yoff]);
         // A fresh image owns a fresh lineage. Transport the source chart along
         // with its frame; keeping only one would misidentify restricted roots.
-        let lineage = &mut Arc::get_mut(&mut image.data)
+        let lineage = &mut Shared::get_mut(&mut image.data)
             .expect("new affine image has unique storage")
             .lineage;
         lineage.range = self.data.lineage.range.clone();
@@ -3656,14 +3658,18 @@ impl RationalBezier2 {
         image
     }
 
-    /// Returns this curve with traversal direction reversed.
+    /// Reverse the control net and root interval, sharing the source proofs.
+    /// The new span and its control rows use infallible allocation.
     pub fn reversed(&self) -> Self {
-        let curve = Self::from_validated_homogeneous(
+        let data = RationalBezierData::new(
             self.homogeneous_controls().iter().rev().cloned().collect(),
             [self.end().clone(), self.start().clone()],
             self.data.lineage.reversed(),
             self.data.exact_line_image.as_ref().map(LineSeg2::reversed),
         );
+        let curve = Self {
+            data: Shared::new(data),
+        };
         if let Some(points) = self.data.affine_control_points.get() {
             let _ = curve
                 .data
@@ -4732,7 +4738,7 @@ impl RationalBezier2 {
         other: &Self,
         policy: &CurveContext,
     ) -> Classification<Option<RationalBezierIntersectionOverlap2>> {
-        if !Arc::ptr_eq(&self.data.lineage.root, &other.data.lineage.root) {
+        if !Shared::ptr_eq(&self.data.lineage.root, &other.data.lineage.root) {
             return Classification::Decided(None);
         }
         decided!(self.retain_root_image_injectivity(policy));
@@ -4751,7 +4757,7 @@ impl RationalBezier2 {
         other: &Self,
         policy: &CurveContext,
     ) -> Classification<Option<RationalBezierIntersectionOverlap2>> {
-        if !Arc::ptr_eq(&self.data.lineage.root, &other.data.lineage.root) {
+        if !Shared::ptr_eq(&self.data.lineage.root, &other.data.lineage.root) {
             return Classification::Decided(None);
         }
         oriented_param_range_overlap(&self.data.lineage.range, &other.data.lineage.range, policy)
@@ -5296,7 +5302,7 @@ impl RationalBezier2 {
         policy: &CurveContext,
     ) -> Classification<bool> {
         decided!(decided_after_work(()));
-        if Arc::ptr_eq(&self.data.lineage.root, &other.data.lineage.root)
+        if Shared::ptr_eq(&self.data.lineage.root, &other.data.lineage.root)
             && self.has_injective_root_chart(policy)
             && other.has_injective_root_chart(policy)
         {
@@ -5685,12 +5691,13 @@ impl RationalBezier2 {
         // Inverse elevation certifies the complete homogeneous polynomial,
         // including its endpoint values and denominator. Interior controls
         // need no affine projection, and authored poles remain unchanged.
-        let representative = Self::from_validated_homogeneous(
+        let representative = RationalBezierData::new(
             reduced,
             self.data.endpoints.clone(),
             self.data.lineage.clone(),
             self.data.exact_line_image.clone(),
-        );
+        )
+        .share()?;
         Ok(Classification::Decided(Some(representative)))
     }
 
@@ -7317,7 +7324,7 @@ fn from_homogeneous(
             }
         };
         Ok(Classification::Decided(
-            RationalBezier2::from_validated_homogeneous(controls, endpoints, lineage, None),
+            RationalBezierData::new(controls, endpoints, lineage, None).share()?,
         ))
     })
 }
@@ -10253,7 +10260,7 @@ mod tests {
                             expected.homogeneous_controls()
                         );
                         assert!(reduced.affine_control_points().is_none());
-                        assert!(Arc::ptr_eq(
+                        assert!(Shared::ptr_eq(
                             &reduced.data.lineage.root,
                             &candidate.data.lineage.root
                         ));

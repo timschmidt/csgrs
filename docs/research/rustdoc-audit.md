@@ -56306,6 +56306,86 @@ Local evidence branch `rustdoc-offset-polynomial-products-20261223` at
 `baf3a82c9c24e91e5a15642dcd7a951784f04c30` retains `docs/evidence/2026-12-23-offset-polynomial-products`
 (161 files, 1,467,037 bytes, digest `d59d6e84ffef31da985c12f9fe934e88a0a3fd46f6fa19423fe8b569af7084c7`).
 
+## Rational shared storage (23 December 2026)
+
+**Failure and scope.** On `e634b4a2a`, the first shared lineage and
+span allocations during rational promotion requested 72 and 496 bytes.
+Refusing either one aborted the release client on the radius-two disk
+at both +1 and −1 under both policies (eight exits with status 134).
+The new constructor fixture also aborted on the parent. Hypercurve owns
+these allocations. P6, P14–P20 and P30 require callers to retain the
+operation, applicable family and cause through a failed construction
+and to be able to retry with the original operand.
+
+Reviewed the construction, lineage, exact line witness, promotion,
+restriction, reversal, elevation and transform paths in
+`crates/hypercurve/src/rational_bezier_general.rs`, the retained source
+identity check in `rational_bezier_general/intersections.rs` and the
+affected modeling cases in `tests/storage_failures.rs`. These are
+partial file reviews. Read the complete Hypercurve manifest and
+`crates/hypermesh/src/test_allocation.rs`, including the allocation
+selection and cleanup rules. Reviewed all 553 lines of
+`crates/hypercurve/tests/hypercurve_rational_bezier.rs`. Checked the
+weighted cubic midpoint, pole at 1/π, line derivatives (3, −6, 18),
+quadratic parameter incidence and the degree-64 prefix and pole cases.
+
+**Ownership.** Only the lineage root and rational span use
+`triomphe::Arc::try_new`. These owners have no weak references.
+Independent charts start fresh roots after affine validation. A clone
+keeps its net and proof caches. Descendants retain their parameter
+relation to the root. Shared identity accelerates comparison while
+the homogeneous comparison remains available. A newly materialized
+extension installs its line witness on the unique owner. Refusing
+either allocation now returns `StorageUnavailable` on fallible paths.
+The existing infallible quadratic conversion can panic. Reversal and
+affine and similarity maps still allocate through infallible APIs.
+This check does not cover every scalar, conic, frame or cache allocation.
+
+**Permanent regressions.** The storage tests discover the layouts on
+the target with a unit-weight line. They distinguish a legal zero
+interior projective weight with midpoint (1, 1) from an invalid affine
+zero weight. A failed degree-three elevation leaves degree two
+accessible through a clone without allocating a new owner. Both split
+children can fail separately before a successful retry, reversal and
+point query. The disk test checks the modeling error source, the
+rational quadratic family on dilation and absent family during erosion,
+then the loop and exact boundary on retry. The [release comparison](feature-tradeoffs.md#rational-shared-storage-23-december-2026)
+also covers native replay, a further offset and measured costs.
+
+**Dependencies.** Each of 13 locks gains one package and a direct
+Hypercurve edge to triomphe 0.1.17 with defaults disabled. Compared
+all 579 packages and 1,686 edges of the locked all-feature root graph,
+including 552 registry archives and cached index checksums. Ten locks
+resolved in tree and two with archived Alumina siblings. For the
+OpenSCAD worker, SynapsCAD `a63c4c95f` requires Hyperlimit ^0.4.1
+where this tree provides 0.5.0. Reproduced the mismatch on the parent.
+The 801-package worker graph resolved after changing only the paths
+and version in a temporary sibling manifest. This leaves the unmodified
+worker build unverified. The archive includes that diagnostic patch.
+
+**Validation.** Formatting and affected library and test Clippy runs
+passed with warnings denied. Hypercurve passed 444 focused native tests,
+103 without defaults, 103 on WASI, 39 additional public cases and 105
+release integration tests. Downstream runs passed 36 HyperBREP cases,
+six modeling adapters and 35 storage tests (36 with dispatch tracing).
+The session waiver applies to full CI.
+
+**Documentation.** Hypercurve public and private Rustdoc passed with
+warnings denied without defaults and with all features. Checked links
+and the rendered storage descriptions, including hidden output.
+Expanded inventories found descriptions on 3,066 unit tests and 36
+modeling storage tests. Checked 3,462 fields. Of 1,783 derived methods,
+110 hidden compiler equality checks still need the separately verified
+companion. The repository scan found 99,589 literal descriptions among
+101,343 declarations including all 1,248 block locals. The 1,751 module
+references resolve to 1,445 files with inner docs. Three README
+inclusions account for the rest. All 3,466 Rust paths have ledger
+references. Manual review remains open.
+
+Local evidence branch `rustdoc-rational-shared-storage-20261223` at
+`5ea513ecb32522693f163fc26358e4b66998d065` retains `docs/evidence/2026-12-23-rational-shared-storage`
+(136 files, 1,068,142 bytes, digest `79c0838991c5d60fd44e20ead43903ed9ca3cd7d626f993514eac94c33cd1675`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -56362,7 +56442,7 @@ Follow [native fragment storage](#native-fragment-storage-23-december-2026)
 into arc chart construction, fidelity replay and the remaining
 infallible conversions and optional views. Follow
 [tangent proof storage](#tangent-proof-storage-23-december-2026)
-into shared lineage allocation, reversed chord owners, strict line
+into reversed chord owners, strict line
 fit temporaries and the winding graph buffers that consume sector links.
 Trace repeated-knot no-op copies and removal through the edit caches.
 Check boxed vector
@@ -56698,8 +56778,10 @@ center constraint.
 After the [tangent products](#offset-polynomial-products-23-december-2026),
 trace the cloned homogeneous rows, derivatives, squared speed and
 signed cusp numerator in the parallel kernel. Check the corresponding
-rational parametric tangent construction. Preserve the release disk
-case for the 72-byte shared lineage allocation in both offset directions.
+rational parametric tangent construction. Follow
+[rational shared storage](#rational-shared-storage-23-december-2026)
+through the remaining conic owners, infallible conversion, reversal
+and transforms. Investigate the slower cold 64-control evaluation.
 Check infallible growth and degree arithmetic in
 `crates/hypersolve/src/bivariate_arithmetic.rs`, especially power
 tables, homogeneous composition and the cleared lift.

@@ -14,6 +14,48 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Rational shared storage (23 December 2026)
+
+**Keep for recoverable failure.** The [rational span and lineage owners](rustdoc-audit.md#rational-shared-storage-23-december-2026)
+now let callers report refused storage and retry all eight disk cases
+that aborted on `e634b4a2a`. This capability takes priority over the
+cold evaluation regression below. Recheck that cost at the next review.
+
+On Linux x86-64, release traces, native SVG bytes, classifications and
+the next offset after replay agreed. Request counts for the first round
+offset stayed fixed. Each owner shrank by eight bytes (eight of each
+on dilation and 366 of each on erosion). Peak is requested heap above
+entry and retained is the net increase on return, both in bytes.
+
+| Policy | Distance | Requests | Requested bytes | Peak | Retained |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Both | +1 | 834 | 84,860 → 84,732 | 19,258 | 16,600 |
+| Strict | −1 | 20,221 | 1,948,520 → 1,942,664 | 228,480 → 228,288 | 83,864 |
+| Approximate 512 | −1 | 20,608 | 1,983,288 → 1,977,432 | 215,720 → 215,528 | 84,368 |
+
+Across 256 refusals and retries per owner the warmed line client held
+5,580 live requested bytes at each checkpoint. It checked clone sharing,
+survival of children after source drop and thread and unwind traits.
+
+The strict rational benchmark used 12 alternating pairs pinned to each
+listed CPU. Medians are microseconds per iteration over 301 iterations
+for 64 controls and 10,001 for four. All checksums agreed.
+
+| Controls | CPU | Cold evaluation | Cached evaluation | Exact split |
+| ---: | ---: | ---: | ---: | ---: |
+| 64 | 13 | 1,103.942 → 1,132.889 | 26.098 → 25.736 | 1,387.078 → 1,373.786 |
+| 64 | 4 | 1,103.024 → 1,139.100 | 26.132 → 25.705 | 1,388.750 → 1,374.313 |
+| 4 | 13 | 7.465 → 7.281 | 1.667 → 1.451 | 7.021 → 6.802 |
+
+Cold evaluation with 64 controls slowed 2.6–3.3%. A separate CPU 13
+probe timed construction with destruction (10.415 → 10.314 µs) and
+the first query alone (1,072.802 → 1,082.551 µs). The exact point and
+trace agreed. These separate timings leave the cause open.
+
+Development text, data and BSS totals grew from 19,014,344 to 19,022,524
+bytes for the disk client and 15,263,455 to 15,267,559 for the bench.
+Shipped size and other workloads remain unmeasured here.
+
 ### Offset polynomial products (23 December 2026)
 
 **Keep.** The [new product difference](rustdoc-audit.md#offset-polynomial-products-23-december-2026)

@@ -7,6 +7,172 @@ use hypercurve::{CurveError, UncertaintyReason};
 mod test_allocation;
 use test_allocation::refuse;
 
+/// Form a radius-two disk from two exact counterclockwise semicircles.
+fn radius_two_disk() -> hypercurve::CurveRegion2 {
+    use hypercurve::{CircularArc2, CurvePath2, CurveRegion2, FillRule, Point2};
+    let point = |x| Point2::from_values(x, 0);
+    let arcs = [2, -2].map(|x| {
+        CircularArc2::try_from_center(point(x), point(-x), point(0), false)
+            .unwrap()
+            .into()
+    });
+    let path = CurvePath2::try_new(Vec::from(arcs)).unwrap();
+    CurveRegion2::try_from_boundary_paths(&[path], FillRule::NonZero).unwrap()
+}
+
+/// Recover the two owner layouts from a unit-weight linear lift. Only the
+/// homogeneous control net is allocated between the lineage and span data.
+/// Derive layouts on the current target so later tests can select an owner
+/// without assuming a pointer size or a particular reference count header.
+fn rational_owner_layouts() -> [std::alloc::Layout; 2] {
+    use hypercurve::{Point2, RationalBezier2, Real};
+    [0, 2].map(|skip| {
+        let points = vec![Point2::from_values(0, 0), Point2::from_values(1, 0)];
+        let weights = vec![Real::one(); 2];
+        let (result, layout) = test_allocation::try_refuse(None, skip, || {
+            RationalBezier2::try_new(points, weights)
+        });
+        assert_eq!(result.unwrap_err(), CurveError::StorageUnavailable);
+        layout.unwrap()
+    })
+}
+
+/// A zero interior weight is legal in a homogeneous net. Either owner
+/// can block construction, but neither refusal is a pole. The original
+/// controls project at one half to (1/2, 1/2, 1/2), hence (1, 1).
+#[test]
+fn projective_owner_refusal_keeps_the_construction_cause() {
+    use hypercurve::{
+        CurveFamily2, CurveOperation2, ExactCurveError, HomogeneousControl2, Point2,
+        RationalBezier2, Real,
+    };
+    let controls = || {
+        [(0, 0, 1), (0, 1, 0), (2, 0, 1)]
+            .map(|(x, y, weight)| HomogeneousControl2::new(x.into(), y.into(), weight.into()))
+            .to_vec()
+    };
+    let [root, data] = rational_owner_layouts();
+    for layout in [root, data] {
+        let net = controls();
+        let denied = refuse(Some(layout), 0, || {
+            RationalBezier2::from_homogeneous_controls(net)
+        });
+        assert!(matches!(denied, Err(ExactCurveError::Blocked(b))
+            if b.operation() == CurveOperation2::Construction
+                && b.family() == Some(CurveFamily2::RationalBezier)
+                && b.reason() == UncertaintyReason::StorageUnavailable));
+    }
+    let curve = RationalBezier2::from_homogeneous_controls(controls()).unwrap();
+    let half = (Real::one() / Real::from(2)).unwrap();
+    assert_eq!(curve.point_at(&half).unwrap(), Point2::from_values(1, 1));
+
+    // With affine controls the zero weight is invalid before any owner is needed.
+    let points = vec![Point2::from_values(0, 0), Point2::from_values(1, 1)];
+    let weights = vec![Real::one(), Real::zero()];
+    let (invalid, used) = test_allocation::try_refuse(Some(root), 0, || {
+        RationalBezier2::try_new(points, weights)
+    });
+    assert_eq!(invalid.unwrap_err(), CurveError::ZeroRationalBezierWeight);
+    assert_eq!(used, None);
+}
+
+/// A failed second elevation must leave the first cached on every clone.
+/// Either child can fail to acquire its owner during subdivision. Only a
+/// complete retry may publish the pair and its common endpoint.
+#[test]
+fn rational_owner_refusal_preserves_the_elevation_prefix() {
+    use hypercurve::{
+        CurveFamily2, CurveOperation2, ExactCurveError, Point2, RationalBezier2, Real,
+    };
+    let [root, data] = rational_owner_layouts();
+    assert_ne!(root, data);
+    let source = RationalBezier2::try_new(
+        vec![Point2::from_values(0, 0), Point2::from_values(4, 0)],
+        vec![Real::one(); 2],
+    )
+    .unwrap();
+    let alias = source.clone();
+    let check = |error, operation| {
+        assert!(matches!(error, ExactCurveError::Blocked(b)
+            if b.operation() == operation
+                && b.family() == Some(CurveFamily2::RationalBezier)
+                && b.reason() == UncertaintyReason::StorageUnavailable));
+    };
+    check(
+        refuse(Some(data), 1, || source.elevated_to_degree(3)).unwrap_err(),
+        CurveOperation2::DegreeElevation,
+    );
+    let (prefix, used) =
+        test_allocation::try_refuse(Some(data), 0, || alias.elevated_to_degree(2));
+    assert_eq!(used, None);
+    assert_eq!(prefix.unwrap().degree(), 2);
+    let elevated = alias.elevated_to_degree(3).unwrap();
+    let half = (Real::one() / Real::from(2)).unwrap();
+    let split = || elevated.split_at_exact(&half);
+    for child in 0..2 {
+        check(
+            refuse(Some(data), child, split).unwrap_err(),
+            CurveOperation2::Subdivision,
+        );
+    }
+    let (left, right) = split().unwrap();
+    assert_eq!(left.start(), source.start());
+    assert_eq!(left.end(), &Point2::from_values(2, 0));
+    assert_eq!(left.end(), right.start());
+    assert_eq!(right.end(), source.end());
+    assert_eq!(
+        right.reversed().point_at(&half).unwrap(),
+        Point2::from_values(3, 0)
+    );
+}
+
+/// Exercise both shared owners while promoting a circular span. Dilation
+/// knows the curvature support. Erosion can fail while gathering the whole
+/// span list. Both paths must allow retry under the same policy.
+#[test]
+fn circular_offset_owner_refusal_is_retryable() {
+    use hypercurve::{
+        CurveFamily2, CurveOperation2, ExactCurveError, OffsetCornerStyle2, Point2,
+        PredicatePolicy, RegionPointLocation, evaluate_under,
+    };
+    for layout in rational_owner_layouts() {
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            for distance in [1, -1] {
+                let disk = radius_two_disk();
+                let offset = || {
+                    evaluate_under(policy, || {
+                        disk.offset(distance.into(), &OffsetCornerStyle2::Round)
+                    })
+                    .certified()
+                    .unwrap()
+                };
+                let denied = refuse(Some(layout), 0, offset).unwrap_err();
+                assert!(matches!(&denied, ExactCurveError::Blocked(b)
+                    if b.operation() == CurveOperation2::Offset
+                        && b.family() == (distance > 0).then_some(CurveFamily2::RationalQuadraticBezier)
+                        && b.reason() == UncertaintyReason::StorageUnavailable));
+                let error = ValidationError::from(denied.clone());
+                assert_eq!(error.kind(), ValidationErrorKind::ResourceUnavailable);
+                assert_eq!(
+                    std::error::Error::source(&error)
+                        .unwrap()
+                        .downcast_ref::<ExactCurveError>(),
+                    Some(&denied)
+                );
+                let radius = 2 + distance;
+                let result = offset().unwrap();
+                assert_eq!(result.boundary_loops().len(), 1);
+                assert_eq!(
+                    result
+                        .classify_point(&Point2::from_values(radius, 0).into())
+                        .unwrap(),
+                    RegionPointLocation::Boundary
+                );
+            }
+        }
+    }
+}
+
 /// The first quarter circle of a radius-two disk needs four coefficients
 /// for each horizontal tangent product and five for each turn product.
 /// Deny both rows of each pair on a cold source and check that the same
@@ -14,9 +180,8 @@ use test_allocation::refuse;
 #[test]
 fn offset_polynomial_products_preserve_the_storage_cause() {
     use hypercurve::{
-        CircularArc2, CurveFamily2, CurveOperation2, CurvePath2, CurveRegion2,
-        ExactCurveError, FillRule, OffsetCornerStyle2, Point2, PredicatePolicy, Real,
-        RegionPointLocation, evaluate_under,
+        CurveFamily2, CurveOperation2, ExactCurveError, OffsetCornerStyle2, Point2,
+        PredicatePolicy, Real, RegionPointLocation, evaluate_under,
     };
 
     let point = |x| Point2::from_values(x, 0);
@@ -24,14 +189,7 @@ fn offset_polynomial_products_preserve_the_storage_cause() {
         for count in [4, 5] {
             let layout = std::alloc::Layout::array::<Real>(count).unwrap();
             for skip in 0..2 {
-                let arcs = [2, -2].map(|x| {
-                    CircularArc2::try_from_center(point(x), point(-x), point(0), false)
-                        .unwrap()
-                        .into()
-                });
-                let path = CurvePath2::try_new(Vec::from(arcs)).unwrap();
-                let disk =
-                    CurveRegion2::try_from_boundary_paths(&[path], FillRule::NonZero).unwrap();
+                let disk = radius_two_disk();
                 let dilate = || {
                     evaluate_under(policy, || {
                         disk.offset(1.into(), &OffsetCornerStyle2::Round)
