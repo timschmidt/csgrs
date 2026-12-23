@@ -28,7 +28,8 @@ use crate::intersect::{circle_relation_from_supports, oriented_param_range_overl
 use crate::policy::{CurveCertainty, resolve_certified_operation, resolve_certified_value};
 use crate::rational_bezier::RationalQuadraticCircle2;
 use crate::rational_bezier_general::{
-    RationalBezierIntersectionContext, RationalBezierOverlapParameterCorrespondence2,
+    CircularPointParameters, RationalBezierIntersectionContext,
+    RationalBezierOverlapParameterCorrespondence2,
 };
 use crate::{
     ArcArcIntersection, BezierParameter2, BezierParameterRange2, CircleCircleRelation,
@@ -850,6 +851,11 @@ pub(crate) struct CurveIntersectionContext {
 }
 
 /// Common support and point computations reused while preparing several span pairs.
+///
+/// The caller owns the batch and mutates it exclusively. Completed entries
+/// remain until drop, with no eviction or independent byte limit. Circular
+/// lookups consume the recorded certainty before reuse and bypass the cache
+/// in edge preview. A failed later reservation leaves earlier proofs usable.
 #[derive(Debug, Default)]
 pub(crate) struct CurveIntersectionBatchCache {
     /// Completed relations keyed by both ordered circle centers and squared radii.
@@ -981,7 +987,33 @@ struct CircularPointParameterCacheEntry {
     /// Support point used for the inverse, including its shared scalar storage.
     point: Point2,
     /// Decided finite preimages of this point and the certainty of their endpoint tests.
-    parameters: CurveOutcome<Arc<[BezierParameter2]>>,
+    parameters: CurveOutcome<triomphe::Arc<[BezierParameter2]>>,
+}
+
+/// One chart's inverse images in the order supplied by the support
+/// relation. The one or two slots live in the table itself.
+#[derive(Debug)]
+enum CircularParameterRow {
+    /// Visits to the unique tangent point.
+    Tangent(
+        /// Every finite preimage of the single support point, or its uncertainty.
+        CircularPointParameters,
+    ),
+    /// Visits to each of the two secant points in radical-axis order.
+    Secant(
+        /// Separate inverse images, including empty sets for points off the chart.
+        [CircularPointParameters; 2],
+    ),
+}
+
+impl CircularParameterRow {
+    /// Borrow the completed row without allocating or cloning the visits.
+    fn as_slice(&self) -> &[CircularPointParameters] {
+        match self {
+            Self::Tangent(entry) => std::slice::from_ref(entry),
+            Self::Secant(entries) => entries,
+        }
+    }
 }
 
 impl CurveIntersectionBatchCache {
@@ -1010,6 +1042,8 @@ impl CurveIntersectionBatchCache {
 
     /// Classify the ordered supporting circles before sweep clipping. Missing support evidence
     /// yields `None`. A terminal-dependent relation can only answer a terminal-permitting pass.
+    /// Reserve the cache slot and recheck cancellation before publishing a
+    /// completed relation. Both operand families identify a refused slot.
     fn circular_support_relation(
         &mut self,
         first_curve: &Curve2,
@@ -1022,18 +1056,7 @@ impl CurveIntersectionBatchCache {
         ) else {
             return Ok(None);
         };
-        let check_work = || {
-            if hypersolve::work_budget::exhaustion().is_some() {
-                Err(ExactCurveError::blocked_pair(
-                    CurveOperation2::Intersection,
-                    first_curve.family(),
-                    second_curve.family(),
-                    UncertaintyReason::BudgetExhausted,
-                ))
-            } else {
-                Ok(())
-            }
-        };
+        let check_work = || pair_decision(first_curve, second_curve, Classification::Decided(()));
         if !policy.is_edge_preview()
             && let Some(entry) = self.circular_support_relations.iter().find(|entry| {
                 entry.first.center == *first.center
@@ -1059,11 +1082,21 @@ impl CurveIntersectionBatchCache {
             ExactCurveError::invalid(CurveOperation2::Intersection, first_curve.family(), cause)
         })?;
         check_work()?;
+        if let CircleCircleRelation::Uncertain { reason } = relation.value
+            && reason.is_resource_failure()
+        {
+            return pair_decision(first_curve, second_curve, Classification::Uncertain(reason));
+        }
         if policy.is_edge_preview()
             || matches!(relation.value, CircleCircleRelation::Uncertain { .. })
         {
             return Ok(Some(relation.value));
         }
+        pair_decision(
+            first_curve,
+            second_curve,
+            crate::storage::reserve_for_append(&mut self.circular_support_relations, 1),
+        )?;
         self.circular_support_relations
             .push(CircularSupportRelationCacheEntry {
                 first: RationalQuadraticCircle2 {
@@ -1082,13 +1115,15 @@ impl CurveIntersectionBatchCache {
     }
 
     /// Recover finite preimages of a known support point. Cache decided inverses with their
-    /// observed certainty and leave undecided or exhausted attempts available for retry.
+    /// observed certainty. Both the curve data and the point must share the
+    /// original storage. Failure to allocate the slice or its cache slot
+    /// leaves no entry, so a fresh attempt can repeat the inverse.
     fn circular_point_parameters(
         &mut self,
         curve: &RationalBezier2,
         point: &Point2,
         policy: &CurveContext,
-    ) -> CurveResult<Classification<Arc<[BezierParameter2]>>> {
+    ) -> CurveResult<CircularPointParameters> {
         if !policy.is_edge_preview()
             && let Some(entry) = self.circular_point_parameters.iter().find(|entry| {
                 entry.curve.shares_retained_data(curve)
@@ -1103,48 +1138,62 @@ impl CurveIntersectionBatchCache {
         let outcome = resolve_certified_operation(policy, |p| {
             curve.retained_circle_point_parameters(point, p)
         })?;
-        let parameters = crate::policy::classification_after_work(outcome.value)
-            .map(Arc::<[BezierParameter2]>::from);
-        if !policy.is_edge_preview()
-            && let Classification::Decided(values) = &parameters
-        {
+        let visits = decided!(crate::policy::classification_after_work(outcome.value), Ok);
+        let values = decided!(crate::storage::share_slice(visits), Ok);
+        if !policy.is_edge_preview() {
+            decided!(
+                crate::storage::reserve_for_append(&mut self.circular_point_parameters, 1),
+                Ok
+            );
+            decided!(crate::policy::decided_after_work(()), Ok);
             self.circular_point_parameters
                 .push(CircularPointParameterCacheEntry {
                     curve: curve.clone(),
                     point: point.clone(),
-                    parameters: CurveOutcome::new(Arc::clone(values), outcome.certainty),
+                    parameters: CurveOutcome::new(values.clone(), outcome.certainty),
                 });
         }
-        Ok(parameters)
+        Ok(Classification::Decided(values))
     }
 
-    /// Build one row per finite curve, in tangent or secant point order. Relations without
-    /// isolated points have no such table.
+    /// Build one row per chart only for isolated support points. Ordinary
+    /// geometric uncertainty belongs to the point that needs it. A resource
+    /// refusal aborts the table even if bounds could later skip that point.
     fn circular_parameter_table(
         &mut self,
         curves: &[RationalBezier2],
         relation: &CircleCircleRelation,
         policy: &CurveContext,
-    ) -> CurveResult<Option<Vec<Vec<Classification<Arc<[BezierParameter2]>>>>>> {
-        let mut table = Vec::with_capacity(curves.len());
-        for curve in curves {
-            let mut parameters = Vec::with_capacity(2);
-            match relation {
-                CircleCircleRelation::Tangent { point } => {
-                    parameters.push(self.circular_point_parameters(curve, point, policy)?);
-                }
-                CircleCircleRelation::Secant {
-                    first_point,
-                    second_point,
-                } => {
-                    parameters.push(self.circular_point_parameters(curve, first_point, policy)?);
-                    parameters.push(self.circular_point_parameters(curve, second_point, policy)?);
-                }
-                CircleCircleRelation::Coincident
-                | CircleCircleRelation::Disjoint
-                | CircleCircleRelation::Uncertain { .. } => return Ok(None),
+    ) -> CurveResult<Option<Vec<CircularParameterRow>>> {
+        let (first, second) = match relation {
+            CircleCircleRelation::Tangent { point } => (point, None),
+            CircleCircleRelation::Secant {
+                first_point,
+                second_point,
+            } => (first_point, Some(second_point)),
+            CircleCircleRelation::Uncertain { reason } if reason.is_resource_failure() => {
+                return Err(CurveError::UncertainFiniteCurveProjection { reason: *reason });
             }
-            table.push(parameters);
+            CircleCircleRelation::Coincident
+            | CircleCircleRelation::Disjoint
+            | CircleCircleRelation::Uncertain { .. } => return Ok(None),
+        };
+        let mut table = crate::policy::require_projection(crate::storage::workspace(curves.len()))?;
+        for curve in curves {
+            let mut visit = |point| {
+                let result = self.circular_point_parameters(curve, point, policy)?;
+                match result {
+                    Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                        Err(CurveError::UncertainFiniteCurveProjection { reason })
+                    }
+                    _ => Ok(result),
+                }
+            };
+            let first = visit(first)?;
+            table.push(match second {
+                None => CircularParameterRow::Tangent(first),
+                Some(point) => CircularParameterRow::Secant([first, visit(point)?]),
+            });
         }
         Ok(Some(table))
     }
@@ -1352,32 +1401,39 @@ fn prepare_rational_pairs(
     second_evaluators: &[RationalBezier2],
     policy: &CurveContext,
     circle_relation: Option<&CircleCircleRelation>,
-    mut batch_cache: Option<&mut CurveIntersectionBatchCache>,
+    batch_cache: Option<&mut CurveIntersectionBatchCache>,
 ) -> ExactCurveResult<Vec<PreparedRationalPair>> {
     pair_decision(first_curve, second_curve, Classification::Decided(()))?;
     let first_fragments =
         first_curve.native_bezier_fragments_for_operation(policy, CurveOperation2::Intersection)?;
     let second_fragments = second_curve
         .native_bezier_fragments_for_operation(policy, CurveOperation2::Intersection)?;
-    let first_circle_parameters = match (circle_relation, batch_cache.as_deref_mut()) {
-        (Some(relation), Some(cache)) => cache
-            .circular_parameter_table(first_evaluators, relation, policy)
-            .map_err(|cause| {
-                ExactCurveError::invalid(CurveOperation2::Intersection, first_curve.family(), cause)
-            })?,
-        _ => None,
-    };
-    let second_circle_parameters = match (circle_relation, batch_cache) {
-        (Some(relation), Some(cache)) => cache
-            .circular_parameter_table(second_evaluators, relation, policy)
-            .map_err(|cause| {
-                ExactCurveError::invalid(
-                    CurveOperation2::Intersection,
-                    second_curve.family(),
-                    cause,
-                )
-            })?,
-        _ => None,
+    let (first_circle_parameters, second_circle_parameters) = match (circle_relation, batch_cache) {
+        (Some(relation), Some(cache)) => {
+            let mut table = |curves: &[RationalBezier2], family| {
+                cache
+                    .circular_parameter_table(curves, relation, policy)
+                    .map_err(|cause| {
+                        match ExactCurveError::invalid(CurveOperation2::Intersection, family, cause)
+                        {
+                            ExactCurveError::Blocked(b) if b.reason().is_resource_failure() => {
+                                ExactCurveError::blocked_pair(
+                                    CurveOperation2::Intersection,
+                                    first_curve.family(),
+                                    second_curve.family(),
+                                    b.reason(),
+                                )
+                            }
+                            error => error,
+                        }
+                    })
+            };
+            (
+                table(first_evaluators, first_curve.family())?,
+                table(second_evaluators, second_curve.family())?,
+            )
+        }
+        _ => (None, None),
     };
     let blocked = |reason: UncertaintyReason| {
         if reason.is_resource_failure() {
@@ -2682,6 +2738,8 @@ impl Curve2 {
     /// a `StorageUnavailable` blocker identifying both families. A work or
     /// storage refusal while solving a support pair identifies the two
     /// participating supports in operand order and stops publication.
+    /// This includes a refused shared slice of isolated rational contacts.
+    /// Scalar arithmetic and other result storage can allocate separately.
     pub fn intersect_curve(
         &self,
         other: &Self,
@@ -5062,6 +5120,188 @@ mod native_dispatch_tests {
                     "{read:?}"
                 );
                 assert_eq!(read.certainty, CurveCertainty::Approximate512Consumed);
+            }
+        }
+    }
+
+    /// Two unit supports touch at (1,0). Only the second quadrant visits
+    /// it. Disjoint chart bounds must not erase a refused inverse from
+    /// the earlier table build, even when the solver needs neither row.
+    #[test]
+    fn circular_batch_refusal_precedes_disjoint_bounds() {
+        let quarter = |x| {
+            let arc =
+                CircularArc2::try_from_center(point(x + 1, 0), point(x, 1), point(x, 0), false)
+                    .unwrap();
+            let spans = arc.rational_bezier_decomposition().unwrap();
+            RationalBezier2::from(spans.spans()[0].curve().clone())
+        };
+        let a = quarter(2);
+        let b = quarter(0);
+        let first = Curve2::from(a.clone());
+        let second = Curve2::from(b.clone());
+        let relation = CircleCircleRelation::Tangent { point: point(1, 0) };
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let prepare = |batch: &mut CurveIntersectionBatchCache| {
+                prepare_rational_pairs(
+                    &first,
+                    &second,
+                    std::slice::from_ref(&a),
+                    std::slice::from_ref(&b),
+                    &policy,
+                    Some(&relation),
+                    Some(batch),
+                )
+            };
+            let mut warm = CurveIntersectionBatchCache::default();
+            prepare(&mut warm).unwrap();
+            assert_eq!(warm.circular_point_parameters.len(), 2);
+            // First table, its cache slot, second table, endpoint visit,
+            // and the endpoint's immutable slice. The first miss has zero visits.
+            for skip in 0..5 {
+                let mut batch = CurveIntersectionBatchCache::default();
+                let result =
+                    crate::storage::with_refused_workspace(1, skip, || prepare(&mut batch));
+                assert!(
+                    matches!(result, Err(ExactCurveError::Blocked(b))
+                    if b.operation() == CurveOperation2::Intersection
+                        && b.family() == Some(first.family()) && b.counterpart_family() == Some(second.family())
+                        && b.reason() == UncertaintyReason::StorageUnavailable),
+                    "reservation {skip}: {result:?}"
+                );
+                assert!(
+                    !batch
+                        .circular_point_parameters
+                        .iter()
+                        .any(|entry| entry.curve.shares_retained_data(&b))
+                );
+                for _ in 0..2 {
+                    let pairs = prepare(&mut batch).unwrap();
+                    let [PreparedRationalPair::Rational(context)] = pairs.as_slice() else {
+                        panic!("one disjoint span pair");
+                    };
+                    assert_eq!(
+                        context.try_contacts().unwrap(),
+                        RationalBezierIntersectionContacts2::NoIntersection
+                    );
+                    assert_eq!(batch.circular_point_parameters.len(), 2);
+                    assert!(
+                        batch.circular_point_parameters[0]
+                            .parameters
+                            .value
+                            .is_empty()
+                    );
+                    assert_eq!(
+                        &*batch.circular_point_parameters[1].parameters.value,
+                        &[BezierParameter2::Exact(Real::zero())]
+                    );
+                }
+            }
+        }
+    }
+
+    /// Cache only complete support decisions. Cancellation at the actual
+    /// insertion must leave the batch cold, just like storage refusal.
+    #[test]
+    fn circular_batch_retries_support_publication() {
+        let first = upper_to_lower_semicircle(Real::zero(), 1);
+        let second = upper_to_lower_semicircle(Real::zero(), 2);
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let mut batch = CurveIntersectionBatchCache::default();
+            let query = |batch: &mut CurveIntersectionBatchCache| {
+                batch.circular_support_relation(&first, &second, &policy)
+            };
+            assert!(
+                matches!(crate::storage::with_refused_workspace(1, 0, || query(&mut batch)),
+                Err(ExactCurveError::Blocked(b)) if b.reason() == UncertaintyReason::StorageUnavailable
+                && b.operation() == CurveOperation2::Intersection && b.family() == Some(first.family())
+                && b.counterpart_family() == Some(second.family()))
+            );
+            assert!(batch.circular_support_relations.is_empty());
+            let token = crate::CancellationToken::new();
+            let denied = hypersolve::work_budget::with_cancellable_budget(
+                crate::WorkBudget::UNLIMITED,
+                &token,
+                || {
+                    let result =
+                        crate::storage::interrupt_workspace(1, 0, Some(token.clone()), || {
+                            query(&mut batch)
+                        });
+                    assert!(
+                        matches!(result, Err(ExactCurveError::Blocked(b)) if b.reason() == UncertaintyReason::BudgetExhausted)
+                    );
+                },
+            );
+            assert_eq!(
+                denied.result.unwrap_err().kind(),
+                crate::WorkKind::Cancellation
+            );
+            assert!(batch.circular_support_relations.is_empty());
+            for _ in 0..2 {
+                assert!(matches!(
+                    query(&mut batch).unwrap(),
+                    Some(CircleCircleRelation::Disjoint)
+                ));
+                assert_eq!(batch.circular_support_relations.len(), 1);
+            }
+        }
+    }
+
+    /// A secant has a visit at (0,1) and another support point (1,0).
+    /// Refusing the second inverse must leave the first reusable and must
+    /// never install the incomplete row as a finished result.
+    #[test]
+    fn circular_batch_retries_second_secant_visit() {
+        let arc =
+            CircularArc2::try_from_center(point(1, 0), point(0, 1), point(0, 0), false).unwrap();
+        let decomposition = arc.rational_bezier_decomposition().unwrap();
+        let source = RationalBezier2::from(decomposition.spans()[0].curve().clone());
+        let relation = CircleCircleRelation::Secant {
+            first_point: point(0, 1),
+            second_point: point(1, 0),
+        };
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            // The table, first visit, shared slice and cache slot precede
+            // the second visit and its shared slice.
+            for skip in [4, 5] {
+                let mut batch = CurveIntersectionBatchCache::default();
+                let query = |batch: &mut CurveIntersectionBatchCache| {
+                    batch.circular_parameter_table(
+                        std::slice::from_ref(&source),
+                        &relation,
+                        &policy,
+                    )
+                };
+                let result = crate::storage::with_refused_workspace(1, skip, || query(&mut batch));
+                assert!(
+                    matches!(
+                        result,
+                        Err(CurveError::UncertainFiniteCurveProjection {
+                            reason: UncertaintyReason::StorageUnavailable
+                        })
+                    ),
+                    "a refused second inverse returned a table: {result:?}"
+                );
+                assert_eq!(batch.circular_point_parameters.len(), 1);
+                assert_eq!(
+                    &*batch.circular_point_parameters[0].parameters.value,
+                    &[BezierParameter2::Exact(Real::one())]
+                );
+                let table = query(&mut batch).unwrap().unwrap();
+                assert_eq!(table.len(), 1);
+                let row = table[0].as_slice();
+                assert_eq!(row.len(), 2);
+                for (entry, expected) in row.iter().zip([Real::one(), Real::zero()]) {
+                    let Classification::Decided(visits) = entry else {
+                        panic!("both visits decide")
+                    };
+                    assert_eq!(&**visits, &[BezierParameter2::Exact(expected)]);
+                }
+                assert_eq!(batch.circular_point_parameters.len(), 2);
+                assert_eq!(
+                    &*batch.circular_point_parameters[1].parameters.value,
+                    &[BezierParameter2::Exact(Real::zero())]
+                );
             }
         }
     }

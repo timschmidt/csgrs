@@ -92,8 +92,8 @@ impl RationalBezier2 {
         other: &Self,
         policy: &CurveContext,
         circle_relation: Option<&CircleCircleRelation>,
-        first_circle_parameters: Option<&[Classification<Arc<[BezierParameter2]>>]>,
-        second_circle_parameters: Option<&[Classification<Arc<[BezierParameter2]>>]>,
+        first_circle_parameters: Option<&[CircularPointParameters]>,
+        second_circle_parameters: Option<&[CircularPointParameters]>,
     ) -> CurveResult<Classification<RationalBezierIntersectionContextData>> {
         decided!(decided_after_work(()), Ok);
         let prepared = |contacts| {
@@ -226,7 +226,7 @@ impl RationalBezier2 {
         } else {
             other
                 .exact_line_image_intersection_contacts(self, policy, Some(first_affine))?
-                .map(|contacts| contacts.map(reverse_rational_intersection_contacts))
+                .map(|contacts| reverse_rational_intersection_contacts(decided!(contacts)))
         };
         if let Some(contacts) = decided!(optional_contacts(line_image_contacts), Ok) {
             return prepared(contacts);
@@ -258,7 +258,7 @@ impl RationalBezier2 {
             } else {
                 other
                     .implicit_conic_intersection_contacts(self, policy)?
-                    .map(|contacts| contacts.map(reverse_rational_intersection_contacts))
+                    .map(|contacts| reverse_rational_intersection_contacts(decided!(contacts)))
             };
         if let Some(contacts) = decided!(optional_contacts(special), Ok) {
             return prepared(contacts);
@@ -299,15 +299,15 @@ impl RationalBezier2 {
                     a_param,
                     b_param,
                     kind,
-                } => Classification::Decided(RationalBezierIntersectionContacts2::Contacts(
-                    Arc::from([RationalBezierIntersectionContact2 {
+                } => RationalBezierIntersectionContacts2::single(
+                    RationalBezierIntersectionContact2 {
                         first_parameter: BezierParameter2::Exact(a_param),
                         second_parameter: BezierParameter2::Exact(b_param),
                         point: CurvePoint2::from(point),
                         certified_transverse: kind == crate::IntersectionKind::Crossing,
                         tangent_cross_sign: None,
-                    }]),
-                )),
+                    },
+                ),
                 crate::LineLineIntersection::Overlap { .. } => return Ok(None),
                 crate::LineLineIntersection::Uncertain { reason } => {
                     Classification::Uncertain(reason)
@@ -364,16 +364,14 @@ impl RationalBezier2 {
                         Ok(parameter) => parameter,
                         Err(reason) => return Ok(Some(Classification::Uncertain(reason))),
                     };
-                    Some(Classification::Decided(
-                        RationalBezierIntersectionContacts2::Contacts(Arc::from([
-                            RationalBezierIntersectionContact2 {
-                                first_parameter,
-                                second_parameter,
-                                point: CurvePoint2::from(point),
-                                certified_transverse: kind == crate::IntersectionKind::Crossing,
-                                tangent_cross_sign: None,
-                            },
-                        ])),
+                    Some(RationalBezierIntersectionContacts2::single(
+                        RationalBezierIntersectionContact2 {
+                            first_parameter,
+                            second_parameter,
+                            point: CurvePoint2::from(point),
+                            certified_transverse: kind == crate::IntersectionKind::Crossing,
+                            tangent_cross_sign: None,
+                        },
                     ))
                 }
                 crate::LineLineIntersection::Overlap { .. } => {
@@ -482,9 +480,7 @@ impl RationalBezier2 {
                 Ok
             )
         {
-            return Ok(Classification::Decided(
-                reverse_rational_intersection_contacts(contacts),
-            ));
+            return Ok(reverse_rational_intersection_contacts(contacts));
         }
 
         // A line-image shortcut can be unable to classify a transcendental
@@ -500,9 +496,7 @@ impl RationalBezier2 {
             optional_contacts(other.exact_line_image_intersection_contacts(self, policy, None)?),
             Ok
         ) {
-            return Ok(Classification::Decided(
-                reverse_rational_intersection_contacts(contacts),
-            ));
+            return Ok(reverse_rational_intersection_contacts(contacts));
         }
 
         if let Some(contacts) = decided!(
@@ -515,9 +509,7 @@ impl RationalBezier2 {
             optional_contacts(other.implicit_conic_intersection_contacts(self, policy)?),
             Ok
         ) {
-            return Ok(Classification::Decided(
-                reverse_rational_intersection_contacts(contacts),
-            ));
+            return Ok(reverse_rational_intersection_contacts(contacts));
         }
         if decided!(
             optional_predicate(self.shares_implicit_quadratic_conic(other, policy)),
@@ -798,7 +790,10 @@ impl RationalBezier2 {
         let replayed = if source_overlap.is_none() {
             let identity_contacts =
                 decided!(self.retained_lineage_touch_contacts(other, policy)?, Ok);
-            append_complete_rational_contacts(replayed, identity_contacts)
+            decided!(
+                append_complete_rational_contacts(replayed, identity_contacts),
+                Ok
+            )
         } else {
             replayed
         };
@@ -838,23 +833,35 @@ impl RationalBezier2 {
         {
             return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
         }
-        let retain = |contacts: Arc<[RationalBezierIntersectionContact2]>|
-         -> CurveResult<Classification<Arc<[RationalBezierIntersectionContact2]>>> {
+        let retain = |contacts: Shared<[RationalBezierIntersectionContact2]>| -> CurveResult<
+            Classification<Shared<[RationalBezierIntersectionContact2]>>,
+        > {
             let mut retained = decided!(crate::storage::workspace(contacts.len()), Ok);
             for contact in contacts.iter() {
                 let first = contact.first_parameter();
                 let second = contact.second_parameter();
                 let on_map = if let Some((numerator, scale)) = affine {
-                    rational_parameter_image_matches(first, second, numerator, std::slice::from_ref(scale), policy)?
+                    rational_parameter_image_matches(
+                        first,
+                        second,
+                        numerator,
+                        std::slice::from_ref(scale),
+                        policy,
+                    )?
                 } else {
-                    crate::bezier_offset::signed_bivariate_at_parameter_pair(correspondence, first, second, policy)?
-                        .map(|sign| sign == RealSign::Zero)
+                    crate::bezier_offset::signed_bivariate_at_parameter_pair(
+                        correspondence,
+                        first,
+                        second,
+                        policy,
+                    )?
+                    .map(|sign| sign == RealSign::Zero)
                 };
                 if !decided!(on_map, Ok) {
                     retained.push(contact.clone());
                 }
             }
-            Ok(Classification::Decided(retained.into()))
+            Ok(crate::storage::share_slice(retained))
         };
         Ok(match replayed {
             RationalBezierIntersectionContacts2::Contacts(contacts) => match retain(contacts)? {
@@ -890,7 +897,7 @@ impl RationalBezier2 {
         other: &Self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Vec<RationalBezierIntersectionContact2>>> {
-        let mut contacts = Vec::with_capacity(1);
+        let mut contacts = Vec::new();
         for (first_parameter, first_source) in [
             (Real::zero(), self.source_parameter_range().start()),
             (Real::one(), self.source_parameter_range().end()),
@@ -903,13 +910,23 @@ impl RationalBezier2 {
                     Some(Ordering::Equal) => {
                         let point =
                             decided!(self.point_at_classified(&first_parameter, policy), Ok);
-                        contacts.push(RationalBezierIntersectionContact2 {
-                            first_parameter: BezierParameter2::Exact(first_parameter.clone()),
-                            second_parameter: BezierParameter2::Exact(second_parameter.clone()),
-                            point: CurvePoint2::from(point),
-                            certified_transverse: false,
-                            tangent_cross_sign: None,
-                        });
+                        decided!(
+                            crate::storage::push(
+                                &mut contacts,
+                                RationalBezierIntersectionContact2 {
+                                    first_parameter: BezierParameter2::Exact(
+                                        first_parameter.clone()
+                                    ),
+                                    second_parameter: BezierParameter2::Exact(
+                                        second_parameter.clone()
+                                    ),
+                                    point: CurvePoint2::from(point),
+                                    certified_transverse: false,
+                                    tangent_cross_sign: None,
+                                }
+                            ),
+                            Ok
+                        );
                     }
                     Some(_) => {}
                     None => return Ok(Classification::Uncertain(UncertaintyReason::Ordering)),
@@ -970,6 +987,14 @@ impl RationalBezier2 {
             )));
         }
         let simple_roots = polynomial.simple_root_classifications(&other_parameters, policy)?;
+        // A discarded projective root must not hide a refused multiplicity check.
+        for result in &simple_roots {
+            if let Classification::Uncertain(reason) = result
+                && reason.is_resource_failure()
+            {
+                return Ok(Some(Classification::Uncertain(*reason)));
+            }
+        }
         let parameter_map = match conic_parameter_map(self, parameter_curve, policy)? {
             Classification::Decided(parameter_map) => parameter_map,
             Classification::Uncertain(reason) => {
@@ -986,7 +1011,12 @@ impl RationalBezier2 {
                 return Ok(Some(Classification::Uncertain(reason)));
             }
         };
-        let mut contacts = Vec::with_capacity(other_parameters.len());
+        let mut contacts = match crate::storage::workspace(other_parameters.len()) {
+            Classification::Decided(buffer) => buffer,
+            Classification::Uncertain(reason) => {
+                return Ok(Some(Classification::Uncertain(reason)));
+            }
+        };
         let common_weight_sign = matches!(
             other.control_weight_sign(),
             Classification::Decided(RealSign::Positive | RealSign::Negative)
@@ -1016,11 +1046,6 @@ impl RationalBezier2 {
             // directional derivative, which is exactly transversality of the
             // two regular affine images. Multiple or undecided roots retain
             // the existing tangent-based fallback.
-            if let Classification::Uncertain(reason) = simple_root
-                && reason.is_resource_failure()
-            {
-                return Ok(Some(Classification::Uncertain(reason)));
-            }
             let certified_transverse = matches!(simple_root, Classification::Decided(true));
             let mapped = conic_parameter_from_curve_parameter(
                 &parameter_map,
@@ -1076,13 +1101,8 @@ impl RationalBezier2 {
                 }
             }
         }
-        if contacts.is_empty() {
-            return Ok(Some(Classification::Decided(
-                RationalBezierIntersectionContacts2::NoIntersection,
-            )));
-        }
-        Ok(Some(Classification::Decided(
-            RationalBezierIntersectionContacts2::Contacts(contacts.into()),
+        Ok(Some(RationalBezierIntersectionContacts2::complete(
+            contacts,
         )))
     }
 
@@ -1286,16 +1306,14 @@ impl RationalBezier2 {
                     && (certified_orthogonal || direction_moves_outside)
                 {
                     if let [curve_parameter] = curve_parameters.as_slice() {
-                        return Ok(Some(Classification::Decided(
-                            RationalBezierIntersectionContacts2::Contacts(Arc::from([
-                                RationalBezierIntersectionContact2 {
-                                    first_parameter: curve_parameter.clone(),
-                                    second_parameter: BezierParameter2::Exact(line_parameter),
-                                    point: CurvePoint2::from(point.clone()),
-                                    certified_transverse: direction_moves_outside,
-                                    tangent_cross_sign: None,
-                                },
-                            ])),
+                        return Ok(Some(RationalBezierIntersectionContacts2::single(
+                            RationalBezierIntersectionContact2 {
+                                first_parameter: curve_parameter.clone(),
+                                second_parameter: BezierParameter2::Exact(line_parameter),
+                                point: CurvePoint2::from(point.clone()),
+                                certified_transverse: direction_moves_outside,
+                                tangent_cross_sign: None,
+                            },
                         )));
                     }
                     if point_is_on_full_circle && certified_orthogonal {
@@ -1385,11 +1403,9 @@ impl RationalBezier2 {
                         }
                     }
                 }
-                return Ok(Some(Classification::Decided(if replayed.is_empty() {
-                    RationalBezierIntersectionContacts2::NoIntersection
-                } else {
-                    RationalBezierIntersectionContacts2::Contacts(replayed.into())
-                })));
+                return Ok(Some(RationalBezierIntersectionContacts2::complete(
+                    replayed,
+                )));
             }
         }
         let supporting_contacts = match self.relation_to_line_with_contacts(line.line(), policy) {
@@ -1435,7 +1451,12 @@ impl RationalBezier2 {
             &scale_power_polynomial(&basis.weight, &parameter_graph.origin),
         );
         let parameter_denominator = scale_power_polynomial(&basis.weight, &parameter_graph.scale);
-        let mut replayed = Vec::with_capacity(contacts.len());
+        let mut replayed = match crate::storage::workspace(contacts.len()) {
+            Classification::Decided(buffer) => buffer,
+            Classification::Uncertain(reason) => {
+                return Ok(Some(Classification::Uncertain(reason)));
+            }
+        };
         for contact in contacts {
             let source_parameter = contact.parameter().clone();
             let parameter = match source_parameter
@@ -1538,11 +1559,9 @@ impl RationalBezier2 {
                 tangent_cross_sign: None,
             });
         }
-        Ok(Some(Classification::Decided(if replayed.is_empty() {
-            RationalBezierIntersectionContacts2::NoIntersection
-        } else {
-            RationalBezierIntersectionContacts2::Contacts(replayed.into())
-        })))
+        Ok(Some(RationalBezierIntersectionContacts2::complete(
+            replayed,
+        )))
     }
 
     /// Use a cached inverse without copying its slice. Missing entries need
@@ -1550,7 +1569,7 @@ impl RationalBezier2 {
     fn circle_visits<'a>(
         &self,
         point: &Point2,
-        cached: Option<&'a Classification<Arc<[BezierParameter2]>>>,
+        cached: Option<&'a CircularPointParameters>,
         policy: &CurveContext,
     ) -> CurveResult<Classification<std::borrow::Cow<'a, [BezierParameter2]>>> {
         use std::borrow::Cow;
@@ -1569,15 +1588,15 @@ impl RationalBezier2 {
     /// For each tangent or secant point, pair every admitted visit on each
     /// chart. Borrow cached visits or keep the local inverse alive for the
     /// product. Reserve every pair for a point before publishing any contacts.
-    /// The final shared slice still uses infallible allocation. Coincident
-    /// supports need an independent correspondence proof.
+    /// A refused final slice also withholds all pairs. Coincident supports
+    /// need an independent correspondence proof.
     pub(super) fn circular_conic_intersection_contacts(
         &self,
         other: &Self,
         policy: &CurveContext,
         circle_relation: Option<&CircleCircleRelation>,
-        first_circle_parameters: Option<&[Classification<Arc<[BezierParameter2]>>]>,
-        second_circle_parameters: Option<&[Classification<Arc<[BezierParameter2]>>]>,
+        first_circle_parameters: Option<&[CircularPointParameters]>,
+        second_circle_parameters: Option<&[CircularPointParameters]>,
     ) -> CurveResult<Option<Classification<RationalBezierIntersectionContacts2>>> {
         for curve in [self, other] {
             if curve.data.lineage.root.circular_conic.get().is_some() {
@@ -1684,11 +1703,9 @@ impl RationalBezier2 {
                 }
             }
         }
-        Ok(Some(Classification::Decided(if contacts.is_empty() {
-            RationalBezierIntersectionContacts2::NoIntersection
-        } else {
-            RationalBezierIntersectionContacts2::Contacts(contacts.into())
-        })))
+        Ok(Some(RationalBezierIntersectionContacts2::complete(
+            contacts,
+        )))
     }
 
     /// Verify each projected parameter pair on the original finite curves. A vanishing
@@ -1730,7 +1747,7 @@ impl RationalBezier2 {
                                 RationalBezierIntersectionContacts2::DegenerateResultant,
                             ));
                         }
-                        let mut replayed = Vec::with_capacity(contacts.len());
+                        let mut replayed = decided!(crate::storage::workspace(contacts.len()), Ok);
                         for (first_parameter, second_parameter) in contacts {
                             let point =
                                 decided!(self.point_at_classified(&first_parameter, policy), Ok);
@@ -1742,11 +1759,7 @@ impl RationalBezier2 {
                                 tangent_cross_sign: None,
                             });
                         }
-                        Ok(Classification::Decided(if replayed.is_empty() {
-                            RationalBezierIntersectionContacts2::NoIntersection
-                        } else {
-                            RationalBezierIntersectionContacts2::Contacts(replayed.into())
-                        }))
+                        Ok(RationalBezierIntersectionContacts2::complete(replayed))
                     }
                     Classification::Decided(RationalBezierSharedComponentReplay::Unresolved) => {
                         Ok(Classification::Decided(

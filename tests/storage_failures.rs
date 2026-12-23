@@ -228,6 +228,81 @@ fn circle_membership_retries_the_single_parameter_allocation() {
     }
 }
 
+/// Two affine rational charts cross at their midpoints. Refuse the single
+/// shared contact and check both ordered families and the modeling cause.
+/// The retry must recover the common point and both exact parameters.
+#[test]
+fn rational_pair_retries_contact_publication() {
+    use hypercurve::{
+        BezierParameter2, Curve2, CurveFamily2, CurveOperation2, CurveParameter2, CurvePoint2,
+        ExactCurveError, Point2, PredicatePolicy, RationalBezier2, Real, RealSign,
+        evaluate_under,
+    };
+    let diagonal = |y: i32| {
+        Curve2::from(
+            RationalBezier2::try_new(
+                vec![Point2::from_values(0, y), Point2::from_values(2, 2 - y)],
+                vec![Real::one(); 2],
+            )
+            .unwrap(),
+        )
+    };
+    let first = diagonal(0);
+    let second = diagonal(2);
+    // One strong count followed by the private contact fields. Match the
+    // target's layout instead of relying on an absolute allocation index.
+    let layout = Some(std::alloc::Layout::new::<(
+        usize,
+        (
+            BezierParameter2,
+            BezierParameter2,
+            CurvePoint2,
+            bool,
+            Option<RealSign>,
+        ),
+    )>());
+    let half = CurveParameter2::from(BezierParameter2::Exact(
+        (Real::one() / Real::from(2)).unwrap(),
+    ));
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let run = || {
+            evaluate_under(policy, || first.intersect_curve(&second))
+                .certified()
+                .unwrap()
+        };
+        assert!(run().unwrap().is_complete());
+        let denied = refuse(layout, 0, run).unwrap_err();
+        assert!(matches!(&denied, ExactCurveError::Blocked(b)
+            if b.operation() == CurveOperation2::Intersection
+                && b.family() == Some(CurveFamily2::RationalBezier)
+                && b.counterpart_family() == b.family()
+                && b.reason() == UncertaintyReason::StorageUnavailable));
+        let error = ValidationError::from(denied.clone());
+        assert_eq!(error.kind(), ValidationErrorKind::ResourceUnavailable);
+        assert_eq!(
+            std::error::Error::source(&error)
+                .unwrap()
+                .downcast_ref::<ExactCurveError>(),
+            Some(&denied)
+        );
+        let (result, extra) = test_allocation::try_refuse(layout, 1, run);
+        assert_eq!(extra, None);
+        let result = result.unwrap();
+        assert!(result.is_complete());
+        assert!(result.overlaps().is_empty());
+        assert!(result.parameter_components().is_empty());
+        let [crossing] = result.contacts() else {
+            panic!("expected exactly one isolated crossing");
+        };
+        assert_eq!(
+            crossing.point(),
+            &CurvePoint2::from(Point2::from_values(1, 1))
+        );
+        assert_eq!(crossing.first().local_parameter(), &half);
+        assert_eq!(crossing.second().local_parameter(), &half);
+    }
+}
+
 /// Each n-quarter sweep needs two vectors, a circle and its equation,
 /// n−1 intermediate endpoints and n controls. Deny all 2n+3 allocations
 /// independently. A retry through a clone must populate the shared cache.

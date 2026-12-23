@@ -3,7 +3,6 @@
 #[cfg(test)]
 use crate::CurvePointData2;
 use std::cmp::Ordering;
-use std::sync::Arc;
 use std::sync::{Mutex, OnceLock};
 use triomphe::Arc as Shared;
 
@@ -916,6 +915,11 @@ impl RationalBezierIntersectionContact2 {
     }
 }
 
+/// All visits of one rational chart to one supporting-circle point.
+/// A geometric uncertainty can remain pending until a pair needs this
+/// point. A resource refusal terminates batch preparation.
+pub(crate) type CircularPointParameters = Classification<Shared<[BezierParameter2]>>;
+
 /// Exact replay status for rational Bezier resultant candidates.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum RationalBezierIntersectionContacts2 {
@@ -924,7 +928,7 @@ pub(crate) enum RationalBezierIntersectionContacts2 {
     /// Every resultant candidate pair was decided and these contacts remain.
     Contacts(
         /// The resolved isolated visits, with both parameters and point evidence.
-        Arc<[RationalBezierIntersectionContact2]>,
+        Shared<[RationalBezierIntersectionContact2]>,
     ),
     /// Exact shared-component replay certified a positive-length full or
     /// partial shared image and retained both oriented parameter ranges.
@@ -938,7 +942,7 @@ pub(crate) enum RationalBezierIntersectionContacts2 {
     /// branches of that carrier.
     ContactsAndOverlap {
         /// Isolated contacts outside the same-source overlap correspondence.
-        contacts: Arc<[RationalBezierIntersectionContact2]>,
+        contacts: Shared<[RationalBezierIntersectionContact2]>,
         /// Certified positive-length shared image.
         overlap: RationalBezierIntersectionOverlap2,
     },
@@ -946,7 +950,7 @@ pub(crate) enum RationalBezierIntersectionContacts2 {
     /// remained unresolved under the exact algebraic comparison budget.
     Incomplete {
         /// Contacts already certified by exact replay.
-        contacts: Arc<[RationalBezierIntersectionContact2]>,
+        contacts: Shared<[RationalBezierIntersectionContact2]>,
         /// Complete unpaired resultant projections retained for later replay.
         candidates: CurveIntersectionCandidates2,
     },
@@ -955,6 +959,21 @@ pub(crate) enum RationalBezierIntersectionContacts2 {
 }
 
 impl RationalBezierIntersectionContacts2 {
+    /// Publish a completed isolated set. Empty input needs no owner.
+    /// A refused shared allocation withholds every contact.
+    fn complete(contacts: Vec<RationalBezierIntersectionContact2>) -> Classification<Self> {
+        if contacts.is_empty() {
+            decided_after_work(Self::NoIntersection)
+        } else {
+            crate::storage::share_slice(contacts).map(Self::Contacts)
+        }
+    }
+
+    /// Move one confirmed pair directly into its shared result slice.
+    fn single(contact: RationalBezierIntersectionContact2) -> Classification<Self> {
+        crate::storage::share_slice([contact]).map(Self::Contacts)
+    }
+
     /// Returns the completely replayed isolated contacts retained by this result.
     pub fn isolated_contacts(&self) -> &[RationalBezierIntersectionContact2] {
         match self {
@@ -1056,8 +1075,8 @@ impl RationalBezierIntersectionContext {
         second: &RationalBezier2,
         policy: &CurveContext,
         circle_relation: Option<&CircleCircleRelation>,
-        first_circle_parameters: Option<&[Classification<Arc<[BezierParameter2]>>]>,
-        second_circle_parameters: Option<&[Classification<Arc<[BezierParameter2]>>]>,
+        first_circle_parameters: Option<&[CircularPointParameters]>,
+        second_circle_parameters: Option<&[CircularPointParameters]>,
     ) -> ExactCurveResult<Self> {
         let family = CurveFamily2::RationalBezier;
         let op = CurveOperation2::Intersection;
@@ -1514,8 +1533,8 @@ fn retain_rational_contact_tangent_cross_signs(
     tangent_cross: &BivariatePolynomial,
     policy: &CurveContext,
 ) -> CurveResult<Classification<RationalBezierIntersectionContacts2>> {
-    let retain = |contacts: &Arc<[RationalBezierIntersectionContact2]>|
-     -> CurveResult<Classification<Arc<[RationalBezierIntersectionContact2]>>> {
+    let retain = |contacts: &Shared<[RationalBezierIntersectionContact2]>|
+     -> CurveResult<Classification<Shared<[RationalBezierIntersectionContact2]>>> {
         let mut retained = decided!(crate::storage::workspace(contacts.len()), Ok);
         for contact in contacts.iter() {
             let tangent_cross_sign = decided!(
@@ -1534,7 +1553,7 @@ fn retain_rational_contact_tangent_cross_signs(
             contact.tangent_cross_sign = tangent_cross_sign;
             retained.push(contact);
         }
-        Ok(Classification::Decided(Arc::from(retained)))
+        Ok(crate::storage::share_slice(retained))
     };
     let result = match replayed {
         RationalBezierIntersectionContacts2::Contacts(contacts) => match retain(&contacts)? {
@@ -1574,43 +1593,31 @@ fn retain_rational_contact_tangent_cross_signs(
 /// Append further isolated visits to resolved or partial contact lists, retaining
 /// unpaired candidates and any existing mixed overlap. Pure overlap and degenerate-
 /// resultant reports pass through unchanged.
+/// Refusal of either the combined buffer or its owner blocks the entire append.
 fn append_complete_rational_contacts(
-    replayed: RationalBezierIntersectionContacts2,
-    additional: Vec<RationalBezierIntersectionContact2>,
-) -> RationalBezierIntersectionContacts2 {
-    if additional.is_empty() {
-        return replayed;
-    }
-    let append = |contacts: Arc<[RationalBezierIntersectionContact2]>| {
-        contacts
-            .iter()
-            .cloned()
-            .chain(additional.iter().cloned())
-            .collect::<Arc<[_]>>()
-    };
-    match replayed {
-        RationalBezierIntersectionContacts2::NoIntersection => {
-            RationalBezierIntersectionContacts2::Contacts(additional.into())
-        }
-        RationalBezierIntersectionContacts2::Contacts(contacts) => {
-            RationalBezierIntersectionContacts2::Contacts(append(contacts))
-        }
-        RationalBezierIntersectionContacts2::Incomplete {
-            contacts,
-            candidates,
-        } => RationalBezierIntersectionContacts2::Incomplete {
-            contacts: append(contacts),
-            candidates,
-        },
-        RationalBezierIntersectionContacts2::ContactsAndOverlap { contacts, overlap } => {
-            RationalBezierIntersectionContacts2::ContactsAndOverlap {
-                contacts: append(contacts),
-                overlap,
+    mut replayed: RationalBezierIntersectionContacts2,
+    mut additional: Vec<RationalBezierIntersectionContact2>,
+) -> Classification<RationalBezierIntersectionContacts2> {
+    use RationalBezierIntersectionContacts2::*;
+    if !additional.is_empty() {
+        match &mut replayed {
+            NoIntersection => return RationalBezierIntersectionContacts2::complete(additional),
+            Contacts(contacts)
+            | Incomplete { contacts, .. }
+            | ContactsAndOverlap { contacts, .. } => {
+                let appended = additional.len();
+                decided!(crate::storage::reserve_for_append(
+                    &mut additional,
+                    contacts.len()
+                ));
+                additional.extend_from_slice(contacts);
+                additional.rotate_left(appended);
+                *contacts = decided!(crate::storage::share_slice(additional));
             }
+            Overlap(_) | DegenerateResultant => {}
         }
-        replayed @ (RationalBezierIntersectionContacts2::Overlap(_)
-        | RationalBezierIntersectionContacts2::DegenerateResultant) => replayed,
     }
+    decided_after_work(replayed)
 }
 
 /// Prove a property by either coordinate, trying the horizontal axis first.
@@ -3847,31 +3854,29 @@ impl RationalBezier2 {
                 Ok
             )
         {
-            return Ok(decided_after_work(if contacts.is_empty() {
-                RationalBezierIntersectionContacts2::NoIntersection
-            } else {
-                RationalBezierIntersectionContacts2::Contacts(contacts.into())
-            }));
+            return Ok(RationalBezierIntersectionContacts2::complete(contacts));
         }
         // Candidate image intervals are useful observations, but they are not
         // sufficient pair-inequality certificates. In particular, separately
         // evaluated resultant roots once produced disjoint enclosures for a
         // real rational/cubic contact. Replay every candidate pair through the
         // exact algebraic coordinate comparison instead.
-        let mut first_replays = (0..first_parameters.len())
-            .map(|_| None)
-            .collect::<Vec<Option<Option<CandidatePointReplay>>>>();
-        let mut second_replays = (0..second_parameters.len())
-            .map(|_| None)
-            .collect::<Vec<Option<Option<CandidatePointReplay>>>>();
-        let first_simple_roots = first_parameters
-            .iter()
-            .map(|parameter| candidate_parameter_is_simple_root(parameter, policy))
-            .collect::<CurveResult<Vec<_>>>()?;
-        let second_simple_roots = second_parameters
-            .iter()
-            .map(|parameter| candidate_parameter_is_simple_root(parameter, policy))
-            .collect::<CurveResult<Vec<_>>>()?;
+        let replay_slots = |count| {
+            let mut slots = decided!(crate::storage::workspace(count));
+            slots.resize_with(count, || None::<Option<CandidatePointReplay>>);
+            Classification::Decided(slots)
+        };
+        let mut first_replays = decided!(replay_slots(first_parameters.len()), Ok);
+        let mut second_replays = decided!(replay_slots(second_parameters.len()), Ok);
+        let simple_roots = |parameters: &[BezierParameter2]| {
+            crate::storage::collect_exact(
+                parameters
+                    .iter()
+                    .map(|parameter| candidate_parameter_is_simple_root(parameter, policy)),
+            )
+        };
+        let first_simple_roots = decided!(simple_roots(first_parameters)?, Ok);
+        let second_simple_roots = decided!(simple_roots(second_parameters)?, Ok);
         let mut pair_replay_cache =
             crate::bezier_offset::BivariateParameterPairReplayCache::default();
         let mut incomplete = false;
@@ -3938,14 +3943,20 @@ impl RationalBezier2 {
                         incomplete = true;
                         continue;
                     };
-                    contacts.push(RationalBezierIntersectionContact2 {
-                        first_parameter: first_parameters[first_index].clone(),
-                        second_parameter: second_parameters[second_index].clone(),
-                        point,
-                        certified_transverse: first_simple_roots[first_index]
-                            && second_simple_roots[second_index],
-                        tangent_cross_sign: None,
-                    });
+                    decided!(
+                        crate::storage::push(
+                            &mut contacts,
+                            RationalBezierIntersectionContact2 {
+                                first_parameter: first_parameters[first_index].clone(),
+                                second_parameter: second_parameters[second_index].clone(),
+                                point,
+                                certified_transverse: first_simple_roots[first_index]
+                                    && second_simple_roots[second_index],
+                                tangent_cross_sign: None,
+                            }
+                        ),
+                        Ok
+                    );
                     continue;
                 }
                 if first_replays[first_index].is_none() {
@@ -3967,17 +3978,23 @@ impl RationalBezier2 {
                     continue;
                 };
                 match candidate_points_equal(first_replay, second_replay, policy) {
-                    Some(true) => contacts.push(RationalBezierIntersectionContact2 {
-                        first_parameter: first_parameters[first_index].clone(),
-                        second_parameter: second_parameters[second_index].clone(),
-                        point: first_replay.evidence.clone(),
-                        // A first-order root in both parameter projections
-                        // excludes tangency and singular projection at this
-                        // matched isolated contact.
-                        certified_transverse: first_simple_roots[first_index]
-                            && second_simple_roots[second_index],
-                        tangent_cross_sign: None,
-                    }),
+                    Some(true) => decided!(
+                        crate::storage::push(
+                            &mut contacts,
+                            RationalBezierIntersectionContact2 {
+                                first_parameter: first_parameters[first_index].clone(),
+                                second_parameter: second_parameters[second_index].clone(),
+                                point: first_replay.evidence.clone(),
+                                // A first-order root in both parameter projections
+                                // excludes tangency and singular projection at this
+                                // matched isolated contact.
+                                certified_transverse: first_simple_roots[first_index]
+                                    && second_simple_roots[second_index],
+                                tangent_cross_sign: None,
+                            }
+                        ),
+                        Ok
+                    ),
                     Some(false) => {}
                     None => {
                         // Coordinate-image representations carry validated
@@ -4000,14 +4017,21 @@ impl RationalBezier2 {
                             policy,
                         )? {
                             Classification::Decided(true) => {
-                                contacts.push(RationalBezierIntersectionContact2 {
-                                    first_parameter: first_parameters[first_index].clone(),
-                                    second_parameter: second_parameters[second_index].clone(),
-                                    point: first_replay.evidence.clone(),
-                                    certified_transverse: first_simple_roots[first_index]
-                                        && second_simple_roots[second_index],
-                                    tangent_cross_sign: None,
-                                });
+                                decided!(
+                                    crate::storage::push(
+                                        &mut contacts,
+                                        RationalBezierIntersectionContact2 {
+                                            first_parameter: first_parameters[first_index].clone(),
+                                            second_parameter: second_parameters[second_index]
+                                                .clone(),
+                                            point: first_replay.evidence.clone(),
+                                            certified_transverse: first_simple_roots[first_index]
+                                                && second_simple_roots[second_index],
+                                            tangent_cross_sign: None,
+                                        }
+                                    ),
+                                    Ok
+                                );
                             }
                             Classification::Decided(false) => {}
                             Classification::Uncertain(reason) if reason.is_resource_failure() => {
@@ -4023,23 +4047,15 @@ impl RationalBezier2 {
         if incomplete {
             return Ok(Classification::Decided(
                 RationalBezierIntersectionContacts2::Incomplete {
-                    contacts: contacts.into(),
+                    contacts: decided!(crate::storage::share_slice(contacts), Ok),
                     candidates: CurveIntersectionCandidates2::Candidates {
-                        first_parameters: first_parameters.to_vec(),
-                        second_parameters: second_parameters.to_vec(),
+                        first_parameters: decided!(crate::storage::copy(first_parameters), Ok),
+                        second_parameters: decided!(crate::storage::copy(second_parameters), Ok),
                     },
                 },
             ));
         }
-        if contacts.is_empty() {
-            Ok(Classification::Decided(
-                RationalBezierIntersectionContacts2::NoIntersection,
-            ))
-        } else {
-            Ok(Classification::Decided(
-                RationalBezierIntersectionContacts2::Contacts(contacts.into()),
-            ))
-        }
+        Ok(RationalBezierIntersectionContacts2::complete(contacts))
     }
 
     /// Recover the unique graph parameter from the independent affine coordinate of a
@@ -6194,87 +6210,38 @@ fn parameter_root_representation(
 /// Exchange operand roles across contacts, overlaps and unpaired candidates. Keep point
 /// evidence and transversality, negate the ordered tangent sign and preserve paired
 /// endpoint inclusion.
+/// Reverse uniquely owned visits in place. A retained reader requires a
+/// separate, fallibly allocated copy before either parameter can change.
 fn reverse_rational_intersection_contacts(
-    contacts: RationalBezierIntersectionContacts2,
-) -> RationalBezierIntersectionContacts2 {
-    match contacts {
-        RationalBezierIntersectionContacts2::NoIntersection => {
-            RationalBezierIntersectionContacts2::NoIntersection
+    mut report: RationalBezierIntersectionContacts2,
+) -> Classification<RationalBezierIntersectionContacts2> {
+    use RationalBezierIntersectionContacts2::*;
+    if let Contacts(contacts) | ContactsAndOverlap { contacts, .. } | Incomplete { contacts, .. } =
+        &mut report
+    {
+        if !contacts.is_unique() {
+            *contacts = decided!(crate::storage::share_slice(contacts.iter().cloned()));
         }
-        RationalBezierIntersectionContacts2::Contacts(contacts) => {
-            RationalBezierIntersectionContacts2::Contacts(
-                contacts
-                    .iter()
-                    .map(|contact| RationalBezierIntersectionContact2 {
-                        first_parameter: contact.second_parameter.clone(),
-                        second_parameter: contact.first_parameter.clone(),
-                        point: contact.point.clone(),
-                        certified_transverse: contact.certified_transverse,
-                        tangent_cross_sign: contact.tangent_cross_sign.map(negated_real_sign),
-                    })
-                    .collect::<Vec<_>>()
-                    .into(),
-            )
+        for contact in Shared::get_mut(contacts).expect("exclusive contact slice") {
+            std::mem::swap(&mut contact.first_parameter, &mut contact.second_parameter);
+            contact.tangent_cross_sign = contact.tangent_cross_sign.map(negated_real_sign);
         }
-        RationalBezierIntersectionContacts2::Overlap(overlap) => {
-            RationalBezierIntersectionContacts2::Overlap(RationalBezierIntersectionOverlap2 {
-                first_range: overlap.second_range,
-                second_range: overlap.first_range,
-                orientation: overlap.orientation,
-                endpoint_inclusion: overlap.endpoint_inclusion,
-            })
+    }
+    match &mut report {
+        Overlap(overlap) | ContactsAndOverlap { overlap, .. } => {
+            std::mem::swap(&mut overlap.first_range, &mut overlap.second_range)
         }
-        RationalBezierIntersectionContacts2::ContactsAndOverlap { contacts, overlap } => {
-            RationalBezierIntersectionContacts2::ContactsAndOverlap {
-                contacts: contacts
-                    .iter()
-                    .map(|contact| RationalBezierIntersectionContact2 {
-                        first_parameter: contact.second_parameter.clone(),
-                        second_parameter: contact.first_parameter.clone(),
-                        point: contact.point.clone(),
-                        certified_transverse: contact.certified_transverse,
-                        tangent_cross_sign: contact.tangent_cross_sign.map(negated_real_sign),
-                    })
-                    .collect::<Vec<_>>()
-                    .into(),
-                overlap: RationalBezierIntersectionOverlap2 {
-                    first_range: overlap.second_range,
-                    second_range: overlap.first_range,
-                    orientation: overlap.orientation,
-                    endpoint_inclusion: overlap.endpoint_inclusion,
-                },
-            }
-        }
-        RationalBezierIntersectionContacts2::Incomplete {
-            contacts,
-            candidates,
-        } => RationalBezierIntersectionContacts2::Incomplete {
-            contacts: contacts
-                .iter()
-                .map(|contact| RationalBezierIntersectionContact2 {
-                    first_parameter: contact.second_parameter.clone(),
-                    second_parameter: contact.first_parameter.clone(),
-                    point: contact.point.clone(),
-                    certified_transverse: contact.certified_transverse,
-                    tangent_cross_sign: contact.tangent_cross_sign.map(negated_real_sign),
-                })
-                .collect::<Vec<_>>()
-                .into(),
-            candidates: match candidates {
+        Incomplete {
+            candidates:
                 CurveIntersectionCandidates2::Candidates {
                     first_parameters,
                     second_parameters,
-                } => CurveIntersectionCandidates2::Candidates {
-                    first_parameters: second_parameters,
-                    second_parameters: first_parameters,
                 },
-                candidates => candidates,
-            },
-        },
-        RationalBezierIntersectionContacts2::DegenerateResultant => {
-            RationalBezierIntersectionContacts2::DegenerateResultant
-        }
+            ..
+        } => std::mem::swap(first_parameters, second_parameters),
+        _ => {}
     }
+    decided_after_work(report)
 }
 
 /// Reverse an oriented determinant sign when exchanging tangent order, preserving
@@ -6465,6 +6432,7 @@ fn represented_root_intervals_disjoint(
 
 /// Query root simplicity for an algebraic parameter. Exact scalar parameters and
 /// unresolved multiplicities supply no simple-root evidence to this caller.
+/// A resource refusal must stop replay before a contact can be published.
 fn candidate_parameter_is_simple_root(
     parameter: &BezierParameter2,
     policy: &CurveContext,
@@ -6475,10 +6443,11 @@ fn candidate_parameter_is_simple_root(
     let classifications = algebraic
         .polynomial()
         .simple_root_classifications(std::slice::from_ref(parameter), policy)?;
-    Ok(matches!(
-        classifications.first(),
-        Some(Classification::Decided(true))
-    ))
+    let simple = classifications
+        .into_iter()
+        .next()
+        .expect("one classification per parameter");
+    Ok(crate::policy::require_projection(crate::policy::optional_predicate(simple))? == Some(true))
 }
 
 /// Translate the elimination report into a root polynomial, with `None` for an
@@ -8358,6 +8327,75 @@ mod tests {
     use super::*;
 
     /// The unit curves (t², t³) and (u², 1−u³) meet only at t = u = ∛(1/2).
+    /// The positive root of 2t² − 1 is simple. Denying its classification
+    /// after isolation must stop replay even if the answer was already cached.
+    #[test]
+    fn rational_contact_replay_preserves_multiplicity_refusal() {
+        use crate::test_support::{after_denial, decided_ok};
+        let polynomial = decided_ok(BezierParameterPolynomial::try_new_power_basis_with_policy(
+            vec![Real::from(-1), Real::zero(), Real::from(2)],
+            &CurveContext::STRICT,
+        ));
+        let roots =
+            decided_ok(polynomial.isolate_unit_interval_roots_with_policy(&CurveContext::STRICT));
+        assert!(matches!(roots.as_slice(), [BezierParameter2::Algebraic(_)]));
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let query = || candidate_parameter_is_simple_root(&roots[0], &policy);
+            assert_eq!(query(), Ok(true));
+            after_denial(|| {
+                assert_eq!(
+                    query(),
+                    Err(CurveError::UncertainFiniteCurveProjection {
+                        reason: UncertaintyReason::BudgetExhausted,
+                    })
+                );
+            });
+            assert_eq!(query(), Ok(true));
+        }
+    }
+
+    /// Swapping operand order changes the determinant sign and both
+    /// parameters. Keep the original reader intact across refusals and
+    /// retries, and preserve replay order when appending a second visit.
+    #[test]
+    fn rational_contact_replay_preserves_shared_visits() {
+        use crate::{storage::with_refused_workspace, test_support::decided};
+        let contact = RationalBezierIntersectionContact2 {
+            first_parameter: BezierParameter2::Exact(r!(1 / 4)),
+            second_parameter: BezierParameter2::Exact(r!(3 / 4)),
+            point: CurvePoint2::from(pt!(1, 0)),
+            certified_transverse: true,
+            tangent_cross_sign: Some(RealSign::Positive),
+        };
+        let reversed = RationalBezierIntersectionContact2 {
+            first_parameter: contact.second_parameter.clone(),
+            second_parameter: contact.first_parameter.clone(),
+            tangent_cross_sign: Some(RealSign::Negative),
+            ..contact.clone()
+        };
+        let refused = Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+        let single = || RationalBezierIntersectionContacts2::single(contact.clone());
+        assert_eq!(with_refused_workspace(1, 0, single), refused);
+        let report = decided(single());
+        let swap = || reverse_rational_intersection_contacts(report.clone());
+        assert_eq!(with_refused_workspace(1, 0, swap), refused);
+        let swapped = decided(swap());
+        assert_eq!(swapped.isolated_contacts(), std::slice::from_ref(&reversed));
+        let address = swapped.isolated_contacts().as_ptr();
+        let restored = decided(reverse_rational_intersection_contacts(swapped));
+        assert_eq!(restored.isolated_contacts().as_ptr(), address);
+        assert_eq!(restored, report);
+        let append = || append_complete_rational_contacts(report.clone(), vec![reversed.clone()]);
+        for slots in [1, 2] {
+            assert_eq!(with_refused_workspace(slots, 0, append), refused);
+            assert_eq!(
+                decided(append()).isolated_contacts(),
+                &[contact.clone(), reversed.clone()]
+            );
+            assert_eq!(report.isolated_contacts(), std::slice::from_ref(&contact));
+        }
+    }
+
     /// A refused algebraic replay must allow a fresh read of the same projections.
     #[test]
     fn rational_contact_replay_retries_after_work_refusal() {
@@ -8416,7 +8454,7 @@ mod tests {
                     else {
                         panic!("expected the completed pair report")
                     };
-                    assert!(Arc::ptr_eq(&warm, &contacts));
+                    assert!(Shared::ptr_eq(&warm, &contacts));
                 },
             );
             assert!(warm.result.is_ok());

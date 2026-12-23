@@ -63,6 +63,29 @@ pub(crate) fn reserve(
     len: usize,
     allocate: impl FnOnce(usize) -> Result<(), std::collections::TryReserveError>,
 ) -> Classification<()> {
+    allocate_slots(len, allocate)
+}
+
+/// Allocate and fill one immutable slice, including its reference count.
+/// Only pass trusted, nonpanicking exact iterators over completed values.
+/// A refused allocation drops those values before any owner can escape.
+pub(crate) fn share_slice<T>(
+    values: impl IntoIterator<Item = T, IntoIter: ExactSizeIterator>,
+) -> Classification<triomphe::Arc<[T]>> {
+    let items = values.into_iter();
+    let result = allocate_slots(items.len(), |_| {
+        triomphe::Arc::try_from_header_and_iter((), items).map(Into::into)
+    });
+    crate::policy::classification_after_work(result)
+}
+
+/// Intercept the requested element count in tests before asking either
+/// the vector or the shared owner for storage. Both report failed layouts
+/// and allocation refusals on the same classification channel.
+fn allocate_slots<T, E>(
+    len: usize,
+    allocate: impl FnOnce(usize) -> Result<T, E>,
+) -> Classification<T> {
     #[cfg(test)]
     if let Some(mut request) = INTERRUPT.take() {
         if request.len != len {
@@ -77,7 +100,7 @@ pub(crate) fn reserve(
         }
     }
     match allocate(len) {
-        Ok(()) => Classification::Decided(()),
+        Ok(value) => Classification::Decided(value),
         Err(_) => Classification::Uncertain(StorageUnavailable),
     }
 }

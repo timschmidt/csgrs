@@ -14,6 +14,28 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Rational contact storage (23 December 2026)
+
+[Contact publication and retry](rustdoc-audit.md#rational-contact-storage-23-december-2026)
+replace the abort on a refused shared contact with a typed blocker.
+The paired release clients compare `6acadf99a` with the repaired
+code under both policies. Each completed crossing used 17 allocation
+requests and retained 584 bytes. Replacing the two-count owner with
+a single strong count reduced the contact request from 136 to 128
+bytes, total requested bytes from 6,120 to 6,112 and peak live growth
+from 4,168 to 4,160 bytes. The failed attempt retained zero bytes.
+The meter counts requested heap sizes and excludes allocator metadata
+and stack space.
+
+Crossing reports and dispatch traces agreed. Radius-two disk offsets
+at +1 and −1 preserved dispatch traces, SVG bytes and all four heap
+measurements from the preceding entry. Reimport and further offset
+checks passed on each result. Development client text, data and BSS
+together fell from 15,712,672 to 15,704,476 bytes for the crossing
+and from 19,088,076 to 19,075,784 for the disk. These probes leave
+elapsed time, shipped size and longer batch workloads unmeasured.
+Revisit outer result ownership and incomplete replay at the next review.
+
 ### Retained circle incidence (23 December 2026)
 
 Keep the [complete visit and refusal checks](rustdoc-audit.md#retained-circle-incidence-23-december-2026).

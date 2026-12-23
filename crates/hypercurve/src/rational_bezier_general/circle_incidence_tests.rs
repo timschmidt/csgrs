@@ -1,6 +1,7 @@
 //! Exact point incidence and transport of retained circle supports, charts and tangent contacts.
 
 use super::*;
+use std::sync::Arc;
 
 /// Construct an exact rational fixture coordinate with a nonzero denominator.
 fn q(n: i32, d: i32) -> Real {
@@ -719,10 +720,12 @@ fn retained_circle_contacts_reserve_the_complete_tangent_product() {
     let second = first
         .transform_similarity(&crate::Similarity2::try_from_real_affine(a, b, c, d, x, y).unwrap());
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let visits = [Classification::Decided(Arc::<[BezierParameter2]>::from([
-            BezierParameter2::Exact(Real::zero()),
-            BezierParameter2::Exact(Real::one()),
-        ]))];
+        let visits = [Classification::Decided(Shared::<[BezierParameter2]>::from(
+            Vec::from([
+                BezierParameter2::Exact(Real::zero()),
+                BezierParameter2::Exact(Real::one()),
+            ]),
+        ))];
         let tangent = CircleCircleRelation::Tangent { point: pt!(1, 0) };
         let query = || {
             first
@@ -756,11 +759,14 @@ fn retained_circle_contacts_reserve_the_complete_tangent_product() {
                 .unwrap(),
         );
         check(query());
-        assert!(matches!(
-            crate::storage::with_refused_workspace(4, 0, query),
-            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
-        ));
-        check(query());
+        // Refuse first the product buffer, then its immutable owner.
+        for skip in 0..2 {
+            assert!(matches!(
+                crate::storage::with_refused_workspace(4, skip, query),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            ));
+            check(query());
+        }
     }
 }
 
