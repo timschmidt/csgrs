@@ -58407,6 +58407,101 @@ Local evidence branch `rustdoc-semicircle-signs-20261223` at
 `84dda614be939b85ffa6d478267506c3864933aa` retains `docs/evidence/2026-12-23-semicircle-signs`
 (195 files, 1,951,237 bytes, digest `47ebb2d9f8f521bd3f80c2f6480af7b549acdb71810a44ee467bca72213c7b78`).
 
+## Affine tensor basis (23 December 2026)
+
+**Scope.** P4, P6, P8–P10, P14, P19–P20 and P35–P37. Reviewed
+the affine coordinate basis and vector products in
+`crates/hypersolve/src/represented_root.rs`, traced both identification
+proofs and checked all direct production callers. This is a partial
+semantic review.
+
+**Parent failures.** On `03132f9a7`, refusing the seven-coefficient
+affine proof for a⁶ = 2 and b⁶ = 128, both positive, stopped the
+basis builder. Its optional result lost the cause. The dot and cross
+query for (a,0) and (0,b) then reported `Unsupported`. After a denied
+refinement the unit point vectors still returned products and an
+empty projective import failed to report the denial. The empty batch
+isolates basis construction from any earlier coordinate proof.
+
+**Correction.** `represented_tensor_coordinates` preserves a work
+or storage refusal. The existing optional projection still maps
+failure to `None`. Exact point witnesses yield constants. Each
+remaining coordinate attempts structural equality, rational affine
+reuse and strict equality in the existing source order. Distinct
+axes need no independence proof. A successful tuple has one final
+singleton output axis per tensor and retains source indices,
+isolators, coefficients and validation messages. The vector query
+borrows both input slices and checks denied work before its point
+shortcut. See `crates/hypersolve/CHANGELOG.md` and the
+[measurements](feature-tradeoffs.md#affine-tensor-basis-23-december-2026).
+
+In `crates/hypersolve/tests/tensor_sign_storage.rs`, b = 2a reduces
+to the same axis. Retry yields dot zero and positive determinant
+2a² with cube 16. Separate refusals cover both lists, tensor shape
+and coefficients, source equation and validation message. The
+successful shared basis uses 13 exact rational comparisons and
+four primitive rows. The vector products use 52 and 28 respectively.
+`crates/hypersolve/tests/represented_roots.rs` covers stale inputs,
+empty tuples, both API projections, unrelated selections and point
+products before and after denial.
+
+**Consumers.** Reviewed the 18 basis calls for chord interpolation,
+displacement, side, incidence and semicircle systems in
+`crates/hypercurve/src/bezier_offset.rs` and its submodules
+`algebraic_chord/points.rs`, `cusp_semicircle.rs`,
+`cusp_semicircle/chord_kernel.rs`, `cusp_semicircle/pair_kernel.rs`,
+`cusp_semicircle/rational_kernel.rs`, `cusp_semicircle/parameters.rs`
+and `recursive_quadratic.rs`. The last two keep their ordinary
+optional decline and propagate resource refusals. The oblique
+chord still records the basis blocker. In
+`crates/hypercurve/src/bezier_offset/conversion_tests.rs`, both
+policies retry the empty import with one flat base dispatch.
+Differently factored selections still share an axis and the
+exact point π remains a tensor constant. See
+`crates/hypercurve/CHANGELOG.md`.
+
+**Limits.** Checked reservations cover the basis lists, retained
+equation and message, and dense coordinate tensors. Scalar limbs,
+input copies in consumers, subsequent tensor arithmetic and image
+projection have separate contracts. A later optional multiplication
+can still lose a storage reason. Separate frame matching and affine
+axis substitution still use optional evidence.
+
+**Documentation.** Reviewed 31 rendered passages and eight expanded
+test descriptions. Matched all 714 solver library tests, 82 root
+tests, 47 storage tests and 3,105 Hypercurve tests to their expanded
+descriptions. Hypercurve also matched 3,015 without defaults and
+3,101 on WASI. All-feature hidden inventories included every
+changed file. Library views omit test modules and conditional code.
+Plain hidden pages lacked prose for 202 compiler Eq checks in
+Hypersolve, three per integration harness and 110 in Hypercurve
+(105 without defaults). Verified generated companion indexes and
+annotated pages in fresh directories after earlier output directories
+were refused. Public and private builds, fields and links passed.
+
+The syntax inventory found 3,445 literal descriptions among 3,488
+declarations in changed files. All 43 exceptions resolve to modules
+with inner docs. The repository count rose from 99,854 of 101,614
+to 99,862 of 101,622. The same 1,757 module declarations resolve to
+1,451 documented files, with three README inclusions counted
+separately. All 1,249 block locals have literal docs. Repository
+semantic review remains open.
+
+**Validation.** Formatting, all-feature Hypersolve Clippy on all
+targets, Hypercurve Clippy on library and tests, downstream library
+checks and repository audit checks passed. Hypersolve passed 2,087
+all-feature debug cases, 1,055 release cases, 18 doctests and 155
+cases each without defaults and on WASI. Hypercurve passed 36
+all-feature debug cases, 34 each without defaults and on WASI, 41
+release library cases and 144 release integration cases. Stopped
+superseded debug runs on recursive tangency. That case passed in
+native release and remains unverified in debug and on WASI here.
+Hyperpath passed 673 release cases. The owner waived full CI.
+
+Local evidence branch `rustdoc-affine-tensor-basis-20261223` at
+`0ef3ec50e43cc467bc960576f316a8421d2a035b` retains `docs/evidence/2026-12-23-affine-tensor-basis`
+(235 files, 1,771,468 bytes, digest `c7411c7ebc2611b410852e1a0057532bd2aaf3231c19883e8fe2c8c8fe777a8c`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -58417,9 +58512,12 @@ Review shared plane ownership and reconstruction of prism profiles.
 Follow optional Sturm and GCD results in remaining resultants and
 selected fibers. Hypercurve has migrated its direct selected sign
 calls. Check optional order, equality and parameter proofs next,
-including semicircle frame and center identification, certified
-translation and affine tensor basis construction. Check Hyperpath arrangement
-order after a refused proof. Check the tagged tensor norm,
+including semicircle frame and center identification and certified
+translation. Hypercurve now consumes the classified tensor basis.
+Review the separate affine axis substitution, multiplication and
+tensor image failures, including the mixed point vector shortcuts.
+Check Hyperpath arrangement order after a refused proof.
+Check the tagged tensor norm,
 relation normalization, rank-one cancellation, optional inverse proofs,
 scalar limb growth, mixed and unit-argument polynomial evaluation
 and unchanged-bound convenience paths.

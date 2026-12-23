@@ -14,6 +14,43 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Affine tensor basis (23 December 2026)
+
+Keep the [classified basis](rustdoc-audit.md#affine-tensor-basis-23-december-2026)
+for explicit refusal and retry. Compare with `03132f9a7` on x86-64
+Linux. Release probes under both policies matched all 14 certified
+results and full dispatch snapshots. The vectors (a,0) and (0,2a),
+a⁶ = 2 and a positive, saved four allocations and 864 requested bytes
+per call. Peak live heap above entry fell from 16,360 to 15,496 bytes.
+Return-time deltas matched. All four counters matched on the other
+six cases. These are requested bytes without allocator overhead.
+
+An iterator version added 304 stack bytes on the standalone bases.
+Borrowing two slices and appending the source inside the copy helper
+reduced the increment to 176. Keeping that helper out of line put
+all four basis maxima 16 bytes below the parent on 2 MiB probe
+threads. The three vector maxima fell by 720 bytes each. The direct
+development executable grew by 4,016 text and 64 data bytes.
+
+Measured 100 calls per batch, alternating revisions on one CPU.
+Numbers are means of the two policy medians in ns per completed call.
+The first nine pairs overlapped builds. Another 50 pairs ran under
+lighter load.
+
+| Case | Busy parent | Busy current | Repeat parent | Repeat current |
+| --- | ---: | ---: | ---: | ---: |
+| Empty input | 61 | 74 | 37 | 45 |
+| Two constants | 687 | 753 | 380 | 409 |
+| Shared axis | 65,440 | 69,112 | 37,230 | 38,924 |
+| Mixed roots | 100,778 | 104,521 | 57,980 | 59,061 |
+| Point vectors | 1,371 | 1,406 | 851 | 853 |
+| One point vector | 2,063 | 2,105 | 1,166 | 1,144 |
+| Two root vectors | 312,035 | 316,799 | 183,868 | 184,096 |
+
+The standalone query pays for checked storage and work polling.
+Revisit the empty and constant paths and shared-axis cost at the
+next release. No general speed or shipped size claim.
+
 ### Semicircle signs (23 December 2026)
 
 Keep the [contact and order changes](rustdoc-audit.md#semicircle-signs-23-december-2026).

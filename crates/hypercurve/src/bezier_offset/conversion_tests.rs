@@ -35130,7 +35130,8 @@ fn differently_factored_selected_roots_share_frame_axes_and_translation() {
             == Some(std::cmp::Ordering::Equal)
     }));
 
-    let (sources, coordinates) = represented_affine_tensor_basis(&[root, factored]).unwrap();
+    let (sources, coordinates) =
+        crate::test_support::decided(represented_tensor_coordinates(&[root, factored]));
     assert_eq!(sources.len(), 1);
     assert_eq!(coordinates[0], coordinates[1]);
 }
@@ -48589,8 +48590,9 @@ fn represented_scalar_images_and_quotients_refine_past_the_old_limit() {
         panic!("a source-free exact Real scalar must not enter root separation");
     };
     assert_eq!(constant.exact_point_witness(), Some(&Real::pi()));
-    let (sources, coordinates) = represented_affine_tensor_basis(std::slice::from_ref(&constant))
-        .expect("an exact point must form a constant affine tensor basis");
+    let (sources, coordinates) = crate::test_support::decided(represented_tensor_coordinates(
+        std::slice::from_ref(&constant),
+    ));
     assert!(sources.is_empty());
     let Classification::Decided(folded) =
         represented_dense_value_refined(&coordinates[0], &sources)
@@ -63195,5 +63197,39 @@ fn represented_translation_preserves_refusal() {
             contact.second_location,
             BezierAlgebraicCuspSemicircleContactLocation2::End
         );
+    }
+}
+
+/// Empty input reaches the shared tensor basis without a preceding
+/// coordinate proof. A refused import must neither succeed nor request
+/// a different representation. An unrestricted retry imports no points.
+#[test]
+fn represented_projective_basis_preserves_denial() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let import = || represented_projective_evidence_points(&[], &policy).unwrap();
+        crate::test_support::after_denial(|| {
+            assert!(matches!(
+                import(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ));
+        });
+        #[cfg(feature = "dispatch-trace")]
+        let retry = {
+            use hyperreal::dispatch_trace;
+            dispatch_trace::reset();
+            let result = dispatch_trace::with_recording(import);
+            assert_eq!(
+                dispatch_trace::take_trace().path_count(
+                    "hypercurve",
+                    "recursive-projective-evidence",
+                    "represented-flat-base"
+                ),
+                1
+            );
+            result
+        };
+        #[cfg(not(feature = "dispatch-trace"))]
+        let retry = import();
+        assert!(crate::test_support::decided(retry).unwrap().is_empty());
     }
 }

@@ -1353,7 +1353,10 @@ pub(super) fn represented_projective_evidence_points(
             }
         }
     }
-    let Some((sources, coordinates)) = represented_affine_tensor_basis(&represented) else {
+    let Some((sources, coordinates)) = decided!(
+        crate::policy::optional_predicate(represented_tensor_coordinates(&represented)),
+        Ok
+    ) else {
         return Ok(Classification::Decided(None));
     };
     let remove_output_axis = |polynomial: DenseTensorPolynomial| {

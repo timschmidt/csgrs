@@ -1437,6 +1437,18 @@ fn refused_affine_axis_identification() {
     let basis = || represented_affine_tensor_basis(&sources);
     assert!(refuse_row::<hyperreal::Rational, _>(7, basis).is_none());
     assert_eq!(basis().unwrap().0, sources[..1]);
+    let typed = || hypersolve::represented_tensor_coordinates(&sources);
+    assert_eq!(
+        refuse_row::<hyperreal::Rational, _>(7, typed),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    assert_eq!(
+        typed(),
+        Classification::Decided((
+            vec![sources[0].clone()],
+            vec![on_axis(2, 0, ints(&[0, 1])), on_axis(2, 0, ints(&[0, 2]))]
+        ))
+    );
     let residual = on_axis(2, 1, ints(&[0, 1]))
         .subtract(&on_axis(2, 0, ints(&[0, 2])))
         .unwrap();
@@ -1521,7 +1533,8 @@ fn refused_affine_horner_rows() {
 }
 
 /// Pin the exact comparison and primitive-row counts for overlapping
-/// selections, a translated difference and both affine scale branches.
+/// selections, a translated difference, both affine scale branches
+/// and a shared basis consumed by a pair of vector products.
 /// Both caller policies must stay on their certified stages.
 #[cfg(feature = "dispatch-trace")]
 #[test]
@@ -1587,6 +1600,39 @@ fn shared_root_dispatch_counts() {
             4
         );
     }
+    let sources = [base, twice];
+    dispatch_trace::reset();
+    let basis =
+        dispatch_trace::with_recording(|| hypersolve::represented_tensor_coordinates(&sources));
+    let trace = dispatch_trace::take_trace();
+    assert!(basis.is_decided());
+    assert_eq!(
+        trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
+        13
+    );
+    assert_eq!(
+        trace.path_count("rational", "common-scale", "primitive-bigint-ratio"),
+        4
+    );
+
+    let [a, b] = sources;
+    let zero = support::exact(&Real::zero());
+    let first = [a, zero.clone()];
+    let second = [zero, b];
+    dispatch_trace::reset();
+    let products = dispatch_trace::with_recording(|| {
+        hypersolve::represented_vector_dot_cross(&first, &second)
+    });
+    let trace = dispatch_trace::take_trace();
+    assert!(products.is_decided());
+    assert_eq!(
+        trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
+        52
+    );
+    assert_eq!(
+        trace.path_count("rational", "common-scale", "primitive-bigint-ratio"),
+        28
+    );
 }
 
 /// Changing only the source identifier proves identity directly. Deny
@@ -1838,4 +1884,79 @@ fn selected_sign_and_rotation_dispatch() {
     assert_eq!(rotation, Classification::Decided(Some(QuarterTurns::One)));
     // The parent performs ten more comparisons with debug assertions.
     check(if cfg!(debug_assertions) { 84 } else { 74 }, 10);
+}
+
+/// With a⁶ = 2 and b = 2a, (a,0) and (0,b) have zero dot product
+/// and positive determinant with cube 16. A failed axis proof must
+/// reach the vector query without turning into missing support.
+#[test]
+fn vector_basis_refusal_stops_both_products() {
+    use hypersolve::{represented_strict_order, represented_vector_dot_cross};
+    let a = support::root(&[-2, 0, 0, 0, 0, 0, 1], Real::one(), Real::from(2));
+    let b = support::root(&[-128, 0, 0, 0, 0, 0, 1], Real::from(2), Real::from(3));
+    let zero = support::exact(&Real::zero());
+    let first = [a, zero.clone()];
+    let second = [zero.clone(), b];
+    let products = || represented_vector_dot_cross(&first, &second);
+    let refusal = refuse_row::<hyperreal::Rational, _>(7, products);
+    let Classification::Decided([dot, cross]) = products() else {
+        panic!("the same axes must support an unrestricted retry")
+    };
+    let expected = support::root(&[-16, 0, 0, 1], Real::from(2), Real::from(3));
+    assert_eq!(
+        represented_strict_order(&dot, &zero),
+        Some(std::cmp::Ordering::Equal)
+    );
+    assert_eq!(
+        represented_strict_order(&cross, &expected),
+        Some(std::cmp::Ordering::Equal)
+    );
+    assert_eq!(
+        refusal,
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+}
+
+/// Refuse the description list, output list and each tensor buffer
+/// separately. No completed prefix may escape a failed constant tuple.
+#[test]
+fn tensor_coordinate_rows_require_storage() {
+    use hypersolve::{DenseTensorPolynomial, represented_tensor_coordinates};
+    let constants = vec![support::exact(&Real::one()); 11];
+    let query = || represented_tensor_coordinates(&constants);
+    let stopped = Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+    assert_eq!(
+        refuse_row::<(Option<usize>, Real, Real), _>(constants.len(), query),
+        stopped
+    );
+    assert_eq!(
+        refuse_row::<DenseTensorPolynomial, _>(constants.len(), query),
+        stopped
+    );
+    assert_eq!(refuse_row::<usize, _>(1, query), stopped);
+    assert_eq!(refuse_row::<Real, _>(1, query), stopped);
+    let Classification::Decided((sources, values)) = query() else {
+        panic!("constant tuple must replay")
+    };
+    assert!(sources.is_empty());
+    assert_eq!(values, vec![on_axis(1, 0, ints(&[1])); constants.len()]);
+}
+
+/// Only a retained source needs its equation and validation message.
+/// Both buffers must survive a failed copy and a fresh retry unchanged.
+#[test]
+fn tensor_coordinate_source_retains_provenance() {
+    use hypersolve::represented_tensor_coordinates;
+    let mut source = support::root(&[-2, 0, 0, 0, 0, 0, 1], Real::one(), Real::from(2));
+    source.validation.message = Some("p".repeat(113));
+    source.constraint_index = 13;
+    source.interval_index = 5;
+    let query = || represented_tensor_coordinates(std::slice::from_ref(&source));
+    let stopped = Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+    assert_eq!(refuse_row::<u8, _>(113, query), stopped);
+    assert_eq!(refuse_row::<Real, _>(7, query), stopped);
+    assert_eq!(
+        query(),
+        Classification::Decided((vec![source.clone()], vec![on_axis(2, 0, ints(&[0, 1]))]))
+    );
 }

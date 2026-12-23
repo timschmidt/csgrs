@@ -887,10 +887,8 @@ impl BezierAlgebraicChordPairPoint2 {
                     .into_iter()
                     .chain(second_coordinates)
                     .collect::<Vec<_>>();
-                let Some((sources, coordinates)) = represented_affine_tensor_basis(&coordinates)
-                else {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-                };
+                let (sources, coordinates) =
+                    decided!(represented_tensor_coordinates(&coordinates), Ok);
                 let [
                     first_x,
                     first_y,
@@ -981,9 +979,7 @@ impl BezierAlgebraicChordPairPoint2 {
                 }
             }
         }
-        let Some((sources, coordinates)) = represented_affine_tensor_basis(&coordinates) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let (sources, coordinates) = decided!(represented_tensor_coordinates(&coordinates), Ok);
         let [ax, ay, bx, by, cx, cy, dx, dy]: [DenseTensorPolynomial; 8] = coordinates
             .try_into()
             .expect("a represented chord pair retains all endpoint coordinates");

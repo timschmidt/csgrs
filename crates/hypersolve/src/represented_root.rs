@@ -9,7 +9,7 @@
 //! tensor copies in tuple-sign queries and the nested-radical residual lift can
 //! report `StorageUnavailable` when their buffers cannot be reserved.
 //! A refused comparison row also stops sign, scalar order and quarter-turn
-//! proofs before a fallback can consume a different certificate.
+//! proofs and shared tensor basis construction before a fallback can consume a different certificate.
 
 use std::cmp::Ordering;
 
@@ -875,20 +875,81 @@ pub fn represented_roots_strictly_equal(
     represented_strict_order(left, right) == Some(Ordering::Equal)
 }
 
-/// Express each coordinate as a polynomial on retained independent source axes,
-/// reserving a final singleton output axis. Point witnesses become constants.
-/// Equal selections and certified rational affine relations share an axis.
-/// Irrational affine coefficients leave the coordinate on its own source axis.
-/// Invalid local evidence, an unavailable identification proof or an
-/// unrepresentable tensor shape yields `None`.
+/// Optional projection of [`represented_tensor_coordinates`]. Any failure,
+/// including denied work or storage, yields `None`. Use the classified
+/// query when deciding whether another construction may be attempted.
 pub fn represented_affine_tensor_basis(
     coordinates: &[AlgebraicRootRepresentation],
 ) -> Option<(Vec<AlgebraicRootRepresentation>, Vec<DenseTensorPolynomial>)> {
+    build_tensor_coordinates(coordinates, &[]).ok()
+}
+
+/// Express selected coordinates in input order as polynomials on a shared
+/// list of source roots. Point witnesses become constants. Each other
+/// coordinate reuses the first retained source with a certified rational
+/// affine relation or strict equality. Otherwise it supplies a new axis.
+/// Separate axes do not certify algebraic independence.
+///
+/// The last axis of each tensor has extent one and is reserved for an output.
+/// Empty input produces two empty lists. Invalid local evidence returns
+/// [`UncertaintyReason::Unsupported`]. Refused work or checked storage for
+/// identification, retained rows or tensors stops the whole construction
+/// with its resource reason. Scalar allocations are outside these checks.
+pub fn represented_tensor_coordinates(
+    coordinates: &[AlgebraicRootRepresentation],
+) -> Classification<(Vec<AlgebraicRootRepresentation>, Vec<DenseTensorPolynomial>)> {
+    build_tensor_coordinates(coordinates, &[])
+        .map_or_else(Classification::Uncertain, Classification::Decided)
+}
+
+/// Preserve the selected root and its provenance, reserving both variable
+/// length fields before copying. A valid caller-supplied report can still
+/// carry a message.
+// Keep the owned root off the stack during recursive comparison proofs.
+#[inline(never)]
+fn retain_tensor_source(
+    sources: &mut Vec<AlgebraicRootRepresentation>,
+    source: &AlgebraicRootRepresentation,
+) -> Result<(), std::collections::TryReserveError> {
+    sources.try_reserve(1)?;
+    let message = if let Some(original) = &source.validation.message {
+        let mut copy = String::new();
+        copy.try_reserve_exact(original.len())?;
+        copy.push_str(original);
+        Some(copy)
+    } else {
+        None
+    };
+    sources.push(AlgebraicRootRepresentation {
+        polynomial_coefficients: crate::root_isolation::copy_row(&source.polynomial_coefficients)?,
+        interval: source.interval.clone(),
+        validation: AlgebraicRootValidationReport {
+            status: source.validation.status.clone(),
+            message,
+        },
+        ..*source
+    });
+    Ok(())
+}
+
+/// Borrow a slice or the components of two vectors. Only newly retained
+/// axes require owned copies of the defining polynomials.
+fn build_tensor_coordinates(
+    first: &[AlgebraicRootRepresentation],
+    second: &[AlgebraicRootRepresentation],
+) -> Result<(Vec<AlgebraicRootRepresentation>, Vec<DenseTensorPolynomial>), UncertaintyReason> {
+    use crate::integer_interpolation::reserved_row;
+    use UncertaintyReason::StorageUnavailable;
+
+    if crate::work_budget::exhaustion().is_some() {
+        return Err(UncertaintyReason::BudgetExhausted);
+    }
     let mut sources = Vec::<AlgebraicRootRepresentation>::new();
-    let mut descriptions = Vec::with_capacity(coordinates.len());
-    for coordinate in coordinates {
+    let mut descriptions =
+        reserved_row(first.len() + second.len()).map_err(|_| StorageUnavailable)?;
+    for coordinate in first.iter().chain(second) {
         if !coordinate.has_valid_local_evidence() {
-            return None;
+            return Err(UncertaintyReason::Unsupported);
         }
         if let Some(value) = coordinate.exact_point_witness() {
             descriptions.push((None, Real::zero(), value.clone()));
@@ -901,7 +962,7 @@ pub fn represented_affine_tensor_basis(
                     scale: Real::one(),
                     offset: Real::zero(),
                 }
-            } else if let Some(relation) = affine_relation_for_proof(source, coordinate).ok()?
+            } else if let Some(relation) = affine_relation_for_proof(source, coordinate)?
                 && let (Some(scale), Some(offset)) = (
                     rational_tensor_constant(&relation.scale),
                     rational_tensor_constant(&relation.offset),
@@ -911,7 +972,7 @@ pub fn represented_affine_tensor_basis(
                 // sqrt(2/3) * sqrt(1/2)) would move a field generator into
                 // tensor coefficients; give that root its own axis instead.
                 crate::AlgebraicRootAffineRelation { scale, offset }
-            } else if strict_order_for_proof(source, coordinate).ok()? == Some(Ordering::Equal) {
+            } else if strict_order_for_proof(source, coordinate)? == Some(Ordering::Equal) {
                 crate::AlgebraicRootAffineRelation {
                     scale: Real::one(),
                     offset: Real::zero(),
@@ -926,25 +987,31 @@ pub fn represented_affine_tensor_basis(
             descriptions.push((Some(axis), relation.scale, relation.offset));
         } else {
             let axis = sources.len();
-            sources.push(coordinate.clone());
+            retain_tensor_source(&mut sources, coordinate).map_err(|_| StorageUnavailable)?;
             descriptions.push((Some(axis), Real::one(), Real::zero()));
         }
     }
 
+    // Each description has either one valid source axis or a constant.
+    // The output axis guarantees positive rank even for a constant tuple.
     let rank = sources.len() + 1;
     let constant = |value: &Real| {
         DenseTensorPolynomial::from_axis_polynomial(rank, 0, std::slice::from_ref(value))
     };
-    let mut polynomials = Vec::with_capacity(descriptions.len());
+    let mut polynomials = reserved_row(descriptions.len()).map_err(|_| StorageUnavailable)?;
     for (source, scale, offset) in descriptions {
         let polynomial = if let Some(axis) = source {
-            DenseTensorPolynomial::from_axis_polynomial(rank, axis, &[offset, scale])?
+            DenseTensorPolynomial::from_axis_polynomial(rank, axis, &[offset, scale])
         } else {
-            constant(&offset)?
-        };
+            constant(&offset)
+        }
+        .ok_or(StorageUnavailable)?;
         polynomials.push(polynomial);
     }
-    Some((sources, polynomials))
+    if crate::work_budget::exhaustion().is_some() {
+        return Err(UncertaintyReason::BudgetExhausted);
+    }
+    Ok((sources, polynomials))
 }
 
 /// Enclose A + B·r over the selected source intervals and the signed radical interval.
@@ -1174,12 +1241,17 @@ pub fn represented_ratio(
 /// Return the dot product and oriented determinant in that order. Replay the
 /// four component selections before substituting exact points. A point vector
 /// gives two affine images. Otherwise both products share the same source
-/// basis. If either construction fails, preserve its typed failure under
+/// basis. Denied work stops even the point shortcut. A failed basis
+/// proof stops both products with its original reason. After a successful
+/// basis construction, the two classifications combine under
 /// the precedence of [`Classification::zip`].
 pub fn represented_vector_dot_cross(
     first: &[AlgebraicRootRepresentation; 2],
     second: &[AlgebraicRootRepresentation; 2],
 ) -> Classification<[AlgebraicRootRepresentation; 2]> {
+    if crate::work_budget::exhaustion().is_some() {
+        return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+    }
     if !first
         .iter()
         .chain(second)
@@ -1242,14 +1314,9 @@ pub fn represented_vector_dot_cross(
             ),
         );
     }
-    let coordinates = [
-        first[0].clone(),
-        first[1].clone(),
-        second[0].clone(),
-        second[1].clone(),
-    ];
-    let Some((sources, coordinates)) = represented_affine_tensor_basis(&coordinates) else {
-        return Classification::Uncertain(UncertaintyReason::Unsupported);
+    let (sources, coordinates) = match build_tensor_coordinates(first, second) {
+        Ok(basis) => basis,
+        Err(reason) => return Classification::Uncertain(reason),
     };
     let [first_x, first_y, second_x, second_y]: [DenseTensorPolynomial; 4] = coordinates
         .try_into()

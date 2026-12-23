@@ -817,6 +817,10 @@ fn affine_replay_checks_sources_before_tensor_substitution() {
     for source in [stale, non_unit_root()] {
         let pair = [source.clone(), source];
         assert!(represented_affine_tensor_basis(&pair).is_none());
+        assert_eq!(
+            represented_tensor_coordinates(&pair),
+            Classification::Uncertain(UncertaintyReason::Unsupported)
+        );
         assert!(
             dense_substitute_affinely_related_sources(tensor(&[2, 2], ints(&[0, -1, 1, 0])), &pair)
                 .is_none()
@@ -1611,7 +1615,10 @@ fn affine_tensor_bases_share_axes_for_related_coordinates() {
         sqrt3(),
         s2.clone(),
     ];
-    let (sources, polynomials) = represented_affine_tensor_basis(&coordinates).unwrap();
+    let legacy = represented_affine_tensor_basis(&coordinates).unwrap();
+    let typed = decided(represented_tensor_coordinates(&coordinates));
+    assert_eq!(legacy, typed);
+    let (sources, polynomials) = typed;
     assert_eq!(sources.len(), 2);
     assert_selects(&sources[0], &sqrt(2));
     assert_selects(&sources[1], &sqrt(3));
@@ -2396,4 +2403,33 @@ fn field_invariant_errors_display_their_message() {
         ContextError::from(error),
         ContextError::Invariant("selected sheet lost".to_owned())
     );
+}
+
+/// Even exact point vectors may not publish their products after a
+/// denied refinement. A fresh scope still certifies the original pair.
+#[test]
+fn denied_point_products_preserve_the_work_reason() {
+    let x = [exact(&int(1)), exact(&int(0))];
+    let y = [exact(&int(0)), exact(&int(1))];
+    let products = || represented_vector_dot_cross(&x, &y);
+    assert_eq!(
+        decided(represented_tensor_coordinates(&[])),
+        (vec![], vec![])
+    );
+    let stopped = work_budget::with_budget(WorkBudget::ZERO, || {
+        work_budget::consume(WorkKind::RootRefinement, 1).unwrap_err();
+        assert_eq!(
+            represented_tensor_coordinates(&[]),
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        );
+        assert!(represented_affine_tensor_basis(&x).is_none());
+        assert_eq!(
+            products(),
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        );
+    });
+    assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::RootRefinement);
+    let [dot, cross] = decided(products());
+    assert_eq!(dot.exact_point_witness(), Some(&int(0)));
+    assert_eq!(cross.exact_point_witness(), Some(&int(1)));
 }

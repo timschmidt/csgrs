@@ -2273,9 +2273,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             center[0].clone(),
             center[1].clone(),
         ];
-        let Some((mut sources, coordinates)) = represented_affine_tensor_basis(&represented) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let (mut sources, coordinates) = decided!(represented_tensor_coordinates(&represented), Ok);
         let [
             origin_x,
             origin_y,
@@ -2288,7 +2286,7 @@ impl BezierAlgebraicCuspSemicircle2 {
         ]: [DenseTensorPolynomial; 8] = coordinates
             .try_into()
             .expect("a represented displacement incidence retains eight coordinates");
-        // `represented_affine_tensor_basis` reserves its final singleton axis
+        // `represented_tensor_coordinates` reserves its final singleton axis
         // for an output. Treat it as one exact zero source so the tuple-sign
         // kernel can reduce every axis uniformly without reallocating the
         // coordinate tensors.

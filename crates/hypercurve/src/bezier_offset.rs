@@ -133,11 +133,11 @@ use hypersolve::represented_root::{
     dense_strict_interval_sign, dense_tensor_interval_with_coefficient_precision,
     dense_two_positive_square_root_interval, dense_two_positive_square_root_sum_sign,
     positive_root_sum_sign_from_components, refined_represented_root,
-    represented_affine_coordinate, represented_affine_tensor_basis,
-    represented_dense_value_refined, represented_order_to_real, represented_policy_sign,
-    represented_projective_line_intersection, represented_quarter_turns, represented_ratio,
-    represented_roots_strictly_equal, represented_strict_order, represented_tensor_nested_ratio,
-    represented_tensor_ratio, represented_univariate_coordinate, represented_vector_dot_cross,
+    represented_affine_coordinate, represented_dense_value_refined, represented_order_to_real,
+    represented_policy_sign, represented_projective_line_intersection, represented_quarter_turns,
+    represented_ratio, represented_roots_strictly_equal, represented_strict_order,
+    represented_tensor_coordinates, represented_tensor_nested_ratio, represented_tensor_ratio,
+    represented_univariate_coordinate, represented_vector_dot_cross,
     same_positive_root_sheet_signs,
 };
 use hypersolve::tensor_support::{
@@ -11686,12 +11686,12 @@ fn represented_point_evidence_coordinates(
     Ok(Classification::Uncertain(UncertaintyReason::Unsupported))
 }
 
-/// Reconstructs one exact point from a retained chord and its certified affine
-/// parameter. The endpoint coordinates and the parameter occupy only their
-/// independent algebraic axes; the Cartesian coordinates are the tensor
-/// images `A + u(B - A)`. This is the rank-independent coordinate authority
-/// for procedural chords whose construction-frame radicals are irrelevant
-/// once the chord and its selected parameter are known.
+/// Reconstruct an exact point at the certified affine parameter `u`.
+/// A complete matching parallel chart can supply its direction and speed.
+/// Otherwise evaluate `A + u(B - A)` on the selected endpoint and parameter
+/// roots. Certified rational affine relations and equal roots share axes.
+/// Other axes can still be algebraically related. Denied work or storage
+/// during axis identification stops evaluation of both coordinates.
 fn represented_chord_parameter_coordinates(
     chord: &BezierAlgebraicChord2,
     parameter: &BezierParameter2,
@@ -11725,9 +11725,7 @@ fn represented_chord_parameter_coordinates(
         end[1].clone(),
         parameter,
     ];
-    let Some((sources, coordinates)) = represented_affine_tensor_basis(&represented) else {
-        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-    };
+    let (sources, coordinates) = decided!(represented_tensor_coordinates(&represented), Ok);
     let coordinate = |start: usize, end: usize| {
         coordinates[end]
             .subtract(&coordinates[start])?
@@ -12078,9 +12076,7 @@ fn represented_chord_direction_tensor(
         .chain(end)
         .chain(trailing.iter().cloned())
         .collect::<Vec<_>>();
-    let Some((sources, coordinates)) = represented_affine_tensor_basis(&represented) else {
-        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-    };
+    let (sources, coordinates) = decided!(represented_tensor_coordinates(&represented), Ok);
     let mut coordinates = coordinates.into_iter();
     let [start_x, start_y, end_x, end_y] = [(); 4].map(|_| {
         coordinates
@@ -12784,9 +12780,7 @@ fn represented_parallel_chord_parameter_coordinates(
         .into_iter()
         .chain(std::iter::once(parameter))
         .collect::<Vec<_>>();
-    let Some((sources, coordinates)) = represented_affine_tensor_basis(&represented) else {
-        return Classification::Uncertain(UncertaintyReason::Unsupported);
-    };
+    let (sources, coordinates) = decided!(represented_tensor_coordinates(&represented));
     let [origin_x, origin_y, dx, dy, speed, parameter]: [DenseTensorPolynomial; 6] = coordinates
         .try_into()
         .expect("a represented parallel retains its source frame and target parameter");
@@ -15955,9 +15949,7 @@ fn represented_point_evidence_oriented_side(
             }
         }
     }
-    let Some((sources, coordinates)) = represented_affine_tensor_basis(&represented) else {
-        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-    };
+    let (sources, coordinates) = decided!(represented_tensor_coordinates(&represented), Ok);
     let [start_x, start_y, end_x, end_y, point_x, point_y]: [DenseTensorPolynomial; 6] =
         coordinates
             .try_into()

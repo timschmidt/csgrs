@@ -7674,7 +7674,10 @@ impl BezierAlgebraicCuspSemicirclePairParameterMap2 {
                 system.second_center[0].clone(),
                 system.second_center[1].clone(),
             ];
-            let Some((sources, coordinates)) = represented_affine_tensor_basis(&represented) else {
+            let Some((sources, coordinates)) = decided!(
+                crate::policy::optional_predicate(represented_tensor_coordinates(&represented)),
+                Ok
+            ) else {
                 return Ok(deferred_reason
                     .map_or(Classification::Decided(None), Classification::Uncertain));
             };

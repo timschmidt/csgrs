@@ -1938,11 +1938,8 @@ impl BezierAlgebraicCuspSemicircle2 {
         } = frame_source;
         let mut represented_coordinates = Vec::from(coordinates);
         represented_coordinates.extend(target_coordinates);
-        let Some((sources, mut coordinates)) =
-            represented_affine_tensor_basis(&represented_coordinates)
-        else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let (sources, mut coordinates) =
+            decided!(represented_tensor_coordinates(&represented_coordinates), Ok);
         let target_coordinates = coordinates.split_off(12);
         let [
             first_start_x,
@@ -2224,9 +2221,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             }
             None => decided!(self.represented_circle_frame(policy)?, Ok),
         };
-        let Some((sources, center)) = represented_affine_tensor_basis(&frame.center) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let (sources, center) = decided!(represented_tensor_coordinates(&frame.center), Ok);
         let [center_x, center_y]: [DenseTensorPolynomial; 2] = center
             .try_into()
             .expect("a represented circle frame retains both center coordinates");
@@ -2314,9 +2309,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             frame.unit_radial[0].clone(),
             frame.unit_radial[1].clone(),
         ];
-        let Some((sources, coordinates)) = represented_affine_tensor_basis(&represented) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let (sources, coordinates) = decided!(represented_tensor_coordinates(&represented), Ok);
         let [center_x, center_y, unit_x, unit_y]: [DenseTensorPolynomial; 4] = coordinates
             .try_into()
             .expect("a represented rational-circle component retains its full frame");
@@ -2782,11 +2775,10 @@ impl BezierAlgebraicCuspSemicircle2 {
                 Classification::Uncertain(UncertaintyReason::Unsupported),
             ));
         }
-        let Some((sources, coordinates)) = represented_affine_tensor_basis(represented) else {
-            return Ok(crate::policy::classification_after_work(
-                Classification::Uncertain(UncertaintyReason::Unsupported),
-            ));
-        };
+        let (sources, coordinates) = decided!(
+            crate::policy::classification_after_work(represented_tensor_coordinates(represented)),
+            Ok
+        );
         let center_x = coordinates[0].clone();
         let center_y = coordinates[1].clone();
         let source = other.source_power_basis()?;

@@ -3573,9 +3573,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             frame.unit_radial[0].clone(),
             frame.unit_radial[1].clone(),
         ]);
-        let Some((sources, coordinates)) = represented_affine_tensor_basis(&represented) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let (sources, coordinates) = decided!(represented_tensor_coordinates(&represented), Ok);
         let rank = sources.len() + 1;
         let target_axis = sources.len();
         let constant = |value: &Real| {
@@ -4381,11 +4379,8 @@ impl BezierAlgebraicCuspSemicircle2 {
             .chain(source_end.iter().cloned())
             .chain(frame.center.iter().cloned())
             .collect::<Vec<_>>();
-        let Some((incidence_sources, incidence_coordinates)) =
-            represented_affine_tensor_basis(&incidence_represented)
-        else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let (incidence_sources, incidence_coordinates) =
+            decided!(represented_tensor_coordinates(&incidence_represented), Ok);
         let [
             incidence_start_x,
             incidence_start_y,
@@ -4641,9 +4636,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             .chain(frame.center.iter().cloned())
             .chain(frame.unit_radial.iter().cloned())
             .collect::<Vec<_>>();
-        let Some((sources, coordinates)) = represented_affine_tensor_basis(&represented) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let (sources, coordinates) = decided!(represented_tensor_coordinates(&represented), Ok);
         let [
             source_start_x,
             source_start_y,
@@ -5173,14 +5166,17 @@ impl BezierAlgebraicCuspSemicircle2 {
             frame.center[0].clone(),
             frame.center[1].clone(),
         ];
-        let Some((sources, coordinates)) = represented_affine_tensor_basis(&represented) else {
-            #[cfg(feature = "dispatch-trace")]
-            hyperreal::dispatch_trace::record(
-                "hypercurve",
-                "represented-circle-chord-blocker",
-                "tensor-basis",
-            );
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+        let (sources, coordinates) = match represented_tensor_coordinates(&represented) {
+            Classification::Decided(basis) => basis,
+            Classification::Uncertain(reason) => {
+                #[cfg(feature = "dispatch-trace")]
+                hyperreal::dispatch_trace::record(
+                    "hypercurve",
+                    "represented-circle-chord-blocker",
+                    "tensor-basis",
+                );
+                return Ok(Classification::Uncertain(reason));
+            }
         };
         let [start_x, start_y, end_x, end_y, center_x, center_y]: [DenseTensorPolynomial; 6] =
             coordinates

@@ -1299,9 +1299,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                 second_frame.unit_radial[0].clone(),
                 second_frame.unit_radial[1].clone(),
             ];
-            let Some((sources, coordinates)) = represented_affine_tensor_basis(&coordinates) else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            };
+            let (sources, coordinates) = decided!(represented_tensor_coordinates(&coordinates), Ok);
             let coordinates: [DenseTensorPolynomial; 8] = coordinates
                 .try_into()
                 .expect("the represented frame basis retains all eight coordinates");

@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Chord, parallel and semicircle calculations preserve work and
+  storage failures when identifying shared algebraic coordinates.
+  Projective import stops on a refused basis proof before trying
+  another representation.
 - Semicircle intersections and chord ordering preserve work and
   storage failures from strict signs of selected roots. A refused
   sign stops contact selection or ordering before a fallback can

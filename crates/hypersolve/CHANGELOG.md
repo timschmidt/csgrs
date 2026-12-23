@@ -2,6 +2,11 @@
 
 ## [0.4.0] - Unreleased
 
+- `represented_tensor_coordinates` reports why a shared affine basis
+  could not be built. The existing `represented_affine_tensor_basis`
+  projects those failures to `None`. Vector dot and cross products
+  now preserve a failed basis proof and respect denied work even
+  for exact point vectors.
 - `represented_quarter_turns` certifies an origin-centered rotation
   between two vectors of selected roots. A missing certificate leaves
   other proofs open. A resource failure stops the search.
