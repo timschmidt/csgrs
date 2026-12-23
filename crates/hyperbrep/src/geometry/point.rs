@@ -35,6 +35,13 @@ pub enum Axis {
 /// Surface images likewise retain the entire joint UV point and source surface;
 /// rational coordinate queries pull back into that joint source. They never
 /// reconstruct independent coordinate roots.
+///
+/// For a selected native line, rational Bézier or NURBS, coordinate
+/// queries prepare the xy or xz control image on demand. Each successful
+/// image is shared across points on that curve. A failed build leaves
+/// that projection available for retry. A refused control, weight or knot
+/// array returns `GeometryError::Numeric(Problem::Exhausted)`. This does
+/// not cover the cache owner, scalar storage or the planar evaluator.
 #[derive(Clone, Debug)]
 pub struct GeometricPoint3 {
     /// Authoritative coordinates or the source and selector from which to recover them.
@@ -314,7 +321,9 @@ impl GeometricPoint3 {
     /// plane membership and sides without constructing independent
     /// scalar coordinates. For a rational surface image the projection
     /// combines all three numerators before division by the original
-    /// weight. A refused local grid copy returns numeric exhaustion.
+    /// weight. A native curve projects its controls onto the requested
+    /// direction independently of the cached coordinate projections.
+    /// A refused local grid or projection array returns numeric exhaustion.
     /// Unresolved proof work returns a typed error.
     pub fn compare_linear_form(&self, direction: &Vector3, rhs: &Real) -> GeometryResult<Ordering> {
         crate::context::strict(|| {
@@ -644,7 +653,10 @@ impl Curve3 {
         })
     }
 
-    /// Prepare the native curve’s parameter-preserving (x, y) or (x, z) control image on demand.
+    /// Prepare the native curve’s parameter-preserving (x, y) or (x, z)
+    /// control image on demand. X and Y share the first cache. Only a
+    /// validated curve is published. A competing success may satisfy a
+    /// reader whose own attempt failed.
     pub(super) fn projection(&self, axis: Axis) -> GeometryResult<&Curve2> {
         let projections = self.data.projections.get_or_init(Box::default);
         let cache = if axis == Axis::Z {
@@ -663,39 +675,24 @@ impl Curve3 {
         })
     }
 
-    /// A linear/affine control image preserves the original source parameter.
-    /// Degree-one Beziers also admit constant projections of spatial lines.
+    /// Lift an affine map of the native controls into the original
+    /// parameter chart. Keep a line as a degree-one rational Bézier so
+    /// a constant projection is valid. Preserve positive weights, spline
+    /// degree and every knot. Refused arrays and planar validation errors
+    /// propagate before returning a curve. Other carriers need their own
+    /// evaluation rules.
     pub(super) fn planar_control_image(
         &self,
         point: impl Fn(&Point3) -> Point2,
     ) -> GeometryResult<Curve2> {
-        Ok(match &self.data.geometry {
-            CurveGeometry3::Line(line) => RationalBezier2::try_new(
-                vec![point(&line.start), point(&line.end)],
-                vec![Real::one(); 2],
-            )?
-            .into(),
-            CurveGeometry3::RationalBezier(curve) => RationalBezier2::try_new(
-                curve.control_points.iter().map(point).collect(),
-                curve.weights.clone(),
-            )?
-            .into(),
-            CurveGeometry3::Nurbs(curve) => Curve2::try_nurbs(
-                curve.degree,
-                curve.control_points.iter().map(point).collect(),
-                curve.weights.clone(),
-                curve.knots.clone(),
-            )?,
-            CurveGeometry3::CircleArc(_)
-            | CurveGeometry3::EllipseArc(_)
-            | CurveGeometry3::AffineImage(_)
-            | CurveGeometry3::Rotation(_)
-            | CurveGeometry3::Translation(_)
-            | CurveGeometry3::PlanarImage(_)
-            | CurveGeometry3::TensorImage(_) => {
-                return Err(GeometryError::UnsupportedSelectedEvaluation);
-            }
-        })
+        use crate::reservation::geometry_table;
+        if let CurveGeometry3::Line(line) = &self.data.geometry {
+            let controls = geometry_table([&line.start, &line.end].into_iter().map(point))?;
+            let weights = geometry_table(std::iter::repeat_n(Real::one(), 2))?;
+            return Ok(RationalBezier2::try_new(controls, weights)?.into());
+        }
+        let net = super::rational_net(self).ok_or(GeometryError::UnsupportedSelectedEvaluation)?;
+        net.image(geometry_table(net.controls.iter().map(point))?)
     }
 }
 

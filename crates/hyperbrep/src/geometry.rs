@@ -1440,6 +1440,13 @@ impl Curve3 {
     /// or jet buffer layout gives `Numeric(OutOfRange)` and a refused reservation
     /// gives `Numeric(Exhausted)`. Scalar storage, coefficient growth and total
     /// work across derivative orders are separate costs.
+    ///
+    /// At a selected Bézier or NURBS parameter, both xy and xz projections
+    /// must support the requested order. The derivative retains the curve
+    /// and parameter in the original chart. A refused local control, weight
+    /// or knot array gives `Numeric(Exhausted)`. A completed projection
+    /// remains reusable if the other fails. Planar evaluation errors
+    /// propagate through [`GeometryError::PlanarCurve`].
     pub fn derivative_at(
         &self,
         parameter: &Parameter,

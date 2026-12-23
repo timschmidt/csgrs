@@ -14,6 +14,68 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Native control projection (22 December 2026)
+
+**Keep checked reservations for projected arrays.** The
+[regressions](rustdoc-audit.md#native-control-projection-22-december-2026)
+cover refused controls, weights and knots. These Linux release clients
+compare one selected point with a plane, or evaluate a selected second
+derivative, apply two affine maps and compare its x coordinate with an
+exact bound. Separate checks verify the other bound and both normal
+equations. Both policies certified all queries. Traces and result
+views matched between the parent and revision. Replayed edges retained
+identical native bytes, 1,885 for the line, 2,454 for the Bézier and
+3,416 for the NURBS.
+
+The following warm allocation counts and sizes agreed on both builds
+and policies. Requested bytes include each reallocation at its new size.
+Peak and retained bytes are above warm entry. The stack column is the
+largest observed watermark on fresh 2 MiB threads, including runtime
+overhead. Three processes per policy ran a first and repeated operation
+on separate threads. The watermarks also matched across builds.
+
+| Query | Requests | Requested bytes | Peak bytes | Retained bytes | Stack bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Line point | 86 | 4,944 | 3,752 | 0 | 16,176 |
+| Bézier point | 93 | 5,816 | 4,472 | 0 | 17,496 |
+| NURBS point | 126 | 13,376 | 10,848 | 0 | 18,920 |
+| Bézier derivative | 551 | 29,451 | 11,923 | 848 | 42,328 |
+| NURBS derivative | 4,814 | 243,561 | 35,273 | 5,288 | 42,328 |
+
+After native replay the NURBS derivative took 4,836 requests for
+244,913 bytes in both builds. The other columns remained unchanged
+in the heap measurements. The plain development client grew by 1,960
+text bytes and 4,056 bytes across text, data and BSS. The metered
+client grew by 1,960 and 4,120 bytes respectively. These figures
+do not measure a shipped binary.
+
+Median microseconds per operation on one pinned core follow. A first
+call follows input preparation in a fresh process, with 16 alternating
+pairs. Warm runs used 14 alternating pairs and batches of 1,600, 700,
+400, 120 and 55 operations respectively. Each warm loop includes
+dropping the returned value. Exact result checks ran outside the timer.
+
+| Query and policy | First call | Warm | Warm with heap meter |
+| --- | ---: | ---: | ---: |
+| Line point STRICT | 197.80 → 193.78 | 15.06 → 14.57 | 16.47 → 16.77 |
+| Line point APPROXIMATE_512 | 174.47 → 180.21 | 15.05 → 14.62 | 16.44 → 16.64 |
+| Bézier point STRICT | 205.87 → 202.45 | 17.12 → 16.67 | 19.17 → 19.23 |
+| Bézier point APPROXIMATE_512 | 204.69 → 202.82 | 16.97 → 16.79 | 18.81 → 18.97 |
+| NURBS point STRICT | 250.39 → 246.21 | 34.39 → 34.88 | 37.56 → 37.79 |
+| NURBS point APPROXIMATE_512 | 245.83 → 250.45 | 34.83 → 35.19 | 37.00 → 36.92 |
+| Bézier derivative STRICT | 1,330.67 → 1,327.49 | 111.04 → 109.70 | 123.21 → 122.39 |
+| Bézier derivative APPROXIMATE_512 | 1,323.50 → 1,328.76 | 111.84 → 109.90 | 123.20 → 122.31 |
+| NURBS derivative STRICT | 1,410.87 → 1,403.35 | 746.50 → 733.46 | 861.13 → 861.72 |
+| NURBS derivative APPROXIMATE_512 | 1,392.18 → 1,382.34 | 747.27 → 734.38 | 865.76 → 861.29 |
+
+The plain warm NURBS point query was slower in 12 of 14 pairs for
+each policy. Median paired increases were 1.25% under STRICT and
+2.47% under APPROXIMATE_512. Warm derivative comparisons improved
+in most pairs. The meter changed the direction of some point timings.
+Retain the recoverable failures and revisit the NURBS point cost
+alongside the open homogeneous and span storage work. The measurements
+do not establish a general speedup or a total resource bound.
+
 ### Selected vector queries (22 December 2026)
 
 **Keep borrowed coordinates and checked copies of inherited divisors.**

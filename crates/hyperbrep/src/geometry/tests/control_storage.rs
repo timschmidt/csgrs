@@ -923,3 +923,174 @@ fn selected_partial_dot_storage_retry() {
     }
     assert_eq!(run(), Ok(Ordering::Equal));
 }
+
+/// Reject planar controls, weights and (on a spline) knots separately.
+/// A failed projection cannot become a cached zero or a partial curve.
+fn refuse_projection<R>(spline: bool, run: impl Fn() -> GeometryResult<R>) {
+    exhausted::<CurvePoint2, _>(0, &run);
+    exhausted::<Real, _>(0, &run);
+    if spline {
+        exhausted::<Real, _>(1, run);
+    }
+}
+
+/// The xy projection is a point even though the native line varies in z.
+/// Coordinate and arbitrary linear queries must both survive a retry.
+#[test]
+fn selected_line_projection_storage() {
+    let line = Curve3::line(p(2, 3, 4), p(2, 3, 7)).unwrap();
+    let parameter = Parameter::from(selected_pcurves::selected());
+    let point = line.point_at(&parameter).unwrap();
+    let reference = p(2, 3, 6).into();
+    let xy = || point.compare_coordinate(&reference, Axis::X);
+    refuse_projection(false, xy);
+    assert_eq!(xy(), Ok(Ordering::Equal));
+    let z = || point.compare_coordinate(&reference, Axis::Z);
+    refuse_projection(false, z);
+    assert_eq!(z(), Ok(Ordering::Greater));
+    let side = || point.compare_linear_form(&Vector3::new([r(3), r(-2), r(0)]), &r(0));
+    refuse_projection(false, side);
+    assert_eq!(side(), Ok(Ordering::Equal));
+}
+
+/// At the same selected t, use the native u=2+4t chart on the spline.
+fn selected_profile(spline: bool) -> (Curve3, Parameter) {
+    let t = Parameter::from(selected_pcurves::selected());
+    let at = if spline {
+        t.affine_image(&r(4), &r(2)).unwrap()
+    } else {
+        t
+    };
+    (profile(spline), at)
+}
+
+/// The x coordinate lies between 2 and 3 and y=2x. Keep the selected
+/// source across refusals of a coordinate, plane map or linear form.
+#[test]
+fn selected_profile_projection_storage() {
+    for spline in [false, true] {
+        let (curve, at) = selected_profile(spline);
+        let point = curve.point_at(&at).unwrap();
+        let reference = p(2, 0, 0).into();
+        let x = || point.compare_coordinate(&reference, Axis::X);
+        refuse_projection(spline, x);
+        assert_eq!(x(), Ok(Ordering::Greater));
+        let offset = || point.linear_form_parameter(&Vector3::new([r(2), r(-1), r(0)]), &r(7));
+        refuse_projection(spline, offset);
+        assert_eq!(offset().unwrap().compare(&r(7).into()), Ok(Ordering::Equal));
+        let plane = || point.projected_to_plane_frame(&p(1, 0, 0), &Vector3::x(), &Vector3::y());
+        refuse_projection(spline, plane);
+        let uv = plane().unwrap();
+        assert_eq!(
+            uv.affine_form(r(2), r(-1), r(2)).compare_to_real(&r(0)),
+            Ok(Ordering::Equal)
+        );
+    }
+}
+
+/// The derivative validates xy before xz. A failure in xz leaves the
+/// complete xy curve reusable. The subsequent directional comparison
+/// needs its own checked image even with both axis projections warm.
+#[test]
+fn selected_derivative_projection_storage() {
+    for spline in [false, true] {
+        let (curve, at) = selected_profile(spline);
+        let second = || curve.derivative_at(&at, 2);
+        refuse_projection(spline, second);
+        let xy = curve.projection(Axis::X).unwrap();
+        refuse_projection(spline, second);
+        assert!(std::ptr::eq(xy, curve.projection(Axis::Y).unwrap()));
+        let derivative = second().unwrap();
+        let test = || derivative.compare_linear_form(&Vector3::new([r(1), r(0), r(1)]), &r(0));
+        refuse_projection(spline, test);
+        assert_eq!(test(), Ok(Ordering::Equal));
+    }
+}
+
+/// The two affine maps send (1,2,−1) to (3,2,−1) then (−1,−2,3).
+/// Thus the transformed second derivative has x=12/(1+t)³, divided
+/// by 16 on the spline. Translation must disappear before comparison.
+#[test]
+fn selected_derivative_projection_composition() {
+    for spline in [false, true] {
+        for policy in [
+            hypercurve::PredicatePolicy::STRICT,
+            hypercurve::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            let (curve, at) = selected_profile(spline);
+            let shear =
+                Matrix4::from_row_major([1, 1, 0, 5, 0, 1, 0, 6, 0, 0, 1, 7, 0, 0, 0, 1].map(r));
+            let swap =
+                Matrix4::from_row_major([0, 0, 1, 8, 0, -1, 0, 9, 1, 0, 0, 10, 0, 0, 0, 1].map(r));
+            let check = || {
+                let image = curve
+                    .derivative_at(&at, 2)
+                    .unwrap()
+                    .affine_image(&shear)
+                    .unwrap()
+                    .affine_image(&swap)
+                    .unwrap();
+                assert!(image.try_coordinates().is_none());
+                let scale = if spline { 16 } else { 1 };
+                assert_eq!(
+                    image.compare_coordinate(Axis::X, &q(3, 2 * scale)),
+                    Ok(Ordering::Greater)
+                );
+                assert_eq!(
+                    image.compare_coordinate(Axis::X, &q(5, 2 * scale)),
+                    Ok(Ordering::Less)
+                );
+                for normal in [[2, -1, 0], [3, 0, 1]] {
+                    assert_eq!(
+                        image.compare_linear_form(&Vector3::new(normal.map(r)), &r(0)),
+                        Ok(Ordering::Equal)
+                    );
+                }
+            };
+            #[cfg(feature = "dispatch-trace")]
+            hyperreal::dispatch_trace::reset();
+            let result = hypercurve::evaluate_under(policy, || {
+                #[cfg(feature = "dispatch-trace")]
+                hyperreal::dispatch_trace::with_recording(check);
+                #[cfg(not(feature = "dispatch-trace"))]
+                check();
+            });
+            assert!(result.certified().is_some());
+            #[cfg(feature = "dispatch-trace")]
+            {
+                let trace = hyperreal::dispatch_trace::take_trace();
+                assert_eq!(
+                    trace.path_count(
+                        "hypercurve",
+                        "algebraic-parameter-sign",
+                        "retained-interval-sign"
+                    ),
+                    6
+                );
+                assert_eq!(
+                    trace.path_count("hyperlattice_vector", "method", "dot3"),
+                    24
+                );
+                assert_eq!(
+                    trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                    // Debug builds also validate selected roots. Pin both
+                    // profiles independently to the original projection path.
+                    match (spline, cfg!(debug_assertions)) {
+                        (false, true) => 317,
+                        (false, false) => 257,
+                        (true, true) => 404,
+                        (true, false) => 314,
+                    }
+                );
+                assert_eq!(
+                    trace.path_count(
+                        "hyperlimit",
+                        "resolve_real_sign_direct",
+                        "structural-real-facts"
+                    ),
+                    if spline { 52 } else { 34 }
+                );
+            }
+        }
+    }
+}

@@ -55799,6 +55799,86 @@ Local evidence branch `rustdoc-selected-vector-queries-20261222` at
 `e4787b704df7190367d67e5eb44e4f706527a427` retains `docs/evidence/2026-12-22-selected-vector-queries`
 (191 files, 8,371,744 bytes, digest `965254b2ebc7224e98734c92d737f1ed39b197c5203ab013c62d3f0e6f0b1713`).
 
+## Native control projection (22 December 2026)
+
+**Scope.** Reviewed the native point evidence and coordinate comparisons
+in `crates/hyperbrep/src/geometry/point.rs`, including the private
+projection caches. Followed the point queries in
+`crates/hyperbrep/src/geometry/point_queries.rs` through line location,
+plane frames and chart transport. Reviewed the derivative paths in
+`crates/hyperbrep/src/geometry.rs` and
+`crates/hyperbrep/src/geometry/vector.rs` and the relevant storage tests
+in `crates/hyperbrep/src/geometry/tests/control_storage.rs`. Traced
+the shared rational net, checked reservations, cache publication and
+planar constructors. This records the affected paths under P1, P4,
+P6, P8–P11, P15–P20, P30 and P35–P37.
+
+**Reproduction.** On `0708daeee` all 44 existing focused tests passed.
+Three new tests failed to reach the control reservation. A fourth
+test established the original derivative behavior. The native
+projection used infallible allocation for a line's two arrays and for
+the projected controls, weights and spline knots of rational curves.
+
+**Repair.** Build the exact control table in order and pass it to the
+existing rational net image constructor. A projected line uses a
+degree-one Bézier with unit weights even when both endpoints have the
+same image. The xy and xz caches can warm independently. Only a
+validated image is published. An unavailable local array gives
+`Numeric(Exhausted)` and leaves the source usable. A concurrent
+successful publication can satisfy another reader. An arbitrary linear
+query projects afresh. It cannot use a partial result as a side proof.
+
+**Independent witness.** For t³ = 1/2 and 3/4 < t < 7/8, the weighted
+profile is x(1, 2, −1) with x = 6t/(1+t). The plane test uses
+2x − y = 0. The two affine maps send the direction to (−1, −2, 3).
+The first component of the transformed second derivative is
+12/(1+t)³, strictly between 3/2 and 5/2. On the NURBS chart u = 2+4t
+the derivative and both bounds scale by 1/16. Two normal equations
+check the other components. The dispatch control retains six interval
+sign decisions, 24 spatial dot products and 34 or 52 structural sign
+decisions. A first release run exposed that the test used the debug
+counts in all builds. Reproduced the counts on the parent and pinned
+both profiles separately. Exact rational comparisons total 317 and
+404 with debug assertions, 257 and 314 without, for Bézier and NURBS
+respectively. The two policies agree on those counts.
+
+**Release evidence.** At 44 cold and 24 warm reservation attempts
+across both policies the parent aborted. Each corresponding refusal now
+returns numeric exhaustion and permits an exact retry. The
+[client record](feature-tradeoffs.md#native-control-projection-22-december-2026)
+compares completed work. Both builds produced identical native bytes
+for edges with selected lower trims. Each read the other build's bytes
+in a fresh process, validated the selector and reran the operations.
+
+**Open failure.** The projection guarantee stops at the local arrays.
+The archived `planar.sh` is a separate failing probe. Each revision
+aborted on 12 further denials across both policies in Hypercurve,
+during homogeneous control construction and rational spline span
+extraction. These cases remain open. Scalar allocations and the shared
+cache owners also have separate storage requirements.
+
+**Validation.** HyperBREP passed 72 focused all-feature tests, 45
+without defaults and 76 on WASI. All 310 release integration cases
+across 35 targets passed. After correcting the profile-specific
+assertions, 49 release library checks and nine doctests passed.
+Workspace formatting and all-feature library and test Clippy passed.
+The owner waived full workflow validation.
+
+**Rustdoc.** Public and private library builds passed with all features
+and without defaults. Checked rendered projection and derivative
+contracts and local links. The expanded all-feature test inventory
+covered every HyperBREP source file, 730 registered tests and 1,640
+fields. The raw hidden pages lacked descriptions for 61 compiler-generated
+Eq checks. Verified the separate annotations. The repository
+scan counted 99,532 of 101,286 declarations with literal documentation
+including all 1,248 block locals. The remaining entries are 1,751
+module links to 1,445 documented files and three README inclusions.
+These automated counts are separate from semantic review.
+
+Local evidence branch `rustdoc-native-control-projection-20261222` at
+`6a1238d9561fb413cbee0449ccb7d0495cf4370c` retains `docs/evidence/2026-12-22-native-control-projection`
+(163 files, 3,749,922 bytes, digest `f3f7970d8a4340ab5831d981576d65e0d4b929d1f369ad40c5b00f5611f5ea69`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -55851,11 +55931,16 @@ Follow storage in sweep sections and prism profile reconstruction.
 Check the bivariate arithmetic and isolated crossing buffers used by
 tensor graph height queries. Locate the source of the measured
 tensor slowdown on default builds, especially the clipped ramp.
-Follow [selected vector queries](#selected-vector-queries-22-december-2026)
-through boxed vector storage, native derivative control copies and
-owned coordinate exports. Check that native projection and replay
-preserve the selected parameter and derivative order after composed
-affine maps. Trace the axis-factor
+Follow [native control projection](#native-control-projection-22-december-2026)
+into the failing planar storage probe. Check homogeneous lifting in
+`crates/hypercurve/src/rational_bezier_general.rs` and `crates/hypercurve/src/bspline.rs`,
+then span extraction, refinement and retry. Preserve the distinction
+between an invalid net and a storage blocker. Check boxed vector
+storage and owned coordinate exports. Review the always successful
+`Parameter::from_curve` clone and its callers against the existing
+owned conversion. Trace weight and knot growth during rational span
+concatenation in HyperBREP.
+Trace the axis-factor
 fallback into the swapped chart when an isolated crossing has
 already projected a shared component to a scalar uncertainty.
 Check the shared solver allocations

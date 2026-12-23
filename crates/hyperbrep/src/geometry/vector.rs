@@ -144,8 +144,13 @@ impl GeometricVector3 {
 
     /// Compares `direction dot self` with an authored exact value.
     /// A native derivative projects its original controls onto the query direction
-    /// and differentiates at the retained parameter. A retained planar
-    /// differential instead pulls this linear form back into its joint image.
+    /// and differentiates at the retained parameter and order. After an
+    /// affine map with linear part M, the query uses Mᵀ times the direction.
+    /// Translation drops out. This projection has its own control, weight
+    /// and knot arrays even when both coordinate projections are cached.
+    /// Refusal of any of these arrays returns numeric exhaustion.
+    /// A retained planar differential instead pulls this linear form back
+    /// into its joint image.
     /// Radical parallel derivatives currently support only a zero RHS.
     pub fn compare_linear_form(&self, direction: &Vector3, rhs: &Real) -> GeometryResult<Ordering> {
         crate::context::strict(|| match &self.data {

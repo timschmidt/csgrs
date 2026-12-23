@@ -6,7 +6,9 @@ use hypersolve::BivariatePolynomial;
 
 impl GeometricPoint3 {
     /// The exact affine functional `direction · point + offset`, as a retained
-    /// parameter. No independent coordinate roots are reconstructed.
+    /// parameter. For a native curve, apply the offset to each projected
+    /// control before evaluation. An unavailable control, weight or knot
+    /// array stops the query before a parameter is returned.
     pub(crate) fn linear_form_parameter(
         &self,
         direction: &Vector3,
@@ -55,6 +57,9 @@ impl GeometricPoint3 {
     /// whole joint point and the source's original denominator guards.
     /// Both dual projections use the same original weight. Refusal of a
     /// numerator or denominator table discards the entire projected point.
+    /// On a native curve the dual coordinates share a single planar
+    /// control image, with both original parameter and weights retained.
+    /// Propagate storage and projection errors before evaluating it.
     pub(crate) fn projected_to_plane_frame(
         &self,
         origin: &Point3,
