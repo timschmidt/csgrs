@@ -241,10 +241,11 @@ pub struct AlgebraicRootAffineTransformReport {
 
 /// Strictly certified exact affine relation between two selected algebraic roots.
 ///
-/// A returned relation certifies `right = scale * left + offset`.  The
-/// coefficients are inferred from translation-invariant normalized
-/// polynomial coefficients, but are accepted only after constructing the
-/// affine image and replaying exact selected-root equality.
+/// A returned relation certifies `right = scale * left + offset`.
+/// [`algebraic_root_affine_relation`] checks candidates inferred from
+/// centered coefficients against the selected affine image.
+/// [`crate::represented_affine_relation`] can also certify the identity
+/// directly from equal selections.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AlgebraicRootAffineRelation {
     /// Nonzero exact scale from the left root to the right root.
@@ -1244,6 +1245,8 @@ fn affine_candidate_certified(
 /// coefficient inference alone is never accepted as evidence.
 /// `None` includes invalid inputs, inconclusive proofs and unavailable
 /// resources. It does not prove that the roots are independent.
+/// Use [`crate::represented_affine_relation`] to retain a resource stop
+/// and allow a separate identity proof across different equations.
 pub fn algebraic_root_affine_relation(
     left: &AlgebraicRootRepresentation,
     right: &AlgebraicRootRepresentation,

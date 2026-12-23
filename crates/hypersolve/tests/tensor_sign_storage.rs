@@ -1434,6 +1434,18 @@ fn refused_affine_axis_identification() {
         panic!("expected the exact affine cancellation")
     };
     assert_eq!(point.interval.exact_root, Some(Real::zero()));
+    let relation = || hypersolve::represented_affine_relation(&sources[0], &sources[1]);
+    assert_eq!(
+        refuse_row::<hyperreal::Rational, _>(7, relation),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    assert_eq!(
+        relation(),
+        Classification::Decided(Some(hypersolve::AlgebraicRootAffineRelation {
+            scale: Real::from(2),
+            offset: Real::zero()
+        }))
+    );
     let basis = || represented_affine_tensor_basis(&sources);
     assert!(refuse_row::<hyperreal::Rational, _>(7, basis).is_none());
     assert_eq!(basis().unwrap().0, sources[..1]);
@@ -1707,6 +1719,22 @@ fn refused_policy_sign() {
 fn refused_scalar_order() {
     use support::{Mode, Policy};
     let value = support::root(&[4, 0, 0, -4, 0, 0, 1], Real::zero(), Real::from(2));
+    let one = support::exact(&Real::one());
+    let compare = || hypersolve::represented_order(&value, &one);
+    let identify = || hypersolve::represented_affine_relation(&value, &one);
+    assert_eq!(
+        refuse_row::<&hyperreal::Rational, _>(7, compare),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    assert_eq!(
+        refuse_row::<&hyperreal::Rational, _>(7, identify),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    assert_eq!(
+        compare(),
+        Classification::Decided(std::cmp::Ordering::Greater)
+    );
+    assert_eq!(identify(), Classification::Decided(None));
     for mode in [
         Mode::Strict,
         Mode::StrictPassOfApproximate,

@@ -868,6 +868,7 @@ pub fn represented_dense_value_refined(
 /// eliminants differ. This is STRICT construction evidence: a shared isolated
 /// polynomial root or an exactly signed algebraic difference is required.
 /// False includes an unavailable proof and cannot establish inequality.
+/// Use [`represented_order`] to distinguish a refused comparison.
 pub fn represented_roots_strictly_equal(
     left: &AlgebraicRootRepresentation,
     right: &AlgebraicRootRepresentation,
@@ -1088,10 +1089,8 @@ fn represented_tensor_nested_value_refined(
     )
 }
 
-/// Compare two upstream-isolated values under strict policy, using their
-/// current local evidence, refinement and, if needed, an algebraic difference.
-/// Return an order only for a decided comparison or a shared representation.
-/// This projection also returns `None` when a proof cannot reserve its rows.
+/// Optional projection of [`represented_order`]. Invalid evidence, an open
+/// comparison and a resource refusal all yield `None`.
 pub fn represented_strict_order(
     left: &AlgebraicRootRepresentation,
     right: &AlgebraicRootRepresentation,
@@ -1099,12 +1098,31 @@ pub fn represented_strict_order(
     strict_order_for_proof(left, right).ok().flatten()
 }
 
-/// Distinguish a refused proof from absence of an order before assigning
-/// a new axis or trying affine substitution.
+/// Allow another proof only when no order was found without a resource stop.
 fn strict_order_for_proof(
     left: &AlgebraicRootRepresentation,
     right: &AlgebraicRootRepresentation,
 ) -> Result<Option<Ordering>, UncertaintyReason> {
+    match represented_order(left, right) {
+        Classification::Decided(order) => Ok(Some(order)),
+        Classification::Uncertain(reason) if reason.is_resource_failure() => Err(reason),
+        Classification::Uncertain(_) => Ok(None),
+    }
+}
+
+/// Order two upstream-isolated roots under STRICT. Replay local evidence,
+/// refine overlapping bounds and compare the exact difference as needed.
+/// Invalid evidence gives [`UncertaintyReason::Unsupported`]. An unresolved
+/// order gives [`UncertaintyReason::Ordering`]. A denied work scope or
+/// refused comparison row preserves its own reason, even for callers
+/// that only need equality.
+pub fn represented_order(
+    left: &AlgebraicRootRepresentation,
+    right: &AlgebraicRootRepresentation,
+) -> Classification<Ordering> {
+    if crate::work_budget::exhaustion().is_some() {
+        return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+    }
     let report = compare_algebraic_root_representations_by_difference(
         left,
         right,
@@ -1114,14 +1132,66 @@ fn strict_order_for_proof(
         },
     );
     match report.comparison.status {
-        AlgebraicRootComparisonStatus::Compared
-        | AlgebraicRootComparisonStatus::SameRepresentation => Ok(report.comparison.ordering),
         AlgebraicRootComparisonStatus::StorageUnavailable => {
-            Err(UncertaintyReason::StorageUnavailable)
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
         }
-        _ if crate::work_budget::exhaustion().is_some() => Err(UncertaintyReason::BudgetExhausted),
-        _ => Ok(None),
+        _ if crate::work_budget::exhaustion().is_some() => {
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        }
+        AlgebraicRootComparisonStatus::Compared
+        | AlgebraicRootComparisonStatus::SameRepresentation => report.comparison.ordering.map_or(
+            Classification::Uncertain(UncertaintyReason::Ordering),
+            Classification::Decided,
+        ),
+        AlgebraicRootComparisonStatus::InvalidEvidence => {
+            Classification::Uncertain(UncertaintyReason::Unsupported)
+        }
+        AlgebraicRootComparisonStatus::OverlappingIntervals
+        | AlgebraicRootComparisonStatus::Undecided => {
+            Classification::Uncertain(UncertaintyReason::Ordering)
+        }
     }
+}
+
+/// Seek a STRICT certificate of `right = scale * left + offset` for
+/// upstream-isolated roots. Identical selections reuse the identity after
+/// local replay. Otherwise try centered polynomial coefficients first,
+/// then strict equality even across different degrees. The first certified
+/// relation wins. Its coefficients need not be rational or unique.
+///
+/// A decided `None` means no certificate was found by these tests. It
+/// does not prove independence. Invalid local evidence is unsupported.
+/// Denied work and unavailable proof rows stop the search before fallback.
+#[inline(always)]
+pub fn represented_affine_relation(
+    left: &AlgebraicRootRepresentation,
+    right: &AlgebraicRootRepresentation,
+) -> Classification<Option<AlgebraicRootAffineRelation>> {
+    if crate::work_budget::exhaustion().is_some() {
+        return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+    }
+    if left == right {
+        if !left.has_valid_local_evidence() {
+            return Classification::Uncertain(UncertaintyReason::Unsupported);
+        }
+    } else {
+        match affine_relation_for_proof(left, right) {
+            Err(reason) => return Classification::Uncertain(reason),
+            Ok(Some(relation)) => return Classification::Decided(Some(relation)),
+            Ok(None) => {}
+        }
+        match represented_order(left, right) {
+            Classification::Decided(Ordering::Equal) => {}
+            Classification::Decided(_) | Classification::Uncertain(UncertaintyReason::Ordering) => {
+                return Classification::Decided(None);
+            }
+            Classification::Uncertain(reason) => return Classification::Uncertain(reason),
+        }
+    }
+    Classification::Decided(Some(AlgebraicRootAffineRelation {
+        scale: Real::one(),
+        offset: Real::zero(),
+    }))
 }
 
 /// Sign an upstream-isolated root under strict policy. A replayable interval

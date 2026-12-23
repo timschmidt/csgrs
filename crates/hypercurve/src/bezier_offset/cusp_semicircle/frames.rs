@@ -4,7 +4,16 @@
 //! and distinguish a missing specialization from denied work.
 
 use super::*;
-use crate::policy::{classify_result_with_work, optional_predicate};
+use crate::policy::{classify_result_with_work, optional_predicate, optional_specialization};
+
+/// Combine both evaluated radial components in axis order. A work refusal
+/// takes precedence over storage failure, and either outranks an unsupported
+/// representation or an unresolved predicate on the other axis.
+fn represented_unit_radial(
+    [x, y]: [Classification<AlgebraicRootRepresentation>; 2],
+) -> Classification<[AlgebraicRootRepresentation; 2]> {
+    x.zip(y).map(|(x, y)| [x, y])
+}
 
 impl BezierAlgebraicCuspSemicircle2 {
     /// Materializes an arbitrary retained chord-normal frame without adjoining
@@ -233,27 +242,14 @@ impl BezierAlgebraicCuspSemicircle2 {
                 &Real::zero(),
             ),
         ];
-        let [
-            Classification::Decided(unit_x),
-            Classification::Decided(unit_y),
-        ] = unit_radial
-        else {
-            let reason = unit_radial
-                .into_iter()
-                .find_map(|coordinate| match coordinate {
-                    Classification::Decided(_) => None,
-                    Classification::Uncertain(reason) => Some(reason),
-                })
-                .unwrap_or(UncertaintyReason::Predicate);
-            return Ok(Classification::Uncertain(reason));
-        };
+        let unit_radial = decided!(represented_unit_radial(unit_radial), Ok);
         let compact = |coordinate| {
             hypersolve::compact_algebraic_root_low_degree_witness(&coordinate).unwrap_or(coordinate)
         };
         Ok(Classification::Decided(
             BezierRepresentedSelectedRadialCircleFrame2 {
                 center: center.map(compact),
-                unit_radial: [compact(unit_x), compact(unit_y)],
+                unit_radial: unit_radial.map(compact),
                 signed_radius: self.radial_distance().clone(),
             },
         ))
@@ -395,24 +391,11 @@ impl BezierAlgebraicCuspSemicircle2 {
             let unit_radial = radial.map(|radial| {
                 represented_affine_coordinate(&[(&radial, &inverse_radius)], &Real::zero())
             });
-            let [
-                Classification::Decided(unit_x),
-                Classification::Decided(unit_y),
-            ] = unit_radial
-            else {
-                let reason = unit_radial
-                    .into_iter()
-                    .find_map(|coordinate| match coordinate {
-                        Classification::Decided(_) => None,
-                        Classification::Uncertain(reason) => Some(reason),
-                    })
-                    .unwrap_or(UncertaintyReason::Predicate);
-                return Ok(Classification::Uncertain(reason));
-            };
+            let unit_radial = decided!(represented_unit_radial(unit_radial), Ok);
             Ok(Classification::Decided(
                 BezierRepresentedSelectedRadialCircleFrame2 {
                     center,
-                    unit_radial: [unit_x, unit_y],
+                    unit_radial,
                     signed_radius: self.radial_distance().clone(),
                 },
             ))
@@ -851,6 +834,8 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// field when its selected parameter is constant or affine-related to one
     /// of that field's source axes. This preserves the known correlation and
     /// avoids projecting five coordinates through a foreign-field resultant.
+    /// Try axes in source order. A missing relation allows the next axis.
+    /// A refused proof stops before lifting any coordinate.
     pub(in crate::bezier_offset) fn recursive_rational_circle_frame_authority_in_field(
         &self,
         field: &RecursiveQuadraticField,
@@ -863,33 +848,18 @@ impl BezierAlgebraicCuspSemicircle2 {
             let source = parameter_representation(&frame.data.parameter, policy);
             let (base, _) = field.base_and_extension_path();
             let exact = source.exact_point_witness().cloned();
-            let relation = if exact.is_none() {
-                base.sources
-                    .iter()
-                    .enumerate()
-                    .find_map(|(axis, candidate)| {
-                        let relation = if candidate == &source {
-                            hypersolve::AlgebraicRootAffineRelation {
-                                scale: Real::one(),
-                                offset: Real::zero(),
-                            }
-                        } else if let Some(relation) =
-                            algebraic_root_affine_relation(candidate, &source)
-                        {
-                            relation
-                        } else if represented_roots_strictly_equal(candidate, &source) {
-                            hypersolve::AlgebraicRootAffineRelation {
-                                scale: Real::one(),
-                                offset: Real::zero(),
-                            }
-                        } else {
-                            return None;
-                        };
-                        Some((axis, relation.scale, relation.offset))
-                    })
-            } else {
-                None
-            };
+            let mut relation = None;
+            if exact.is_none() {
+                for (axis, candidate) in base.sources.iter().enumerate() {
+                    if let Some(proof) = decided!(
+                        optional_specialization(represented_affine_relation(candidate, &source)),
+                        Ok
+                    ) {
+                        relation = Some((axis, proof.scale, proof.offset));
+                        break;
+                    }
+                }
+            }
             if exact.is_none() && relation.is_none() {
                 return Ok(Classification::Decided(None));
             }
@@ -928,4 +898,35 @@ impl BezierAlgebraicCuspSemicircle2 {
             Ok(result)
         })
     }
+}
+
+/// A failed first coordinate must preserve a stronger refusal on the
+/// second axis. Successful normalization must retain the axis order.
+#[test]
+fn represented_radial_components_preserve_refusal() {
+    use Classification::{Decided, Uncertain};
+    use UncertaintyReason::{BudgetExhausted, Predicate, StorageUnavailable, Unsupported};
+
+    for (weaker, stronger) in [
+        (Predicate, StorageUnavailable),
+        (Unsupported, BudgetExhausted),
+        (StorageUnavailable, BudgetExhausted),
+    ] {
+        for [x, y] in [[weaker, stronger], [stronger, weaker]] {
+            assert_eq!(
+                represented_unit_radial([Uncertain(x), Uncertain(y)]),
+                Uncertain(stronger)
+            );
+        }
+    }
+    let exact = AlgebraicRootRepresentation::from_exact_value;
+    let radial = [exact(&Real::zero()), exact(&Real::one())];
+    assert_eq!(
+        represented_unit_radial([Decided(radial[0].clone()), Uncertain(StorageUnavailable)]),
+        Uncertain(StorageUnavailable)
+    );
+    assert_eq!(
+        represented_unit_radial(radial.clone().map(Decided)),
+        Decided(radial)
+    );
 }

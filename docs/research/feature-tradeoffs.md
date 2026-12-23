@@ -14,6 +14,40 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Frame relation proofs (23 December 2026)
+
+Keep the [classified relation and order queries](rustdoc-audit.md#frame-relation-proofs-23-december-2026)
+to distinguish refused proofs from absent certificates. Compared with
+`d4972ca91` on x86-64 Linux. The release probes matched all 14
+certified results and full dispatch snapshots under STRICT and
+APPROXIMATE_512. All 42 heap profiles agreed on allocation count,
+allocated bytes, peak and retained bytes.
+
+The first relation wrapper increased measured stack peaks by
+48 to 160 bytes. Inlining it put the four peaks 160 to 272 bytes
+below the parent on 2 MiB threads. All three order peaks matched.
+The direct development executable grew by 3,984 text bytes, 32
+data bytes and 80 bytes of zero-initialized storage.
+
+The table gives means of the two policy medians in ns per call,
+100 calls per batch on one CPU, alternating revisions. The first
+nine pairs and the next 50 overlapped other checks.
+
+| Query | Parent | Current | Repeat parent | Repeat current |
+| --- | ---: | ---: | ---: | ---: |
+| Identical selection | 202 | 241 | 201 | 240 |
+| Scale by two | 36,296 | 36,839 | 36,249 | 36,758 |
+| Identity across degrees | 51,847 | 52,086 | 51,799 | 51,915 |
+| No relation found | 15,393 | 15,368 | 15,280 | 15,350 |
+| Equal roots | 51,416 | 51,743 | 51,291 | 51,526 |
+| Separated roots | 727 | 727 | 731 | 726 |
+| Overlapping brackets | 15,179 | 15,196 | 15,071 | 15,134 |
+
+The identical-selection path now checks the work scope and replays
+local evidence. Revisit the cost of that validation at the next
+release. These probes cover individual queries only. No claim about
+whole models or shipped size.
+
 ### Affine tensor basis (23 December 2026)
 
 Keep the [classified basis](rustdoc-audit.md#affine-tensor-basis-23-december-2026)

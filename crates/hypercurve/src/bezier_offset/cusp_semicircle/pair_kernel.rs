@@ -6,6 +6,37 @@ use crate::policy::{
     optional_specialization,
 };
 
+/// Check whether two admitted frame vectors have a strict identity proof.
+/// Separated isolators skip elimination. A negative answer also covers
+/// inconclusive comparisons and cannot prove distinct points. A work or
+/// storage refusal precludes moving to a different support.
+fn represented_frame_coordinates_match(
+    first: &[AlgebraicRootRepresentation; 2],
+    second: &[AlgebraicRootRepresentation; 2],
+) -> Classification<bool> {
+    for (left, right) in first.iter().zip(second) {
+        if left == right {
+            continue;
+        }
+        if compare_reals(
+            &left.interval.upper,
+            &right.interval.lower,
+            &CurveContext::STRICT,
+        ) == Some(std::cmp::Ordering::Less)
+            || compare_reals(
+                &right.interval.upper,
+                &left.interval.lower,
+                &CurveContext::STRICT,
+            ) == Some(std::cmp::Ordering::Less)
+            || decided!(optional_predicate(represented_order(left, right)))
+                != Some(std::cmp::Ordering::Equal)
+        {
+            return decided_after_work(false);
+        }
+    }
+    decided_after_work(true)
+}
+
 /// Adapt a checked circle-pair calculation to dispatch. Absence allows a
 /// fallback. An explicit refusal is an attempted classification and must
 /// reach the caller even if the candidate list would have been empty.
@@ -329,22 +360,14 @@ impl BezierAlgebraicCuspSemicircle2 {
             hypersolve::compact_algebraic_root_low_degree_witness(&coordinate).unwrap_or(coordinate)
         });
         for axis in 0..2 {
-            let relation = if first_center[axis] == second_center[axis] {
-                hypersolve::AlgebraicRootAffineRelation {
-                    scale: Real::one(),
-                    offset: Real::zero(),
-                }
-            } else if let Some(relation) =
-                algebraic_root_affine_relation(&first_center[axis], &second_center[axis])
-            {
-                relation
-            } else if represented_roots_strictly_equal(&first_center[axis], &second_center[axis]) {
-                hypersolve::AlgebraicRootAffineRelation {
-                    scale: Real::one(),
-                    offset: Real::zero(),
-                }
-            } else {
-                return Ok(decided_after_work(None));
+            let Some(relation) = decided!(
+                optional_specialization(represented_affine_relation(
+                    &first_center[axis],
+                    &second_center[axis]
+                )),
+                Ok
+            ) else {
+                return Ok(Classification::Decided(None));
             };
             if compare_reals(&relation.scale, &Real::one(), &CurveContext::STRICT)
                 != Some(std::cmp::Ordering::Equal)
@@ -365,41 +388,32 @@ impl BezierAlgebraicCuspSemicircle2 {
         )))
     }
 
-    /// Recovers a rational translation between independently materialized
-    /// frames. Each coordinate relation is accepted only after Hypersolve has
-    /// replayed the affine image and selected-root equality under STRICT.
+    /// Seek a rational translation between independently materialized
+    /// centers. Each selected coordinate needs an identity or a certified
+    /// unit-scale affine relation with a rational offset. A missing proof
+    /// allows the general pair solver. A resource refusal stops dispatch
+    /// even if the other coordinate already has a translation.
     pub(in crate::bezier_offset) fn represented_certified_frame_translation(
         first: &BezierRepresentedSelectedRadialCircleFrame2,
         second: &BezierRepresentedSelectedRadialCircleFrame2,
-    ) -> Option<[Real; 2]> {
+    ) -> Classification<Option<[Real; 2]>> {
         let mut translation = [Real::zero(), Real::zero()];
         for (axis, translated) in translation.iter_mut().enumerate() {
-            let relation = if first.center[axis] == second.center[axis] {
-                hypersolve::AlgebraicRootAffineRelation {
-                    scale: Real::one(),
-                    offset: Real::zero(),
-                }
-            } else if let Some(relation) =
-                algebraic_root_affine_relation(&first.center[axis], &second.center[axis])
-            {
-                relation
-            } else if represented_roots_strictly_equal(&first.center[axis], &second.center[axis]) {
-                hypersolve::AlgebraicRootAffineRelation {
-                    scale: Real::one(),
-                    offset: Real::zero(),
-                }
-            } else {
-                return None;
+            let Some(relation) = decided!(optional_specialization(represented_affine_relation(
+                &first.center[axis],
+                &second.center[axis]
+            ))) else {
+                return Classification::Decided(None);
             };
             if compare_reals(&relation.scale, &Real::one(), &CurveContext::STRICT)
                 != Some(std::cmp::Ordering::Equal)
                 || relation.offset.exact_rational_ref().is_none()
             {
-                return None;
+                return decided_after_work(None);
             }
             *translated = relation.offset;
         }
-        Some(translation)
+        decided_after_work(Some(translation))
     }
 
     /// Recovers a circle-pair center distance already certified by recursive
@@ -449,34 +463,24 @@ impl BezierAlgebraicCuspSemicircle2 {
             } else {
                 continue;
             };
-            let (same_center, same_unit_radial) =
-                equivalent_frame
-                    .as_ref()
-                    .map_or((true, true), |support_frame| {
-                        let other_frame = other_frame.expect("an equivalent frame has its target");
-                        let equal =
-                            |left: &[AlgebraicRootRepresentation; 2],
-                             right: &[AlgebraicRootRepresentation; 2]| {
-                                left.iter().zip(right).all(|(left, right)| {
-                                    left == right
-                                        || (!(compare_reals(
-                                            &left.interval.upper,
-                                            &right.interval.lower,
-                                            &CurveContext::STRICT,
-                                        ) == Some(std::cmp::Ordering::Less)
-                                            || compare_reals(
-                                                &right.interval.upper,
-                                                &left.interval.lower,
-                                                &CurveContext::STRICT,
-                                            ) == Some(std::cmp::Ordering::Less))
-                                            && represented_roots_strictly_equal(left, right))
-                                })
-                            };
-                        let same_center = equal(&support_frame.center, &other_frame.center);
-                        let same_unit_radial = same_center
-                            && equal(&support_frame.unit_radial, &other_frame.unit_radial);
-                        (same_center, same_unit_radial)
-                    });
+            let (same_center, same_unit_radial) = if let Some(frame) = equivalent_frame.as_ref() {
+                let other_frame = other_frame.expect("an equivalent frame has its target");
+                let same_center = decided!(
+                    represented_frame_coordinates_match(&frame.center, &other_frame.center),
+                    Ok
+                );
+                let same_unit_radial = same_center
+                    && decided!(
+                        represented_frame_coordinates_match(
+                            &frame.unit_radial,
+                            &other_frame.unit_radial
+                        ),
+                        Ok
+                    );
+                (same_center, same_unit_radial)
+            } else {
+                (true, true)
+            };
             if same_center {
                 return Ok(decided_after_work(Some(
                     BezierRepresentedAuthoredCenterRelation2 {
@@ -1010,11 +1014,14 @@ impl BezierAlgebraicCuspSemicircle2 {
                     return Ok(Some(Classification::Uncertain(reason)));
                 }
             };
-            let Some(translation) =
-                Self::represented_certified_frame_translation(&first_frame, &second_frame)
-            else {
-                return Ok(None);
-            };
+            let translation =
+                match Self::represented_certified_frame_translation(&first_frame, &second_frame) {
+                    Classification::Decided(Some(translation)) => translation,
+                    Classification::Decided(None) => return Ok(None),
+                    Classification::Uncertain(reason) => {
+                        return Ok(Some(Classification::Uncertain(reason)));
+                    }
+                };
             materialized_frames = Some((first_frame, second_frame));
             translation
         };
@@ -3094,4 +3101,75 @@ impl BezierAlgebraicCuspSemicircle2 {
         }
         represented()
     }
+}
+
+/// The sole real zero of (8t³ − 1)² is 1/2. Its bracket overlaps
+/// zero. These unequal centers have different equation degrees, so
+/// the affine shortcut declines and equality requires a comparison.
+/// Only the completed comparison permits another support or solver.
+#[test]
+fn represented_frame_translation_stops() {
+    use crate::bezier_offset::k06_selected_field_bench::refuse_comparison_row;
+    let exact = AlgebraicRootRepresentation::from_exact_value;
+    let frame = |x| BezierRepresentedSelectedRadialCircleFrame2 {
+        center: [x, exact(&Real::zero())],
+        unit_radial: [exact(&Real::one()), exact(&Real::zero())],
+        signed_radius: Real::one(),
+    };
+    let mut half = exact(&Real::zero());
+    half.polynomial_coefficients = [1, 0, 0, -16, 0, 0, 64].map(Real::from).to_vec();
+    half.interval.lower = Real::from(-1);
+    half.interval.upper = Real::one();
+    half.interval.exact_root = None;
+    half.validation = hypersolve::validate_algebraic_root_representation(
+        &half,
+        hypersolve::PredicatePolicy::STRICT,
+    );
+    assert!(half.has_valid_local_evidence());
+    let first = frame(half);
+    let second = frame(exact(&Real::zero()));
+    let translate =
+        || BezierAlgebraicCuspSemicircle2::represented_certified_frame_translation(&first, &second);
+    let same_center = || represented_frame_coordinates_match(&first.center, &second.center);
+    assert_eq!(
+        refuse_comparison_row(translate),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    assert_eq!(
+        refuse_comparison_row(same_center),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    crate::test_support::after_denial(|| {
+        assert_eq!(
+            translate(),
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        );
+        assert_eq!(
+            same_center(),
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        );
+    });
+    #[cfg(feature = "dispatch-trace")]
+    let result = {
+        use hyperreal::dispatch_trace;
+        dispatch_trace::reset();
+        let result = dispatch_trace::with_recording(translate);
+        assert_eq!(
+            dispatch_trace::take_trace().path_count(
+                "rational",
+                "common-scale",
+                "primitive-bigint-ratio"
+            ),
+            1
+        );
+        result
+    };
+    #[cfg(not(feature = "dispatch-trace"))]
+    let result = translate();
+    assert_eq!(result, Classification::Decided(None));
+    assert_eq!(same_center(), Classification::Decided(false));
+    assert_eq!(
+        BezierAlgebraicCuspSemicircle2::represented_certified_frame_translation(&first, &first),
+        Classification::Decided(Some([Real::zero(), Real::zero()]))
+    );
 }

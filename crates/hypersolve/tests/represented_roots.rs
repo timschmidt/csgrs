@@ -747,6 +747,10 @@ fn strict_sign_rejects_stale_point_bounds() {
 fn undecidable_exact_zeroes_have_no_strict_order_or_sign() {
     let value = exact(&unknown_zero());
     assert_eq!(
+        represented_order(&value, &exact(&Real::zero())),
+        Classification::Uncertain(UncertaintyReason::Ordering)
+    );
+    assert_eq!(
         represented_strict_order(&value, &exact(&Real::zero())),
         None
     );
@@ -2432,4 +2436,52 @@ fn denied_point_products_preserve_the_work_reason() {
     let [dot, cross] = decided(products());
     assert_eq!(dot.exact_point_witness(), Some(&int(0)));
     assert_eq!(cross.exact_point_witness(), Some(&int(1)));
+}
+
+/// The common root of x² − 2 and (x − 3)(x² − 2) needs no change
+/// of variable. Different degrees rule out the centered polynomial
+/// shortcut. Stale point data cannot establish identity even with itself.
+#[test]
+fn selected_relations_replay_identity_and_preserve_denial() {
+    let left = sqrt2();
+    let right = sqrt2_from_cubic();
+    let identity = AlgebraicRootAffineRelation {
+        scale: int(1),
+        offset: int(0),
+    };
+    for other in [&left, &right] {
+        let order = || represented_order(&left, other);
+        let relation = || represented_affine_relation(&left, other);
+        let stopped = work_budget::with_budget(WorkBudget::ZERO, || {
+            work_budget::consume(WorkKind::RootRefinement, 1).unwrap_err();
+            assert_eq!(
+                order(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+            assert_eq!(
+                relation(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+        });
+        assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        assert_eq!(decided(order()), Ordering::Equal);
+        assert_eq!(decided(relation()).as_ref(), Some(&identity));
+    }
+    assert_eq!(
+        decided(represented_order(&left, &cbrt2())),
+        Ordering::Greater
+    );
+    assert!(decided(represented_affine_relation(&left, &cbrt2())).is_none());
+    let mut stale = exact(&int(3));
+    stale.interval.exact_root = Some(int(4));
+    for other in [&stale, &left] {
+        assert_eq!(
+            represented_order(&stale, other),
+            Classification::Uncertain(UncertaintyReason::Unsupported)
+        );
+        assert_eq!(
+            represented_affine_relation(&stale, other),
+            Classification::Uncertain(UncertaintyReason::Unsupported)
+        );
+    }
 }

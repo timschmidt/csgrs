@@ -133,9 +133,9 @@ use hypersolve::represented_root::{
     dense_strict_interval_sign, dense_tensor_interval_with_coefficient_precision,
     dense_two_positive_square_root_interval, dense_two_positive_square_root_sum_sign,
     positive_root_sum_sign_from_components, refined_represented_root,
-    represented_affine_coordinate, represented_dense_value_refined, represented_order_to_real,
-    represented_policy_sign, represented_projective_line_intersection, represented_quarter_turns,
-    represented_ratio, represented_roots_strictly_equal, represented_strict_order,
+    represented_affine_coordinate, represented_affine_relation, represented_dense_value_refined,
+    represented_order, represented_order_to_real, represented_policy_sign,
+    represented_projective_line_intersection, represented_quarter_turns, represented_ratio,
     represented_tensor_coordinates, represented_tensor_nested_ratio, represented_tensor_ratio,
     represented_univariate_coordinate, represented_vector_dot_cross,
     same_positive_root_sheet_signs,
@@ -218,10 +218,10 @@ use hypersolve::{
 use hypersolve::{
     AlgebraicRootMobiusTransformStatus, AlgebraicRootRepresentation, AlgebraicRootSquareRootStatus,
     DenseTensorPolynomial, IsolatedRootInterval, OrderedFieldRootIsolationConfig,
-    OrderedFieldRootIsolationStatus, algebraic_root_affine_relation,
-    divide_univariate_polynomial_exact, greatest_common_divisor_univariate_polynomials_exact,
-    isolate_ordered_field_polynomial_roots, project_selected_tensor_fiber_via_tagged_norm,
-    square_root_algebraic_root_representation, transform_algebraic_root_mobius,
+    OrderedFieldRootIsolationStatus, divide_univariate_polynomial_exact,
+    greatest_common_divisor_univariate_polynomials_exact, isolate_ordered_field_polynomial_roots,
+    project_selected_tensor_fiber_via_tagged_norm, square_root_algebraic_root_representation,
+    transform_algebraic_root_mobius,
 };
 use hypersolve::{
     BivariatePolynomial, BivariatePolynomialAxisFactorStatus, BivariatePolynomialComponentStatus,
@@ -10924,9 +10924,12 @@ fn compare_admitted_point_coordinates(
         ),
     ) {
         let coordinate = usize::from(axis == Axis2::Y);
-        if let Some(order) = represented_strict_order(
-            &first_coordinates[coordinate],
-            &second_coordinates[coordinate],
+        if let Some(order) = decided!(
+            optional_predicate(represented_order(
+                &first_coordinates[coordinate],
+                &second_coordinates[coordinate],
+            )),
+            Ok
         ) {
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::record(

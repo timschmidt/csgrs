@@ -58502,6 +58502,103 @@ Local evidence branch `rustdoc-affine-tensor-basis-20261223` at
 `0ef3ec50e43cc467bc960576f316a8421d2a035b` retains `docs/evidence/2026-12-23-affine-tensor-basis`
 (235 files, 1,771,468 bytes, digest `c7411c7ebc2611b410852e1a0057532bd2aaf3231c19883e8fe2c8c8fe777a8c`).
 
+## Frame relation proofs (23 December 2026)
+
+**Scope.** P4, P6, P8–P10, P14, P19–P20 and P35–P37. Reviewed
+the selected-root order and relation queries, their semicircle
+consumers and the full text of
+`crates/hypercurve/src/bezier_offset/cusp_semicircle/frames.rs`.
+The surrounding modules received a partial semantic review.
+
+**Reproduction.** On `d4972ca91`, frame translation returned
+`None` for a refused comparison, prior work exhaustion and a completed
+search without a certificate. The first center coordinate selects
+the sole real root 1/2 of (8t³ − 1)² on [−1, 1]. Comparing with an
+exact half took a shortcut. Comparing with exact zero forced the
+borrowed seven-coefficient row. A separate harness verified that the two
+original radial result blocks were identical and ran the shared
+logic on classified components. It returned
+`Predicate` when the other axis reported `StorageUnavailable`.
+That check isolates error precedence and makes no claim that a
+particular geometric input triggers both failures.
+
+**Solver.** In `crates/hypersolve/src/represented_root.rs`,
+`represented_order` distinguishes invalid local evidence, open
+order and resource failure. The optional projection remains available.
+`represented_affine_relation` replays identical selections, then for
+different selections tries the existing affine candidates before
+strict equality. A missing certificate leaves dependence open.
+Reviewed the narrower candidate query and coefficient contract in
+`crates/hypersolve/src/algebraic.rs`. In
+`crates/hypersolve/tests/represented_roots.rs`, equal selections of
+√2 across degrees two and three establish identity. Other cases cover
+∛2, stale exact witnesses, unresolved zero, denied work and retry.
+`crates/hypersolve/tests/tensor_sign_storage.rs` refuses owned and
+borrowed rows separately and checks the recovered scale and order.
+See `crates/hypersolve/CHANGELOG.md` and the
+[measurements](feature-tradeoffs.md#frame-relation-proofs-23-december-2026).
+
+**Curve consumers.** In `crates/hypercurve/src/bezier_offset.rs`
+the admitted point order stops before another proof after a refusal.
+In `crates/hypercurve/src/bezier_offset/cusp_semicircle/pair_kernel.rs`
+a structural match or separated intervals still avoid elimination
+on admitted frames. The radial comparison depends on a center match.
+Shared-center and translation proofs preserve axis order. Translation
+requires unit scale and rational offsets on both axes. The refused
+row stops both matching and translation. Retry finds no certificate
+and takes one primitive common-scale dispatch. The identical frame
+has zero translation. Reviewed the different-degree success witness
+in `crates/hypercurve/src/bezier_offset/conversion_tests.rs`.
+
+The frame review followed chord normals, selected radial and
+constant frames, rational compactness checks, generic start-point
+recovery and companion field import. A refused source relation stops
+the axis search. Both radial paths now combine the two evaluated
+components with `Classification::zip`. Tests check both orders of
+competing reasons, a single refusal and a successful ordered pair.
+See `crates/hypercurve/CHANGELOG.md`.
+
+**Limits.** A refused proof now stops these callers. This says
+nothing about scalar limb allocation, subsequent tensor construction
+or unrelated optional predicates. For example, the common-source
+pair solver still expects six axis constructions to succeed.
+A failed equality search alone cannot prove geometric inequality.
+
+**Documentation.** Checked 40 rendered passages and 12 expanded
+test descriptions. Matched the test lists to 714 solver library,
+83 represented-root and 47 storage tests. Hypercurve matched
+3,107 tests with all features, 3,017 without defaults and 3,103 on
+WASI. The all-feature hidden inventories included all changed Rust
+sources. Feature selection and separate test compilation account
+for different inventories. Public and private builds, fields and
+links passed. Plain hidden pages lacked descriptions for 202
+compiler Eq checks in Hypersolve, three per integration harness and
+110 in Hypercurve (105 without defaults). Verified generated
+companion indexes and annotated pages separately.
+
+The syntax inventory found 3,070 literal descriptions among 3,102
+declarations in changed files. All 32 exceptions use inner module
+docs. The repository result moved from 99,862 of 101,622 to 99,869
+of 101,629. The same 1,757 module declarations resolve to 1,451
+documented files. Three README inclusions count separately. All
+1,249 block locals have literal docs. Repository semantic review
+remains open.
+
+**Validation.** Formatting, all-feature Hypersolve Clippy on all
+targets, Hypercurve Clippy on library and tests, downstream library
+checks and repository audit checks passed. Before the inlining and
+radial edits, 2,088 all-feature Hypersolve debug tests, 144 Hypercurve
+release integration cases and 673 Hyperpath release tests passed.
+Reran focused solver regressions after inlining. Hypersolve passed
+1,056 release cases, 18 doctests and 156 tests each without defaults
+and on WASI. Hypercurve passed 38 debug cases in each configuration
+and 43 release cases including recursive tangency. That tangency
+case was outside the debug and WASI selections. Full CI was waived.
+
+Local evidence branch `rustdoc-frame-relation-proofs-20261223` at
+`b9768bb8b87a660b611e0674a69de5fcfea104c3` retains `docs/evidence/2026-12-23-frame-relation-proofs`
+(173 files, 1,315,676 bytes, digest `14ec5a0fc4892fd9d3948355c7cf4aa920eadaf9f14d0f2e3000dba51668dfa2`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -58511,9 +58608,12 @@ Review the extra scalar allocations during mixed face partition.
 Review shared plane ownership and reconstruction of prism profiles.
 Follow optional Sturm and GCD results in remaining resultants and
 selected fibers. Hypercurve has migrated its direct selected sign
-calls. Check optional order, equality and parameter proofs next,
-including semicircle frame and center identification and certified
-translation. Hypercurve now consumes the classified tensor basis.
+calls and the frame identification and translation proofs. Check
+remaining optional order, equality and parameter proofs, including
+multivariate parameter relations and recursive field matching.
+Review the six tensor axis constructions in the common-source
+circle pair solver and fallible storage in frame projections.
+Hypercurve now consumes the classified tensor basis.
 Review the separate affine axis substitution, multiplication and
 tensor image failures, including the mixed point vector shortcuts.
 Check Hyperpath arrangement order after a refused proof.

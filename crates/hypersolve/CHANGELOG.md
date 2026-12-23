@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- `represented_order` preserves the reason a strict comparison of
+  selected roots stopped. `represented_affine_relation` can certify
+  identity across different defining equations and distinguishes a
+  missing certificate from a resource refusal.
 - `represented_tensor_coordinates` reports why a shared affine basis
   could not be built. The existing `represented_affine_tensor_basis`
   projects those failures to `None`. Vector dot and cross products

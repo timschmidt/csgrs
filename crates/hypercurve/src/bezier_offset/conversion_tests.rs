@@ -3,6 +3,8 @@
 //! factor panic if construction fails. Individual tests distinguish expected
 //! uncertainty and resource refusals from geometric results.
 
+use hypersolve::{algebraic_root_affine_relation, represented_roots_strictly_equal};
+
 /// A quadratic with weights 1, −1, 1 has a double weight zero at 1/2.
 /// Retain the boundary refusal even when an alternate point evaluator exists.
 #[test]
@@ -35122,9 +35124,10 @@ fn differently_factored_selected_roots_share_frame_axes_and_translation() {
         unit_radial: [one, zero],
         signed_radius: Real::one(),
     };
-    let translation =
-        BezierAlgebraicCuspSemicircle2::represented_certified_frame_translation(&first, &second)
-            .expect("equal differently factored centers must certify translation");
+    let translation = crate::test_support::decided(
+        BezierAlgebraicCuspSemicircle2::represented_certified_frame_translation(&first, &second),
+    )
+    .expect("equal differently factored centers must certify translation");
     assert!(translation.iter().all(|coordinate| {
         compare_reals(coordinate, &Real::zero(), &CurveContext::STRICT)
             == Some(std::cmp::Ordering::Equal)

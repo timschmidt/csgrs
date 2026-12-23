@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Semicircle frame matching, translation and chord coordinate order
+  now propagate work and storage refusals from selected-root proofs
+  before trying another support, axis or solver. A refusal on either
+  radial coordinate takes precedence over an unresolved predicate.
 - Chord, parallel and semicircle calculations preserve work and
   storage failures when identifying shared algebraic coordinates.
   Projective import stops on a refused basis proof before trying
