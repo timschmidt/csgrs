@@ -14,6 +14,43 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Ray face clipping (22 December 2026)
+
+**Keep the checked reservations.** [HyperBREP generator clips](rustdoc-audit.md#ray-face-clipping-22-december-2026)
+survived 144 allocator refusals that aborted the parent. Each warm
+public graph used 40 fewer requests and 1,216 fewer cumulative bytes
+in both policies. Peak live growth stayed at 115,208 bytes forward
+and fell from 99,096 to 99,080 in reverse. Live deltas with the graph
+retained stayed at 57,344 and 57,520 bytes. These numbers cover the
+seam fixture in the admission record.
+
+Ten alternating pairs of six release queries per process on CPU 18
+included fragment counting and drop. The table gives median milliseconds
+per query, parent then revised. Both clients linked tracing support.
+
+| Order and policy | Without allocator probe | With allocator probe |
+| --- | ---: | ---: |
+| Forward STRICT | 41.125 → 41.214 | 45.944 → 46.121 |
+| Forward APPROXIMATE_512 | 41.033 → 41.048 | 45.747 → 45.713 |
+| Reverse STRICT | 40.872 → 40.881 | 45.437 → 45.412 |
+| Reverse APPROXIMATE_512 | 40.791 → 40.887 | 45.549 → 45.346 |
+
+Without the probe, medians rose by 0.02–0.24%. Repeat on an isolated
+host before attributing the difference. Text and total size stayed
+constant for that client. The metered client lost 5,032 text and
+4,120 total bytes. Shipped impact remains unmeasured.
+
+**Tensor follow-up.** The same record includes an independent
+default-feature run without tracing or allocator instrumentation for
+`eabb3a13a` → `87f7d2542`. All six outputs matched in each policy.
+Across eight alternating pairs the median increases in STRICT and
+APPROXIMATE_512 respectively were 0.12% and 0.78% for the sheet,
+1.78% and 1.50% for the bump, 2.74% and 1.90% for the clipped ramp,
+1.11% and 0.94% with a hole, 1.84% and 0.57% for the circle and
+1.21% and 1.88% for the ellipse. The ramp was slower in eight and
+seven pairs. The client lost 5,608 text and 8,200 total bytes.
+Other builds shared the host. Investigate the ramp first.
+
 ### Tensor graph integrals (22 December 2026)
 
 **Keep and revisit latency.** [HyperBREP tensor integration](rustdoc-audit.md#tensor-graph-integrals-22-december-2026)

@@ -4383,7 +4383,8 @@ enum SupportedLineFaceTrim {
 
 /// Intersect both face clips with each ray minimum. Remap each positive segment and
 /// both pcurves to a common line domain. Preserve unavailable and unresolved
-/// clipping. Zero length alone cannot exclude point contacts.
+/// clipping. Zero length alone cannot exclude point contacts. A failed
+/// interval or fragment reservation aborts the complete ray group.
 fn trim_supported_surface_rays(
     first_model: &ArenaModel,
     first_face: FaceId,
@@ -4415,7 +4416,7 @@ fn trim_supported_surface_rays(
             Classification::Decided(trim) => trim,
             Classification::Uncertain(reason) => return Ok(FacePairTrim::Unresolved(reason)),
         };
-        let intervals = match common_line_trim_intervals(&first, &second)? {
+        let intervals = match common_line_trim_intervals(first, second)? {
             Some(intervals) => intervals,
             None => return Ok(FacePairTrim::NotAvailable),
         };
@@ -4428,14 +4429,17 @@ fn trim_supported_surface_rays(
                 retained_ray_pcurve(ray, SurfaceIntersectionOperand::First, &start, &end)?;
             let second_pcurve =
                 retained_ray_pcurve(ray, SurfaceIntersectionOperand::Second, &start, &end)?;
-            fragments.push(SurfaceIntersectionCurve::from_certified_exact_pcurves(
-                Curve3::line(
-                    line.point.clone() + line.direction.clone() * &start,
-                    line.point.clone() + line.direction.clone() * &end,
+            push_geometry(
+                &mut fragments,
+                SurfaceIntersectionCurve::from_certified_exact_pcurves(
+                    Curve3::line(
+                        line.point.clone() + line.direction.clone() * &start,
+                        line.point.clone() + line.direction.clone() * &end,
+                    )?,
+                    first_pcurve,
+                    second_pcurve,
                 )?,
-                first_pcurve,
-                second_pcurve,
-            )?);
+            )?;
         }
     }
     Ok(if fragments.is_empty() {
@@ -4558,10 +4562,11 @@ fn trim_supported_surface_lines(
 /// Intersect finite parameter intervals pairwise, retaining positive lengths and
 /// removing exact duplicate pairs. A single unrestricted side leaves the other clip
 /// unchanged. Two unrestricted sides or any unsupported side give no finite
-/// representation.
+/// representation. Move a single finite clip without copying. Discard
+/// the staged intersection if any comparison or reservation fails.
 fn common_line_trim_intervals(
-    first: &SupportedLineFaceTrim,
-    second: &SupportedLineFaceTrim,
+    first: SupportedLineFaceTrim,
+    second: SupportedLineFaceTrim,
 ) -> Result<Option<Vec<(Real, Real)>>, GeometryError> {
     let intervals = match (first, second) {
         (SupportedLineFaceTrim::Unsupported, _) | (_, SupportedLineFaceTrim::Unsupported) => {
@@ -4572,12 +4577,12 @@ fn common_line_trim_intervals(
         }
         (SupportedLineFaceTrim::Unbounded, SupportedLineFaceTrim::Intervals(intervals))
         | (SupportedLineFaceTrim::Intervals(intervals), SupportedLineFaceTrim::Unbounded) => {
-            intervals.clone()
+            intervals
         }
         (SupportedLineFaceTrim::Intervals(first), SupportedLineFaceTrim::Intervals(second)) => {
             let mut common = Vec::new();
-            for (first_start, first_end) in first {
-                for (second_start, second_end) in second {
+            for (first_start, first_end) in &first {
+                for (second_start, second_end) in &second {
                     let start = exact_max(first_start, second_start)?;
                     let end = exact_min(first_end, second_end)?;
                     if exact_order(&start, &end)? == Ordering::Less {
@@ -4591,7 +4596,10 @@ fn common_line_trim_intervals(
     Ok(Some(intervals))
 }
 
-/// Clip the supporting parameter line of one ray on one operand. The caller imposes
+/// Restrict one supporting UV line to the closed face. Keep all
+/// distinct positive intervals in spatial ray parameters. A selected
+/// end without a scalar view makes the trim unsupported. Propagate
+/// undecided clipping and failed reservations. The caller applies
 /// the ray minimum after intersecting both face clips.
 fn ray_face_trim_intervals(
     model: &ArenaModel,
@@ -4600,44 +4608,24 @@ fn ray_face_trim_intervals(
     operand: SurfaceIntersectionOperand,
 ) -> Result<Classification<SupportedLineFaceTrim>, GeometryError> {
     let pcurve = ray.pcurve(operand);
-    parameter_lines_face_trim_intervals(
-        model,
-        face,
-        vec![(
-            hypercurve::Point2::new(pcurve.origin().x.clone(), pcurve.origin().y.clone()),
-            hypercurve::Point2::new(
-                pcurve.direction().0[0].clone(),
-                pcurve.direction().0[1].clone(),
-            ),
-        )],
-    )
-}
-
-/// Span the trim bounds on each UV line, clip against the closed region and map
-/// represented ends back into spatial line parameters. Keep distinct positive
-/// intervals. Selected-only ranges are unsupported. Preserve geometric
-/// uncertainty and propagate work or storage refusal from path clipping.
-fn parameter_lines_face_trim_intervals(
-    model: &ArenaModel,
-    face: FaceId,
-    parameter_lines: Vec<(hypercurve::Point2, hypercurve::Point2)>,
-) -> Result<Classification<SupportedLineFaceTrim>, GeometryError> {
+    let origin = hypercurve::Point2::new(pcurve.origin().x.clone(), pcurve.origin().y.clone());
+    let direction = hypercurve::Point2::new(
+        pcurve.direction().0[0].clone(),
+        pcurve.direction().0[1].clone(),
+    );
     if face_is_boundaryless(model, face) {
         return Ok(Classification::Decided(SupportedLineFaceTrim::Unbounded));
     }
     let region = planar_face_region(model, face)?;
     let bounds = hypersolve::decided!(crate::error::classified_present(region.bounds())?, Ok);
     let mut intervals = Vec::new();
-    for (origin, direction) in parameter_lines {
-        let Some((span_start, span_end)) =
-            spanning_parameter_line_interval(&origin, &direction, &bounds)?
-        else {
-            continue;
-        };
+    if let Some((span_start, span_end)) =
+        spanning_parameter_line_interval(&origin, &direction, &bounds)?
+    {
         let start = point_on_parameter_line(&origin, &direction, &span_start);
         let end = point_on_parameter_line(&origin, &direction, &span_end);
         let source_line = LineSeg2::try_new(start, end)?;
-        let source = CurvePath2::try_new(vec![source_line.clone().into()])?;
+        let source = CurvePath2::try_new(geometry_vec([source_line.clone().into()])?)?;
         let result = source.trim_inside_region(&region);
         #[cfg(test)]
         let result = crate::error::refusals::Query::LineTrim.inject(result);
@@ -4735,7 +4723,8 @@ fn parameter_on_parameter_line(
 
 /// Append an ordered positive interval unless an equal endpoint pair is already
 /// present. Preserve partially overlapping intervals and propagate undecided
-/// comparisons.
+/// comparisons. A duplicate needs no space. A refused append leaves
+/// earlier intervals intact.
 fn push_unique_line_interval(
     intervals: &mut Vec<(Real, Real)>,
     start: Real,
@@ -4748,8 +4737,7 @@ fn push_unique_line_interval(
             return Ok(());
         }
     }
-    intervals.push((start, end));
-    Ok(())
+    push_geometry(intervals, (start, end))
 }
 
 /// Recover a geometry failure or the last face-witness blocker. Missing reasons and
@@ -5355,9 +5343,11 @@ fn spanning_segment_on_planar_face(
 
 /// Project a coplanar segment, order scalar boundary contacts including ends of
 /// straight overlaps, then lift intervals with interior midpoints. Exclude isolated
-/// points and boundary runs. For nonnative paths reject blocked, overlapping curved
-/// or nonscalar cuts so the caller can try retained charts. Propagate undecided
-/// intersections and membership. Refused cut or fragment storage discards
+/// points and boundary runs. On nonnative paths, incomplete geometric
+/// reports, curved overlaps and nonscalar cuts permit retained charts.
+/// Hypercurve returns resource failures as errors before publishing a
+/// report. Propagate them with both families and the original operation.
+/// Refused cut or fragment storage discards
 /// the entire section, including any already lifted intervals.
 fn trim_segment_to_planar_face(
     model: &ArenaModel,

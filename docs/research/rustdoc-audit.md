@@ -55064,6 +55064,80 @@ Local evidence branch `rustdoc-tensor-graph-integrals-20261222` at
 `a3bdef59619c5f17889c79a3cea91ea9e89dd7c4` retains `docs/evidence/2026-12-22-tensor-graph-integrals`
 (107 files, 4,991,575 bytes, digest `9f0199af1a208d0faf529a42f2b0f0263befb3e5f79190f6ea7b2a139c75414d`).
 
+## Ray face clipping (22 December 2026)
+
+**Scope and failure.** Reviewed ray clipping from
+`SupportedLineFaceTrim` through `push_unique_line_interval` in
+`crates/hyperbrep/src/boolean_kernel.rs`, the nonnative line branch of
+`trim_segment_to_planar_face`, public `intersect_faces` in
+`crates/hyperbrep/src/ownership/boolean.rs` and the five appended
+tests in `crates/hyperbrep/src/boolean_kernel/seam_tests.rs`.
+P1, P4, P6, P8–P11, P15–P20, P30 and P35–P37 apply.
+On `87f7d2542` the interval, common interval and isolated fragment
+tests failed. The clipper allocated a one-line list for every face,
+built an unchecked path and grew interval and fragment arrays without
+handling allocation failure. The single-line path now checks its
+storage, moves the sole finite restriction when possible and checks
+each distinct interval and retained fragment before appending.
+A failed reservation discards the staged answer. A duplicate needs no
+capacity. Two unbounded clips still have no finite representation.
+An absence of positive spans does not decide isolated contacts.
+
+**Geometric witnesses.** At x = 0 the frustum with radius 4 − z,
+0 ≤ z ≤ 3, has two generators with y = ±(4 − z). Each belongs to
+two adjacent quarter faces. Keep all four visits plus two cap cuts.
+A graph-wide refusal already passed on the parent because it could
+stop at another carrier. The private test isolates a ray pair.
+Under STRICT and APPROXIMATE_512, in both orders, the public release
+client certified the graph with 36 candidates, three exact disjoint
+and 14 exact intersection pairs, no unsupported or unresolved trims,
+and six fragments. Both charts mapped exactly to the segment at both
+ends and the midpoint. Revalidation of native inputs reproduced the
+directed generator records. Full recorded dispatch, those records,
+pair counts and native operand bytes matched the parent per run.
+The regression checks exact-rational comparison counts at 1,686 and
+1,707 respectively and certified-real ordering at 2,036 in each order.
+The rotated cutter test also partitioned the frustum.
+
+The line y = 3 crosses the arch y = x(4 − x) at x = 1 and 3.
+At zero refinement work, Hypercurve's `CurveIntersectionContext::result`
+already promotes the resource blocker before returning a report.
+The test checks the original intersection, line and rational Bézier
+families, budget reason, work kind and exact segment on retry.
+Geometric omissions can still permit a retained chart fallback.
+
+**Storage and checks.** A release allocator denied each of 16 path,
+16 interval and four fragment requests per order and policy. All
+144 parent processes aborted. All 144 revised processes returned
+numeric exhaustion and retried successfully with matching directed
+generator records. Nested scalar, solver and curve allocations remain
+outside this check. [Cost and tensor follow-up](feature-tradeoffs.md#ray-face-clipping-22-december-2026)
+record both positive and negative changes.
+
+Passed eight focused tests with all features on host and WASI and
+without defaults on host, 694 library tests, 56 integration tests
+across work budget, face charts, cone atlas, cone continuation,
+closed cones, seam cuts and coplanar cases, and nine doctests.
+All 56 release tests passed across axial cuts, plane contacts,
+selected planar images and tensor graph solids. Workspace formatting
+and HyperBREP all-feature library and test Clippy passed. The owner
+waived full workflows.
+
+Public and private Rustdoc passed with all features and without
+defaults. Checked rendered wording, links, 1,644 fields, 1,209
+private and 404 public derived methods. Verified the separate
+supplement for 61 generated Eq methods and matched all 694 expanded
+unit tests with prose. Of 540 declarations in the three touched
+sources, 530 have literal documentation and ten reference documented
+modules. The repository scan found 99,456 of 101,209 declarations
+and all 1,248 block locals with literal documentation. The remainder
+resolve to 1,750 module references with 1,444 documented targets and
+three README inclusions. Semantic review remains open.
+
+Local evidence branch `rustdoc-ray-face-clipping-20261222` at
+`d4422cc09fe719615679f53994b62bdf0f4b92a1` retains `docs/evidence/2026-12-22-ray-face-clipping`
+(78 files, 4,536,799 bytes, digest `f4023302f77197b808286d6b4c7781e9118f9ed5aa81b0208082411ce8830930`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -55114,9 +55188,11 @@ refusal cases from the subnormal audit. Recheck diagonal line
 costs, short flips and direct corridor recovery.
 Follow storage in sweep sections and prism profile reconstruction.
 Check the bivariate arithmetic and isolated crossing buffers used by
-tensor graph height queries. Profile the measured integral slowdown
-without tracing, especially for short queries. Verify how resource
-blockers reach nonnative line cuts.
+tensor graph height queries. Locate the source of the measured
+tensor slowdown on default builds, especially the clipped ramp.
+Trace unchecked loop, hole and profile arrays in `native_contour_profiles`
+through the coaxial polygon path in `boolean_kernel/revolution.rs`.
+Check contour copies in `CertifiedRevolutionProfile::native_polygons`.
 Check required scalar storage on cold signed integer misses and
 other arithmetic results with fresh owner or limb allocations.
 Keep the [isolated ellipse](#signed-integer-negation-22-december-2026)

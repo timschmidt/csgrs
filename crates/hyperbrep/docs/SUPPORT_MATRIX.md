@@ -1442,6 +1442,12 @@ certificate supplies exact half-volume, conical-plus-planar area, halfspace
 classification, rigid/reflection transforms, untrusted replay, and exclusion
 from the whole-frustum optimization profile.
 
+[Generator ray clipping](../../../docs/research/rustdoc-audit.md#ray-face-clipping-22-december-2026)
+retains each incident face pair and both parameter curves when a generator
+lies on a quarter-face seam. A refused source path, interval or fragment
+buffer ends the query with numeric exhaustion. An empty list of positive
+spans alone cannot exclude isolated contacts.
+
 Geometrically identical ring tori support union, intersection, and difference
 even when their periodic frames use opposite axis directions.
 

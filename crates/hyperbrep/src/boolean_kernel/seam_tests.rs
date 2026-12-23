@@ -1801,3 +1801,223 @@ fn conic_quarter_graph_retry() {
         .unwrap();
     }
 }
+
+/// A frustum cut by x = 0 has generators from radius four to
+/// radius one. Each generator belongs to both adjacent quarter faces.
+/// Preserve both charts and the exact generator ends
+/// after a failed reserve, in either operand order.
+#[test]
+fn ray_clip_retry() {
+    use crate::reservation::with_refused_reservation;
+    let (frustum, solid) = crate::construction::cone_frustum(4.into(), 1.into(), 3.into()).unwrap();
+    let (cut, other) = crate::construction::cuboid(p(0, -5, -1), p(5, 5, 4)).unwrap();
+    for reversed in [false, true] {
+        let run = || {
+            if reversed {
+                intersection_graph(&cut, other, &frustum, solid)
+            } else {
+                intersection_graph(&frustum, solid, &cut, other)
+            }
+        };
+        let graph = run().unwrap();
+        assert_eq!(graph.unsupported_pairs(), 0);
+        assert_eq!(graph.unresolved_trim_pairs(), 0);
+        assert_eq!(graph.trimmed_curve_fragments(), 6);
+        let mut visits = [Vec::new(), Vec::new()];
+        for pair in graph.intersections() {
+            if let FacePairTrim::SurfaceCurveFragments(parts) = pair.trim() {
+                for part in parts {
+                    let line = part.curve();
+                    let a = line
+                        .evaluate_real(line.domain().represented_start().unwrap())
+                        .unwrap();
+                    let b = line
+                        .evaluate_real(line.domain().represented_end().unwrap())
+                        .unwrap();
+                    let side = if a.y < Real::zero() { -1 } else { 1 };
+                    assert!([p(0, 4 * side, 0), p(0, side, 3)].contains(&a), "{a:?}");
+                    assert!([p(0, 4 * side, 0), p(0, side, 3)].contains(&b), "{b:?}");
+                    assert_ne!(a, b);
+                    assert!(part.first_pcurve().materialize().is_ok());
+                    assert!(part.second_pcurve().materialize().is_ok());
+                    let face = if reversed {
+                        pair.second_face()
+                    } else {
+                        pair.first_face()
+                    };
+                    let seen = &mut visits[usize::from(side > 0)];
+                    assert!(!seen.contains(&face));
+                    seen.push(face);
+                }
+            }
+        }
+        assert_eq!(visits.map(|ids| ids.len()), [2, 2]);
+        #[cfg(feature = "dispatch-trace")]
+        for policy in [
+            hypercurve::PredicatePolicy::STRICT,
+            hypercurve::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            use hyperreal::dispatch_trace;
+            dispatch_trace::reset();
+            let measured =
+                hypercurve::evaluate_under(policy, || dispatch_trace::with_recording(run));
+            let counts = dispatch_trace::take_trace();
+            assert_eq!(
+                measured
+                    .certified()
+                    .unwrap()
+                    .unwrap()
+                    .trimmed_curve_fragments(),
+                6
+            );
+            assert_eq!(
+                counts.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                if reversed { 1707 } else { 1686 }
+            );
+            assert_eq!(
+                counts.path_count("hyperlimit", "compare_reals", "certified-real-ordering"),
+                2036
+            );
+        }
+        assert_eq!(
+            geometry_cause(
+                with_refused_reservation::<SurfaceIntersectionCurve, _>(0, run).unwrap_err()
+            ),
+            GeometryError::Numeric(hyperreal::Problem::Exhausted)
+        );
+        assert_eq!(run().unwrap().trimmed_curve_fragments(), 6);
+    }
+}
+
+/// A repeated interval needs no capacity. A distinct interval should
+/// leave earlier entries available for a complete retry after refusal.
+#[test]
+fn ray_interval_growth() {
+    let mut intervals = vec![(Real::zero(), Real::one())];
+    let result = crate::reservation::with_refused_reservation::<(Real, Real), _>(0, || {
+        push_unique_line_interval(&mut intervals, Real::zero(), Real::one()).unwrap();
+        push_unique_line_interval(&mut intervals, 1.into(), 2.into())
+    });
+    assert_eq!(
+        result,
+        Err(GeometryError::Numeric(hyperreal::Problem::Exhausted))
+    );
+    assert_eq!(intervals, [(0.into(), 1.into())]);
+    push_unique_line_interval(&mut intervals, 1.into(), 2.into()).unwrap();
+    assert_eq!(intervals, [(0.into(), 1.into()), (1.into(), 2.into())]);
+}
+
+/// Two finite clips have one common segment. Refusing the result table
+/// cannot prove that their intersection is empty.
+#[test]
+fn ray_common_intervals_retry() {
+    let run = || {
+        let first = SupportedLineFaceTrim::Intervals(vec![(0.into(), 3.into())]);
+        let second = SupportedLineFaceTrim::Intervals(vec![(1.into(), 4.into())]);
+        common_line_trim_intervals(first, second)
+    };
+    assert_eq!(
+        crate::reservation::with_refused_reservation::<(Real, Real), _>(0, run),
+        Err(GeometryError::Numeric(hyperreal::Problem::Exhausted))
+    );
+    assert_eq!(run(), Ok(Some(vec![(1.into(), 3.into())])));
+}
+
+/// The arch y = x(4 − x) meets y = 3 at x = 1 and 3. This cap
+/// has no native line and arc contour.
+#[test]
+fn nonnative_planar_line_cut() {
+    let uv = hypercurve::Point2::from_values;
+    let path = CurvePath2::try_new(vec![
+        LineSeg2::try_new(uv(0, 0), uv(4, 0)).unwrap().into(),
+        hypercurve::QuadraticBezier2::new(uv(4, 0), uv(2, 8), uv(0, 0)).into(),
+    ])
+    .unwrap();
+    let (model, _) = crate::construction::extrude_path(&path, 0.into(), 2.into()).unwrap();
+    let face = model
+        .faces()
+        .find(|(id, _)| {
+            let surface = face_surface(&model, *id);
+            surface.plane_origin().is_some_and(|o| o.z == Real::zero())
+                && surface.plane_directions().is_some_and(|(a, b)| {
+                    a.dot(&Vector3::z()) == Real::zero() && b.dot(&Vector3::z()) == Real::zero()
+                })
+        })
+        .unwrap()
+        .0;
+    assert!(matches!(
+        model.face_contours(face),
+        Err(GeometryError::UnsupportedPcurveContour)
+    ));
+    let run = || trim_segment_to_planar_face(&model, face, &p(-1, 3, 0), &p(5, 3, 0));
+    let mut observed = None;
+    let attempt = crate::OperationContext::strict(crate::WorkBudget::ZERO)
+        .evaluate(|| observed = Some(run()));
+    assert_eq!(
+        attempt.result.unwrap_err().kind(),
+        hypersolve::work_budget::WorkKind::RootRefinement
+    );
+    let Some(Err(GeometryError::PlanarCurve(ExactCurveError::Blocked(blocker)))) = observed else {
+        panic!("missing line/arch work refusal");
+    };
+    assert_eq!(blocker.reason(), UncertaintyReason::BudgetExhausted);
+    assert_eq!(
+        blocker.operation(),
+        hypercurve::CurveOperation2::Intersection
+    );
+    assert_eq!(blocker.family(), Some(hypercurve::CurveFamily2::Line));
+    assert_eq!(
+        blocker.counterpart_family(),
+        Some(hypercurve::CurveFamily2::RationalBezier)
+    );
+    let Classification::Decided(lines) = run().unwrap() else {
+        panic!()
+    };
+    assert_eq!(lines.len(), 1);
+    let line = &lines[0];
+    assert_eq!(
+        line.evaluate_real(line.domain().represented_start().unwrap())
+            .unwrap(),
+        p(1, 3, 0)
+    );
+    assert_eq!(
+        line.evaluate_real(line.domain().represented_end().unwrap())
+            .unwrap(),
+        p(3, 3, 0)
+    );
+}
+
+/// Isolate the trim of one ray pair. A graph-level refusal alone
+/// could hit the storage for an unrelated carrier.
+#[test]
+fn ray_fragment_retry() {
+    use crate::reservation::with_refused_reservation;
+    let (frustum, solid) = crate::construction::cone_frustum(4.into(), 1.into(), 3.into()).unwrap();
+    let (cut, other) = crate::construction::cuboid(p(0, -5, -1), p(5, 5, 4)).unwrap();
+    let graph = intersection_graph(&frustum, solid, &cut, other).unwrap();
+    let (pair, rays) = graph
+        .intersections()
+        .iter()
+        .find_map(|pair| match (pair.relation(), pair.trim()) {
+            (
+                FacePairRelation::Exact(SurfaceSurfaceIntersection::Rays(rays)),
+                FacePairTrim::SurfaceCurveFragments(_),
+            ) => Some((pair, rays)),
+            _ => None,
+        })
+        .unwrap();
+    let run =
+        || trim_supported_surface_rays(&frustum, pair.first_face(), &cut, pair.second_face(), rays);
+    let check = |out: Result<FacePairTrim, GeometryError>| {
+        assert_eq!(
+            out.unwrap_err(),
+            GeometryError::Numeric(hyperreal::Problem::Exhausted)
+        )
+    };
+    check(with_refused_reservation::<SurfaceIntersectionCurve, _>(
+        0, run,
+    ));
+    check(with_refused_reservation::<(Real, Real), _>(0, run));
+    check(with_refused_reservation::<Curve2, _>(0, run));
+    assert!(matches!(run(),Ok(FacePairTrim::SurfaceCurveFragments(parts)) if parts.len()==1));
+}

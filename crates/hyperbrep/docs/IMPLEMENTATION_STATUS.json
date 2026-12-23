@@ -6672,6 +6672,22 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#tensor-graph-integrals-22-december-2026",
       "limits": "The unresolved direction witness exercises the private plane frame. Checked geometry buffers do not bound allocations in scalar arithmetic, bivariate operations or curve intersections."
+    },
+    {
+      "id": "ray-face-clipping",
+      "source_base_revision": "87f7d2542",
+      "properties": ["P1", "P4", "P6", "P8", "P9", "P10", "P11", "P15", "P16", "P17", "P18", "P19", "P20", "P30", "P35", "P36", "P37"],
+      "change": "Check ray path, interval and fragment storage. Move the finite clip when the other side is unrestricted. Keep both generator charts at each seam visit.",
+      "source": "../src/boolean_kernel.rs",
+      "regressions": [
+        "ray_clip_retry",
+        "ray_interval_growth",
+        "ray_common_intervals_retry",
+        "nonnative_planar_line_cut",
+        "ray_fragment_retry"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#ray-face-clipping-22-december-2026",
+      "limits": "Positive spans exclude isolated contacts from curve output. Scalar, solver and nested curve storage have separate allocation paths."
     }
   ],
   "work_packages": [

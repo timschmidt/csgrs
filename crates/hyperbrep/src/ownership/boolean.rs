@@ -250,6 +250,9 @@ impl<'a> FacePairIntersectionRef<'a> {
 /// native span extraction on a conic, preserves the planar blocker
 /// through [`BooleanError::Geometry`]. Geometric uncertainty can
 /// still leave [`FacePairTrim::Unresolved`] on a returned pair.
+/// For a plane crossing a cone, each generator keeps its two face
+/// charts. A refused interval or fragment buffer returns numeric
+/// exhaustion without publishing a partial clip.
 pub fn intersect_faces(
     first: FaceRef<'_>,
     second: FaceRef<'_>,
