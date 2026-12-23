@@ -5,6 +5,17 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypersolve fiber projection storage (2026-12-23)
+
+Handle `AlgebraicFiberProjectionStatus::StorageUnavailable` in exhaustive
+matches. A refused proof row or tensor elimination leaves no projection
+coefficients. Retry with the original relation and selected roots.
+
+For quadratic tensor norms, a refused fiber now reports
+`TensorConstraintResultantStatus::AllocationFailed`. Tensor images
+preserve that report in `failed_elimination` and return
+`AlgebraicTensorImageStatus::StorageUnavailable`.
+
 ## Hypersolve root refinement storage (2026-12-23)
 
 Handle `StorageUnavailable` in exhaustive matches on these Hypersolve types.

@@ -153,3 +153,78 @@ fn bivariate_projection_adapter_preserves_budget_failure_through_degree_continua
         assert_eq!(retry.usage.promotions, 1);
     }
 }
+
+/// With x² = 1/2 the norm of 1 + y⁶ + x is 1/2 + 2y⁶ + y¹².
+/// Refusing the first thirteen-entry product must stop projection and
+/// leave both the relation and the selected source usable for a retry.
+#[test]
+fn dense_projection_preserves_quadratic_norm_storage_refusal() {
+    use super::super::k06_selected_field_bench::refuse_matching_row;
+
+    let sources = [source(2, fraction(2, 3), fraction(3, 4))];
+    let relation = DenseTensorPolynomial::try_new(
+        vec![2, 7],
+        [1, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0]
+            .map(Real::from)
+            .to_vec(),
+    )
+    .unwrap();
+    let project = || selected_dense_last_axis_projection(&relation, &sources).unwrap();
+    assert_eq!(
+        refuse_matching_row::<Real, _>(13, 0, project),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    let retry = crate::test_support::decided(project());
+    assert_eq!(retry.dimensions(), &[13]);
+    assert_equation(
+        retry.coefficients(),
+        &[1, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 2],
+    );
+}
+
+/// An unrelated linear component crosses the isolator of 1/√2 but
+/// misses the selected root. Its box certificate alone cannot prove
+/// incidence at the candidate. Refining the isolator excludes the crossing.
+#[test]
+fn dense_projection_distinguishes_a_box_crossing_from_a_selected_root() {
+    let root = source(2, fraction(2, 3), fraction(3, 4));
+    let candidate = crate::test_support::decided_ok(
+        BezierParameter2::from_algebraic_root_representation_unbounded(
+            &root,
+            &CurveContext::STRICT,
+        ),
+    );
+    let midpoint = ((&root.interval.lower + &root.interval.upper) / Real::from(2)).unwrap();
+    assert!(root.interval.lower < midpoint && midpoint < root.interval.upper);
+    assert_ne!(
+        Real::eval_poly(&root.polynomial_coefficients, &midpoint),
+        Real::zero()
+    );
+    let linear =
+        DenseTensorPolynomial::try_new(vec![2], vec![-midpoint.clone(), Real::one()]).unwrap();
+    let Some(BezierDenseCandidateBoxIncidence2::Root(crossing)) =
+        projected_selected_dense_candidate_box_incidence(&linear, &[], &candidate, 0, 0)
+    else {
+        panic!("the initial box contains the linear zero")
+    };
+    assert!(
+        crossing.candidate.interval.lower < midpoint
+            && midpoint < crossing.candidate.interval.upper
+    );
+    let mut refinement = BezierParameterRefinement2::new(&candidate, &CurveContext::STRICT);
+    let Some(BezierDenseCandidateBoxIncidence2::Disjoint(excluded)) =
+        projected_selected_dense_candidate_box_incidence(
+            &linear,
+            &[],
+            refinement.refine_to(8),
+            0,
+            0,
+        )
+    else {
+        panic!("the refined box excludes the linear zero")
+    };
+    assert!(
+        excluded.candidate.interval.upper < midpoint
+            || excluded.candidate.interval.lower > midpoint
+    );
+}

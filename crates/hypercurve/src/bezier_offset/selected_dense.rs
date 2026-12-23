@@ -6,8 +6,10 @@ use super::*;
 #[cfg(test)]
 mod budget_tests;
 
-/// Eliminates every already-selected source axis and retains the exact
-/// univariate projection on the final axis.
+/// Reduce each selected source modulo its defining polynomial. Drop an
+/// axis proved independent or take its norm. The final univariate can
+/// include conjugate candidates and still needs incidence checks.
+/// A refused resultant row stops projection before another axis or proof.
 pub(super) fn selected_dense_last_axis_projection(
     polynomial: &DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
@@ -58,10 +60,14 @@ pub(super) fn selected_dense_last_axis_projection(
             hypersolve::TensorConstraintResultantStatus::UndecidedCoefficient => {
                 return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
             }
+            hypersolve::TensorConstraintResultantStatus::AllocationFailed => {
+                return Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable,
+                ));
+            }
             hypersolve::TensorConstraintResultantStatus::InvalidAxis
             | hypersolve::TensorConstraintResultantStatus::InvalidConstraint
             | hypersolve::TensorConstraintResultantStatus::DimensionOverflow
-            | hypersolve::TensorConstraintResultantStatus::AllocationFailed
             | hypersolve::TensorConstraintResultantStatus::ResultantError
             | hypersolve::TensorConstraintResultantStatus::InterpolationDivisionFailed => {
                 return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
@@ -84,33 +90,26 @@ pub(super) fn selected_dense_last_axis_projection(
     Ok(Classification::Decided(projection))
 }
 
-/// Certifies that one projected last-axis candidate belongs to the selected
-/// represented source tuple rather than to conjugates introduced by
-/// sequential resultants.
-///
-/// The source defining polynomials occupy their own coordinate axes. On a
-/// refined product isolator they already have opposite signs on their two
-/// corresponding faces. If the authored tensor also has uniform opposite
-/// signs on the candidate's two parameter faces, Poincare--Miranda proves a
-/// common zero in that box. Every box isolates exactly one root on each axis,
-/// so that zero is necessarily the authored tuple. Uniform equal face signs
-/// together with a strictly signed parameter derivative prove that the
-/// conjugate candidate has no authored zero. Multiple/even roots simply
-/// decline both certificates and retain the complete exact sign fallback.
+/// Product of selected source isolators and a target isolator used for
+/// a strict incidence or exclusion proof. Each axis selects one root
+/// of its defining polynomial. The intervals can have positive width.
 #[derive(Clone, Debug)]
 pub(super) struct BezierDenseSelectedCandidateBox2 {
     /// Refined source isolators in tensor-axis order.
     pub(super) sources: Vec<AlgebraicRootRepresentation>,
-    /// Singleton isolator on the last axis, paired with those source roots.
+    /// Selected target and its current isolating interval.
     pub(super) candidate: AlgebraicRootRepresentation,
 }
 
-/// A strict interval proof about the original tensor at the selected tuple.
+/// A strict interval proof about the tensor on a product of isolators.
 #[derive(Clone, Debug)]
 pub(super) enum BezierDenseCandidateBoxIncidence2 {
-    /// The selected point is a zero.
+    /// The tensor vanishes somewhere in the box at the selected sources.
+    /// To identify that zero with the candidate, the caller must know
+    /// every possible target zero in the box is a root of the candidate’s
+    /// isolating polynomial.
     Root(
-        /// Box proving joint incidence.
+        /// Box containing a simultaneous zero.
         BezierDenseSelectedCandidateBox2,
     ),
     /// The projected root fails the original equation at this selection.
@@ -120,11 +119,22 @@ pub(super) enum BezierDenseCandidateBoxIncidence2 {
     ),
 }
 
-/// Try a product-box certificate for an algebraic target root. Refine
-/// the sources `source_lead` steps ahead of a fixed schedule through
-/// at most `min(maximum_steps, 512)` target steps. A signed enclosure
-/// can decide the tuple directly. Return `None` on an inapplicable
-/// input, stalled refinement or insufficient evidence.
+/// Test an algebraic target against the original tensor. Opposite
+/// strict signs on both faces of each source equation and on the
+/// tensor’s target faces give a common zero by Poincaré–Miranda.
+/// A signed enclosure can decide the box directly. Equal nonzero
+/// target face signs and a strictly signed target derivative exclude
+/// a zero by monotonicity.
+///
+/// The system projection enumerates all target zeros. A candidate
+/// isolating one of those roots therefore identifies a common zero
+/// in its box. For a different component, only exclusion transfers
+/// unconditionally. A crossing can occur elsewhere in the interval.
+///
+/// Refine the sources `source_lead` steps ahead of a fixed schedule
+/// through at most `min(maximum_steps, 512)` target steps. Return
+/// `None` on inapplicable input, stalled refinement or insufficient
+/// evidence. The caller must also observe the shared work receipt.
 pub(super) fn projected_selected_dense_candidate_box_incidence(
     polynomial: &DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
@@ -308,7 +318,8 @@ pub(super) struct BezierRepresentedCenterParallelSchedule2 {
 
 /// Eliminates every already-selected source axis into one reusable exact
 /// univariate authority. Isolation domains must not repeat this projection or
-/// its potentially expensive square-free normalization.
+/// its potentially expensive square-free normalization. Checked storage
+/// failure in the tagged norm stops projection before any fallback.
 pub(super) fn selected_dense_last_axis_univariate(
     polynomial: &DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
@@ -380,6 +391,11 @@ pub(super) fn selected_dense_last_axis_univariate(
                         eprintln!("tagged tensor projection end status={:?}", tagged.status);
                     }
                     match tagged.status {
+                        AlgebraicFiberProjectionStatus::StorageUnavailable => {
+                            return Ok(Classification::Uncertain(
+                                UncertaintyReason::StorageUnavailable,
+                            ));
+                        }
                         AlgebraicFiberProjectionStatus::BudgetExhausted => {
                             return Ok(Classification::Uncertain(
                                 UncertaintyReason::BudgetExhausted,
@@ -490,9 +506,8 @@ pub(super) fn isolate_selected_dense_last_axis_univariate(
 
 /// Isolates a square-free rational fiber on a unit-contained subrange.
 ///
-/// The general interval isolator replays Sturm sequences, whose pseudo
-/// remainders grow quadratically with degree; selected offset fibers reach
-/// degree in the hundreds. Square-free Bernstein--Descartes subdivision on
+/// To avoid repeated Sturm counts on high-degree fibers, use
+/// square-free Bernstein–Descartes subdivision on
 /// `[0, 1]` needs only coefficient signs, keeps the original chart, and the
 /// range's own endpoint authorities then decide membership of each root.
 /// Returns `None` when the polynomial is not exactly rational or the range's
@@ -633,8 +648,9 @@ pub(super) fn selected_dense_last_axis_active_degree(
 }
 
 /// Uses a binary64 solve only to locate the at-most-two roots of one selected
-/// quadratic `P + sqrt(Q) R`. Each published parameter is independently
-/// certified as a simple root of the exact projection inside a
+/// quadratic `P + sqrt(Q) R` with target-independent positive Q.
+/// The caller supplies those degree assumptions. Each proposed parameter
+/// must isolate a simple root of the square-free projection inside a
 /// rational interval disjoint from the other guides. A failed certificate
 /// declines the shortcut. The caller must still check the original sheet
 /// and the exact number of distinct roots before using this list.

@@ -317,7 +317,9 @@ pub(crate) fn reserved_row<T>(length: usize) -> Result<Vec<T>, TryReserveError> 
 /// Clear a rational row under one positive scale without trimming its degree.
 /// Only a nonrational representation permits a field fallback. Refusing the
 /// reference table or the integer output is a separate failure.
-fn rational_integer_row(coefficients: &[Real]) -> Result<Option<Vec<BigInt>>, TryReserveError> {
+pub(crate) fn rational_integer_row(
+    coefficients: &[Real],
+) -> Result<Option<Vec<BigInt>>, TryReserveError> {
     let mut values = reserved_row(coefficients.len())?;
     for coefficient in coefficients {
         let Some(value) = coefficient.exact_rational_ref() else {

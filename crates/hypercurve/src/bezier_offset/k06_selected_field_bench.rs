@@ -20,7 +20,7 @@ use std::cell::Cell;
 use std::time::{Duration, Instant};
 
 /// Count allocation traffic on this thread, including failed requests.
-/// Regressions can refuse one checked seven-word row. Other
+/// Regressions can refuse one checked row by layout. Other
 /// requests go to the system. Neither peak live storage nor worker traffic
 /// contributes to the benchmark totals on the calling thread.
 struct CountingAllocator;
@@ -32,8 +32,8 @@ thread_local! {
     static CALLS: Cell<u64> = const { Cell::new(0) };
     /// Sum of requested sizes, counting a resize at its full new size.
     static BYTES: Cell<u64> = const { Cell::new(0) };
-    /// Matching seven-word allocations to skip before refusing one on this thread.
-    static REFUSE_ROW: Cell<Option<usize>> = const { Cell::new(None) };
+    /// Requested layout and matching allocations to skip before a single refusal.
+    static REFUSE_ROW: Cell<Option<(Layout, usize)>> = const { Cell::new(None) };
 }
 
 /// Reject the first seven-entry borrowed rational row of the clipping
@@ -46,13 +46,15 @@ pub(super) fn refuse_comparison_row<T>(query: impl FnOnce() -> T) -> T {
 /// Count only matching layouts on this thread and require the selected
 /// request to occur. Only use when the target allocation is fallible.
 pub(super) fn refuse_seven_word_row<T>(skip: usize, query: impl FnOnce() -> T) -> T {
-    REFUSE_ROW.set(Some(skip));
+    refuse_matching_row::<&hyperreal::Rational, _>(7, skip, query)
+}
+
+/// Reject one fallible allocation matching the array layout on this
+/// thread. Count only matching requests and require the target to occur.
+pub(super) fn refuse_matching_row<T, R>(len: usize, skip: usize, query: impl FnOnce() -> R) -> R {
+    REFUSE_ROW.set(Some((Layout::array::<T>(len).unwrap(), skip)));
     let result = query();
-    assert_eq!(
-        REFUSE_ROW.take(),
-        None,
-        "seven-word row was never requested"
-    );
+    assert_eq!(REFUSE_ROW.take(), None, "checked row was never requested");
     result
 }
 
@@ -69,20 +71,18 @@ unsafe impl GlobalAlloc for CountingAllocator {
     /// the totals. During thread teardown always delegate to the system.
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         count(layout.size());
-        if layout == Layout::new::<[&hyperreal::Rational; 7]>()
-            && REFUSE_ROW
-                .try_with(|armed| match armed.get() {
-                    None => false,
-                    Some(0) => {
-                        armed.set(None);
-                        true
-                    }
-                    Some(n) => {
-                        armed.set(Some(n - 1));
-                        false
-                    }
-                })
-                .unwrap_or(false)
+        if REFUSE_ROW
+            .try_with(|slot| {
+                let Some((target, remaining)) = slot.get() else {
+                    return false;
+                };
+                if layout != target {
+                    return false;
+                }
+                slot.set(remaining.checked_sub(1).map(|n| (target, n)));
+                remaining == 0
+            })
+            .unwrap_or(false)
         {
             return std::ptr::null_mut();
         }

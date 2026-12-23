@@ -447,7 +447,7 @@ fn selected_fiber_without_vertical_content(
 
 /// Project the cusp incidence into the supplied parameter domain and replay each isolated
 /// candidate against the selected cusp. A declined quotient specialization permits the
-/// bounded general resultant. An exhausted projection ends the attempt.
+/// bounded general resultant. Work exhaustion or refused selection storage ends the attempt.
 pub(super) fn algebraic_selected_fiber_parameters_with_incident_ray(
     incidence: &BivariatePolynomial,
     cusp: &BezierAlgebraicParameter2,
@@ -465,6 +465,11 @@ pub(super) fn algebraic_selected_fiber_parameters_with_incident_ray(
     );
     let coefficients = match report.status {
         AlgebraicFiberProjectionStatus::Constructed => report.coefficients,
+        AlgebraicFiberProjectionStatus::StorageUnavailable => {
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable,
+            ));
+        }
         AlgebraicFiberProjectionStatus::BudgetExhausted => {
             return Ok(Classification::Uncertain(
                 UncertaintyReason::BudgetExhausted,
@@ -1181,6 +1186,7 @@ pub(super) fn isolate_polynomial_roots_in_range_envelope(
 /// Project using a quotient matrix bounded by the caller. Return a degenerate projection for
 /// a certified zero norm and isolate finite root candidates in the range otherwise. A source
 /// over the matrix limit declines this path. Large norms use selected-fiber isolation.
+/// Refused selection storage propagates before any attempt to isolate roots.
 pub(super) fn algebraic_selected_quotient_ring_fiber_projection_with_max_degree(
     incidence: &BivariatePolynomial,
     cusp_root: &hypersolve::AlgebraicRootRepresentation,
@@ -1196,6 +1202,11 @@ pub(super) fn algebraic_selected_quotient_ring_fiber_projection_with_max_degree(
     );
     match report.status {
         AlgebraicFiberProjectionStatus::Constructed => {}
+        AlgebraicFiberProjectionStatus::StorageUnavailable => {
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable,
+            ));
+        }
         AlgebraicFiberProjectionStatus::BudgetExhausted => {
             return Ok(Classification::Uncertain(
                 UncertaintyReason::BudgetExhausted,

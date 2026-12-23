@@ -28,7 +28,7 @@ use crate::curve_resultant::{
 use crate::root_isolation::{
     IntervalOwnership, IsolatedRootInterval, IsolatedRootRefinementStatus, RootIsolationConfig,
     SturmError, copy_row, divide_for_proof, polynomial_has_no_distinct_root_in_closed_interval,
-    refine_interval_with_ownership, square_free_for_proof, square_free_part,
+    refine_interval_with_ownership, square_free_for_proof,
 };
 use crate::tensor_resultant::{
     DenseTensorPolynomial, TensorConstraintResultantReport, TensorConstraintResultantStatus,
@@ -89,12 +89,11 @@ fn squared_tag_difference_tensor(rank: usize, tag_axis: usize) -> Option<DenseTe
     }
     // Every nonparticipating axis has dimension one, so row-major storage for
     // (tag - source[0])^2 is the same 3 by 3 grid for every supported rank.
-    let mut dimensions = Vec::new();
-    dimensions.try_reserve_exact(rank).ok()?;
-    dimensions.resize(rank, 1);
+    let mut dimensions = crate::tensor_resultant::unit_extents(rank)?;
     dimensions[0] = 3;
     dimensions[tag_axis] = 3;
-    let mut coefficients = vec![Real::zero(); 9];
+    let mut coefficients = crate::integer_interpolation::reserved_row(9).ok()?;
+    coefficients.resize(9, Real::zero());
     coefficients[2] = Real::one();
     coefficients[4] = Real::from(-2);
     coefficients[6] = Real::one();
@@ -158,7 +157,11 @@ fn primitive_first_parameter_component_from_flat_rows(
 /// A work budget charges one promotion at this entry, one for each tensor-axis
 /// resultant that is needed, and another at the final bivariate quotient norm.
 /// These share the caller's allowance; exhaustion returns `BudgetExhausted`
-/// without partial coefficients.
+/// without partial coefficients. A checked refusal while copying or
+/// square-freeing a constraint, lifting the tag or eliminating a tensor
+/// axis returns [`AlgebraicFiberProjectionStatus::StorageUnavailable`].
+/// Other optional operations, including primitive component extraction,
+/// can still decline without a specific storage diagnosis.
 pub fn project_selected_tensor_fiber_via_tagged_norm(
     relation: &DenseTensorPolynomial,
     source_roots: &[AlgebraicRootRepresentation],
@@ -189,7 +192,7 @@ pub fn project_selected_tensor_fiber_via_tagged_norm(
     }
     let mut constraints: Vec<Vec<Real>> = Vec::new();
     if constraints.try_reserve_exact(source_roots.len()).is_err() {
-        return projection_report(AlgebraicFiberProjectionStatus::Undecided);
+        return projection_report(AlgebraicFiberProjectionStatus::StorageUnavailable);
     }
     for (source_index, source) in source_roots.iter().enumerate() {
         // Conjugate selections commonly share one defining polynomial. Exact
@@ -199,26 +202,33 @@ pub fn project_selected_tensor_fiber_via_tagged_norm(
         if source_index > 0
             && source_roots[0].polynomial_coefficients == source.polynomial_coefficients
         {
-            constraints.push(constraints[0].clone());
+            let Ok(row) = copy_row(&constraints[0]) else {
+                return projection_report(AlgebraicFiberProjectionStatus::StorageUnavailable);
+            };
+            constraints.push(row);
             continue;
         }
-        let Some(constraint) = square_free_part(
-            source.polynomial_coefficients.clone(),
-            PredicatePolicy::STRICT,
-        )
-        .map(compact_exact_coefficients) else {
-            return projection_report(AlgebraicFiberProjectionStatus::UnsupportedCoefficient);
-        };
-        constraints.push(constraint);
+        match copy_row(&source.polynomial_coefficients)
+            .map_err(SturmError::from)
+            .and_then(|row| square_free_for_proof(row, PredicatePolicy::STRICT))
+        {
+            Ok(row) => constraints.push(compact_exact_coefficients(row)),
+            Err(SturmError::StorageUnavailable) => {
+                return projection_report(AlgebraicFiberProjectionStatus::StorageUnavailable);
+            }
+            Err(_) => {
+                return projection_report(AlgebraicFiberProjectionStatus::UnsupportedCoefficient);
+            }
+        }
     }
 
     let source_count = source_roots.len();
     let rank = source_count + 2;
     let Some(lifted_relation) = relation.insert_independent_axis(source_count) else {
-        return projection_report(AlgebraicFiberProjectionStatus::Undecided);
+        return projection_report(AlgebraicFiberProjectionStatus::StorageUnavailable);
     };
     let Some(tag_difference_square) = squared_tag_difference_tensor(rank, source_count) else {
-        return projection_report(AlgebraicFiberProjectionStatus::Undecided);
+        return projection_report(AlgebraicFiberProjectionStatus::StorageUnavailable);
     };
     let Some(mut tagged_relation) = lifted_relation
         .multiply(&lifted_relation)
@@ -250,13 +260,15 @@ pub fn project_selected_tensor_fiber_via_tagged_norm(
                 PredicatePolicy::MAX_REFINEMENT_PRECISION,
             );
             if elimination.status != TensorConstraintResultantStatus::Constructed {
-                return projection_report(
-                    if elimination.status == TensorConstraintResultantStatus::BudgetExhausted {
+                return projection_report(match elimination.status {
+                    TensorConstraintResultantStatus::BudgetExhausted => {
                         AlgebraicFiberProjectionStatus::BudgetExhausted
-                    } else {
-                        AlgebraicFiberProjectionStatus::Undecided
-                    },
-                );
+                    }
+                    TensorConstraintResultantStatus::AllocationFailed => {
+                        AlgebraicFiberProjectionStatus::StorageUnavailable
+                    }
+                    _ => AlgebraicFiberProjectionStatus::Undecided,
+                });
             }
             elimination
                 .resultant
@@ -641,6 +653,8 @@ fn exact_polynomial_divides(polynomial: &[Real], factor: &[Real]) -> bool {
 /// budget is reported through [`AlgebraicTensorImageStatus::BudgetExhausted`].
 /// Refused storage during affine identification stops before eliminating
 /// the affected axis and preserves the count of prior substitutions.
+/// A refused constrained resultant reports storage failure and retains
+/// the failed elimination report without a partial image.
 pub fn represent_algebraic_tensor_image(
     relation: &DenseTensorPolynomial,
     source_roots: &[AlgebraicRootRepresentation],
@@ -880,12 +894,14 @@ pub(crate) fn select_tensor_image(
                     "one tensor-image constrained-axis resultant failed".to_owned()
                 });
                 return AlgebraicTensorImageReport {
-                    status: if elimination.status
-                        == TensorConstraintResultantStatus::BudgetExhausted
-                    {
-                        AlgebraicTensorImageStatus::BudgetExhausted
-                    } else {
-                        AlgebraicTensorImageStatus::EliminationFailed
+                    status: match elimination.status {
+                        TensorConstraintResultantStatus::BudgetExhausted => {
+                            AlgebraicTensorImageStatus::BudgetExhausted
+                        }
+                        TensorConstraintResultantStatus::AllocationFailed => {
+                            AlgebraicTensorImageStatus::StorageUnavailable
+                        }
+                        _ => AlgebraicTensorImageStatus::EliminationFailed,
                     },
                     elimination_count: eliminated_source_count,
                     failed_elimination: Some(elimination),

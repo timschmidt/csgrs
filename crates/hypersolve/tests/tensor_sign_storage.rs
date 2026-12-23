@@ -2038,3 +2038,234 @@ fn tensor_sum_refused_shape_and_coefficients() {
         }
     }
 }
+
+/// A constant in x has norm (1 + y⁶)² modulo x² − 2. Both the
+/// constant and the zero linear fiber need seven slots. Refusing
+/// either must leave no tensor and permit an exact retry.
+#[test]
+fn quadratic_norm_refused_fibers() {
+    use hypersolve::{
+        TensorConstraintResultantStatus, resultant_tensor_polynomial_univariate_constraint,
+    };
+    let polynomial = on_axis(2, 1, ints(&[1, 0, 0, 0, 0, 0, 1]));
+    let constraint = ints(&[-2, 0, 1]);
+    let solve =
+        || resultant_tensor_polynomial_univariate_constraint(&polynomial, &constraint, 0, -64);
+    let failed = [0, 1].map(|skip| refuse_matching_row::<Real, _>(7, skip, solve));
+    for report in &failed {
+        assert!(report.resultant.is_none());
+        assert!(report.resultant_error.is_none());
+        let retry = solve();
+        assert_eq!(retry.status, TensorConstraintResultantStatus::Constructed);
+        assert_eq!(retry.degree_bounds, [12]);
+        let norm = retry.resultant.unwrap();
+        assert_eq!(norm.dimensions(), &[13]);
+        assert_eq!(
+            norm.coefficients(),
+            ints(&[1, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 1])
+        );
+    }
+    assert_eq!(
+        failed.map(|report| report.status),
+        [
+            TensorConstraintResultantStatus::AllocationFailed,
+            TensorConstraintResultantStatus::AllocationFailed
+        ]
+    );
+}
+
+/// A + Bx = 1 + y⁶ + x has norm (1 + y⁶)² − 2. Withhold
+/// normalization, the first product and the final sum. No partial polynomial may escape.
+#[test]
+fn quadratic_norm_refused_products() {
+    use hypersolve::{
+        DenseTensorPolynomial, TensorConstraintResultantStatus,
+        resultant_tensor_polynomial_univariate_constraint,
+    };
+    let relation = DenseTensorPolynomial::try_new(
+        vec![2, 7],
+        ints(&[1, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0]),
+    )
+    .unwrap();
+    let constraint = ints(&[-2, 0, 1]);
+    let solve =
+        || resultant_tensor_polynomial_univariate_constraint(&relation, &constraint, 0, -64);
+    for failed in [
+        refuse_row::<Real, _>(3, solve),
+        refuse_row::<Real, _>(13, solve),
+        refuse_matching_row::<Real, _>(13, 3, solve),
+    ] {
+        assert_eq!(
+            failed.status,
+            TensorConstraintResultantStatus::AllocationFailed
+        );
+        assert!(failed.resultant.is_none());
+        assert!(failed.resultant_error.is_none());
+        let result = solve();
+        assert_eq!(result.status, TensorConstraintResultantStatus::Constructed);
+        assert_eq!(
+            result.resultant.unwrap().coefficients(),
+            ints(&[-1, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 1])
+        );
+    }
+}
+
+/// Select the positive twelfth root of two as y⁶ = √2. The first
+/// thirteen-entry product belongs to the constrained resultant.
+/// Retry must give the original polynomial with one positive selection.
+#[test]
+fn tensor_image_reports_refused_norm() {
+    use hypersolve::{
+        AlgebraicTensorImageStatus, DenseTensorPolynomial, IsolatedRootInterval,
+        TensorConstraintResultantStatus, represent_algebraic_tensor_image,
+    };
+    let sources = [sqrt2()];
+    let relation = DenseTensorPolynomial::try_new(
+        vec![2, 7],
+        ints(&[0, 0, 0, 0, 0, 0, 1, -1, 0, 0, 0, 0, 0, 0]),
+    )
+    .unwrap();
+    let interval = IsolatedRootInterval {
+        lower: Real::one(),
+        upper: Real::from(2),
+        exact_root: None,
+        distinct_root_count: 1,
+    };
+    let solve = || represent_algebraic_tensor_image(&relation, &sources, &interval);
+    let failed = refuse_row::<Real, _>(13, solve);
+    assert_eq!(
+        failed.status,
+        AlgebraicTensorImageStatus::StorageUnavailable
+    );
+    assert_eq!(failed.elimination_count, 0);
+    assert!(failed.representation.is_none());
+    let report = failed.failed_elimination.unwrap();
+    assert_eq!(
+        report.status,
+        TensorConstraintResultantStatus::AllocationFailed
+    );
+    assert_eq!(report.eliminated_axis, 0);
+    assert!(report.resultant.is_none());
+    let retry = solve();
+    assert_eq!(retry.status, AlgebraicTensorImageStatus::Transformed);
+    assert_eq!(retry.elimination_count, 1);
+    let root = retry.representation.unwrap();
+    assert!(root.has_valid_local_evidence());
+    assert_eq!(
+        root.polynomial_coefficients,
+        ints(&[-2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1])
+    );
+    // Refinement may narrow the input isolator. Verify both endpoint
+    // signs independently on the positive, strictly increasing branch.
+    let bracket = root.interval;
+    assert_eq!(bracket.distinct_root_count, 1);
+    assert!(bracket.exact_root.is_none());
+    assert!(interval.lower <= bracket.lower && bracket.upper <= interval.upper);
+    assert!(Real::eval_poly(&root.polynomial_coefficients, &bracket.lower) < Real::zero());
+    assert!(Real::eval_poly(&root.polynomial_coefficients, &bracket.upper) > Real::zero());
+}
+
+/// The tagged relation (y − x)² + (z − x)² at x² = 2 needs a
+/// nine-entry tag grid and a 5 by 5 norm. A refusal at either stage
+/// leaves no coefficients. Retry keeps the selected y = √2.
+#[test]
+fn tagged_norm_reports_refused_rows() {
+    use hypersolve::{
+        AlgebraicFiberProjectionStatus, DenseTensorPolynomial,
+        project_selected_tensor_fiber_via_tagged_norm,
+    };
+    let sources = [sqrt2()];
+    let relation = DenseTensorPolynomial::try_new(vec![2, 2], ints(&[0, 1, -1, 0])).unwrap();
+    let solve = || project_selected_tensor_fiber_via_tagged_norm(&relation, &sources);
+    for slots in [9, 25] {
+        let failed = refuse_row::<Real, _>(slots, solve);
+        assert_eq!(
+            failed.status,
+            AlgebraicFiberProjectionStatus::StorageUnavailable
+        );
+        assert!(failed.coefficients.is_empty());
+        let retry = solve();
+        assert_eq!(retry.status, AlgebraicFiberProjectionStatus::Constructed);
+        assert!(retry.coefficients.iter().any(|c| !c.definitely_zero()));
+        assert_eq!(
+            Real::eval_poly(&retry.coefficients, &Real::from(2).sqrt().unwrap()),
+            Real::zero()
+        );
+    }
+}
+
+/// Six independent axes before y distinguish the seven-word shape,
+/// stride and final degree rows. Refuse each in turn, including the
+/// bounds allocated after the complete coefficient grid.
+#[test]
+fn quadratic_norm_refused_shape_and_degree_rows() {
+    use hypersolve::{
+        TensorConstraintResultantStatus, resultant_tensor_polynomial_univariate_constraint,
+    };
+    let polynomial = on_axis(8, 7, ints(&[1, 0, 0, 0, 0, 0, 1]));
+    let constraint = ints(&[-2, 0, 1]);
+    let solve =
+        || resultant_tensor_polynomial_univariate_constraint(&polynomial, &constraint, 0, -64);
+    for skip in 0..14 {
+        let failed = refuse_matching_row::<usize, _>(7, skip, solve);
+        assert_eq!(
+            failed.status,
+            TensorConstraintResultantStatus::AllocationFailed,
+            "row {skip}"
+        );
+        assert!(failed.resultant.is_none());
+        assert!(failed.resultant_error.is_none());
+        let retry = solve();
+        assert_eq!(retry.status, TensorConstraintResultantStatus::Constructed);
+        assert_eq!(retry.degree_bounds, [0, 0, 0, 0, 0, 0, 12]);
+        let norm = retry.resultant.unwrap();
+        assert_eq!(norm.dimensions(), &[1, 1, 1, 1, 1, 1, 13]);
+        assert_eq!(
+            norm.coefficients(),
+            ints(&[1, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 1])
+        );
+    }
+}
+
+/// The diagonal y = x at (x³ − 2)² = 0 needs a uniqueness proof even
+/// after structural validation. Refuse Bernstein and square-free rows and verify
+/// the full degree-six norm, including the repeated factor, on retry.
+#[test]
+fn bivariate_projection_refused_replay() {
+    use hypersolve::algebraic_fiber::{
+        AlgebraicFiberProjectionStatus, project_bivariate_fiber_at_algebraic_parameter,
+    };
+    use hypersolve::{BivariatePolynomial, CurveResultantParameter};
+    let p = [4, 0, 0, -4, 0, 0, 1];
+    let value = support::root(&p, Real::from(-1), Real::from(2));
+    let relation = BivariatePolynomial::new(vec![ints(&[0, -1]), ints(&[1])]);
+    let project = || {
+        project_bivariate_fiber_at_algebraic_parameter(
+            &relation,
+            CurveResultantParameter::First,
+            &value,
+            6,
+        )
+    };
+    for failed in [
+        refuse_row::<&hyperreal::Rational, _>(7, project),
+        refuse_row::<num::BigInt, _>(7, project),
+        refuse_row::<num::BigInt, _>(3, project),
+        refuse_matching_row::<num::BigInt, _>(7, 1, project),
+        refuse_row::<Real, _>(7, project),
+    ] {
+        assert_eq!(
+            failed.status,
+            AlgebraicFiberProjectionStatus::StorageUnavailable
+        );
+        assert!(failed.coefficients.is_empty());
+    }
+    let retry = project();
+    assert_eq!(retry.status, AlgebraicFiberProjectionStatus::Constructed);
+    assert_eq!(retry.coefficients.len(), 7);
+    let leading = &retry.coefficients[6];
+    assert_ne!(leading, &Real::zero());
+    for (actual, expected) in retry.coefficients.iter().zip(ints(&p)) {
+        assert_eq!(actual, &(leading * expected));
+    }
+}

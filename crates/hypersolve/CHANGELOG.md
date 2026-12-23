@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Quadratic tensor norms distinguish refused rows from dimension
+  overflow. Tensor images retain the failing report. Handle the new
+  `AlgebraicFiberProjectionStatus::StorageUnavailable` in exhaustive
+  matches on fiber projections.
 - Dense tensor scaling, addition and subtraction return `None` if
   shape or coefficient storage is refused, including zero and unit
   scales and sums with different extents.

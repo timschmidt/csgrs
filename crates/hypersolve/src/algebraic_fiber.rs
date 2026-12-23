@@ -742,6 +742,9 @@ pub enum AlgebraicFiberProjectionStatus {
     Undecided,
     /// The enclosing operation declined this algebraic projection.
     BudgetExhausted,
+    /// A checked proof or tensor row could not be reserved. No
+    /// coefficients are published. The original inputs remain reusable.
+    StorageUnavailable,
 }
 
 /// Projection polynomial over the input coefficient domain for one algebraic fiber.
@@ -3552,7 +3555,9 @@ fn algebraic_fiber_polynomial_image_error_report(
 /// and multiplicities up to a nonzero constant scale.
 /// Admission always replays the retained payload under the strict policy.
 /// The projection charges one promotion. A denied promotion or exhausted norm
-/// construction returns `BudgetExhausted` with no coefficients.
+/// construction returns `BudgetExhausted` with no coefficients. Refused
+/// storage while replaying the retained selection returns `StorageUnavailable`
+/// before degree checks or determinant construction.
 pub fn project_bivariate_fiber_at_algebraic_parameter(
     polynomial: &BivariatePolynomial,
     retained_parameter: CurveResultantParameter,
@@ -3572,6 +3577,10 @@ pub fn project_bivariate_fiber_at_algebraic_parameter(
         return AlgebraicFiberProjectionReport {
             status: match error {
                 LocalFieldError::InvalidEvidence => AlgebraicFiberProjectionStatus::InvalidEvidence,
+                LocalFieldError::StorageUnavailable => {
+                    AlgebraicFiberProjectionStatus::StorageUnavailable
+                }
+                LocalFieldError::BudgetExhausted => AlgebraicFiberProjectionStatus::BudgetExhausted,
                 _ => AlgebraicFiberProjectionStatus::Undecided,
             },
             coefficients: Vec::new(),
@@ -4864,7 +4873,8 @@ struct LocalAlgebraicField {
 }
 
 /// Admit a replayed point witness or prove membership of an uncached singleton or uniqueness
-/// in a proper half-open interval under STRICT. Distinguish a false selection from an undecided proof.
+/// in a proper half-open interval under STRICT. Retain a checked uniqueness
+/// row refusal separately from invalid evidence and an undecided proof.
 fn replay_local_algebraic_field_selection(
     root: &AlgebraicRootRepresentation,
 ) -> Result<(), LocalFieldError> {
@@ -4901,13 +4911,19 @@ fn replay_local_algebraic_field_selection(
         )
         .value()
         .map(|sign| sign == Ordering::Equal),
-        Ordering::Less => crate::root_isolation::polynomial_has_one_distinct_root_with_ownership(
-            &root.polynomial_coefficients,
-            &root.interval.lower,
-            &root.interval.upper,
-            PredicatePolicy::STRICT,
-            false,
-            true,
+        Ordering::Less => Some(
+            crate::root_isolation::prove_one_owned_root(
+                &root.polynomial_coefficients,
+                &root.interval.lower,
+                &root.interval.upper,
+                PredicatePolicy::STRICT,
+                false,
+                true,
+            )
+            .map_err(|error| match error {
+                SturmError::StorageUnavailable => LocalFieldError::StorageUnavailable,
+                _ => LocalFieldError::Undecided,
+            })?,
         ),
         Ordering::Greater => Some(false),
     };

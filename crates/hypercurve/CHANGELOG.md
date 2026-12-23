@@ -2,6 +2,8 @@
 
 ## [0.4.0] - Unreleased
 
+- Dense selected projections and fiber queries preserve reported
+  storage failures before attempting alternative proofs.
 - Represented circle intersections report refused shared frame
   tensors, constant tensors and contact lists as storage failures.
 - Semicircle frame matching, translation and chord coordinate order

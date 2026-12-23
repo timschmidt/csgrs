@@ -315,12 +315,6 @@ impl DenseTensorPolynomial {
         if self.dimensions.len() != other.dimensions.len() {
             return None;
         }
-        let dimensions = self
-            .dimensions
-            .iter()
-            .zip(&other.dimensions)
-            .map(|(left, right)| left.checked_add(*right)?.checked_sub(1))
-            .collect::<Option<Vec<_>>>()?;
         // Scalar shortcuts produce the same coefficients as convolution and
         // answer to the same coefficient bit limit.
         if self.coefficients.len() == 1 {
@@ -332,6 +326,10 @@ impl DenseTensorPolynomial {
             return self
                 .scale(&other.coefficients[0])?
                 .within_coefficient_bit_limit();
+        }
+        let mut dimensions = reserved_row(self.dimensions.len()).ok()?;
+        for (left, right) in self.dimensions.iter().zip(&other.dimensions) {
+            dimensions.push((left - 1).checked_add(*right)?);
         }
         let target_strides = row_major_strides(&dimensions)?;
         let left_terms = embedded_nonzero_terms(self, &target_strides)?;
@@ -393,14 +391,20 @@ impl DenseTensorPolynomial {
     /// this is an allocation-only shape lift. It is useful when an exact
     /// elimination construction needs to add a retained tag or image
     /// variable without rebuilding the authored polynomial coefficient by
-    /// coefficient.
+    /// coefficient. An insertion position past the rank or a refused
+    /// shape or coefficient row returns `None`.
     pub fn insert_independent_axis(&self, axis: usize) -> Option<Self> {
         if axis > self.dimensions.len() {
             return None;
         }
-        let mut dimensions = self.dimensions.clone();
-        dimensions.insert(axis, 1);
-        Self::try_new(dimensions, self.coefficients.clone())
+        let mut dimensions = reserved_row(self.dimensions.len() + 1).ok()?;
+        dimensions.extend_from_slice(&self.dimensions[..axis]);
+        dimensions.push(1);
+        dimensions.extend_from_slice(&self.dimensions[axis..]);
+        Self::try_new(
+            dimensions,
+            crate::root_isolation::copy_row(&self.coefficients).ok()?,
+        )
     }
 
     /// Substitutes one tensor variable for another equal selected variable.
@@ -752,8 +756,13 @@ pub struct TensorConstraintResultantReport {
 /// scales the result by that scalar raised to the source constraint degree,
 /// including when a sampled fiber drops degree.
 /// The output axis order is the input order with `eliminated_axis` removed.
-/// Degree growth is not artificially capped; impossible host dimensions and
-/// failed reservations are reported explicitly.
+/// For a quadratic constraint and an input of degree at most one on the
+/// eliminated axis, use the two coefficient fibers directly. The compact
+/// output shape is checked before convolution. An extent product outside
+/// `usize` gives [`TensorConstraintResultantStatus::DimensionOverflow`].
+/// A refused fiber or product row gives [`TensorConstraintResultantStatus::AllocationFailed`].
+/// Scalar internals, diagnostics and the general interpolation path can
+/// still allocate independently.
 /// A work budget charges one promotion before constraint normalization or
 /// elimination. A denied attempt returns no resultant tensor.
 pub fn resultant_tensor_polynomial_univariate_constraint(
@@ -795,9 +804,19 @@ pub fn resultant_tensor_polynomial_univariate_constraint(
     {
         return exhausted(error);
     }
+    let unavailable = || {
+        report(
+            TensorConstraintResultantStatus::AllocationFailed,
+            Vec::new(),
+            None,
+            None,
+            None,
+        )
+    };
     let constraint = match normalized_constraint(constraint, min_precision) {
-        Ok(Some(constraint)) => constraint,
-        Ok(None) => {
+        Ok(constraint) => constraint,
+        Err(TensorConstraintResultantStatus::AllocationFailed) => return unavailable(),
+        Err(TensorConstraintResultantStatus::InvalidConstraint) => {
             return report(
                 TensorConstraintResultantStatus::InvalidConstraint,
                 Vec::new(),
@@ -806,9 +825,9 @@ pub fn resultant_tensor_polynomial_univariate_constraint(
                 Some("tensor resultant requires a nonconstant constraint".to_owned()),
             );
         }
-        Err(()) => {
+        Err(status) => {
             return report(
-                TensorConstraintResultantStatus::UndecidedCoefficient,
+                status,
                 Vec::new(),
                 None,
                 None,
@@ -817,9 +836,6 @@ pub fn resultant_tensor_polynomial_univariate_constraint(
         }
     };
     let constraint_degree = constraint.len() - 1;
-    let retained_axes = (0..polynomial.dimensions.len())
-        .filter(|axis| *axis != eliminated_axis)
-        .collect::<Vec<_>>();
 
     // A tensor nominally linear in the eliminated variable has a closed-form
     // norm for a quadratic source constraint. For
@@ -831,43 +847,27 @@ pub fn resultant_tensor_polynomial_univariate_constraint(
     // coefficient before selecting this path would create a predicate hole
     // precisely at quotient-ring degree drops.
     if polynomial.dimensions[eliminated_axis] <= 2 && constraint_degree == 2 {
+        // Both slices are bounded by the validated input. Each power
+        // exists when requested, so a missing slice means refused storage.
         let Some(a) = tensor_axis_coefficient(polynomial, eliminated_axis, 0) else {
+            return unavailable();
+        };
+        let Some(b) = (if polynomial.dimensions[eliminated_axis] == 2 {
+            tensor_axis_coefficient(polynomial, eliminated_axis, 1)
+        } else {
+            a.scale(&Real::zero())
+        }) else {
+            return unavailable();
+        };
+        if !quadratic_norm_fits(&a.dimensions, &b.dimensions) {
             return report(
                 TensorConstraintResultantStatus::DimensionOverflow,
                 Vec::new(),
                 None,
                 None,
-                Some("linear tensor-resultant constant fiber exceeded its shape budget".to_owned()),
+                Some("quadratic norm dimensions overflow the host index".to_owned()),
             );
-        };
-        let b = if polynomial.dimensions[eliminated_axis] == 2 {
-            let Some(b) = tensor_axis_coefficient(polynomial, eliminated_axis, 1) else {
-                return report(
-                    TensorConstraintResultantStatus::DimensionOverflow,
-                    Vec::new(),
-                    None,
-                    None,
-                    Some(
-                        "linear tensor-resultant coefficient fiber exceeded its shape budget"
-                            .to_owned(),
-                    ),
-                );
-            };
-            b
-        } else {
-            let Some(zero) = a.scale(&Real::zero()) else {
-                return report(
-                    TensorConstraintResultantStatus::DimensionOverflow,
-                    Vec::new(),
-                    None,
-                    None,
-                    Some(
-                        "constant tensor-resultant zero fiber exceeded its shape budget".to_owned(),
-                    ),
-                );
-            };
-            zero
-        };
+        }
         let Some(resultant) = a
             .multiply(&a)
             .and_then(|a_squared| a_squared.scale(&constraint[2]))
@@ -885,22 +885,16 @@ pub fn resultant_tensor_polynomial_univariate_constraint(
             if let Some(error) = crate::work_budget::exhaustion() {
                 return exhausted(error);
             }
-            return report(
-                TensorConstraintResultantStatus::DimensionOverflow,
-                Vec::new(),
-                None,
-                None,
-                Some("closed-form linear tensor resultant exceeded its shape budget".to_owned()),
-            );
+            return unavailable();
         };
-        let degree_bounds = retained_axes
-            .iter()
-            .map(|axis| {
-                polynomial.dimensions[*axis]
-                    .saturating_sub(1)
-                    .saturating_mul(2)
-            })
-            .collect::<Vec<_>>();
+        let Ok(mut degree_bounds) = reserved_row(polynomial.dimensions.len() - 1) else {
+            return unavailable();
+        };
+        for (axis, extent) in polynomial.dimensions.iter().enumerate() {
+            if axis != eliminated_axis {
+                degree_bounds.push((extent - 1).saturating_mul(2));
+            }
+        }
         // The product fits the conservative bound even when compacted fibers have smaller extents.
         // Callers may immediately reduce still-selected axes in their
         // quotient rings, so forcing zero decisions here adds no authority.
@@ -912,6 +906,10 @@ pub fn resultant_tensor_polynomial_univariate_constraint(
             None,
         );
     }
+    let Ok(mut retained_axes) = reserved_row(polynomial.dimensions.len() - 1) else {
+        return unavailable();
+    };
+    retained_axes.extend((0..polynomial.dimensions.len()).filter(|axis| *axis != eliminated_axis));
     let degrees = match certified_tensor_degrees(polynomial, min_precision) {
         Ok(Some(degrees)) => degrees,
         Ok(None) => {
@@ -1136,23 +1134,38 @@ pub fn resultant_tensor_polynomial_univariate_constraint(
     )
 }
 
-/// Certify the actual degree and divide the retained coefficients by their nonzero leading term. Empty and constant inputs have no admissible constraint.
-fn normalized_constraint(constraint: &[Real], min_precision: i32) -> Result<Option<Vec<Real>>, ()> {
-    let constraint = trim_trailing_zeroes(constraint.to_vec(), min_precision)?;
-    if constraint.len() <= 1 {
-        return Ok(None);
+/// A² and B² occupy extents 2a − 1 and 2b − 1. Their padded sum
+/// bounds every intermediate, including AB. Both slices have the same
+/// retained axes and strictly positive extents. The scalar shape fits.
+fn quadratic_norm_fits(a: &[usize], b: &[usize]) -> bool {
+    a.iter()
+        .zip(b)
+        .try_fold(1_usize, |count, (&x, &y)| {
+            let extent = x.max(y);
+            count.checked_mul((extent - 1).checked_add(extent)?)
+        })
+        .is_some()
+}
+
+/// Certify the degree before reserving the monic row. Skip all certified
+/// trailing zeros. Distinguish a constant or empty constraint from an
+/// unresolved degree or reciprocal and a refused coefficient buffer.
+fn normalized_constraint(
+    constraint: &[Real],
+    min_precision: i32,
+) -> Result<Vec<Real>, TensorConstraintResultantStatus> {
+    use TensorConstraintResultantStatus as Status;
+    let row =
+        certified_prefix(constraint, min_precision).map_err(|()| Status::UndecidedCoefficient)?;
+    if row.len() <= 1 {
+        return Err(Status::InvalidConstraint);
     }
-    let leading = constraint
-        .last()
-        .expect("a nonconstant constraint retains its leading coefficient");
-    let reciprocal =
-        crate::policy_division::reciprocal_after_certified_nonzero(leading).map_err(|_| ())?;
-    Ok(Some(
-        constraint
-            .iter()
-            .map(|coefficient| coefficient * &reciprocal)
-            .collect(),
-    ))
+    let leading = &row[row.len() - 1];
+    let reciprocal = crate::policy_division::reciprocal_after_certified_nonzero(leading)
+        .map_err(|_| Status::UndecidedCoefficient)?;
+    let mut normalized = reserved_row(row.len()).map_err(|_| Status::AllocationFailed)?;
+    normalized.extend(row.iter().map(|coefficient| coefficient * &reciprocal));
+    Ok(normalized)
 }
 
 /// Keep rational payloads and replace other coefficients by a compact exact tower or rational normal form when available.
@@ -1197,33 +1210,27 @@ fn tensor_axis_coefficient(
     if axis >= polynomial.dimensions.len() || power >= polynomial.dimensions[axis] {
         return None;
     }
-    let mut dimensions = polynomial.dimensions.clone();
+    let mut dimensions = polynomial.copy_dimensions()?;
     dimensions.remove(axis);
     let count = checked_coefficient_count(&dimensions)?;
-    let mut source = vec![0; polynomial.dimensions.len()];
+    let mut source = reserved_row(polynomial.dimensions.len()).ok()?;
+    source.resize(polynomial.dimensions.len(), 0);
     source[axis] = power;
-    let mut structural_degrees = None;
+    let mut compact_dimensions = unit_extents(dimensions.len())?;
+    let mut nonzero = false;
     for _ in 0..count {
-        let coefficient = polynomial.coefficient(&source)?;
-        if !coefficient
-            .exact_rational_ref()
-            .is_some_and(|value| value.is_zero())
-        {
-            let degrees = structural_degrees.get_or_insert_with(|| vec![0; dimensions.len()]);
-            for (retained_axis, degree) in degrees.iter_mut().enumerate() {
+        if !stored_rational_zero(polynomial.coefficient(&source)?) {
+            nonzero = true;
+            for (retained_axis, extent) in compact_dimensions.iter_mut().enumerate() {
                 let source_axis = retained_axis + usize::from(retained_axis >= axis);
-                *degree = (*degree).max(source[source_axis]);
+                *extent = (*extent).max(source[source_axis] + 1);
             }
         }
         advance_retained_tensor_exponents(&mut source, &dimensions, axis);
     }
-    let Some(structural_degrees) = structural_degrees else {
-        return DenseTensorPolynomial::try_new(vec![1; dimensions.len()], vec![Real::zero()]);
-    };
-    let compact_dimensions = structural_degrees
-        .into_iter()
-        .map(|degree| degree + 1)
-        .collect::<Vec<_>>();
+    if !nonzero {
+        return DenseTensorPolynomial::zero(compact_dimensions);
+    }
     let compact_count = checked_coefficient_count(&compact_dimensions)?;
     let mut coefficients = Vec::new();
     coefficients.try_reserve_exact(compact_count).ok()?;
@@ -1486,39 +1493,45 @@ fn multiply_by_linear_factor(polynomial: Vec<Real>, constant: Real) -> Vec<Real>
 
 /// Trim only certified zeros above the leading term, using strict fallback after bounded refinement. Represent a zero input by one zero coefficient.
 #[inline]
-fn trim_trailing_zeroes(coefficients: Vec<Real>, min_precision: i32) -> Result<Vec<Real>, ()> {
+fn trim_trailing_zeroes(mut coefficients: Vec<Real>, min_precision: i32) -> Result<Vec<Real>, ()> {
+    let length = certified_prefix(&coefficients, min_precision)?.len();
+    coefficients.truncate(length);
+    if length == 0 {
+        coefficients.push(Real::zero());
+    }
+    Ok(coefficients)
+}
+
+/// Borrow through the last certified nonzero coefficient. An empty
+/// prefix represents zero. Stop if strict refinement cannot decide the degree.
+fn certified_prefix(coefficients: &[Real], min_precision: i32) -> Result<&[Real], ()> {
     for (index, coefficient) in coefficients.iter().enumerate().rev() {
         match coefficient.certified_sign_until(min_precision) {
             CertifiedRealSign::Known {
                 sign: RealSign::Zero,
                 ..
             } => {}
-            CertifiedRealSign::Known { .. } => return Ok(coefficients[..=index].to_vec()),
+            CertifiedRealSign::Known { .. } => return Ok(&coefficients[..=index]),
             CertifiedRealSign::Unknown { .. } => {
-                return trim_trailing_zeroes_strict_fallback(&coefficients, index, min_precision);
+                return strict_prefix(&coefficients[..=index], min_precision);
             }
         }
     }
-    Ok(vec![Real::zero()])
+    Ok(&[])
 }
 
-/// Resume the high-to-low degree scan at the first unresolved coefficient using the strict decision cascade.
+/// Resume at the unresolved term under the strict policy. Return the
+/// nonzero prefix, an empty slice for zero or an error for an undecided sign.
 #[cold]
-fn trim_trailing_zeroes_strict_fallback(
-    coefficients: &[Real],
-    start: usize,
-    min_precision: i32,
-) -> Result<Vec<Real>, ()> {
-    for (index, coefficient) in coefficients[..=start].iter().enumerate().rev() {
+fn strict_prefix(coefficients: &[Real], min_precision: i32) -> Result<&[Real], ()> {
+    for (index, coefficient) in coefficients.iter().enumerate().rev() {
         match crate::policy_division::strict_sign_after_refinement(coefficient, min_precision) {
             Some(RealSign::Zero) => {}
-            Some(RealSign::Negative | RealSign::Positive) => {
-                return Ok(coefficients[..=index].to_vec());
-            }
+            Some(RealSign::Negative | RealSign::Positive) => return Ok(&coefficients[..=index]),
             None => return Err(()),
         }
     }
-    Ok(vec![Real::zero()])
+    Ok(&[])
 }
 
 /// Failure certifying or materializing the compact retained tensor.
@@ -1584,6 +1597,17 @@ mod tests {
         square_free_part,
     };
     use hyperlimit::PredicatePolicy;
+
+    /// The padded cross-axis shape can overflow even when each slice
+    /// fits. Exercise the arithmetic boundary without a huge allocation.
+    #[test]
+    fn quadratic_norm_checks_the_full_padded_shape() {
+        assert!(quadratic_norm_fits(&[], &[]));
+        assert!(quadratic_norm_fits(&[usize::MAX / 2 + 1], &[1]));
+        assert!(!quadratic_norm_fits(&[1], &[usize::MAX / 2 + 2]));
+        let wide = 1_usize << (usize::BITS / 2);
+        assert!(!quadratic_norm_fits(&[wide, 1], &[1, wide]));
+    }
 
     /// Embed a signed fixture integer in the exact coefficient ring.
     fn real(value: i64) -> Real {

@@ -2854,9 +2854,9 @@ pub(crate) fn polynomial_has_one_distinct_root_with_ownership(
     .ok()
 }
 
-/// Preserve checked GCD and Sturm failures for selected-root consumers.
+/// Preserve checked Bernstein, GCD and Sturm row failures for selected-root consumers.
 /// The optional Bernstein enclosure remains an independent sufficient proof.
-fn prove_one_owned_root(
+pub(crate) fn prove_one_owned_root(
     polynomial: &[Real],
     lower: &Real,
     upper: &Real,
@@ -2925,7 +2925,8 @@ fn prove_one_owned_root(
         upper_value,
         Some((lower_sign, upper_sign)),
         policy,
-    ) else {
+    )?
+    else {
         return sturm_has_one(polynomial);
     };
     if variations == 0 && root_at_lower && root_at_upper && endpoint_roots == 1 {
@@ -2968,7 +2969,7 @@ fn prove_one_owned_root(
             Real::eval_poly(&square_free, upper),
             None,
             policy,
-        )
+        )?
     {
         let root_count = variations
             .checked_add(endpoint_roots)
@@ -3331,7 +3332,39 @@ where
 /// interior roots. Larger counts bound roots with multiplicity. Reuse supplied
 /// endpoint signs for the linear and quadratic formulas. An undecided control
 /// comparison can leave the variation unknown even when the root count is decidable.
+/// A checked rational row refusal stops the proof before Sturm fallback.
 fn polynomial_interval_bernstein_variations(
+    polynomial: &[Real],
+    lower: &Real,
+    upper: &Real,
+    lower_value: Real,
+    upper_value: Real,
+    endpoint_signs: Option<(Ordering, Ordering)>,
+    policy: PredicatePolicy,
+) -> Result<Option<usize>, SturmError> {
+    if matches!(polynomial, [_, _] | [_, _, _]) {
+        return Ok(low_degree_bernstein_variations(
+            polynomial,
+            lower,
+            upper,
+            lower_value,
+            upper_value,
+            endpoint_signs,
+            policy,
+        ));
+    }
+    if let Some(count) =
+        exact_rational_polynomial_interval_bernstein_variations(polynomial, lower, upper)?
+    {
+        return Ok(Some(count));
+    }
+    Ok(power_to_bernstein_on_interval(polynomial, lower, upper)
+        .and_then(|controls| sign_variations_for_coefficients(&controls, policy)))
+}
+
+/// Reuse the endpoint signs of a linear or quadratic polynomial, computing
+/// only the middle control for a quadratic. Unresolved signs decline the bound.
+fn low_degree_bernstein_variations(
     polynomial: &[Real],
     lower: &Real,
     upper: &Real,
@@ -3369,15 +3402,7 @@ fn polynomial_interval_bernstein_variations(
             upper_sign,
         ]));
     }
-    if let Some(variations) =
-        exact_rational_polynomial_interval_bernstein_variations(polynomial, lower, upper)
-    {
-        return Some(variations);
-    }
-    sign_variations_for_coefficients(
-        &power_to_bernstein_on_interval(polynomial, lower, upper)?,
-        policy,
-    )
+    None
 }
 
 /// Count changes between successive nonzero signs, skipping any intervening zeros.
@@ -3400,34 +3425,40 @@ fn sign_variations_for_orderings(signs: &[Ordering]) -> usize {
 /// `Real` path after clearing every positive denominator once. Resultants and
 /// isolator endpoints are exact rationals, so this fraction-free path avoids a
 /// rational reduction after every intermediate multiply and add.
+/// Return no bound for unsupported input. The borrowed coefficients,
+/// integer rows and shifted powers reserve their slots fallibly. Integer
+/// magnitudes and arithmetic still have independent allocation costs.
 fn exact_rational_polynomial_interval_bernstein_variations(
     polynomial: &[Real],
     lower: &Real,
     upper: &Real,
-) -> Option<usize> {
-    let rationals = polynomial
-        .iter()
-        .map(Real::exact_rational_ref)
-        .collect::<Option<Vec<_>>>()?;
-    let coefficients = HyperRational::primitive_bigint_ratio(&rationals);
+) -> Result<Option<usize>, SturmError> {
+    let Some(coefficients) = crate::integer_interpolation::rational_integer_row(polynomial)? else {
+        return Ok(None);
+    };
+    let (Some(lower), Some(upper), Some(leading)) = (
+        lower.exact_rational_ref(),
+        upper.exact_rational_ref(),
+        coefficients.last(),
+    ) else {
+        return Ok(None);
+    };
     let one = HyperRational::one();
-    let endpoints = HyperRational::primitive_bigint_ratio(&[
-        lower.exact_rational_ref()?,
-        upper.exact_rational_ref()?,
-        &one,
-    ]);
+    let mut endpoints = Vec::new();
+    HyperRational::write_primitive_bigint_ratio(&[lower, upper, &one], &mut endpoints)?;
     let [lower, upper, scale] = endpoints.as_slice() else {
-        return None;
+        return Ok(None);
     };
     if scale.sign() != Sign::Plus {
-        return None;
+        return Ok(None);
     }
     let width = upper - lower;
-    let degree = coefficients.len().checked_sub(1)?;
+    let degree = coefficients.len() - 1;
 
     // S^n p((L + W x) / S), formed by affine Horner composition. The positive
     // factor S^n preserves every Bernstein coefficient sign.
-    let mut shifted_power = vec![coefficients.last()?.clone()];
+    let mut shifted_power = reserved_row(coefficients.len())?;
+    shifted_power.push(leading.clone());
     let mut scale_power = BigInt::one();
     for coefficient in coefficients[..degree].iter().rev() {
         scale_power *= scale;
@@ -3468,7 +3499,7 @@ fn exact_rational_polynomial_interval_bernstein_variations(
         }
         previous = Some(sign);
     }
-    Some(variations)
+    Ok(Some(variations))
 }
 
 /// Returns the exact square-free part of a nonzero polynomial.
@@ -4573,7 +4604,7 @@ mod tests {
                 &(real(2) / real(5)).unwrap(),
                 &(real(3) / real(5)).unwrap(),
             ),
-            Some(1)
+            Ok(Some(1))
         );
     }
 
@@ -4593,7 +4624,7 @@ mod tests {
                 &Real::zero(),
                 &Real::one(),
             ),
-            Some(3)
+            Ok(Some(3))
         );
         let square_free = square_free_part(polynomial.to_vec(), PredicatePolicy::STRICT)
             .expect("the cubic is square-free");
@@ -4636,7 +4667,7 @@ mod tests {
                     &Real::zero(),
                     &Real::one(),
                 ),
-                Some(2)
+                Ok(Some(2))
             );
             assert_eq!(
                 polynomial_has_one_distinct_root_in_open_interval(

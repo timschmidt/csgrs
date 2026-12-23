@@ -14,6 +14,40 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Quadratic norm storage (23 December 2026)
+
+Keep the [typed refusal and retry paths](rustdoc-audit.md#quadratic-norm-storage-23-december-2026).
+Compared against `44ae00346` on x86-64 Linux. Seven release probes
+eliminated x from yᵈ + c + bx modulo 2x² − 4 with a stored
+trailing zero, for d from 1 to 40. An eighth replayed the repeated
+diagonal fiber. Two more checked the tagged diagonal and the chain
+√2 → 2^(1/12) → √2. All 20 certified outputs and dispatch snapshots
+matched across STRICT and APPROXIMATE_512.
+
+An intermediate normalization retained the padded capacity and
+added 16 peak heap bytes on the five nonconstant x cases. Reserving
+only the certified prefix removed that increase. Retained bytes
+matched in all 60 final comparisons. Savings per call follow.
+
+| Case | Fewer allocations | Fewer requested bytes | Fewer peak live bytes |
+| --- | ---: | ---: | ---: |
+| Linear in x | 5 | 456 | 32 |
+| Constant in x | 3 | 440 | 56 |
+| Repeated fiber | 4 | 264 | 0 |
+| Tagged projection | 4 | 400 | 8 |
+| Image and inverse projection | 8 | 2,304 | 24 |
+
+For the first eight workloads, six fresh 2 MiB threads per policy
+gave maximum observed stack use 80 bytes lower for each norm and
+64 lower for replay. The direct probe’s text fell by 1,536 bytes.
+The sum of text, data and BSS stayed at 4,125,626 bytes. These
+are development binaries. After nine alternating pairs, a second
+run of 50 pairs timed 100 calls per case and policy per sample.
+Averaging the two policy medians, the degree-one case moved from
+2,779 to 2,519 ns, degree 40 from 25,565 to 25,509 ns and replay
+from 95,892 to 94,494 ns. Small timing differences varied between
+runs. These observations cover the fixtures only.
+
 ### Circle frame storage (23 December 2026)
 
 Keep the [checked tensor rows](rustdoc-audit.md#circle-frame-storage-23-december-2026)

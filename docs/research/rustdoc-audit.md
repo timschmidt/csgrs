@@ -58707,6 +58707,129 @@ Local evidence branch `rustdoc-circle-frame-storage-20261223` at
 `77ec68619cbb3189cc205b55f274d5b0f3ca0f53` retains `docs/evidence/2026-12-23-circle-frame-storage`
 (208 files, 1,389,477 bytes, digest `98ea066df864571e826e993e1e0a9ba28e6430170dec799eac9ab5fee732a38a`).
 
+## Quadratic norm storage (23 December 2026)
+
+**Scope.** P4, P6, P8–P10, P14, P19–P20 and P35–P37. Reviewed
+the constrained quadratic branch of `crates/hypersolve/src/tensor_resultant.rs`,
+the tensor image and tagged projection consumers in
+`crates/hypersolve/src/algebraic_tensor_image.rs` and the local
+selection and bivariate projection boundary in
+`crates/hypersolve/src/algebraic_fiber.rs`. This is a partial review.
+
+**Reproduction.** On `44ae00346`, refusing either seven-entry fiber
+of 1 + y⁶ modulo x² − 2 returned `DimensionOverflow`. Both shapes
+fit. The unrestricted result was 1 + 2y⁶ + y¹². For y = x at the
+root of (x³ − 2)² in (−1, 2], denying a seven-entry scalar proof
+row returned `Undecided`. Denying the integer coefficient row
+aborted the isolated parent process. The tests target specific
+allocator requests, without assuming physical memory exhaustion.
+
+**Elimination.** Certify the constraint prefix in descending order
+before reserving the monic coefficients. For x² + px + q, the norm
+of A + Bx is A² − pAB + qB². Compact the two slices only at stored
+rational zeros. If their extents are a and b, the padded output
+extent 2 max(a, b) − 1 bounds all three products. Check this shape
+before convolution. Keep the original conservative degree bounds
+on success. A refused row leaves no result. A denied work or
+coefficient budget keeps its own reason. See the
+[measurements](feature-tradeoffs.md#quadratic-norm-storage-23-december-2026).
+
+**Replay.** Reviewed the strict half-open uniqueness proof and
+rational Bernstein variation count in
+`crates/hypersolve/src/root_isolation.rs`. The rational path
+reuses the untrimmed primitive row in
+`crates/hypersolve/src/integer_interpolation.rs`. A refused
+reference, primitive integer, endpoint or shifted power row stops
+the proof. A bound that cannot decide uniqueness still allows
+Sturm counting. Local field admission preserves a refused proof
+through projection. Handle the new
+`AlgebraicFiberProjectionStatus::StorageUnavailable` in exhaustive
+matches as described in `docs/MIGRATIONS.md`,
+`crates/hypersolve/CHANGELOG.md` and `crates/hypercurve/CHANGELOG.md`.
+
+**Regression coverage.** The arithmetic boundary test checks the
+scalar case and cross-axis overflow without large allocations.
+The six cases in `crates/hypersolve/tests/tensor_sign_storage.rs`
+cover normalization, both fibers, products, final sum, all 14
+seven-word requests through the degree row, the image failure
+report, tagged elimination and five refused selection rows.
+Retries check exact coefficients, the positive twelfth root of two,
+the selected square root and the repeated diagonal factor.
+The first image expectation required an unchanged input interval.
+The valid retry refined (1, 2] to (1, 17/16]. Check containment,
+local evidence, the polynomial, root count and both endpoint signs.
+
+**Hypercurve.** Reviewed both quotient projection consumers in
+`crates/hypercurve/src/bezier_offset/fiber_sign.rs` and direct and
+tagged norms in `crates/hypercurve/src/bezier_offset/selected_dense.rs`.
+The thread-local allocator in
+`crates/hypercurve/src/bezier_offset/k06_selected_field_bench.rs`
+can refuse one specified array layout while preserving the original
+seven-word checks. The test in
+`crates/hypercurve/src/bezier_offset/selected_dense/budget_tests.rs`
+rejects the first 13-entry product, then checks the retry against
+1 + 4y⁶ + 2y¹² up to nonzero scale.
+
+**Limits.** These changes cover specific row reservations. Scalar
+payloads, diagnostics, interpolation and nonrational Bernstein
+scratch still have independent allocation requirements. Optional
+products, reduction and primitive component extraction in tagged
+projection can still lose a refusal reason.
+
+**Box incidence.** Read both selected dense files through their
+final items, including the incident ray, unit subrange, active
+degree and guided quadratic paths. Checked how
+`crates/hypercurve/src/bezier_offset/algebraic_chord/parallel_kernel.rs`
+uses the system projection and how
+`crates/hypercurve/src/bezier_offset/recursive_field.rs` handles a
+different component. Opposite strict face signs can certify a zero
+somewhere in a box. Matching that zero to the selected target
+requires an isolator for an equation enumerating every possible
+target zero. The second consumer already falls back to the exact
+component sign on a crossing. Corrected the box, outcome and
+function descriptions. The regression places a linear zero at the
+rational midpoint of the bracket for 1/√2, proves the midpoint
+fails the quadratic and checks exclusion after refinement.
+For guided quadratics, the caller supplies a target-independent
+radicand and checks the sheet and root count. The isolator
+certifies a simple root of the square-free projection.
+
+**Documentation.** Matched 715 solver library tests, 83 represented
+root tests and 55 storage tests with expanded descriptions.
+Hypercurve matched 3,110 tests with all features, 3,020 without
+defaults and 3,106 on WASI. Checked 80 rendered passages and 13
+expanded descriptions. Public and private builds, fields and
+links passed. The all-feature hidden inventories included every
+changed Rust source. Plain hidden pages still lack descriptions
+for compiler-generated Eq checks, 202 in Hypersolve, three per
+integration harness and 110 in Hypercurve (105 without defaults).
+Verified annotated companion pages and indexes separately.
+
+The changed files have 1,120 literal descriptions in 1,127 parsed
+declarations. Seven module declarations use inner documentation.
+The repository count moved from 99,876 of 101,636 to 99,890 of
+101,650. The same 1,757 modules resolve to 1,451 documented files
+alongside three README inclusions. All 1,249 block locals have
+literal docs. The repository-wide semantic review remains open.
+
+**Validation.** Formatting, Hypersolve all-target Clippy,
+Hypercurve library and test Clippy, downstream library checks and
+repository audit checks passed. Concurrent rebuilds invalidated
+an early replay executable, a doctest library and a documentation
+build. Isolated reruns passed. The WASI rerun used the Node runner
+after an invocation without it failed to launch. Hypersolve passed
+2,097 debug cases, 1,065 release cases, 18 doctests and 164 cases
+each without defaults and on WASI. Hypercurve passed 52 focused
+tests per debug configuration and 57 release library cases.
+Recursive tangency ran in release. Two ignored K06 diagnostics
+remained outside the selection. Hypercurve passed 144 integration
+cases and Hyperpath passed 673 release cases before the final
+Hypercurve documentation and test-only update. Full CI was waived.
+
+Local evidence branch `rustdoc-quadratic-norm-storage-20261223` at
+`d00bf6baecfa600745778db8dff153938deb4909` retains `docs/evidence/2026-12-23-quadratic-norm-storage`
+(298 files, 1,927,764 bytes, digest `d069b316c69e55d2720aed9f57a24709be0ac3a1bf6ea7f5072af0e43ce0fae7`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -58719,25 +58842,27 @@ selected fibers. Hypercurve has migrated its direct selected sign
 calls and the frame identification and translation proofs. Check
 remaining optional order, equality and parameter proofs, including
 multivariate parameter relations and recursive field matching.
-Add the quadratic resultant regression from the circle frame audit.
-For 1 + y⁶ modulo x² − 2, distinguish allocation failure from
-dimension overflow when either fiber reservation fails.
+Review general resultant grid sizing, interpolation scratch and
+canonicalization after the quadratic path. Check optional root
+uniqueness wrappers and nonrational Bernstein conversion for
+lost storage failures.
 Check fallible storage in frame projections, retained translation
 contacts, radial root copies and the represented contact map owner.
 Review storage in dense products, including coefficient limits and
 interruptions before and after multiplication. Carry those reasons
 through the circle-pair radial and contact parameter systems.
 Check the infallible shape and exponent copies in shifts, independent
-axis insertion and removal, substitution and modular reduction. Check
+axis removal, substitution and modular reduction. Check
 how independent-axis removal reports a refused output after proof.
 Hypercurve now consumes the classified tensor basis.
 Review the separate affine axis substitution, multiplication and
 tensor image failures, including the mixed point vector shortcuts.
 Check Hyperpath arrangement order after a refused proof.
-Check the tagged tensor norm,
-relation normalization, rank-one cancellation, optional inverse proofs,
-scalar limb growth, mixed and unit-argument polynomial evaluation
-and unchanged-bound convenience paths.
+Check the remaining product, reduction and primitive component
+steps in the tagged tensor norm, relation normalization, rank-one
+cancellation, optional inverse proofs, scalar limb growth, mixed
+and unit-argument polynomial evaluation and unchanged-bound
+convenience paths.
 Audit selected-root and radical callers that still project failures
 to optional bounds.
 Check modular reconstruction, exact division, inverse arithmetic,
