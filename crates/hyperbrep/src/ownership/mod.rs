@@ -329,7 +329,8 @@ impl RawModel {
     /// Replays validation and publishes an independent model revision.
     /// Native parallel-fidelity replay can still fail with
     /// [`PersistenceError::NativeCurve`] after successful structural admission.
-    /// Refused cavity nesting tables and sweep frame buffers during
+    /// Refused cavity nesting tables, sweep frame or connector buffers,
+    /// and wall coverage tables for sweeps and cylinders during
     /// solid insertion report numeric exhaustion through
     /// [`PersistenceError::Build`]. Refusal while retaining revolution
     /// profiles at finalization reports it in [`PersistenceError::Validation`].

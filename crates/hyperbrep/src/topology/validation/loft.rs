@@ -28,20 +28,6 @@ fn loft_projection<'a>(
     }
 }
 
-/// Close a projected ring in its certified cyclic order. A segment
-/// failure aborts the proof before checking the signed area.
-fn loft_contour(points: &[CurvePoint2]) -> Result<Contour2, BuildError> {
-    let segments = collect_geometry((0..points.len()).map(|index| {
-        LineSeg2::try_new(
-            points[index].clone(),
-            points[(index + 1) % points.len()].clone(),
-        )
-        .map(Segment2::Line)
-        .map_err(GeometryError::from)
-    }))?;
-    Ok(Contour2::try_new(segments).map_err(GeometryError::from)?)
-}
-
 impl ArenaModelBuilder {
     /// Seek a pair of oppositely oriented cap charts among hole-free
     /// planes and rational Bézier faces with straight edges. This proof
@@ -456,7 +442,7 @@ impl ArenaModelBuilder {
                 collect_geometry(ordered.iter().map(|vertex| {
                     project(self.vertex_ref(*vertex)?.represented_point()?, &baseline)
                 }))?;
-            let contour = loft_contour(&points)?;
+            let contour = super::polygon_contour(&points)?;
             let area = contour
                 .signed_area()
                 .map_err(GeometryError::from)?
@@ -721,7 +707,7 @@ impl ArenaModelBuilder {
                 &mapped_reference_point,
             )
         }))?;
-        let profile = loft_contour(&lower_points)?;
+        let profile = super::polygon_contour(&lower_points)?;
         let area = profile
             .signed_area()
             .map_err(GeometryError::from)?

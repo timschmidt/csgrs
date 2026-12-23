@@ -14,6 +14,54 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Sweep interval storage (23 December 2026)
+
+Keep the [shared wall proof and checked connector tables](rustdoc-audit.md#sweep-interval-storage-23-december-2026).
+The storage checks cover direct shell recognition and reconstruction
+on load. A branch or disconnected cycle defeats a connector match.
+Storage refusal propagates as an error. The chart scan borrows
+endpoints, preserves comparison order and needs no visit table for
+a single interval.
+
+Against `5cacc89ef`, the five unit-square sweeps, one cylinder and
+one three-section loft gave identical archives, exact volumes,
+certification and dispatch traces for construction and validation
+under both policies. All 128 kernel checksum rows matched. Each of
+six allocation samples per case and operation gave the following
+change in requests, including growth. Neither peak nor retained
+requested bytes changed.
+
+| Fixture | Calls | Bytes |
+| --- | ---: | ---: |
+| Dipping, affine, weighted or quartic sweep | −52 | −8,056 |
+| Radius-two cylinder | −72 | −24,624 |
+| Stationary straight sweep or mixed loft | 0 | 0 |
+
+For each case sum the four median operation times by stage and
+policy. On CPU 19 twelve alternating pairs of four operations gave
+16–27% shorter sweep times, including 24% on the unchanged straight
+path. A repeat on CPU 23 with 24 pairs and reversed initial order
+gave only 0.14–1.42% shorter times. In 24 pairs of 16 operations
+the cylinder changed by −0.02% and the loft by +0.54%.
+
+A separate executable timed the first operation and then 32 more
+in each process. Eight pairs on CPU 22 and twelve on CPU 23 gave
+7.08–9.40% longer first calls. Creating byte-identical copies in
+reverse order on tmpfs and repeating twelve pairs on CPU 23 gave
+10.69–12.27% shorter first calls. Subsequent calls were 0.31–1.73%
+shorter across those runs. The kernel curved sweep and moving taper
+took 842–846 and 693–694 µs against 853–857 and 700–709 µs. The
+linear sweep took 781–783 against 768–774 µs. Compilation and
+tests ran concurrently. No reliable startup or general speed claim
+follows from these development measurements.
+
+GNU text fell by 3,620–21,084 bytes in the kernel and four probes
+listed in `end-sizes.log`. Text at distinct addresses identified
+by HyperBREP symbol names grew by 10,495–22,373 bytes. The latter
+excludes inlined and stripped code without matching names. Recheck
+cold latency, split walls, larger cap groups and linked client size
+at the next release.
+
 ### Sweep frame storage (23 December 2026)
 
 Keep the [sweep progress and frame checks](rustdoc-audit.md#sweep-frame-storage-23-december-2026).

@@ -57363,6 +57363,98 @@ Local evidence branch `rustdoc-sweep-frame-storage-20261223` at
 `2b8f491a3090bbad7f01079580734a32768253ae` retains `docs/evidence/2026-12-23-sweep-frame-storage`
 (173 files, 505,665 bytes, digest `79d90da97e4a934e30a163affcec1185d5a7ca38ae3e9035e266b1b55152dc01`).
 
+## Sweep interval storage (23 December 2026)
+
+**Scope.** On `5cacc89ef` two regression tests missed their intended
+reservations. A 65-piece chain allocated the visit table directly.
+A sweep validated from JSON appended an edge to a curve group without
+checking growth. Both paths now return numeric exhaustion when the
+test hook refuses that reservation. This review covers P4–P6,
+P10, P20, P27 and P35–P37.
+
+Reviewed `crates/hyperbrep/src/topology/validation/sweep.rs`,
+`crates/hyperbrep/src/topology/validation/sweep/chains.rs` and
+`crates/hyperbrep/src/topology/validation/chart.rs`, along with
+the cylinder wall and cap checks in the adjacent `cylinder.rs`.
+Reviewed the common polygon closure
+in `mod.rs` and both callers in `loft.rs`. Followed the scalar
+extrema scan in `topology/helpers.rs`, validation in `persistence.rs`
+and `ownership/mod.rs`, and the new cases in `topology/tests.rs`
+and `construction/tests/publication/sweep.rs`. These last reviews
+cover the affected items only.
+
+**Coverage.** A tensor wall group cancels internal uses and requires
+one boundary. A cylinder can reassemble a selected boundary before
+testing its chart. Both paths classify each straight segment in
+sequence, ordering the endpoints along its one varying coordinate.
+Starting at the low bound of each side, exactly one remaining segment
+must continue the chain at every step. After consuming all segments
+the high endpoint must match. A duplicate, gap, oblique segment or
+wrong side fails the proof. The scan preserves the order of unused
+intervals. Swapping a consumed interval with the last one would change
+the order of exact comparisons. Cost remains quadratic in comparisons
+and linear in scratch space. Winding and incidence are separate checks.
+A cylinder also transports the face boxes into one chart, rebases
+longitudes if needed and checks multiplicity over the full turn.
+
+**Connectors.** A spatial edge domain and its wall parameter interval
+can differ. Check both chains independently before accepting their
+endpoints. Group by source curve, restrict a partial source and orient
+it by exact endpoint identity. Store at most two incidences per vertex.
+Walking from a degree-one lower endpoint consumes each vertex once.
+Every intermediate vertex must have degree two and lie on neither
+cap. Finishing at a degree-one upper endpoint with an empty map proves
+there is no other component, including a cycle satisfying all local
+degrees. Reversal and subdivision are harmless. Distinct targets and
+complete coverage of the lower corners are still required.
+
+**Regressions.** Five new tests exercise seven refused reservations.
+A separate instrumented checkout identified the call sites. Native
+solid insertion reports `PersistenceError::Build` on refusal of the
+connector group, cylinder lines, chart side, coordinate boxes or
+rectangle indices. Fresh retries reproduce archive bytes and volumes
+14 and 16π. Cylinder construction checks 914 rational and 676 certified
+comparisons, 265 borrowed dyadic comparisons and 381 unit constructors
+under each policy. The other refusals cover the visit table and the
+incidence map. Negative cases include a branch, a disjoint cycle,
+a self-loop and a parallel pair. In a disposable test build, unit-cell
+multiplicities independently verified 11,111 ordered interval lists
+and explicit simple paths verified 22,222 graph cases. These finite
+checks use up to four segments or edges and admit 49 and 21 cases
+respectively.
+
+**Evidence.** The [cost record](feature-tradeoffs.md#sweep-interval-storage-23-december-2026)
+covers 28 paired construction and replay comparisons. Across 1,280
+fresh processes the sweep probes also checked incidence, interior
+and exterior classifications, exact volumes, a reflected nonuniform
+image and byte-stable replay of that image. The checks cover local
+reservations. They do not bound scalar storage, owned geometry copies,
+total solver work or cancellation.
+
+**Validation.** HyperBREP passed 748 debug and 748 release unit
+tests, 739 release integration tests across 87 targets, 326 selected
+WASI tests, 327 selected tests without default features and nine
+doctests. HyperBREP I/O passed 81 selected tests. All-feature library
+and test Clippy with warnings denied, formatting and diff checks
+passed. The root `successive_operations` benchmark has no HyperBREP
+dependency in the all-target, all-feature tree. Full workflows were
+waived.
+
+Nightly public and private docs built with warnings denied and passed
+link checks. All-feature and no-default builds checked 1,654 and
+1,625 fields, 404 and 383 public derived method appearances and
+1,207 and 1,163 private appearances. All 748 expanded tests had prose.
+The integrated build covered all 25 source files omitted from the
+ordinary all-feature inventory. Only derived members lacked direct
+prose. The companion index matched all 61 compiler-generated `Eq`
+assertions lacking rendered descriptions among 868 hidden-inclusive
+derived appearances. These counts do not establish semantic review
+of every API.
+
+Local evidence branch `rustdoc-sweep-interval-storage-20261223` at
+`841672f51c64719ac9daf7372a7655655b360128` retains `docs/evidence/2026-12-23-sweep-interval-storage`
+(188 files, 636,205 bytes, digest `3d0b22404c675746e227d109de4b699b6e56f789595c293c56bec7fd35c656e4`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -57370,9 +57462,10 @@ Check private and generated bindings separately from the named item
 inventory.
 Review the extra scalar allocations during mixed face partition.
 Review shared plane ownership and reconstruction of prism profiles.
-Check sweep chain adjacency, interval coverage tables, cap and
-wall grouping, polygon reconstruction and clipped translation
-storage. Review the nested solver arrays for frame power conversion,
+Check clipped sweep translation storage, including displacement
+vectors, hole matches, component arrays, translated controls and
+axis copies in `sweep_translation_interval`. Review the nested
+solver arrays for frame power conversion,
 Sturm chains and sign subdivision. Check the two revolution area
 parameter lists. Check the remaining
 owned surface and curve exports, planar image reconstruction and

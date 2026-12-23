@@ -1,4 +1,4 @@
-//! Sweep progress and frame-area refusals, including native proof reconstruction.
+//! Sweep progress, frame area and shared chart coverage during construction and replay.
 
 use super::*;
 use crate::geometry::{SweepProgress, certified_straight_sweep_image, certified_sweep_progress};
@@ -143,4 +143,61 @@ fn sweep_storage_walls() {
             r(5),
         );
     }
+}
+
+/// Losing the curve-to-edge grouping during solid admission must stop
+/// replay, even if the shell could also match a simpler sweep family.
+#[test]
+fn sweep_storage_chain_replay() {
+    let archive = dipping_sweep().unwrap().model().to_json().unwrap();
+    let replay = || {
+        crate::RawModel::from_json(&archive, &crate::ArchiveLimits::default())
+            .unwrap()
+            .validate()
+    };
+    assert_eq!(
+        with_refused_reservation::<(crate::EdgeId, Real, Real), _>(0, replay).unwrap_err(),
+        crate::PersistenceError::Build(BuildError::Geometry(GeometryError::Numeric(
+            hyperreal::Problem::Exhausted
+        )))
+    );
+    let restored = replay().unwrap();
+    assert_eq!(restored.to_json().unwrap(), archive);
+    assert_eq!(restored.solids().next().unwrap().volume().unwrap(), r(14));
+}
+
+/// The native cylinder also uses the four-side proof. Refuse a pcurve
+/// table, side chain, coordinate box and grid rectangle separately.
+/// Reloading a fresh copy must recover the radius-two, height-four solid.
+#[test]
+fn sweep_storage_cylinder_replay() {
+    let run = || builder::cylinder(r(2), r(4));
+    #[cfg(feature = "dispatch-trace")]
+    check_shell_dispatch(run, 914, 676, Some(265), Some(381));
+    let archive = run().unwrap().model().to_json().unwrap();
+    let replay = || {
+        crate::RawModel::from_json(&archive, &crate::ArchiveLimits::default())
+            .unwrap()
+            .validate()
+    };
+    for error in [
+        with_refused_reservation::<hypercurve::LineSeg2, _>(0, replay).unwrap_err(),
+        with_refused_reservation::<(&Real, &Real), _>(0, replay).unwrap_err(),
+        with_refused_reservation::<[Real; 4], _>(0, replay).unwrap_err(),
+        with_refused_reservation::<[usize; 4], _>(0, replay).unwrap_err(),
+    ] {
+        assert_eq!(
+            error,
+            crate::PersistenceError::Build(BuildError::Geometry(GeometryError::Numeric(
+                hyperreal::Problem::Exhausted
+            )))
+        );
+    }
+    let restored = replay().unwrap();
+    assert_eq!(restored.to_json().unwrap(), archive);
+    let volume = restored.solids().next().unwrap().volume().unwrap();
+    assert_eq!(
+        hyperlimit::compare_reals(&volume, &(r(16) * Real::pi()), crate::STRICT_PREDICATES).value(),
+        Some(std::cmp::Ordering::Equal)
+    );
 }

@@ -215,7 +215,9 @@ impl ImportedModel {
     /// Rebuild selected definitions and geometry under strict decisions, insert topology in
     /// dependency order and run final arena validation. Reject references outside their typed
     /// arenas, invalid parameter relations and inner wires on a whole-surface face. No
-    /// partial model is published.
+    /// partial model is published. If storage for a sweep connector chain or wall
+    /// tiling is refused during solid insertion, the build error retains the numeric
+    /// exhaustion cause. Retry requires another raw model.
     pub fn validate(self) -> Result<ArenaModel, PersistenceError> {
         crate::context::strict(|| {
             if self.data.version != FORMAT_VERSION {

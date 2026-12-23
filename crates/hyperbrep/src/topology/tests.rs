@@ -1040,3 +1040,52 @@ fn tensor_lattice_area_requires_chart_or_complete_coverage() {
         assert_eq!(image().trim_area(&r(2)).unwrap(), complete.then(|| r(24)));
     }
 }
+
+/// A long chain supplied backwards must retain its original scan order.
+/// A failed visit table must leave all intervals available for retry.
+#[test]
+fn sweep_storage_interval_visits() {
+    let intervals = (0..65).rev().map(|i| (r(i), r(i + 1))).collect::<Vec<_>>();
+    let intervals = intervals.iter().map(|(a, b)| (a, b)).collect::<Vec<_>>();
+    let run = || validation::chart::exact_intervals_tile(&intervals, &r(0), &r(65));
+    assert_eq!(
+        crate::reservation::with_refused_layout::<bool, _>(Some(65), 0, run),
+        Err(BuildError::Geometry(GeometryError::Numeric(
+            hyperreal::Problem::Exhausted
+        )))
+    );
+    assert!(run().unwrap());
+    assert!(!validation::chart::exact_intervals_tile(&intervals[1..], &r(0), &r(65)).unwrap());
+    assert!(!validation::chart::exact_intervals_tile(&[], &r(0), &r(0)).unwrap());
+}
+
+/// The left edge is split, shuffled and reversed. An extra continuation,
+/// a missing half, a diagonal or a displaced side must defeat coverage.
+#[test]
+fn sweep_storage_chart_sides() {
+    let line = |x, y, u, v| LineSeg2::try_new(uv(x, y), uv(u, v)).unwrap();
+    let mut lines = vec![
+        line(0, 2, 0, 1),
+        line(0, 0, 2, 0),
+        line(2, 2, 0, 2),
+        line(2, 0, 2, 2),
+        line(0, 0, 0, 1),
+    ];
+    let tiles = |lines: &[LineSeg2]| {
+        validation::chart::axis_aligned_lines_tile_rectangle(
+            lines.iter().map(|line| Ok(Some(line))),
+            &r(0),
+            &r(2),
+            &r(0),
+            &r(2),
+        )
+    };
+    assert!(tiles(&lines).unwrap());
+    lines.push(line(0, 1, 0, 2));
+    assert!(!tiles(&lines).unwrap());
+    assert!(!tiles(&lines[..4]).unwrap());
+    lines[4] = line(0, 0, 1, 1);
+    assert!(!tiles(&lines[..5]).unwrap());
+    lines[4] = line(1, 0, 1, 1);
+    assert!(!tiles(&lines[..5]).unwrap());
+}

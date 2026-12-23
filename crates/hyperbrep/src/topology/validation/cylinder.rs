@@ -3,39 +3,41 @@
 //! supplies paired edges and vertex links. A failed family match returns `None`
 //! or `false`, while necessary undecided comparisons and geometry errors propagate.
 
+use super::chart::axis_aligned_lines_tile_rectangle;
+use crate::reservation::{push_geometry, reserved_geometry_buffer};
 use crate::topology::*;
 
 impl ArenaModelBuilder {
     /// Native pcurves stay cheap. Selected subdivisions may instead prove the
     /// same rectangle through reassembled, injective boundary images.
     fn cylinder_wire_lines(&self, wire: WireId) -> Result<Option<Vec<LineSeg2>>, BuildError> {
-        let native = self
-            .wire_ref(wire)?
-            .edge_uses
-            .iter()
-            .map(|edge_use| {
-                Ok(self
-                    .pcurve_ref(self.edge_use_ref(*edge_use)?.pcurve)?
-                    .line_segment()
-                    .cloned())
-            })
-            .collect::<Result<Option<Vec<_>>, BuildError>>()?;
-        if native.is_some() {
-            return Ok(native);
+        let uses = &self.wire_ref(wire)?.edge_uses;
+        let mut lines = reserved_geometry_buffer(uses.len())?;
+        for id in uses {
+            let Some(line) = self
+                .pcurve_ref(self.edge_use_ref(*id)?.pcurve)?
+                .line_segment()
+            else {
+                break;
+            };
+            lines.push(line.clone());
         }
+        if lines.len() == uses.len() {
+            return Ok(Some(lines));
+        }
+        lines.clear();
         let contour = match self.build_wire_contour(wire) {
             Ok(contour) => contour,
             Err(BuildError::Geometry(GeometryError::UnsupportedPcurveContour)) => return Ok(None),
             Err(error) => return Err(error),
         };
-        Ok(contour
-            .segments()
-            .iter()
-            .map(|segment| match segment {
-                Segment2::Line(line) => Some(line.clone()),
-                _ => None,
-            })
-            .collect())
+        for segment in contour.segments() {
+            let Segment2::Line(line) = segment else {
+                return Ok(None);
+            };
+            push_geometry(&mut lines, line.clone())?;
+        }
+        Ok(Some(lines))
     }
 
     /// Check a nonempty wall of the requested orientation in the supplied
@@ -72,7 +74,7 @@ impl ArenaModelBuilder {
 
         let mut u_values = Vec::new();
         let mut v_values = Vec::new();
-        let mut face_coordinates = Vec::with_capacity(side_faces.len());
+        let mut face_coordinates = reserved_geometry_buffer(side_faces.len())?;
         for face_id in side_faces {
             let face = self.face_ref(*face_id)?;
             if face.orientation != orientation {
@@ -134,10 +136,7 @@ impl ArenaModelBuilder {
             return Ok(None);
         }
 
-        let mut rectangles = Vec::new();
-        rectangles
-            .try_reserve_exact(face_coordinates.len())
-            .map_err(|_| GeometryError::Numeric(hyperreal::Problem::Exhausted))?;
+        let mut rectangles = reserved_geometry_buffer(face_coordinates.len())?;
         for [u_min, u_max, face_v_min, face_v_max] in face_coordinates {
             let u_start = exact_real_index(&u_values, &u_min)?;
             let u_end = exact_real_index(&u_values, &u_max)?;
@@ -183,20 +182,30 @@ impl ArenaModelBuilder {
         let Some(lines) = self.cylinder_wire_lines(outer)? else {
             return Ok(None);
         };
-        let mut u = Vec::with_capacity(8);
-        let mut v = Vec::with_capacity(8);
         for line in &lines {
             let u_constant = real_values_equal(line.start().x(), line.end().x())?;
             let v_constant = real_values_equal(line.start().y(), line.end().y())?;
             if u_constant == v_constant {
                 return Ok(None);
             }
-            u.extend([line.start().x().clone(), line.end().x().clone()]);
-            v.extend([line.start().y().clone(), line.end().y().clone()]);
         }
-        let (u_min, u_max) = exact_real_min_max(&u)?;
-        let (v_min, v_max) = exact_real_min_max(&v)?;
-        if !self.axis_aligned_lines_tile_rectangle(&lines, &u_min, &u_max, &v_min, &v_max)? {
+        let (u_min, u_max) = exact_real_min_max(
+            lines
+                .iter()
+                .flat_map(|line| [line.start().x(), line.end().x()]),
+        )?;
+        let (v_min, v_max) = exact_real_min_max(
+            lines
+                .iter()
+                .flat_map(|line| [line.start().y(), line.end().y()]),
+        )?;
+        if !axis_aligned_lines_tile_rectangle(
+            lines.iter().map(|line| Ok(Some(line))),
+            &u_min,
+            &u_max,
+            &v_min,
+            &v_max,
+        )? {
             return Ok(None);
         }
         Ok(Some((u_min, u_max, v_min, v_max)))
@@ -218,14 +227,14 @@ impl ArenaModelBuilder {
         let Some(outer) = face.outer() else {
             return Ok(None);
         };
-        let mut values = Vec::new();
         let Some(lines) = self.cylinder_wire_lines(outer)? else {
             return Ok(None);
         };
-        for line in lines {
-            values.extend([line.start().y().clone(), line.end().y().clone()]);
-        }
-        let (low, high) = exact_real_min_max(&values)?;
+        let (low, high) = exact_real_min_max(
+            lines
+                .iter()
+                .flat_map(|line| [line.start().y(), line.end().y()]),
+        )?;
         if face.surface == reference {
             return Ok(Some((low, high)));
         }
@@ -452,8 +461,8 @@ impl ArenaModelBuilder {
             }
             match self.surface_ref(face.surface)?.kind() {
                 SurfaceKind::Plane => {}
-                SurfaceKind::Cylinder => side_faces.push(*face_id),
-                SurfaceKind::Sphere => sphere_faces.push(*face_id),
+                SurfaceKind::Cylinder => push_geometry(&mut side_faces, *face_id)?,
+                SurfaceKind::Sphere => push_geometry(&mut sphere_faces, *face_id)?,
                 _ => return Ok(None),
             }
         }

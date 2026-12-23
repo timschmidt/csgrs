@@ -1556,15 +1556,18 @@ pub(super) fn split_parameter_correspondence(
     }
 }
 
-/// Scan a nonempty scalar list for exact extrema. Reject empty input
+/// Scan borrowed scalars for exact extrema in traversal order. Reject empty input
 /// and propagate the first unresolved order.
-pub(super) fn exact_real_min_max(values: &[Real]) -> Result<(Real, Real), BuildError> {
-    let Some(first) = values.first() else {
+pub(super) fn exact_real_min_max<'a>(
+    values: impl IntoIterator<Item = &'a Real>,
+) -> Result<(Real, Real), BuildError> {
+    let mut values = values.into_iter();
+    let Some(first) = values.next() else {
         return Err(BuildError::Geometry(GeometryError::InvalidParameterDomain));
     };
     let mut min = first.clone();
     let mut max = first.clone();
-    for value in values.iter().skip(1) {
+    for value in values {
         if decided_model_order(compare_reals(value, &min, crate::STRICT_PREDICATES))?
             == std::cmp::Ordering::Less
         {
