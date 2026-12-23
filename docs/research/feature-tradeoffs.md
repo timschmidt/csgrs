@@ -14,6 +14,59 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Subnormal dyadic bounds (22 December 2026)
+
+Kept borrowed subnormal rounding and adjacent bounds for stored
+dyadics. Kept elimination of a line product with a proved zero
+multiplier. See the [audit](rustdoc-audit.md#subnormal-dyadic-bounds-22-december-2026)
+for evidence of exactness, declines and remaining resource limits.
+
+The baseline is `53cd67c35`. Each row uses twelve alternating
+pairs of release processes on CPU 18 of a shared Linux x86-64
+host with Rust 1.95. The client includes all Hypertri features,
+heap accounting, output comparison and drop. Times are warm
+medians in ns per completed call. Requests include reallocations.
+Peak is additional live heap in bytes above the warm baseline.
+Hull rows use STRICT unless marked. The input x in the third
+site of (0, 0), (1, 0), (x, 1) changes without changing the
+unit determinant. One unit means 2^-1074. The wide input
+is (5 × 2^4096 + 1) / 2^5171, just above 2.5 units.
+
+| Case | Requests before → after | Peak before → after | Median ns before → after |
+| --- | ---: | ---: | ---: |
+| Round one unit | 4 → 0 | 288 → 0 | 447.5 → 22.0 |
+| Round 1.5 units | 6 → 0 | 560 → 0 | 615.6 → 16.0 |
+| Round wide input | 7 → 0 | 3,264 → 0 | 1,383.6 → 17.6 |
+| Exact one unit | 1 → 0 | 8 → 0 | 134.5 → 25.9 |
+| Enclose one unit | 1 → 0 | 8 → 0 | 130.4 → 18.1 |
+| Hull with one unit | 54 → 26 | 867 → 867 | 8,320.6 → 5,050.5 |
+| Hull with 1.5 units | 77 → 29 | 867 → 867 | 11,147.0 → 5,297.7 |
+| Hull with wide input | 85 → 29 | 3,467 → 3,307 | 18,279.6 → 5,720.7 |
+| Same wide input, APPROXIMATE_512 | 85 → 29 | 3,467 → 3,307 | 18,188.3 → 5,689.2 |
+| Projected vertical line | 0 → 0 | 0 → 0 | 91.8 → 72.0 |
+| Projected diagonal line | 0 → 0 | 0 → 0 | 106.2 → 111.9 |
+| Paired diagonal queries | 0 → 0 | 0 → 0 | 197.8 → 197.5 |
+
+The diagonal single query slowed in eleven pairs. Recheck the
+cost of testing both direction radii when revisiting line filters.
+All 14 geometry rows retained certified output and dispatch.
+For the wide input the first hull call fell from 93 to 37 requests
+and from 5,211 to 5,051 extra peak bytes. The mixed 34-site hull
+still needs 137,004 warm requests. Timings for newly available
+bounds have no matched successful baseline.
+
+Rejected the first combined path, forced inlining and a split
+rounding branch. On a wide normal input, enclosure medians rose
+from 25.4 to 28.8, 25.8 to 28.2 and 25.3 to 29.0 ns respectively.
+Keeping the normal routine and reusing exact word scaling for
+bounds gave 26.3 to 25.6 ns. That trial still showed small
+increases in nearest conversion from 13.5 to 13.8 ns for the
+wide normal and 6.6 to 6.8 ns for a word. The final paired
+client measured 24.4 to 24.5 and 12.0 to 11.9 ns. Host load
+varied. The development meter gained 1,368 text and eight data
+bytes and lost 1,384 BSS bytes. No general timing or shipped
+size claim follows.
+
 ### Flagged rational projections (22 December 2026)
 
 Retain direct rounding of borrowed rational coordinates with an

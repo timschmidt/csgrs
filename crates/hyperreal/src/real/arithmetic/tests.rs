@@ -1490,6 +1490,61 @@ mod tests {
         }
     }
 
+    /// A tiny displacement has a certified box even when its nearest
+    /// projection is zero. Retain a separated line sign, and decline a
+    /// side that the compact point enclosure cannot distinguish.
+    #[test]
+    fn subnormal_dyadic_point_query_preserves_uncertainty() {
+        let zero = Rational::zero();
+        let one = Rational::one();
+        let tiny = Rational::new(2).powi((-1076).into()).unwrap();
+        let negative = -tiny.clone();
+        let point = RationalPoint3Query::from_rationals([&negative, &one, &tiny]).unwrap();
+        for (axis, coordinate) in [(0, &negative), (2, &tiny)] {
+            let [lo, hi] = point.certified_enclosure(axis);
+            assert!(Rational::try_from(lo).unwrap() <= *coordinate);
+            assert!(*coordinate <= Rational::try_from(hi).unwrap());
+        }
+        let from = RationalPoint3Query::from_rationals([&zero, &zero, &zero]).unwrap();
+        let to = RationalPoint3Query::from_rationals([&one, &zero, &zero]).unwrap();
+        let sign = |axes| RationalLine2Filter::from_point3(&from, &to, axes)
+            .unwrap()
+            .sign_point3(&point, axes);
+        assert_eq!(sign([0, 1]), Some(RealSign::Positive));
+        assert_eq!(sign([0, 2]), None);
+        assert_eq!(sign([1, 0]), Some(RealSign::Negative));
+        assert_eq!(sign([2, 0]), None);
+        let projected = RationalLine2Filter::from_point3(&to, &from, [0, 1]).unwrap();
+        assert_eq!(
+            projected.sign_point3_pair([&point, &from], [0, 1]),
+            [Some(RealSign::Negative), None]
+        );
+
+        // The unused x difference overflows. The determinant is still
+        // exactly positive in the xy plane and negative after swapping axes.
+        let start = RationalPoint3Query::from_certified_enclosures([
+            [-f64::MAX / 2.0; 2], [0.0; 2], [0.0; 2],
+        ]).unwrap();
+        let distant = RationalPoint3Query::from_certified_enclosures([
+            [f64::MAX; 2], [1.0; 2], [0.0; 2],
+        ]).unwrap();
+        for (axes, expected) in [([0, 1], RealSign::Positive), ([1, 0], RealSign::Negative)] {
+            let line = RationalLine2Filter::from_point3(&start, &from, axes).unwrap();
+            assert_eq!(line.sign_point3(&distant, axes), Some(expected));
+        }
+
+        // A zero center alone cannot eliminate a term. The possible y
+        // slope spans both signs of the determinant for the distant point.
+        let uncertain = RationalPoint3Query::from_certified_enclosures([
+            [1.0, 1.0], [-1.0, 1.0], [0.0, 0.0],
+        ]).unwrap();
+        let far = RationalPoint3Query::from_rationals([&Rational::new(2), &one, &zero]).unwrap();
+        let tilted = RationalLine2Filter::from_point3(&from, &uncertain, [0, 1]).unwrap();
+        assert_eq!(tilted.sign_point3(&far, [0, 1]), None);
+        let vertical = RationalLine2Filter::from_point3(&from, &uncertain, [1, 0]).unwrap();
+        assert_eq!(vertical.sign_point3(&far, [1, 0]), None);
+    }
+
     /// Check projected line signs and paired endpoint queries for a rational slope,
     /// including degenerate projections. Exercise the size bound and keep untrusted
     /// primitive cache entries from supplying sign evidence.

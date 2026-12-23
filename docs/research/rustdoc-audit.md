@@ -54742,6 +54742,93 @@ Local evidence branch `rustdoc-flagged-rational-projections-20261222` at
 `afd5bccae4193225f8d1c74c5ad825f7e4463fe0` retains `docs/evidence/2026-12-22-flagged-rational-projections`
 (131 files, 2,360,855 bytes, digest `bea8b59747359a796f38a3145e61dbb4bc0d6a613efae5a52873d6423dccbba7`).
 
+## Subnormal dyadic bounds (22 December 2026)
+
+**Domain and finding.** Followed P1, P4–P6, P8–P11 and P35–P37 from
+Hyperreal through certified line queries and Hypertri projections.
+On `53cd67c35`, the first refused allocation during projection of
+an existing least binary64 subnormal aborted the process. Nearest
+conversion requested 144 bytes first and exact conversion and
+enclosure each requested eight. Inexact dyadics below the least
+normal lacked bounds, even at half a unit. The site test aborted
+before the table could return a typed reservation error.
+
+**Scalar proof.** Reviewed `rational/arithmetic/queries_conversion.rs`,
+retained denominator recognition, exact eligibility and borrowed
+binary64 cache use. The new path reuses the normalized integer head
+with all discarded digits represented by a sticky bit. For a positive
+value of binade e below the least normal, max(0, e + 1075) head
+bits count whole units of 2^-1074. At most 52 bits are needed.
+The remaining bits distinguish zero, either side of half and a tie.
+Below binade −1075 a nonzero tail alone suffices. Thus rounding
+can carry into the least normal encoding. An inexact magnitude
+gets consecutive bounds. Negation reverses the pair and gives
+negative zero on the upper side of negative underflow. Exact
+eligibility still needs a separate proof. The exponent query
+limit on `Rational::to_f64_lossy` remains. Bounds can still
+succeed beyond it. Lazy canonicalization can allocate.
+
+**Consumers and permanent cases.** A tiny query abscissa first
+made a horizontal line decline even with ordinate one. In
+`real/arithmetic/linear_algebra.rs` skip an offset only if the
+opposite direction component and its radius both vanish. This
+proves the product is zero. Required offsets keep their x then
+y order. The arithmetic tests check reversal, swapped axes, paired
+queries, overflow in an unused difference, a possible nonzero slope
+at zero center and an unresolved side. Rational tests cover both
+signs around midpoints with up to 4,097 extra bits. The giant
+denominator test in `real/convert.rs` checks signed bounds beyond
+i32. Hypertri `src/cdt.rs` checks direct views, the compact point,
+table refusal, retry and signed projection bits.
+
+**Independent evidence.** Two release builds each checked 36,426
+signed dyadics against integer unit counts, cold and warm, through
+bounds, exact extraction, nearest rounding and projected queries.
+Each passed 495,010 combined view checks on 49,501 ratios and the
+32,768-triple determinant corpus. For 128,000 directed interval
+queries the parent and retained builds each certified 125,014
+signs consistent with all integer box corners and declined 2,986.
+Replayed 2,802 exact sources with byte-identical JSON. The mixed
+hull retained 63 positive faces and 189 directed incidences under
+both policies. See the [tradeoffs](feature-tradeoffs.md#subnormal-dyadic-bounds-22-december-2026).
+
+**Remaining allocation gap.** Arming the first refusal across 28
+projection probes produced 11 aborts on the parent and none after
+the change. Creating the source is separate. Repeated the binary64
+triangle with two 0.1 coordinates. In each policy three reservations
+returned typed errors and six scalar refusals still aborted on both
+revisions. Each nonpooled value requested 32, 8 and 104 bytes for
+numerator, denominator and owner on this host. The locked BigUint
+constructor can copy digits internally and Rust 1.95 rejects
+`Arc::try_new` as unstable. Reserving a separate buffer cannot
+protect these allocations. Documented the boundary in Hypertri
+`src/f64.rs`. There is no general fallible scalar storage guarantee.
+
+**Checks.** Passed 1,180 Hyperreal unit cases, all four ignored
+cases in release under a 4 GiB external address-space limit,
+46 doctests, 58 focused integration cases, four cache layouts,
+the five representation configurations, 11 benchmark smoke cases,
+298 Hypertri cases, 287 Hyperlimit unit cases and 202 WASI cases.
+Passed 70 Hypermesh, three Hypercurve, three Hyperinterval, 14
+HyperDRC and 29 modeling cases, formatting and scoped Clippy.
+Full workflows were waived.
+
+Checked public and private Rustdoc in ten library configurations,
+fields, links, derived members and the isolated same-name CLI
+target. Cargo warned about that binary and library sharing an
+output path. Expanded review covered 1,184 Hyperreal and 169
+Hypertri tests and separate supplements for 51 and 44 hidden
+Eq members. The seven touched Rust files have 839 literal
+declarations and one external module with inner documentation.
+The repository inventory found literal prose on 99,414 of
+101,167 declarations and all 1,247 block locals. It resolved
+1,750 module references to 1,444 documented files and three
+README inclusions. Semantic and configuration review continues.
+
+Local evidence branch `rustdoc-subnormal-dyadic-bounds-20261222` at
+`c22688e36131f3569019d850bfdf8078fb174aca` retains `docs/evidence/2026-12-22-subnormal-dyadic-bounds`
+(155 files, 2,566,265 bytes, digest `2424b02d9f9b05f5a3185500bc1350f896a25e53368d41dfb4d7e5e7cc7fb80a`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -54782,13 +54869,13 @@ Check the two measured summary slowdowns when revisiting symbolic
 orientation and structural edge counts. Revisit direct parity replay
 costs and check certainty in the remaining triangle, plane and
 coplanar source comparisons in `crates/hyperlimit/src`.
-Follow the six scalar allocation refusals in
-`Rational::from_reduced_dyadic_word` during Hypertri binary64
-import and recheck lifted triangle costs. Check wide subnormal
-rounding scratch and per-site exclusion proofs when a symbolic
-site prevents the full rational projection in
-`crates/hypertri/src/cdt.rs`. Recheck short flip and direct
-corridor costs when revisiting patch storage and the queue.
+Check per-site exclusion proofs when a symbolic site prevents
+the full rational projection in `crates/hypertri/src/cdt.rs`.
+For binary64 import, investigate fallible ownership of both
+integer limbs and shared rational data while preserving weak
+cache identities and stable borrowed access. Keep the six
+refusal cases from the subnormal audit. Recheck diagonal line
+costs, short flips and direct corridor recovery.
 Follow storage in tensor graph
 orders, sweep sections and prism profile reconstruction. Check
 the cap area fallbacks in `crates/hyperbrep/src/topology/measure.rs`

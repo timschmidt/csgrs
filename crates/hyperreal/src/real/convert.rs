@@ -1407,6 +1407,13 @@ mod tests {
         let denominator = num::BigUint::one() << ((1_u32 << 31) + 1);
         let ratio = Rational::from_bigint_fraction(BigInt::from(-1), denominator).unwrap();
         assert_eq!(ratio.to_f64_lossy(), None);
+        // Bounds need no i32 binade and still distinguish the negative
+        // ratio from exact zero, even though the nearest view underflows.
+        assert_eq!(
+            ratio.to_f64_enclosure().unwrap().map(f64::to_bits),
+            [(1 << 63) | 1, 1 << 63]
+        );
+        assert_eq!(ratio.dyadic_to_f64_exact(), None);
         let tiny = Real::from(ratio);
         assert_eq!(tiny.to_f32_lossy().unwrap().to_bits(), (-0.0_f32).to_bits());
         assert_eq!(tiny.to_f64_lossy().unwrap().to_bits(), (-0.0_f64).to_bits());

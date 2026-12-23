@@ -780,6 +780,8 @@ impl RationalPoint3Query {
 /// certified point enclosures. Queries certify the sign of
 /// `(to - from) x (point - from)`, with positive meaning left of the directed
 /// support, or return `None`. Zero is never certified by this floating filter.
+/// If a direction component has zero center and radius, its product
+/// vanishes exactly. The other factor then needs no range check.
 /// The projection axes are not stored: callers must use the same ordered axes
 /// for endpoint preparation and every projected query. Construction does not
 /// check that the endpoints define a nondegenerate line.
@@ -1821,9 +1823,10 @@ impl Real {
     /// Filter `direction × (point-from)` using propagated absolute input errors.
     ///
     /// The caller supplies a direction already bounded relative to the same origin and
-    /// support. Forms the two products and their difference with the shared range/error
-    /// helpers. Strict separation certifies positive/negative; every decline or interval
-    /// containing zero returns `None`. No equality or incidence proof is manufactured.
+    /// support. A direction component with zero center and radius proves
+    /// its product is zero, even if the unused coordinate difference would
+    /// overflow or underflow. Propagate errors for all remaining terms and
+    /// certify only strict separation. An interval containing zero declines.
     #[inline]
     fn certified_rational_line2_sign_from_direction_f64(
         from: [f64; 2],
@@ -1833,30 +1836,37 @@ impl Real {
         point: [f64; 2],
         point_errors: [f64; 2],
     ) -> Option<RealSign> {
-        let (apx, apx_error) = Self::difference_f64_with_error(
-            point[0],
-            point_errors[0],
-            from[0],
-            from_errors[0],
-        )?;
-        let (apy, apy_error) = Self::difference_f64_with_error(
-            point[1],
-            point_errors[1],
-            from[1],
-            from_errors[1],
-        )?;
-        let (left, left_error) = Self::product_f64_with_error(
-            direction[0],
-            direction_errors[0],
-            apy,
-            apy_error,
-        )?;
-        let (right, right_error) = Self::product_f64_with_error(
-            direction[1],
-            direction_errors[1],
-            apx,
-            apx_error,
-        )?;
+        let offset = |axis: usize| {
+            Self::difference_f64_with_error(
+                point[axis],
+                point_errors[axis],
+                from[axis],
+                from_errors[axis],
+            )
+        };
+        // Keep the x, y subtraction order. An absent offset means its
+        // multiplier is proved zero. A failed required subtraction declines.
+        let x = if direction[1] == 0.0 && direction_errors[1] == 0.0 {
+            None
+        } else {
+            Some(offset(0)?)
+        };
+        let y = if direction[0] == 0.0 && direction_errors[0] == 0.0 {
+            None
+        } else {
+            Some(offset(1)?)
+        };
+        let product = |axis: usize, offset: Option<(f64, f64)>| match offset {
+            Some((value, error)) => Self::product_f64_with_error(
+                direction[axis],
+                direction_errors[axis],
+                value,
+                error,
+            ),
+            None => Some((0.0, 0.0)),
+        };
+        let (left, left_error) = product(0, y)?;
+        let (right, right_error) = product(1, x)?;
         let (value, error) = Self::difference_f64_with_error(
             left,
             left_error,

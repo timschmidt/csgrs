@@ -4065,6 +4065,41 @@ mod tests {
         assert_eq!(too_small.dyadic_to_f64_exact(), None);
     }
 
+    /// Bracket both signs of every subnormal binade, including half a unit
+    /// and carry into the first normal. Moving one bit far below the midpoint
+    /// must still distinguish strict rounding from ties to even.
+    #[test]
+    fn subnormal_dyadic_cells_keep_sticky_bits_and_signed_bounds() {
+        for bits in 0..=52 {
+            let floor = (1_u64 << bits) - 1;
+            for extra in [2_u32, 64, 65, 128, 4097] {
+                let middle = BigInt::from(2 * floor + 1) << (extra - 1);
+                for delta in [-1_i32, 0, 1] {
+                    let up = delta > 0 || (delta == 0 && floor % 2 == 1);
+                    let magnitude = Rational::from_bigint_fraction(
+                        &middle + delta,
+                        BigUint::one() << (1074 + extra),
+                    )
+                    .unwrap();
+                    for negative in [false, true] {
+                        let value = if negative { -magnitude.clone() } else { magnitude.clone() };
+                        let sign = u64::from(negative) << 63;
+                        let nearest = sign | (floor + u64::from(up));
+                        let mut bounds = [sign | floor, sign | (floor + 1)];
+                        if negative {
+                            bounds.reverse();
+                        }
+                        assert_eq!(value.to_f64_lossy().map(f64::to_bits), Some(nearest));
+                        assert_eq!(value.dyadic_to_f64_exact(), None);
+                        assert_eq!(value.to_f64_enclosure().unwrap().map(f64::to_bits), bounds);
+                        assert_f64_enclosure_contains(&value);
+                        assert!(!value.has_exact_f64_view());
+                    }
+                }
+            }
+        }
+    }
+
     /// Check finite binary64 enclosure admission around both signs of the largest finite value.
     ///
     /// Constructs the exact maximum 2^1024-2^971, nine nearby offsets and seven

@@ -462,7 +462,8 @@ impl Rational {
     /// Zero becomes positive zero; tiny negative inputs can round to negative
     /// zero. Internally unreduced storage canonicalizes first.
     ///
-    /// Dyadic paths combine scale and significand directly. Other inputs use
+    /// Reduced dyadics borrow the integer digits, including at subnormal
+    /// midpoints. They need no shifted integer scratch. Other inputs use
     /// exactly convertible small operands or exact quotient/remainder rounding
     /// to avoid double rounding. Conversion may learn dyadic facts, but success
     /// alone does not publish an exact-float or certified-filter fact. The exact
@@ -487,11 +488,11 @@ impl Rational {
         // Exact binary inputs dominate geometric filters. Combine the
         // numerator and denominator exponents before scaling so normal results
         // avoid an exact shifted-magnitude comparison, `powi`, and division.
-        if let Some(denominator_shift) = self.dyadic_denominator_shift_from_retained(retained)
-            && let Some(value) = self
+        if let Some(denominator_shift) = self.dyadic_denominator_shift_from_retained(retained) {
+            let value = self
                 .exact_word_dyadic_f64_magnitude(denominator_shift)
                 .or_else(|| self.normal_dyadic_f64_magnitude(denominator_shift))
-        {
+                .or_else(|| self.rounded_subnormal_f64_magnitude(denominator_shift))?;
             return Some(match self.sign {
                 Minus => -value,
                 NoSign => 0.0,
@@ -686,9 +687,9 @@ impl Rational {
     /// return `None`; representable subnormals are supported.
     ///
     /// Success records the exact-view fact on the canonical owner. The query
-    /// can learn dyadic facts or allocate during canonicalization/subnormal
-    /// construction; it has no total resource budget. No rounding is adopted as
-    /// a replacement for the exact rational.
+    /// can learn dyadic facts. Lazy reduction can allocate and has no total
+    /// resource budget. The representability proof precedes conversion,
+    /// so rounding cannot turn an inexact input into an exact view.
     #[inline]
     pub fn dyadic_to_f64_exact(&self) -> Option<f64> {
         if self.is_internally_unreduced() {
@@ -705,7 +706,7 @@ impl Rational {
         }
         let magnitude = self
             .normal_dyadic_f64_magnitude(denominator_shift)
-            .or_else(|| self.exact_subnormal_dyadic_f64_magnitude(denominator_shift))?;
+            .or_else(|| self.rounded_subnormal_f64_magnitude(denominator_shift))?;
         let value = if self.sign == Minus {
             -magnitude
         } else {
@@ -749,36 +750,63 @@ impl Rational {
         significand_bits <= 53 && greatest_exponent <= 1023 && least_exponent >= -1074
     }
 
-    /// Construct a previously proved exactly representable subnormal magnitude.
+    /// Resolve a failed normal conversion for a positive dyadic.
+    /// Overflow and exponents below i32 decline. For a subnormal
+    /// binade, round whole units to nearest with ties to even.
+    /// Carry into bit 52 produces the least normal encoding.
+    #[cold]
+    fn rounded_subnormal_f64_magnitude(&self, denominator_shift: u64) -> Option<f64> {
+        let exponent = i128::from(self.numerator.bits() - 1) - i128::from(denominator_shift);
+        i32::try_from(exponent).ok()?;
+        let (units, tail) = self.subnormal_dyadic_parts(exponent)?;
+        let half = 1_u64 << 63;
+        let up = tail > half || (tail == half && units & 1 != 0);
+        Some(f64::from_bits(units + u64::from(up)))
+    }
+
+    /// Split a positive magnitude below the least normal into whole
+    /// 2^-1074 units and a left-aligned fractional word. The exponent
+    /// must be the exact binade. Normal and larger inputs decline.
+    /// The tail preserves zero and comparison with one half, sufficient
+    /// for bounds and nearest-even rounding.
     ///
-    /// The caller supplies the true denominator exponent and must already have
-    /// proved exact binary64 representability. The exact magnitude exponent must
-    /// lie from -1,074 through -1,023. Scaling to subnormal integer units builds
-    /// the float bits; conversion/range failures return `None`.
-    ///
-    /// Right shifts are exact only under the caller's representability proof.
-    /// For example, an unproved 3/2^1075 truncates to one subnormal unit here,
-    /// although nearest-even conversion yields two. This helper is not a general
-    /// subnormal-rounding routine and can allocate shifted temporaries.
-    fn exact_subnormal_dyadic_f64_magnitude(&self, denominator_shift: u64) -> Option<f64> {
-        if !(-1074..=-1023).contains(&self.msd_exact()?) {
+    /// At most 52 head bits are whole units. The next bit is the half
+    /// unit, leaving room for all discarded digits to contribute to the
+    /// sticky bit. Below half a unit only a nonzero sticky bit is needed.
+    /// The numerator must be nonzero. Scanning its digits needs no heap.
+    fn subnormal_dyadic_parts(&self, exponent: i128) -> Option<(u64, u64)> {
+        if exponent >= -1022 {
             return None;
         }
-        let unit_shift = 1074_i128 - i128::from(denominator_shift);
-        let units = if unit_shift >= 0 {
-            &self.numerator << usize::try_from(unit_shift).ok()?
-        } else {
-            &self.numerator >> usize::try_from(-unit_shift).ok()?
-        };
-        let units = units.to_u64()?;
-        (units != 0 && units <= (1_u64 << 52)).then(|| f64::from_bits(units))
+        if exponent < -1075 {
+            return Some((0, 1));
+        }
+        let whole_bits = u32::try_from(exponent + 1075).ok()?;
+        let head = Self::normalized_high_u64_round_to_odd(&self.numerator, self.numerator.bits())?;
+        // At binade -1075 the whole part is empty, so all 64 bits are fractional.
+        let units = head.checked_shr(64 - whole_bits).unwrap_or(0);
+        Some((units, head << whole_bits))
+    }
+
+    /// Enclose a nonzero dyadic after normal scaling declined. Overflow
+    /// has no finite bounds. At subnormal scale the fractional word
+    /// distinguishes exact units from the gap between adjacent encodings.
+    #[cold]
+    fn subnormal_f64_enclosure(&self, denominator_shift: u64) -> Option<[f64; 2]> {
+        let exponent = i128::from(self.numerator.bits() - 1) - i128::from(denominator_shift);
+        let (units, tail) = self.subnormal_dyadic_parts(exponent)?;
+        let lo = f64::from_bits(units);
+        let hi = f64::from_bits(units + u64::from(tail != 0));
+        Some(if self.sign == Minus { [-hi, -lo] } else { [lo, hi] })
     }
 
     /// Return finite binary64 bounds containing this exact rational, when available.
     ///
     /// For `Some([lo, hi])`, `lo <= self <= hi`. Lazy inputs canonicalize first.
-    /// Zero and exactly representable dyadics get singleton intervals. Other
-    /// normal dyadics use adjacent outward floats, with a separate exact check
+    /// Zero and exactly representable dyadics get singleton intervals.
+    /// Other dyadics below the least normal magnitude get the two enclosing
+    /// neighbors, including signed zero or the least normal at the ends.
+    /// Normal dyadics use outward neighbors, with a separate exact check
     /// near maximum finite magnitude. The general path encloses leading-digit
     /// ratios and scales outward when the raw bit-count difference lies in
     /// -1,022 through 1,023.
@@ -787,8 +815,8 @@ impl Rational {
     /// proof that no finite enclosure exists. In particular, many non-dyadic
     /// subnormals and boundary cases decline. Bounds need not be the tightest
     /// adjacent pair. These are certified bounds on the retained exact source,
-    /// not permission to replace it with rounded geometry. Canonicalization and
-    /// subnormal construction have no total work/memory budget.
+    /// not permission to replace it with rounded geometry. Canonicalization
+    /// can allocate. There is no total work or memory budget.
     #[inline]
     pub fn to_f64_enclosure(&self) -> Option<[f64; 2]> {
         if self.is_internally_unreduced() {
@@ -798,30 +826,21 @@ impl Rational {
             return Some([0.0, 0.0]);
         }
         if let Some(denominator_shift) = self.dyadic_denominator_shift() {
-            let exact = self.is_exact_f64_with_denominator_shift(denominator_shift);
-            let magnitude = self
-                .normal_dyadic_f64_magnitude(denominator_shift)
-                .or_else(|| {
-                    if exact {
-                        self.exact_subnormal_dyadic_f64_magnitude(denominator_shift)
-                    } else {
-                        None
-                    }
-                });
-            if let Some(magnitude) = magnitude {
-                let value = if self.sign == Minus {
-                    -magnitude
-                } else {
-                    magnitude
-                };
-                return Some(if exact {
-                    [value, value]
-                } else if magnitude == f64::MAX {
-                    return self.f64_enclosure_at_rounded_max();
-                } else {
-                    [value.next_down(), value.next_up()]
-                });
+            if let Some(magnitude) = self.exact_word_dyadic_f64_magnitude(denominator_shift) {
+                let value = if self.sign == Minus { -magnitude } else { magnitude };
+                return Some([value, value]);
             }
+            let Some(magnitude) = self.normal_dyadic_f64_magnitude(denominator_shift) else {
+                return self.subnormal_f64_enclosure(denominator_shift);
+            };
+            let value = if self.sign == Minus { -magnitude } else { magnitude };
+            if self.is_exact_f64_with_denominator_shift(denominator_shift) {
+                return Some([value, value]);
+            }
+            if magnitude == f64::MAX {
+                return self.f64_enclosure_at_rounded_max();
+            }
+            return Some([value.next_down(), value.next_up()]);
         }
 
         // Leading numerator/denominator words already enclose the ratio.

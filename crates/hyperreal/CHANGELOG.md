@@ -2,6 +2,15 @@
 
 ## [0.14.0] - Unreleased
 
+### Binary64 bounds near zero
+
+- For reduced dyadics below the least normal magnitude, binary64
+  projections and enclosures borrow integer digits without allocating
+  shifted copies. Inexact values now get adjacent bounds, including
+  values that round to zero. An exact view still requires representability.
+- Projected line filters skip a coordinate difference when its multiplier
+  is proved zero. An uncertain direction still requires both terms.
+
 ### Rational coordinates with stop flags
 
 - Attaching a stop flag to a rational coordinate no longer trips a debug

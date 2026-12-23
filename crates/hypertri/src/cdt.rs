@@ -1732,8 +1732,10 @@ pub(super) fn validate_unique_points(
 /// Equal rounded coordinates still require exact comparison. Decline the
 /// entire filter if any coordinate lacks a rational or a finite rounded view.
 /// A missing projection keeps the exact path available. A failed
-/// allocation is a separate error. Grow only for successfully projected
-/// points so an early symbolic site need not reserve the whole table.
+/// table reservation is a separate error. Already reduced dyadic sites
+/// need no scalar scratch allocation here, including subnormal values.
+/// Grow only after each successful projection so an early symbolic
+/// site need not reserve the whole table.
 pub(crate) fn rounded_sites(points: &[Point2]) -> Result<Option<Vec<[f64; 2]>>> {
     let mut projected = Vec::new();
     for point in points {
@@ -1830,6 +1832,51 @@ mod tests {
     /// Lift an integer coordinate pair exactly for deterministic predicates.
     fn p(x: i32, y: i32) -> ExactPoint {
         Point2::new(Real::from(x), Real::from(y))
+    }
+
+    /// Projecting retained dyadics needs only the site table, including
+    /// exact subnormals and signed halfway cases. Refuse its reservation,
+    /// then arm a second refusal to catch any scalar scratch allocation.
+    #[test]
+    fn subnormal_dyadic_sites_need_only_the_projection_table() {
+        use crate::test_allocation::{refuse, try_refuse};
+        let unit = hyperreal::Rational::try_from(f64::from_bits(1)).unwrap();
+        let half = unit.checked_div(&hyperreal::Rational::new(2)).unwrap();
+        let ((exact, bounds, query), refused) = try_refuse(None, 0, || {
+            (
+                unit.dyadic_to_f64_exact(),
+                unit.to_f64_enclosure(),
+                hyperreal::RationalPoint3Query::from_rationals([&unit, &half, &unit]),
+            )
+        });
+        assert!(refused.is_none());
+        assert_eq!(exact.map(f64::to_bits), Some(1));
+        assert_eq!(bounds.unwrap().map(f64::to_bits), [1, 1]);
+        assert_eq!(
+            query.unwrap().certified_enclosure(0).map(f64::to_bits),
+            [1, 1]
+        );
+        let points = [
+            Point2::new(unit.clone().into(), (-unit).into()),
+            Point2::new(
+                (-half.clone()).into(),
+                (half * hyperreal::Rational::new(3)).into(),
+            ),
+        ];
+        let project = || rounded_sites(&points);
+        let error = refuse(None, 0, project).unwrap_err();
+        assert!(matches!(
+            error,
+            Error::ReservationFailed {
+                operation: "project rational sites",
+                ..
+            }
+        ));
+        let (result, refused) = try_refuse(None, 1, project);
+        assert!(refused.is_none());
+        let table = result.unwrap().unwrap();
+        assert_eq!(table[0].map(f64::to_bits), [1, (1 << 63) | 1]);
+        assert_eq!(table[1].map(f64::to_bits), [1 << 63, 2]);
     }
 
     /// Match the first edge of two oppositely traversed faces and leave the four hull

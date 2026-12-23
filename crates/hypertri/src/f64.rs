@@ -12,8 +12,10 @@
 //! Each adapter rejects nonfinite sites before reserving
 //! one exact point table. A refused table returns [`crate::Error::ReservationFailed`]
 //! with its original cause. CDT takes ownership of the lifted sites.
-//! Scalar arithmetic and later triangulation steps can still allocate
-//! independently. No adapter sets a total work or memory budget.
+//! Decoding a finite input can still allocate integer digits and shared
+//! scalar storage. Refusal there can abort the process before a table
+//! error can be returned. Subsequent arithmetic and triangulation have
+//! no total work or memory budget.
 
 #[cfg(feature = "cdt")]
 use crate::cdt::{ConstrainedTriangulation, DelaunayTriangulation};
