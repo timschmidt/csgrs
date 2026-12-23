@@ -78,6 +78,24 @@ impl CurvePoint2 {
 }
 
 impl CurvePointRationalForm2 {
+    /// Copies the retained query without evaluating it again.
+    ///
+    /// Like [`Clone::clone`], this preserves the point selection and all
+    /// denominator factors. Both coefficient grids are copied verbatim,
+    /// while the original operand history stays shared. Use this when an
+    /// operation must report a refused grid or row reservation as a
+    /// [`crate::UncertaintyReason::StorageUnavailable`] construction blocker.
+    /// This does not bound allocations inside scalars or the source point.
+    pub fn try_clone(&self) -> ExactCurveResult<Self> {
+        Ok(Self {
+            recipe: ExactCurveError::decided(
+                CurveOperation2::Construction,
+                self.recipe.checked_copy(),
+            )?,
+            operands: self.operands.clone(),
+        })
+    }
+
     /// Original operands of a binary query, when this form was constructed by
     /// arithmetic. Their source points and original pole guards remain owned.
     pub fn operands(&self) -> Option<(&Self, &Self)> {
@@ -356,6 +374,32 @@ mod tests {
                 })
             ));
         }
+    }
+
+    /// A consumer needing a new owner can refuse the outer table or
+    /// either row without affecting the checked operand graph on retry.
+    #[test]
+    fn checked_form_copy_retains_history_and_guards() {
+        let a = selected();
+        let sum = a.add(&a).unwrap();
+        for (n, skip) in [(1, 0), (4, 0), (1, 1), (5, 0)] {
+            refused(
+                with_refused_workspace(n, skip, || sum.try_clone()),
+                CurveOperation2::Construction,
+            );
+        }
+        let retained = sum.try_clone().unwrap();
+        assert_eq!(retained.source(), sum.source());
+        assert_eq!(retained.numerator(), sum.numerator());
+        assert_eq!(retained.denominator(), sum.denominator());
+        let (a, b) = sum.operands().unwrap();
+        let (x, y) = retained.operands().unwrap();
+        assert!(std::ptr::eq(a, x) && std::ptr::eq(b, y));
+        drop(sum);
+        assert_eq!(
+            retained.compare_to_real(&(-3).into()).unwrap(),
+            Ordering::Equal
+        );
     }
 
     /// Pin successful guard and residual dispatch for the same retained source under both policies.

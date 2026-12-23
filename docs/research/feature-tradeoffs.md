@@ -14,6 +14,75 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Selected vector queries (22 December 2026)
+
+**Keep borrowed coordinates and checked copies of inherited divisors.**
+The [regressions](rustdoc-audit.md#selected-vector-queries-22-december-2026)
+cover signs, denominator guards and refusal. The release client evaluates
+the partials of (−3u, 4u, v) at u³ = 1/2, v = 1/2. It compares the
+normalized u direction with the original by dot product, checks its
+squared length, crosses it with the original and normalized v directions,
+normalizes the u partial, transforms the unit direction and constructs
+the surface normal. The affine map doubles x, reflects z and translates
+the origin. The resulting vector is (−6, 4, 0)/5 with squared length
+52/25. The normal and both cross products are (4, 3, 0)/5.
+
+STRICT and APPROXIMATE_512 matched the parent on exact checks, full
+dispatch traces and debug output. Both policies gave the same allocation
+counts and sizes. Requested bytes include each reallocation at its new
+size. Peak and live bytes are relative to warm entry. Both builds
+retained the same live bytes at return. The stack column gives the
+largest observed watermark across three processes with two fresh 2 MiB
+threads per process, including runtime overhead.
+
+| Operation | Requests | Requested bytes | Peak bytes | Live bytes | Stack bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Dot comparison | 27,516 → 27,409 | 1,745,376 → 1,730,424 | 76,792 → 61,840 | 0 | 17,248 → 17,136 |
+| Squared length | 22,861 → 22,830 | 1,414,112 → 1,409,480 | 38,520 → 36,000 | 0 | 16,384 → 16,272 |
+| Cross, one divisor | 20,643 → 20,598 | 1,278,960 → 1,273,848 | 45,912 → 38,688 | 33,864 | 17,392 → 17,168 |
+| Cross, two divisors | 22,954 → 22,887 | 1,428,496 → 1,419,112 | 54,856 → 45,472 | 42,808 | 17,392 → 17,168 |
+| Normalization | 16,016 → 15,995 | 987,920 → 985,400 | 33,248 → 28,208 | 19,352 | 16,624 → 16,512 |
+| Affine image | 34,077 | 2,070,984 | 22,608 → 20,928 | 16,104 | 22,976 → 20,640 |
+| Surface normal | 52,792 → 52,634 | 3,316,528 → 3,292,768 | 118,376 → 98,576 | 78,776 | 18,960 → 18,896 |
+
+The initial version used more stack in four cases. Separating native
+matrix composition and direction ownership, releasing the first two
+terms before the third and borrowing the dot operands brought all
+seven below their parent watermarks. The plain development client
+shrank by 7,108 text bytes and 8,180 bytes across text, data and BSS.
+The metered client shrank by 7,092 and 8,196 bytes respectively.
+These sizes describe the clients only.
+
+Median microseconds per warm operation on one pinned core follow.
+Each policy used 14 alternating process pairs. Each process ran
+15 operations except for 23 normalizations, ten affine images or
+seven surface normals. Timing includes dropping the completed result.
+Independent exact checks ran outside the timing loop.
+
+| Operation | Plain STRICT | Plain APPROXIMATE_512 | Metered STRICT | Metered APPROXIMATE_512 |
+| --- | ---: | ---: | ---: | ---: |
+| Dot comparison | 2,960.9 → 3,131.0 | 2,994.8 → 3,059.3 | 3,378.5 → 3,514.6 | 3,414.5 → 3,492.8 |
+| Squared length | 2,146.8 → 2,192.7 | 2,038.6 → 2,160.4 | 2,493.8 → 2,594.3 | 2,488.1 → 2,595.5 |
+| Cross, one divisor | 1,810.2 → 1,863.3 | 1,799.3 → 1,864.2 | 2,242.6 → 2,330.5 | 2,246.2 → 2,338.4 |
+| Cross, two divisors | 2,065.8 → 2,126.4 | 1,880.6 → 1,925.1 | 2,539.5 → 2,662.1 | 2,560.4 → 2,639.7 |
+| Normalization | 1,240.4 → 1,274.4 | 1,245.4 → 1,286.4 | 1,715.0 → 1,793.3 | 1,748.7 → 1,790.7 |
+| Affine image | 2,559.2 → 2,626.9 | 2,542.9 → 2,612.3 | 3,561.0 → 3,700.6 | 3,596.4 → 3,719.3 |
+| Surface normal | 4,317.8 → 4,459.4 | 4,368.3 → 4,458.9 | 5,998.7 → 6,122.9 | 5,889.7 → 6,130.0 |
+
+Every warm median rose in both clients. A longer plain run with 16
+alternating pairs and triple batches gave median paired increases
+of 1.96% to 3.50% across the 14 case and policy combinations. The
+largest was the STRICT dot comparison. A separate first-call client
+used a fresh process for each operation after preparing the same inputs.
+Across 16 pairs the median paired changes ranged from −2.77% to −0.29%.
+Its text shrank by 7,108 bytes and its combined sections by 4,084 bytes.
+The clients differ in code layout as well as warmup, so these results
+do not isolate a cause.
+
+Keep the recoverable failure behavior. Revisit the measured warm
+slowdown on repeated selected queries at the next review. The results
+apply to this fixture, build and machine.
+
 ### Rational form storage (22 December 2026)
 
 **Keep checked copies and borrowed arithmetic inputs.**

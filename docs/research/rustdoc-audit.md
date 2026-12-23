@@ -55718,6 +55718,87 @@ Local evidence branch `rustdoc-rational-form-storage-20261222` at
 `e1a33e7f955d9fb0575a067ae8c407959af53fd2` retains `docs/evidence/2026-12-22-rational-form-storage`
 (117 files, 5,412,113 bytes, digest `8cd45640f71710ef695df88d2932af1a73d8fcad566a148c79fdb00cd2be5315`).
 
+## Selected vector queries (22 December 2026)
+
+**Scope.** Reviewed `crates/hyperbrep/src/geometry/vector.rs` and
+`crates/hyperbrep/src/geometry/vector/algebra.rs` line by line, including
+the private numerator and positive root representations. Traced the
+surface normal caller in `geometry.rs`, the rational recipe copy and
+arithmetic in Hypercurve and the selected contact and replay consumers.
+This addresses P1, P4, P6, P8–P11, P15–P20, P30 and P35–P37 for the
+changed paths. The trace through adjacent files is a partial review.
+
+**Reproduction.** On `ac2834d68`, 44 existing checks passed. Two new
+tests failed because reading a joint vector or its root divisor made
+independent copies. Pointer equality tests this storage property alone.
+A separate product test passed on the parent and now pins its 103
+point sign dispatches and 25 retained interval decisions under both
+STRICT and APPROXIMATE_512.
+
+For the positive root t³ = 1/2, form the direction (−3t, 4t, 0) with
+the guarded quotient t²/t. The unit direction has negative first
+component. Its cross product with +z is (4/5, 3/5, 0). Crossing the
+unit direction with this result yields −z. After dropping the inputs,
+the product, both retained factors of its squared divisor and its
+third component still reject the original pole t = 0.
+
+**Ownership.** Represent the vector as A/√Q with Q proved positive.
+A comparison against zero may discard that scale. General comparisons
+retain it and decide signs before squaring. Joint coordinate queries
+borrow their inputs. Normalization owns its unscaled numerator.
+An affine map acts on that numerator while preserving Q, so it may
+change the length. A cross product inherits one divisor or forms the
+product of two. A new owner copies the original tables with
+`CurvePointRationalForm2::try_clone`, sharing earlier operands. A fourth
+regression refuses both outer tables and their rows independently,
+then checks history identity, exact value and reuse after a retry.
+
+**Failure controls.** In fresh release processes, 996 denials at
+direct parent grid copies aborted. All 284 denials at checked
+copies and sampled arithmetic reservations in the revision returned
+`GeometryError::PlanarCurve` with `StorageUnavailable`. Each retry
+recovered the same result. Some copies disappeared, so the sampled
+sites differ. The [resource record](feature-tradeoffs.md#selected-vector-queries-22-december-2026)
+reports the completed clients. Explicit Clone, boxes, shared owners,
+native curve and scalar storage and underlying solver arithmetic
+remain outside this reservation guarantee.
+
+**Native replay.** Archived the rational surface and a pcurve starting
+at the selected parameter point. Both builds under both policies wrote
+the same 3,216 bytes. In separate processes each build validated the
+other's archive, proved point coincidence, reconstructed the partials,
+ran all seven operations and checked the exact outcomes and unchanged
+archive. Dispatch traces and result views matched across the two builds.
+The archive stores the sources. It does not serialize the vector proof
+objects or their caches.
+
+**Checks.** HyperBREP passed 58 focused host checks, 31 without
+defaults, 72 on WASI and 40 in release, plus 310 release cases in 35
+integration targets and nine doctests. Hypercurve passed 11 focused
+library cases in each of two feature configurations, 33 integration
+cases, 12 budget tests, 12 doctests, five focused cases without
+defaults and eight on WASI. Workspace formatting and all-feature
+library and test Clippy passed for both crates. The owner waived
+full workflow validation.
+
+**Rustdoc.** Public and private documentation builds and link checks
+passed with all features and without defaults. Checked the new method
+and the vector contracts in rendered pages. The all-feature test
+inventories covered all source files in both crates. HyperBREP had
+726 documented test registrations and 1,640 fields. Hypercurve had
+3,043 registrations and 3,456 fields. Raw hidden pages omitted the
+descriptions of 61 and 110 compiler-generated Eq checks respectively.
+The supplementary annotations were verified separately.
+
+The repository scan counted 99,526 of 101,280 declarations with literal
+documentation, including all 1,248 block locals. The other entries are 1,751 module
+references to 1,445 documented files and three README inclusions.
+These counts do not establish semantic completeness.
+
+Local evidence branch `rustdoc-selected-vector-queries-20261222` at
+`e4787b704df7190367d67e5eb44e4f706527a427` retains `docs/evidence/2026-12-22-selected-vector-queries`
+(191 files, 8,371,744 bytes, digest `965254b2ebc7224e98734c92d737f1ed39b197c5203ab013c62d3f0e6f0b1713`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -55770,11 +55851,11 @@ Follow storage in sweep sections and prism profile reconstruction.
 Check the bivariate arithmetic and isolated crossing buffers used by
 tensor graph height queries. Locate the source of the measured
 tensor slowdown on default builds, especially the clipped ramp.
-Follow [retained rational queries](#rational-form-storage-22-december-2026)
-into the joint coordinate and squared divisor copies in
-`crates/hyperbrep/src/geometry/vector/algebra.rs`. Review owned
-coordinate extraction, root scaling and replay without discarding
-the sign or positivity proof. Trace the axis-factor
+Follow [selected vector queries](#selected-vector-queries-22-december-2026)
+through boxed vector storage, native derivative control copies and
+owned coordinate exports. Check that native projection and replay
+preserve the selected parameter and derivative order after composed
+affine maps. Trace the axis-factor
 fallback into the swapped chart when an isolated crossing has
 already projected a shared component to a scalar uncertainty.
 Check the shared solver allocations

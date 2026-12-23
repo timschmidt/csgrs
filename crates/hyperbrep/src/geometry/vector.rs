@@ -13,6 +13,13 @@ mod algebra;
 /// [`Self::try_coordinates`] is only a narrower borrowed view; absence of that
 /// view does not make a vector invalid or approximate. A tangent direction
 /// need not be a unit vector or have the magnitude of a parameter derivative.
+///
+/// Joint queries borrow the coordinate forms and proved positive divisor.
+/// When a new vector needs its own copy, a refused coefficient grid or
+/// row is reported through [`GeometryError::PlanarCurve`] with a
+/// [`hypercurve::UncertaintyReason::StorageUnavailable`] blocker.
+/// This covers the copied grids. Explicit [`Clone`], boxed vector storage
+/// and scalar operations have separate allocation requirements.
 #[derive(Clone, Debug)]
 pub struct GeometricVector3 {
     /// Coordinate storage or the retained definition used to decide spatial queries.
@@ -94,6 +101,23 @@ struct NativeDerivative3 {
     order: usize,
     /// Composed affine image, of which only the linear part acts on the derivative.
     transform: Option<Matrix4>,
+}
+
+impl NativeDerivative3 {
+    /// Compose the linear transport of a native derivative. Keep the
+    /// temporary matrices off the recursive root-scaled vector path.
+    #[inline(never)]
+    fn transformed(&self, transform: &Matrix4) -> Self {
+        Self {
+            curve: self.curve.clone(),
+            parameter: self.parameter.clone(),
+            order: self.order,
+            transform: Some(match &self.transform {
+                Some(previous) => transform.clone() * previous.clone(),
+                None => transform.clone(),
+            }),
+        }
+    }
 }
 
 impl GeometricVector3 {
@@ -195,6 +219,8 @@ impl GeometricVector3 {
 
     /// Applies the linear part of an invertible affine transform.
     /// Translation has no effect on a vector. The source remains exact.
+    /// A root-scaled vector keeps its original positive divisor. A general
+    /// affine map can change its length even when the input has unit length.
     pub fn affine_image(&self, transform: &Matrix4) -> GeometryResult<Self> {
         crate::context::strict(|| {
             affine_transform_orientation(transform)?;
@@ -208,15 +234,7 @@ impl GeometricVector3 {
                     transform.transform_direction3(&image.v),
                 ),
                 VectorData3::NativeDerivative(image) => Self {
-                    data: VectorData3::NativeDerivative(Box::new(NativeDerivative3 {
-                        curve: image.curve.clone(),
-                        parameter: image.parameter.clone(),
-                        order: image.order,
-                        transform: Some(match &image.transform {
-                            Some(previous) => transform.clone() * previous.clone(),
-                            None => transform.clone(),
-                        }),
-                    })),
+                    data: VectorData3::NativeDerivative(Box::new(image.transformed(transform))),
                 },
                 VectorData3::Joint(image) => {
                     Self::from_forms(algebra::transform_forms(&image.coordinates, transform)?)
@@ -224,7 +242,7 @@ impl GeometricVector3 {
                 VectorData3::RootScaled(image) => Self {
                     data: VectorData3::RootScaled(Box::new(RootScaledVector3 {
                         source: image.source.affine_image(transform)?,
-                        divisor_squared: image.divisor_squared.clone(),
+                        divisor_squared: image.divisor_squared.try_clone()?,
                     })),
                 },
             })

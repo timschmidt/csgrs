@@ -3670,7 +3670,7 @@ impl SurfacePartials {
             let normal = self
                 .u
                 .normal_direction()?
-                .cross(&self.v.normal_direction()?)?;
+                .cross(self.v.normal_direction()?.as_ref())?;
             if normal.is_zero()? {
                 return Err(GeometryError::SingularSurfaceParameter);
             }

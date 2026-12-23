@@ -139,17 +139,7 @@ impl CurvePointRationalForm2 {
             )))
         })?;
         let mut result = source.rational_form(numerator, denominator)?;
-        // Copy only the two roots. Each earlier history stays shared.
-        let retain = |form: &Self| -> ExactCurveResult<Self> {
-            Ok(Self {
-                recipe: ExactCurveError::decided(
-                    CurveOperation2::Construction,
-                    form.recipe.checked_copy(),
-                )?,
-                operands: form.operands.clone(),
-            })
-        };
-        result.operands = Some(std::sync::Arc::new([retain(self)?, retain(other)?]));
+        result.operands = Some(std::sync::Arc::new([self.try_clone()?, other.try_clone()?]));
         Ok(result)
     }
 }
