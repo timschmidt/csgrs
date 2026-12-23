@@ -655,23 +655,45 @@ impl PlanarCurve3 {
     }
 }
 
+/// Follow retained rational maps and similarities back to the point
+/// selected on the source branch. A point without an exportable
+/// definition still permits a direct coordinate proof. Do not treat
+/// a failed export as evidence that the source has been reached.
+pub(super) fn branch_source_point(
+    mut base: hypercurve::CurvePoint2,
+) -> GeometryResult<hypercurve::CurvePoint2> {
+    loop {
+        let definition = base.definition();
+        #[cfg(test)]
+        let definition = crate::error::refusals::Query::BranchSource.inject(definition);
+        match definition {
+            Ok(
+                hypercurve::CurvePointDefinition2::RationalImage { source, .. }
+                | hypercurve::CurvePointDefinition2::Similarity { source, .. },
+            ) => base = source,
+            Ok(_) => return Ok(base),
+            Err(hypercurve::ExactCurveError::Blocked(blocker))
+                if blocker.reason() == hypercurve::UncertaintyReason::Unsupported =>
+            {
+                return Ok(base);
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+}
+
 /// Certifies a selected point of a mapped polynomial branch: the unmapped
 /// source point is certified in the branch's own chart, where its selection
 /// was made, carried exactly through the composed affine view or, for other
 /// maps, through every retained rational map and the final similarity, and
-/// accepted only when proved equal to the selected image.
+/// accepted only when proved equal to the selected image. A mismatch
+/// or inconclusive comparison declines the candidate. Preserve invalid
+/// input and resource errors even on the second coordinate.
 pub(crate) fn certified_branch_point(
     selected: &hypercurve::CurvePoint2,
     branch: &hypercurve::PolynomialCurveBranch2,
 ) -> GeometryResult<Option<CurvePoint2>> {
-    let mut base = selected.clone();
-    while let Ok(
-        hypercurve::CurvePointDefinition2::RationalImage { source, .. }
-        | hypercurve::CurvePointDefinition2::Similarity { source, .. },
-    ) = base.definition()
-    {
-        base = source;
-    }
+    let base = branch_source_point(selected.clone())?;
     let image = if let Some([a, b, d, e, x, y]) = branch.affine_view() {
         let Some(source_point) =
             super::certified_scalar_point(&base, branch.topology().geometric_equation())?
@@ -705,13 +727,44 @@ pub(crate) fn certified_branch_point(
         }
     };
     let candidate: hypercurve::CurvePoint2 = image.clone().into();
-    let equal = [hypercurve::Axis2::X, hypercurve::Axis2::Y]
-        .into_iter()
-        .all(|axis| {
-            matches!(
-                selected.compare_coordinate(&candidate, axis),
-                Ok(std::cmp::Ordering::Equal)
-            )
-        });
-    Ok(equal.then_some(image))
+    for axis in [hypercurve::Axis2::X, hypercurve::Axis2::Y] {
+        let comparison = selected.compare_coordinate(&candidate, axis);
+        #[cfg(test)]
+        let comparison = match axis {
+            hypercurve::Axis2::X => crate::error::refusals::Query::BranchX,
+            hypercurve::Axis2::Y => crate::error::refusals::Query::BranchY,
+        }
+        .inject(comparison);
+        match comparison.map_err(GeometryError::from) {
+            Ok(std::cmp::Ordering::Equal) => {}
+            Ok(_) => return Ok(None),
+            Err(error) if error.allows_alternative_proof() => return Ok(None),
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(Some(image))
+}
+
+/// Unwrapping a branch or comparing its lifted coordinates can decline.
+/// A denied operation cannot supply an absent scalar view.
+#[cfg(test)]
+#[test]
+fn certified_branch_refusals() {
+    use crate::error::refusals::{Query, check};
+    let equation = hypersolve::BivariatePolynomial::new(vec![
+        vec![0.into(), (-1).into()],
+        vec![],
+        vec![1.into()],
+    ]);
+    let zeros = super::implicit_tensor::unit_square_zeros(&equation).unwrap();
+    let curve = &zeros.curves[0];
+    let branch = curve.polynomial_branch().unwrap();
+    let selected = curve.start();
+    let recover = || certified_branch_point(&selected, branch);
+    let point = recover().unwrap().unwrap();
+    assert_eq!(point.y(), &(point.x() * point.x()));
+    for query in [Query::BranchSource, Query::BranchX, Query::BranchY] {
+        check(query, recover, |error| error);
+        assert_eq!(recover(), Ok(Some(point.clone())));
+    }
 }

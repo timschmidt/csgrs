@@ -14,6 +14,37 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Tensor cap measurement (22 December 2026)
+
+**Keep.** [HyperBREP tensor caps](rustdoc-audit.md#tensor-cap-measurement-22-december-2026)
+preserve denied planar work and check trim and cap reservations.
+Each of 48 public allocation failures that aborted the parent now
+returns a typed error and permits the same exact query to succeed
+on retry. The six successful controls retained receipts, dispatch
+counts and archive bytes under both policies.
+
+Changes from `05b548c06` for one warm query include reallocation
+requests. Retained payload stayed fixed. The time columns give
+percentage changes in median time over eight alternating pairs
+without the allocation meter. Both policies wrap strict queries.
+
+| Model | Requests | Requested bytes | Peak live bytes | STRICT | APPROXIMATE_512 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Sheet | 0 | −72 | −72 | +0.21% | +0.78% |
+| Bump | −1 | −168 | −72 | +0.20% | −1.00% |
+| Clipped ramp | −1 | −456 | −360 | +0.56% | +0.22% |
+| Holed cap | −1 | −456 | −360 | −0.28% | −0.21% |
+| Circular caps | +10 | +632 | −72 | −0.81% | −0.12% |
+| Stretched caps | +10 | +632 | −72 | −0.80% | −0.90% |
+
+With the meter enabled all twelve medians rose by 0.17% to 1.28%.
+Recheck the short queries and the ten extra requests on the two
+four-cap models when revisiting the polynomial tables. The plain
+development client lost 2,004 text bytes and 4,084 bytes overall.
+The metered client lost 92 text bytes and 4,092 bytes overall.
+These shared-host probes establish neither shipped size nor a
+general speed change.
+
 ### Mixed site projections (22 December 2026)
 
 Keep the new separation proof for [mixed planar meshes](rustdoc-audit.md#mixed-site-projections-22-december-2026).

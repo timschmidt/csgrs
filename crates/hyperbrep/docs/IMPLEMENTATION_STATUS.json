@@ -6635,6 +6635,23 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#tensor-control-storage-22-december-2026",
       "limits": "Scalar arithmetic, shared handles and downstream polynomial operations allocate separately. The allocation probe exercises rectangular product patches and translated quadratic profiles."
+    },
+    {
+      "id": "tensor-cap-measurement",
+      "source_base_revision": "05b548c06",
+      "properties": ["P1", "P4", "P6", "P8", "P9", "P10", "P11", "P15", "P16", "P17", "P18", "P19", "P20", "P30", "P35", "P36", "P37"],
+      "change": "Require closed cap paths and preserve denied planar work during area integration and branch point recovery. Reserve graph trim rows, loop tables and cap buffers before publication.",
+      "source": "../src/topology/measure.rs",
+      "regressions": [
+        "tensor_cap_requires_a_closed_boundary",
+        "tensor_cap_retries_only_a_missing_representation",
+        "tensor_cap_cancellation_and_retry",
+        "tensor_cap_affine_circle_retry",
+        "tensor_graph_trims_retry",
+        "certified_branch_refusals"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#tensor-cap-measurement-22-december-2026",
+      "limits": "The open path was supplied directly to the private area helper. Scalar, shared, polynomial and downstream curve allocations remain separate."
     }
   ],
   "work_packages": [

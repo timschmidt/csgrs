@@ -54897,6 +54897,83 @@ Local evidence branch `rustdoc-mixed-site-projections-20261222` at
 `7b5e04d5b926fcf2777b966dc0e5daf7a3f01ad7` retains `docs/evidence/2026-12-22-mixed-site-projections`
 (80 files, 1,483,281 bytes, digest `4e6d983c4cdcd1d2e6a7de8e3935d8b3ce86b1769bd22eed0d4a1566743bebed`).
 
+## Tensor cap measurement (22 December 2026)
+
+**Failure and domain.** Reviewed tensor graph face area, solid
+volume, planar caps with holes and the selected branch proofs
+they consume under P1, P4, P6, P8–P11, P15–P20, P30 and P35–P37.
+On `05b548c06` the extracted cap calculation integrated the open
+path (0, 0) → (1, 0) → (1, 2) and returned 2 after the loop check
+reported an open seam. Closing it gives area 1. Cancellation still
+let the inner calculation return 1, although the enclosing budget
+refused publication. These are private helper witnesses. No valid
+public model with an open cap was demonstrated.
+
+**Review.** In `crates/hyperbrep/src/topology/measure.rs` the
+boundary conversion may defer to another exact representation
+only for an unsupported conversion or an absent integral. Preserve
+errors constructing and integrating a native contour and pulling
+back lines. Keep the signed integral of x dy for polynomial pieces
+and the common affine chart for circular pieces. Take each area
+magnitude before subtracting holes and changing frames. Reserve
+the trim rows, loop lists, x coefficients and native and pulled
+segment tables. Reuse the first top face list. Document the public
+failure and retry behavior in `crates/hyperbrep/src/ownership/references.rs`.
+
+In `crates/hyperbrep/src/geometry/planar_image.rs` and
+`crates/hyperbrep/src/geometry/tensor_graph.rs`, follow the retained
+rational maps and similarities to the source. An unsupported export
+still permits a coordinate proof. A failed export previously ended
+that walk as if it had succeeded. Check the candidate image in x
+then y. Mismatches and eligible inconclusive comparisons can decline
+a candidate. Preserve storage, budget and invalidity errors.
+
+**Permanent controls.** Five tests failed against the original
+logic. They cover the open path, real cancellation, cap conversion,
+source and coordinate queries and both trim table levels on a unit
+square with a nonuniform chart. `crates/hyperbrep/src/error/refusals.rs`
+substitutes typed blockers after successful calls and checks their
+causes under both policies, including the alternate proof when
+unsupported. The sixth test refuses each of three tables for an
+affinely stretched quarter circle and retries both traversals at π/2.
+
+**Public checks.** A release client denied eight trim allocations and
+sixteen cap allocations under each policy. The parent aborted in all
+48 processes. Every final query returned numeric exhaustion through
+the geometry error and retried successfully on the same model.
+The sheet, quadratic bump, clipped ramp, four circular caps, stretched
+caps and holed cap retained certified receipts, result text, dispatch
+counts, face and edge counts and identical native bytes across revisions.
+Each archive was validated and measured again. Rational expectations
+were exact. The three other analytic controls used the existing strict
+absolute comparison below 10⁻³⁰. See the
+[tradeoffs](feature-tradeoffs.md#tensor-cap-measurement-22-december-2026).
+Polynomial products, Green integrals, shared handles, scalar arithmetic
+and nested curve operations still allocate independently.
+
+**Validation.** Passed 681 HyperBREP unit tests, 106 selected
+integration tests and nine doctests with all features. All six new
+cases also passed without defaults and on WASI with all features.
+An intermediate executable failed to launch its fresh reader during
+a concurrent rebuild. The final suite completed the same replay.
+All-feature library and test Clippy and workspace formatting passed.
+Full workflows were waived.
+
+Public and private Rustdoc passed with all features and without
+defaults. Checked rendered prose, fields, links and 1,209 private
+and 404 public derived methods. All 681 expanded unit tests have
+documentation. The hidden test view has 61 compiler-generated Eq
+checks covered by a separately verified supplement. All 153 parsed
+declarations in the five touched Rust files have literal documentation.
+Across tracked Rust files 99,439 of 101,192 declarations and all
+1,247 block locals have literal prose. The rest resolve to 1,750
+module references with 1,444 documented targets and three README
+inclusions. Repository-wide semantic review remains open.
+
+Local evidence branch `rustdoc-tensor-cap-measurement-20261222` at
+`73e8e5d4745ff44b203f292dd83ecd911d9f7c5c` retains `docs/evidence/2026-12-22-tensor-cap-measurement`
+(94 files, 4,842,844 bytes, digest `4620ea43cd0aef990716c3fcd26989bad172f6a21bef48c736abfbddf6202456`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -54946,9 +55023,10 @@ cache identities and stable borrowed access. Keep the six
 refusal cases from the subnormal audit. Recheck diagonal line
 costs, short flips and direct corridor recovery.
 Follow storage in tensor graph
-orders, sweep sections and prism profile reconstruction. Check
-the cap area fallbacks in `crates/hyperbrep/src/topology/measure.rs`
-and verify how resource blockers reach nonnative line cuts.
+orders, sweep sections and prism profile reconstruction. Review
+coefficient, derivative and angular tables in
+`crates/hyperbrep/src/geometry/tensor_graph.rs` and verify how
+resource blockers reach nonnative line cuts.
 Check required scalar storage on cold signed integer misses and
 other arithmetic results with fresh owner or limb allocations.
 Keep the [isolated ellipse](#signed-integer-negation-22-december-2026)

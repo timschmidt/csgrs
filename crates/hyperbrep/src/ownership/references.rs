@@ -348,7 +348,8 @@ impl<'a> FaceRef<'a> {
     /// For circular profiles on a rectangular revolution patch, the circle
     /// plane must contain the axis or be perpendicular to it with monotone
     /// radial distance. A valid patch can still return an unsupported
-    /// measurement or an unresolved predicate.
+    /// measurement or an unresolved predicate. Refused tensor trim
+    /// buffers return a geometry error and the face remains reusable.
     pub fn area(self) -> Result<Real, QueryError> {
         self.model.inner.face_area(self.id)
     }
@@ -396,7 +397,12 @@ impl<'a> SolidRef<'a> {
             id,
         })
     }
-    /// Returns certified volume, or a typed unsupported/unresolved result.
+    /// Measure the solid including its cavities. A valid solid can lack
+    /// a supported exact integral. Tensor graphs use oriented top trims
+    /// and subtract holes from each planar cap before changing frames.
+    /// Failed cap proofs and refused trim tables return a geometry error
+    /// without publishing a partial sum. Nested scalar and polynomial
+    /// storage is not uniformly fallible.
     pub fn volume(self) -> Result<Real, QueryError> {
         self.model.inner.solid_volume(self.id)
     }

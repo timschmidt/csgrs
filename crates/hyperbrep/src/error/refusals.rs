@@ -34,6 +34,14 @@ pub(crate) enum Query {
     Arc,
     /// Side of a native supporting line before inverse evaluation.
     Side,
+    /// Closed retained boundary of a planar tensor cap or hole.
+    CapBoundary,
+    /// Source definition of a mapped polynomial branch point.
+    BranchSource,
+    /// First coordinate agreement after evaluating a candidate branch image.
+    BranchX,
+    /// Second coordinate agreement after the first has succeeded.
+    BranchY,
 }
 
 thread_local! {

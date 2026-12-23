@@ -533,6 +533,20 @@ pub(crate) fn circular_arc_of(curve: &Curve2) -> GeometryResult<Option<hypercurv
     Ok(hypercurve::CircularArc2::try_from_center(start, end, center, clockwise).ok())
 }
 
+/// Recover the preimage used to integrate an affine circle or polynomial
+/// graph. Prefer stored scalar coordinates, otherwise certify them against
+/// the unmapped equation. Propagate failures of either source query.
+fn graph_source_coordinates(
+    point: hypercurve::CurvePoint2,
+    equation: &BivariatePolynomial,
+) -> GeometryResult<Option<CurvePoint2>> {
+    let base = super::planar_image::branch_source_point(point)?;
+    match base.coordinates() {
+        Some(point) => Ok(Some(point.clone())),
+        None => super::certified_scalar_point(&base, equation),
+    }
+}
+
 /// The source-chart circular arc of a curve that is a polynomial branch of a
 /// circle with certified source endpoints, with the branch's exact affine
 /// view `[a, b, d, e, x, y]` carrying that chart to the curve's own; `None`
@@ -553,20 +567,7 @@ pub(crate) fn source_circular_arc(
     let Some((center_x, center_y)) = circle_center(equation)? else {
         return Ok(None);
     };
-    let source = |point: hypercurve::CurvePoint2| -> GeometryResult<Option<CurvePoint2>> {
-        let mut base = point;
-        while let Ok(
-            hypercurve::CurvePointDefinition2::RationalImage { source, .. }
-            | hypercurve::CurvePointDefinition2::Similarity { source, .. },
-        ) = base.definition()
-        {
-            base = source;
-        }
-        if let Some(point) = base.coordinates() {
-            return Ok(Some(point.clone()));
-        }
-        super::certified_scalar_point(&base, equation)
-    };
+    let source = |point| graph_source_coordinates(point, equation);
     let domain = curve.parameter_domain();
     let (Some(lower), Some(upper)) = (domain.start().scalar(), domain.end().scalar()) else {
         return Ok(None);
@@ -694,18 +695,7 @@ pub(crate) fn polynomial_graph_piece(curve: &Curve2) -> GeometryResult<Option<Gr
         },
     };
     let source_parameter = |point: hypercurve::CurvePoint2| -> GeometryResult<Option<Real>> {
-        let mut base = point;
-        while let Ok(
-            hypercurve::CurvePointDefinition2::RationalImage { source, .. }
-            | hypercurve::CurvePointDefinition2::Similarity { source, .. },
-        ) = base.definition()
-        {
-            base = source;
-        }
-        let point = match base.coordinates() {
-            Some(point) => Some(point.clone()),
-            None => super::certified_scalar_point(&base, equation)?,
-        };
+        let point = graph_source_coordinates(point, equation)?;
         Ok(point.map(|point| {
             if first_graph {
                 point.x().clone()

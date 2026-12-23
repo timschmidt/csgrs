@@ -1,5 +1,8 @@
 //! Exact model measure operations.
 
+use crate::reservation::{
+    append_geometry, collect_geometry, geometry_vec, reserved_geometry_buffer,
+};
 use crate::topology::*;
 use std::cmp::Ordering;
 
@@ -552,7 +555,9 @@ impl ArenaModel {
     /// declared cavities. Use analytic primitives and cuts, profile moments,
     /// tensor integrals, or Jacobian-scaled sections as applicable. Ordinary
     /// planar shells contribute oriented boundary sums. A missing exact
-    /// integral yields a typed failure even on a valid solid.
+    /// integral yields a typed failure even on a valid solid. Tensor caps
+    /// require closed paths. Propagate denied planar work and refused
+    /// trim buffers before returning a volume, including for holes.
     pub fn solid_volume(&self, id: SolidId) -> Result<Real, QueryError> {
         crate::context::strict(|| {
             let solid = self.solid(id).ok_or(QueryError::InvalidReference {
@@ -761,7 +766,7 @@ impl ArenaModel {
                     {
                         continue;
                     }
-                    loops.extend(self.face_graph_trims(face)?);
+                    append_geometry(&mut loops, self.face_graph_trims(face)?)?;
                 }
                 let frame = (&graph.origin, &graph.u, &graph.v, &graph.direction);
                 let mut volume = graph
@@ -774,137 +779,11 @@ impl ArenaModel {
                 let determinant = graph.u.dot(&graph.v.cross(&graph.direction));
                 let a_form = graph.v.cross(&graph.direction);
                 let b_form = graph.direction.cross(&graph.u);
-                let path_area = |path: &CurvePath2| -> Result<Real, QueryError> {
-                    if let Ok(contour) = path.boundary_loop()
-                        && let Some(area) = crate::error::classified(contour.signed_area())
-                            .map_err(GeometryError::from)
-                            .and_then(resolve_planar_classification)?
-                    {
-                        return Ok(area.abs());
-                    }
-                    let contour_area = |segments: Vec<hypercurve::Segment2>| {
-                        hypercurve::Contour2::try_new(segments)
-                            .ok()
-                            .and_then(|contour| contour.signed_area().ok().flatten())
-                            .map(|area| area.abs())
-                    };
-                    // Circle-branch boundaries measure through their exact
-                    // native arc views; the boundary curves stay authoritative.
-                    let mut segments = Vec::with_capacity(path.curves().len());
-                    for curve in path.curves() {
-                        match curve.geometry() {
-                            Some(hypercurve::CurveGeometry2::Line(line)) => {
-                                segments.push(hypercurve::Segment2::Line(line.clone()));
-                            }
-                            _ => match crate::geometry::circular_arc_of(curve)? {
-                                Some(arc) => segments.push(hypercurve::Segment2::Arc(arc)),
-                                None => break,
-                            },
-                        }
-                    }
-                    if segments.len() == path.curves().len()
-                        && let Some(area) = contour_area(segments)
-                    {
-                        return Ok(area);
-                    }
-                    // Lines and polynomial-graph pieces: an exact Green sum
-                    // of x dy, the graph pieces in their source parameter.
-                    let mut doubled = Some(Real::zero());
-                    let x_form = hypersolve::BivariatePolynomial::new(vec![
-                        vec![Real::zero()],
-                        vec![Real::one()],
-                    ]);
-                    for curve in path.curves() {
-                        let Some(sum) = doubled.as_mut() else {
-                            break;
-                        };
-                        match curve.geometry() {
-                            Some(hypercurve::CurveGeometry2::Line(line)) => {
-                                let (start, end) = (line.start(), line.end());
-                                *sum = sum.clone() + (start.x() + end.x()) * (end.y() - start.y());
-                            }
-                            _ => match crate::geometry::polynomial_graph_piece(curve)? {
-                                Some(piece) => {
-                                    *sum = sum.clone()
-                                        + piece.integral(&x_form, false) * Real::from(2);
-                                }
-                                None => doubled = None,
-                            },
-                        }
-                    }
-                    if let Some(doubled) = doubled {
-                        return Ok((doubled / Real::from(2))
-                            .map_err(GeometryError::Numeric)?
-                            .abs());
-                    }
-                    // Otherwise every curved piece may be an affine image of a
-                    // circle arc in one shared source chart: measure there, with
-                    // lines pulled back, and scale by |det| of that view.
-                    let mut view: Option<[Real; 6]> = None;
-                    let mut arcs = Vec::with_capacity(path.curves().len());
-                    for curve in path.curves() {
-                        if matches!(curve.geometry(), Some(hypercurve::CurveGeometry2::Line(_))) {
-                            arcs.push(None);
-                            continue;
-                        }
-                        let (arc, piece_view) = crate::geometry::source_circular_arc(curve)?
-                            .ok_or(GeometryError::UnsupportedMeasurement)?;
-                        match &view {
-                            None => view = Some(piece_view),
-                            Some(view) => {
-                                for (a, b) in view.iter().zip(&piece_view) {
-                                    if decided_model_order(compare_reals(
-                                        a,
-                                        b,
-                                        crate::STRICT_PREDICATES,
-                                    ))? != std::cmp::Ordering::Equal
-                                    {
-                                        return Err(GeometryError::UnsupportedMeasurement.into());
-                                    }
-                                }
-                            }
-                        }
-                        arcs.push(Some(arc));
-                    }
-                    let [a, b, d, e, x, y] = view.ok_or(GeometryError::UnsupportedMeasurement)?;
-                    let determinant = &a * &e - &b * &d;
-                    let inverse =
-                        |value: Real| (value / &determinant).map_err(GeometryError::Numeric);
-                    let (ia, ib, id, ie) = (
-                        inverse(e.clone())?,
-                        inverse(-b.clone())?,
-                        inverse(-d.clone())?,
-                        inverse(a.clone())?,
-                    );
-                    let pull = |point: &hypercurve::Point2| {
-                        let (px, py) = (point.x() - &x, point.y() - &y);
-                        hypercurve::Point2::new(&ia * &px + &ib * &py, &id * &px + &ie * &py)
-                    };
-                    let mut segments = Vec::with_capacity(arcs.len());
-                    for (curve, arc) in path.curves().iter().zip(arcs) {
-                        segments.push(match (arc, curve.geometry()) {
-                            (Some(arc), _) => hypercurve::Segment2::Arc(arc),
-                            (None, Some(hypercurve::CurveGeometry2::Line(line))) => {
-                                hypercurve::Segment2::Line(
-                                    hypercurve::LineSeg2::try_new(
-                                        pull(line.start()),
-                                        pull(line.end()),
-                                    )
-                                    .map_err(|_| GeometryError::UnsupportedMeasurement)?,
-                                )
-                            }
-                            _ => return Err(GeometryError::UnsupportedMeasurement.into()),
-                        });
-                    }
-                    let area =
-                        contour_area(segments).ok_or(GeometryError::UnsupportedMeasurement)?;
-                    Ok(area * determinant.abs())
-                };
                 for cap in &graph.caps {
                     // The cap region's area is its outer area minus its holes.
-                    let mut area = path_area(&cap.boundary)?;
+                    let mut area = tensor_cap_area(&cap.boundary)?;
                     for hole in &cap.holes {
-                        area -= path_area(hole)?;
+                        area -= tensor_cap_area(hole)?;
                     }
                     let map = |form: &Vector3, axis: &Vector3| {
                         (axis.dot(form) / &determinant).map_err(GeometryError::Numeric)
@@ -1187,30 +1066,31 @@ impl ArenaModel {
     /// Collect each oriented boundary of a tensor face for Green integration.
     /// Preserve native line, circle and polynomial graph images. Return an
     /// unsupported measurement error if any segment has no such view.
+    /// A failed reservation discards both the partial wire and earlier loops.
     fn face_graph_trims(
         &self,
         face: &Face,
     ) -> Result<Vec<Vec<crate::geometry::GraphTrim>>, GeometryError> {
-        let mut loops = Vec::new();
-        for wire in face.boundary_wires() {
-            let mut segments = Vec::new();
-            for use_id in &self.wire(*wire).expect("validated wire").edge_uses {
+        use crate::geometry::GraphTrim;
+        collect_geometry(face.boundary_wires().map(|wire| {
+            let uses = &self.wire(*wire).expect("validated wire").edge_uses;
+            collect_geometry(uses.iter().map(|use_id| {
                 let edge_use = self.edge_use(*use_id).expect("validated edge use");
-                let pcurve = self.pcurve(edge_use.pcurve).expect("validated pcurve");
-                segments.push(match straight_pcurve_segment(pcurve.curve())? {
-                    Some((start, end)) => crate::geometry::GraphTrim::Line(start, end),
-                    None => match crate::geometry::circular_arc_of(pcurve.curve())? {
-                        Some(arc) => crate::geometry::GraphTrim::Arc(arc),
-                        None => crate::geometry::GraphTrim::Graph(
-                            crate::geometry::polynomial_graph_piece(pcurve.curve())?
-                                .ok_or(GeometryError::UnsupportedMeasurement)?,
-                        ),
-                    },
-                });
-            }
-            loops.push(segments);
-        }
-        Ok(loops)
+                let curve = self
+                    .pcurve(edge_use.pcurve)
+                    .expect("validated pcurve")
+                    .curve();
+                if let Some((start, end)) = straight_pcurve_segment(curve)? {
+                    return Ok(GraphTrim::Line(start, end));
+                }
+                if let Some(arc) = crate::geometry::circular_arc_of(curve)? {
+                    return Ok(GraphTrim::Arc(arc));
+                }
+                crate::geometry::polynomial_graph_piece(curve)?
+                    .map(GraphTrim::Graph)
+                    .ok_or(GeometryError::UnsupportedMeasurement)
+            }))
+        }))
     }
 }
 
@@ -1259,4 +1139,296 @@ fn straight_pcurve_segment(
         return Ok(None);
     };
     Ok(Some((start, end)))
+}
+
+/// Integrate one cap boundary or hole in its own chart before applying
+/// the cap-to-base determinant. The caller subtracts hole magnitudes.
+/// A missing integral or unsupported boundary representation permits
+/// exact arc, polynomial or affine circle integration on the admitted
+/// cap. Invalid paths and denied work must never authorize a Green sum.
+fn tensor_cap_area(path: &CurvePath2) -> crate::GeometryResult<Real> {
+    let boundary = path.boundary_loop();
+    #[cfg(test)]
+    let boundary = crate::error::refusals::Query::CapBoundary.inject(boundary);
+    match boundary {
+        Ok(contour) => {
+            let area = crate::error::classified(contour.signed_area())?;
+            if let Some(area) = resolve_planar_classification(area)? {
+                return Ok(area.abs());
+            }
+        }
+        Err(hypercurve::ExactCurveError::Blocked(blocker))
+            if blocker.reason() == hypercurve::UncertaintyReason::Unsupported => {}
+        Err(error) => return Err(GeometryError::from(error)),
+    }
+    let contour_area = |segments| -> Result<Option<Real>, GeometryError> {
+        Ok(Contour2::try_new(segments)?
+            .signed_area()?
+            .map(|area| area.abs()))
+    };
+    // Circle-branch boundaries measure through their exact
+    // native arc views; the boundary curves stay authoritative.
+    let mut segments = reserved_geometry_buffer(path.curves().len())?;
+    for curve in path.curves() {
+        match curve.geometry() {
+            Some(CurveGeometry2::Line(line)) => {
+                segments.push(Segment2::Line(line.clone()));
+            }
+            _ => match crate::geometry::circular_arc_of(curve)? {
+                Some(arc) => segments.push(Segment2::Arc(arc)),
+                None => break,
+            },
+        }
+    }
+    if segments.len() == path.curves().len()
+        && let Some(area) = contour_area(segments)?
+    {
+        return Ok(area);
+    }
+    // Lines and polynomial-graph pieces: an exact Green sum
+    // of x dy, the graph pieces in their source parameter.
+    let mut doubled = Some(Real::zero());
+    let x_form = hypersolve::BivariatePolynomial::new(geometry_vec([
+        geometry_vec([Real::zero()])?,
+        geometry_vec([Real::one()])?,
+    ])?);
+    for curve in path.curves() {
+        let Some(sum) = doubled.as_mut() else {
+            break;
+        };
+        match curve.geometry() {
+            Some(CurveGeometry2::Line(line)) => {
+                let (start, end) = (line.start(), line.end());
+                *sum = sum.clone() + (start.x() + end.x()) * (end.y() - start.y());
+            }
+            _ => match crate::geometry::polynomial_graph_piece(curve)? {
+                Some(piece) => {
+                    *sum = sum.clone() + piece.integral(&x_form, false) * Real::from(2);
+                }
+                None => doubled = None,
+            },
+        }
+    }
+    if let Some(doubled) = doubled {
+        return Ok((doubled / Real::from(2))
+            .map_err(GeometryError::Numeric)?
+            .abs());
+    }
+    // Otherwise every curved piece may be an affine image of a
+    // circle arc in one shared source chart: measure there, with
+    // lines pulled back, and scale by |det| of that view.
+    let mut view: Option<[Real; 6]> = None;
+    let mut arcs = reserved_geometry_buffer(path.curves().len())?;
+    for curve in path.curves() {
+        if matches!(curve.geometry(), Some(CurveGeometry2::Line(_))) {
+            arcs.push(None);
+            continue;
+        }
+        let (arc, piece_view) = crate::geometry::source_circular_arc(curve)?
+            .ok_or(GeometryError::UnsupportedMeasurement)?;
+        match &view {
+            None => view = Some(piece_view),
+            Some(view) => {
+                for (a, b) in view.iter().zip(&piece_view) {
+                    if decided_model_order(compare_reals(a, b, crate::STRICT_PREDICATES))?
+                        != std::cmp::Ordering::Equal
+                    {
+                        return Err(GeometryError::UnsupportedMeasurement);
+                    }
+                }
+            }
+        }
+        arcs.push(Some(arc));
+    }
+    let [a, b, d, e, x, y] = view.ok_or(GeometryError::UnsupportedMeasurement)?;
+    let determinant = &a * &e - &b * &d;
+    let inverse = |value: Real| (value / &determinant).map_err(GeometryError::Numeric);
+    let (ia, ib, id, ie) = (
+        inverse(e.clone())?,
+        inverse(-b.clone())?,
+        inverse(-d.clone())?,
+        inverse(a.clone())?,
+    );
+    let pull = |point: &hypercurve::Point2| {
+        let (px, py) = (point.x() - &x, point.y() - &y);
+        hypercurve::Point2::new(&ia * &px + &ib * &py, &id * &px + &ie * &py)
+    };
+    let mut segments = reserved_geometry_buffer(arcs.len())?;
+    for (curve, arc) in path.curves().iter().zip(arcs) {
+        segments.push(match (arc, curve.geometry()) {
+            (Some(arc), _) => Segment2::Arc(arc),
+            (None, Some(CurveGeometry2::Line(line))) => {
+                Segment2::Line(LineSeg2::try_new(pull(line.start()), pull(line.end()))?)
+            }
+            _ => return Err(GeometryError::UnsupportedMeasurement),
+        });
+    }
+    let area = contour_area(segments)?.ok_or(GeometryError::UnsupportedMeasurement)?;
+    Ok(area * determinant.abs())
+}
+
+#[cfg(test)]
+/// Exercise cap fallback decisions separately from the outer work receipt.
+mod tests {
+    use super::*;
+    use crate::error::refusals::{Query, check};
+    use crate::reservation::with_refused_reservation;
+
+    /// The triangle has area one. Its vertical edge alone has
+    /// nonzero integral of x dy, but cannot bound a region.
+    fn cap(closed: bool) -> CurvePath2 {
+        let [a, b, c] = [(0, 0), (1, 0), (1, 2)].map(|(x, y)| CurvePoint2::from_values(x, y));
+        let line = |p, q| Curve2::from(LineSeg2::try_new(p, q).unwrap());
+        let mut curves = vec![line(a.clone(), b.clone()), line(b, c.clone())];
+        if closed {
+            curves.push(line(c, a));
+        }
+        CurvePath2::try_new(curves).unwrap()
+    }
+
+    /// An invalid seam cannot fall through to the polynomial Green sum.
+    #[test]
+    fn tensor_cap_requires_a_closed_boundary() {
+        let path = cap(false);
+        let error = path.boundary_loop().unwrap_err();
+        assert!(matches!(
+            error,
+            hypercurve::ExactCurveError::Invalid {
+                cause: hypercurve::CurveError::OpenCurvePath,
+                ..
+            }
+        ));
+        assert_eq!(tensor_cap_area(&path), Err(GeometryError::from(error)));
+    }
+
+    /// Unsupported promotion can use native lines. Storage and solver
+    /// refusals retain the original operation and family instead.
+    #[test]
+    fn tensor_cap_retries_only_a_missing_representation() {
+        let path = cap(true);
+        check(Query::CapBoundary, || tensor_cap_area(&path), |error| error);
+        assert_eq!(tensor_cap_area(&path), Ok(Real::one()));
+    }
+
+    /// A cancelled cold query must stop inside the cap calculation
+    /// even before the enclosing work scope rejects publication.
+    #[test]
+    fn tensor_cap_cancellation_and_retry() {
+        use hypersolve::work_budget::{CancellationToken, with_cancellable_budget};
+        let path = cap(true);
+        let token = CancellationToken::new();
+        let mut observed = None;
+        let stopped = with_cancellable_budget(crate::WorkBudget::UNLIMITED, &token, || {
+            token.cancel();
+            observed = Some(tensor_cap_area(&path));
+        });
+        assert_eq!(
+            stopped.result.unwrap_err().kind(),
+            crate::WorkKind::Cancellation
+        );
+        assert!(
+            matches!(observed, Some(Err(GeometryError::PlanarCurve(
+            hypercurve::ExactCurveError::Blocked(blocker)
+        ))) if blocker.reason()==hypercurve::UncertaintyReason::BudgetExhausted),
+            "{observed:?}"
+        );
+        assert_eq!(tensor_cap_area(&path), Ok(Real::one()));
+    }
+
+    /// Stretch the positive quarter circle by two in x. The source chart
+    /// has area pi/4, so both traversals of the cap must give pi/2.
+    /// A refused source or segment buffer cannot yield a prefix area.
+    #[test]
+    fn tensor_cap_affine_circle_retry() {
+        use hypersolve::BivariatePolynomial as Polynomial;
+        use hypersolve::bivariate_topology::{BivariateCurveDomain, decompose_bivariate_curve};
+
+        let equation = Polynomial::new(vec![
+            vec![(-1).into(), 0.into(), 1.into()],
+            vec![],
+            vec![1.into()],
+        ]);
+        let domain = BivariateCurveDomain {
+            first: [0.into(), 1.into()],
+            second: [0.into(), 1.into()],
+        };
+        let topology = decompose_bivariate_curve(&equation, &domain, Default::default()).unwrap();
+        let set =
+            hypercurve::PolynomialCurveSet2::from_topology(topology, Default::default()).unwrap();
+        let [quarter] = set.curves() else {
+            panic!("expected a single quadrant")
+        };
+        let stretch = hypercurve::RationalMap2::new(
+            [
+                Polynomial::new(vec![vec![], vec![2.into()]]),
+                Polynomial::new(vec![vec![0.into(), 1.into()]]),
+            ],
+            Polynomial::new(vec![vec![1.into()]]),
+        );
+        let ellipse = quarter.rational_image(&stretch).unwrap();
+        let origin = CurvePoint2::from_values(0, 0);
+        let mut axes = [
+            CurvePoint2::from_values(2, 0),
+            CurvePoint2::from_values(0, 1),
+        ];
+        if ellipse
+            .start()
+            .coincides_with(&axes[0].clone().into())
+            .unwrap()
+        {
+            axes.swap(0, 1);
+        }
+        let [end, start] = axes;
+        let path = CurvePath2::try_new(vec![
+            ellipse,
+            LineSeg2::try_new(end, origin.clone()).unwrap().into(),
+            LineSeg2::try_new(origin, start).unwrap().into(),
+        ])
+        .unwrap();
+        let expected = (Real::pi() / Real::from(2)).unwrap();
+        for path in [&path, &path.reversed().unwrap()] {
+            let area = || tensor_cap_area(path);
+            let refused = Err(GeometryError::Numeric(hyperreal::Problem::Exhausted));
+            assert_eq!(with_refused_reservation::<Segment2, _>(0, area), refused);
+            assert_eq!(
+                with_refused_reservation::<Option<CircularArc2>, _>(0, area),
+                refused
+            );
+            assert_eq!(with_refused_reservation::<Segment2, _>(1, area), refused);
+            assert_eq!(area(), Ok(expected.clone()));
+        }
+    }
+
+    /// The nonuniform quadratic x chart covers a unit square exactly.
+    /// Refusing its trim row or the containing loop table leaves the
+    /// public face available for the same area query.
+    #[test]
+    fn tensor_graph_trims_retry() {
+        use crate::geometry::GraphTrim;
+        let controls = [0, 1]
+            .map(|y| {
+                [
+                    Real::zero(),
+                    (Real::one() / Real::from(4)).unwrap(),
+                    Real::one(),
+                ]
+                .map(|x| Point3::new(x, y.into(), Real::zero()))
+                .to_vec()
+            })
+            .to_vec();
+        let sheet =
+            crate::builder::rational_bezier_patch(controls, vec![vec![Real::one(); 3]; 2]).unwrap();
+        let face = sheet.model().faces().next().unwrap();
+        let area = || face.area();
+        let refused = Err(QueryError::Geometry(GeometryError::Numeric(
+            hyperreal::Problem::Exhausted,
+        )));
+        assert_eq!(area(), Ok(Real::one()));
+        assert_eq!(with_refused_reservation::<GraphTrim, _>(0, area), refused);
+        assert_eq!(
+            with_refused_reservation::<Vec<GraphTrim>, _>(0, area),
+            refused
+        );
+        assert_eq!(area(), Ok(Real::one()));
+    }
 }

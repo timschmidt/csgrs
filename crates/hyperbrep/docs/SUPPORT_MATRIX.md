@@ -596,6 +596,13 @@ A Bézier or NURBS control hull can extend beyond the face. Unused surface
 definitions do not enlarge the result. Empty contributing geometry returns
 `Ok(None)`. Strict coordinate comparison failures propagate and may be retried.
 
+[Tensor cap measurement](../../../docs/research/rustdoc-audit.md#tensor-cap-measurement-22-december-2026)
+uses closed outer and hole paths. A missing area formula or unsupported
+loop conversion can leave another exact integral available. Invalid seams,
+refused storage and denied planar work stop the query. The graph trim rows,
+loop lists and cap segment tables use fallible reservations. Scalar arithmetic
+and polynomial integration have separate storage requirements.
+
 [Planar rims](../../../docs/research/rustdoc-audit.md#tensor-graphs-with-planar-rims-15-december-2026) can enclose a solid between a plane
 and a graph even when every vertex lies on the plane. The graph
 must have positive height over the profile interior. A section
