@@ -1728,7 +1728,9 @@ impl RationalBezier2 {
 
     /// Promote a weighted quadratic without losing its implicit or circular
     /// witnesses. Fallible consumers can propagate a refused control buffer.
-    fn promote_rational_quadratic(curve: &RationalQuadraticBezier2) -> CurveResult<Self> {
+    pub(crate) fn promote_rational_quadratic(
+        curve: &RationalQuadraticBezier2,
+    ) -> CurveResult<Self> {
         let control_points = copy_control_row(curve.control_points())?;
         let weights = copy_control_row(curve.weights())?;
         let implicit_quadratic_conic = curve.retained_implicit_quadratic_conic().cloned();
@@ -2329,6 +2331,8 @@ impl RationalBezier2 {
     /// yields a boundary blocker. Rational derivatives are not
     /// truncated at the Bezier degree: a nonconstant denominator can produce
     /// nonzero derivatives of arbitrarily high order.
+    /// A refused power, quotient or output buffer blocks evaluation with
+    /// [`UncertaintyReason::StorageUnavailable`]. No prefix is returned.
     pub fn derivatives_at(
         &self,
         parameter: &Real,
@@ -2362,16 +2366,11 @@ impl RationalBezier2 {
         max_order: usize,
         policy: &CurveContext,
     ) -> Classification<Vec<CurveDerivative2>> {
-        match self.affine_derivative_values_at(parameter, max_order, policy) {
-            Classification::Decided(values) => Classification::Decided(
-                values
-                    .into_iter()
-                    .skip(1)
-                    .map(|(dx, dy)| CurveDerivative2::new(dx, dy))
-                    .collect(),
-            ),
-            Classification::Uncertain(reason) => Classification::Uncertain(reason),
-        }
+        let values = decided!(self.affine_derivative_values_at(parameter, max_order, policy));
+        let orders = values.into_iter().skip(1);
+        let mut derivatives = decided!(crate::storage::workspace(orders.len()));
+        derivatives.extend(orders.map(|(dx, dy)| CurveDerivative2::new(dx, dy)));
+        Classification::Decided(derivatives)
     }
 
     /// Evaluates the affine point at an isolated algebraic parameter.

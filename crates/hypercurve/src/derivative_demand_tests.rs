@@ -178,3 +178,40 @@ fn derivative_demand_checked_capacity_and_exact_zero_tails() {
         }
     }
 }
+
+/// For (2t, 2t²), refusing only the output pair must block the complete
+/// evaluation. Retrying with the same power basis recovers both orders.
+#[test]
+fn derivative_demand_retries_refused_result() {
+    use crate::test_support::point as p;
+    let curve =
+        RationalBezier2::try_new(vec![p(0, 0), p(1, 0), p(2, 2)], vec![Real::one(); 3]).unwrap();
+    for policy in [
+        crate::PredicatePolicy::STRICT,
+        crate::PredicatePolicy::APPROXIMATE_512,
+    ] {
+        let query = || {
+            crate::evaluate_under(policy, || curve.derivatives_at(&Real::zero(), 2))
+                .certified()
+                .unwrap()
+        };
+        assert_eq!(
+            crate::storage::with_refused_workspace(2, 0, query).unwrap_err(),
+            ExactCurveError::blocked(
+                CurveOperation2::Evaluation,
+                CurveFamily2::RationalBezier,
+                UncertaintyReason::StorageUnavailable
+            )
+        );
+        let values = query().unwrap();
+        assert_eq!(values.len(), 2);
+        assert_eq!(
+            (values[0].dx(), values[0].dy()),
+            (&Real::from(2), &Real::zero())
+        );
+        assert_eq!(
+            (values[1].dx(), values[1].dy()),
+            (&Real::zero(), &Real::from(4))
+        );
+    }
+}

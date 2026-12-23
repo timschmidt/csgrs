@@ -667,15 +667,19 @@ impl CubicBezier2 {
 }
 
 impl RationalQuadraticBezier2 {
-    /// Retains this rational quadratic's exact analytic left parallel.
+    /// Retain the signed left parallel in the original parameter chart.
+    /// Preserve any implicit conic and circle evidence. Refusing space for
+    /// controls or weights returns [`CurveError::StorageUnavailable`].
+    /// Construction alone does not prove regularity on the whole span.
     pub fn parallel_left(&self, distance: Real) -> CurveResult<BezierParallel2> {
         Ok(BezierParallel2::from_source(
-            BezierParallelSource2::Rational(RationalBezier2::from(self.clone())),
+            BezierParallelSource2::Rational(RationalBezier2::promote_rational_quadratic(self)?),
             distance,
         ))
     }
 
-    /// Retains this rational quadratic's exact analytic right parallel.
+    /// Negate the signed distance and use [`Self::parallel_left`], with
+    /// the same conic evidence, storage errors and regularity limits.
     pub fn parallel_right(&self, distance: Real) -> CurveResult<BezierParallel2> {
         self.parallel_left(-distance)
     }

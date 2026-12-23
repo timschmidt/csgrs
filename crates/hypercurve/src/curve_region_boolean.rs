@@ -804,88 +804,120 @@ fn record_regularized_vertex_sectors(
 /// departing further left (larger signed curvature) comes first. Returns
 /// whether `first` precedes `second`, or `None` when the curvatures are equal
 /// or unavailable. Only materialized Bezier rays and exact chords carry the
-/// needed derivatives; other carriers decline.
+/// needed derivatives. Other carriers decline. A resource refusal must
+/// reach winding selection even if another proof could seed both faces.
 fn co_directed_ray_precedes(
     first: &BezierSplitFragment2,
     second: &BezierSplitFragment2,
     policy: &CurveContext,
-) -> Option<bool> {
-    let derivatives = |ray: &BezierSplitFragment2| -> Option<[(Real, Real); 2]> {
-        match ray {
-            BezierSplitFragment2::Materialized { curve, .. } => {
-                let curve = RationalBezier2::try_from_subcurve(curve).ok()?;
-                let Classification::Decided(values) =
-                    curve.derivatives_at_classified(&Real::zero(), 2, policy)
-                else {
-                    return None;
-                };
-                let [first, second] = values.as_slice() else {
-                    return None;
-                };
-                Some([
-                    (first.dx().clone(), first.dy().clone()),
-                    (second.dx().clone(), second.dy().clone()),
-                ])
-            }
-            BezierSplitFragment2::AlgebraicChord(chord) => {
-                let line = chord.exact_line()?;
-                Some([
-                    (
-                        line.end().x() - line.start().x(),
-                        line.end().y() - line.start().y(),
-                    ),
-                    (Real::zero(), Real::zero()),
-                ])
-            }
-            _ => None,
+) -> Classification<Option<bool>> {
+    use crate::policy::{decided_after_work, optional_predicate};
+    let derivatives = |ray: &BezierSplitFragment2| match ray {
+        BezierSplitFragment2::Materialized { curve, .. } => {
+            let Some(curve) = decided!(RationalBezier2::optional_from_subcurve(curve)) else {
+                return decided_after_work(None);
+            };
+            let Some(values) = decided!(optional_predicate(curve.derivatives_at_classified(
+                &Real::zero(),
+                2,
+                policy
+            ))) else {
+                return decided_after_work(None);
+            };
+            let [first, second] = values.as_slice() else {
+                return decided_after_work(None);
+            };
+            decided_after_work(Some([
+                (first.dx().clone(), first.dy().clone()),
+                (second.dx().clone(), second.dy().clone()),
+            ]))
         }
+        BezierSplitFragment2::AlgebraicChord(chord) => {
+            let Some(line) = chord.exact_line() else {
+                return decided_after_work(None);
+            };
+            decided_after_work(Some([
+                (
+                    line.end().x() - line.start().x(),
+                    line.end().y() - line.start().y(),
+                ),
+                (Real::zero(), Real::zero()),
+            ]))
+        }
+        _ => decided_after_work(None),
     };
     let curvature_parts = |[(tx, ty), (ax, ay)]: [(Real, Real); 2]| {
         let cross = &tx * &ay - &ty * &ax;
         let speed_squared = &tx * &tx + &ty * &ty;
         (cross, speed_squared)
     };
-    let (first_cross, first_speed) = curvature_parts(derivatives(first)?);
-    let (second_cross, second_speed) = curvature_parts(derivatives(second)?);
-    if real_sign(&first_speed, policy)? != RealSign::Positive
-        || real_sign(&second_speed, policy)? != RealSign::Positive
-    {
-        return None;
-    }
-    let first_sign = real_sign(&first_cross, policy)?;
-    let second_sign = real_sign(&second_cross, policy)?;
-    let rank = |sign: RealSign| match sign {
-        RealSign::Negative => 0,
-        RealSign::Zero => 1,
-        RealSign::Positive => 2,
+    let Some(first) = decided!(derivatives(first)) else {
+        return decided_after_work(None);
     };
-    if first_sign != second_sign {
-        return Some(rank(first_sign) > rank(second_sign));
-    }
-    if first_sign == RealSign::Zero {
-        return None;
-    }
-    // Same side: |kappa_1| vs |kappa_2| through
-    // cross_1^2 |T_2|^6 vs cross_2^2 |T_1|^6.
-    let cube = |value: &Real| value * value * value;
-    let first_magnitude = &first_cross * &first_cross * cube(&second_speed);
-    let second_magnitude = &second_cross * &second_cross * cube(&first_speed);
-    let first_tighter = match real_sign(&(first_magnitude - second_magnitude), policy)? {
-        RealSign::Positive => true,
-        RealSign::Negative => false,
-        RealSign::Zero => return None,
+    let (first_cross, first_speed) = curvature_parts(first);
+    let Some(second) = decided!(derivatives(second)) else {
+        return decided_after_work(None);
     };
-    // A tighter left turn departs further left; a tighter right turn further right.
-    Some(first_tighter == (first_sign == RealSign::Positive))
+    let (second_cross, second_speed) = curvature_parts(second);
+    let order = || {
+        if real_sign(&first_speed, policy)? != RealSign::Positive
+            || real_sign(&second_speed, policy)? != RealSign::Positive
+        {
+            return None;
+        }
+        let first_sign = real_sign(&first_cross, policy)?;
+        let second_sign = real_sign(&second_cross, policy)?;
+        let rank = |sign: RealSign| match sign {
+            RealSign::Negative => 0,
+            RealSign::Zero => 1,
+            RealSign::Positive => 2,
+        };
+        if first_sign != second_sign {
+            return Some(rank(first_sign) > rank(second_sign));
+        }
+        if first_sign == RealSign::Zero {
+            return None;
+        }
+        // Same side: |kappa_1| vs |kappa_2| through
+        // cross_1^2 |T_2|^6 vs cross_2^2 |T_1|^6.
+        let cube = |value: &Real| value * value * value;
+        let first_magnitude = &first_cross * &first_cross * cube(&second_speed);
+        let second_magnitude = &second_cross * &second_cross * cube(&first_speed);
+        let first_tighter = match real_sign(&(first_magnitude - second_magnitude), policy)? {
+            RealSign::Positive => true,
+            RealSign::Negative => false,
+            RealSign::Zero => return None,
+        };
+        // A tighter left turn departs further left; a tighter right turn further right.
+        Some(first_tighter == (first_sign == RealSign::Positive))
+    };
+    decided_after_work(order())
 }
 
 /// Face sectors at one vertex, plus side equalities of coincident rays.
 struct RegularizedVertexSectors {
-    /// Certified cyclic sectors, published only when no rays coincide.
-    sectors: Option<Vec<(usize, usize)>>,
+    /// Only distinct rays allow every winding link to select a successor.
+    distinct: bool,
     /// Zero-jump face equations: every sector pair and, for coincident
     /// straight rays, their equal left and right sides.
     winding_links: Vec<(usize, usize)>,
+}
+
+/// One departing ray in clockwise order, with the source family for
+/// diagnostics and the face IDs after orienting it away from the vertex.
+struct IncidentRay {
+    /// Direction used to compare turns from the positive horizontal axis.
+    tangent: crate::bezier_region::CurveTangent2,
+    /// Face immediately left of the outward traversal.
+    left: usize,
+    /// Face immediately right of the outward traversal.
+    right: usize,
+    /// Whether the entire fragment is certified straight.
+    straight: bool,
+    /// Source family before the fragment was split or reversed.
+    family: CurveFamily2,
+    /// Outward geometry used for curvature ties.
+    fragment: BezierSplitFragment2,
 }
 
 /// Orders the actual rays at an authored corner. A support's crossing or
@@ -895,19 +927,21 @@ struct RegularizedVertexSectors {
 /// or decline if the order remains unknown. Co-directed straight rays
 /// coincide near the vertex. Merge their sides for winding and leave
 /// successor selection at such a vertex to the other exact routes.
+/// A resource refusal blocks the operation before any links escape.
 fn regularized_incident_ray_sectors(
     incident: &[(usize, usize, bool)],
     topology: &CurveRegionSplitTopology,
     edge_offsets: &[usize],
-    policy: &CurveContext,
-) -> Option<RegularizedVertexSectors> {
+    context: &CurveRegionBooleanContext<'_>,
+) -> ExactCurveResult<Option<RegularizedVertexSectors>> {
     use crate::bezier_region::CurveTangent2;
+    use crate::policy::{decided_after_work, optional_coordinate_proof, optional_predicate};
+    use crate::storage::{reserve_for_append, workspace};
 
+    let operation = CurveOperation2::Boolean;
+    let policy = &context.data.policy;
     policy.strict_predicate_pass(|| {
-        let reference = CurveTangent2::RepresentedDirection((Real::one(), Real::zero()));
-        let mut rays: Vec<(CurveTangent2, usize, usize, bool, BezierSplitFragment2)> =
-            Vec::with_capacity(incident.len());
-        let mut coincident = Vec::new();
+        ExactCurveError::decided(operation, decided_after_work(()))?;
         // Two rays bound the same two sectors in either angular order, so
         // only a coincident straight pair, which must merge as an overlap,
         // needs their turn order. A tangent-continuous junction otherwise
@@ -927,24 +961,44 @@ fn regularized_incident_ray_sectors(
             };
             let (first_left, first_right) = sides(first);
             let (second_left, second_right) = sides(second);
-            let sectors = vec![(first_right, second_left), (second_right, first_left)];
-            return Some(RegularizedVertexSectors {
-                sectors: Some(sectors.clone()),
-                winding_links: sectors,
-            });
+            let mut winding_links = ExactCurveError::decided(operation, workspace(2))?;
+            winding_links.extend([(first_right, second_left), (second_right, first_left)]);
+            return ExactCurveError::decided(
+                operation,
+                decided_after_work(Some(RegularizedVertexSectors {
+                    distinct: true,
+                    winding_links,
+                })),
+            );
         }
+        let reference = CurveTangent2::RepresentedDirection((Real::one(), Real::zero()));
+        let mut rays: Vec<IncidentRay> =
+            ExactCurveError::decided(operation, workspace(incident.len()))?;
+        let mut coincident = Vec::new();
         for &(carrier, split, outgoing) in incident {
             let fragment = &topology.split_fragments[carrier][split].fragment;
             let straight = split_fragment_is_affine_line(fragment);
+            let family = context.data.carriers[carrier].family;
             let ray = if outgoing {
                 fragment.clone()
             } else {
-                fragment.reversed().ok()?
+                let Some(ray) = ExactCurveError::decided_for(
+                    operation,
+                    family,
+                    optional_coordinate_proof(fragment.reversed().map(Classification::Decided)),
+                )?
+                else {
+                    return Ok(None);
+                };
+                ray
             };
-            let Classification::Decided(tangent) =
-                CurveTangent2::at_boundary_endpoint(&ray, true, policy).ok()?
+            let Some(tangent) = ExactCurveError::decided_for(
+                operation,
+                family,
+                optional_coordinate_proof(CurveTangent2::at_boundary_endpoint(&ray, true, policy)),
+            )?
             else {
-                return None;
+                return Ok(None);
             };
             let edge = edge_offsets[carrier] + split;
             let left = 2 * edge;
@@ -956,48 +1010,80 @@ fn regularized_incident_ray_sectors(
             };
             let mut position = rays.len();
             let mut merged = false;
-            for (index, (other, other_left, other_right, other_straight, other_ray)) in
-                rays.iter().enumerate()
-            {
-                match reference.compare_filled_left_turn(&tangent, other, policy) {
-                    Classification::Decided(Ordering::Less) => {
+            for (index, other) in rays.iter().enumerate() {
+                let blocked =
+                    |reason| ExactCurveError::blocked_pair(operation, family, other.family, reason);
+                let turn = optional_predicate(reference.compare_filled_left_turn(
+                    &tangent,
+                    &other.tangent,
+                    policy,
+                ));
+                match turn {
+                    Classification::Decided(Some(Ordering::Less)) => {
                         position = index;
                         break;
                     }
-                    Classification::Decided(Ordering::Greater) => {}
-                    Classification::Decided(Ordering::Equal) if straight && *other_straight => {
-                        coincident.push((left, *other_left));
-                        coincident.push((right, *other_right));
+                    Classification::Decided(Some(Ordering::Greater)) => {}
+                    Classification::Decided(Some(Ordering::Equal))
+                        if straight && other.straight =>
+                    {
+                        ExactCurveError::decided(
+                            operation,
+                            reserve_for_append(&mut coincident, 2),
+                        )?;
+                        coincident.extend([(left, other.left), (right, other.right)]);
                         merged = true;
                         break;
                     }
-                    Classification::Decided(Ordering::Equal) => {
-                        // Co-directed but not both straight: order by exact
-                        // curvature of the departing rays. Ties decline.
-                        if co_directed_ray_precedes(&ray, other_ray, policy)? {
-                            position = index;
-                            break;
+                    Classification::Decided(Some(Ordering::Equal)) => {
+                        match co_directed_ray_precedes(&ray, &other.fragment, policy) {
+                            Classification::Decided(Some(true)) => {
+                                position = index;
+                                break;
+                            }
+                            Classification::Decided(Some(false)) => {}
+                            Classification::Decided(None) => return Ok(None),
+                            Classification::Uncertain(reason) => return Err(blocked(reason)),
                         }
                     }
-                    Classification::Uncertain(_) => return None,
+                    Classification::Decided(None) => return Ok(None),
+                    Classification::Uncertain(reason) => return Err(blocked(reason)),
                 }
             }
             if !merged {
-                rays.insert(position, (tangent, left, right, straight, ray));
+                rays.insert(
+                    position,
+                    IncidentRay {
+                        tangent,
+                        left,
+                        right,
+                        straight,
+                        family,
+                        fragment: ray,
+                    },
+                );
             }
         }
         // The turn comparator orders clockwise. The sector between adjacent
         // rays is right of the first and left of the second, including the
         // wraparound sector. Publish only a completely certified ordering.
-        let sectors = (0..rays.len())
-            .map(|index| (rays[index].2, rays[(index + 1) % rays.len()].1))
-            .collect::<Vec<_>>();
-        let mut winding_links = sectors.clone();
-        winding_links.extend(coincident.iter().copied());
-        Some(RegularizedVertexSectors {
-            sectors: coincident.is_empty().then_some(sectors),
-            winding_links,
-        })
+        let mut winding_links = ExactCurveError::decided(operation, workspace(rays.len()))?;
+        winding_links.extend(
+            (0..rays.len()).map(|index| (rays[index].right, rays[(index + 1) % rays.len()].left)),
+        );
+        let distinct = coincident.is_empty();
+        ExactCurveError::decided(
+            operation,
+            reserve_for_append(&mut winding_links, coincident.len()),
+        )?;
+        winding_links.extend(coincident);
+        ExactCurveError::decided(
+            operation,
+            decided_after_work(Some(RegularizedVertexSectors {
+                distinct,
+                winding_links,
+            })),
+        )
     })
 }
 
@@ -9659,3 +9745,7 @@ mod oblique_probe_tests;
 /// Resource refusal and retry during line reconstruction.
 #[cfg(test)]
 mod line_run_tests;
+
+/// Verify exact sector ordering at multiply incident boundary vertices.
+#[cfg(test)]
+mod sector_tests;

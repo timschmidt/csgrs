@@ -56039,6 +56039,84 @@ Local evidence branch `rustdoc-native-fragment-storage-20261223` at
 `376a3f813e40010162725c92e7710b715e591fad` retains `docs/evidence/2026-12-23-native-fragment-storage`
 (193 files, 4,164,111 bytes, digest `d2c81c821100cf67099a4ed1bc28d23dcf320a75b8cf736666ee89d5653f6842`).
 
+## Tangent proof storage (23 December 2026)
+
+**Review.** Read `crates/hypercurve/src/curve_region_boolean/sector_tests.rs`
+and `crates/hypercurve/src/derivative_demand_tests.rs` in full. Followed
+the signed-distance and source comparisons in `bezier_offset/parallel.rs`,
+the two parallel constructors in `bezier_offset/parallel_construction.rs`,
+circle incidence and direction in `rational_bezier.rs`, promotion and
+quotient derivatives in `rational_bezier_general.rs`, and retained endpoint
+projection and equality in `bezier_region.rs`. Traced the two consumers
+of incident sectors from `curve_region_boolean/regularization.rs` through
+the tangent and curvature predicates in `curve_region_boolean.rs`.
+Reviewed the affected fixtures in `bezier_region/tests.rs` and
+`curve_region_boolean/certified_successor_tests.rs`. These are path
+reviews outside the two complete files. The governing properties are P4,
+P6, P8–P11, P14–P20, P30 and P35–P37.
+
+**Reproduction.** On `cb1733cf9`, refusing the canonical unit-weight
+embedding of the parabola gave an empty circle contact list and no
+direction witness. Endpoint comparison recovered a positive answer
+through projection. Refusing promotion of a rational quadratic panicked
+during parallel construction. Refusing a curvature row at the common
+origin of two lobes still published a boundary selection. All four
+initial regressions failed. The release probe then found two more
+abort sites per policy while packing completed derivatives.
+
+Of 137 baseline tests, 135 passed. Two refused different rows after
+[native fragment storage](#native-fragment-storage-23-december-2026)
+made earlier allocations observable. Traced the cold one-slot span,
+the two promotions before chord replay and the rows used to seed
+winding. Asserted the single rational family on a cold projection,
+then both ordered families on tangent pair failures. The orientation
+test covers all 20 three-slot rows, including both families on the
+three chord contact rows. It retains both directions, the weighted
+cubic fixture and the unary table refusal.
+
+**Contract.** Tangent direction can use shared parameterized source
+evidence across offsets. Endpoint identity from that evidence also
+requires the same signed distance and selected parameter. A failed
+promotion cannot authorize coordinate fallback. Parallel construction
+preserves implicit and circular evidence. Derivative evaluation reserves
+the complete output before moving the orders above zero.
+
+The two test lobes depart along the positive horizontal axis on
+`y = ±x²/2`. Opposite signed curvatures order the departing rays.
+Check the three kept and three reversed edges, the two material
+components, their common boundary point and the gap. Straight coincident
+rays give winding equalities only. Ordinary unresolved order still
+permits another proof. Resource denial stops the operation before
+publication. A retry must recover the exact result.
+
+**Checks.** Formatting passed. Clippy passed for the Hypercurve library
+and tests with all features and warnings denied. The 180 focused native
+tests, 10 tests without default features, 19 WASI tests and 105 release
+integration tests passed, including fresh-process native SVG replay.
+Another 37 modeling and 36 HyperBREP tests passed, covering adapter
+failures, storage, planar images, parallel pcurves and extrusion.
+The [release client](feature-tradeoffs.md#tangent-proof-storage-23-december-2026)
+checked both policies and all 54 individual control or vertex refusals.
+The full workflow suite remains outside this session’s focused checks.
+
+**Documentation.** Checked private and public Hypercurve pages without
+defaults and with all features, with warnings denied and all links
+resolved. Verified rendered descriptions of the constructors, derivative
+list and private proof paths. Expanded test and private inventories
+accounted for 3,059 tests and 3,462 fields. The raw JSON scan marked 1,783 derived
+members. The rendered check found descriptions for 1,673 and reported
+110 compiler-generated Eq assertions without prose on hidden pages.
+Verified separate companion annotations for those 110. The repository
+syntax scan found literal documentation on 99,567 of 101,321
+declarations, including all 1,248 block locals. The other entries remain
+1,751 links to 1,445 modules with
+inner docs and three README inclusions. These counts establish no
+further whole-file reviews.
+
+Local evidence branch `rustdoc-tangent-proof-storage-20261223` at
+`f0956a3417319df9569eaeaf225e525300357bcf` retains `docs/evidence/2026-12-23-tangent-proof-storage`
+(98 files, 3,689,910 bytes, digest `828abb86953b62b3d8d89e6ab613e994622e84c94990b687090a314eef082152`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -56093,9 +56171,10 @@ tensor graph height queries. Locate the source of the measured
 tensor slowdown on default builds, especially the clipped ramp.
 Follow [native fragment storage](#native-fragment-storage-23-december-2026)
 into arc chart construction, fidelity replay and the remaining
-infallible conversions and optional views. Check refusal propagation in
-`co_directed_ray_precedes`
-and the cross-family comparison `shares_parameterized_curve_evidence`.
+infallible conversions and optional views. Follow
+[tangent proof storage](#tangent-proof-storage-23-december-2026)
+into shared lineage allocation, reversed chord owners, strict line
+fit temporaries and the winding graph buffers that consume sector links.
 Trace repeated-knot no-op copies and removal through the edit caches.
 Check boxed vector
 storage and owned coordinate exports. Review the always successful

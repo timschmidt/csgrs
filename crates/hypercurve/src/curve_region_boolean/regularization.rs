@@ -136,15 +136,15 @@ impl<'a> CurveRegionBooleanContext<'a> {
             // continuation theorem then owns the complete cyclic order.
             if incident.len() > 2
                 && !topology.contact_candidates.contains_key(&vertex)
-                && let Some(vertex_sectors) = regularized_incident_ray_sectors(
-                    incident,
-                    topology,
-                    &edge_offsets,
-                    &self.data.policy,
-                )
+                && let Some(vertex_sectors) =
+                    regularized_incident_ray_sectors(incident, topology, &edge_offsets, self)?
             {
-                if let Some(sectors) = &vertex_sectors.sectors {
-                    record_regularized_vertex_sectors(&mut vertex_sector_links, vertex, sectors);
+                if vertex_sectors.distinct {
+                    record_regularized_vertex_sectors(
+                        &mut vertex_sector_links,
+                        vertex,
+                        &vertex_sectors.winding_links,
+                    );
                 }
                 winding_sector_links.extend_from_slice(&vertex_sectors.winding_links);
                 transverse_winding_sector_links.extend(vertex_sectors.winding_links);
@@ -278,17 +278,14 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 }
             }
             if incident.len() != 4 || branches.iter().any(Option::is_none) {
-                if let Some(vertex_sectors) = regularized_incident_ray_sectors(
-                    incident,
-                    topology,
-                    &edge_offsets,
-                    &self.data.policy,
-                ) {
-                    if let Some(sectors) = &vertex_sectors.sectors {
+                if let Some(vertex_sectors) =
+                    regularized_incident_ray_sectors(incident, topology, &edge_offsets, self)?
+                {
+                    if vertex_sectors.distinct {
                         record_regularized_vertex_sectors(
                             &mut vertex_sector_links,
                             vertex,
-                            sectors,
+                            &vertex_sectors.winding_links,
                         );
                     }
                     winding_sector_links.extend_from_slice(&vertex_sectors.winding_links);

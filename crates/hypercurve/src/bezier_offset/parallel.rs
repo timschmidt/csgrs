@@ -132,35 +132,35 @@ impl BezierParallel2 {
         &self.data.source.source
     }
 
-    /// Returns whether two parallel carriers use the same exact parameterized
-    /// source and signed distance, allowing the canonical unit-weight rational
-    /// embedding of a polynomial source.
+    /// Compare parameterized sources for replay of a selected parameter.
+    /// A polynomial and its canonical unit-weight embedding share evidence.
+    /// Geometrically equal images with other parameterizations need their
+    /// own proof. A refused embedding leaves the comparison undecided.
     ///
-    /// This is intentionally narrower than geometric curve equality: it is a
-    /// provenance comparison for replaying a selected parameter on two
-    /// structurally equivalent procedural carriers.
-    pub(crate) fn shares_parameterized_curve_evidence(&self, other: &Self) -> bool {
-        if self.data.distance != other.data.distance {
-            return false;
-        }
+    /// Tangent direction can transfer across offsets. Endpoint identity
+    /// additionally requires the same signed distance.
+    pub(crate) fn shares_parameterized_source_evidence(
+        &self,
+        other: &Self,
+    ) -> Classification<bool> {
+        use crate::policy::decided_after_work;
         if self.source() == other.source() {
-            return true;
+            return decided_after_work(true);
         }
         let as_rational = |source: &BezierParallelSource2| match source {
-            BezierParallelSource2::Quadratic(source) => RationalBezier2::try_from_subcurve(
+            BezierParallelSource2::Quadratic(source) => RationalBezier2::optional_from_subcurve(
                 &crate::BezierSubcurve2::Quadratic(source.clone()),
-            )
-            .ok(),
-            BezierParallelSource2::Cubic(source) => {
-                RationalBezier2::try_from_subcurve(&crate::BezierSubcurve2::Cubic(source.clone()))
-                    .ok()
+            ),
+            BezierParallelSource2::Cubic(source) => RationalBezier2::optional_from_subcurve(
+                &crate::BezierSubcurve2::Cubic(source.clone()),
+            ),
+            BezierParallelSource2::Rational(source) => {
+                Classification::Decided(Some(source.clone()))
             }
-            BezierParallelSource2::Rational(source) => Some(source.clone()),
         };
-        match (as_rational(self.source()), as_rational(other.source())) {
-            (Some(first), Some(second)) => first == second,
-            (None, _) | (_, None) => false,
-        }
+        let first = decided!(as_rational(self.source()));
+        let second = decided!(as_rational(other.source()));
+        decided_after_work(matches!((first, second), (Some(a), Some(b)) if a == b))
     }
 
     /// Returns the degree of the retained source span.

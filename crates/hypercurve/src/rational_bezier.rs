@@ -103,10 +103,7 @@ impl RationalQuadraticParallelCircleContact2 {
         policy: &CurveContext,
     ) -> Classification<Option<Self>> {
         use crate::policy::{decided_after_work, optional_coordinate_proof};
-        if !parallel
-            .with_distance(Real::zero())
-            .shares_parameterized_curve_evidence(&self.parallel.with_distance(Real::zero()))
-        {
+        if !decided!(parallel.shares_parameterized_source_evidence(&self.parallel)) {
             return decided_after_work(None);
         }
         let Some((tx, ty)) = decided!(optional_coordinate_proof(
@@ -283,10 +280,7 @@ impl RationalQuadraticCircle2 {
             let RationalQuadraticCircleTangentContact2::Parallel(contact) = witness else {
                 continue;
             };
-            if !parallel
-                .with_distance(Real::zero())
-                .shares_parameterized_curve_evidence(&contact.parallel.with_distance(Real::zero()))
-            {
+            if !decided!(parallel.shares_parameterized_source_evidence(&contact.parallel)) {
                 continue;
             }
             let order = crate::classify::compare_reals(parameter, &contact.parameter, policy);

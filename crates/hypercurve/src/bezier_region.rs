@@ -1922,6 +1922,8 @@ fn validate_retained_arrangement_chain_connectivity(
 
 /// Project the selected traversal endpoint, retaining its point construction
 /// when the source supports it. Consume fragment evidence before projection.
+/// Report projection and storage blockers as uncertainty so a refused
+/// coordinate cannot be mistaken for an absent point.
 pub(crate) fn curve_fragment_endpoint_point(
     fragment: &BezierSplitFragment2,
     start_endpoint: bool,
@@ -1931,9 +1933,10 @@ pub(crate) fn curve_fragment_endpoint_point(
     let result = project_fragment_endpoint(fragment, start_endpoint, policy);
     decided!(crate::policy::decided_after_work(()), Ok);
     match result {
-        Err(CurveError::UncertainFiniteCurveProjection { reason }) => {
-            Ok(Classification::Uncertain(reason))
-        }
+        Err(
+            error @ (CurveError::UncertainFiniteCurveProjection { .. }
+            | CurveError::StorageUnavailable),
+        ) => Ok(crate::policy::projection_failure(error)),
         other => other,
     }
 }
@@ -2070,10 +2073,11 @@ pub(crate) fn curve_fragment_endpoints_equal(
         return Classification::Decided(true);
     }
     if let (Some((first_curve, first_parameter)), Some((second_curve, second_parameter))) = (
-        fragment_endpoint_analytic_source(first, first_start),
-        fragment_endpoint_analytic_source(second, second_start),
+        decided!(fragment_endpoint_analytic_source(first, first_start)),
+        decided!(fragment_endpoint_analytic_source(second, second_start)),
     ) && first_parameter == second_parameter
-        && first_curve.shares_parameterized_curve_evidence(&second_curve)
+        && first_curve.distance() == second_curve.distance()
+        && decided!(first_curve.shares_parameterized_source_evidence(&second_curve))
     {
         return Classification::Decided(true);
     }
@@ -2119,28 +2123,36 @@ pub(crate) fn curve_fragment_endpoints_equal(
 }
 
 /// Recover the parallel carrier and parameter at the requested traversal endpoint,
-/// accounting for reversal. A missing or unconstructible analytic view returns no pair.
+/// accounting for reversal. A missing analytic view permits projection.
+/// Failed storage or work admission stops the comparison before fallback.
 fn fragment_endpoint_analytic_source(
     fragment: &BezierSplitFragment2,
     start_endpoint: bool,
-) -> Option<(BezierParallel2, CurveParameter2)> {
-    match fragment {
+) -> Classification<Option<(BezierParallel2, CurveParameter2)>> {
+    let source = match fragment {
         BezierSplitFragment2::RetainedBezier {
             source_curve,
             start,
             end,
             reversed,
             ..
-        } => Some((
-            retained_subcurve_parallel(source_curve, Real::zero()).ok()?,
-            if start_endpoint != *reversed {
-                start
-            } else {
-                end
-            }
-            .clone()
-            .into(),
-        )),
+        } => {
+            let Some(parallel) = decided!(crate::policy::optional_coordinate_proof(
+                retained_subcurve_parallel(source_curve, Real::zero()).map(Classification::Decided)
+            )) else {
+                return Classification::Decided(None);
+            };
+            Some((
+                parallel,
+                if start_endpoint != *reversed {
+                    start
+                } else {
+                    end
+                }
+                .clone()
+                .into(),
+            ))
+        }
         BezierSplitFragment2::AnalyticParallel(fragment) => Some((
             fragment.parallel().clone(),
             if start_endpoint != fragment.is_reversed() {
@@ -2164,7 +2176,8 @@ fn fragment_endpoint_analytic_source(
             fragment.endpoint_analytic_source(start_endpoint)
         }
         _ => None,
-    }
+    };
+    crate::policy::decided_after_work(source)
 }
 
 /// Construct a signed left parallel in the retained span’s own family. Zero distance

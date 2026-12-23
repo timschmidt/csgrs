@@ -10166,6 +10166,21 @@ fn retained_parallel_tangent_refusal_and_retry() {
                     Classification::Uncertain(UncertaintyReason::StorageUnavailable)
                 ));
             }
+            // The cold rational span needs one slot before pair dispatch.
+            // Retry that projection, then target both witness rows in each order.
+            assert_eq!(
+                crate::storage::with_refused_workspace(1, 0, || a
+                    .intersect_curve_with_policy(&b, &policy))
+                .unwrap_err(),
+                ExactCurveError::blocked(CurveOperation2::Intersection, b.family(), refused)
+            );
+            assert_eq!(
+                crate::test_support::certified(
+                    b.native_bezier_fragments_with_policy(&policy).unwrap()
+                )
+                .len(),
+                1
+            );
             for (first, second) in [(&a, &b), (&b, &a)] {
                 let query = || first.intersect_curve_with_policy(second, &policy);
                 for skip in [0, 1] {
@@ -10233,12 +10248,13 @@ fn orientation_preserves_witness_refusals() {
     use crate::{CurveLoopOrientation2, PredicatePolicy, evaluate_under};
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         for (curve, slots, skips) in [
-            // After the three pair rows, refuse each derivative power
-            // row, then the left and right side-ray workspaces.
+            // Two promotions precede the three chord-pair power rows.
+            // Then come two more promotions, the derivative power rows
+            // and the left and right side-ray workspaces.
             (
                 Curve2::from(QuadraticBezier2::new(pt!(0, 0), pt!(2, 3), pt!(4, 0))),
                 3,
-                3..8,
+                0..20,
             ),
             // The unary pair table needs four slots before replay
             // reaches the winding proof for the retained power basis.
@@ -10268,13 +10284,20 @@ fn orientation_preserves_witness_refusals() {
                 assert_eq!(query(), expected);
             }
             for skip in skips {
-                assert_eq!(
-                    with_refused_workspace(slots, skip, query),
-                    Err(ExactCurveError::blocked(
+                let refused = UncertaintyReason::StorageUnavailable;
+                let blocker = if family == CurveFamily2::QuadraticBezier && (6..9).contains(&skip) {
+                    ExactCurveError::blocked_pair(
                         CurveOperation2::Boolean,
                         family,
-                        UncertaintyReason::StorageUnavailable
-                    )),
+                        CurveFamily2::Line,
+                        refused,
+                    )
+                } else {
+                    ExactCurveError::blocked(CurveOperation2::Boolean, family, refused)
+                };
+                assert_eq!(
+                    with_refused_workspace(slots, skip, query),
+                    Err(blocker),
                     "{family:?} {skip}"
                 );
                 assert_eq!(query(), expected);

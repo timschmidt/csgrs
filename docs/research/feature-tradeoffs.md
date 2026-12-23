@@ -14,6 +14,83 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Tangent proof storage (23 December 2026)
+
+**Keep recoverable tangent and curvature proofs.** In the
+[regressions](rustdoc-audit.md#tangent-proof-storage-23-december-2026)
+each policy exercises a rational quadratic’s three promoted rows and
+24 allocations during construction of two tangent parabolic lobes.
+On `cb1733cf9` the constructor panicked on the first three. The region
+client aborted on the ray table, the winding links and the two
+derivative outputs. The remaining 20 refusals produced successful
+geometry despite a missing curvature proof. All 27 now report storage
+failure and allow exact retry on the same inputs. The separate
+72-byte shared lineage allocation still aborts both builds. The
+recovery claim covers only the measured buffers.
+
+The Linux x86-64 all-feature release client ran under `STRICT` and
+`APPROXIMATE_512`. Both certified construction and preserved exact
+point classifications through native SVG replay. The SVG bytes and
+73 dispatch rows matched the parent for each policy. A warm region
+call removed one allocation and 480 requested bytes by sharing the
+sector links and reserving just two derivative slots per ray.
+
+| Policy | Requests | Requested bytes | Peak over entry | Retained |
+| --- | ---: | ---: | ---: | ---: |
+| Strict | 1,843 → 1,842 | 173,546 → 173,066 | 35,292 | 3,392 |
+| Approximate 512 | 1,971 → 1,970 | 178,326 → 177,846 | 33,580 | 3,392 |
+
+**[Stack exception](../admission.md#bounded-memory-growth-exceptions).**
+For each policy and each new worker below, allow at most 32 bytes
+and 0.1% of the parent watermark per change. Allow up to 64 bytes
+and 0.2% of that fixed baseline cumulatively. These represent two
+16-byte alignment steps to carry blockers through the complete call,
+with room for one more such change. Charge 32 bytes to each row,
+leaving 32. The single 2 MiB worker must stay within 64 KiB and
+leave at least 1,984 KiB free. A byte sentinel below the wrapper’s
+4 KiB guard measured writes from the thread stack top, including
+thread startup. All samples were uncensored. Inputs were prepared
+before entering the worker.
+
+| Worker | Parent bytes | Current bytes | Growth | Headroom bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Return region and construct parallel, first and warm | 35,308 | 35,340 | 0.091% | 2,061,812 |
+| Construct, export, reload, check and drop | 40,940 | 40,972 | 0.078% | 2,056,180 |
+
+Rebuilt the [native fragment client](#native-fragment-storage-23-december-2026)
+and repeated the line, Bézier and NURBS point and derivative probes.
+The exact comparison differed on warm Bézier derivatives alone.
+Under each policy all three runs fell from 41,760 to 41,744 bytes.
+The other 54 samples matched, including the warm NURBS derivative
+at 41,960 bytes. All earlier charges stand. The warm NURBS derivative
+has no remaining cumulative stack allowance for growth.
+
+No increase in requested peak, retained heap, request count or
+total requested bytes is admitted for the measured successful region
+and replay calls. The complete replay worker saved two allocations
+and 960 requested bytes. Peak and retained bytes stayed at 98,200 and
+30,856. A separate glibc warm run measured usable peaks of 36,664 →
+36,568 and 35,320 → 35,320 bytes, with 3,400 retained. Total usable
+bytes rose by 376 under strict and fell by 872 under approximate.
+
+For the new retry workloads allow 64 KiB stack, 256 KiB requested
+peak, 64 KiB retained and 2 MiB total requests. The parent has no
+completed refusal and retry for a percentage comparison. The 48
+region retries including replay used 40,972 stack bytes, at most
+12,043 allocations, 1,083,455 requested bytes, 98,200 peak and 30,856
+retained. Process RSS high water was 15,144–15,660 KiB. Six conic
+retries including endpoint evaluation used at most 10,952 stack
+bytes, 44 allocations, 4,448 requested bytes, 2,960 peak and 120
+retained. These are single-worker observations on the specified inputs.
+
+In 12 alternating pinned pairs of 120 warm region and parallel
+constructions, median microseconds per pair of operations rose from
+730.9 to 735.4 under strict and from 771.7 to 774.2 under approximate.
+Timed loops dropped the outputs and excluded replay. The plain and
+metered development executables grew by 8,220 and 8,192 bytes across
+text, data and BSS. No shipped image was measured. Recheck the small
+timing changes, stack and linked size at the next review.
+
 ### Native fragment storage (23 December 2026)
 
 **Keep checked native promotion for recoverable storage failure.**

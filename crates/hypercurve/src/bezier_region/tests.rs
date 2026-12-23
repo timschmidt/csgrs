@@ -18788,3 +18788,158 @@ fn rational_ray_coefficient_refusal_survives_restriction() {
         }
     }
 }
+
+/// A blocked unit-weight promotion proves neither that the tangent direction
+/// is missing nor that the concentric image has lost its double contact.
+#[test]
+fn cross_family_concentric_contact_retries() {
+    use crate::storage::with_refused_workspace;
+    use crate::test_support::decided;
+    let (_, circle) = parabola_circle_contact();
+    let image = circle.concentric_image(&q(3, 4));
+    let point = Point2::new(Real::zero(), q(1, 4));
+    let rational = RationalBezier2::try_new(
+        vec![p(0, 0), Point2::new(q(1, 2), Real::zero()), p(1, 1)],
+        vec![Real::one(); 3],
+    )
+    .unwrap()
+    .parallel_left(q(1, 4))
+    .unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let witness = || {
+            image.parallel_tangent_direction_witness(
+                &point.clone().into(),
+                &rational,
+                &BezierParameter2::Exact(Real::zero()),
+                &policy,
+            )
+        };
+        let contacts = || image.parallel_tangent_contacts_for(&rational, &policy);
+        for skip in 0..3 {
+            let direction = with_refused_workspace(3, skip, witness);
+            let incidence = with_refused_workspace(3, skip, contacts);
+            assert!(
+                matches!(
+                    incidence,
+                    Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                ),
+                "{incidence:?}, {direction:?}"
+            );
+            assert_eq!(
+                direction,
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+        }
+        assert_eq!(decided(witness()), Some(point.clone()));
+        let contacts = decided(contacts());
+        assert_eq!(contacts.len(), 1);
+        assert_eq!(contacts[0].point, point);
+        assert_eq!(contacts[0].parameter, Real::zero());
+        assert_eq!(contacts[0].eliminant_root_multiplicity, 2);
+    }
+}
+
+/// Polynomial trims and reversed unit-weight parallels share the zero
+/// parameter. Do not replace refused provenance checks by point projection.
+#[test]
+fn cross_family_endpoint_retries() {
+    use crate::test_support::decided_ok;
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for source in [
+            BezierSubcurve2::Quadratic(QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 1))),
+            BezierSubcurve2::Cubic(CubicBezier2::new(p(0, 0), p(1, 0), p(2, 1), p(3, 2))),
+        ] {
+            let rational = RationalBezier2::try_from_subcurve(&source).unwrap();
+            let count = rational.degree() + 1;
+            let fragment = |parallel| {
+                BezierSplitFragment2::AnalyticParallel(decided_ok(
+                    crate::BezierParallelFragment2::try_new(
+                        parallel,
+                        BezierParameterRange2::from_exact(Real::zero(), q(1, 8)),
+                        &policy,
+                    ),
+                ))
+            };
+            let a = fragment(retained_subcurve_parallel(&source, q(1, 4)).unwrap());
+            let b = fragment(rational.parallel_left(q(1, 4)).unwrap())
+                .reversed()
+                .unwrap();
+            let shifted = fragment(rational.parallel_right(q(1, 4)).unwrap());
+            assert_eq!(
+                curve_fragment_endpoints_equal(&a, true, &shifted, true, &policy),
+                Classification::Decided(false)
+            );
+            for (first, second, start) in [(&a, &b, true), (&b, &a, false)] {
+                let compare =
+                    || curve_fragment_endpoints_equal(first, start, second, !start, &policy);
+                for skip in 0..3 {
+                    assert_eq!(
+                        crate::storage::with_refused_workspace(count, skip, compare),
+                        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                    );
+                }
+                assert_eq!(compare(), Classification::Decided(true));
+            }
+        }
+    }
+}
+
+/// Both normal directions and a retained endpoint must report refusal of
+/// any conic promotion row. A retry recovers the original start contact.
+#[test]
+fn cross_family_retained_conic_retries() {
+    let conic = RationalQuadraticBezier2::try_new(
+        p(0, 0),
+        p(1, 0),
+        p(2, 2),
+        Real::one(),
+        q(1, 2),
+        Real::one(),
+    )
+    .unwrap();
+    let retained = BezierSplitFragment2::RetainedBezier {
+        source_curve: BezierSubcurve2::RationalQuadratic(conic.clone()),
+        start: BezierParameter2::Exact(Real::zero()),
+        end: BezierParameter2::Exact(q(1, 2)),
+        reversed: false,
+        start_image: None,
+        end_image: None,
+    };
+    let other = BezierSplitFragment2::Materialized {
+        start: BezierParameter2::Exact(Real::zero()),
+        end: BezierParameter2::Exact(Real::one()),
+        curve: BezierSubcurve2::Quadratic(QuadraticBezier2::new(p(0, 0), p(0, 1), p(2, 1))),
+    };
+    for skip in 0..3 {
+        for (build, height) in [
+            RationalQuadraticBezier2::parallel_left,
+            RationalQuadraticBezier2::parallel_right,
+        ]
+        .into_iter()
+        .zip([q(1, 4), q(-1, 4)])
+        {
+            assert!(matches!(
+                crate::storage::with_refused_workspace(3, skip, || build(&conic, q(1, 4))),
+                Err(CurveError::StorageUnavailable)
+            ));
+            let parallel = build(&conic, q(1, 4)).unwrap();
+            assert_eq!(
+                parallel.point_at(&Real::zero()).unwrap(),
+                Point2::new(Real::zero(), height)
+            );
+        }
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let project = || curve_fragment_endpoint_point(&retained, true, &policy).unwrap();
+            assert_eq!(
+                crate::storage::with_refused_workspace(3, skip, project),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+            let equal = || curve_fragment_endpoints_equal(&retained, true, &other, true, &policy);
+            assert_eq!(
+                crate::storage::with_refused_workspace(3, skip, equal),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+            assert_eq!(equal(), Classification::Decided(true));
+        }
+    }
+}
