@@ -98,7 +98,7 @@ pub(crate) fn certified_straight_sweep_image(
         return Ok(None);
     }
     for point in control_points {
-        if !progress_values_equal(
+        if !strict_values_equal(
             &(point - start).cross(&direction).norm_squared(),
             &Real::zero(),
         )? {
@@ -152,7 +152,7 @@ fn affine_progress_identity(
         } else {
             Real::zero()
         };
-        if !progress_values_equal(&elevated_numerator, &affine_times_weight)? {
+        if !strict_values_equal(&elevated_numerator, &affine_times_weight)? {
             return Ok(false);
         }
     }
@@ -349,10 +349,4 @@ fn no_unit_interval_roots(power: &[Real]) -> GeometryResult<bool> {
         .count_distinct_roots(&Real::zero(), &Real::one(), crate::STRICT_PREDICATES)
         .ok_or_else(unresolved_polynomial_sign)?
         == 0)
-}
-
-/// Require a decided strict-policy comparison. A separated pair returns false,
-/// and an unresolved comparison propagates the geometry predicate error.
-fn progress_values_equal(a: &Real, b: &Real) -> GeometryResult<bool> {
-    Ok(decided_order(compare_reals(a, b, crate::STRICT_PREDICATES))? == Ordering::Equal)
 }

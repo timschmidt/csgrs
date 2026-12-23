@@ -929,3 +929,126 @@ fn revolution_boundary_point_image_contact() {
     assert_eq!(constant.intersects(&miss), Ok(false));
     assert_eq!(miss.intersects(&constant), Ok(false));
 }
+
+/// Deny each axis of a nonsquare lattice independently. Chart recovery,
+/// cap recognition and area must report exhaustion, then recover on the
+/// same data, including the shifted native domain of a clamped spline.
+#[test]
+fn tensor_lattice_storage_retry() {
+    use crate::construction::{nurbs_patch, rational_bezier_patch};
+    use crate::reservation::with_refused_layout;
+
+    let controls = vec![
+        vec![p(0, 0, 0), p(2, 0, 0), p(4, 0, 0)],
+        vec![p(0, 6, 0), p(2, 6, 0), p(4, 6, 0)],
+    ];
+    let weights = vec![vec![r(1); 3]; 2];
+    let bezier = rational_bezier_patch(controls.clone(), weights.clone()).unwrap();
+    let spline = nurbs_patch(
+        2,
+        1,
+        controls,
+        weights,
+        [2, 2, 2, 5, 5, 5].map(r).to_vec(),
+        [-1, -1, 1, 1].map(r).to_vec(),
+    )
+    .unwrap();
+    for ((model, face), start, end) in [(bezier, (0, 0), (1, 1)), (spline, (2, -1), (5, 1))] {
+        let surface = model.surface(model.face(face).unwrap().surface()).unwrap();
+        let mut builder = ArenaModelBuilder::new();
+        let id = builder.surface(surface.clone()).unwrap();
+        for count in [3, 2] {
+            let exhausted = GeometryError::Numeric(hyperreal::Problem::Exhausted);
+            assert_eq!(
+                with_refused_layout::<Real, _>(Some(count), 0, || surface.affine_parameter_plane())
+                    .unwrap_err(),
+                exhausted
+            );
+            assert_eq!(
+                with_refused_layout::<Real, _>(Some(count), 0, || builder
+                    .canonical_prism_plane(id))
+                .unwrap_err(),
+                BuildError::Geometry(exhausted.clone())
+            );
+            assert_eq!(
+                with_refused_layout::<Real, _>(Some(count), 0, || model.face_area(face))
+                    .unwrap_err(),
+                QueryError::Geometry(exhausted)
+            );
+        }
+        #[cfg(feature = "dispatch-trace")]
+        {
+            use hypercurve::PredicatePolicy;
+            use hyperreal::dispatch_trace;
+            for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+                hypercurve::evaluate_under(policy, || {
+                    let bezier = surface.kind() == SurfaceKind::RationalBezier;
+                    let check = |comparisons, zeros, run: &dyn Fn()| {
+                        run();
+                        dispatch_trace::reset();
+                        dispatch_trace::with_recording(run);
+                        let trace = dispatch_trace::take_trace();
+                        assert_eq!(
+                            trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                            comparisons
+                        );
+                        assert_eq!(trace.path_count("real", "constructor", "zero"), zeros);
+                    };
+                    check(25, 51, &|| {
+                        assert!(surface.affine_parameter_plane().unwrap().is_some())
+                    });
+                    check(38, if bezier { 78 } else { 83 }, &|| {
+                        assert!(builder.canonical_prism_plane(id).unwrap().is_some())
+                    });
+                    check(28, if bezier { 43 } else { 47 }, &|| {
+                        model.face_area(face).unwrap();
+                    });
+                })
+                .certified()
+                .unwrap();
+            }
+        }
+        let plane = surface.affine_parameter_plane().unwrap().unwrap();
+        for ((u, v), expected) in [(start, p(0, 0, 0)), (end, p(4, 6, 0))] {
+            let point = plane.evaluate_real(&Point2::new(r(u), r(v))).unwrap();
+            assert!(points_equal(&point, &expected).unwrap());
+        }
+        assert!(builder.canonical_prism_plane(id).unwrap().is_some());
+        assert!(real_values_equal(&model.face_area(face).unwrap(), &r(24)).unwrap());
+    }
+}
+
+/// Half of a projective chart need not cover half of its parallelogram.
+/// Only the constant-weight case can scale this trim by the full area.
+#[test]
+fn tensor_lattice_area_requires_chart_or_complete_coverage() {
+    let controls = vec![vec![p(0, 0, 0), p(4, 0, 0)], vec![p(0, 6, 0), p(4, 6, 0)]];
+    let frame_u = p(4, 0, 0) - p(0, 0, 0);
+    let frame_v = p(0, 6, 0) - p(0, 0, 0);
+    for (weights, affine, complete) in [
+        ([[1, 1], [1, 1]], true, true),
+        ([[1, 2], [3, 6]], false, true),
+        ([[1, 2], [3, 5]], false, false),
+    ] {
+        let surface = Surface::rational_bezier(
+            controls.clone(),
+            weights.map(|row| row.map(r).to_vec()).to_vec(),
+        )
+        .unwrap();
+        assert_eq!(surface.affine_parameter_plane().unwrap().is_some(), affine);
+        assert_eq!(
+            surface
+                .bezier_chart_matches_frame(&p(0, 0, 0), &frame_u, &frame_v)
+                .unwrap(),
+            affine
+        );
+        assert!(
+            !surface
+                .bezier_chart_matches_frame(&p(0, 0, 0), &frame_v, &frame_u)
+                .unwrap()
+        );
+        let image = || surface.affine_tensor_image().unwrap().unwrap();
+        assert_eq!(image().trim_area(&r(1)).unwrap(), affine.then(|| r(12)));
+        assert_eq!(image().trim_area(&r(2)).unwrap(), complete.then(|| r(24)));
+    }
+}

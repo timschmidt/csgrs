@@ -329,29 +329,19 @@ impl ArenaModelBuilder {
                 continue;
             }
             push_geometry(&mut checked, surface)?;
-            let SurfaceExactData::Plane { origin, u, v } = frame.exact_data() else {
+            let (Some(origin), Some((u, v))) = (frame.plane_origin(), frame.plane_directions())
+            else {
                 unreachable!("canonical prism support is a plane");
             };
-            let chart_is_frame = match self.surface_ref(surface)?.exact_data() {
-                SurfaceExactData::Plane {
-                    origin: chart_origin,
-                    u: chart_u,
-                    v: chart_v,
-                } => {
-                    points_equal(&chart_origin, &origin)?
-                        && vectors_equal(&chart_u, &u)?
-                        && vectors_equal(&chart_v, &v)?
-                }
-                // Constant weights and an affine Bernstein grid suffice
-                // to prove S(s, t) = origin + s u + t v on the unit square.
-                SurfaceExactData::RationalBezier {
-                    control_points,
-                    weights,
-                } => {
-                    tensor_weights_are_constant(&weights)?
-                        && affine_grid_matches_frame(&control_points, &origin, &u, &v)?
-                }
-                _ => false,
+            let chart = self.surface_ref(surface)?;
+            let chart_is_frame = if let (Some(chart_origin), Some((chart_u, chart_v))) =
+                (chart.plane_origin(), chart.plane_directions())
+            {
+                points_equal(chart_origin, origin)?
+                    && vectors_equal(chart_u, u)?
+                    && vectors_equal(chart_v, v)?
+            } else {
+                chart.bezier_chart_matches_frame(origin, u, v)?
             };
             if !chart_is_frame {
                 return Ok(false);
@@ -460,38 +450,6 @@ fn prism_paths_have_positive_material(
                         .map_err(GeometryError::from)?,
                 )?
             {
-                return Ok(false);
-            }
-        }
-    }
-    Ok(true)
-}
-
-/// Check each control of a rectangular tensor against the supplied
-/// unit-square plane chart. The caller separately proves constant
-/// weights, so the Bernstein grid proves equality at every parameter.
-fn affine_grid_matches_frame(
-    control_points: &[Vec<Point3>],
-    origin: &Point3,
-    u: &Vector3,
-    v: &Vector3,
-) -> Result<bool, BuildError> {
-    let column_span = Real::from(
-        u128::try_from(control_points[0].len() - 1).expect("usize is representable as u128"),
-    );
-    let row_span = Real::from(
-        u128::try_from(control_points.len() - 1).expect("usize is representable as u128"),
-    );
-    for (row_index, row) in control_points.iter().enumerate() {
-        let t = (Real::from(u128::try_from(row_index).expect("usize is representable as u128"))
-            / &row_span)
-            .map_err(GeometryError::Numeric)?;
-        for (column_index, point) in row.iter().enumerate() {
-            let s =
-                (Real::from(u128::try_from(column_index).expect("usize is representable as u128"))
-                    / &column_span)
-                    .map_err(GeometryError::Numeric)?;
-            if !points_equal(point, &(origin.clone() + u.clone() * &s + v.clone() * &t))? {
                 return Ok(false);
             }
         }

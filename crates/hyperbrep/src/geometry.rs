@@ -76,6 +76,7 @@ pub(crate) use tensor_graph::polynomial_graph_piece;
 pub(crate) use tensor_graph::source_circular_arc;
 mod tensor_image;
 mod tensor_image_location;
+mod tensor_lattice;
 mod torus_atlas;
 mod transform;
 mod translation;
@@ -4284,12 +4285,8 @@ impl Surface {
     pub(crate) fn canonical_plane(&self) -> GeometryResult<Option<Self>> {
         let controls = match &self.data.geometry {
             SurfaceGeometry::Plane(_) => return Ok(Some(self.clone())),
-            SurfaceGeometry::RationalBezier(surface) => {
-                surface.control_points.iter().flatten().collect::<Vec<_>>()
-            }
-            SurfaceGeometry::Nurbs(surface) => {
-                surface.control_points.iter().flatten().collect::<Vec<_>>()
-            }
+            SurfaceGeometry::RationalBezier(surface) => &surface.control_points,
+            SurfaceGeometry::Nurbs(surface) => &surface.control_points,
             SurfaceGeometry::Sphere(_)
             | SurfaceGeometry::Cylinder(_)
             | SurfaceGeometry::Cone(_)
@@ -4297,11 +4294,12 @@ impl Surface {
             | SurfaceGeometry::Extrusion(_)
             | SurfaceGeometry::Revolution(_) => return Ok(None),
         };
-        let Some(&origin) = controls.first() else {
+        let mut points = controls.iter().flatten();
+        let Some(origin) = points.next() else {
             return Ok(None);
         };
         let mut u = None;
-        for &point in controls.iter().skip(1) {
+        for point in points.clone() {
             let candidate = point - origin;
             if decided_order(compare_reals(
                 &candidate.norm_squared(),
@@ -4317,7 +4315,7 @@ impl Surface {
             return Ok(None);
         };
         let mut v = None;
-        for &point in controls.iter().skip(1) {
+        for point in points {
             let candidate = point - origin;
             if decided_order(compare_reals(
                 &u.cross(&candidate).norm_squared(),
@@ -4332,141 +4330,10 @@ impl Surface {
         let Some(v) = v else {
             return Ok(None);
         };
-        if !controls_in_plane(controls, origin, &u.cross(&v))? {
+        if !controls_in_plane(controls.iter().flatten(), origin, &u.cross(&v))? {
             return Ok(None);
         }
         Ok(Some(Self::plane(origin.clone(), u, v)?))
-    }
-
-    /// Returns the exact plane whose authored coordinates are this tensor's
-    /// native parameters when the tensor is a constant-weight affine image.
-    ///
-    /// The certificate checks every rational Bézier control against its
-    /// Bernstein lattice, or every NURBS control against its normalized
-    /// Greville lattice. Nonconstant projective weights and non-affine control
-    /// nets remain explicit unsupported cases.
-    pub(crate) fn affine_parameter_plane(&self) -> GeometryResult<Option<Self>> {
-        let (
-            control_points,
-            weights,
-            u_coordinates,
-            v_coordinates,
-            u_start,
-            u_span,
-            v_start,
-            v_span,
-        ) = match &self.data.geometry {
-            SurfaceGeometry::RationalBezier(surface) => {
-                let u_count = surface.control_points[0].len();
-                let v_count = surface.control_points.len();
-                let u_denominator = Real::from(
-                    u128::try_from(u_count - 1).expect("usize is representable as u128"),
-                );
-                let v_denominator = Real::from(
-                    u128::try_from(v_count - 1).expect("usize is representable as u128"),
-                );
-                let coordinates = |count: usize, denominator: &Real| -> GeometryResult<Vec<Real>> {
-                    (0..count)
-                        .map(|index| {
-                            (Real::from(
-                                u128::try_from(index).expect("usize is representable as u128"),
-                            ) / denominator)
-                                .map_err(GeometryError::Numeric)
-                        })
-                        .collect()
-                };
-                (
-                    &surface.control_points,
-                    &surface.weights,
-                    coordinates(u_count, &u_denominator)?,
-                    coordinates(v_count, &v_denominator)?,
-                    Real::zero(),
-                    Real::one(),
-                    Real::zero(),
-                    Real::one(),
-                )
-            }
-            SurfaceGeometry::Nurbs(surface) => {
-                let u_count = surface.control_points[0].len();
-                let v_count = surface.control_points.len();
-                let u_start = surface.u_knots[surface.u_degree].clone();
-                let u_end = surface.u_knots[u_count].clone();
-                let v_start = surface.v_knots[surface.v_degree].clone();
-                let v_end = surface.v_knots[v_count].clone();
-                let u_span = &u_end - &u_start;
-                let v_span = &v_end - &v_start;
-                (
-                    &surface.control_points,
-                    &surface.weights,
-                    normalized_greville_coordinates(
-                        u_count,
-                        surface.u_degree,
-                        &surface.u_knots,
-                        &u_start,
-                        &u_span,
-                    )?,
-                    normalized_greville_coordinates(
-                        v_count,
-                        surface.v_degree,
-                        &surface.v_knots,
-                        &v_start,
-                        &v_span,
-                    )?,
-                    u_start,
-                    u_span,
-                    v_start,
-                    v_span,
-                )
-            }
-            SurfaceGeometry::Plane(_)
-            | SurfaceGeometry::Cylinder(_)
-            | SurfaceGeometry::Sphere(_)
-            | SurfaceGeometry::Cone(_)
-            | SurfaceGeometry::Torus(_)
-            | SurfaceGeometry::Extrusion(_)
-            | SurfaceGeometry::Revolution(_) => return Ok(None),
-        };
-        let first_weight = &weights[0][0];
-        for weight in weights.iter().flatten().skip(1) {
-            if decided_order(compare_reals(
-                weight,
-                first_weight,
-                crate::STRICT_PREDICATES,
-            ))? != Ordering::Equal
-            {
-                return Ok(None);
-            }
-        }
-        let image_origin = &control_points[0][0];
-        let image_u = &control_points[0][control_points[0].len() - 1] - image_origin;
-        let image_v = &control_points[control_points.len() - 1][0] - image_origin;
-        if decided_order(compare_reals(
-            &image_u.cross(&image_v).norm_squared(),
-            &Real::zero(),
-            crate::STRICT_PREDICATES,
-        ))? != Ordering::Greater
-        {
-            return Ok(None);
-        }
-        for (row, v_coordinate) in control_points.iter().zip(&v_coordinates) {
-            for (point, u_coordinate) in row.iter().zip(&u_coordinates) {
-                let expected = image_origin.clone()
-                    + image_u.clone() * u_coordinate
-                    + image_v.clone() * v_coordinate;
-                if !points_equal(point, &expected)? {
-                    return Ok(None);
-                }
-            }
-        }
-        let parameter_u = divide_vector_by_real(image_u, &u_span)?;
-        let parameter_v = divide_vector_by_real(image_v, &v_span)?;
-        let parameter_origin =
-            image_origin.clone() - parameter_u.clone() * &u_start - parameter_v.clone() * &v_start;
-        Ok(Some(Self::plane(
-            parameter_origin,
-            parameter_u,
-            parameter_v,
-        )?))
     }
 
     /// Pull back a spatial rational Bézier through a planar bilinear
@@ -10490,6 +10357,12 @@ fn restore_constant_coordinates(point: &mut Point3, coordinates: &[Option<Real>;
     }
 }
 
+/// Require a decided strict-policy comparison. A separated pair returns false,
+/// and an unresolved comparison propagates the geometry predicate error.
+fn strict_values_equal(a: &Real, b: &Real) -> GeometryResult<bool> {
+    Ok(decided_order(compare_reals(a, b, crate::STRICT_PREDICATES))? == Ordering::Equal)
+}
+
 /// Decide spatial coincidence strictly and preserve the stage of an unresolved predicate.
 fn points_equal(left: &Point3, right: &Point3) -> GeometryResult<bool> {
     match point3_equal(left, right, crate::STRICT_PREDICATES) {
@@ -11404,27 +11277,6 @@ fn divide_vector_by_real(vector: Vector3, denominator: &Real) -> GeometryResult<
         (vector.0[1].clone() / denominator).map_err(GeometryError::Numeric)?,
         (vector.0[2].clone() / denominator).map_err(GeometryError::Numeric)?,
     ))
-}
-
-/// Average the next degree knots per control on a positive-degree clamped axis,
-/// then rescale each average to the unit domain for the affine lattice test.
-fn normalized_greville_coordinates(
-    count: usize,
-    degree: usize,
-    knots: &[Real],
-    domain_start: &Real,
-    domain_span: &Real,
-) -> GeometryResult<Vec<Real>> {
-    let degree_scalar = Real::from(u128::try_from(degree).expect("usize is representable as u128"));
-    (0..count)
-        .map(|index| {
-            let sum = knots[index + 1..=index + degree]
-                .iter()
-                .fold(Real::zero(), |sum, knot| sum + knot);
-            let greville = (sum / &degree_scalar).map_err(GeometryError::Numeric)?;
-            ((greville - domain_start) / domain_span).map_err(GeometryError::Numeric)
-        })
-        .collect()
 }
 
 /// Evaluate the exact binomial coefficient for k ≤ n using the shorter product.

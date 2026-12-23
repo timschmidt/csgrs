@@ -14,6 +14,49 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Tensor lattice storage (23 December 2026)
+
+Keep the [shared tensor grid check](rustdoc-audit.md#tensor-lattice-storage-23-december-2026).
+Borrowing controls and weights avoids exporting the entire net for each
+carrier test. Check storage for each row and column coordinate array.
+
+Measured the change from `016974aa7` on Linux x86-64 with Rust 1.95.0,
+release mode and all HyperBREP features. Each area query used two rows,
+unit or nonuniform rank-one weights and an original or reloaded sheet.
+The differences below held in all 12 paired observations per shape
+and weight choice across both policies. Two spline cases had varying
+absolute allocation counts. The paired differences stayed fixed.
+
+| Surface | Columns | Requests | Requested bytes | Peak live bytes | Retained bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Bézier | 3 | −36 | −7,632 | −1,392 | 0 |
+| Bézier | 8 | −37 | −19,296 | −3,264 | 0 |
+| NURBS | 3 | −48 | −10,512 | −1,872 | 0 |
+| NURBS | 8 | −49 | −25,056 | −4,224 | 0 |
+
+Counts include growth. Peak and retained bytes are changes from
+live requested storage at query entry, through return with the exact
+area alive. They exclude fixture construction, replay, serialization,
+allocator overhead and stack. The 32 outputs matched byte for byte on
+JSON, certainty, area and complete dispatch traces.
+
+Twelve alternating pairs on CPU 19 used 128 calls per timing sample
+with the system allocator. For each shape and weight choice the sum
+of median times across policies and origins fell by 28.18% to 47.31%.
+Two kernel runs per revision put the paired separable area query at
+38.33–38.62 µs against 54.94–95.25 µs. Cap revalidation and measurement
+took 472.79–476.49 µs against 471.73–477.16 µs. Concurrent builds and
+tests limit interpretation. Recheck at the next release with multispan
+grids and partial trims.
+
+All 128 kernel checksums, seven selected archive checksums and four
+prism receipts agreed. GNU text fell by 19,280 bytes in each area
+probe, 18,116 in the kernel benchmark, 22,168 in the archive benchmark
+and 17,688 in the prism benchmark. Linked text attributed by symbol
+name to HyperBREP fell by 4,977–6,702 bytes across these development
+executables. This attribution excludes inlined code without a matching
+symbol. No shipped binary size or general speed claim follows.
+
 ### Revolution proof storage (23 December 2026)
 
 Keep the [checked revolution tables](rustdoc-audit.md#revolution-proof-storage-23-december-2026)

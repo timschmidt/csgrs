@@ -367,7 +367,8 @@ impl ArenaModelBuilder {
 
     /// Use a plane directly or recover a planar support from an admitted
     /// affine tensor grid. The plane frame need not be the original chart,
-    /// so a curved cap pcurve needs its own frame check.
+    /// so a curved cap pcurve needs its own frame check. A refused
+    /// lattice buffer propagates as a geometry error.
     pub(in crate::topology) fn canonical_prism_plane(
         &self,
         surface: SurfaceId,
@@ -376,7 +377,7 @@ impl ArenaModelBuilder {
         match surface.kind() {
             SurfaceKind::Plane => Ok(Some(surface.clone())),
             SurfaceKind::RationalBezier | SurfaceKind::Nurbs => {
-                if affine_tensor_image(&surface.exact_data())?.is_none() {
+                if surface.affine_tensor_image()?.is_none() {
                     return Ok(None);
                 }
                 surface.canonical_plane().map_err(BuildError::from)

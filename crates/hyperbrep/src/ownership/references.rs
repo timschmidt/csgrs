@@ -348,7 +348,14 @@ impl<'a> FaceRef<'a> {
     /// For circular profiles on a rectangular revolution patch, the circle
     /// plane must contain the axis or be perpendicular to it with monotone
     /// radial distance. A valid patch can still return an unsupported
-    /// measurement or an unresolved predicate. Refused tensor trim
+    /// measurement or an unresolved predicate.
+    ///
+    /// On an affine Bézier or NURBS control grid, constant weights
+    /// allow direct scaling of the trimmed parameter area. Positive
+    /// rank-one weights with varying speed allow the full parallelogram
+    /// formula only for complete coverage. The fallback integrates
+    /// planar, equal-weight Bézier patches with a certified Jacobian
+    /// sign and supported trim curves. Refused tensor trim or lattice
     /// buffers return a geometry error and the face remains reusable.
     pub fn area(self) -> Result<Real, QueryError> {
         self.model.inner.face_area(self.id)

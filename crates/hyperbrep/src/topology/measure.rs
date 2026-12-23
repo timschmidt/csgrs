@@ -22,6 +22,23 @@ impl ArenaModel {
             let surface = self
                 .surface(face.surface)
                 .expect("validated face surface ID");
+            if matches!(
+                surface.kind(),
+                SurfaceKind::RationalBezier | SurfaceKind::Nurbs
+            ) {
+                let outer = face.outer().ok_or(GeometryError::UnsupportedMeasurement)?;
+                let parameter_area = self.trim_double_area(face, outer)?;
+                if let Some(image) = surface.affine_tensor_image()?
+                    && let Some(area) = image.trim_area(&parameter_area)?
+                {
+                    return Ok(area);
+                }
+                // For a nonlinear planar chart try the exact Green integral.
+                return surface
+                    .planar_tensor_area(&self.face_graph_trims(face)?)?
+                    .ok_or(GeometryError::UnsupportedMeasurement)
+                    .map_err(QueryError::from);
+            }
             if let SurfaceExactData::Sphere { radius, .. } = surface.exact_data() {
                 if face.is_whole_surface() {
                     return Ok(Real::from(4) * Real::pi() * &radius * radius);
@@ -309,10 +326,7 @@ impl ArenaModel {
             {
                 return Ok(area);
             }
-            let mut parameter_area = area_magnitude(self.signed_model_wire_double_area(outer)?);
-            for inner in face.inner() {
-                parameter_area -= area_magnitude(self.signed_model_wire_double_area(*inner)?);
-            }
+            let parameter_area = self.trim_double_area(face, outer)?;
             let surface_scale = match surface.exact_data() {
                 SurfaceExactData::Plane { u, v, .. } => u
                     .cross(&v)
@@ -330,20 +344,6 @@ impl ArenaModel {
                         &parameter_area,
                     );
                 }
-                data @ (SurfaceExactData::RationalBezier { .. }
-                | SurfaceExactData::Nurbs { .. }) => {
-                    if let Some(area) = affine_tensor_face_area(&data, &parameter_area)
-                        .map_err(build_error_geometry)?
-                    {
-                        return Ok(area);
-                    }
-                    // A flat tensor with a curved parameterization: the exact
-                    // Green integral of its plane Jacobian over the trims.
-                    return surface
-                        .planar_tensor_area(&self.face_graph_trims(face)?)?
-                        .ok_or(GeometryError::UnsupportedMeasurement)
-                        .map_err(QueryError::from);
-                }
                 _ => return Err(GeometryError::UnsupportedMeasurement.into()),
             };
             let double_area = parameter_area * surface_scale;
@@ -351,6 +351,17 @@ impl ArenaModel {
                 .map_err(GeometryError::Numeric)
                 .map_err(QueryError::from)
         })
+    }
+
+    /// Subtract the magnitudes of the inner wire integrals from the
+    /// outer one in native parameters. Keep the doubled area until the
+    /// surface scale is known. Propagate any unavailable contour integral.
+    fn trim_double_area(&self, face: &Face, outer: WireId) -> Result<Real, GeometryError> {
+        let mut parameter_area = area_magnitude(self.signed_model_wire_double_area(outer)?);
+        for inner in face.inner() {
+            parameter_area -= area_magnitude(self.signed_model_wire_double_area(*inner)?);
+        }
+        Ok(parameter_area)
     }
 
     /// Apply the constant area factor to the doubled trim area when known.

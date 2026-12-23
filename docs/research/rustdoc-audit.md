@@ -57155,14 +57155,108 @@ Local evidence branch `rustdoc-revolution-proof-storage-20261223` at
 `c67de4e255ddeb820f06110e03a8e877d68d745b` retains `docs/evidence/2026-12-23-revolution-proof-storage`
 (130 files, 542,042 bytes, digest `58b621cc9a6647d1d13b4d4db89b04acdcd5b6661b35bb71ca9efc52fedddb26`).
 
+## Tensor lattice storage (23 December 2026)
+
+**Scope.** Reviewed P4–P6, P10, P20, P27 and P35–P37 for planar
+tensor recognition and measurement in HyperBREP. Read all of
+`crates/hyperbrep/src/geometry/tensor_lattice.rs`. In
+`crates/hyperbrep/src/geometry.rs` traced control, weight and knot
+validation, native plane creation, the two affine tests, coplanarity
+and scalar comparison. Followed the shared strict comparison from
+`crates/hyperbrep/src/geometry/sweep_progress.rs` and the fallback
+integral in `crates/hyperbrep/src/geometry/tensor_graph.rs`.
+The latter files remain partial reviews.
+
+Read the affected area and prism paths in
+`crates/hyperbrep/src/topology/measure.rs`,
+`crates/hyperbrep/src/topology/helpers.rs`,
+`crates/hyperbrep/src/topology/validation/prism.rs` and
+`crates/hyperbrep/src/topology/validation/prism_topology.rs`.
+Checked the public area contract in
+`crates/hyperbrep/src/ownership/references.rs` and the new cases in
+`crates/hyperbrep/src/topology/tests.rs`. The inventory counts for
+these files include items outside this line review.
+
+**Finding and repair.** On `016974aa7` the first denial of three
+scalar slots missed its reservation. The two grid recognizers each
+collected unchecked Bernstein and normalized Greville coordinates.
+The face query could copy all controls, weights and knots six times
+while selecting a formula. It now recognizes tensor kinds first.
+Geometry borrows the validated net and checks one vector per axis.
+A failed reservation drops partial work and propagates numeric
+exhaustion through geometry, build and query errors. The coplanarity
+scan restarts from a borrowed iterator for each direction and checks
+every control. It needs no flat list of references.
+
+The native chart requires constant weights, a nonzero cross product
+and exact agreement at all control positions. Division by each
+parameter span and subtraction of the start contributions recover
+the unnormalized chart. The cap support may use another plane basis.
+Curved cap pcurves still require matching plane directions or a
+constant-weight Bézier grid in the specified unit frame. A reversed
+frame fails that comparison.
+
+For area, the first weight anchors both equality and rank-one tests.
+Positive separable weights permit independent changes of speed.
+With a clamped nondecreasing control lattice each weighted coordinate
+runs through its entire interval. Full coverage gives the cross
+product norm. Scaling an arbitrary trim by a constant requires the
+stronger affine chart. The separate Green integral accepts only
+supported trims of coplanar equal-weight Bézier patches with a
+certified Jacobian sign. The tests distinguish eligibility for the
+shortcut from existence of a surface integral.
+
+**Regressions.** `tensor_lattice_storage_retry` denies both axes for
+each consumer of a three-column, two-row Bézier and a NURBS sheet.
+The shifted knot rectangle runs from (2, −1) to (5, 1). Retry checks
+both spatial corners, prism support and area 24.
+`tensor_lattice_area_requires_chart_or_complete_coverage` checks
+equal, nonconstant rank-one and nonseparable weights on half and full
+domains and verifies cap frame order.
+
+An initial shared grid constructed two extra zeros on the Bézier
+area and prism paths. An implicit unit-domain start now materializes
+only for chart recovery. Both policies retain the parent's 25, 38
+and 28 rational comparisons for chart, prism and area respectively.
+The tests pin zero construction counts too. All twelve internal
+traces and all 32 public query comparisons matched the parent.
+See the [allocation measurements](feature-tradeoffs.md#tensor-lattice-storage-23-december-2026).
+The refusal contract covers the axis buffers. Shared plane ownership,
+scalar arithmetic, general work and cancellation remain separate.
+
+**Validation.** HyperBREP passed 738 debug and release unit tests,
+739 release integration tests across 87 targets, 249 selected tests
+without default features, 249 selected WASI tests, nine doctests
+and 81 selected HyperBREP I/O tests. Integration binaries ran in
+parallel against the Cargo metadata inventory. Formatting, diff and
+all-feature library and test Clippy checks passed with warnings denied.
+The owner waived full workflows.
+
+Nightly Rustdoc passed public and private builds with warnings denied
+and link checks in both configurations. All-feature and no-default
+inventories checked 1,652 and 1,623 fields, 404 and 383 public derived
+method appearances, and 1,207 and 1,163 private appearances. The test
+build included all 24 missing all-feature sources and documented all
+738 expanded tests. The new module had direct prose for all 30
+inventoried items. Only derived members lacked direct prose. Of 868
+hidden-inclusive test-build method appearances, 61 compiler-generated
+`Eq` assertions lacked rendered descriptions. Verified their separate
+companion entries. These checks do not establish a complete semantic
+review of the crate or repository.
+
+Local evidence branch `rustdoc-tensor-lattice-storage-20261223` at
+`eb1636e44cbc345ea8b5dee8b77cd362e1731760` retains `docs/evidence/2026-12-23-tensor-lattice-storage`
+(183 files, 597,270 bytes, digest `d1578fc035cb9b653ba37a3408aaba7f147319a093e41eba8789b4374d79156a`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
 Check private and generated bindings separately from the named item
 inventory.
 Review the extra scalar allocations during mixed face partition.
-Check the remaining shared and tensor allocations in prism chart
-recognition, including owned surface exports. Check the remaining
+Review shared plane ownership and reconstruction of prism profiles.
+Check the scalar and derivative tables in sweep progress certification
+and the two revolution area parameter lists. Check the remaining
 owned surface and curve exports, planar image reconstruction and
 persistent path allocations in revolution recognition. Follow
 supported parallel and restriction copies through planar path
@@ -57243,10 +57337,10 @@ under the linked release configurations.
 Check shared correspondence allocation and the remaining implicit
 surface displacement, coefficient, point and span buffers in
 `geometry/curve_implicit.rs`. Check storage
-in Greville coordinate preparation, selected tensor coefficient conversion
-and curve reversal. Revisit resource precedence when revolution queries
-combine an unavailable family with an exhausted span builder. Trace projective mesh scratch buffers
-and position transfer into the mesh owner.
+in selected tensor coefficient conversion and curve reversal.
+Revisit resource precedence when revolution queries combine an
+unavailable family with an exhausted span builder. Trace projective
+mesh scratch buffers and position transfer into the mesh owner.
 Check interior networks without rim anchors, coincident spatial
 points on different charts, and cuts combining interior crossings
 with endpoint branches. Review the cyclic paths and chain arrays in
