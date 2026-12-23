@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- `DenseTensorPolynomial::reduce_axis_in_place` preserves the original
+  tensor on uncertainty. Selected tuple signs, nested radical checks,
+  tensor images and field imports report refused reduction rows as
+  `StorageUnavailable`.
 - Tensor shifts, diagonal and affine substitution, last-axis queries,
   bivariate conversion and coefficient packing check row reservations.
   Tensor images report refused input or substitution rows as

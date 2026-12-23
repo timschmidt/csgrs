@@ -137,39 +137,51 @@ pub(crate) fn rational_polynomial_product_modulo(
     )
 }
 
-/// Reduces a rational polynomial through integer pseudo-division, restoring
-/// its exact coefficient scale only after all leading powers are removed.
+/// Reduce a stored rational dividend by integer pseudo-division. Keep
+/// its integer content, then restore the exact value from one nonzero
+/// coefficient and the accumulated division scale. A common factor of
+/// the modulus has no effect on the remainder.
 ///
-/// The dividend is cleared of denominators without removing its integer
-/// content. Scaling the dividend scales its remainder. Keeping that content
-/// throughout pseudo-division avoids computing a GCD solely to remove and
-/// later restore the same factor. The remainder is returned trimmed, with `[0]` for
-/// zero, exactly as field division returns it.
+/// Return the trimmed coefficients, including one zero for a zero
+/// remainder. The iterator owns the integers so a tensor can reuse its
+/// dividend slots. Empty input, nonrational coefficients or a constant
+/// modulus decline this path. Row refusal is an error, even if field
+/// division would otherwise be available. Big integers allocate separately.
 pub(crate) fn rational_polynomial_remainder_modulo(
     polynomial: &[Real],
     modulus: &[Real],
-) -> Option<Vec<Real>> {
-    if polynomial.is_empty() {
-        return None;
+) -> Result<Option<impl ExactSizeIterator<Item = Real> + use<>>, TryReserveError> {
+    if polynomial.is_empty() || modulus.len() < 2 {
+        return Ok(None);
     }
-    let primitive = integer_coefficients_over_common_denominator(polynomial)?;
-    let modulus = primitive_integer_coefficients(modulus)?;
-    if modulus.len() < 2 {
-        return None;
-    }
-    let Some(pivot) = primitive.iter().position(|value| !value.is_zero()) else {
-        return Some(vec![Real::zero()]);
+    let Some(dividend) = integer_coefficients_over_common_denominator(polynomial)? else {
+        return Ok(None);
     };
-    let source_scale =
-        polynomial[pivot].exact_rational_ref()? / Rational::from_bigint(primitive[pivot].clone());
-    let (remainder, denominator) = integer_polynomial_remainder_modulo(primitive, &modulus)?;
-    let scale = source_scale / Rational::from_bigint(denominator);
-    Some(
-        remainder
-            .into_iter()
-            .map(|value| Real::new(Rational::from_bigint(value) * &scale))
-            .collect(),
-    )
+    let Some(modulus) = rational_integer_row(modulus)? else {
+        return Ok(None);
+    };
+    let modulus = trim_integer_polynomial(modulus);
+    if modulus.len() < 2 {
+        return Ok(None);
+    }
+    let (remainder, scale) = if let Some(pivot) = dividend.iter().position(|n| !n.is_zero()) {
+        let source = polynomial[pivot]
+            .exact_rational_ref()
+            .expect("the dividend was cleared from stored rationals");
+        let source_scale = source / Rational::from_bigint(dividend[pivot].clone());
+        let Some((row, denominator)) = integer_polynomial_remainder_modulo(dividend, &modulus)
+        else {
+            return Ok(None);
+        };
+        (row, Some(source_scale / Rational::from_bigint(denominator)))
+    } else {
+        // A trimmed zero row has exactly one entry and no scale pivot.
+        (dividend, None)
+    };
+    Ok(Some(remainder.into_iter().map(move |value| match &scale {
+        Some(scale) => Real::new(Rational::from_bigint(value) * scale),
+        None => Real::zero(),
+    })))
 }
 
 /// Reduce an integer dividend by a trimmed nonconstant modulus. Return the integer remainder
@@ -923,35 +935,36 @@ fn is_prime(candidate: u64) -> bool {
     true
 }
 
-/// Multiplies exact rational coefficients by their least common denominator,
-/// keeping any integer content, and trims trailing zeros. The result is a
-/// positive multiple of the polynomial.
-fn integer_coefficients_over_common_denominator(polynomial: &[Real]) -> Option<Vec<BigInt>> {
-    let rationals = polynomial
-        .iter()
-        .map(Real::exact_rational_ref)
-        .collect::<Option<Vec<_>>>()?;
+/// Clear one nonempty dividend under its positive common denominator,
+/// keeping integer content and trimming only high zeros. Borrow the
+/// coefficients on both passes so only the integer row needs storage.
+/// A nonrational coefficient declines before that row is allocated.
+fn integer_coefficients_over_common_denominator(
+    polynomial: &[Real],
+) -> Result<Option<Vec<BigInt>>, TryReserveError> {
     let mut common = num::BigUint::one();
-    for value in &rationals {
+    for coefficient in polynomial {
+        let Some(value) = coefficient.exact_rational_ref() else {
+            return Ok(None);
+        };
         let denominator = value.denominator();
         if !denominator.is_one() && *denominator != common {
             common = common.lcm(denominator);
         }
     }
-    Some(trim_integer_polynomial(
-        rationals
-            .iter()
-            .map(|value| {
-                let magnitude = value.numerator() * (&common / value.denominator());
-                let magnitude = BigInt::from(magnitude);
-                if value.is_negative() {
-                    -magnitude
-                } else {
-                    magnitude
-                }
-            })
-            .collect(),
-    ))
+    let mut row = reserved_row(polynomial.len())?;
+    for coefficient in polynomial {
+        let value = coefficient
+            .exact_rational_ref()
+            .expect("the first pass established a stored rational");
+        let magnitude = BigInt::from(value.numerator() * (&common / value.denominator()));
+        row.push(if value.is_negative() {
+            -magnitude
+        } else {
+            magnitude
+        });
+    }
+    Ok(Some(trim_integer_polynomial(row)))
 }
 
 /// Keeps the polynomial's sign while removing its positive rational scale.
@@ -1222,7 +1235,8 @@ mod tests {
             .unwrap()
             .1;
             prop_assert_eq!(
-                rational_polynomial_remainder_modulo(&polynomial, &modulus),
+                rational_polynomial_remainder_modulo(&polynomial, &modulus)
+                    .unwrap().map(|row| row.collect::<Vec<_>>()),
                 Some(expected),
             );
         }

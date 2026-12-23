@@ -383,3 +383,41 @@ fn dense_projection_refused_candidate_rows() {
     );
     assert_eq!(degree(), Classification::Decided(Some(2)));
 }
+
+/// Refuse the original fourteen-coefficient copy and the quotient grid
+/// of a padded presentation of t⁶ − x. With 2x² = 1 the resulting norm
+/// is proportional to 2t¹² − 1. No refusal should cost a promotion.
+#[test]
+fn dense_projection_refused_input_and_reduction() {
+    use super::super::k06_selected_field_bench::refuse_matching_row;
+    let sources = [source(2, fraction(2, 3), fraction(3, 4))];
+    for extent in [2, 11] {
+        let mut terms = vec![Real::zero(); extent * 7];
+        terms[6] = Real::one();
+        terms[7] = -Real::one();
+        let p = DenseTensorPolynomial::try_new(vec![extent, 7], terms).unwrap();
+        let query = || selected_dense_last_axis_projection(&p, &sources).unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let budget = WorkBudget {
+                refinements: 4096,
+                promotions: 1,
+            };
+            let denied = evaluate_with_budget(policy.predicate_policy(), budget, || {
+                refuse_matching_row::<Real, _>(14, 0, query)
+            });
+            assert_eq!(
+                denied.result.unwrap().certified().unwrap(),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+            assert_eq!(denied.usage.promotions, 0);
+            let retry = evaluate_with_budget(policy.predicate_policy(), budget, query);
+            assert_eq!(retry.usage.promotions, 1);
+            let result = crate::test_support::decided(retry.result.unwrap().certified().unwrap());
+            assert_eq!(result.dimensions(), &[13]);
+            assert_equation(
+                result.coefficients(),
+                &[-1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2],
+            );
+        }
+    }
+}

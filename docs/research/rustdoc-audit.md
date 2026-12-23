@@ -59044,6 +59044,115 @@ Local evidence branch `rustdoc-tensor-layout-storage-20261223` at
 `3ac7fa6e60d8c83582beb58d628501cedeca8501` retains `docs/evidence/2026-12-23-tensor-layout-storage`
 (361 files, 2,865,309 bytes, digest `f50fc8250283833d6c4ccf5f9b11d1c0c9d4f26a19d8f2df156938888c1ea5f7`).
 
+## Tensor quotient storage (23 December 2026)
+
+**Scope and reproduction.** P4, P6, P8–P10, P14, P19–P20
+and P35–P37. Hypersolve owns exact remainders, selected proofs and
+the distinction between unavailable storage and an undecided sign.
+Hypercurve owns projection of a selected fiber before isolation.
+On `60bc8c6c6` seven solver processes aborted on refusals of the
+seven-entry modulus, two rank-seven shapes, an unchanged two-entry
+row, eleven integers, the growing reference table and the scalar
+predicate row. The table began at four references (32 bytes).
+Rejecting eleven references missed it. A later scalar GCD uses
+the same layout, so the permanent check watches the table only
+until the integer reservation. Hypercurve aborted on a 672-byte
+input copy. A separate 39-entry residual refusal reproduced
+`Unsupported` after the radical and tensor ranks had been validated.
+
+**Review.** Read Hypercurve’s `bezier_offset/selected_dense.rs` and
+Hypersolve’s `tests/tensor_remainder_scale.rs` throughout. Rechecked
+changes to `tensor_support.rs` and `selected_dense/budget_tests.rs`
+after their previous full reads. Reviewed the other changed Rust
+files in part, following the affected declarations and consumers.
+Checked the quadratic guide against its chord caller. The caller
+checks the expected count, original sheet and fallback projection.
+The subrange shortcut requires stored rational outward bounds and
+checks exact membership after unit isolation. The isolator and
+the projected equation alone cannot establish selected incidence.
+
+**Contract.** For a validated finite row-major grid and ascending
+nonconstant divisor, certify the leading term, including under
+APPROXIMATE_512. Keep the nominal output extent even when high
+zeros lower the degree. A matching width permits an unchanged row
+only at full certified degree. The rational path clears denominators
+and restores the original scale using a nonzero dividend pivot and
+the accumulated pseudo-division scale. A zero row needs no pivot.
+Only common content with the scale can be removed. Reuse the
+dividend buffer for successive fibers. No caller sees its partial
+contents.
+
+`DenseTensorPolynomial::reduce_axis_in_place` stages the result
+before replacing the input. Its classified failure preserves the
+original. The borrowed `reduce_axis_modulo` still produces an
+independent tensor and maps failures to absence. The example
+multiplies a remainder by x and reduces again. The two unrelated
+`Classification` enums have different variants. The example and
+scale test import the one from `hypersolve::classification`.
+Existing names and wire formats are unchanged.
+
+Replay the source selections before signing. Borrow unchanged
+rational coefficients, including the defining row. Substitute point
+witnesses from higher axes down and keep a selected equation and
+isolator for the remaining root. A checked refusal ends the classified
+proof before another authority. Preserve completed eliminations in
+tensor images. Discard failed tagged and curve projections without
+publishing coefficients. A refused square residual cannot disprove
+a radical identity. The optional tuple API still returns absence.
+Scalar internals, arbitrary-precision integer storage and subsequent
+univariate algorithms retain their own limits.
+
+**Regressions.** The eight new solver tests cover row refusals,
+certified reuse and padding, cancellation, refusal on a later
+fiber, tuple signs, ordinary and tagged images, field imports,
+nested radicals and dispatch counts. At x² = 2 the degree-ten
+fixture gives 705 + 320x. The scaled six-fiber test recovers the
+linear coefficients at −3/7 and 5/11. The tagged retry checks
+every residue class modulo t¹² − 2. Hypercurve checks a projection
+proportional to 2t¹² − 1 after refusing the original and reduced
+grids. An independent check evaluated 13,632 reduced tensors at
+236,400 fiber/root pairs, including shifted retries under both
+policies. It covered ranks one through four, extents one through
+three, signed nonmonic divisors with one to four distinct integer
+roots and optional high zeros. The degree bound and values at
+those roots determine each remainder. See the
+[resource measurements](feature-tradeoffs.md#tensor-quotient-storage-23-december-2026).
+
+**Coverage and validation.** Literal docs rose from 99,914 of
+101,674 to 99,935 of 101,695 declarations. The same 1,757
+module declarations resolve to 1,451 files with inner docs.
+Three doctest modules include package READMEs. All 1,249 local
+declarations have literal docs. Checked 68 rendered passages,
+12 expanded descriptions, fields, links and generated indexes.
+The raw derived-method findings were compiler Eq witnesses.
+The separate generated annotations verified. A rebuild replaced
+a dependency during minimal rendering. Regenerating after the
+build and using fresh annotation directories restored agreement.
+The Hypersolve library views omit 22 and 42 sources respectively
+with all features and without defaults. Minimal Hypercurve tests
+omit 24. No affected implementation file was absent.
+
+Expanded Hypersolve inventories covered 715 library, 83 represented
+root, 73 storage and one scale test. Hypercurve covered 3,115
+with all features, 3,025 without defaults and 3,111 on WASI.
+Automated inventories do not establish a complete semantic review.
+
+The broader run passed 2,115 Hypersolve debug tests, 69 Hypercurve
+release library tests, 144 Hypercurve integration tests and 673
+Hyperpath release tests before the final sign storage adjustment.
+Afterward Hypersolve passed 1,097 focused tests each in debug
+and release, 20 doctests and 195 tests each without defaults
+on the host and WASI. Hypercurve passed 64 focused tests each
+with all features, without defaults and on WASI, including the
+13 projection checks. Two ignored K06 diagnostics were excluded.
+Formatting, Hypersolve all-target and Hypercurve library/test
+Clippy, downstream library checks and public and private Rustdoc
+checks passed. The owner waived the full workflow matrix.
+
+Local evidence branch `rustdoc-tensor-quotient-storage-20261223` at
+`d06c42fc633968651770210eea09c4c422aa58fc` retains `docs/evidence/2026-12-23-tensor-quotient-storage`
+(619 files, 4,472,245 bytes, digest `6ace08fcb5e2b93242aacc49e080619764824e1cdfa07336630b5cfa4e3bd892`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -59065,12 +59174,13 @@ contacts, radial root copies and the represented contact map owner.
 Review storage in dense products, including coefficient limits and
 interruptions before and after multiplication. Carry those reasons
 through the circle-pair radial and contact parameter systems.
-Review modular reduction and the remaining coefficient and shape
-copies in tuple signs, recursive field arithmetic and field setup.
-Check `root_sign.rs` selected tuple copies, `represented_root.rs`
-optional reductions, the optional packing and reduction callers in
-`recursive_quadratic_field.rs`, and radical expression copies.
-Check the initial clone in `selected_dense_last_axis_projection`.
+Review the univariate sign sequence, remaining optional reductions
+in `represented_root.rs`, field inverses and reduced-value copies.
+Check the optional packing and reduction callers in
+`recursive_quadratic_field.rs` and radical expression copies.
+In `selected_dense.rs` follow the coefficient and square-free copies,
+subrange retention and guided root scratch. Check whether a refused
+range envelope or singleton proof can disappear into a fallback.
 Follow candidate refinement state, source equations, boxes and
 shared proof owners. Check tensor image normalization and mixed point
 vector shortcuts. Scalar payloads can allocate within checked grids.

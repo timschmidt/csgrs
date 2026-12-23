@@ -2,6 +2,9 @@
 
 ## [0.4.0] - Unreleased
 
+- Selected dense projections report unavailable input and modular
+  reduction rows before elimination. A retry can reuse the same
+  tensor and root selections.
 - Selected degree, identity and candidate-box proofs preserve refused
   coefficient, derivative and face rows. Axis contacts and retained
   line systems distinguish unavailable bivariate grids from unsupported

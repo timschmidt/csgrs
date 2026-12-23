@@ -389,7 +389,8 @@ impl AlgebraicField {
     /// nonzero at this selected root. A foreign parameter is substituted only
     /// after strict identity or affine-image replay selects that exact root.
     /// Sharing a polynomial is insufficient. In particular, zero over zero is rejected.
-    /// A refused comparison, affine proof or transport table returns
+    /// A refused comparison, affine proof, transport table, integer scratch
+    /// row or reduced coefficient row returns
     /// [`AlgebraicFieldError::StorageUnavailable`]. The same field can retry.
     pub fn rational_function(
         &mut self,
@@ -5008,7 +5009,9 @@ impl LocalAlgebraicField {
         self.consume(compare_reals(left, right, self.policy))
     }
 
-    /// Trim structural leading zeros and reduce modulo the current defining polynomial, using rational pseudo-division when possible.
+    /// Trim structural leading zeros and reduce modulo the current defining
+    /// polynomial. A declined rational representation permits field division.
+    /// A refused pseudo-division or output row stops before that fallback.
     fn reduce(&self, mut polynomial: Vec<Real>) -> Result<Vec<Real>, LocalFieldError> {
         while polynomial.len() > 1
             && polynomial
@@ -5026,8 +5029,13 @@ impl LocalAlgebraicField {
         // The remainder over Q is unique. Exact rational inputs reach it by
         // integer pseudo-division, without normalizing a fraction at every
         // elimination; it is returned trimmed, as the field division below.
-        if let Some(remainder) = rational_polynomial_remainder_modulo(&polynomial, self.modulus()) {
-            return Ok(remainder);
+        if let Some(remainder) = rational_polynomial_remainder_modulo(&polynomial, self.modulus())
+            .map_err(|_| LocalFieldError::StorageUnavailable)?
+        {
+            let mut output = crate::integer_interpolation::reserved_row(remainder.len())
+                .map_err(|_| LocalFieldError::StorageUnavailable)?;
+            output.extend(remainder);
+            return Ok(output);
         }
         polynomial_div_rem(polynomial, self.modulus(), self.policy)
             .map(|(_, remainder)| remainder)

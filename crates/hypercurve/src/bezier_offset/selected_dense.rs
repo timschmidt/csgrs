@@ -45,7 +45,9 @@ pub(super) fn remove_independent_output_axes<'a>(
 /// Reduce each selected source modulo its defining polynomial. Drop an
 /// axis proved independent or take its norm. The final univariate can
 /// include conjugate candidates and still needs incidence checks.
-/// A refused resultant row stops projection before another axis or proof.
+/// A refused input copy, reduction or resultant row stops projection
+/// before another axis or proof. The input and selections remain available
+/// for retry. The caller supplies replayed source equations.
 /// Refusal while removing an independent axis stops before the norm
 /// can add conjugate multiplicity or consume another promotion.
 pub(super) fn selected_dense_last_axis_projection(
@@ -55,16 +57,23 @@ pub(super) fn selected_dense_last_axis_projection(
     if polynomial.dimensions().len() != sources.len() + 1 {
         return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
     }
-    let mut projection = polynomial.clone();
+    decided!(crate::policy::decided_after_work(()), Ok);
+    let Some(mut projection) = hypersolve::tensor_support::try_clone_dense_tensor(polynomial)
+    else {
+        return Ok(Classification::Uncertain(
+            UncertaintyReason::StorageUnavailable,
+        ));
+    };
     for (source_index, source) in sources.iter().enumerate() {
-        let Some(reduced) = projection.reduce_axis_modulo(
-            0,
-            &source.polynomial_coefficients,
-            hypersolve::PredicatePolicy::STRICT,
-        ) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
-        projection = reduced.compact_coefficients();
+        decided!(
+            projection.reduce_axis_in_place(
+                0,
+                &source.polynomial_coefficients,
+                hypersolve::PredicatePolicy::STRICT,
+            ),
+            Ok
+        );
+        projection = projection.compact_coefficients();
         // Quotient-ring reduction preserves the constraint's nominal axis
         // width even when every positive-power coefficient cancels. Certify
         // and remove such an axis before constructing a resultant; recursive
@@ -110,14 +119,14 @@ pub(super) fn selected_dense_last_axis_projection(
             }
         };
         for (axis, retained_source) in sources[source_index + 1..].iter().enumerate() {
-            let Some(reduced) = projection.reduce_axis_modulo(
-                axis,
-                &retained_source.polynomial_coefficients,
-                hypersolve::PredicatePolicy::STRICT,
-            ) else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            };
-            projection = reduced;
+            decided!(
+                projection.reduce_axis_in_place(
+                    axis,
+                    &retained_source.polynomial_coefficients,
+                    hypersolve::PredicatePolicy::STRICT,
+                ),
+                Ok
+            );
         }
     }
     if projection.dimensions().len() != 1 {
@@ -366,6 +375,10 @@ pub(super) struct BezierRepresentedCenterParallelSchedule2 {
 /// univariate authority. Isolation domains must not repeat this projection or
 /// its potentially expensive square-free normalization. Checked storage
 /// failure in the tagged norm stops projection before any fallback.
+/// When the eliminant vanishes, replay the selected coefficients to
+/// distinguish a whole fiber, a nonzero constant and a component from
+/// another conjugate. An unavailable square-free part leaves the full
+/// polynomial for general isolation.
 pub(super) fn selected_dense_last_axis_univariate(
     polynomial: &DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
@@ -552,12 +565,12 @@ pub(super) fn isolate_selected_dense_last_axis_univariate(
 
 /// Isolates a square-free rational fiber on a unit-contained subrange.
 ///
-/// To avoid repeated Sturm counts on high-degree fibers, use
-/// square-free Bernstein–Descartes subdivision on
-/// `[0, 1]` needs only coefficient signs, keeps the original chart, and the
-/// range's own endpoint authorities then decide membership of each root.
-/// Returns `None` when the polynomial is not exactly rational or the range's
-/// outward envelope is not certified inside the unit interval.
+/// Use Bernstein–Descartes subdivision on `[0, 1]` in the original
+/// chart, then test each isolated root against the exact range endpoints.
+/// Decline with `None` unless the coefficients and both outward bounds
+/// are stored rationals and the envelope is certified inside the unit
+/// interval. Once isolation begins, propagate undecided isolation or
+/// membership without publishing a partial list.
 fn square_free_rational_unit_subrange_roots(
     polynomial: &BezierParameterPolynomial,
     range: &CurveParameterRange2,

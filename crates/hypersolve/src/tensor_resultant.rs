@@ -704,41 +704,106 @@ impl DenseTensorPolynomial {
         }))
     }
 
-    /// Replaces every selected-axis fiber by its exact polynomial remainder.
+    /// Make an independent copy reduced modulo a nonconstant polynomial
+    /// in one variable. Each fiber retains its value at every root of
+    /// `modulus`. The output extent is the supplied coefficient count
+    /// minus one, even if high zeros lower the actual divisor degree.
     ///
-    /// The output extent on this axis is the supplied coefficient count minus one.
-    /// Division certifies the actual nonconstant degree after trimming and pads
-    /// the remainder with zeros up to that nominal extent.
-    /// At any root of `modulus`, the returned tensor has exactly the same
-    /// value as `self`. Reducing before a constrained resultant is therefore
-    /// quotient-ring canonicalization, not approximation, and prevents powers
-    /// already implied by selected-root evidence from inflating every later
-    /// retained-axis degree.
+    /// Invalid input, unresolved leading signs, denied work and unavailable
+    /// storage all give `None`. Even an unchanged result needs both output
+    /// rows. Use [`Self::reduce_axis_in_place`] to keep the refusal reason
+    /// and reuse an already reduced tensor.
     pub fn reduce_axis_modulo(
         &self,
         axis: usize,
         modulus: &[Real],
         policy: hyperlimit::PredicatePolicy,
     ) -> Option<Self> {
-        if axis >= self.dimensions.len() || modulus.len() <= 1 {
-            return None;
+        match self.axis_replacement(axis, modulus, policy).ok()? {
+            Some(reduced) => Some(reduced),
+            None => crate::tensor_support::try_clone_dense_tensor(self),
         }
-        let divisor = CertifiedPolynomialDivisor::new(modulus, policy)?;
+    }
+
+    /// Reduce every fiber on `axis` modulo the same nonconstant polynomial,
+    /// replacing this tensor only after all remainders are complete.
+    /// Coefficients are in ascending power order. Only certified signs
+    /// may trim high zeros and establish the leading reciprocal. Pad the
+    /// result to `modulus.len() - 1`, retaining the other axes in order.
+    /// At any root of the modulus the value is unchanged. No particular
+    /// root is selected by reduction.
+    ///
+    /// An absent axis or constant modulus is `Unsupported`. An unresolved
+    /// leading sign gives `RealSign`. Checked row or size failures give
+    /// `StorageUnavailable`. A denied work scope gives `BudgetExhausted`.
+    /// Every uncertainty leaves the original tensor intact. The operation
+    /// checks temporary and output rows, including rational reduction
+    /// scratch. Individual scalars and integer magnitudes may still allocate.
+    ///
+    /// At either root of x² − 2, first reduce 3 + 4x + 5x², then
+    /// multiply the remainder by x and reduce again.
+    ///
+    /// ```
+    /// use hyperreal::Real;
+    /// use hypersolve::{classification::Classification, DenseTensorPolynomial, PredicatePolicy};
+    ///
+    /// let modulus = [-2, 0, 1].map(Real::from);
+    /// let mut p = DenseTensorPolynomial::from_axis_polynomial(
+    ///     1, 0, &[3, 4, 5].map(Real::from),
+    /// ).unwrap();
+    /// let policy = PredicatePolicy::STRICT;
+    /// assert_eq!(p.reduce_axis_in_place(0, &modulus, policy), Classification::Decided(()));
+    /// assert_eq!(p.coefficients(), [13, 4].map(Real::from));
+    /// let mut xp = p.shift_axis(0, 1).unwrap();
+    /// assert_eq!(xp.reduce_axis_in_place(0, &modulus, policy), Classification::Decided(()));
+    /// assert_eq!(xp.coefficients(), [8, 13].map(Real::from));
+    /// ```
+    pub fn reduce_axis_in_place(
+        &mut self,
+        axis: usize,
+        modulus: &[Real],
+        policy: hyperlimit::PredicatePolicy,
+    ) -> Classification<()> {
+        match self.axis_replacement(axis, modulus, policy) {
+            Ok(Some(reduced)) => *self = reduced,
+            Ok(None) => {}
+            Err(reason) => return Classification::Uncertain(reason),
+        }
+        Classification::Decided(())
+    }
+
+    /// Stage the replacement in row-major order. Only a certified
+    /// divisor of full nominal degree and a matching source extent
+    /// permit `Ok(None)`, meaning that the existing rows already suffice.
+    fn axis_replacement(
+        &self,
+        axis: usize,
+        modulus: &[Real],
+        policy: hyperlimit::PredicatePolicy,
+    ) -> Result<Option<Self>, UncertaintyReason> {
+        use UncertaintyReason::{BudgetExhausted, StorageUnavailable, Unsupported};
+
+        crate::work_budget::check_work().map_err(|_| BudgetExhausted)?;
+        let source_axis_dimension = *self.dimensions.get(axis).ok_or(Unsupported)?;
+        let divisor = CertifiedPolynomialDivisor::new(modulus, policy);
+        crate::work_budget::check_work().map_err(|_| BudgetExhausted)?;
+        let divisor = divisor?;
         let target_axis_dimension = modulus.len() - 1;
-        let source_axis_dimension = self.dimensions[axis];
         if source_axis_dimension == target_axis_dimension
-            && source_axis_dimension <= divisor.degree()
+            && source_axis_dimension == divisor.degree()
         {
-            return Some(self.clone());
+            return Ok(None);
         }
-        let mut dimensions = self.dimensions.clone();
+        let mut dimensions = self.copy_dimensions().ok_or(StorageUnavailable)?;
         dimensions[axis] = target_axis_dimension;
-        let mut reduced = Self::zero(dimensions.clone())?;
-        let axis_stride = checked_coefficient_count(&self.dimensions[axis + 1..])?;
+        let mut reduced = Self::zero(dimensions).ok_or(StorageUnavailable)?;
+        // Positive extents and a validated coefficient count bound every
+        // stride and source index. The output has also passed this check.
+        let axis_stride = self.dimensions[axis + 1..].iter().product::<usize>();
         let fiber_count = self.coefficients.len() / source_axis_dimension;
-        let mut fiber = Vec::new();
-        fiber.try_reserve_exact(source_axis_dimension).ok()?;
+        let mut fiber = reserved_row(source_axis_dimension).map_err(|_| StorageUnavailable)?;
         for fiber_index in 0..fiber_count {
+            crate::work_budget::check_work().map_err(|_| BudgetExhausted)?;
             let outer = fiber_index / axis_stride;
             let inner = fiber_index % axis_stride;
             let source_base = outer * source_axis_dimension * axis_stride + inner;
@@ -754,17 +819,18 @@ impl DenseTensorPolynomial {
                 (0..source_axis_dimension)
                     .map(|power| self.coefficients[source_base + power * axis_stride].clone()),
             );
-            divisor.remainder_in_place(&mut fiber);
+            divisor
+                .remainder_in_place(&mut fiber)
+                .map_err(|_| StorageUnavailable)?;
             let target_base = outer * target_axis_dimension * axis_stride + inner;
             for (power, coefficient) in fiber.drain(..).enumerate() {
-                if power >= target_axis_dimension {
-                    return None;
-                }
+                debug_assert!(power < target_axis_dimension);
                 let target = target_base + power * axis_stride;
                 reduced.coefficients[target] = coefficient;
             }
         }
-        Some(reduced)
+        crate::work_budget::check_work().map_err(|_| BudgetExhausted)?;
+        Ok(Some(reduced))
     }
 
     /// Add or subtract coefficientwise. Equal shapes reuse the flat order.
@@ -2372,7 +2438,7 @@ mod tests {
                         polynomial.coefficient(&source).unwrap().clone()
                     })
                     .collect::<Vec<_>>();
-                divisor.remainder_in_place(&mut fiber);
+                divisor.remainder_in_place(&mut fiber).unwrap();
                 for (power, coefficient) in fiber.into_iter().enumerate() {
                     source[axis] = power;
                     reduced.coefficients[flat_index(&dimensions, &source)] = coefficient;

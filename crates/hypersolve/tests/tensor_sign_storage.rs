@@ -18,6 +18,9 @@ thread_local! {
     /// Reject a matching row after a fixed number of identical layouts.
     /// Unrelated scalar allocations do not advance the counter.
     static ROW: Cell<Option<(Layout,usize)>> = const { Cell::new(None) };
+    /// Observe a scratch layout before a separate refusal. A later
+    /// scalar may reuse the same layout after the observed stage.
+    static WATCH: Cell<Option<Layout>> = const { Cell::new(None) };
     /// Smallest unavailable single allocation while evaluating a previously built polynomial.
     static SIZE_LIMIT: Cell<Option<usize>> = const { Cell::new(None) };
     /// Size and ordinal of the checked reservation to refuse on this test thread.
@@ -36,6 +39,11 @@ static ALLOCATOR: TensorAllocator = TensorAllocator;
 unsafe impl GlobalAlloc for TensorAllocator {
     /// Apply this thread’s ordinal and size limits before delegating the original layout.
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        let _ = WATCH.try_with(|watch| {
+            if watch.get() == Some(layout) {
+                watch.set(None);
+            }
+        });
         let refuse = REFUSAL
             .try_with(|slot| match slot.get() {
                 Some((size, 0)) => {
@@ -2680,4 +2688,348 @@ fn tensor_layout_image_substitution_refusals() {
         assert!(root.has_valid_local_evidence());
         assert_eq!(root.polynomial_coefficients, ints(&[-2, 0, 0, 0, 0, 0, 1]));
     }
+}
+
+/// Degree ten with small positive coefficients keeps the integer
+/// dividend distinct from a seven-axis shape and a quadratic modulus.
+fn reduction_fixture() -> hypersolve::DenseTensorPolynomial {
+    on_axis(7, 2, ints(&[3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]))
+}
+
+/// Refusing the divisor, shape, fiber, integer scratch, modulus references
+/// or output stops the entire reduction. At x² = 2 the independent sums
+/// of even and odd powers give 705 + 320x.
+#[test]
+fn axis_reduction_refused_rows() {
+    use hyperreal::Rational;
+    let original = reduction_fixture();
+    let modulus = ints(&[-2, 0, 1]);
+    let wide = ints(&[-2, 0, 0, 0, 0, 0, 1]);
+    let refused = Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let mut p = original.clone();
+        assert_eq!(
+            refuse_row::<Real, _>(7, || p.reduce_axis_in_place(2, &wide, policy)),
+            refused
+        );
+        assert_eq!(p, original);
+        let mut solve = || p.reduce_axis_in_place(2, &modulus, policy);
+        assert_eq!(refuse_row::<usize, _>(7, &mut solve), refused);
+        assert_eq!(refuse_row::<Real, _>(2, &mut solve), refused);
+        assert_eq!(refuse_row::<Real, _>(11, &mut solve), refused);
+        // The old dividend grew a reference table from four entries.
+        // Stop at the integer row, before unrelated GCD scratch can
+        // reuse that same layout.
+        let old = Some(Layout::array::<&Rational>(4).unwrap());
+        WATCH.set(old);
+        let result = refuse_row::<num::BigInt, _>(11, &mut solve);
+        assert_eq!(WATCH.take(), old);
+        assert_eq!(result, refused);
+        assert_eq!(refuse_row::<&Rational, _>(3, &mut solve), refused);
+        assert_eq!(refuse_row::<num::BigInt, _>(3, &mut solve), refused);
+        assert_eq!(p, original);
+        let copy = || original.reduce_axis_modulo(2, &modulus, policy);
+        assert!(refuse_row::<usize, _>(7, copy).is_none());
+        assert_eq!(
+            p.reduce_axis_in_place(2, &modulus, policy),
+            Classification::Decided(())
+        );
+        assert_eq!(p, on_axis(7, 2, ints(&[705, 320])));
+        assert_eq!(copy(), Some(p));
+    }
+}
+
+/// Matching extent permits reuse only after certifying the true degree.
+/// The borrowed path still has to copy both rows. High zero padding
+/// cannot hide a smaller modulus that changes the result.
+#[test]
+fn axis_reduction_certified_noop() {
+    let mut p = on_axis(7, 2, ints(&[3, 4]));
+    let original = p.clone();
+    let modulus = ints(&[-2, 0, 1]);
+    let policy = PredicatePolicy::STRICT;
+    let copy = || p.reduce_axis_modulo(2, &modulus, policy);
+    assert!(refuse_row::<usize, _>(7, copy).is_none());
+    assert!(refuse_row::<Real, _>(2, copy).is_none());
+    assert_eq!(copy(), Some(original.clone()));
+    for layout in [
+        Layout::array::<usize>(7).unwrap(),
+        Layout::array::<Real>(2).unwrap(),
+    ] {
+        ROW.set(Some((layout, 0)));
+        let outcome = p.reduce_axis_in_place(2, &modulus, policy);
+        assert_eq!(ROW.take(), Some((layout, 0)));
+        assert_eq!(outcome, Classification::Decided(()));
+        assert_eq!(p, original);
+    }
+    for (axis, m) in [
+        (7, &modulus[..]),
+        (2, &[Real::zero()][..]),
+        (2, &ints(&[2, 0, 0])[..]),
+    ] {
+        assert_eq!(
+            p.reduce_axis_in_place(axis, m, policy),
+            Classification::Uncertain(UncertaintyReason::Unsupported)
+        );
+        assert_eq!(p, original);
+    }
+    let unresolved = [Real::one(), Real::zero(), support::unknown_zero()];
+    for requested in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        assert_eq!(
+            p.reduce_axis_in_place(2, &unresolved, requested),
+            Classification::Uncertain(UncertaintyReason::RealSign)
+        );
+        assert_eq!(p, original);
+    }
+    assert_eq!(
+        p.reduce_axis_in_place(2, &ints(&[-2, 1, 0]), policy),
+        Classification::Decided(())
+    );
+    assert_eq!(p, on_axis(7, 2, ints(&[11, 0])));
+}
+
+/// Refuse the second integer dividend after one completed fiber,
+/// then cancel a fresh attempt. Neither failure publishes the prefix.
+#[test]
+fn axis_reduction_late_failure_and_cancellation() {
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+    };
+    let values = reduction_fixture();
+    let mut p = hypersolve::DenseTensorPolynomial::try_new(
+        vec![2, 11],
+        values
+            .coefficients()
+            .iter()
+            .cycle()
+            .take(22)
+            .cloned()
+            .collect(),
+    )
+    .unwrap();
+    let original = p.clone();
+    let modulus = ints(&[-2, 0, 1]);
+    let policy = PredicatePolicy::STRICT;
+    assert_eq!(
+        refuse_matching_row::<num::BigInt, _>(11, 1, || p
+            .reduce_axis_in_place(1, &modulus, policy)),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    assert_eq!(p, original);
+    let token = CancellationToken::new();
+    let cancelled = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+        token.cancel();
+        assert_eq!(
+            p.reduce_axis_in_place(1, &modulus, policy),
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        );
+    });
+    assert_eq!(cancelled.result.unwrap_err().kind(), WorkKind::Cancellation);
+    assert_eq!(p, original);
+    assert_eq!(
+        p.reduce_axis_in_place(1, &modulus, policy),
+        Classification::Decided(())
+    );
+    assert_eq!(p.dimensions(), &[2, 2]);
+    assert_eq!(p.coefficients(), ints(&[705, 320, 705, 320]));
+}
+
+/// A rational scalar can be signed without copying its row. The
+/// selected proof must retain a refused source or modular reduction
+/// before reaching the one-root sign authority.
+#[test]
+fn axis_reduction_tuple_sign_refusals() {
+    use hypersolve::{AlgebraicRootRepresentation, DenseTensorPolynomial, sign_at_selected_tuple};
+    let scalar = DenseTensorPolynomial::try_new(vec![], ints(&[7])).unwrap();
+    let scalar_sign = || sign_at_selected_tuple(&scalar, &[]);
+    let old = Some((Layout::new::<Real>(), 0));
+    ROW.set(old);
+    let direct = scalar_sign();
+    assert_eq!(ROW.take(), old);
+    assert_eq!(direct, Some(std::cmp::Ordering::Greater));
+    assert_eq!(scalar_sign(), Some(std::cmp::Ordering::Greater));
+    let symbolic =
+        DenseTensorPolynomial::try_new(vec![], vec![Real::from(2).sqrt().unwrap()]).unwrap();
+    let symbolic_sign = || sign_at_selected_tuple(&symbolic, &[]);
+    assert!(refuse_row::<Real, _>(1, symbolic_sign).is_none());
+    assert_eq!(symbolic_sign(), Some(std::cmp::Ordering::Greater));
+    let sources = [sqrt2()];
+    let p = on_axis(1, 0, reduction_fixture().coefficients().to_vec());
+    let ctx = Context::strict();
+    let sign = || dense_polynomial_tuple_sign(&p, &sources, &ctx).unwrap();
+    assert_eq!(
+        refuse_row::<AlgebraicRootRepresentation, _>(1, sign),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    assert_eq!(
+        refuse_row::<num::BigInt, _>(11, sign),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    assert_eq!(ctx.authority_calls.get(), 0);
+    assert_eq!(sign(), Classification::Decided(RealSign::Positive));
+}
+
+/// A padded source axis of t⁶ − x forces reduction before eliminating
+/// x² = 2. Refusing the quotient grid must leave both reports empty.
+#[test]
+fn axis_reduction_image_refusals() {
+    use hypersolve::{
+        AlgebraicFiberProjectionStatus, AlgebraicTensorImageStatus, DenseTensorPolynomial,
+        project_selected_tensor_fiber_via_tagged_norm, represent_algebraic_tensor_image,
+    };
+    let sources = [sqrt2()];
+    let mut terms = vec![Real::zero(); 77];
+    terms[6] = Real::one();
+    terms[7] = -Real::one();
+    let p = DenseTensorPolynomial::try_new(vec![11, 7], terms).unwrap();
+    let image = || represent_algebraic_tensor_image(&p, &sources, &sources[0].interval);
+    let denied = refuse_row::<Real, _>(14, image);
+    assert_eq!(
+        denied.status,
+        AlgebraicTensorImageStatus::StorageUnavailable
+    );
+    assert_eq!(denied.elimination_count, 0);
+    assert!(denied.failed_elimination.is_none());
+    assert!(denied.representation.is_none());
+    let tagged = || project_selected_tensor_fiber_via_tagged_norm(&p, &sources);
+    let denied = refuse_row::<Real, _>(78, tagged);
+    assert_eq!(
+        denied.status,
+        AlgebraicFiberProjectionStatus::StorageUnavailable
+    );
+    assert!(denied.coefficients.is_empty());
+    let retry = image();
+    assert_eq!(retry.status, AlgebraicTensorImageStatus::Transformed);
+    let root = retry.representation.unwrap();
+    assert!(root.has_valid_local_evidence());
+    assert_eq!(
+        root.polynomial_coefficients,
+        ints(&[-2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1])
+    );
+    let projection = tagged();
+    assert_eq!(
+        projection.status,
+        AlgebraicFiberProjectionStatus::Constructed
+    );
+    assert!(projection.coefficients.iter().any(|c| !c.definitely_zero()));
+    // The projected equation must vanish modulo t¹² − 2. Evaluate
+    // each residue class separately with t¹² replaced by 2.
+    for residue in 0..12 {
+        let value = projection
+            .coefficients
+            .iter()
+            .skip(residue)
+            .step_by(12)
+            .rev()
+            .fold(Real::zero(), |acc, c| acc * Real::from(2) + c);
+        assert_eq!(value, Real::zero());
+    }
+}
+
+/// The same rational reducer serves field imports. Refuse both
+/// integer scratch and the materialized output independently.
+#[test]
+fn axis_reduction_field_import_retries() {
+    use hypersolve::algebraic_fiber::{AlgebraicField, AlgebraicFieldError};
+    let root = sqrt2();
+    let mut field = AlgebraicField::new(&root).unwrap();
+    let input = reduction_fixture();
+    let mut import =
+        || field.rational_function(&root, input.coefficients().to_vec(), vec![Real::one()]);
+    assert_eq!(
+        refuse_row::<num::BigInt, _>(11, &mut import).err(),
+        Some(AlgebraicFieldError::StorageUnavailable)
+    );
+    assert_eq!(
+        refuse_row::<Real, _>(2, &mut import).err(),
+        Some(AlgebraicFieldError::StorageUnavailable)
+    );
+    let result = import().unwrap();
+    assert_eq!(result.coefficients(), (ints(&[705, 320]).as_slice(), None));
+}
+
+/// Match the parent’s certified divisor, individual fiber reductions,
+/// scalar constructors and strict comparisons on the same fixtures.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn axis_reduction_dispatch_counts() {
+    use hyperreal::dispatch_trace;
+    use hypersolve::{DenseTensorPolynomial, sign_at_selected_tuple};
+    let p = DenseTensorPolynomial::try_new(
+        vec![3, 5, 2],
+        (0..30).map(|i| Real::from(i % 9 - 4)).collect(),
+    )
+    .unwrap();
+    let m = ints(&[-2, 0, 1]);
+    let padded = ints(&[3, -1, 0, 0]);
+    let same = on_axis(7, 2, ints(&[3, 4]));
+    let short = DenseTensorPolynomial::try_new(vec![2, 2], ints(&[-2, 1, 0, 1])).unwrap();
+    let exact = support::exact(&Real::from(2));
+    let roots = [sqrt2(), exact.clone()];
+    let points = [exact.clone(), exact];
+    let check = |comparisons, scales, zeros| {
+        let trace = dispatch_trace::take_trace();
+        assert_eq!(
+            trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
+            comparisons
+        );
+        assert_eq!(
+            trace.path_count("rational", "common-scale", "primitive-bigint-ratio"),
+            scales
+        );
+        assert_eq!(trace.path_count("real", "constructor", "zero"), zeros);
+    };
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for (input, axis, divisor, counts) in [
+            (&same, 2, &m, (1, 0, 1)),
+            (&p, 0, &m, (1, 10, 12)),
+            (&p, 1, &m, (1, 6, 8)),
+            (&p, 2, &padded, (3, 15, 19)),
+            (&p, 0, &padded, (3, 10, 14)),
+        ] {
+            let mut owned = input.clone();
+            dispatch_trace::reset();
+            let expected =
+                dispatch_trace::with_recording(|| input.reduce_axis_modulo(axis, divisor, policy))
+                    .unwrap();
+            check(counts.0, counts.1, counts.2);
+            dispatch_trace::reset();
+            let reduced = dispatch_trace::with_recording(|| {
+                owned.reduce_axis_in_place(axis, divisor, policy)
+            });
+            check(counts.0, counts.1, counts.2);
+            assert_eq!(reduced, Classification::Decided(()));
+            assert_eq!(owned, expected);
+        }
+    }
+    for (sources, counts) in [(&roots, (9, 2, 20)), (&points, (1, 0, 2))] {
+        dispatch_trace::reset();
+        let sign = dispatch_trace::with_recording(|| sign_at_selected_tuple(&short, sources));
+        check(counts.0, counts.1, counts.2);
+        assert_eq!(sign, Some(std::cmp::Ordering::Greater));
+    }
+}
+
+/// Refusal while forming r² − 2 cannot establish that the selected
+/// positive root is unrelated. Retry the same constant quotient r/1.
+#[test]
+fn axis_reduction_radical_residual() {
+    use hypersolve::{DenseTensorPolynomial, represented_tensor_nested_ratio};
+    let scalar = |n| DenseTensorPolynomial::try_new(vec![1, 1], ints(&[n])).unwrap();
+    let (zero, one) = (scalar(0), scalar(1));
+    let two = on_axis(2, 0, ints(&[2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+    let sources = [hypersolve::AlgebraicRootRepresentation::from_exact_value(
+        &Real::one(),
+    )];
+    let root = sqrt2();
+    let query = || represented_tensor_nested_ratio(&zero, &one, &one, &zero, &two, &sources, &root);
+    assert_eq!(
+        refuse_row::<Real, _>(39, query),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    let Classification::Decided(retry) = query() else {
+        panic!("valid square root")
+    };
+    assert!(retry.has_valid_local_evidence());
+    assert_eq!(retry.polynomial_coefficients, ints(&[-2, 0, 1]));
 }

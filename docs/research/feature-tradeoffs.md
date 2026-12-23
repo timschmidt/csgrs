@@ -14,6 +14,87 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Tensor quotient storage (23 December 2026)
+
+Keep the [classified remainder and selected proofs](rustdoc-audit.md#tensor-quotient-storage-23-december-2026).
+On x86-64 Linux, the 13 direct cases and two chains matched
+`60bc8c6c6` byte for byte in all 30 certified output and dispatch
+records under STRICT and APPROXIMATE_512. The chains recovered
+√2 through its positive sixth root and projected the tagged
+diagonal. They also checked the defining equations.
+
+Use a checked copy for a symbolic row and borrow an unchanged
+rational row. Reuse the integer remainder and tensor fiber storage.
+Across three repetitions per policy no measured request count,
+requested bytes, peak or retained heap increased. Retained bytes
+matched. The table excludes prebuilt operands and allocator overhead.
+Counts include reallocations.
+
+| Probe | Requests before → after | Requested bytes before → after | Peak live bytes before → after |
+| --- | ---: | ---: | ---: |
+| Degree ten modulo x² − 2 | 97 → 92 | 2,984 → 2,600 | 1,680 → 1,496 |
+| Middle axis of 3 × 5 × 2 | 304 → 280 | 10,032 → 7,608 | 2,816 → 2,616 |
+| Unchanged independent copy | 3 → 3 | 296 → 296 | 296 → 152 |
+| Two point witnesses | 6 → 4 | 536 → 328 | 488 → 328 |
+| One selected root | 117 → 114 | 5,104 → 4,808 | 3,184 → 2,896 |
+| Scalar sign | 1 → 0 | 48 → 0 | 48 → 0 |
+
+Across 50 alternating pinned pairs of 100 calls, the mean of
+the two policy medians fell by 15.6 percent on the middle axis
+and 37.6 percent on scalar signs. The independent unchanged copy
+rose from 348 to 384 ns and the zero grid rose by 1.6 percent.
+Revisit the unchanged-copy cost if common in a consumer. Both
+development probes grew in GNU size totals, by 8,180 and
+12,280 bytes. Concurrent builds and finite cases limit inference.
+There is no shipped size or general speed claim.
+
+**[Stack exception](../admission.md#bounded-memory-growth-exceptions).**
+The unbudgeted standalone probes now link the solver work frames
+so an active cancellation can stop a query before publication.
+The parent returned a positive scalar inside a cancelled scope
+until the outer scope discarded it. The new query declines there
+and the same input succeeds on retry. ELF thread-local storage
+grew by 40 bytes including alignment. The empty policy wrapper
+grew from 6,632 to 6,696 bytes. With the work frames already
+linked, 180 isolated calls per revision on each of four sign
+cases used 24 to 64 fewer bytes.
+
+Use one fresh 2 MiB thread per call. The byte sentinel ends 512
+bytes below the wrapper stack pointer. Measure from the thread
+stack top through startup, query and return. No reading was
+censored. Across six and 72 runs per policy plus 180 isolated
+trials on the mixed and sign cases, the direct solver maximum
+fell from 9,856 to 9,792 bytes. The wrapped maximum remained
+9,920. Image recovery fell from 17,880 to 17,816 and tagged
+projection from 10,688 to 10,656 in six runs per policy.
+
+For each policy on this target, fix the program baseline at
+`60bc8c6c6` for these new worker accounts. Incremental and
+cumulative caps coincide. Charge the full alignment step to
+each standalone worker that newly links the frames, including
+the scalar change from 6,656 to 6,696 bytes. The separate
+cancellation worker constructs the scalar, signs twice, cancels,
+retries with a fresh token, signs again and drops the inputs.
+The first of 64 runs used 7,176 → 7,112 bytes. Charge the full
+increase in the other 63 without offsetting it against that drop.
+
+| Worker | Absolute and relative caps | Charge | Remaining bytes |
+| --- | --- | ---: | ---: |
+| Newly linked work frames | 64 bytes and 1 percent of 6,632 | 64 | 0 |
+| Cancellation lifecycle with frames already linked | 128 bytes and 2 percent of 6,920 | 128 | 0 |
+
+Require at least 2,080,768 bytes free of 2 MiB for those workers
+(16 KiB maximum use). The deeper two chains have a 32 KiB ceiling
+and no growth allowance. No positive temporary or retained heap
+growth is admitted. On 16 new threads the cancellation lifecycle
+peaked at 752 → 704 requested live bytes, retaining at most 608
+for runtime state. Second calls peaked at 144 → 96 and retained
+zero additional bytes. First and warm calls each saved five
+requests and 240 bytes. These are allocation requests, excluding
+allocator metadata and process RSS. Preserve prior charges on
+other workloads. Recheck for changes to work frames, concurrency,
+target or policy dispatch.
+
 ### Tensor layout storage (23 December 2026)
 
 Keep the [checked tensor operations](rustdoc-audit.md#tensor-layout-storage-23-december-2026).

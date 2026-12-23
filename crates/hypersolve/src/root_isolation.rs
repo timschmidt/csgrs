@@ -19,6 +19,7 @@ use crate::analysis::ProblemAnalysis;
 use crate::certification::{
     CandidateCertificationConfig, CandidateCertificationReport, certify_candidate_with_config,
 };
+use crate::classification::UncertaintyReason;
 use crate::eval::EvaluationContext;
 use crate::integer_interpolation::{
     primitive_gcd_rows, primitive_integer_sturm_sequence, rational_polynomial_exact_quotient,
@@ -3663,17 +3664,27 @@ pub(crate) struct CertifiedPolynomialDivisor {
 }
 
 impl CertifiedPolynomialDivisor {
-    /// Trims and certifies one nonconstant divisor under `policy`.
-    pub(crate) fn new(divisor: &[Real], policy: PredicatePolicy) -> Option<Self> {
-        let policy = policy.certified_only();
-        let coefficients = trim_polynomial(divisor.to_vec(), policy)?;
-        if coefficients.len() <= 1 {
-            return None;
+    /// Certify the nonconstant degree and reciprocal without using an
+    /// approximate sign. Distinguish a constant after trimming from an
+    /// unresolved leading term and a refused copy of the modulus.
+    pub(crate) fn new(
+        divisor: &[Real],
+        policy: PredicatePolicy,
+    ) -> Result<Self, UncertaintyReason> {
+        if divisor.len() < 2 {
+            return Err(UncertaintyReason::Unsupported);
         }
-        let leading_inverse = reciprocal_real(coefficients.last()?, policy)
-            .ok()?
-            .value()?;
-        Some(Self {
+        let policy = policy.certified_only();
+        let row = copy_row(divisor).map_err(|_| UncertaintyReason::StorageUnavailable)?;
+        let coefficients = trim_polynomial(row, policy).ok_or(UncertaintyReason::RealSign)?;
+        if coefficients.len() <= 1 {
+            return Err(UncertaintyReason::Unsupported);
+        }
+        let leading_inverse = reciprocal_real(&coefficients[coefficients.len() - 1], policy)
+            .map_err(UncertaintyReason::from_real_division)?
+            .value()
+            .ok_or(UncertaintyReason::RealSign)?;
+        Ok(Self {
             coefficients,
             leading_inverse,
         })
@@ -3691,20 +3702,28 @@ impl CertifiedPolynomialDivisor {
     /// an exact field operation. Avoiding intermediate zero tests is essential
     /// when coefficients are correlated `Real` expressions whose cancellation
     /// follows from the very divisor relation being applied.
-    pub(crate) fn remainder_in_place(&self, remainder: &mut Vec<Real>) {
+    ///
+    /// Preserve the dividend buffer for the next fiber. A row no longer
+    /// than the degree needs no padding here. For longer inputs the
+    /// degree fits in the original capacity, even when the rational
+    /// remainder trims to zero. Refused integer scratch leaves the
+    /// dividend unchanged. Scalar payloads may still allocate.
+    pub(crate) fn remainder_in_place(
+        &self,
+        remainder: &mut Vec<Real>,
+    ) -> Result<(), TryReserveError> {
         let divisor_degree = self.degree();
         if remainder.len() <= divisor_degree {
-            return;
+            return Ok(());
         }
-        if let Some(mut reduced) =
-            crate::integer_interpolation::rational_polynomial_remainder_modulo(
-                remainder,
-                &self.coefficients,
-            )
-        {
-            reduced.resize(divisor_degree, Real::zero());
-            *remainder = reduced;
-            return;
+        if let Some(reduced) = crate::integer_interpolation::rational_polynomial_remainder_modulo(
+            remainder,
+            &self.coefficients,
+        )? {
+            remainder.clear();
+            remainder.extend(reduced);
+            remainder.resize(divisor_degree, Real::zero());
+            return Ok(());
         }
         for power in (divisor_degree..remainder.len()).rev() {
             if remainder[power].definitely_zero() {
@@ -3720,6 +3739,7 @@ impl CertifiedPolynomialDivisor {
             }
         }
         remainder.truncate(divisor_degree);
+        Ok(())
     }
 }
 
@@ -4497,7 +4517,7 @@ mod tests {
         let divisor = CertifiedPolynomialDivisor::new(&modulus, PredicatePolicy::STRICT)
             .expect("the quadratic modulus is certified once");
         let mut remainder = dividend;
-        divisor.remainder_in_place(&mut remainder);
+        divisor.remainder_in_place(&mut remainder).unwrap();
         assert_eq!(remainder.len(), 2);
         assert_eq!(remainder[1], real(2));
     }

@@ -13,6 +13,7 @@
 use hyperreal::Real;
 
 use crate::algebraic::AlgebraicRootRepresentation;
+use crate::classification::{Classification, UncertaintyReason};
 use crate::curve_resultant::BivariatePolynomial;
 use crate::integer_interpolation::reserved_row;
 use crate::tensor_resultant::{
@@ -83,28 +84,42 @@ pub fn try_clone_dense_tensor(polynomial: &DenseTensorPolynomial) -> Option<Dens
 /// defining polynomials. Each remainder agrees with the input at every root
 /// of the corresponding equation, including the selected root. A reducible
 /// equation can leave a nonzero remainder that vanishes at the selected tuple.
-/// The caller supplies valid root equations. Rank mismatch or a failed
-/// strict polynomial reduction returns `None`.
+/// The caller supplies valid root equations. A rank mismatch, failed
+/// strict reduction or refused work or storage gives `None`. Use
+/// [`DenseTensorPolynomial::reduce_axis_in_place`] on each required axis
+/// to retain the refusal reason.
 pub fn dense_reduce_selected_tuple_relations(
-    mut polynomial: DenseTensorPolynomial,
+    polynomial: DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
 ) -> Option<DenseTensorPolynomial> {
-    if polynomial.dimensions().len() != sources.len() {
-        return None;
+    reduce_source_axes(polynomial, sources, 0).ok()
+}
+
+/// Reduce the occupied powers of each source, leaving `outputs` trailing
+/// axes untouched. Skip a nominally smaller degree without inspecting
+/// the equation further. Callers supply validated source equations and
+/// choose zero trailing axes for a tuple or one for an output relation.
+pub(crate) fn reduce_source_axes(
+    mut polynomial: DenseTensorPolynomial,
+    sources: &[AlgebraicRootRepresentation],
+    outputs: usize,
+) -> Result<DenseTensorPolynomial, UncertaintyReason> {
+    if polynomial.dimensions().len().checked_sub(outputs) != Some(sources.len()) {
+        return Err(UncertaintyReason::Unsupported);
     }
     for (axis, source) in sources.iter().enumerate() {
-        let count = *polynomial.dimensions().get(axis)?;
-        let degree = source.polynomial_coefficients.len().checked_sub(1)?;
-        if count > degree {
-            let reduced = polynomial.reduce_axis_modulo(
-                axis,
-                &source.polynomial_coefficients,
-                crate::PredicatePolicy::STRICT,
-            )?;
-            polynomial = reduced;
+        let modulus = &source.polynomial_coefficients;
+        if modulus.is_empty() {
+            return Err(UncertaintyReason::Unsupported);
+        }
+        if polynomial.dimensions()[axis] >= modulus.len()
+            && let Classification::Uncertain(reason) =
+                polynomial.reduce_axis_in_place(axis, modulus, crate::PredicatePolicy::STRICT)
+        {
+            return Err(reason);
         }
     }
-    Some(polynomial)
+    Ok(polynomial)
 }
 
 /// Extract a last-axis coefficient while retaining that axis with dimension one.
@@ -135,25 +150,10 @@ pub fn dense_last_axis_coefficient(
 /// one more axis than sources and has the same reduction preconditions as
 /// [`dense_reduce_selected_tuple_relations`].
 pub fn dense_reduce_selected_root_relations(
-    mut polynomial: DenseTensorPolynomial,
+    polynomial: DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
 ) -> Option<DenseTensorPolynomial> {
-    if polynomial.dimensions().len() != sources.len() + 1 {
-        return None;
-    }
-    for (axis, source) in sources.iter().enumerate() {
-        let count = *polynomial.dimensions().get(axis)?;
-        let degree = source.polynomial_coefficients.len().checked_sub(1)?;
-        if count > degree {
-            let reduced = polynomial.reduce_axis_modulo(
-                axis,
-                &source.polynomial_coefficients,
-                crate::PredicatePolicy::STRICT,
-            )?;
-            polynomial = reduced;
-        }
-    }
-    Some(polynomial)
+    reduce_source_axes(polynomial, sources, 1).ok()
 }
 
 /// Substitute target variable `axes[i]` for source variable `i`. Repeated

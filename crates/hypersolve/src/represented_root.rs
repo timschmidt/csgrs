@@ -20,6 +20,7 @@ use crate::bivariate_arithmetic::polynomial_derivative;
 use crate::classification::{Classification, UncertaintyReason};
 use crate::radical_expression::TwoSquareRootExpression;
 use crate::real_interval::{RealInterval, strict_compare_reals, strict_real_sign};
+use crate::root_sign::selected_tuple_order_for_proof;
 use crate::tensor_support::*;
 use crate::*;
 
@@ -1631,18 +1632,46 @@ pub fn represented_quarter_turns(
 /// failed local evidence replay, unavailable proof storage or an
 /// unrepresentable substitution yields `None`.
 pub fn dense_substitute_affinely_related_sources(
-    mut polynomial: DenseTensorPolynomial,
+    polynomial: DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
 ) -> Option<(DenseTensorPolynomial, Vec<AlgebraicRootRepresentation>)> {
-    if polynomial.dimensions().len() != sources.len() || !sources_replay_strictly(sources) {
-        return None;
+    collapse_tensor_sources(polynomial, sources).ok()
+}
+
+/// Copy the selected axes, optionally appending one radical. Reserve
+/// the complete list before retaining the equations and their provenance.
+fn tensor_source_list(
+    sources: &[AlgebraicRootRepresentation],
+    radical: Option<&AlgebraicRootRepresentation>,
+) -> Result<Vec<AlgebraicRootRepresentation>, UncertaintyReason> {
+    let mut axes =
+        crate::integer_interpolation::reserved_row(sources.len() + usize::from(radical.is_some()))
+            .map_err(|_| UncertaintyReason::StorageUnavailable)?;
+    for source in sources.iter().chain(radical) {
+        retain_tensor_source(&mut axes, source)
+            .map_err(|_| UncertaintyReason::StorageUnavailable)?;
     }
-    let mut sources = sources.to_vec();
+    Ok(axes)
+}
+
+/// Preserve resource failures across strict comparison and affine
+/// substitution. The ordered pair scan always supplies distinct live
+/// indices, so only storage can prevent expansion of a proved relation.
+fn collapse_tensor_sources(
+    mut polynomial: DenseTensorPolynomial,
+    sources: &[AlgebraicRootRepresentation],
+) -> Result<(DenseTensorPolynomial, Vec<AlgebraicRootRepresentation>), UncertaintyReason> {
+    let valid = polynomial.dimensions().len() == sources.len() && sources_replay_strictly(sources);
+    crate::work_budget::check_work().map_err(|_| UncertaintyReason::BudgetExhausted)?;
+    if !valid {
+        return Err(UncertaintyReason::Unsupported);
+    }
+    let mut sources = tensor_source_list(sources, None)?;
     'next_relation: loop {
         for retained in 0..sources.len() {
             for removed in retained + 1..sources.len() {
                 let relation = if sources[retained] == sources[removed]
-                    || strict_order_for_proof(&sources[retained], &sources[removed]).ok()?
+                    || strict_order_for_proof(&sources[retained], &sources[removed])?
                         == Some(Ordering::Equal)
                 {
                     Some(crate::AlgebraicRootAffineRelation {
@@ -1650,24 +1679,21 @@ pub fn dense_substitute_affinely_related_sources(
                         offset: Real::zero(),
                     })
                 } else {
-                    affine_relation_for_proof(&sources[retained], &sources[removed]).ok()?
+                    affine_relation_for_proof(&sources[retained], &sources[removed])?
                 };
                 let Some(relation) = relation else {
                     continue;
                 };
-                polynomial = polynomial.substitute_affine_axis(
-                    retained,
-                    removed,
-                    &relation.scale,
-                    &relation.offset,
-                )?;
+                polynomial = polynomial
+                    .substitute_affine_axis(retained, removed, &relation.scale, &relation.offset)
+                    .ok_or(UncertaintyReason::StorageUnavailable)?;
                 sources.remove(removed);
                 continue 'next_relation;
             }
         }
         break;
     }
-    Some((polynomial, sources))
+    Ok((polynomial, sources))
 }
 
 /// Returns the sign of every value in an interval when certified by STRICT
@@ -2050,15 +2076,12 @@ pub fn dense_tuple_sign_by_refinement(
             return Classification::Uncertain(UncertaintyReason::Predicate);
         }
         if !progressed && refinement_steps >= 512 {
-            let order = crate::root_sign::sign_at_selected_tuple(polynomial, &refined);
-            if crate::work_budget::exhaustion().is_some() {
-                return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
-            }
-            return match order {
-                Some(Ordering::Less) => Classification::Decided(RealSign::Negative),
-                Some(Ordering::Equal) => Classification::Decided(RealSign::Zero),
-                Some(Ordering::Greater) => Classification::Decided(RealSign::Positive),
-                None => Classification::Uncertain(UncertaintyReason::Predicate),
+            return match selected_tuple_order_for_proof(polynomial, &refined) {
+                Ok(Some(Ordering::Less)) => Classification::Decided(RealSign::Negative),
+                Ok(Some(Ordering::Equal)) => Classification::Decided(RealSign::Zero),
+                Ok(Some(Ordering::Greater)) => Classification::Decided(RealSign::Positive),
+                Ok(None) => Classification::Uncertain(UncertaintyReason::Predicate),
+                Err(reason) => Classification::Uncertain(reason),
             };
         }
         previous = Some(refined);
@@ -2097,6 +2120,7 @@ fn represented_dense_nonzero(
 /// Verify r² = S at the supplied selections before a squared quotient relation is used.
 /// Reduction by each source equation may settle the residual for every conjugate.
 /// Otherwise the isolators select the sign at this tuple, including dependent roots.
+/// A refused source, reduction or substitution row stops before fallback.
 /// Only the final image fallback calls `lift_residual` to append the unit output axis.
 fn validate_nested_radical(
     discriminant: &DenseTensorPolynomial,
@@ -2104,34 +2128,48 @@ fn validate_nested_radical(
     radical: &AlgebraicRootRepresentation,
     lift_residual: impl FnOnce(&DenseTensorPolynomial) -> Option<DenseTensorPolynomial>,
 ) -> Classification<()> {
-    let mut axes = sources.to_vec();
-    axes.push(radical.clone());
-    // The discriminant's trailing unit axis can serve as the radical variable.
+    let axes = match tensor_source_list(sources, Some(radical)) {
+        Ok(axes) => axes,
+        Err(reason) => return Classification::Uncertain(reason),
+    };
+    // The caller has checked the discriminant's rank and trailing unit
+    // axis. The square and subtraction therefore have compatible ranks.
+    // Failure to materialize the padded residual is a storage refusal.
     let Some(residual) = DenseTensorPolynomial::from_axis_polynomial(
         axes.len(),
         sources.len(),
         &[Real::zero(), Real::zero(), Real::one()],
     )
     .and_then(|square| square.subtract(discriminant)) else {
-        return Classification::Uncertain(UncertaintyReason::Unsupported);
+        return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
     };
-    let reduced =
-        dense_reduce_selected_tuple_relations(residual.clone(), &axes).unwrap_or(residual);
+    let Some(copy) = try_clone_dense_tensor(&residual) else {
+        return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+    };
+    let reduced = match reduce_source_axes(copy, &axes, 0) {
+        Ok(reduced) => reduced,
+        Err(reason) if reason.is_resource_failure() => return Classification::Uncertain(reason),
+        Err(_) => residual,
+    };
     let coefficients = reduced.coefficients();
     let agrees = if coefficients[1..].iter().all(Real::definitely_zero) {
         strict_real_sign(&coefficients[0]).map(|sign| sign == RealSign::Zero)
-    } else if let Some(order) = sign_at_selected_tuple(&reduced, &axes) {
-        Some(order == Ordering::Equal)
     } else {
-        let Some(query) = lift_residual(&reduced) else {
-            // Appending a unit axis preserves the validated coefficient count.
-            return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
-        };
-        match represented_dense_value_refined(&query, &axes) {
-            Classification::Decided(value) => {
-                Some(crate::decided!(strict_sign_for_proof(&value)) == RealSign::Zero)
+        match selected_tuple_order_for_proof(&reduced, &axes) {
+            Err(reason) => return Classification::Uncertain(reason),
+            Ok(Some(order)) => Some(order == Ordering::Equal),
+            Ok(None) => {
+                let Some(query) = lift_residual(&reduced) else {
+                    // Appending a unit axis preserves the validated coefficient count.
+                    return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+                };
+                match represented_dense_value_refined(&query, &axes) {
+                    Classification::Decided(value) => {
+                        Some(crate::decided!(strict_sign_for_proof(&value)) == RealSign::Zero)
+                    }
+                    Classification::Uncertain(reason) => return Classification::Uncertain(reason),
+                }
             }
-            Classification::Uncertain(reason) => return Classification::Uncertain(reason),
         }
     };
     match agrees {
@@ -2147,8 +2185,8 @@ fn validate_nested_radical(
 /// independent of that procedural branch choice. The signed radical must satisfy
 /// its squared equation at the supplied sources. A proved mismatch returns
 /// `Unsupported`, and an unresolved relation cannot select a quotient. If verifying
-/// the squared relation needs a unit output axis and its buffers cannot be
-/// reserved, the result carries `StorageUnavailable`. An exhausted shared work
+/// the squared relation cannot reserve the residual, reduction rows or
+/// unit output axis, the result carries `StorageUnavailable`. An exhausted shared work
 /// budget takes precedence. The same inputs can be retried.
 pub fn represented_tensor_nested_ratio(
     numerator_retained: &DenseTensorPolynomial,
@@ -2757,6 +2795,8 @@ pub fn dense_polynomial_tuple_sign<C: SelectedAlgebraContext>(
 /// affine source collapse and reduction, structural zero, multi-source point
 /// substitution, the context's single-root authority, then refinement. Resource
 /// refusals from the authority end the query and preserve the reason for retry.
+/// A refused source copy, affine expansion, modular reduction or point
+/// substitution also stops before another authority or approximation.
 /// Refinement needs an additional tensor axis. If its working buffers cannot
 /// be reserved, the query returns `StorageUnavailable` before refinement.
 #[track_caller]
@@ -2770,20 +2810,18 @@ pub fn dense_polynomial_tuple_sign_owned<C: SelectedAlgebraContext>(
             UncertaintyReason::BudgetExhausted,
         ));
     }
-    let Some((polynomial, sources)) =
-        dense_substitute_affinely_related_sources(polynomial, sources)
-    else {
-        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+    let (polynomial, sources) = match collapse_tensor_sources(polynomial, sources) {
+        Ok(collapse) => collapse,
+        Err(reason) => return Ok(Classification::Uncertain(reason)),
     };
     if crate::work_budget::exhaustion().is_some() {
         return Ok(Classification::Uncertain(
             UncertaintyReason::BudgetExhausted,
         ));
     }
-    let Some(polynomial) = dense_reduce_selected_tuple_relations(polynomial, &sources)
-        .map(DenseTensorPolynomial::compact_coefficients)
-    else {
-        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+    let polynomial = match reduce_source_axes(polynomial, &sources, 0) {
+        Ok(reduced) => reduced.compact_coefficients(),
+        Err(reason) => return Ok(Classification::Uncertain(reason)),
     };
     match strict_coefficients_identically_zero(polynomial.coefficients()) {
         Classification::Decided(true) => {
@@ -2797,14 +2835,18 @@ pub fn dense_polynomial_tuple_sign_owned<C: SelectedAlgebraContext>(
     // Point substitution is a proof attempt, not a replacement for the
     // retained equations. An undecided scalar/field query falls through to
     // the original selected tuple and its image replay.
-    if sources.len() > 1
-        && let Some(sign) = sign_at_selected_tuple(&polynomial, &sources)
-    {
-        return Ok(Classification::Decided(match sign {
-            Ordering::Less => RealSign::Negative,
-            Ordering::Equal => RealSign::Zero,
-            Ordering::Greater => RealSign::Positive,
-        }));
+    if sources.len() > 1 {
+        match selected_tuple_order_for_proof(&polynomial, &sources) {
+            Err(reason) => return Ok(Classification::Uncertain(reason)),
+            Ok(Some(sign)) => {
+                return Ok(Classification::Decided(match sign {
+                    Ordering::Less => RealSign::Negative,
+                    Ordering::Equal => RealSign::Zero,
+                    Ordering::Greater => RealSign::Positive,
+                }));
+            }
+            Ok(None) => {}
+        }
     }
     if let [source] = sources.as_slice() {
         let result = policy.univariate_sign_at_root(polynomial.coefficients(), source)?;

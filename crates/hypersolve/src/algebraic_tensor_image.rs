@@ -159,8 +159,9 @@ fn primitive_first_parameter_component_from_flat_rows(
 /// resultant that is needed, and another at the final bivariate quotient norm.
 /// These share the caller's allowance; exhaustion returns `BudgetExhausted`
 /// without partial coefficients. A checked refusal while copying or
-/// square-freeing a constraint, lifting the tag, removing an independent
-/// axis or eliminating a tensor axis returns [`AlgebraicFiberProjectionStatus::StorageUnavailable`].
+/// square-freeing a constraint, lifting the tag, reducing a source axis,
+/// removing an independent axis or eliminating a tensor axis returns
+/// [`AlgebraicFiberProjectionStatus::StorageUnavailable`].
 /// Other optional operations, including primitive component extraction,
 /// can still decline without a specific storage diagnosis.
 pub fn project_selected_tensor_fiber_via_tagged_norm(
@@ -238,13 +239,8 @@ pub fn project_selected_tensor_fiber_via_tagged_norm(
         return projection_report(AlgebraicFiberProjectionStatus::Undecided);
     };
 
-    for (axis, constraint) in constraints.iter().enumerate() {
-        let Some(reduced) =
-            tagged_relation.reduce_axis_modulo(axis, constraint, PredicatePolicy::STRICT)
-        else {
-            return projection_report(AlgebraicFiberProjectionStatus::UnsupportedCoefficient);
-        };
-        tagged_relation = reduced;
+    if let Err(status) = reduce_tagged_axes(&mut tagged_relation, &constraints) {
+        return projection_report(status);
     }
     tagged_relation = normalize_tensor_relation(tagged_relation);
 
@@ -285,15 +281,10 @@ pub fn project_selected_tensor_fiber_via_tagged_norm(
                 .expect("a constructed tagged tensor resultant retains its polynomial");
         }
         tagged_relation = normalize_tensor_relation(tagged_relation);
-        for (axis, remaining_constraint) in constraints.iter().skip(source_index + 1).enumerate() {
-            let Some(reduced) = tagged_relation.reduce_axis_modulo(
-                axis,
-                remaining_constraint,
-                PredicatePolicy::STRICT,
-            ) else {
-                return projection_report(AlgebraicFiberProjectionStatus::UnsupportedCoefficient);
-            };
-            tagged_relation = reduced;
+        if let Err(status) =
+            reduce_tagged_axes(&mut tagged_relation, &constraints[source_index + 1..])
+        {
+            return projection_report(status);
         }
         tagged_relation = normalize_tensor_relation(tagged_relation);
     }
@@ -663,6 +654,8 @@ fn exact_polynomial_divides(polynomial: &[Real], factor: &[Real]) -> bool {
 /// budget is reported through [`AlgebraicTensorImageStatus::BudgetExhausted`].
 /// Refused rows during the input copy, exact substitution or affine
 /// expansion give `StorageUnavailable` without counting the failed step.
+/// Reduction modulo a source equation also preserves row and work
+/// refusals, including after a previous successful elimination.
 /// Refused storage during affine identification stops before eliminating
 /// the affected axis and preserves the count of prior substitutions.
 /// Refusal while removing an independent axis stops before attempting
@@ -858,17 +851,15 @@ pub(crate) fn select_tensor_image(
         {
             continue;
         }
-        let Some(reduced) = relation.reduce_axis_modulo(axis, constraint, PredicatePolicy::STRICT)
-        else {
-            return report(
-                AlgebraicTensorImageStatus::SourceSquareFreeFailed,
+        if let Classification::Uncertain(reason) =
+            relation.reduce_axis_in_place(axis, constraint, PredicatePolicy::STRICT)
+        {
+            return image_reduction_failure(
+                reason,
                 eliminated_source_count,
-                None,
-                None,
                 "a tensor-image source axis could not be reduced in its exact quotient ring",
             );
-        };
-        relation = reduced;
+        }
     }
     relation = normalize_tensor_relation(relation);
 
@@ -933,18 +924,15 @@ pub(crate) fn select_tensor_image(
             {
                 continue;
             }
-            let Some(reduced) =
-                relation.reduce_axis_modulo(axis, remaining_constraint, PredicatePolicy::STRICT)
-            else {
-                return report(
-                    AlgebraicTensorImageStatus::SourceSquareFreeFailed,
+            if let Classification::Uncertain(reason) =
+                relation.reduce_axis_in_place(axis, remaining_constraint, PredicatePolicy::STRICT)
+            {
+                return image_reduction_failure(
+                    reason,
                     eliminated_source_count,
-                    None,
-                    None,
                     "a remaining tensor-image source axis could not be reduced in its exact quotient ring",
                 );
-            };
-            relation = reduced;
+            }
         }
         relation = normalize_tensor_relation(relation);
     }
@@ -1159,6 +1147,45 @@ fn cardinal_cofactor_excluded(
         &interval.upper,
         PredicatePolicy::STRICT,
     )
+}
+
+/// Reduce every remaining source in order, retaining both tag and
+/// output axes. Only the caller owns the partially reduced temporary.
+fn reduce_tagged_axes(
+    relation: &mut DenseTensorPolynomial,
+    constraints: &[Vec<Real>],
+) -> Result<(), AlgebraicFiberProjectionStatus> {
+    for (axis, constraint) in constraints.iter().enumerate() {
+        if let Classification::Uncertain(reason) =
+            relation.reduce_axis_in_place(axis, constraint, PredicatePolicy::STRICT)
+        {
+            return Err(match reason {
+                UncertaintyReason::StorageUnavailable => {
+                    AlgebraicFiberProjectionStatus::StorageUnavailable
+                }
+                UncertaintyReason::BudgetExhausted => {
+                    AlgebraicFiberProjectionStatus::BudgetExhausted
+                }
+                _ => AlgebraicFiberProjectionStatus::UnsupportedCoefficient,
+            });
+        }
+    }
+    Ok(())
+}
+
+/// A reduction is preparatory work, so failure retains the previous
+/// count and cannot supply a failed resultant or a partial image.
+fn image_reduction_failure(
+    reason: UncertaintyReason,
+    count: usize,
+    message: &'static str,
+) -> AlgebraicTensorImageReport {
+    let status = match reason {
+        UncertaintyReason::StorageUnavailable => return unavailable_image_storage(count),
+        UncertaintyReason::BudgetExhausted => AlgebraicTensorImageStatus::BudgetExhausted,
+        _ => AlgebraicTensorImageStatus::SourceSquareFreeFailed,
+    };
+    report(status, count, None, None, message)
 }
 
 /// A failed proof row supplies no image and no failed resultant.

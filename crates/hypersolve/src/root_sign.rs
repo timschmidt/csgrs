@@ -22,6 +22,7 @@ use hyperlimit::{PredicatePolicy, compare_reals};
 use hyperreal::Real;
 
 use crate::algebraic::AlgebraicRootRepresentation;
+use crate::classification::UncertaintyReason;
 use crate::integer_interpolation::primitive_integer_signed_remainder_sequence;
 use crate::ordered_field_roots::{
     OrderedFieldPolynomialContext, ordered_field_polynomial_sign_remainder, trim_polynomial,
@@ -31,44 +32,102 @@ use crate::root_isolation::{
 };
 use crate::tensor_resultant::{DenseTensorPolynomial, compact_exact_coefficients};
 
-/// Signs a tensor polynomial at a caller-certified tuple of exact roots.
+/// Sign a tensor at a caller-certified tuple of exact roots. Supply one
+/// source per axis. Replay the local evidence and substitute exact point
+/// witnesses from the last axis back, including nonrational witnesses.
+/// A scalar uses a STRICT sign. One remaining selection uses its original
+/// equation and isolator for the univariate proof.
 ///
-/// Replay each source’s current local evidence before substituting its exact
-/// point witness. The witness may have a nonrational scalar payload. If at most one selected root remains, its original
-/// equation and isolator supply the Sturm-Tarski proof. A fully evaluated
-/// tensor uses a STRICT scalar sign. More unresolved axes or unavailable exact
-/// decisions return `None`; callers retain the original tuple for other proofs.
-/// No defining equation, selected root, or interval is replaced in the caller.
+/// Rank mismatch, invalid evidence, a second unresolved axis, a missing
+/// sign proof and refused work or storage all give `None`. Use
+/// [`crate::dense_polynomial_tuple_sign`] for a classified decision
+/// with a selected algebra context. The original selections are unchanged.
+#[inline]
 pub fn sign_at_selected_tuple(
     polynomial: &DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
 ) -> Option<Ordering> {
+    selected_tuple_order_for_proof(polynomial, sources)
+        .ok()
+        .flatten()
+}
+
+/// Preserve a refusal before considering an image or another sign proof.
+/// The tensor and defining rows are checked here. Scalar arithmetic and
+/// the underlying univariate proof have separate allocation limits.
+pub(crate) fn selected_tuple_order_for_proof(
+    polynomial: &DenseTensorPolynomial,
+    sources: &[AlgebraicRootRepresentation],
+) -> Result<Option<Ordering>, UncertaintyReason> {
+    use UncertaintyReason::{BudgetExhausted, StorageUnavailable};
+    crate::work_budget::check_work().map_err(|_| BudgetExhausted)?;
     if polynomial.dimensions().len() != sources.len() {
-        return None;
+        return Ok(None);
     }
     let mut selected = None;
     for source in sources {
-        if !source.has_valid_local_evidence() {
-            return None;
+        let valid = source.has_valid_local_evidence();
+        crate::work_budget::check_work().map_err(|_| BudgetExhausted)?;
+        if !valid {
+            return Ok(None);
         }
         if source.exact_point_witness().is_none() && selected.replace(source).is_some() {
-            return None;
+            return Ok(None);
         }
     }
-    let mut polynomial = polynomial.clone();
+    // Each substitution removes a higher axis, so the remaining
+    // indices stay valid. The first substitution borrows the caller's
+    // tensor. Subsequent ones use the most recent owned result.
+    let mut reduced = None;
     for (axis, source) in sources.iter().enumerate().rev() {
         if let Some(value) = source.exact_point_witness() {
-            polynomial = polynomial.substitute_axis_value(axis, value)?;
+            let current = reduced.as_ref().unwrap_or(polynomial);
+            reduced = current.substitute_axis_value(axis, value);
+            if reduced.is_none() {
+                return Err(StorageUnavailable);
+            }
         }
     }
-    let (_, coefficients) = polynomial.compact_coefficients().into_parts();
-    match selected {
-        Some(source) => sign_at_selected_root(
-            &compact_exact_coefficients(source.polynomial_coefficients.clone()),
-            &coefficients,
-            &source.interval,
-        ),
+    let coefficients = tuple_coefficients(reduced, polynomial)?;
+    let result = match selected {
+        Some(source) => {
+            let defining = compact_tuple_row(&source.polynomial_coefficients)?;
+            sign_at_selected_root(&defining, &coefficients, &source.interval)
+        }
         None => sign(&coefficients[0]),
+    };
+    crate::work_budget::check_work().map_err(|_| BudgetExhausted)?;
+    Ok(result)
+}
+
+/// Consume the last substitution result if one was needed. The tensor
+/// already owns the coefficient buffer, so compact it without another
+/// reservation. Keep that temporary out of the univariate proof frame.
+#[inline(never)]
+fn tuple_coefficients(
+    reduced: Option<DenseTensorPolynomial>,
+    original: &DenseTensorPolynomial,
+) -> Result<std::borrow::Cow<'_, [Real]>, UncertaintyReason> {
+    match reduced {
+        Some(tensor) => Ok(std::borrow::Cow::Owned(compact_exact_coefficients(
+            tensor.into_parts().1,
+        ))),
+        None => compact_tuple_row(original.coefficients()),
+    }
+}
+
+/// Borrow an untouched rational row directly. Compaction leaves each
+/// rational entry unchanged. For a symbolic row, compact a checked
+/// copy so the predicate or defining equation remains available for retry.
+#[inline(never)]
+fn compact_tuple_row(row: &[Real]) -> Result<std::borrow::Cow<'_, [Real]>, UncertaintyReason> {
+    use std::borrow::Cow;
+    if row.iter().all(|c| c.exact_rational_ref().is_some()) {
+        Ok(Cow::Borrowed(row))
+    } else {
+        let copy = crate::root_isolation::copy_row(row)
+            .map_err(|_| UncertaintyReason::StorageUnavailable)?;
+        Ok(Cow::Owned(compact_exact_coefficients(copy)))
     }
 }
 
