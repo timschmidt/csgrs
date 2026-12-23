@@ -14,6 +14,41 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Selected image storage (23 December 2026)
+
+Hypersolve now stops image construction when a checked proof or map
+row cannot be reserved. Hyperpath preserves work and storage blockers
+when a cubic ray needs an image. See the
+[regressions and limits](rustdoc-audit.md#selected-image-storage-23-december-2026).
+Keep the failure distinctions. Revisit the small constant case when
+reviewing polynomial copies and scalar allocation.
+
+Compared the production solver changes with `efd71ea54` using the
+same instrumented release test on both revisions. For the positive
+sixth root of two, square, direct and cached square over one, shared
+product, 3 − x, 1 + x⁶, (1 − x)² and x²/(1 + x) gave matching report,
+policy and dispatch trace text under both policies. The development
+test executable changed from 7,042,144 to 7,035,824 bytes. The
+probe covers neither shipped binaries nor the Hyperpath caller.
+
+In 32 alternating pairs on CPU 13, median time for 50 constant
+images rose from 46.62 to 51.37 µs under STRICT and from 36.81 to
+42.13 µs under APPROXIMATE_512. An earlier 16 pairs showed the
+same direction. A separate trial with two pushes did not recover
+the cost. The strict affine case moved from 228.81 to 229.03 µs.
+The other medians were lower, including strict squares from 5.10
+to 5.08 ms per 50. These small differences give no general speed
+guarantee.
+
+The thread-local allocation probe measured calls, requested bytes,
+net live bytes at return and peak live bytes during construction.
+Square, shared product and (1 − x)² saved one 136-byte allocation
+each. The decreasing affine map saved one 40-byte request and 64
+peak bytes. No observed maximum retained or peak total increased.
+These warm measurements exclude allocator overhead, stacks, other
+threads and the lifetime of cached inputs. They give no global
+memory bound.
+
 ### Selected root isolation storage (23 December 2026)
 
 Keep the [classified root proofs and projection checks](rustdoc-audit.md#selected-root-isolation-storage-23-december-2026).

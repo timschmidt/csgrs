@@ -2,6 +2,10 @@
 
 ## [0.3.0] - Unreleased
 
+Cubic ray comparisons preserve image storage failures and report
+`CurveArrangementLoopRoleBlocker::BudgetExhausted` when the image
+runs out of work. Add the new variant to exhaustive matches.
+
 Mixed schedules split cubics at stationary returns to an endpoint
 and align the limits of the retraced spans. Use the original curve
 and parameter interval to track a visit across schedules.

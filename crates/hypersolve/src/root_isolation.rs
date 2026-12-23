@@ -3266,61 +3266,80 @@ impl AlgebraicImageEnclosure {
 /// is checked before producing a selected-root `(lower, upper]` isolator.
 /// An owned endpoint root becomes an exact point. An excluded upper root is
 /// refined away before that endpoint can become included in the output.
+/// A refused count or source refinement row stops selection immediately.
+/// Other inconclusive counts permit the next source enclosure. An
+/// unresolved sign or exhausted schedule leaves the selection undecided.
 pub(crate) fn certify_algebraic_image_interval<F>(
     source_polynomial: &[Real],
     source_interval: &IsolatedRootInterval,
     image_polynomial: &[Real],
     mut enclosure: F,
-) -> Option<IsolatedRootInterval>
+) -> Result<IsolatedRootInterval, SturmError>
 where
     F: FnMut(&IsolatedRootInterval) -> Option<AlgebraicImageEnclosure>,
 {
     let policy = PredicatePolicy::STRICT;
-    let image_polynomial = trim_polynomial_slice(image_polynomial, policy)?;
+    let image_polynomial =
+        trim_polynomial_slice(image_polynomial, policy).ok_or(SturmError::Undecided)?;
     if image_polynomial.len() <= 1 {
-        return None;
+        return Err(SturmError::Undecided);
     }
     let mut refined_source_interval = None;
     for round in 0..=ALGEBRAIC_IMAGE_REFINEMENT_ROUNDS {
         let current_source_interval = refined_source_interval.as_ref().unwrap_or(source_interval);
         if let Some(image) = enclosure(current_source_interval) {
-            let point = match compare_reals(&image.lower, &image.upper, policy).value()? {
-                Ordering::Greater => return None,
+            let point = match compare_reals(&image.lower, &image.upper, policy)
+                .value()
+                .ok_or(SturmError::Undecided)?
+            {
+                Ordering::Greater => return Err(SturmError::Undecided),
                 Ordering::Equal => {
                     if !image.lower_included
                         || !image.upper_included
-                        || sign_at(image_polynomial, &image.lower, policy)? != Ordering::Equal
+                        || sign_at(image_polynomial, &image.lower, policy)
+                            .ok_or(SturmError::Undecided)?
+                            != Ordering::Equal
                     {
-                        return None;
+                        return Err(SturmError::Undecided);
                     }
                     true
                 }
                 Ordering::Less => false,
             };
-            if point
-                || polynomial_has_one_distinct_root_with_ownership(
+            let singleton = point
+                || match prove_one_owned_root(
                     image_polynomial,
                     &image.lower,
                     &image.upper,
                     policy,
                     image.lower_included,
                     image.upper_included,
-                ) == Some(true)
-            {
+                ) {
+                    Ok(singleton) => singleton,
+                    Err(SturmError::StorageUnavailable) => {
+                        return Err(SturmError::StorageUnavailable);
+                    }
+                    Err(_) => false,
+                };
+            if singleton {
                 let exact_root = if point
                     || (image.lower_included
-                        && sign_at(image_polynomial, &image.lower, policy)? == Ordering::Equal)
+                        && sign_at(image_polynomial, &image.lower, policy)
+                            .ok_or(SturmError::Undecided)?
+                            == Ordering::Equal)
                 {
                     Some(image.lower.clone())
                 } else if image.upper_included
-                    && sign_at(image_polynomial, &image.upper, policy)? == Ordering::Equal
+                    && sign_at(image_polynomial, &image.upper, policy)
+                        .ok_or(SturmError::Undecided)?
+                        == Ordering::Equal
                 {
                     Some(image.upper.clone())
                 } else {
                     None
                 };
                 if let Some(root) = exact_root {
-                    return Some(IsolatedRootInterval {
+                    return Ok(IsolatedRootInterval {
                         lower: root.clone(),
                         upper: root.clone(),
                         exact_root: Some(root),
@@ -3328,9 +3347,11 @@ where
                     });
                 }
                 if image.upper_included
-                    || sign_at(image_polynomial, &image.upper, policy)? != Ordering::Equal
+                    || sign_at(image_polynomial, &image.upper, policy)
+                        .ok_or(SturmError::Undecided)?
+                        != Ordering::Equal
                 {
-                    return Some(IsolatedRootInterval {
+                    return Ok(IsolatedRootInterval {
                         lower: image.lower,
                         upper: image.upper,
                         exact_root: None,
@@ -3351,19 +3372,20 @@ where
                 max_refinement_steps: ALGEBRAIC_IMAGE_REFINEMENT_STEPS,
             },
         );
-        if !matches!(
-            refinement.status,
-            IsolatedRootRefinementStatus::Refined | IsolatedRootRefinementStatus::ExactRoot
-        ) {
-            return None;
+        match refinement.status {
+            IsolatedRootRefinementStatus::Refined | IsolatedRootRefinementStatus::ExactRoot => {}
+            IsolatedRootRefinementStatus::StorageUnavailable => {
+                return Err(SturmError::StorageUnavailable);
+            }
+            _ => return Err(SturmError::Undecided),
         }
-        let refined = refinement.refined_interval?;
+        let refined = refinement.refined_interval.ok_or(SturmError::Undecided)?;
         if refined == *current_source_interval {
-            return None;
+            return Err(SturmError::Undecided);
         }
         refined_source_interval = Some(refined);
     }
-    None
+    Err(SturmError::Undecided)
 }
 
 /// Count changes between nonzero Bernstein control signs on the interval.
@@ -4834,7 +4856,7 @@ mod tests {
                 &lower_endpoint_and_interior,
                 |_| Some(closed.clone()),
             )
-            .is_none(),
+            .is_err_and(|error| error == SturmError::Undecided),
             "a closed enclosure must count the lower root too"
         );
         let half = Real::average_pair(&Real::zero(), &Real::one());
@@ -4862,7 +4884,7 @@ mod tests {
                 &upper_endpoint_and_interior,
                 |_| Some(candidate.clone()),
             )
-            .is_none(),
+            .is_err_and(|error| error == SturmError::Undecided),
             "the included upper endpoint makes the enclosure nonunit"
         );
         let exact = certify_algebraic_image_interval(
@@ -4894,7 +4916,7 @@ mod tests {
                     &[real(-1), real(2)],
                     |_| Some(AlgebraicImageEnclosure::point(value.clone())),
                 )
-                .is_none(),
+                .is_err_and(|error| error == SturmError::Undecided),
                 "an exact point must annihilate the image polynomial"
             );
         }
@@ -4905,7 +4927,7 @@ mod tests {
                 &[Real::zero()],
                 |_| Some(AlgebraicImageEnclosure::point(half.clone())),
             )
-            .is_none(),
+            .is_err_and(|error| error == SturmError::Undecided),
             "a point cannot turn the zero polynomial into an isolated root"
         );
         assert!(
@@ -4918,7 +4940,7 @@ mod tests {
                     ..AlgebraicImageEnclosure::point(half.clone())
                 }),
             )
-            .is_none(),
+            .is_err_and(|error| error == SturmError::Undecided),
             "a singleton missing either endpoint is empty"
         );
     }

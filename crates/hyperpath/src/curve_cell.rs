@@ -198,6 +198,8 @@ pub enum CurveArrangementLoopRoleBlocker {
     UnsupportedEdge,
     /// A cubic ray proof or its isolated-root output could not reserve required storage.
     StorageUnavailable,
+    /// A cubic ray image needed more promotion or refinement work than allowed.
+    BudgetExhausted,
     /// A genuinely cubic ray equation could not certify represented-root replay.
     UnsupportedCubicRay,
     /// Exact comparison or division failed during ray replay.
@@ -2334,7 +2336,8 @@ fn cubic_ray_crossing(
 /// construction, and checks the closed parameter domain and the abscissa.
 /// The first nonzero derivative determines multiplicity and which side of
 /// the ray the branch occupies at an endpoint. Overlapping isolators without
-/// decisive evidence leave containment unresolved.
+/// decisive evidence leave containment unresolved. A refused image stops
+/// the count and preserves the storage or work blocker from the solver.
 fn algebraic_cubic_ray_crossing(
     point: &Point2,
     fragment: &CubicBezierRealFragment,
@@ -2367,14 +2370,10 @@ fn algebraic_cubic_ray_crossing(
         }
 
         match compare_algebraic_root_polynomial_to_real(&root, &x_coefficients, &point.x, policy) {
-            Some(Ordering::Less) => continue,
-            Some(Ordering::Equal) => return RayCrossingResult::Boundary,
-            Some(Ordering::Greater) => {}
-            None => {
-                return RayCrossingResult::Unknown(
-                    CurveArrangementLoopRoleBlocker::UnsupportedCubicRay,
-                );
-            }
+            Ok(Ordering::Less) => continue,
+            Ok(Ordering::Equal) => return RayCrossingResult::Boundary,
+            Ok(Ordering::Greater) => {}
+            Err(reason) => return RayCrossingResult::Unknown(reason),
         }
 
         if let Some(triple_root) = &triple_root {
@@ -2410,17 +2409,17 @@ fn algebraic_cubic_ray_crossing(
             &Real::zero(),
             policy,
         ) {
-            Some(Ordering::Equal) => {
+            Ok(Ordering::Equal) => {
                 match compare_algebraic_root_polynomial_to_real(
                     &root,
                     &ddy_coefficients,
                     &Real::zero(),
                     policy,
                 ) {
-                    Some(sign @ (Ordering::Less | Ordering::Greater)) => {
+                    Ok(sign @ (Ordering::Less | Ordering::Greater)) => {
                         crossings += parameter.crossings(sign, false)
                     }
-                    Some(Ordering::Equal) => {
+                    Ok(Ordering::Equal) => {
                         match compare_reals(&d3y, &Real::zero(), policy).value() {
                             Some(sign @ (Ordering::Less | Ordering::Greater)) => {
                                 crossings += parameter.crossings(sign, true)
@@ -2437,21 +2436,13 @@ fn algebraic_cubic_ray_crossing(
                             }
                         }
                     }
-                    None => {
-                        return RayCrossingResult::Unknown(
-                            CurveArrangementLoopRoleBlocker::UnsupportedCubicRay,
-                        );
-                    }
+                    Err(reason) => return RayCrossingResult::Unknown(reason),
                 }
             }
-            Some(sign @ (Ordering::Less | Ordering::Greater)) => {
+            Ok(sign @ (Ordering::Less | Ordering::Greater)) => {
                 crossings += parameter.crossings(sign, true)
             }
-            None => {
-                return RayCrossingResult::Unknown(
-                    CurveArrangementLoopRoleBlocker::UnsupportedCubicRay,
-                );
-            }
+            Err(reason) => return RayCrossingResult::Unknown(reason),
         }
     }
     RayCrossingResult::Crossings(crossings)
@@ -2574,28 +2565,41 @@ fn algebraic_ray_parameter(
 }
 
 /// Use an exact transformed witness or strict separation of its interval. An
-/// overlapping enclosure alone cannot prove equality.
+/// overlapping enclosure alone cannot prove equality. Preserve explicit
+/// storage and work refusals from the solver.
 fn compare_algebraic_image_to_real(
     image: &AlgebraicRootPolynomialImageReport,
     value: &Real,
     policy: PredicatePolicy,
-) -> Option<Ordering> {
-    if image.status != AlgebraicRootPolynomialImageStatus::Transformed {
-        return None;
+) -> Result<Ordering, CurveArrangementLoopRoleBlocker> {
+    use CurveArrangementLoopRoleBlocker::{
+        BudgetExhausted, StorageUnavailable, UnsupportedCubicRay,
+    };
+    match image.status {
+        AlgebraicRootPolynomialImageStatus::Transformed => {}
+        AlgebraicRootPolynomialImageStatus::StorageUnavailable => return Err(StorageUnavailable),
+        AlgebraicRootPolynomialImageStatus::BudgetExhausted => return Err(BudgetExhausted),
+        _ => return Err(UnsupportedCubicRay),
     }
-    let representation = image.representation.as_ref()?;
+    let representation = image.representation.as_ref().ok_or(UnsupportedCubicRay)?;
     if let Some(exact) = representation.exact_point_witness() {
-        return compare_reals(exact, value, policy).value();
+        return compare_reals(exact, value, policy)
+            .value()
+            .ok_or(UnsupportedCubicRay);
     }
-    let upper_value = compare_reals(&representation.interval.upper, value, policy).value()?;
+    let upper_value = compare_reals(&representation.interval.upper, value, policy)
+        .value()
+        .ok_or(UnsupportedCubicRay)?;
     if upper_value == Ordering::Less {
-        return Some(Ordering::Less);
+        return Ok(Ordering::Less);
     }
-    let lower_value = compare_reals(&representation.interval.lower, value, policy).value()?;
+    let lower_value = compare_reals(&representation.interval.lower, value, policy)
+        .value()
+        .ok_or(UnsupportedCubicRay)?;
     if lower_value == Ordering::Greater {
-        return Some(Ordering::Greater);
+        return Ok(Ordering::Greater);
     }
-    None
+    Err(UnsupportedCubicRay)
 }
 
 /// Compare a polynomial image at a represented algebraic root with a real value.
@@ -2606,15 +2610,18 @@ fn compare_algebraic_image_to_real(
 /// the exact constructed witness directly when available; otherwise this falls
 /// back to `hypersolve`'s algebraic-root polynomial image transform, matching
 /// the Collins-Loos represented-root discipline used for the root itself.
+/// Forward image resource failures even when the ray has earlier crossings.
 fn compare_algebraic_root_polynomial_to_real(
     root: &AlgebraicRootRepresentation,
     coefficients: &[Real],
     value: &Real,
     policy: PredicatePolicy,
-) -> Option<Ordering> {
+) -> Result<Ordering, CurveArrangementLoopRoleBlocker> {
     if let Some(witness) = root.exact_point_witness() {
         let image = eval_power_polynomial(coefficients, witness);
-        return compare_reals(&image, value, policy).value();
+        return compare_reals(&image, value, policy)
+            .value()
+            .ok_or(CurveArrangementLoopRoleBlocker::UnsupportedCubicRay);
     }
     let image = transform_algebraic_root_polynomial_image(root, coefficients, policy);
     compare_algebraic_image_to_real(&image, value, policy)
@@ -3552,6 +3559,71 @@ mod cubic_ray_tests {
     use super::*;
 
     include!("../../hypersolve/tests/support/hidden_positive.rs");
+
+    /// The rightward ray from (0, 1) crosses (3t², 2t³) once at the
+    /// cube root of one half. Both x and y′ need a quadratic image.
+    #[test]
+    fn cubic_ray_image_refusals_and_retry() {
+        use hypersolve::work_budget::{WorkBudget, with_budget};
+        let p = |x: i32, y: i32| Point2::new(Real::from(x), Real::from(y));
+        let fragment = CubicBezierRealFragment {
+            source_curve: 0,
+            start: CubicBezierRealBreakpoint {
+                curve: 0,
+                parameter: Real::zero(),
+                point: p(0, 0),
+            },
+            end: CubicBezierRealBreakpoint {
+                curve: 0,
+                parameter: Real::one(),
+                point: p(3, 2),
+            },
+            curve: crate::CubicBezier::new(p(0, 0), p(0, 0), p(1, 0), p(3, 2)),
+        };
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let query = || cubic_ray_crossing(&p(0, 1), &fragment, policy);
+            assert_eq!(query(), RayCrossingResult::Crossings(1));
+            for promotions in [0, 1] {
+                let denied = with_budget(
+                    WorkBudget {
+                        refinements: usize::MAX,
+                        promotions,
+                    },
+                    || {
+                        assert_eq!(
+                            query(),
+                            RayCrossingResult::Unknown(
+                                CurveArrangementLoopRoleBlocker::BudgetExhausted
+                            )
+                        );
+                    },
+                );
+                assert_eq!(denied.usage.promotions, promotions);
+                assert!(denied.result.is_err());
+                assert_eq!(query(), RayCrossingResult::Crossings(1));
+            }
+        }
+        let failed = AlgebraicRootPolynomialImageReport {
+            status: AlgebraicRootPolynomialImageStatus::StorageUnavailable,
+            image_coefficients: vec![Real::zero(), Real::zero(), Real::from(3)],
+            representation: None,
+            message: None,
+        };
+        let verdict =
+            compare_algebraic_image_to_real(&failed, &Real::zero(), PredicatePolicy::STRICT);
+        assert_eq!(
+            verdict,
+            Err(CurveArrangementLoopRoleBlocker::StorageUnavailable)
+        );
+        let unresolved = AlgebraicRootPolynomialImageReport {
+            status: AlgebraicRootPolynomialImageStatus::ImageIsolationFailed,
+            ..failed
+        };
+        assert_eq!(
+            compare_algebraic_image_to_real(&unresolved, &Real::zero(), PredicatePolicy::STRICT),
+            Err(CurveArrangementLoopRoleBlocker::UnsupportedCubicRay)
+        );
+    }
 
     /// A coincident ray has a continuum of parameters. A disjoint constant has none.
     #[test]

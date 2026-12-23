@@ -345,7 +345,7 @@ pub(crate) fn rational_integer_row(
 }
 
 /// Move one signed integer row into exact scalar slots, preserving ascending order.
-fn real_row(row: Vec<BigInt>) -> Result<Vec<Real>, TryReserveError> {
+pub(crate) fn real_row(row: Vec<BigInt>) -> Result<Vec<Real>, TryReserveError> {
     let mut output = reserved_row(row.len())?;
     output.extend(row.into_iter().map(Rational::from_bigint).map(Real::from));
     Ok(output)

@@ -29,14 +29,14 @@ use crate::algebraic_mobius::{
     AlgebraicRootMobiusTransformStatus, transform_algebraic_root_mobius,
 };
 use crate::integer_interpolation::{
-    interpolate_integer_samples_up_to_scale, primitive_integer_polynomial,
+    interpolate_integer_samples_up_to_scale, real_row, reserved_row, sturm_primitive_row,
 };
 use crate::resultant::{
     quotient_ring_resultant_polynomial, resultant_exact_rational_polynomials_value,
 };
 use crate::root_isolation::{
-    AlgebraicImageEnclosure, IsolatedRootInterval, certify_algebraic_image_interval,
-    square_free_part,
+    AlgebraicImageEnclosure, IsolatedRootInterval, SturmError, certify_algebraic_image_interval,
+    copy_row, square_free_for_proof,
 };
 
 /// Largest sum of source and image degrees admitted by the bounded nonlinear resultant after source reduction.
@@ -64,6 +64,9 @@ pub enum AlgebraicRootPolynomialImageStatus {
     /// A source coefficient, bound, point witness or map coefficient has no
     /// stored rational payload required by this resultant implementation.
     UnsupportedScalarRepresentation,
+    /// A checked map, normalization, derivative or isolation row could
+    /// not be reserved. No represented root was published.
+    StorageUnavailable,
 }
 
 /// Report for `beta = q(alpha)`.
@@ -76,7 +79,9 @@ pub struct AlgebraicRootPolynomialImageReport {
     /// Final image-construction status.
     pub status: AlgebraicRootPolynomialImageStatus,
     /// Coefficients of `q` in ascending powers of the source variable. Reports
-    /// issued after map normalization omit high zero coefficients.
+    /// issued after map normalization omit high zero coefficients. An
+    /// unavailable map copy leaves this field empty. Check the status
+    /// before interpreting an empty row as invalid input.
     pub image_coefficients: Vec<Real>,
     /// Resulting represented root when construction succeeds or when failed
     /// validation has useful evidence to inspect.
@@ -100,18 +105,23 @@ pub struct AlgebraicRootPolynomialImageReport {
 /// Failure to isolate an image within the refinement schedule yields
 /// [`AlgebraicRootPolynomialImageStatus::ImageIsolationFailed`]. Exhaustion
 /// of the enclosing work budget yields [`AlgebraicRootPolynomialImageStatus::BudgetExhausted`].
+/// A refused proof row yields [`AlgebraicRootPolynomialImageStatus::StorageUnavailable`]
+/// without retrying with a narrower source interval. This does not bound
+/// determinant scratch, scalar arithmetic or diagnostic strings.
 pub fn transform_algebraic_root_polynomial_image(
     root: &AlgebraicRootRepresentation,
     image_coefficients: &[Real],
     policy: PredicatePolicy,
 ) -> AlgebraicRootPolynomialImageReport {
     let policy = policy.certified_only();
+    let input_failure = |status, message| match copy_row(image_coefficients) {
+        Ok(row) => polynomial_image_report(status, row, None, Some(message)),
+        Err(_) => unavailable_image(Vec::new()),
+    };
     if let Some(error) = crate::work_budget::exhaustion() {
-        return polynomial_image_report(
+        return input_failure(
             AlgebraicRootPolynomialImageStatus::BudgetExhausted,
-            image_coefficients.to_vec(),
-            None,
-            Some(error.to_string()),
+            error.to_string(),
         );
     }
     if let Some(status) = transform_input_failure(
@@ -119,11 +129,9 @@ pub fn transform_algebraic_root_polynomial_image(
         AlgebraicRootPolynomialImageStatus::InvalidEvidence,
         AlgebraicRootPolynomialImageStatus::Undecided,
     ) {
-        return polynomial_image_report(
+        return input_failure(
             status,
-            image_coefficients.to_vec(),
-            None,
-            Some("algebraic root representation must be valid before transformation".to_owned()),
+            "algebraic root representation must be valid before transformation".to_owned(),
         );
     }
     if root
@@ -138,13 +146,9 @@ pub fn transform_algebraic_root_polynomial_image(
             .as_ref()
             .is_some_and(|witness| witness.exact_rational_ref().is_none())
     {
-        return polynomial_image_report(
+        return input_failure(
             AlgebraicRootPolynomialImageStatus::UnsupportedScalarRepresentation,
-            image_coefficients.to_vec(),
-            None,
-            Some(
-                "polynomial image construction requires exact-rational source evidence".to_owned(),
-            ),
+            "polynomial image construction requires exact-rational source evidence".to_owned(),
         );
     }
     if image_coefficients.is_empty() {
@@ -159,17 +163,15 @@ pub fn transform_algebraic_root_polynomial_image(
         .iter()
         .any(|coefficient| coefficient.exact_rational_ref().is_none())
     {
-        return polynomial_image_report(
+        return input_failure(
             AlgebraicRootPolynomialImageStatus::UnsupportedScalarRepresentation,
-            image_coefficients.to_vec(),
-            None,
-            Some(
-                "polynomial image construction requires a nonempty exact-rational polynomial"
-                    .to_owned(),
-            ),
+            "polynomial image construction requires a nonempty exact-rational polynomial"
+                .to_owned(),
         );
     }
-    let image = trim_exact_rational_polynomial(image_coefficients);
+    let Ok(image) = copy_row(trim_exact_rational_polynomial(image_coefficients)) else {
+        return unavailable_image(Vec::new());
+    };
     if image.len() == 1 {
         let value = image[0].clone();
         return exact_constant_image(root, image, value);
@@ -199,21 +201,36 @@ pub fn transform_algebraic_root_polynomial_image(
             Real::one(),
             policy,
         );
+        if affine.status == AlgebraicRootMobiusTransformStatus::StorageUnavailable {
+            return unavailable_image(image);
+        }
+        if affine.status == AlgebraicRootMobiusTransformStatus::BudgetExhausted {
+            return polynomial_image_report(
+                AlgebraicRootPolynomialImageStatus::BudgetExhausted,
+                image,
+                None,
+                affine.message,
+            );
+        }
         if affine.status == AlgebraicRootMobiusTransformStatus::Transformed
             && let Some(mut representation) = affine.representation
-            && let Some(polynomial) =
-                primitive_integer_polynomial(&representation.polynomial_coefficients)
         {
-            representation.polynomial_coefficients = polynomial;
-            representation.validation =
-                validate_algebraic_root_representation(&representation, policy);
-            if representation.is_valid() {
-                return polynomial_image_report(
-                    AlgebraicRootPolynomialImageStatus::Transformed,
-                    image,
-                    Some(representation),
-                    None,
-                );
+            let polynomial = match sturm_primitive_row(&representation.polynomial_coefficients) {
+                Err(_) => return unavailable_image(image),
+                Ok(value) => value,
+            };
+            if let Some(polynomial) = polynomial {
+                representation.polynomial_coefficients = polynomial;
+                representation.validation =
+                    validate_algebraic_root_representation(&representation, policy);
+                if representation.is_valid() {
+                    return polynomial_image_report(
+                        AlgebraicRootPolynomialImageStatus::Transformed,
+                        image,
+                        Some(representation),
+                        None,
+                    );
+                }
             }
         }
     }
@@ -224,17 +241,21 @@ pub fn transform_algebraic_root_polynomial_image(
         .checked_add(image_degree)
         .is_none_or(|dimension| dimension > MAX_SYLVESTER_DIMENSION)
     {
-        let Some(square_free_source) =
-            square_free_part(source_polynomial.into_owned(), PredicatePolicy::STRICT)
-        else {
-            return polynomial_image_report(
-                AlgebraicRootPolynomialImageStatus::Undecided,
-                image,
-                None,
-                Some("could not square-free an oversized polynomial-image carrier".to_owned()),
-            );
+        let Ok(row) = copy_row(&source_polynomial) else {
+            return unavailable_image(image);
         };
-        source_polynomial = Cow::Owned(square_free_source);
+        source_polynomial = match square_free_for_proof(row, PredicatePolicy::STRICT) {
+            Ok(reduced) => Cow::Owned(reduced),
+            Err(SturmError::StorageUnavailable) => return unavailable_image(image),
+            Err(_) => {
+                return polynomial_image_report(
+                    AlgebraicRootPolynomialImageStatus::Undecided,
+                    image,
+                    None,
+                    Some("could not square-free an oversized polynomial-image carrier".to_owned()),
+                );
+            }
+        };
         if image.len() > 2
             && let Some(value) = exact_constant_source_relation(&source_polynomial, &image)
         {
@@ -271,27 +292,34 @@ pub fn transform_algebraic_root_polynomial_image(
             Some(error.to_string()),
         );
     }
-    let Some(polynomial_coefficients) = resultant_polynomial_for_image(&source_polynomial, &image)
-    else {
-        return polynomial_image_report(
-            AlgebraicRootPolynomialImageStatus::Undecided,
-            image,
-            None,
-            Some("could not construct resultant image polynomial exactly".to_owned()),
-        );
+    let polynomial_coefficients = match resultant_polynomial_for_image(&source_polynomial, &image) {
+        Ok(row) => row,
+        Err(SturmError::StorageUnavailable) => return unavailable_image(image),
+        Err(_) => {
+            return polynomial_image_report(
+                AlgebraicRootPolynomialImageStatus::Undecided,
+                image,
+                None,
+                Some("could not construct resultant image polynomial exactly".to_owned()),
+            );
+        }
     };
-    let Some(interval) = certified_polynomial_image_interval(
+    let interval = match certified_polynomial_image_interval(
         &source_polynomial,
         &root.interval,
         &image,
         &polynomial_coefficients,
-    ) else {
-        return polynomial_image_report(
-            AlgebraicRootPolynomialImageStatus::ImageIsolationFailed,
-            image,
-            None,
-            Some("could not certify a one-root polynomial image interval".to_owned()),
-        );
+    ) {
+        Ok(interval) => interval,
+        Err(SturmError::StorageUnavailable) => return unavailable_image(image),
+        Err(_) => {
+            return polynomial_image_report(
+                AlgebraicRootPolynomialImageStatus::ImageIsolationFailed,
+                image,
+                None,
+                Some("could not certify a one-root polynomial image interval".to_owned()),
+            );
+        }
     };
     let mut representation = AlgebraicRootRepresentation {
         constraint_index: root.constraint_index,
@@ -322,6 +350,16 @@ pub fn transform_algebraic_root_polynomial_image(
     )
 }
 
+/// Report the refused row without attempting to rebuild it or its diagnostic.
+fn unavailable_image(image: Vec<Real>) -> AlgebraicRootPolynomialImageReport {
+    polynomial_image_report(
+        AlgebraicRootPolynomialImageStatus::StorageUnavailable,
+        image,
+        None,
+        None,
+    )
+}
+
 /// Represent a known rational image value by its linear equation and exact singleton, keeping the source identifiers.
 fn exact_constant_image(
     root: &AlgebraicRootRepresentation,
@@ -334,11 +372,15 @@ fn exact_constant_image(
         exact_root: Some(value.clone()),
         distinct_root_count: 1,
     };
+    let Ok(mut polynomial_coefficients) = reserved_row(2) else {
+        return unavailable_image(image);
+    };
+    polynomial_coefficients.extend([-value, Real::one()]);
     let representation = AlgebraicRootRepresentation {
         constraint_index: root.constraint_index,
         symbol: root.symbol,
         interval_index: root.interval_index,
-        polynomial_coefficients: vec![-value, Real::one()],
+        polynomial_coefficients,
         interval,
         validation: AlgebraicRootValidationReport {
             status: AlgebraicRootValidationStatus::Valid,
@@ -397,55 +439,62 @@ fn exact_constant_source_relation(source: &[Real], image: &[Real]) -> Option<Rea
     Some(Real::from(constant))
 }
 
-/// Eliminate the source parameter from P(x) and q(x)−y to obtain coefficients of the image carrier up to scale.
+/// Eliminate the source parameter from P(x) and q(x)−y to obtain the
+/// image carrier up to scale. A declined determinant permits interpolation.
+/// Refused normalization, sample or shifted map rows stop elimination.
 fn resultant_polynomial_for_image(
     source_polynomial: &[Real],
     image_polynomial: &[Real],
-) -> Option<Vec<Real>> {
+) -> Result<Vec<Real>, SturmError> {
     let source_degree = source_polynomial.len() - 1;
-    let source_polynomial = primitive_integer_polynomial(source_polynomial)?;
+    let source_polynomial = sturm_primitive_row(source_polynomial)?.ok_or(SturmError::Undecided)?;
     let (image_polynomial, image_scale) = primitive_integer_image_relation(image_polynomial)?;
-    let mut polynomial = quotient_ring_resultant_polynomial(
+    let mut polynomial = if let Some(coefficients) = quotient_ring_resultant_polynomial(
         &source_polynomial,
         &image_polynomial,
         std::slice::from_ref(&image_scale),
-    )
-    .or_else(|| {
-        let mut samples = Vec::with_capacity(source_degree + 1);
+    ) {
+        coefficients
+    } else {
+        let mut samples = reserved_row(source_degree + 1)?;
         for sample in 0..=source_degree {
             let y = Real::from(sample as i64) * image_scale.clone();
-            let mut shifted_image = image_polynomial.to_vec();
+            let mut shifted_image = copy_row(&image_polynomial)?;
             shifted_image[0] = shifted_image[0].clone() - y;
             let resultant =
                 resultant_exact_rational_polynomials_value(&source_polynomial, &shifted_image, -64)
-                    .ok()?;
+                    .map_err(|_| SturmError::Undecided)?;
             samples.push(resultant);
         }
-        interpolate_integer_samples_up_to_scale(&samples)
-    })?;
+        interpolate_integer_samples_up_to_scale(&samples).ok_or(SturmError::Undecided)?
+    };
     if source_degree % 2 == 1 {
         for coefficient in &mut polynomial {
             *coefficient = -coefficient.clone();
         }
     }
-    trim_owned_exact_rational_polynomial(polynomial)
+    trim_owned_exact_rational_polynomial(polynomial).ok_or(SturmError::Undecided)
 }
 
 /// Clear denominators jointly in q and the unit y coefficient, preserving their relative scale in q(x)−y.
-fn primitive_integer_image_relation(image_polynomial: &[Real]) -> Option<(Vec<Real>, Real)> {
+fn primitive_integer_image_relation(
+    image_polynomial: &[Real],
+) -> Result<(Vec<Real>, Real), SturmError> {
     let y_coefficient = Rational::one();
-    let mut rationals = image_polynomial
-        .iter()
-        .map(Real::exact_rational_ref)
-        .collect::<Option<Vec<_>>>()?;
+    let mut rationals = reserved_row(image_polynomial.len() + 1)?;
+    for coefficient in image_polynomial {
+        rationals.push(
+            coefficient
+                .exact_rational_ref()
+                .ok_or(SturmError::Undecided)?,
+        );
+    }
     rationals.push(&y_coefficient);
-    let mut coefficients = Rational::primitive_bigint_ratio(&rationals)
-        .into_iter()
-        .map(Rational::from_bigint)
-        .map(Real::from)
-        .collect::<Vec<_>>();
-    let image_scale = coefficients.pop()?;
-    Some((coefficients, image_scale))
+    let mut integers = Vec::new();
+    Rational::write_primitive_bigint_ratio(&rationals, &mut integers)?;
+    let mut coefficients = real_row(integers)?;
+    let image_scale = coefficients.pop().ok_or(SturmError::Undecided)?;
+    Ok((coefficients, image_scale))
 }
 
 /// Map a point or the two endpoints of an interval with certified monotonicity, transporting endpoint inclusion.
@@ -464,13 +513,15 @@ fn polynomial_image_interval(
     )
 }
 
-/// Use the derivative and source refinement to certify a single selected root of the resultant.
+/// Bound the image over successive source enclosures until the resultant
+/// owns exactly one root. A refused derivative or selection row stops
+/// the proof even when a narrower enclosure might suffice.
 fn certified_polynomial_image_interval(
     source_polynomial: &[Real],
     source_interval: &IsolatedRootInterval,
     image_polynomial: &[Real],
     resultant_polynomial: &[Real],
-) -> Option<IsolatedRootInterval> {
+) -> Result<IsolatedRootInterval, SturmError> {
     let derivative = derivative_coefficients(image_polynomial)?;
     certify_algebraic_image_interval(
         source_polynomial,
@@ -538,17 +589,15 @@ fn certify_polynomial_interval_sign(
 }
 
 /// Differentiate the ascending power coefficients, scaling each nonconstant term by its exponent.
-fn derivative_coefficients(polynomial: &[Real]) -> Option<Vec<Real>> {
-    polynomial
-        .iter()
-        .enumerate()
-        .skip(1)
-        .map(|(degree, coefficient)| {
-            Some(Real::from(
-                coefficient.exact_rational_ref()? * Rational::new(degree as i64),
-            ))
-        })
-        .collect()
+fn derivative_coefficients(polynomial: &[Real]) -> Result<Vec<Real>, SturmError> {
+    let mut derivative = reserved_row(polynomial.len().saturating_sub(1))?;
+    for (degree, coefficient) in polynomial.iter().enumerate().skip(1) {
+        let rational = coefficient
+            .exact_rational_ref()
+            .ok_or(SturmError::Undecided)?;
+        derivative.push(Real::from(rational * Rational::new(degree as i64)));
+    }
+    Ok(derivative)
 }
 
 /// Evaluate at a rational point by Horner arithmetic, declining coefficients without rational payloads.
@@ -639,8 +688,8 @@ fn rational_interval_mul(
     Some(RationalValueInterval { lower, upper })
 }
 
-/// Copy the prefix remaining after high rational zeros, keeping one coefficient for a nonempty zero polynomial.
-fn trim_exact_rational_polynomial(polynomial: &[Real]) -> Vec<Real> {
+/// Borrow the prefix remaining after high rational zeros, keeping one coefficient for a nonempty zero polynomial.
+fn trim_exact_rational_polynomial(polynomial: &[Real]) -> &[Real] {
     let mut len = polynomial.len();
     while len > 1
         && polynomial[len - 1]
@@ -649,7 +698,7 @@ fn trim_exact_rational_polynomial(polynomial: &[Real]) -> Vec<Real> {
     {
         len -= 1;
     }
-    polynomial[..len].to_vec()
+    &polynomial[..len]
 }
 
 /// Trim high zeros in owned storage and require rational payloads throughout the remaining polynomial.

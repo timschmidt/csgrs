@@ -59248,6 +59248,109 @@ Local evidence branch `rustdoc-selected-root-isolation-storage-20261223` at
 `5b6ea1e0c3950a7298a6431ceacd7af7085aeae9` retains `docs/evidence/2026-12-23-selected-root-isolation-storage`
 (145 files, 1,189,847 bytes, digest `a7800191a50304c4219527062125beb37908c979bc6bb9c5a99edf6e97485a1b`).
 
+## Selected image storage (23 December 2026)
+
+**Scope and reproduction.** P4, P6, P8–P10, P14, P19–P20 and
+P35–P37. On `efd71ea54`, select x⁶ = 2 in (1, 2] and set y = x².
+The eliminant (y³ − 2)² has a repeated root. Rejecting a seven-entry
+reference row during counting or normalization still allowed the
+polynomial and rational images to report success. Multiplying the
+root by itself also succeeded. For x² + x on the broader source
+(0, 2], both real conjugates have images in (0, 6]. Refusing the
+source Sturm row gave `ImageIsolationFailed` for the polynomial and
+a successful rational transform through the quotient fallback.
+With the solver changes alone, Hyperpath classified a denied image
+promotion as `UnsupportedCubicRay` and lost a reported storage refusal.
+
+**Review.** Read `crates/hypersolve/src/algebraic_polynomial_image.rs`
+and `crates/hypersolve/src/algebraic_rational_image.rs` through
+their test module declarations. Checked the affected paths in
+`root_isolation.rs`, `integer_interpolation.rs`, `algebraic.rs`,
+`tests/tensor_sign_storage.rs` and Hyperpath's `src/curve_cell.rs`,
+including the shared proof, arithmetic and ray consumers. These
+latter reviews are partial. Updated both changelogs and the
+[migration notes](../MIGRATIONS.md#selected-images-and-cubic-rays-2026-12-23).
+
+The transform selects the image of a particular represented source.
+A resultant alone can include unrelated conjugates. Keep the original
+denominator guard before reduction and certify one distinct image
+with the correct endpoint ownership. A singleton point needs a zero
+of the defining polynomial. An excluded upper root requires further
+refinement before publishing a right-closed interval. Ordinary
+inconclusive counts still allow bounded refinement. A refused proof
+row stops selection, including promotion of a linear square-free
+factor. A completed eliminant remains reusable for another source
+selection. A failed selection is never proof about that source.
+
+Polynomial images now report `StorageUnavailable`. The rational
+and shared-root arithmetic reports preserve that distinction. A
+refused map copy leaves the polynomial row or both rational rows
+empty and withholds the final representation. Completed component
+reports can remain available. An exhausted work scope takes
+precedence. The direct nonlinear resultant limits remain eight
+for polynomial images and sixteen for rational images, subject to
+the existing reductions and shortcuts. This review leaves open
+optional GCD and division results in direct map preparation,
+denominator and quotient copies, derivative products, denominator
+clearing, cached and scaled resultant scratch, interpolation,
+scalar payloads and diagnostic strings.
+
+**Regression tests.** Five solver tests check counting, arithmetic,
+source refinement, prepared and batch transforms, report copies and
+dispatch. Retries check the cube root of two for both conjugates,
+the larger root above two of y⁶ − 4y³ − 18y² − 12y + 2 for x² + x,
+and exact 7 and 7/11 for geometric sums at one. The prepared
+eliminant supports both signs with zero additional charged work.
+The constant dispatch expectation includes five extra debug
+validation comparisons, confirmed against the parent.
+
+A separate grid used all real roots of xⁿ = 2 for n from three to
+six, numerators x² + ax + b for a in {5, 6, 7} and b in {−2, 0, 3},
+and denominators one and x + 4. Reducing the source equation modulo
+the quadratic in x and multiplying the two residuals by Vieta's
+relations supplied an independent image equation. Both policies
+passed 216 direct and cached rational comparisons with affine
+negation and 108 polynomial checks. See the
+[measurements](feature-tradeoffs.md#selected-image-storage-23-december-2026).
+
+The Hyperpath regression uses (3t², 2t³) on [0, 1]. The rightward
+ray from (0, 1) crosses once at the cube root of one half. Zero
+and one allowed promotions stop the abscissa and derivative proofs
+respectively. Both policies report `BudgetExhausted` and a fresh
+query gives one crossing. Constructed failure reports separately
+check storage refusal and inconclusive isolation at the comparison
+boundary.
+
+**Coverage and checks.** Literal documentation rose from 99,949 of
+101,709 declarations to 99,958 of 101,718. The same 1,757 module
+declarations resolve to 1,451 files with inner documentation.
+Three doctest modules include package READMEs. All 1,249 block-local
+declarations have literal documentation. The seven changed Rust
+files have 1,105 of 1,114 literal declarations and nine documented
+module targets.
+
+Checked 46 rendered passages, six expanded test descriptions, field
+docs, links and generated indexes. Hidden test inventories included
+all sources in both libraries. The raw missing derived methods were
+compiler-generated Eq witnesses. Verified separate annotations for
+these. Ordinary Hypersolve library views omit 22 sources with all
+features and 42 without defaults, including no changed implementation.
+Expanded checks covered 715 solver library tests, 82 storage tests,
+83 represented root tests, one scale test and 14 Hyperpath library
+tests. These inventories do not establish a full semantic audit.
+
+Hypersolve passed 2,124 debug tests, 1,110 focused release tests,
+21 doctests and 206 focused tests each on native and WASI without
+defaults. Hypercurve passed 219 focused release tests. Hyperpath
+passed 674 release tests and 461 focused WASI tests. Formatting,
+all-target Clippy for both changed crates, downstream library
+checks for Hypercurve, HyperBREP, Hyperpath and csgrs and affected
+Rustdoc checks passed. The owner waived the full workflow matrix.
+
+Local evidence branch `rustdoc-selected-image-storage-20261223` at
+`850bbc9a2f773011bd9c5e9b46e5b2af751a59b0` retains `docs/evidence/2026-12-23-selected-image-storage`
+(186 files, 947,779 bytes, digest `2063fcba43211ae1413279d351054ec98406c0490c368d394fd4248a5ebd296e`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -59261,9 +59364,11 @@ calls and the frame identification and translation proofs. Check
 remaining optional order, equality and parameter proofs, including
 multivariate parameter relations and recursive field matching.
 Review general resultant grid sizing, interpolation scratch and
-canonicalization after the quadratic path. Follow the optional
-ownership proof and refinement failures in
-`certify_algebraic_image_interval` through polynomial and rational images.
+canonicalization after the quadratic path. Follow direct rational map
+GCD and division failures through cached reduction. Check denominator
+refinement copies, derivative products and scaled eliminant scratch.
+Trace remaining optional image comparisons in Hyperpath Bézier and
+mixed arrangement callers.
 Check fallible storage in frame projections, retained translation
 contacts, radial root copies and the represented contact map owner.
 Review storage in dense products, including coefficient limits and

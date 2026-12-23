@@ -3199,3 +3199,289 @@ fn owned_root_dispatch_counts() {
         assert_eq!(trace.path_count("rational", "div", "word-sized"), 45);
     }
 }
+
+/// For x⁶ = 2 and 1 < x < 2, squaring gives the unique positive
+/// cube root of two. Its eliminant (y³ − 2)² needs multiplicity
+/// handling. A refused count cannot be retried on a narrower bracket.
+#[test]
+fn selected_image_count_failure_stops_refinement_and_arithmetic() {
+    use hypersolve::{
+        AlgebraicRootArithmeticOp, AlgebraicRootArithmeticStatus as Arithmetic,
+        AlgebraicRootPolynomialImageStatus as Image, arithmetic_algebraic_root_representations,
+        transform_algebraic_root_polynomial_image,
+        work_budget::{WorkBudget, with_budget},
+    };
+    let source = support::root(&[-2, 0, 0, 0, 0, 0, 1], Real::one(), Real::from(2));
+    let square = ints(&[0, 0, 1]);
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let project = || transform_algebraic_root_polynomial_image(&source, &square, policy);
+        let multiply = || {
+            arithmetic_algebraic_root_representations(
+                &source,
+                Some(&source),
+                AlgebraicRootArithmeticOp::Multiply,
+                policy,
+            )
+        };
+        // Source normalization, Bernstein variation and primitive reduction.
+        for skip in [0, 1, 2, 3] {
+            let trial = with_budget(WorkBudget::UNLIMITED, || {
+                refuse_matching_row::<&hyperreal::Rational, _>(7, skip, project)
+            });
+            assert_eq!(trial.usage.refinements, 0);
+            assert_eq!(trial.usage.promotions, 1);
+            let failed = trial.result.unwrap();
+            assert_eq!(failed.status, Image::StorageUnavailable);
+            assert_eq!(failed.image_coefficients, square);
+            assert!(failed.representation.is_none());
+            let failed = refuse_matching_row::<&hyperreal::Rational, _>(7, skip, multiply);
+            assert_eq!(failed.status, Arithmetic::StorageUnavailable);
+            assert!(failed.result_representation.is_none() && failed.exact_result.is_none());
+        }
+        let retry = project();
+        assert_eq!(retry.status, Image::Transformed);
+        let result = multiply();
+        assert_eq!(result.status, Arithmetic::ComputedRepresentation);
+        for root in [
+            retry.representation.unwrap(),
+            result.result_representation.unwrap(),
+        ] {
+            assert_eq!(root.constraint_index, source.constraint_index);
+            assert_eq!(root.symbol, source.symbol);
+            assert_eq!(root.interval_index, source.interval_index);
+            support::assert_selects_root_of(&root, &support::cbrt(2), &[-2, 0, 0, 1]);
+        }
+    }
+}
+
+/// The cached square map shares its eliminant across both signs of
+/// the sixth root. Each call still needs a fresh count and a checked
+/// point-promotion attempt. Refusal never authorizes quotient fallback.
+#[test]
+fn selected_image_reuses_eliminant_after_refusal() {
+    use hypersolve::{
+        AlgebraicRootRationalImageStatus as Image, AlgebraicRootRationalMap,
+        transform_algebraic_root_rational_image, transform_algebraic_root_rational_images,
+        work_budget::{WorkBudget, with_budget},
+    };
+    let source = support::root(&[-2, 0, 0, 0, 0, 0, 1], Real::one(), Real::from(2));
+    let negative = support::root(&[-2, 0, 0, 0, 0, 0, 1], Real::from(-2), Real::from(-1));
+    let square = ints(&[0, 0, 1]);
+    let one = ints(&[1]);
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let map =
+            AlgebraicRootRationalMap::new(&source.polynomial_coefficients, &square, &one, policy);
+        let query = || map.transform(&source);
+        let direct = || transform_algebraic_root_rational_image(&source, &square, &one, policy);
+        // Four modular GCD rows share the reference layout on 64-bit targets.
+        let promotion =
+            3 + 4 * usize::from(Layout::new::<u64>() == Layout::new::<&hyperreal::Rational>());
+        for skip in [0, 1, promotion] {
+            for failed in [
+                refuse_matching_row::<&hyperreal::Rational, _>(7, skip, direct),
+                refuse_matching_row::<&hyperreal::Rational, _>(7, skip, query),
+            ] {
+                assert_eq!(failed.status, Image::StorageUnavailable);
+                assert!(failed.representation.is_none());
+                assert!(
+                    failed.numerator_image.is_none()
+                        && failed.denominator_image.is_none()
+                        && failed.quotient.is_none()
+                );
+                assert_eq!(failed.numerator_coefficients, square);
+                assert_eq!(failed.denominator_coefficients, one);
+            }
+        }
+        for skip in [0, 1] {
+            let failed = refuse_matching_row::<Real, _>(7, skip, query);
+            assert_eq!(failed.status, Image::StorageUnavailable);
+            assert!(failed.representation.is_none());
+        }
+        for root in [&source, &negative] {
+            let trial = with_budget(WorkBudget::ZERO, || map.transform(root));
+            let retry = trial.result.unwrap();
+            assert_eq!(retry.status, Image::Transformed);
+            support::assert_selects_root_of(
+                &retry.representation.unwrap(),
+                &support::cbrt(2),
+                &[-2, 0, 0, 1],
+            );
+        }
+        let [failed, retry] = refuse_row::<&hyperreal::Rational, _>(7, || {
+            transform_algebraic_root_rational_images(&source, [&square, &square], &one, policy)
+        });
+        assert_eq!(failed.status, Image::StorageUnavailable);
+        assert!(failed.representation.is_none());
+        assert_eq!(retry.status, Image::Transformed);
+        support::assert_selects_root_of(
+            &retry.representation.unwrap(),
+            &support::cbrt(2),
+            &[-2, 0, 0, 1],
+        );
+    }
+}
+
+/// For x⁶ = 2 the images x² + x of both real conjugates lie in
+/// (0,6]. Refuse the Sturm chain needed to refine the original (0,2]
+/// source. The retry must keep the larger value, above two.
+#[test]
+fn selected_image_source_refinement_refusal() {
+    use hypersolve::{
+        AlgebraicRootPolynomialImageStatus as Polynomial,
+        AlgebraicRootRationalImageStatus as RationalImage,
+        transform_algebraic_root_polynomial_image, transform_algebraic_root_rational_image,
+    };
+    let source = support::root(&[-2, 0, 0, 0, 0, 0, 1], Real::zero(), Real::from(2));
+    let map = ints(&[0, 1, 1]);
+    let one = ints(&[1]);
+    let x = Real::from(2).root_n(6).unwrap();
+    let expected = &x * &x + &x;
+    // Four reference tables precede source refinement. The polynomial
+    // path also normalizes its source. One modular row can match too.
+    let skip = 4 + usize::from(Layout::new::<u64>() == Layout::new::<&hyperreal::Rational>());
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let polynomial = || transform_algebraic_root_polynomial_image(&source, &map, policy);
+        let rational = || transform_algebraic_root_rational_image(&source, &map, &one, policy);
+        let failed = refuse_matching_row::<&hyperreal::Rational, _>(7, skip + 1, polynomial);
+        assert_eq!(failed.status, Polynomial::StorageUnavailable);
+        assert!(failed.representation.is_none());
+        let failed = refuse_matching_row::<&hyperreal::Rational, _>(7, skip, rational);
+        assert_eq!(failed.status, RationalImage::StorageUnavailable);
+        assert!(failed.representation.is_none() && failed.numerator_image.is_none());
+        let p = polynomial();
+        let q = rational();
+        assert_eq!(p.status, Polynomial::Transformed);
+        assert_eq!(q.status, RationalImage::Transformed);
+        // Eliminate z = x² between z³ = 2 and (y − z)² = z.
+        for image in [p.representation.unwrap(), q.representation.unwrap()] {
+            assert!(image.interval.lower >= Real::from(2));
+            support::assert_selects_root_of(&image, &expected, &[2, -12, -18, -4, 0, 0, 1]);
+        }
+    }
+}
+
+/// A missing report row cannot publish half a rational map or a
+/// supposedly complete image. At x = 1, the geometric sum is seven.
+#[test]
+fn selected_image_report_copy_and_retry() {
+    use hypersolve::{
+        AlgebraicRootPolynomialImageStatus as Polynomial,
+        AlgebraicRootRationalImageStatus as RationalImage,
+        transform_algebraic_root_polynomial_image, transform_algebraic_root_rational_image,
+    };
+    let source = support::exact(&Real::one());
+    let p = ints(&[1; 7]);
+    let q = ints(&[1; 11]);
+    let policy = PredicatePolicy::STRICT;
+    let project = || transform_algebraic_root_polynomial_image(&source, &p, policy);
+    let failed = refuse_row::<Real, _>(7, project);
+    assert_eq!(failed.status, Polynomial::StorageUnavailable);
+    assert!(failed.image_coefficients.is_empty() && failed.representation.is_none());
+    let failed = refuse_row::<Real, _>(2, project);
+    assert_eq!(failed.status, Polynomial::StorageUnavailable);
+    assert_eq!(failed.image_coefficients, p);
+    assert!(failed.representation.is_none());
+    let retry = project();
+    assert_eq!(retry.status, Polynomial::Transformed);
+    assert_eq!(
+        retry.representation.unwrap().exact_point_witness(),
+        Some(&Real::from(7))
+    );
+    let ratio = || transform_algebraic_root_rational_image(&source, &p, &q, policy);
+    for len in [7, 11] {
+        let failed = refuse_row::<Real, _>(len, ratio);
+        assert_eq!(failed.status, RationalImage::StorageUnavailable);
+        assert!(failed.representation.is_none());
+        assert!(
+            failed.numerator_coefficients.is_empty() && failed.denominator_coefficients.is_empty()
+        );
+    }
+    let retry = ratio();
+    assert_eq!(retry.status, RationalImage::Transformed);
+    assert_eq!(retry.numerator_coefficients, p);
+    assert_eq!(retry.denominator_coefficients, q);
+    assert_eq!(
+        retry.representation.unwrap().exact_point_witness(),
+        Some(&support::q(7, 11))
+    );
+}
+
+/// Pin certified comparisons and integer normalization through simple
+/// and repeated roots, a cached quotient and the shared-root square.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn selected_image_dispatch_counts() {
+    use hyperreal::dispatch_trace;
+    use hypersolve::{
+        AlgebraicRootArithmeticOp, AlgebraicRootRationalMap,
+        arithmetic_algebraic_root_representations as arithmetic,
+        transform_algebraic_root_polynomial_image as polynomial,
+        transform_algebraic_root_rational_image as rational,
+    };
+    let source = support::root(&[-2, 0, 0, 0, 0, 0, 1], Real::one(), Real::from(2));
+    let square = ints(&[0, 0, 1]);
+    let one = ints(&[1]);
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let prepared =
+            AlgebraicRootRationalMap::new(&source.polynomial_coefficients, &square, &one, policy);
+        let check = |comparisons, scales| {
+            let trace = dispatch_trace::take_trace();
+            assert_eq!(
+                trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                comparisons
+            );
+            assert_eq!(
+                trace.path_count("rational", "common-scale", "primitive-bigint-ratio"),
+                scales
+            );
+        };
+        for (row, comparisons, scales) in [
+            (&square, 12, 11),
+            (&ints(&[3, -1]), 8, 1),
+            // Debug builds also validate the canonical linear witness.
+            (
+                &ints(&[1, 0, 0, 0, 0, 0, 1]),
+                if cfg!(debug_assertions) { 7 } else { 2 },
+                0,
+            ),
+            (&ints(&[1, -2, 1]), 10, 4),
+        ] {
+            dispatch_trace::reset();
+            assert!(
+                dispatch_trace::with_recording(|| polynomial(&source, row, policy))
+                    .representation
+                    .is_some()
+            );
+            check(comparisons, scales);
+        }
+        for (denominator, comparisons, scales) in [(&one, 18, 17), (&ints(&[1, 1]), 16, 8)] {
+            dispatch_trace::reset();
+            assert!(
+                dispatch_trace::with_recording(|| rational(&source, &square, denominator, policy))
+                    .representation
+                    .is_some()
+            );
+            check(comparisons, scales);
+        }
+        assert!(prepared.transform(&source).representation.is_some());
+        dispatch_trace::reset();
+        assert!(
+            dispatch_trace::with_recording(|| prepared.transform(&source))
+                .representation
+                .is_some()
+        );
+        check(18, 14);
+        dispatch_trace::reset();
+        assert!(
+            dispatch_trace::with_recording(|| arithmetic(
+                &source,
+                Some(&source),
+                AlgebraicRootArithmeticOp::Multiply,
+                policy
+            ))
+            .result_representation
+            .is_some()
+        );
+        check(12, 11);
+    }
+}

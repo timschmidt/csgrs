@@ -2,6 +2,11 @@
 
 ## [0.4.0] - Unreleased
 
+- Handle `AlgebraicRootPolynomialImageStatus::StorageUnavailable` in
+  exhaustive matches. Polynomial and rational images and shared-root
+  arithmetic propagate refused selection rows. If a report cannot
+  copy its map, its coefficient fields are empty and it carries no
+  final representation.
 - `root_isolation::prove_one_owned_root`, `square_free_for_proof`
   and `represented_root::refine_source_bounds` expose refused proof
   rows to callers. Bernstein counting and subdivision report unavailable

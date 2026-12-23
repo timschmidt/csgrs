@@ -2276,6 +2276,13 @@ fn arithmetic_with_same_representation(
             transform.representation,
             transform.message,
         ),
+        AlgebraicRootPolynomialImageStatus::StorageUnavailable => algebraic_arithmetic_report(
+            operation,
+            AlgebraicRootArithmeticStatus::StorageUnavailable,
+            None,
+            None,
+            transform.message,
+        ),
         AlgebraicRootPolynomialImageStatus::BudgetExhausted => algebraic_arithmetic_report(
             operation,
             AlgebraicRootArithmeticStatus::BudgetExhausted,

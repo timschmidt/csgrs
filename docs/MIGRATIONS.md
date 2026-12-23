@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Selected images and cubic rays (2026-12-23)
+
+Update exhaustive status matches in Hypersolve 0.4.0 and Hyperpath 0.3.0.
+
+- Handle `AlgebraicRootPolynomialImageStatus::StorageUnavailable` when
+  a checked row cannot be reserved. Polynomial and rational image reports
+  carry no final representation on refusal. If copying the supplied map
+  failed, use the caller's coefficients because the report fields are empty.
+- Handle `CurveArrangementLoopRoleBlocker::BudgetExhausted` when a
+  cubic ray image needs more work than the active budget allows. A refused
+  image allocation now reaches the existing `StorageUnavailable` blocker.
+  Either outcome leaves containment unresolved. Retry with sufficient
+  resources before using the crossing count.
+
 ## Hypersolve independent axes (2026-12-23)
 
 Hypersolve 0.4.0 deprecates
