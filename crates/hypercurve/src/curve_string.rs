@@ -485,7 +485,8 @@ impl CurveString2 {
     /// Each merged run becomes a new line between its outer vertices. The
     /// result carries no mapping to the removed junctions. Arcs and collinear
     /// reversals interrupt a run. Unresolved collinearity or direction
-    /// blocks the merge.
+    /// blocks the merge. A refused output buffer blocks construction
+    /// with [`UncertaintyReason::StorageUnavailable`].
     pub fn merge_adjacent_collinear_lines(&self) -> crate::ExactCurveResult<CurveString2> {
         self.merge_adjacent_collinear_lines_with_policy(&crate::policy::principal_context())
             .map_err(|cause| {
@@ -505,7 +506,7 @@ impl CurveString2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<CurveString2>> {
         crate::policy::classify_result_with_work(|| {
-            let mut merged_segments = Vec::with_capacity(self.len());
+            let mut merged_segments = decided!(crate::storage::workspace(self.len()), Ok);
             let mut current_segment = self
                 .segments
                 .first()
@@ -540,9 +541,11 @@ impl CurveString2 {
     /// coincidences with different segmentation remain intact for the
     /// arrangement pipeline. If every segment cancels, no empty `CurveString2`
     /// is materialized and the evidence carries an explicit boundary blocker.
+    /// A refused segment stack returns [`UncertaintyReason::StorageUnavailable`]
+    /// before examining the first pair.
     pub fn remove_adjacent_reversed_duplicates(&self) -> CurveResult<Classification<CurveString2>> {
         crate::policy::classify_result_with_work(|| {
-            let mut retained = Vec::with_capacity(self.len());
+            let mut retained = decided!(crate::storage::workspace(self.len()), Ok);
 
             for segment in self.segments.iter().cloned() {
                 if retained
@@ -2125,6 +2128,108 @@ mod line_trim_provenance_tests {
     /// Build a directed segment from two distinct integer vertices.
     fn line(a: Point2, b: Point2) -> Segment2 {
         Segment2::Line(LineSeg2::try_new(a, b).unwrap())
+    }
+
+    /// The same two edges fuse in an open run and across a contour
+    /// seam. Check both collinearity decisions, the four turns and
+    /// the cancellation of a separate return under each policy.
+    #[cfg(feature = "dispatch-trace")]
+    #[test]
+    fn line_run_dispatch() {
+        use crate::test_support::point as p;
+        use crate::{Contour2, FillRule, PredicatePolicy, evaluate_under};
+        use hyperreal::dispatch_trace;
+
+        let first = line(p(0, 0), p(1, 0));
+        let second = line(p(1, 0), p(2, 0));
+        let open = CurveString2::try_new(vec![first.clone(), second.clone()]).unwrap();
+        let ring = Contour2::new_unchecked(
+            CurveString2::try_new(vec![
+                second.clone(),
+                line(p(2, 0), p(2, 1)),
+                line(p(2, 1), p(0, 1)),
+                line(p(0, 1), p(0, 0)),
+                first.clone(),
+            ])
+            .unwrap(),
+            FillRule::EvenOdd,
+        );
+        let back =
+            CurveString2::try_new(vec![first.clone(), second, line(p(2, 0), p(1, 0))]).unwrap();
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            dispatch_trace::reset();
+            let (straight, closed) = dispatch_trace::with_recording(|| {
+                evaluate_under(policy, || {
+                    (
+                        open.merge_adjacent_collinear_lines().unwrap(),
+                        ring.merge_adjacent_collinear_lines().unwrap(),
+                    )
+                })
+                .certified()
+                .unwrap()
+            });
+            let trace = dispatch_trace::take_trace();
+            assert_eq!(
+                trace.path_count("hyperlimit", "orient2d", "exact-word-rational-det2-filter"),
+                2
+            );
+            assert_eq!(
+                trace.path_count("hyperlimit", "orient2d", "certified-real-det2-filter"),
+                4
+            );
+            assert_eq!(straight.segments(), &[line(p(0, 0), p(2, 0))]);
+            assert_eq!(closed.len(), 4);
+            assert_eq!(closed.segments()[0], straight.segments()[0]);
+
+            dispatch_trace::reset();
+            let retained = dispatch_trace::with_recording(|| {
+                evaluate_under(policy, || {
+                    back.remove_adjacent_reversed_duplicates().unwrap()
+                })
+                .certified()
+                .unwrap()
+            });
+            let trace = dispatch_trace::take_trace();
+            assert_eq!(
+                trace.path_count("rational", "product_sum", "dyadic-word-accumulator"),
+                1
+            );
+            assert_eq!(
+                retained,
+                Classification::Decided(CurveString2::try_new(vec![first.clone()]).unwrap())
+            );
+        }
+    }
+
+    /// A collinear return interrupts a merge. Only an exact adjacent
+    /// reverse cancels a segment. Both operations must propagate a
+    /// refused output table and retain the original operands for retry.
+    #[test]
+    fn string_merge_storage_retry() {
+        use crate::test_support::point as p;
+        let edge = |a, b| line(p(a, 0), p(b, 0));
+        let input = CurveString2::try_new(vec![edge(0, 1), edge(1, 2), edge(2, 0)]).unwrap();
+        let run = || input.merge_adjacent_collinear_lines();
+        assert!(matches!(
+            crate::storage::with_refused_workspace(3, 0, run),
+            Err(crate::ExactCurveError::Blocked(b)) if b.reason() == UncertaintyReason::StorageUnavailable
+                    && b.operation() == crate::CurveOperation2::Construction
+        ));
+        let merged = run().unwrap();
+        assert_eq!(merged.segments(), &[edge(0, 2), edge(2, 0)]);
+        let cancel = || merged.remove_adjacent_reversed_duplicates().unwrap();
+        assert_eq!(
+            crate::storage::with_refused_workspace(2, 0, cancel),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        assert_eq!(
+            cancel(),
+            Classification::Uncertain(UncertaintyReason::Boundary)
+        );
+        assert_eq!(
+            input.remove_adjacent_reversed_duplicates().unwrap(),
+            Classification::Decided(input)
+        );
     }
 
     /// Retain the complete unit circle between two partial lines. The

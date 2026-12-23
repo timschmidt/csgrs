@@ -356,7 +356,10 @@ impl Contour2 {
     /// wraparound adjacency as well as interior adjacencies, preserves corners,
     /// arcs and collinear reversals. A merged line runs between the outer
     /// endpoints of its source segments. If any line-line support or direction
-    /// predicate is unresolved, no contour is materialized.
+    /// predicate is unresolved, no contour is materialized. The result
+    /// has a new contour identity and retains the fill rule. A refusal of
+    /// either the adjacency table or the output segments blocks construction
+    /// with [`UncertaintyReason::StorageUnavailable`].
     pub fn merge_adjacent_collinear_lines(&self) -> crate::ExactCurveResult<Contour2> {
         self.merge_adjacent_collinear_lines_with_policy(&crate::policy::principal_context())
             .map_err(|cause| {
@@ -377,8 +380,9 @@ impl Contour2 {
     ) -> CurveResult<Classification<Contour2>> {
         self.validate_connections(policy)?;
         let source_segment_count = self.segments().len();
-        let mut adjacency = Vec::with_capacity(source_segment_count);
+        let mut adjacency = decided!(crate::storage::workspace(source_segment_count), Ok);
         let mut break_index = None;
+        let mut runs = 0;
         for index in 0..source_segment_count {
             let next_index = (index + 1) % source_segment_count;
             match merge_adjacent_line_segments(
@@ -392,6 +396,7 @@ impl Contour2 {
                 Classification::Decided(None) => {
                     adjacency.push(false);
                     break_index = Some(index);
+                    runs += 1;
                 }
                 Classification::Uncertain(reason) => {
                     return Ok(Classification::Uncertain(reason));
@@ -404,7 +409,9 @@ impl Contour2 {
         };
 
         let start_index = (break_index + 1) % source_segment_count;
-        let mut output_segments = Vec::with_capacity(source_segment_count);
+        // Each nonmergeable junction ends one run, including the final
+        // junction just before start_index. Retain one segment per run.
+        let mut output_segments = decided!(crate::storage::workspace(runs), Ok);
         let mut run_start_index = start_index;
         let mut current_index = start_index;
         loop {
@@ -1775,6 +1782,50 @@ mod tests {
             Some(Real::from(4) * Real::pi())
         );
         assert!(cold.signed_area_cache.get().is_some());
+    }
+
+    /// The first and last edges form one side of a square. Refuse the
+    /// five junctions and the four retained edges independently. Retrying
+    /// must restore the oriented side across the seam and the fill rule.
+    #[test]
+    fn contour_merge_storage_retry() {
+        let points = [
+            point(1, 0),
+            point(2, 0),
+            point(2, 2),
+            point(0, 2),
+            point(0, 0),
+        ];
+        let segments = (0..points.len())
+            .map(|i| {
+                Segment2::Line(
+                    LineSeg2::try_new(points[i].clone(), points[(i + 1) % points.len()].clone())
+                        .unwrap(),
+                )
+            })
+            .collect();
+        let input =
+            Contour2::new_unchecked(CurveString2::try_new(segments).unwrap(), FillRule::EvenOdd);
+        let run = || input.merge_adjacent_collinear_lines();
+        for slots in [5, 4] {
+            assert!(matches!(
+                crate::storage::with_refused_workspace(slots, 0, run),
+                Err(crate::ExactCurveError::Blocked(b)) if b.reason() == UncertaintyReason::StorageUnavailable
+                        && b.operation() == crate::CurveOperation2::Construction
+            ));
+            let merged = run().unwrap();
+            assert_eq!(merged.len(), 4);
+            assert_eq!(merged.segments()[0].start(), &point(0, 0));
+            assert_eq!(merged.segments()[0].end(), &point(2, 0));
+            assert_eq!(merged.signed_area().unwrap(), Some(Real::from(4)));
+            assert_eq!(merged.fill_rule(), FillRule::EvenOdd);
+            assert_eq!(input.len(), 5);
+            assert!(
+                !input
+                    .source_identity()
+                    .same_source(&merged.source_identity())
+            );
+        }
     }
 
     /// Check cache identity across clones before and after computing the square area.

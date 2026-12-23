@@ -14,6 +14,41 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Collinear run storage (23 December 2026)
+
+Keep the [checked open and cyclic run tables](rustdoc-audit.md#collinear-run-storage-23-december-2026).
+The cyclic buffer now has one slot per surviving run. All ten
+case and policy combinations reproduced the expected segments,
+certification and complete dispatch traces. The 30 paired allocation
+samples agreed on calls. For the five-edge and 259-edge contours,
+requested, peak and retained bytes each fell by 48 and 12,240
+respectively. Both outputs keep four directed sides. Open runs
+and reverse cancellation had unchanged allocation measurements.
+
+On CPU 13 over 20 alternating pairs, sums of per-policy median
+times rose by 0.26–0.67% for open and cyclic merging and 1.62%
+for reverse cancellation. The linked allocation probe lost 260
+bytes of GNU text. In the root `successive_operations` extruded L
+profile chain, two runs per build agreed on geometry summaries,
+allocator calls and rounded memory. The six certified steps totaled
+21.7 and 21.3 ms before, 21.5 and 21.3 ms after. Linked benchmark
+text fell by 11,272 bytes. These are development binaries.
+
+Relative to `f65271fda`, combining both changes reproduced all
+14 HyperBREP archive, volume, certainty and trace results. A split
+requested 848 fewer bytes and touching or overlapping unions each
+requested 816 fewer bytes. Of these savings, 768 bytes per case
+came after the preceding HyperBREP change. No other case changed
+its requested bytes relative to that change.
+
+With most other work complete, 20 alternating pairs on CPU 19
+gave combined increases of 0.97% for split, 1.09% for touching,
+0.13% for a gap, 1.49% for overlap, 0.97% for cylinder, 0.86%
+for cone and 0.20% for prism. The earlier run during other checks
+ranged from −0.02% to +1.70%. These paired timings do not isolate
+the cost of the planar changes. Recheck both the open stack and
+the sweep callers when the solver storage paths change.
+
 ### Clipped sweep storage (23 December 2026)
 
 Keep the [checked section and component storage](rustdoc-audit.md#clipped-sweep-storage-23-december-2026).

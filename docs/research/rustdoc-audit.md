@@ -57518,6 +57518,63 @@ Local evidence branch `rustdoc-clipped-sweep-storage-20261223` at
 `f97fd4bcfed506e154265c9b3fae869ecf5e24d6` retains `docs/evidence/2026-12-23-clipped-sweep-storage`
 (201 files, 730,857 bytes, digest `5990e9b10cc69d49b57f3b7ced41b8b5cccc0ace733a545790d81dd9be585c0f`).
 
+## Collinear run storage (23 December 2026)
+
+**Scope.** P4–P6, P10, P14–P20 and P35–P37, admission §7.
+Reviewed the public and policy-specific line merges in
+`crates/hypercurve/src/curve_string.rs` and
+`crates/hypercurve/src/contour.rs`, the reverse-pair stack, their
+tests, the workspace helper and the HyperBREP section comparison.
+
+**Contract.** On the parent the merge routines bypassed the
+reservation hook for output segments and cyclic junctions.
+An open merge reserves one slot per source segment. A cyclic
+merge first validates connectivity.
+Each junction that cannot merge ends exactly one run. Count these
+junctions in the existing traversal, reserve that many segments
+and begin just after the last break. An unbroken cycle still
+blocks with `Boundary`. The new contour has separate identity
+and preserves the fill rule. Either merge reports unavailable
+workspace as `ExactCurveError::Blocked` for construction.
+HyperBREP keeps the planar cause in `GeometryError::PlanarCurve`.
+
+Exact adjacent reversals cancel on a checked stack. The returned
+classification distinguishes unavailable stack storage from complete
+cancellation (`Boundary`). Neither consumes the input. Cache handles
+still use infallible `Arc` allocation. These checks give no total
+memory or work bound.
+
+**Acceptance.** Retry the split side of a square across index zero
+after separate refusals of five junctions and four retained sides.
+Check its direction, area, fill and identity. A collinear return
+remains distinct until its exact reverse is adjacent. A separate test
+pins orientation and cancellation dispatch counts under both policies.
+An independent harness generated 81 subdivisions of a square with
+one to three spans on each side. All 5,184 choices of subdivision,
+seam, traversal, fill rule and policy recovered the four expected
+directed sides, fill rule and signed area on both revisions.
+See the [cost record](feature-tradeoffs.md#collinear-run-storage-23-december-2026).
+
+**Validation.** Hypercurve passed 19 selected all-feature library
+tests natively and on WASI, 18 without defaults and 98 integration
+tests. HyperBREP passed all 753 debug unit tests and 24 tests across
+the two complete sweep integration suites. All-feature Hypercurve
+library and test Clippy, workspace formatting and diff checks passed.
+Full workflows were waived.
+
+Public and private Hypercurve docs with all features and without
+defaults passed warning and link checks. Rendered pages retained the
+refusal contracts. The hidden-inclusive test build checked 3,464
+fields and covered the source tree. All 3,098 expanded tests had
+prose. The companion covered 110 bare compiler-generated `Eq`
+assertions among 1,784 derived appearances. The inventory counted
+143 directly documented items in the string file and 119 in the
+contour file. Semantic review here covers the selected paths.
+
+Local evidence branch `rustdoc-collinear-run-storage-20261223` at
+`6f91bae4cd72b0f47ba1bd0124f24e0a1a76068f` retains `docs/evidence/2026-12-23-collinear-run-storage`
+(84 files, 424,609 bytes, digest `25ad864d861b6f1bb3483b24ca7b03f6b6c48d230dd4f060b4a7809c99a2e6a0`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
