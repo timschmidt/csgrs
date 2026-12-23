@@ -55312,6 +55312,99 @@ Local evidence branch `rustdoc-revolution-sheet-storage-20261222` at
 `112e8b9bfb6e86f2a1283117228a927df10acf28` retains `docs/evidence/2026-12-22-revolution-sheet-storage`
 (130 files, 4,996,247 bytes, digest `f42d3456be67addb3fa3dfc9392eb7d8c15c74f2cc16b24b4a12f78bfee8747a`).
 
+## Selected root proposals (22 December 2026)
+
+**Scope and reproduction.** Reviewed the scalar recovery code formerly
+in `crates/hyperbrep/src/geometry/tensor_image.rs`, now in
+`crates/hyperbrep/src/geometry/root_candidates.rs`, and the tests
+beside it. Checked the geometry module binding, the tensor and planar
+point consumers, iso-line recognition in `geometry/plane_tensor.rs`,
+radial turns in `geometry/curve_revolution.rs` and the conic contact
+route in `geometry/curve_curve.rs`. P1, P4–P6, P8–P11, P15–P20,
+P30 and P35–P37 apply. On `bcb48cade` three tests missed expected
+storage checks. A fourth reproduced a comparison error being discarded.
+The internal scan accepted a later equal candidate even after
+`InvalidParameterDomain`. This last witness injects the outcome
+at the comparison boundary.
+
+**Selection.** A proposal can supply a represented scalar only after
+proved equality in the selected chart. For a conic numerator, apply
+the source span map before comparing and keep the selected parameter
+if the point already has coordinates. The first mismatch, unsupported
+intersection or inconclusive comparison permits another witness.
+Invalid input, a proved boundary failure, work refusal or storage
+failure stops the scan. Earlier tests for undecided Cardano forms,
+unsupported comparisons, cancellation and exhausted work remain.
+The private tensor helper is now `certified_source_uv` because the
+accepted coordinates include irrational radicals. Public signatures
+and native records are unchanged.
+
+**Search limits.** The shared module borrows the ascending power
+coefficients. It advances over proved zero constants, then deflates
+rational roots. It checks each local table before publishing a
+candidate list. Quadratic factors above degree four still require
+bounded signed divisor interpolation and exact division. Direct
+checked integer conversion replaces decimal formatting and parsing.
+Iterating on the quotient removes the recursive chain. Cubic and
+quartic normalization and shifts use fixed arrays. The solver's exact
+division, rational root search, specialization and scalar operations
+still allocate separately. The
+[search bounds](../../crates/hyperbrep/docs/SUPPORT_MATRIX.md#selected-root-proposals)
+limit which values can be recovered. An empty candidate list cannot
+exclude actual contacts.
+
+**Witnesses.**
+
+- For x²(x−1)²(x²−2), refusal during the final append cannot expose
+  just 0, 1, 1. A retry returns that prefix followed by −√2 and √2.
+  The degree-seven product (x²−2)(x²−3)(x³−2) checks both factor
+  searches, signed divisor storage and the final cube root. The
+  Ferrari test also refuses both pairs and their combination.
+- At (1/4, 1/2) on y²=x, refused specialization candidates cannot
+  become a missing scalar view. For the quarter span polynomial
+  −5t⁴+118t²−5, the independently isolated contact equals the
+  positive square root of (59−24√6)/5. Mapping the selected root
+  to 1+2t checks the nonunit span and successful retry.
+- The public circle and quadratic recovered both seam visits and
+  the contact satisfying t³=32/125. The ellipse and circle recovered
+  the four sign combinations with x²=27/8 and y²=5/8. Both spatial
+  parameters reproduced each quartic contact. The folded line and
+  recovered cubic face queries retained exact paths, planar reuse
+  and byte-identical native records after replay.
+
+**Checks.** Both policies gave the same complete public dispatch
+traces as the parent. The root tests pin 14, 1,123 and 10 rational
+comparisons and 2, 198 and 0 structural sign decisions respectively
+for the repeated factors, degree-seven product and Ferrari split.
+An initial comparison of differently warmed suites found different
+rational reuse counts on the degree-seven input. Isolated processes
+and runs after identical warmups each matched all six full traces.
+No claim of cache independence follows.
+
+The allocator probe reproduced 118 parent aborts on direct conic
+candidate requests. Removing temporary arrays left 20 refusals,
+all returning numeric exhaustion with a successful exact retry.
+See [cost and stack measurements](feature-tradeoffs.md#selected-root-proposals-22-december-2026).
+Passed 705 library tests, 25 face and budget tests, nine doctests
+and 192 release cases across 13 integration targets. Focused tests
+passed on the full host and WASI builds (23 each) and the minimal
+host build (22). All-feature library and test Clippy and workspace
+formatting passed. Full workflows were waived.
+
+Public and private Rustdoc passed with all features and without
+defaults. Checked rendered contracts and links, the 705 expanded
+test registrations, 1,640 fields, 1,207 private and 404 public
+derived methods and the supplement for 61 hidden Eq methods.
+The affected files contain 975 literal declarations and 46 module
+references. The repository has 99,469 literal declarations among
+101,223 parsed items and all 1,248 block locals have prose. The other
+items are 1,751 references to 1,445 documented module files and three
+README inclusions. The semantic audit continues.
+
+Local evidence branch `rustdoc-selected-root-proposals-20261222` at
+`a4be72882819ee147e2f919b116239e816b53c6f` retains `docs/evidence/2026-12-22-selected-root-proposals`
+(120 files, 3,896,589 bytes, digest `dbcf6ff112cbfab2b091ff715621f92d5fc3b7c1c086ce144514fb2212ad90f2`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -55364,9 +55457,13 @@ Follow storage in sweep sections and prism profile reconstruction.
 Check the bivariate arithmetic and isolated crossing buffers used by
 tensor graph height queries. Locate the source of the measured
 tensor slowdown on default builds, especially the clipped ramp.
-Check the shared exact and radical root candidate buffers in
-`geometry/tensor_image.rs`, their tensor and planar consumers and
-the meridian and projection copies in `geometry.rs`. Check loop roles
+Check `TensorCurve3::transformed` for nested control and weight
+copies. In `TensorCurve3::parameters_of`, review the three pullback
+tables, inverse parameter staging and handling of shared components
+alongside additional blockers. Check the shared solver allocations
+beneath univariate division, rational root search and bivariate
+specialization. Review the meridian and projection copies in
+`geometry.rs`. Check loop roles
 and fill tables in `project_face_region_to_plane`. Follow the sheet
 union through Hypercurve split topology, vertex merging and retained
 fragment assembly, including growth after successful carrier preparation.

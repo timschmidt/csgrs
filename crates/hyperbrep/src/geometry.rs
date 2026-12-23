@@ -56,6 +56,9 @@ mod plane_tensor;
 mod planes;
 mod point;
 mod rational_span;
+mod root_candidates;
+/// Recover scalar coordinates only after certifying the candidates against the selected point.
+pub(crate) use root_candidates::certified_scalar_point;
 mod rotation;
 #[cfg(test)]
 mod selected_pcurves;
@@ -73,8 +76,6 @@ pub(crate) use tensor_graph::polynomial_graph_piece;
 pub(crate) use tensor_graph::source_circular_arc;
 mod tensor_image;
 mod tensor_image_location;
-/// Recover scalar coordinates only after certifying the candidates against the selected point.
-pub(crate) use tensor_image::certified_scalar_point;
 mod torus_atlas;
 mod transform;
 mod translation;

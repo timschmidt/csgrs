@@ -141,7 +141,10 @@ fn recover_radial_turn(
                 // A zero of the numerator can be an axis crossing.
                 // Denominator zeros are outside the positive-weight chart.
                 if axis && gcd.len() <= 3 {
-                    append_geometry(&mut candidates, tensor_image::exact_root_candidates(gcd)?)?;
+                    append_geometry(
+                        &mut candidates,
+                        root_candidates::exact_root_candidates(&gcd)?,
+                    )?;
                 }
                 residual = quotient;
             }
@@ -156,11 +159,11 @@ fn recover_radial_turn(
     if residual.len() <= 3 {
         append_geometry(
             &mut candidates,
-            tensor_image::exact_root_candidates(residual)?,
+            root_candidates::exact_root_candidates(&residual)?,
         )?;
     }
     let selected = Parameter::from_bezier(hypercurve::BezierParameter2::Algebraic(root));
-    tensor_image::first_proved_equal(candidates, |value| {
+    root_candidates::first_proved_equal(candidates, |value| {
         selected.compare(&Parameter::from_real(value.clone()))
     })?
     .ok_or(GeometryError::UnrepresentableParameter)

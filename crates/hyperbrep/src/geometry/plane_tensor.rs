@@ -1043,7 +1043,9 @@ pub(super) struct IsoLineChart {
 
 /// Recognizes native unit vertical lines and constant-ordinate polynomial
 /// branches, including axis-aligned similarities and axis exchange. Rational
-/// maps and non-axis-aligned images retain their existing refusal.
+/// maps and non-axis-aligned images decline this proof. For a polynomial
+/// branch the mapped constant must match the selected coordinate exactly.
+/// Invalid comparisons and refused candidate storage propagate.
 pub(super) fn iso_line_with_range(
     uv: &Curve2,
     whole: bool,
@@ -1142,8 +1144,8 @@ pub(super) fn iso_line_with_range(
         selected_axis.1,
         Real::zero(),
     );
-    let Some(base_constant) = super::tensor_image::first_proved_equal(
-        super::tensor_image::exact_root_candidates(equation.coefficients[0].clone())?,
+    let Some(base_constant) = super::root_candidates::first_proved_equal(
+        super::root_candidates::exact_root_candidates(&equation.coefficients[0])?,
         |candidate| Ok(selected.compare_to_real(&(constant_scale * candidate + constant_offset))?),
     )?
     else {

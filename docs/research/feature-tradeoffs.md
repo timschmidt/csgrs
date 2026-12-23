@@ -14,6 +14,61 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Selected root proposals (22 December 2026)
+
+**Keep the shared search and checked storage.** Invalid comparisons
+now stop [scalar recovery](rustdoc-audit.md#selected-root-proposals-22-december-2026).
+The two conic queries went from 118 direct candidate allocations
+that aborted on refusal to 20 that returned exhaustion and allowed
+retry. These counts cover the selected allocation sites only.
+
+Both policies gave the same heap measurements. The last two columns
+give unchanged live byte increases relative to query entry, at the
+peak and with the completed result retained.
+
+| Query | Requests | Cumulative requested bytes | Peak | Retained |
+| --- | ---: | ---: | ---: | ---: |
+| Folded line | 8,841 | 926,707 | 80,817 | 6,144 |
+| Cubic face | 223,323 → 223,317 | 13,926,454 → 13,925,494 | 277,144 | 76,432 |
+| Cube-root contact | 3,465 → 3,460 | 205,171 → 204,211 | 42,803 | 22,544 |
+| Quartic contacts | 51,111 → 51,067 | 3,030,876 → 3,021,084 | 67,987 | 35,168 |
+
+An early build added 16 stack bytes for the cube-root contact.
+Keeping the conic recovery call separate removed that increase.
+On Linux x86-64 the first public queries used 40,988 → 40,924
+bytes for the cube root and 47,400 → 47,320 for the quartic.
+The line and cubic stayed at 47,868 and 54,776. Three runs per
+policy measured changed bytes on a 2 MiB worker stack, excluding
+construction, assertions and result drop. These observations do
+not bound other inputs or builds.
+
+After compilation, 14 alternating release process pairs on CPU 18
+each timed four warm face queries or twelve warm conic queries
+including the output kind or count check and drop. Both clients
+linked dispatch support. Values are median milliseconds per query.
+
+| Query and policy | Without allocator probe | With allocator probe |
+| --- | ---: | ---: |
+| Line STRICT | 3.596 → 3.608 | 3.457 → 3.457 |
+| Line APPROXIMATE_512 | 3.267 → 3.270 | 3.465 → 3.465 |
+| Cubic face STRICT | 37.240 → 37.475 | 42.272 → 42.000 |
+| Cubic face APPROXIMATE_512 | 37.284 → 37.640 | 42.265 → 41.928 |
+| Cube root STRICT | 0.766 → 0.751 | 0.731 → 0.729 |
+| Cube root APPROXIMATE_512 | 0.723 → 0.708 | 0.731 → 0.729 |
+| Quartic STRICT | 9.367 → 8.852 | 10.113 → 10.132 |
+| Quartic APPROXIMATE_512 | 8.930 → 8.812 | 10.138 → 10.122 |
+
+With the system allocator, the conic medians fell and the cubic
+face medians rose by 0.6% and 1.1%. With the probe, both cubic medians
+fell and the quartic changes were mixed. The results do not
+establish a general speedup.
+
+The development face and conic clients grew by
+11,688 and 19,772 text bytes respectively, or 12,248 and 20,476
+bytes across text, data and BSS. With the allocator probe, text
+grew by 11,624 and 19,788 bytes and totals by 8,152 and 20,492.
+Shipped image sizes were outside this measurement.
+
 ### Revolution sheet storage (22 December 2026)
 
 **Keep the checked preparation and shared carrier table.** The

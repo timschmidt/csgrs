@@ -6719,6 +6719,27 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#revolution-sheet-storage-22-december-2026",
       "limits": "Shared root solvers, scalar arithmetic, later arrangement stages and nested curve allocations have separate storage requirements."
+    },
+    {
+      "id": "selected-root-proposals",
+      "source_base_revision": "bcb48cade",
+      "properties": ["P1", "P4", "P6", "P8", "P9", "P10", "P11", "P15", "P16", "P17", "P18", "P19", "P20", "P30", "P35", "P36", "P37"],
+      "change": "Share represented root proposals between conic, plane, tensor and revolution queries. Check local storage, iterate over confirmed quadratic factors and stop on invalid comparisons.",
+      "source": "../src/geometry/root_candidates.rs",
+      "regressions": [
+        "root_proposal_storage_retry",
+        "quadratic_search_storage_retry",
+        "scalar_point_candidate_storage_retry",
+        "invalid_candidate_comparison_stops_the_scan",
+        "root_proposal_dispatch",
+        "conic_candidate_storage_retry",
+        "ferrari_split_roots_are_exact",
+        "conic_pairs_meet_at_quartic_root_contacts",
+        "circles_meet_rational_curves_at_cube_root_contacts",
+        "recovered_sheet_storage_retry"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#selected-root-proposals-22-december-2026",
+      "limits": "The bounded factor search can miss real roots. Selection requires an independent exact comparison. Storage checks exclude solver internals and scalar allocations."
     }
   ],
   "work_packages": [

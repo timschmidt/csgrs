@@ -98,8 +98,11 @@ impl Curve3 {
     /// requires new planar controls, weights and any spline knots. A
     /// refused reservation for these arrays returns `Numeric(Exhausted)`
     /// before reporting contacts. The same applies to contact and overlap
-    /// buffers. Quadratic roots stay inline until clipping. Scalar operations,
-    /// shared correspondence records and planar constructors allocate separately.
+    /// buffers and radical candidates for selected conic contacts.
+    /// An invalid candidate comparison stops the query. Direct line–conic
+    /// and circle–circle quadratic roots stay inline until clipping.
+    /// Scalar operations, solver tables, shared correspondence records
+    /// and planar constructors allocate separately.
     pub fn intersect_curve(&self, other: &Self) -> GeometryResult<CurveCurveIntersection> {
         crate::context::strict(|| {
             match (self.line_endpoints(), other.line_endpoints()) {
@@ -1297,19 +1300,7 @@ fn intersect_conic_rational(
                 let Some((numerator, start, length)) = &source else {
                     return Err(GeometryError::UnsupportedIntersection);
                 };
-                let certified = tensor_image::first_proved_equal(
-                    bernstein_root_candidates(numerator)?,
-                    |local| {
-                        Parameter::from_real(local.clone())
-                            .affine_image(length, start)?
-                            .compare(&parameter)
-                    },
-                )?
-                .map(|local| Parameter::from_real(local).affine_image(length, start))
-                .transpose()?;
-                let Some(certified) = certified else {
-                    return Err(GeometryError::UnsupportedIntersection);
-                };
+                let certified = certify_conic_parameter(numerator, start, length, &parameter)?;
                 point = curve.point_at(&certified)?;
                 parameter = certified;
             }
@@ -1426,17 +1417,90 @@ fn intersect_conic_pair(
     })
 }
 
+/// Certify a scalar view of one selected conic contact. Map each local
+/// proposal into the source span before comparison. Failure to match
+/// leaves the contact unsupported. Propagate invalid inputs and resource
+/// refusals. Keep the recovery workspace off the ordinary contact path.
+#[inline(never)]
+fn certify_conic_parameter(
+    numerator: &[Real],
+    start: &Real,
+    length: &Real,
+    selected: &Parameter,
+) -> GeometryResult<Parameter> {
+    let local =
+        root_candidates::first_proved_equal(bernstein_root_candidates(numerator)?, |local| {
+            Parameter::from_real(local.clone())
+                .affine_image(length, start)?
+                .compare(selected)
+        })?
+        .ok_or(GeometryError::UnsupportedIntersection)?;
+    Parameter::from_real(local).affine_image(length, start)
+}
+
 /// Propose represented local parameters for a conic contact numerator. The
 /// caller must prove equality with the selected contact before using a candidate.
 fn bernstein_root_candidates(numerator: &[Real]) -> GeometryResult<Vec<Real>> {
     let polynomial = hypersolve::curve_substitution::bernstein_scalar_power_basis(numerator);
-    tensor_image::exact_root_candidates(polynomial)
+    root_candidates::exact_root_candidates(&polynomial)
 }
 
 #[cfg(test)]
 /// Contact ordering at the boundary between certified incidence and publication.
 mod tests {
     use super::*;
+
+    /// The circle and ellipse contact polynomial −5t⁴+118t²−5 has
+    /// squared roots (59 ± 24√6)/5. Only the smaller positive root lies
+    /// on the quarter span. Refuse the quadratic and lifted root lists
+    /// separately, then compare against the isolated contact on [0,1].
+    #[test]
+    fn conic_candidate_storage_retry() {
+        let numerator = [
+            (-5).into(),
+            (-5).into(),
+            (Real::from(44) / Real::from(3)).unwrap(),
+            54.into(),
+            108.into(),
+        ];
+        let run = || bernstein_root_candidates(&numerator);
+        for skip in 0..2 {
+            assert_eq!(
+                crate::reservation::with_refused_reservation::<Real, _>(skip, run),
+                Err(GeometryError::Numeric(hyperreal::Problem::Exhausted))
+            );
+        }
+        let roots = run().unwrap();
+        assert_eq!(roots.len(), 4);
+        let selected = super::super::curve_implicit::roots(numerator.to_vec()).unwrap();
+        assert_eq!(selected.len(), 1);
+        let matched = root_candidates::first_proved_equal(roots, |root| {
+            selected[0].0.compare(&Parameter::from_real(root.clone()))
+        })
+        .unwrap()
+        .unwrap();
+        let expected = ((Real::from(59) - Real::from(24) * Real::from(6).sqrt().unwrap())
+            / Real::from(5))
+        .unwrap()
+        .sqrt()
+        .unwrap();
+        assert_eq!(order(&matched, &expected).unwrap(), Ordering::Equal);
+        // A nonunit span maps its local root to 1+2t before comparison.
+        let start = Real::one();
+        let length = Real::from(2);
+        let mapped = selected[0].0.affine_image(&length, &start).unwrap();
+        let certify = || certify_conic_parameter(&numerator, &start, &length, &mapped);
+        assert_eq!(
+            crate::reservation::with_refused_reservation::<Real, _>(1, certify).unwrap_err(),
+            GeometryError::Numeric(hyperreal::Problem::Exhausted)
+        );
+        let parameter = certify().unwrap();
+        assert_eq!(parameter.compare(&mapped).unwrap(), Ordering::Equal);
+        assert_eq!(
+            order(parameter.try_real().unwrap(), &(start + length * expected)).unwrap(),
+            Ordering::Equal
+        );
+    }
 
     /// Degree elevation of 72t - 18 preserves its single root at one quarter.
     #[test]

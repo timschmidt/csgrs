@@ -361,7 +361,7 @@ view. See the [selected-image admission](https://github.com/timschmidt/csgrs-evi
 | --- | --- | --- | --- | --- | --- |
 | Affine image | Source-supported exact point/derivative mapped by a certified invertible matrix | Conservative image of source bounds | Source query in inverse coordinates; original typed limitations | Source domain/restriction semantics | Exact source and matrix, archive 12 |
 | Planar image | Represented or retained selected point, including selected finite-domain endpoints; owner-supported represented-parameter derivatives (first order for analytic parallels) | Conservative lifted finite source or point bound | Plane membership plus exact source inverse query and chart filtering | Exact represented restriction / reversal; selected topology edge split | Exact for admitted pcurve sources, source charts and selected points/trims |
-| Tensor image | Represented or selected UV source point through the retained positive-weight rational Bézier tensor (joint rational surface image); first derivatives at represented UV points and tangents; higher orders and selected derivatives typed | Tensor control hull | Represented-point pullback census plus retained-query preimages for admitted native rational/spline and selected polynomial UV sources; complete planar projections supply all candidates, validated against all three spatial coordinates. Constant projections try another coordinate pair; whole constant images require three complete projection proofs. Shared continuous components or unavailable source inverses stay typed | Exact source restriction / reversal; topology edge split; scalar endpoints materialized when one UV coordinate is scalar or proved equal to a patch-boundary value or to an exact root candidate of the projection-event resultant Res(F, dF/d(other)), and the other is proved equal to a boundary value, a rational root (bounded exact search), a radical root of the remaining linear/quadratic factor, an exact radical root of a remaining cubic (pure cube root, or Cardano form when its comparison is decided) or quartic (shifted biquadratic, or Ferrari split with a rational resolvent root); a remaining factor of degree five or more contributes the radical roots of rational quadratic factors (bounded Kronecker search over divisors of its values at 0, 1 and -1, confirmed by exact division) and, recursively, of the quotient; undecided candidates certify nothing; open face splits on the tensor face, including radical endpoints; bridge cycles of restricted sections between the outer boundary and generated holes (`FaceRef::split_by_surface_curves`); open chains of sections between two outer-boundary points (`FaceRef::split_by_surface_curve_chain`) split the face through new junction vertices; closed chains of sections (`FaceRef::split_by_surface_curve_loop`) become an inner wire plus an enclosed face, oriented by exact area or, for implicit branches, by the exact signed ray crossings of a proposed interior grid point; whole-definition edge-image proof against a pcurve on an equal tensor or one with a proved unit-U reflection and exact source-chart reversal transport (selected endpoints need no scalar view) | Inline tensor controls and weights with the admitted pcurve source, archive 16 |
+| Tensor image | Represented or selected UV source point through the retained positive-weight rational Bézier tensor (joint rational surface image); first derivatives at represented UV points and tangents; higher orders and selected derivatives typed | Tensor control hull | Represented-point pullback census plus retained-query preimages for admitted native rational/spline and selected polynomial UV sources; complete planar projections supply all candidates, validated against all three spatial coordinates. Constant projections try another coordinate pair; whole constant images require three complete projection proofs. Shared continuous components or unavailable source inverses stay typed | Exact source restriction / reversal; topology edge split; [scalar endpoint recovery](#selected-root-proposals) when comparison with the selected UV point succeeds; open face splits on the tensor face, including radical endpoints; bridge cycles of restricted sections between the outer boundary and generated holes (`FaceRef::split_by_surface_curves`); open chains of sections between two outer-boundary points (`FaceRef::split_by_surface_curve_chain`) split the face through new junction vertices; closed chains of sections (`FaceRef::split_by_surface_curve_loop`) become an inner wire plus an enclosed face, oriented by exact area or, for implicit branches, by the exact signed ray crossings of a proposed interior grid point; whole-definition edge-image proof against a pcurve on an equal tensor or one with a proved unit-U reflection and exact source-chart reversal transport (selected endpoints need no scalar view) | Inline tensor controls and weights with the admitted pcurve source, archive 16 |
 | Translation of retained point | Authored parameter retains the original point; constant first derivative | Conservative union of endpoint bounds | Verified source shifts and endpoints for selected points, or a varying scalar coordinate checked in 3D | Exact reversal and authored-parameter split | Exact retained origin and authored displacement |
 | Rotation of retained point | Authored angle retains source. Positive-order derivatives require stored origin coordinates. | Conservative full-orbit enclosure | Certified endpoints including selected points. Interior visits require stored origin and query coordinates. | Exact reversal and authored-angle split | Exact origin, axis and angular chart |
 | Finite line | Exact, arbitrary positive derivative order | Exact | Certified | Exact | Exact |
@@ -513,6 +513,31 @@ derivatives without origin coordinates and general intersections remain open.
 Selected revolution patches prove complete boundary images and axis clearance.
 Global embedding and solid interior need separate proofs. See the
 [finite qualification](https://github.com/timschmidt/csgrs-evidence/blob/b20000e377626a41b6ff8e6f87aee2b20ebd7865/crates/hyperbrep/docs/evidence/2026-10-18-selected-revolution/README.md).
+
+### Selected root proposals
+
+For a selected polynomial endpoint on a tensor patch, first recover
+one UV coordinate. It may already have a scalar value, match 0 or 1,
+or match a root of the projection resultant of F and its derivative
+in the other coordinate. Substitute that value into F. Test the other
+coordinate against 0, 1 and roots of the specialized polynomial.
+
+The [shared search](../../../docs/research/rustdoc-audit.md#selected-root-proposals-22-december-2026)
+also serves planar lifts, iso-lines, conic contacts and radial turns.
+It tries proved zeros and bounded rational roots first. It can then
+propose linear and quadratic solutions, pure cube roots, real Cardano
+forms, shifted biquadratics and Ferrari splits with a rational resolvent
+root. Above degree four, it tries rational quadratic factors by
+interpolating signed divisors at 0, 1 and −1. The common denominator
+must fit within 10⁹, the scaled calculations within signed 128-bit
+arithmetic and each sample magnitude between 1 and 10⁶. Exact division
+must succeed before the search continues on the quotient.
+
+Only proved equality with the selected coordinate or parameter accepts
+a proposal. An undecided comparison can leave the scalar view unavailable.
+Missing proposals cannot exclude a contact. Invalid comparisons and
+refused candidate tables stop the query. Solver and scalar allocations
+have separate limits.
 
 ## Surface carriers
 
