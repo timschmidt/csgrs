@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Selected degree, identity and candidate-box proofs preserve refused
+  coefficient, derivative and face rows. Axis contacts and retained
+  line systems distinguish unavailable bivariate grids from unsupported
+  field constructions.
 - Selected projections stop on refused independent-axis storage
   before a norm can introduce extra multiplicity. A refused frame tensor
   stops the batch before field admission.

@@ -14,6 +14,61 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Tensor layout storage (23 December 2026)
+
+Keep the [checked tensor operations](rustdoc-audit.md#tensor-layout-storage-23-december-2026).
+Compared with `39798d60d` on x86-64 Linux. Thirteen direct probes
+used a 3 × 4 × 5 grid, a smaller coefficient grid, a ragged
+bivariate input and an independent variable. Two further probes
+checked the tagged diagonal and √2 → 2^(1/12) → √2. Under STRICT
+and APPROXIMATE_512 all 30 certified output and dispatch records
+matched the parent byte for byte.
+
+Block shifts and shared row-major strides removed repeated index
+vectors. In three runs per policy the four changed allocation
+profiles were as follows. Counts include allocation and
+reallocation requests. Peak bytes exclude prebuilt operands,
+allocator overhead and other process memory.
+
+| Probe | Allocations before → after | Requested bytes before → after | Peak live bytes before → after |
+| --- | ---: | ---: | ---: |
+| Positive shift | 4 → 2 | 5,112 → 5,064 | 5,112 → 5,064 |
+| Diagonal | 72 → 12 | 3,184 → 1,744 | 1,768 → 1,744 |
+| Affine | 216 → 36 | 7,840 → 3,520 | 2,968 → 2,920 |
+| Packing | 71 → 3 | 7,464 → 5,824 | 5,832 → 5,824 |
+
+Packing retained 5,792 instead of 5,808 bytes because the shape
+now reserves the final rank directly. All other retained byte
+counts matched. The two deeper chains had equal requested and
+peak bytes across three repetitions after a reference call.
+
+The first implementation increased the stack watermark by up to
+128 bytes. Keep the checked copy inline, pass the stride buffer
+into grid setup and separate input ownership from elimination.
+The last change removed a 32-byte increase in image recovery.
+Use fresh 2 MiB threads with a byte sentinel to 512 bytes below
+the wrapper stack pointer. Measurements include thread startup,
+the query and return. All readings were uncensored.
+
+The initial comparison (six runs per policy) flagged 120 extra
+bytes on the bivariate lift. With 72 runs per policy that difference reversed, both in
+the solver and under the policy wrapper. Across both samples the
+bivariate peaks matched at 6,984 and 7,240 bytes respectively.
+A separate 180 runs per revision on each isolated grid, lift and
+independent-axis operation matched throughout. Across all direct
+probes the largest observed peak fell from 8,200 to 8,184 bytes
+in the solver and from 8,456 to 8,440 under the wrapper.
+Image recovery and tagged projection matched at 17,880 and
+10,688 bytes in six runs per policy.
+
+In 50 alternating pinned pairs of 100 calls per case, the mean
+of the two policy medians fell by 12.8 to 34.0 percent across
+the four rows above. Other probes ranged from 4.1 percent lower
+to 1.8 percent higher. Builds were running concurrently. Both
+development probes shrank by 8,200 bytes in GNU size totals.
+These measurements cover the stated inputs only. No shipped
+size, general speed or unbounded resource claim follows.
+
 ### Independent axis projection (23 December 2026)
 
 Keep the [classified projection and refusal propagation](rustdoc-audit.md#independent-axis-projection-23-december-2026).

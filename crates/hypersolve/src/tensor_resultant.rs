@@ -125,7 +125,7 @@ impl DenseTensorPolynomial {
 
     /// Copy the validated extents without committing to a coefficient row.
     /// Refused rank storage leaves this tensor intact.
-    fn copy_dimensions(&self) -> Option<Vec<usize>> {
+    pub(crate) fn copy_dimensions(&self) -> Option<Vec<usize>> {
         let mut dimensions = reserved_row(self.dimensions.len()).ok()?;
         dimensions.extend_from_slice(&self.dimensions);
         Some(dimensions)
@@ -365,23 +365,30 @@ impl DenseTensorPolynomial {
         result.within_coefficient_bit_limit()
     }
 
-    /// Multiply by the selected variable raised to `power`, shifting coefficients
-    /// along that axis. An invalid axis or unavailable output returns `None`.
+    /// Multiply by the selected variable raised to `power`. Each fixed
+    /// prefix gains `power` zero slices before its original coefficients.
+    /// The other extents and every stored coefficient, including trailing
+    /// zeros, survive. Power zero returns a checked copy.
+    ///
+    /// Return `None` for an invalid axis, extent or grid overflow, or
+    /// refused shape or coefficient storage. Scalar payloads may allocate
+    /// separately.
     pub fn shift_axis(&self, axis: usize, power: usize) -> Option<Self> {
-        if axis >= self.dimensions.len() {
-            return None;
-        }
+        let extent = *self.dimensions.get(axis)?;
         if power == 0 {
-            return Some(self.clone());
+            return crate::tensor_support::try_clone_dense_tensor(self);
         }
-        let mut dimensions = self.dimensions.clone();
-        dimensions[axis] = dimensions[axis].checked_add(power)?;
-        let mut result = Self::zero(dimensions.clone())?;
-        let target_strides = row_major_strides(&dimensions)?;
-        let shift = power.checked_mul(target_strides[axis])?;
-        for (index, coefficient) in self.coefficients.iter().enumerate() {
-            let target = embedded_flat_index(&self.dimensions, &target_strides, index)?;
-            result.coefficients[target.checked_add(shift)?] = coefficient.clone();
+        let mut dimensions = self.copy_dimensions()?;
+        dimensions[axis] = extent.checked_add(power)?;
+        let mut result = Self::zero(dimensions)?;
+        // Both products fit because the original and shifted grids exist.
+        let stride = self.dimensions[axis + 1..].iter().product::<usize>();
+        let source = self.coefficients.chunks_exact(extent * stride);
+        let target = result
+            .coefficients
+            .chunks_exact_mut((extent + power) * stride);
+        for (block, values) in target.zip(source) {
+            block[power * stride..].clone_from_slice(values);
         }
         Some(result)
     }
@@ -408,39 +415,54 @@ impl DenseTensorPolynomial {
         )
     }
 
-    /// Substitutes one tensor variable for another equal selected variable.
+    /// Substitute the retained variable for the removed one. The two
+    /// powers add, and terms landing on the same monomial accumulate in
+    /// input order. The caller proves the two selected variables equal.
     ///
-    /// Powers on `removed_axis` are added to powers on `retained_axis`, then
-    /// the removed axis disappears. This is exact diagonal substitution and
-    /// lets represented-image callers avoid eliminating duplicate evidence
-    /// for the same uniquely selected algebraic number.
+    /// Return `None` for equal or invalid indices or refused tensor storage.
+    /// Scalar additions can allocate separately.
     pub fn substitute_equal_axes(&self, retained_axis: usize, removed_axis: usize) -> Option<Self> {
-        if retained_axis >= self.dimensions.len()
-            || removed_axis >= self.dimensions.len()
-            || retained_axis == removed_axis
-        {
-            return None;
-        }
-        let merged_dimension = self.dimensions[retained_axis]
-            .checked_add(self.dimensions[removed_axis])?
-            .checked_sub(1)?;
-        let target_axis = if removed_axis < retained_axis {
-            retained_axis - 1
-        } else {
-            retained_axis
-        };
-        let mut dimensions = self.dimensions.clone();
-        dimensions.remove(removed_axis);
-        dimensions[target_axis] = merged_dimension;
-        let mut result = Self::zero(dimensions.clone())?;
+        let mut strides = self.copy_dimensions()?;
+        let mut result = self.substitution_grid(retained_axis, removed_axis, &mut strides)?;
+        strides[removed_axis] = strides[retained_axis];
         for (index, coefficient) in self.coefficients.iter().enumerate() {
-            let mut target = exponents(&self.dimensions, index);
-            let merged_power = target[retained_axis].checked_add(target[removed_axis])?;
-            target.remove(removed_axis);
-            target[target_axis] = merged_power;
-            result.coefficients[flat_index(&dimensions, &target)] += coefficient;
+            let target = embedded_flat_index(&self.dimensions, &strides, index)?;
+            result.coefficients[target] += coefficient;
         }
         Some(result)
+    }
+
+    /// Omit a validated axis without retaining spare rank capacity.
+    fn dimensions_without_axis(&self, axis: usize) -> Option<Vec<usize>> {
+        let mut dimensions = unit_extents(self.dimensions.len() - 1)?;
+        dimensions[..axis].copy_from_slice(&self.dimensions[..axis]);
+        dimensions[axis..].copy_from_slice(&self.dimensions[axis + 1..]);
+        Some(dimensions)
+    }
+
+    /// Allocate a zero grid for diagonal or affine substitution and give
+    /// each original axis its output stride. Supply a scratch copy of
+    /// the original extents as `strides`. The removed axis starts with
+    /// stride zero so affine expansion can add each retained power in turn.
+    /// For extents a and b the merged extent a + b − 1 is at most ab.
+    /// Once the distinct indices are validated, only storage can fail.
+    fn substitution_grid(
+        &self,
+        retained: usize,
+        removed: usize,
+        strides: &mut [usize],
+    ) -> Option<Self> {
+        if retained == removed {
+            return None;
+        }
+        let extent = self.dimensions.get(retained)? + (self.dimensions.get(removed)? - 1);
+        let mut dimensions = self.dimensions_without_axis(removed)?;
+        dimensions[retained - usize::from(removed < retained)] = extent;
+        strides[retained] = extent;
+        strides[removed] = 1;
+        compute_row_major_strides(strides)?;
+        strides[removed] = 0;
+        Self::zero(dimensions)
     }
 
     /// Evaluates one tensor axis at an exact value and removes that axis.
@@ -448,6 +470,8 @@ impl DenseTensorPolynomial {
     /// Horner evaluation preserves every remaining tensor axis. Selected-root
     /// callers independently validate the value before using this operation
     /// to avoid a resultant over a source that is already known exactly.
+    /// An invalid axis or a refused output row gives `None`. Scalar
+    /// arithmetic and payload copies may allocate separately.
     pub(crate) fn substitute_axis_value(&self, axis: usize, value: &Real) -> Option<Self> {
         let axis_dimension = *self.dimensions.get(axis)?;
         let stride = checked_coefficient_count(&self.dimensions[axis + 1..])?;
@@ -474,18 +498,21 @@ impl DenseTensorPolynomial {
                 coefficients.push(evaluated);
             }
         }
-        let mut dimensions = self.dimensions.clone();
-        dimensions.remove(axis);
-        Self::try_new(dimensions, coefficients)
+        Self::try_new(self.dimensions_without_axis(axis)?, coefficients)
     }
 
     /// Substitutes `removed = scale * retained + offset` and removes that
     /// affine-related tensor axis.
     ///
     /// This is the general exact counterpart of diagonal substitution. It is
-    /// used only after an external algebraic-root certificate has proved the
-    /// affine relation; the tensor operation itself performs the complete
-    /// binomial expansion without sampling or coefficient approximation.
+    /// an exact binomial expansion even for a zero scale. A selected-root
+    /// caller must first establish the affine relation. Other axes keep
+    /// their order. Terms accumulate in source order, then increasing
+    /// power of the retained variable.
+    ///
+    /// Equal or invalid indices or refused grid, stride, power or Pascal
+    /// rows return `None`. Pascal storage is quadratic in the removed
+    /// extent. Scalar arithmetic can allocate separately.
     pub fn substitute_affine_axis(
         &self,
         retained_axis: usize,
@@ -493,60 +520,41 @@ impl DenseTensorPolynomial {
         scale: &Real,
         offset: &Real,
     ) -> Option<Self> {
-        if retained_axis >= self.dimensions.len()
-            || removed_axis >= self.dimensions.len()
-            || retained_axis == removed_axis
-        {
-            return None;
-        }
-        let merged_dimension = self.dimensions[retained_axis]
-            .checked_add(self.dimensions[removed_axis])?
-            .checked_sub(1)?;
-        let target_axis = if removed_axis < retained_axis {
-            retained_axis - 1
-        } else {
-            retained_axis
-        };
-        let mut dimensions = self.dimensions.clone();
-        let removed_dimension = dimensions.remove(removed_axis);
-        dimensions[target_axis] = merged_dimension;
-        let mut result = Self::zero(dimensions.clone())?;
-
-        let mut scale_powers = Vec::new();
-        let mut offset_powers = Vec::new();
-        scale_powers.try_reserve_exact(removed_dimension).ok()?;
-        offset_powers.try_reserve_exact(removed_dimension).ok()?;
+        let mut strides = self.copy_dimensions()?;
+        let mut result = self.substitution_grid(retained_axis, removed_axis, &mut strides)?;
+        let removed_dimension = self.dimensions[removed_axis];
+        let retained_stride = strides[retained_axis];
+        let removed_stride = self.dimensions[removed_axis + 1..]
+            .iter()
+            .product::<usize>();
+        let mut scale_powers = reserved_row(removed_dimension).ok()?;
+        let mut offset_powers = reserved_row(removed_dimension).ok()?;
         scale_powers.push(Real::one());
         offset_powers.push(Real::one());
         for power in 1..removed_dimension {
             scale_powers.push(&scale_powers[power - 1] * scale);
             offset_powers.push(&offset_powers[power - 1] * offset);
         }
-        let mut binomial_rows = Vec::new();
-        binomial_rows.try_reserve_exact(removed_dimension).ok()?;
-        binomial_rows.push(vec![Real::one()]);
-        for power in 1..removed_dimension {
-            let previous = &binomial_rows[power - 1];
-            let mut row = Vec::new();
-            row.try_reserve_exact(power + 1).ok()?;
+        let mut binomial_rows: Vec<Vec<Real>> = reserved_row(removed_dimension).ok()?;
+        for power in 0..removed_dimension {
+            let mut row = reserved_row(power + 1).ok()?;
             row.push(Real::one());
-            for index in 1..power {
-                row.push(&previous[index - 1] + &previous[index]);
+            if let Some(previous) = binomial_rows.last() {
+                for pair in previous.windows(2) {
+                    row.push(&pair[0] + &pair[1]);
+                }
+                row.push(Real::one());
             }
-            row.push(Real::one());
             binomial_rows.push(row);
         }
 
         for (index, coefficient) in self.coefficients.iter().enumerate() {
-            let source = exponents(&self.dimensions, index);
-            let removed_power = source[removed_axis];
-            for retained_power in 0..=removed_power {
-                let mut target = source.clone();
-                let merged_power = target[retained_axis].checked_add(retained_power)?;
-                target.remove(removed_axis);
-                target[target_axis] = merged_power;
-                result.coefficients[flat_index(&dimensions, &target)] += coefficient
-                    * &binomial_rows[removed_power][retained_power]
+            let base = embedded_flat_index(&self.dimensions, &strides, index)?;
+            let removed_power = index / removed_stride % removed_dimension;
+            for (retained_power, binomial) in binomial_rows[removed_power].iter().enumerate() {
+                let target = base + retained_power * retained_stride;
+                result.coefficients[target] += coefficient
+                    * binomial
                     * &scale_powers[retained_power]
                     * &offset_powers[removed_power - retained_power];
             }
@@ -676,11 +684,9 @@ impl DenseTensorPolynomial {
         let blocks = self
             .coefficients
             .chunks_exact(self.dimensions[axis] * stride);
-        let Some(mut dimensions) = unit_extents(self.dimensions.len() - 1) else {
+        let Some(dimensions) = self.dimensions_without_axis(axis) else {
             return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
         };
-        dimensions[..axis].copy_from_slice(&self.dimensions[..axis]);
-        dimensions[axis..].copy_from_slice(&self.dimensions[axis + 1..]);
         let count = self.coefficients.len() / self.dimensions[axis];
         let Ok(mut coefficients) = reserved_row(count) else {
             return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
@@ -1365,18 +1371,27 @@ fn flat_index(dimensions: &[usize], exponents: &[usize]) -> usize {
 }
 
 /// Compute each axis stride from right to left, declining an overflowing extent product.
-fn row_major_strides(dimensions: &[usize]) -> Option<Vec<usize>> {
-    let mut strides = unit_extents(dimensions.len())?;
-    let mut stride = 1_usize;
-    for axis in (0..dimensions.len()).rev() {
-        strides[axis] = stride;
-        stride = stride.checked_mul(dimensions[axis])?;
-    }
+pub(crate) fn row_major_strides(dimensions: &[usize]) -> Option<Vec<usize>> {
+    let mut strides = reserved_row(dimensions.len()).ok()?;
+    strides.extend_from_slice(dimensions);
+    compute_row_major_strides(&mut strides)?;
     Some(strides)
 }
 
+/// Replace extents by their suffix products, rejecting a grid whose
+/// total count would overflow. Callers discard the row on failure.
+fn compute_row_major_strides(extents: &mut [usize]) -> Option<()> {
+    let mut stride = 1_usize;
+    for extent in extents.iter_mut().rev() {
+        let next = stride.checked_mul(*extent)?;
+        *extent = stride;
+        stride = next;
+    }
+    Some(())
+}
+
 /// Decode an index in the source shape and re-encode its powers using the target strides. Checked arithmetic rejects overflow.
-fn embedded_flat_index(
+pub(crate) fn embedded_flat_index(
     source_dimensions: &[usize],
     target_strides: &[usize],
     mut source_index: usize,

@@ -202,7 +202,7 @@ fn dense_projection_distinguishes_a_box_crossing_from_a_selected_root() {
     );
     let linear =
         DenseTensorPolynomial::try_new(vec![2], vec![-midpoint.clone(), Real::one()]).unwrap();
-    let Some(BezierDenseCandidateBoxIncidence2::Root(crossing)) =
+    let Classification::Decided(Some(BezierDenseCandidateBoxIncidence2::Root(crossing))) =
         projected_selected_dense_candidate_box_incidence(&linear, &[], &candidate, 0, 0)
     else {
         panic!("the initial box contains the linear zero")
@@ -212,7 +212,7 @@ fn dense_projection_distinguishes_a_box_crossing_from_a_selected_root() {
             && midpoint < crossing.candidate.interval.upper
     );
     let mut refinement = BezierParameterRefinement2::new(&candidate, &CurveContext::STRICT);
-    let Some(BezierDenseCandidateBoxIncidence2::Disjoint(excluded)) =
+    let Classification::Decided(Some(BezierDenseCandidateBoxIncidence2::Disjoint(excluded))) =
         projected_selected_dense_candidate_box_incidence(
             &linear,
             &[],
@@ -298,7 +298,7 @@ fn dense_projection_output_batch_stops_on_refusal() {
 }
 
 /// Extraction first copies the seven coefficients of the constant
-/// parameter term. Refusing the next row must reach both the retained
+/// parameter term. Refusing either row must reach both the retained
 /// field and homogeneous evaluation callers. Retry at x² = 1/2 gives
 /// the strictly positive constant 1 + x⁶.
 #[test]
@@ -327,10 +327,12 @@ fn dense_projection_retained_coefficient_refusal() {
         )
     };
     for query in [&extract as &dyn Fn() -> _, &evaluate] {
-        assert!(matches!(
-            refuse_matching_row::<Real, _>(7, 1, query),
-            Err(UncertaintyReason::StorageUnavailable)
-        ));
+        for skip in [0, 1] {
+            assert!(matches!(
+                refuse_matching_row::<Real, _>(7, skip, query),
+                Err(UncertaintyReason::StorageUnavailable)
+            ));
+        }
         let expected = field.constant(fraction(9, 8)).unwrap();
         let difference = query().unwrap().subtract(&expected).unwrap();
         assert_eq!(
@@ -338,4 +340,46 @@ fn dense_projection_retained_coefficient_refusal() {
             Classification::Decided(RealSign::Zero)
         );
     }
+}
+
+/// On the positive source x² = 1/2 the target polynomial t² − x²
+/// crosses zero at the positive candidate. Refuse the derivative or
+/// either face before it can certify a crossing or trigger fallback.
+#[test]
+fn dense_projection_refused_candidate_rows() {
+    use super::super::k06_selected_field_bench::refuse_matching_row;
+    let sources = [source(2, fraction(2, 3), fraction(3, 4))];
+    let candidate = crate::test_support::decided_ok(
+        BezierParameter2::from_algebraic_root_representation_unbounded(
+            &sources[0],
+            &CurveContext::STRICT,
+        ),
+    );
+    let mut terms = vec![Real::zero(); 21];
+    terms[2] = Real::one();
+    terms[6] = -Real::one();
+    let relation = DenseTensorPolynomial::try_new(vec![7, 3], terms).unwrap();
+    let incidence =
+        || projected_selected_dense_candidate_box_incidence(&relation, &sources, &candidate, 0, 8);
+    for (length, skip) in [(14, 0), (7, 0), (7, 1)] {
+        assert!(matches!(
+            refuse_matching_row::<Real, _>(length, skip, incidence),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        ));
+    }
+    let Classification::Decided(Some(BezierDenseCandidateBoxIncidence2::Root(certificate))) =
+        incidence()
+    else {
+        panic!("a narrower positive source bracket separates both target faces")
+    };
+    assert!(certificate.candidate.interval.lower < certificate.sources[0].interval.lower);
+    assert!(certificate.sources[0].interval.upper < certificate.candidate.interval.upper);
+    let degree = || {
+        selected_dense_last_axis_active_degree(&relation, &sources, &CurveContext::STRICT).unwrap()
+    };
+    assert_eq!(
+        refuse_matching_row::<Real, _>(7, 0, degree),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    assert_eq!(degree(), Classification::Decided(Some(2)));
 }

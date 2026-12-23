@@ -1722,6 +1722,8 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
     /// outside visits and retain endpoint identity. Correct the tangent signs
     /// for the derivative scale before publishing a complete contact list.
     /// A refused scope blocks publication even for an empty list.
+    /// A refused candidate-box row stops before field evaluation or
+    /// another incidence proof can reinterpret it as missing evidence.
     pub(in crate::bezier_offset) fn recursive_projective_parallel_contacts(
         &self,
         parallel: &BezierParallel2,
@@ -1772,17 +1774,19 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                     }
                 }
             }
-            let projected_incidence = projection.zip(candidate.as_bezier_parameter()).and_then(
-                |(projection, parameter)| {
+            let projected_incidence = match projection.zip(candidate.as_bezier_parameter()) {
+                Some((projection, parameter)) => decided!(
                     projected_selected_dense_candidate_box_incidence(
                         projection,
                         &system.base.sources,
                         parameter,
                         64,
                         64,
-                    )
-                },
-            );
+                    ),
+                    Ok
+                ),
+                None => None,
+            };
             let projected_certificate = match projected_incidence {
                 Some(BezierDenseCandidateBoxIncidence2::Root(certificate)) => Some(certificate),
                 Some(BezierDenseCandidateBoxIncidence2::Disjoint(_)) => continue,

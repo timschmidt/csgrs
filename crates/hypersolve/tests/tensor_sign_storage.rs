@@ -2437,3 +2437,247 @@ fn independent_axis_image_stops_before_norm() {
     assert_eq!(root.polynomial_coefficients, ints(&[-2, 0, 0, 0, 0, 0, 1]));
     assert!(root.interval.lower >= interval.lower && root.interval.upper <= interval.upper);
 }
+
+/// Refuse both rows of each last-axis operation on 2 + 3t + 5t².
+/// A power beyond the extent still needs a complete zero grid.
+#[test]
+fn tensor_layout_last_axis_refusals() {
+    use hypersolve::tensor_support::{
+        dense_last_axis_coefficient, dense_last_axis_derivative, dense_specialize_last_axis,
+    };
+    let tensor = on_axis(7, 6, ints(&[2, 3, 5]));
+    let at = Real::from(2);
+    let extract = || dense_last_axis_coefficient(&tensor, 1);
+    let absent = || dense_last_axis_coefficient(&tensor, usize::MAX);
+    let specialize = || dense_specialize_last_axis(&tensor, &at);
+    let derivative = || dense_last_axis_derivative(&tensor);
+    for (operation, expected) in [
+        (
+            &extract as &dyn Fn() -> Option<hypersolve::DenseTensorPolynomial>,
+            &[3_i64][..],
+        ),
+        (&absent, &[0]),
+        (&specialize, &[28]),
+        (&derivative, &[3, 10]),
+    ] {
+        assert!(refuse_row::<usize, _>(7, operation).is_none());
+        assert!(refuse_row::<Real, _>(expected.len(), operation).is_none());
+        assert_eq!(operation().unwrap(), on_axis(7, 6, ints(expected)));
+    }
+}
+
+/// Pack coefficients with different extents and read the source fibers
+/// back with padding. The old per-monomial rank row is unnecessary.
+/// A refused output shape, stride row or value row discards the whole grid.
+#[test]
+fn tensor_layout_pack_and_lift_refusals() {
+    use hypersolve::tensor_support::{
+        bivariate_dense_tensor, dense_last_axis_coefficient,
+        dense_tensor_from_polynomial_coefficients,
+    };
+    let grid = hypersolve::BivariatePolynomial::new(vec![ints(&[3, 2])]);
+    let padded = || bivariate_dense_tensor(&grid);
+    assert!(refuse_row::<usize, _>(2, padded).is_none());
+    assert!(refuse_row::<Real, _>(2, padded).is_none());
+    assert_eq!(padded().unwrap(), on_axis(2, 1, ints(&[3, 2])));
+    let a = on_axis(7, 6, ints(&[2, 3, 5]));
+    let b = on_axis(7, 6, ints(&[7, 11]));
+    let single = || dense_tensor_from_polynomial_coefficients(&[&a]);
+    let old = Some((Layout::array::<usize>(7).unwrap(), 0));
+    ROW.set(old);
+    let lifted = single();
+    assert_eq!(ROW.take(), old);
+    assert_eq!(lifted, a.insert_independent_axis(7));
+    let pack = || dense_tensor_from_polynomial_coefficients(&[&a, &b]);
+    for skip in [0, 1] {
+        assert!(refuse_matching_row::<usize, _>(8, skip, pack).is_none());
+    }
+    assert!(refuse_row::<Real, _>(6, pack).is_none());
+    let packed = pack().unwrap();
+    assert_eq!(packed.dimensions(), &[1, 1, 1, 1, 1, 1, 3, 2]);
+    assert_eq!(packed.coefficients(), ints(&[2, 7, 3, 11, 5, 0]));
+    assert_eq!(
+        dense_last_axis_coefficient(&packed, 0).unwrap(),
+        lifted.unwrap()
+    );
+    let mut second = dense_last_axis_coefficient(&packed, 1).unwrap();
+    assert_eq!(
+        second.remove_independent_axis(7, -64),
+        Classification::Decided(true)
+    );
+    assert_eq!(second, on_axis(7, 6, ints(&[7, 11, 0])));
+}
+
+/// Zero shifts still copy both rows. A positive shift pads each
+/// prefix, including when the selected variable was absent.
+#[test]
+fn tensor_layout_shift_refusals() {
+    let tensor = on_axis(7, 6, ints(&[2, 3, 5]));
+    for power in [0, 2] {
+        let shift = || tensor.shift_axis(4, power);
+        assert!(refuse_row::<usize, _>(7, shift).is_none());
+        assert!(refuse_row::<Real, _>(3 * (power + 1), shift).is_none());
+        let result = shift().unwrap();
+        assert_eq!(result.dimensions(), &[1, 1, 1, 1, power + 1, 1, 3]);
+        assert!(
+            result.coefficients()[..3 * power]
+                .iter()
+                .all(Real::definitely_zero)
+        );
+        assert_eq!(&result.coefficients()[3 * power..], tensor.coefficients());
+    }
+    assert!(tensor.shift_axis(7, 0).is_none());
+    assert!(tensor.shift_axis(6, usize::MAX).is_none());
+    assert!(tensor.shift_axis(0, usize::MAX / 2).is_none());
+}
+
+/// Preserve both rank-seven failures, then exercise each grid and
+/// the Pascal triangle on x + 2y + xy at y = x and y = 2x + 3.
+#[test]
+fn tensor_layout_substitution_refusals() {
+    let tensor = on_axis(7, 6, ints(&[2, 3, 5]));
+    let one = Real::one();
+    assert!(refuse_row::<usize, _>(7, || tensor.substitute_equal_axes(1, 3)).is_none());
+    assert!(
+        refuse_row::<usize, _>(7, || tensor.substitute_affine_axis(1, 3, &one, &one)).is_none()
+    );
+    assert_eq!(
+        tensor.substitute_equal_axes(1, 3).unwrap(),
+        on_axis(6, 5, ints(&[2, 3, 5]))
+    );
+    assert_eq!(
+        tensor.substitute_affine_axis(1, 3, &one, &one).unwrap(),
+        on_axis(6, 5, ints(&[2, 3, 5]))
+    );
+    let p = hypersolve::DenseTensorPolynomial::try_new(vec![2, 2], ints(&[0, 2, 1, 1])).unwrap();
+    let scale = Real::from(2);
+    let offset = Real::from(3);
+    let diagonal = || p.substitute_equal_axes(0, 1);
+    let affine = || p.substitute_affine_axis(0, 1, &scale, &offset);
+    for operation in [&diagonal as &dyn Fn() -> _, &affine] {
+        assert!(refuse_row::<usize, _>(1, operation).is_none());
+        assert!(refuse_row::<usize, _>(2, operation).is_none());
+        assert!(refuse_row::<Real, _>(3, operation).is_none());
+    }
+    for skip in 0..3 {
+        assert!(refuse_matching_row::<Real, _>(2, skip, affine).is_none());
+    }
+    assert!(refuse_row::<Vec<Real>, _>(2, affine).is_none());
+    // Two Vec headers can share the constant row's allocation layout.
+    let headers = usize::from(Layout::array::<Vec<Real>>(2).unwrap() == Layout::new::<Real>());
+    assert!(refuse_matching_row::<Real, _>(1, headers, affine).is_none());
+    assert_eq!(diagonal().unwrap().coefficients(), ints(&[0, 3, 1]));
+    assert_eq!(affine().unwrap().coefficients(), ints(&[6, 8, 2]));
+}
+
+/// Pin scalar dispatch on the same rectangular grid before and after
+/// switching from per-term exponent vectors to strides and block copies.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn tensor_layout_dispatch_counts() {
+    use hyperreal::dispatch_trace;
+    use hypersolve::tensor_support::{
+        bivariate_tensor_with_output_axis, dense_last_axis_coefficient, dense_last_axis_derivative,
+        dense_specialize_last_axis, dense_tensor_from_polynomial_coefficients,
+        dense_tensor_with_output_axis,
+    };
+    use hypersolve::{BivariatePolynomial, DenseTensorPolynomial as Tensor};
+
+    let p = Tensor::try_new(
+        vec![3, 4, 5],
+        (0..60).map(|i| Real::from(i % 9 - 4)).collect(),
+    )
+    .unwrap();
+    let q = Tensor::try_new(vec![1, 4, 2], (0..8).map(Real::from).collect()).unwrap();
+    let two = Real::from(2);
+    let neg = Real::from(-1);
+    let bivariate = BivariatePolynomial::new(vec![ints(&[2, -1]), ints(&[-1]), ints(&[2; 5])]);
+    let check = |query: &dyn Fn() -> Option<Tensor>, zeros, sums, products, evaluations| {
+        dispatch_trace::reset();
+        dispatch_trace::with_recording(query).unwrap();
+        let trace = dispatch_trace::take_trace();
+        let count = |op, path| trace.path_count("real", op, path);
+        assert_eq!(count("constructor", "zero"), zeros);
+        assert_eq!(count("add", "exact-rational-assign"), sums);
+        assert_eq!(count("mul", "exact-rational"), products);
+        assert_eq!(count("polynomial", "eval-poly-exact-rational"), evaluations);
+    };
+    check(&|| p.shift_axis(1, 0), 0, 0, 0, 0);
+    check(&|| p.shift_axis(1, 3), 1, 0, 0, 0);
+    check(&|| p.substitute_equal_axes(0, 2), 8, 60, 0, 0);
+    check(
+        &|| p.substitute_affine_axis(2, 0, &two, &neg),
+        9,
+        120,
+        364,
+        0,
+    );
+    check(&|| dense_last_axis_coefficient(&p, 3), 0, 0, 0, 0);
+    check(&|| dense_last_axis_coefficient(&p, 5), 1, 0, 0, 0);
+    check(&|| dense_last_axis_derivative(&p), 0, 0, 48, 0);
+    check(&|| dense_specialize_last_axis(&p, &two), 0, 0, 0, 12);
+    check(&|| dense_tensor_with_output_axis(&p), 0, 0, 0, 0);
+    check(
+        &|| bivariate_tensor_with_output_axis(&bivariate),
+        15,
+        0,
+        0,
+        0,
+    );
+    check(
+        &|| dense_tensor_from_polynomial_coefficients(&[&p, &q]),
+        120,
+        0,
+        0,
+        0,
+    );
+}
+
+/// Both an exact point 2 and two equal selected roots √2 reduce
+/// y⁶ − 2 to the same image. Refusal of the substituted coefficient
+/// row does not invalidate the source or count a completed elimination.
+/// A leading factor fixed at 1 leaves the value unchanged but commits
+/// one elimination before the later row can be refused.
+#[test]
+fn tensor_layout_image_substitution_refusals() {
+    use hypersolve::{
+        AlgebraicTensorImageStatus, DenseTensorPolynomial, IsolatedRootInterval,
+        represent_algebraic_tensor_image,
+    };
+    let interval = IsolatedRootInterval {
+        lower: Real::one(),
+        upper: Real::from(2),
+        exact_root: None,
+        distinct_root_count: 1,
+    };
+    let exact = |value| support::exact(&Real::from(value));
+    for (sources, shape, count, completed) in [
+        (vec![exact(2)], vec![2, 7], 7, 0),
+        (vec![sqrt2(), sqrt2()], vec![2, 2, 7], 21, 0),
+        (vec![exact(1), exact(2)], vec![2, 2, 7], 7, 1),
+        (vec![exact(1), sqrt2(), sqrt2()], vec![2, 2, 2, 7], 21, 1),
+    ] {
+        let mut terms = vec![Real::zero(); shape.iter().product()];
+        terms[6] = Real::one();
+        let last = terms.len() - 7;
+        terms[last] = -Real::one();
+        let relation = DenseTensorPolynomial::try_new(shape, terms).unwrap();
+        let image = || represent_algebraic_tensor_image(&relation, &sources, &interval);
+        for (row, prior) in [(relation.coefficients().len(), 0), (count, completed)] {
+            let denied = refuse_row::<Real, _>(row, image);
+            assert_eq!(
+                denied.status,
+                AlgebraicTensorImageStatus::StorageUnavailable
+            );
+            assert_eq!(denied.elimination_count, prior);
+            assert!(denied.representation.is_none());
+            assert!(denied.failed_elimination.is_none());
+        }
+        let retry = image();
+        assert_eq!(retry.status, AlgebraicTensorImageStatus::Transformed);
+        assert_eq!(retry.elimination_count, sources.len());
+        let root = retry.representation.unwrap();
+        assert!(root.has_valid_local_evidence());
+        assert_eq!(root.polynomial_coefficients, ints(&[-2, 0, 0, 0, 0, 0, 1]));
+    }
+}

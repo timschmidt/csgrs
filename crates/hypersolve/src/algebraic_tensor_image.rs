@@ -661,6 +661,8 @@ fn exact_polynomial_divides(polynomial: &[Real], factor: &[Real]) -> bool {
 /// A supplied witness is checked for incidence, containment and uniqueness.
 /// The declared root count must be one. A reached promotion or refinement
 /// budget is reported through [`AlgebraicTensorImageStatus::BudgetExhausted`].
+/// Refused rows during the input copy, exact substitution or affine
+/// expansion give `StorageUnavailable` without counting the failed step.
 /// Refused storage during affine identification stops before eliminating
 /// the affected axis and preserves the count of prior substitutions.
 /// Refusal while removing an independent axis stops before attempting
@@ -724,15 +726,9 @@ pub(crate) fn select_tensor_image(
     }
     let original_source_count = source_roots.len();
     let first_source = &source_roots[0];
-    // Substitution changes the list of live axes, never the selections.
-    let Ok(mut active) = crate::integer_interpolation::reserved_row(original_source_count) else {
+    let Some((mut source_roots, mut relation)) = tensor_image_inputs(relation, source_roots) else {
         return unavailable_image_storage(0);
     };
-    active.extend(source_roots.iter());
-    let mut source_roots = active;
-    // Remove irrelevant rational content before an exact affine substitution
-    // can move the coefficients into a richer field and obscure that scale.
-    let mut relation = normalize_tensor_relation(relation.clone());
     let has_unresolved_source = source_roots
         .iter()
         .any(|source| source.exact_point_witness().is_none());
@@ -740,6 +736,9 @@ pub(crate) fn select_tensor_image(
     // conclusively as a later resultant or certified independence proof.
     // Keep the public count faithful on every early-return path, not only
     // after full construction.
+    // Each successful substitution removes exactly one source and its
+    // corresponding axis. Indices below are therefore valid and distinct.
+    // A declined substitution here means refused storage.
     let mut eliminated_source_count = 0;
     let mut source_index = 0;
     while source_index < source_roots.len() {
@@ -755,13 +754,7 @@ pub(crate) fn select_tensor_image(
                 });
         if let Some(value) = substitution_value {
             let Some(substituted) = relation.substitute_axis_value(source_index, &value) else {
-                return report(
-                    AlgebraicTensorImageStatus::InvalidRelationShape,
-                    eliminated_source_count,
-                    None,
-                    None,
-                    "an exact tensor-image source axis could not be substituted",
-                );
+                return unavailable_image_storage(eliminated_source_count);
             };
             relation = substituted;
             source_roots.remove(source_index);
@@ -803,13 +796,7 @@ pub(crate) fn select_tensor_image(
                 &affine.scale,
                 &affine.offset,
             ) else {
-                return report(
-                    AlgebraicTensorImageStatus::InvalidRelationShape,
-                    eliminated_source_count,
-                    None,
-                    None,
-                    "affine-related tensor-image source axes could not be collapsed exactly",
-                );
+                return unavailable_image_storage(eliminated_source_count);
             };
             relation = diagonal;
             source_roots.remove(source_index);
@@ -1295,6 +1282,20 @@ fn exact_bounded_denominator_root_in_interval(
         }
     }
     None
+}
+
+/// Substitution changes the live axes, never the original selections.
+/// Reserve the active list and both tensor rows before reducing rational
+/// content. An affine substitution can obscure this common scale.
+/// Return `None` if any of the three input rows cannot be reserved.
+fn tensor_image_inputs<'a>(
+    relation: &DenseTensorPolynomial,
+    sources: &'a [AlgebraicRootRepresentation],
+) -> Option<(Vec<&'a AlgebraicRootRepresentation>, DenseTensorPolynomial)> {
+    let mut active = crate::integer_interpolation::reserved_row(sources.len()).ok()?;
+    active.extend(sources.iter());
+    let copy = crate::tensor_support::try_clone_dense_tensor(relation)?;
+    Some((active, normalize_tensor_relation(copy)))
 }
 
 // Compact between eliminations, before their arithmetic history reaches the

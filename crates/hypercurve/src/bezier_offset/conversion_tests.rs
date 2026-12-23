@@ -11871,7 +11871,8 @@ fn direct_algebraic_circle_cardinal_offsets_translate_cached_endpoint_fields() {
 
 /// Keep the selected contact behind one shared pointer. Exercise finite
 /// axis clipping and compare each contact with a perpendicular support
-/// in both traversal directions.
+/// in both traversal directions. Refuse the bivariate shape on both
+/// coordinate and field import before replaying the exact contact.
 #[test]
 fn algebraic_cusp_semicircle_intersects_finite_axis_chords_exactly() {
     assert_eq!(
@@ -11978,6 +11979,37 @@ fn algebraic_cusp_semicircle_intersects_finite_axis_chords_exactly() {
             BezierAlgebraicCuspSemicircleContactLocation2::Interior,
         );
         assert_eq!(contact.tangent_cross_sign, RealSign::Negative);
+        use super::k06_selected_field_bench::refuse_matching_row;
+        let coordinates = || parameter_map.axis_represented_coordinates(contact).unwrap();
+        let frame = || {
+            parameter_map
+                .recursive_contact_frame(contact, &policy)
+                .unwrap()
+        };
+        assert!(matches!(
+            refuse_matching_row::<usize, _>(2, 0, coordinates),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        ));
+        assert!(matches!(
+            refuse_matching_row::<usize, _>(2, 0, frame),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        ));
+        let expected = [half.clone().sqrt().unwrap(), Real::from(2_i8)];
+        for (root, value) in crate::test_support::decided(coordinates())
+            .iter()
+            .zip(expected)
+        {
+            assert!(root.has_valid_local_evidence());
+            assert_eq!(
+                real_sign(
+                    &Real::eval_poly(&root.polynomial_coefficients, &value),
+                    &CurveContext::STRICT
+                ),
+                Some(RealSign::Zero)
+            );
+            assert!(root.interval.lower <= value && value <= root.interval.upper);
+        }
+        assert!(matches!(frame(), Classification::Decided(Some(_))));
         let (cusp_parameter, contact_point) = parameter_map.contact_evidence(contact);
         assert_eq!(
             cusp_parameter.order_to_real(&half, &policy).unwrap(),

@@ -371,6 +371,8 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
     /// algebraic scalar for each coordinate.  Eliminate the two retained
     /// source roots here and use the contact branch solely to select the exact
     /// square-root sheet; no approximate coordinate enters the construction.
+    /// A refused bivariate grid stops coordinate construction before
+    /// another component is lifted.
     pub(in crate::bezier_offset) fn axis_represented_coordinates(
         &self,
         contact: &BezierAlgebraicCuspSemicircleChordContact2,
@@ -384,8 +386,9 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
             bezier_parameter_root_representation(&system.cusp_parameter),
             bezier_parameter_root_representation(&system.support_parameter),
         ];
+        let storage = Classification::Uncertain(UncertaintyReason::StorageUnavailable);
         let Some(discriminant) = bivariate_tensor_with_output_axis(&system.discriminant) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+            return Ok(storage);
         };
         let discriminant_value =
             decided!(represented_dense_value_refined(&discriminant, &sources), Ok);
@@ -414,10 +417,10 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         };
         let Some(denominator) = bivariate_tensor_with_output_axis(&system.common_denominator)
         else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+            return Ok(storage);
         };
-        let Some(zero) = DenseTensorPolynomial::zero(vec![1, 1, 1]) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+        let Some(zero) = DenseTensorPolynomial::from_axis_polynomial(3, 0, &[Real::zero()]) else {
+            return Ok(storage);
         };
         let coordinate = |expression: &BezierAlgebraicCuspTwoTermExpression2| {
             let retained = bivariate_tensor_with_output_axis(&expression.rational)?;
@@ -432,8 +435,11 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
                 &radical,
             ))
         };
-        let (Some(x), Some(y)) = (coordinate(&system.point_x), coordinate(&system.point_y)) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+        let Some(x) = coordinate(&system.point_x) else {
+            return Ok(storage);
+        };
+        let Some(y) = coordinate(&system.point_y) else {
+            return Ok(storage);
         };
         Ok(compact_contact_coordinates(x, y))
     }
@@ -516,6 +522,8 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
     /// Imports the compact cardinal circle/chord map without eliminating its
     /// two selected source parameters. The contact radical is one positive
     /// base generator; its retained branch is only a coefficient sign.
+    /// A refused bivariate grid blocks the optional import. A shape or
+    /// field mismatch can still decline the construction.
     fn axis_recursive_contact_frame(
         &self,
         contact: &BezierAlgebraicCuspSemicircleChordContact2,
@@ -533,14 +541,20 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
             bezier_parameter_root_representation(&system.support_parameter),
         ];
         let dense = |polynomial: &BivariatePolynomial| {
-            dense_reduce_selected_tuple_relations(bivariate_dense_tensor(polynomial)?, &sources)
+            let grid =
+                bivariate_dense_tensor(polynomial).ok_or(UncertaintyReason::StorageUnavailable)?;
+            dense_reduce_selected_tuple_relations(grid, &sources)
+                .ok_or(UncertaintyReason::Unsupported)
         };
+        let decline = |reason| crate::policy::optional_predicate(Classification::Uncertain(reason));
         let field = if let Some(field) = self.data.recursive_import_field.get() {
             field.clone()
         } else {
-            let Some(field) = dense(&system.discriminant).and_then(|discriminant| {
-                recursive_quadratic_pair_base(sources.clone(), discriminant)
-            }) else {
+            let discriminant = match dense(&system.discriminant) {
+                Ok(grid) => grid,
+                Err(reason) => return Ok(decline(reason)),
+            };
+            let Some(field) = recursive_quadratic_pair_base(sources.clone(), discriminant) else {
                 return Ok(Classification::Decided(None));
             };
             self.retain_recursive_import_field(field)
@@ -552,6 +566,7 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         };
         let rational = |polynomial: &BivariatePolynomial| {
             recursive_quadratic_rational_value(base, dense(polynomial)?)
+                .ok_or(UncertaintyReason::Unsupported)
         };
         let value = |expression: &BezierAlgebraicCuspTwoTermExpression2| {
             recursive_quadratic_pair_value(
@@ -560,10 +575,11 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
                 dense(&expression.radical)?,
                 contact.branch,
             )
+            .ok_or(UncertaintyReason::Unsupported)
         };
-        let Some(frame) = (|| {
+        let frame = match (|| {
             let denominator = rational(&system.common_denominator)?;
-            Some(BezierRecursiveQuadraticChordContactFrame2 {
+            Ok(BezierRecursiveQuadraticChordContactFrame2 {
                 field: field.clone(),
                 point: BezierRecursiveQuadraticProjectivePoint2 {
                     x: value(&system.point_x)?,
@@ -576,8 +592,9 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
                     denominator,
                 },
             })
-        })() else {
-            return Ok(Classification::Decided(None));
+        })() {
+            Ok(frame) => frame,
+            Err(reason) => return Ok(decline(reason)),
         };
         normalize_recursive_contact_frame(frame).map(|frame| frame.map(Some))
     }

@@ -3855,9 +3855,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         };
 
-        let Some(mut q_selected) = dense_last_axis_coefficient(&q, 0) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let mut q_selected = decided!(selected_dense_coefficient(&q, 0), Ok);
         if !decided!(
             q_selected.remove_independent_axis(
                 sources.len(),
@@ -6063,6 +6061,8 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// adjoin only the quadratic line-contact discriminant.  This adapter only
     /// changes coefficient representation; it performs no scalar promotion or
     /// approximate construction decision.
+    /// Report unavailable bivariate grids separately from reductions
+    /// that cannot certify the selected source relation.
     pub(in crate::bezier_offset) fn selected_parallel_normal_dense_line_system(
         &self,
         line: &LineSeg2,
@@ -6101,15 +6101,21 @@ impl BezierAlgebraicCuspSemicircle2 {
             &BezierParameter2::Algebraic(center_parameter.clone()),
         )];
         let dense = |polynomial: &BivariatePolynomial| {
-            dense_reduce_selected_root_relations(bivariate_dense_tensor(polynomial)?, &sources)
+            let grid =
+                bivariate_dense_tensor(polynomial).ok_or(UncertaintyReason::StorageUnavailable)?;
+            dense_reduce_selected_root_relations(grid, &sources)
+                .ok_or(UncertaintyReason::Unsupported)
         };
-        let zero = || DenseTensorPolynomial::zero(vec![1, 1]);
+        let zero = || {
+            DenseTensorPolynomial::from_axis_polynomial(2, 0, &[Real::zero()])
+                .ok_or(UncertaintyReason::StorageUnavailable)
+        };
         // `BezierAlgebraicCuspTwoTermExpression2` signs
         // `rational + radical / sqrt(S)`.  Multiplication by positive
         // `sqrt(S)` embeds that value as `radical + rational * sqrt(S)` in
         // the recursive base without changing any predicate sign.
         let radical_sum = |expression: &BezierAlgebraicCuspTwoTermExpression2| {
-            Some(TwoSquareRootExpression {
+            Ok(TwoSquareRootExpression {
                 rational: dense(&expression.radical)?,
                 first: dense(&expression.rational)?,
                 second: zero()?,
@@ -6117,7 +6123,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             })
         };
         let square_root_sum = |expression: &BezierAlgebraicCuspTwoTermExpression2| {
-            Some(TwoSquareRootExpression {
+            Ok(TwoSquareRootExpression {
                 rational: dense(&expression.rational)?,
                 first: dense(&expression.radical)?,
                 second: zero()?,
@@ -6126,9 +6132,11 @@ impl BezierAlgebraicCuspSemicircle2 {
         };
         let rational = |polynomial: &BivariatePolynomial| {
             TwoSquareRootExpression::from_rational(dense(polynomial)?)
+                .ok_or(UncertaintyReason::StorageUnavailable)
         };
         let first_radical = |polynomial: &BivariatePolynomial| {
             TwoSquareRootExpression::from_first_radical(dense(polynomial)?)
+                .ok_or(UncertaintyReason::StorageUnavailable)
         };
 
         let unit = [Real::one()];
@@ -6166,8 +6174,8 @@ impl BezierAlgebraicCuspSemicircle2 {
             radical: bivariate_scale(bivariate_multiply(&weight, &tangent_x), center_distance),
         };
 
-        let Some((incidence, selected_half_plane, diameter, radius_squared_denominator)) = (|| {
-            Some((
+        let (incidence, selected_half_plane, diameter, radius_squared_denominator) = match (|| {
+            Ok((
                 radical_sum(&system.circle)?,
                 rational(&system.selected_half_plane)?,
                 radical_sum(&system.diameter)?,
@@ -6177,11 +6185,12 @@ impl BezierAlgebraicCuspSemicircle2 {
                 first_radical(&system.radius_squared_denominator)?,
             ))
         })(
-        ) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+        ) {
+            Ok(rows) => rows,
+            Err(reason) => return Ok(Classification::Uncertain(reason)),
         };
-        let Some((tangent_cross, angular_tangent, point_x, point_y, center_x, center_y)) = (|| {
-            Some((
+        let (tangent_cross, angular_tangent, point_x, point_y, center_x, center_y) = match (|| {
+            Ok((
                 radical_sum(&system.tangent_cross)?,
                 radical_sum(&system.angular_tangent)?,
                 rational(&point_x)?,
@@ -6190,19 +6199,24 @@ impl BezierAlgebraicCuspSemicircle2 {
                 square_root_sum(&center_y)?,
             ))
         })(
-        ) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+        ) {
+            Ok(rows) => rows,
+            Err(reason) => return Ok(Classification::Uncertain(reason)),
         };
-        let Some(common_denominator) = dense(&common_denominator) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+        let common_denominator = match dense(&common_denominator) {
+            Ok(row) => row,
+            Err(reason) => return Ok(Classification::Uncertain(reason)),
         };
         let Some(second_speed_squared) =
-            DenseTensorPolynomial::try_new(vec![1, 1], vec![Real::one()])
+            DenseTensorPolynomial::from_axis_polynomial(2, 0, &[Real::one()])
         else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable,
+            ));
         };
-        let Some(first_speed_squared) = dense(&system.speed_squared) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+        let first_speed_squared = match dense(&system.speed_squared) {
+            Ok(row) => row,
+            Err(reason) => return Ok(Classification::Uncertain(reason)),
         };
         Ok(Classification::Decided(
             BezierChordNormalDenseIntersectionSystem2 {

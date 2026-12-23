@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Tensor shifts, diagonal and affine substitution, last-axis queries,
+  bivariate conversion and coefficient packing check row reservations.
+  Tensor images report refused input or substitution rows as
+  `StorageUnavailable` and preserve the completed elimination count.
 - `DenseTensorPolynomial::remove_independent_axis` classifies dependence
   and resource failures before changing the tensor. The borrowed
   `remove_certified_independent_axis` is deprecated for one release.

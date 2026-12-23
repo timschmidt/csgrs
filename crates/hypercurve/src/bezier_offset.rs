@@ -2851,7 +2851,8 @@ struct BezierRepresentedQuadraticConicInverse2 {
 impl BezierRepresentedCircleRationalComponentSystem2 {
     /// Isolate candidate zeros in the finite range. A box proof or direct sign at the
     /// selected tuple must exclude roots belonging only to algebraic conjugates.
-    /// Preserve non-discrete projections.
+    /// Preserve non-discrete projections. Stop on refused candidate-box
+    /// storage before a direct sign query.
     fn parameters(
         &self,
         polynomial: &DenseTensorPolynomial,
@@ -2877,12 +2878,15 @@ impl BezierRepresentedCircleRationalComponentSystem2 {
         // would subdivide a regular overlap into fictitious monotone cells.
         let mut retained = Vec::with_capacity(candidates.len());
         for candidate in candidates {
-            match projected_selected_dense_candidate_box_incidence(
-                polynomial,
-                &self.sources,
-                &candidate,
-                64,
-                64,
+            match decided!(
+                projected_selected_dense_candidate_box_incidence(
+                    polynomial,
+                    &self.sources,
+                    &candidate,
+                    64,
+                    64,
+                ),
+                Ok
             ) {
                 Some(BezierDenseCandidateBoxIncidence2::Root(_)) => {
                     retained.push(candidate);
@@ -8972,8 +8976,8 @@ fn dense_expression_last_axis_degree(
 
 /// Converts one coefficient of the final affine-parameter axis into the
 /// existing retained two-radical base field. The unit final axis is removed
-/// without eliminating a source root. Report resource refusals from
-/// that removal separately from unsupported extraction or embedding.
+/// without eliminating a source root. Report resource refusals during
+/// extraction or removal separately from unsupported field embedding.
 fn recursive_quadratic_base_expression_coefficient(
     expression: &TwoSquareRootExpression<DenseTensorPolynomial>,
     power: usize,
@@ -8981,7 +8985,10 @@ fn recursive_quadratic_base_expression_coefficient(
 ) -> Result<RecursiveQuadraticValue, UncertaintyReason> {
     let unsupported = UncertaintyReason::Unsupported;
     let coefficient = |polynomial: &DenseTensorPolynomial| {
-        let mut coefficient = dense_last_axis_coefficient(polynomial, power).ok_or(unsupported)?;
+        let mut coefficient = match selected_dense_coefficient(polynomial, power) {
+            Classification::Decided(row) => row,
+            Classification::Uncertain(reason) => return Err(reason),
+        };
         let axis = coefficient
             .dimensions()
             .len()
@@ -9068,15 +9075,11 @@ fn chord_normal_dense_expression_is_identically_zero(
     .max()
     .unwrap_or(1);
     for power in 0..target_count {
-        let Some(coefficient) = (|| {
-            Some(TwoSquareRootExpression {
-                rational: dense_last_axis_coefficient(&expression.rational, power)?,
-                first: dense_last_axis_coefficient(&expression.first, power)?,
-                second: dense_last_axis_coefficient(&expression.second, power)?,
-                product: dense_last_axis_coefficient(&expression.product, power)?,
-            })
-        })() else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+        let coefficient = TwoSquareRootExpression {
+            rational: decided!(selected_dense_coefficient(&expression.rational, power), Ok),
+            first: decided!(selected_dense_coefficient(&expression.first, power), Ok),
+            second: decided!(selected_dense_coefficient(&expression.second, power), Ok),
+            product: decided!(selected_dense_coefficient(&expression.product, power), Ok),
         };
         match map.expression_sign(&coefficient, &BezierParameter2::Exact(Real::zero()), policy)? {
             Classification::Decided(RealSign::Zero) => {}

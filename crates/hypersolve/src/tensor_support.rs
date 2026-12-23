@@ -4,14 +4,23 @@
 //! The last axis varies fastest. A tuple tensor has one axis per selected
 //! source. An output relation has one additional axis for the unknown. A
 //! dimension of one on that axis makes the expression independent of it.
+//!
+//! The layout operations check their own row reservations. Cloning a
+//! scalar or evaluating a polynomial may allocate separately. An optional
+//! result carries no work receipt. Callers of a nested proof still need
+//! to check its work scope before proceeding.
 
 use hyperreal::Real;
 
 use crate::algebraic::AlgebraicRootRepresentation;
 use crate::curve_resultant::BivariatePolynomial;
-use crate::tensor_resultant::{DenseTensorPolynomial, unit_extents};
+use crate::integer_interpolation::reserved_row;
+use crate::tensor_resultant::{
+    DenseTensorPolynomial, embedded_flat_index, row_major_strides, unit_extents,
+};
 
 /// Append a degree-zero output axis, preserving every coefficient and source axis.
+/// A scalar becomes a one-entry polynomial. Refused output rows give `None`.
 pub fn dense_tensor_with_output_axis(
     polynomial: &DenseTensorPolynomial,
 ) -> Option<DenseTensorPolynomial> {
@@ -21,16 +30,15 @@ pub fn dense_tensor_with_output_axis(
         .ok()?;
     dimensions.extend_from_slice(polynomial.dimensions());
     dimensions.push(1);
-    let mut coefficients = Vec::new();
-    coefficients
-        .try_reserve_exact(polynomial.coefficients().len())
-        .ok()?;
+    let mut coefficients = reserved_row(polynomial.coefficients().len()).ok()?;
     coefficients.extend(polynomial.coefficients().iter().cloned());
     DenseTensorPolynomial::try_new(dimensions, coefficients)
 }
 
 /// Pad a ragged bivariate power grid with exact zeros. An empty grid yields
-/// a zero constant with dimensions `[1, 1]`.
+/// a zero constant with dimensions `[1, 1]`. The first power selects a
+/// row and the second selects a column. Grid overflow or refused shape
+/// or coefficient storage gives `None`.
 pub fn bivariate_dense_tensor(polynomial: &BivariatePolynomial) -> Option<DenseTensorPolynomial> {
     let first_count = polynomial.coefficients.len().max(1);
     let second_count = polynomial
@@ -41,18 +49,21 @@ pub fn bivariate_dense_tensor(polynomial: &BivariatePolynomial) -> Option<DenseT
         .unwrap_or(1)
         .max(1);
     let coefficient_count = first_count.checked_mul(second_count)?;
-    let mut coefficients = Vec::new();
-    coefficients.try_reserve_exact(coefficient_count).ok()?;
+    let mut coefficients = reserved_row(coefficient_count).ok()?;
     coefficients.resize_with(coefficient_count, Real::zero);
     for (first, row) in polynomial.coefficients.iter().enumerate() {
         for (second, coefficient) in row.iter().enumerate() {
             coefficients[first * second_count + second] = coefficient.clone();
         }
     }
-    DenseTensorPolynomial::try_new(vec![first_count, second_count], coefficients)
+    let mut dimensions = reserved_row(2).ok()?;
+    dimensions.extend_from_slice(&[first_count, second_count]);
+    DenseTensorPolynomial::try_new(dimensions, coefficients)
 }
 
 /// Pad the bivariate grid and append a degree-zero output axis.
+/// Both grids are live during the lift. Either construction may return
+/// `None` for unrepresentable or refused storage.
 pub fn bivariate_tensor_with_output_axis(
     polynomial: &BivariatePolynomial,
 ) -> Option<DenseTensorPolynomial> {
@@ -60,16 +71,10 @@ pub fn bivariate_tensor_with_output_axis(
 }
 
 /// Copy the dimensions and exact coefficients using checked reservations for both buffers.
+#[inline]
 pub fn try_clone_dense_tensor(polynomial: &DenseTensorPolynomial) -> Option<DenseTensorPolynomial> {
-    let mut dimensions = Vec::new();
-    dimensions
-        .try_reserve_exact(polynomial.dimensions().len())
-        .ok()?;
-    dimensions.extend_from_slice(polynomial.dimensions());
-    let mut coefficients = Vec::new();
-    coefficients
-        .try_reserve_exact(polynomial.coefficients().len())
-        .ok()?;
+    let dimensions = polynomial.copy_dimensions()?;
+    let mut coefficients = reserved_row(polynomial.coefficients().len()).ok()?;
     coefficients.extend(polynomial.coefficients().iter().cloned());
     DenseTensorPolynomial::try_new(dimensions, coefficients)
 }
@@ -103,23 +108,25 @@ pub fn dense_reduce_selected_tuple_relations(
 }
 
 /// Extract a last-axis coefficient while retaining that axis with dimension one.
-/// A power above the stored degree yields zero. A scalar with no axis yields `None`.
+/// A power beyond the stored extent yields an exact zero grid with the
+/// same source axes. Rank zero gives `None`. For a validated non-scalar
+/// tensor, `None` means the output shape or coefficient row was refused.
 pub fn dense_last_axis_coefficient(
     polynomial: &DenseTensorPolynomial,
     power: usize,
 ) -> Option<DenseTensorPolynomial> {
     let target_count = *polynomial.dimensions().last()?;
-    if power >= target_count {
-        let mut dimensions = polynomial.dimensions().to_vec();
-        *dimensions.last_mut()? = 1;
-        return DenseTensorPolynomial::zero(dimensions);
-    }
-    let mut dimensions = polynomial.dimensions().to_vec();
+    let mut dimensions = polynomial.copy_dimensions()?;
     *dimensions.last_mut()? = 1;
-    let fiber_count = polynomial.coefficients().len() / target_count;
-    let coefficients = (0..fiber_count)
-        .map(|fiber| polynomial.coefficients()[fiber * target_count + power].clone())
-        .collect();
+    let count = polynomial.coefficients().len() / target_count;
+    let mut coefficients = reserved_row(count).ok()?;
+    if power >= target_count {
+        coefficients.resize(count, Real::zero());
+    } else {
+        for fiber in polynomial.coefficients().chunks_exact(target_count) {
+            coefficients.push(fiber[power].clone());
+        }
+    }
     DenseTensorPolynomial::try_new(dimensions, coefficients)
 }
 
@@ -200,7 +207,10 @@ pub fn dense_tensor_embed_axes(
 /// Packs coefficient-field tensors into a dense polynomial whose final axis
 /// is the later curve parameter. Entry `k` supplies its coefficient of
 /// degree `k`. Coefficients must be nonempty as a list and share a rank.
-/// Shorter source dimensions are padded with exact zeros.
+/// Each source extent is the largest on that axis across the inputs.
+/// Shorter dimensions are padded with exact zeros. Scalars pack into
+/// a univariate polynomial. Return `None` on an empty or mixed-rank list,
+/// size overflow or refused shape, stride or coefficient storage.
 pub fn dense_tensor_from_polynomial_coefficients(
     coefficients: &[&DenseTensorPolynomial],
 ) -> Option<DenseTensorPolynomial> {
@@ -212,38 +222,24 @@ pub fn dense_tensor_from_polynomial_coefficients(
     {
         return None;
     }
-    let mut dimensions = vec![1_usize; source_rank];
+    let mut dimensions = unit_extents(source_rank.checked_add(1)?)?;
     for coefficient in coefficients {
         for (dimension, candidate) in dimensions.iter_mut().zip(coefficient.dimensions()) {
             *dimension = (*dimension).max(*candidate);
         }
     }
-    dimensions.push(coefficients.len());
+    dimensions[source_rank] = coefficients.len();
     let coefficient_count = dimensions
         .iter()
         .try_fold(1_usize, |count, dimension| count.checked_mul(*dimension))?;
-    let mut packed = Vec::new();
-    packed.try_reserve_exact(coefficient_count).ok()?;
+    let strides = row_major_strides(&dimensions)?;
+    let mut packed = reserved_row(coefficient_count).ok()?;
     packed.resize_with(coefficient_count, Real::zero);
     for (power, coefficient) in coefficients.iter().enumerate() {
         for (flat_index, value) in coefficient.coefficients().iter().enumerate() {
-            let mut remaining = flat_index;
-            let mut exponents = vec![0_usize; source_rank];
-            for axis in (0..source_rank).rev() {
-                let dimension = coefficient.dimensions()[axis];
-                exponents[axis] = remaining % dimension;
-                remaining /= dimension;
-            }
-            let mut target_index = 0_usize;
-            for (exponent, dimension) in exponents.iter().zip(&dimensions[..source_rank]) {
-                target_index = target_index
-                    .checked_mul(*dimension)?
-                    .checked_add(*exponent)?;
-            }
-            target_index = target_index
-                .checked_mul(coefficients.len())?
-                .checked_add(power)?;
-            packed[target_index] = value.clone();
+            // The source strides already include the final power count.
+            let base = embedded_flat_index(coefficient.dimensions(), &strides, flat_index)?;
+            packed[base + power] = value.clone();
         }
     }
     DenseTensorPolynomial::try_new(dimensions, packed)
@@ -260,13 +256,14 @@ pub fn rational_tensor_constant(value: &Real) -> Option<Real> {
 
 /// Differentiate each last-axis power series while retaining the source axes.
 /// Constants have a one-coefficient zero derivative. A rank-zero input has
-/// no differentiation axis and yields `None`.
+/// no differentiation axis and yields `None`. For a validated non-scalar
+/// tensor, `None` means a refused output row. No leading zeros are trimmed.
 pub fn dense_last_axis_derivative(
     polynomial: &DenseTensorPolynomial,
 ) -> Option<DenseTensorPolynomial> {
     let target_count = *polynomial.dimensions().last()?;
     let derivative_count = target_count.saturating_sub(1).max(1);
-    let mut dimensions = polynomial.dimensions().to_vec();
+    let mut dimensions = polynomial.copy_dimensions()?;
     *dimensions.last_mut()? = derivative_count;
     let fiber_count = polynomial.coefficients().len().checked_div(target_count)?;
     let coefficient_count = fiber_count.checked_mul(derivative_count)?;
@@ -284,18 +281,19 @@ pub fn dense_last_axis_derivative(
     DenseTensorPolynomial::try_new(dimensions, coefficients)
 }
 
-/// Evaluate each last-axis power series at the exact parameter using Horner’s
-/// rule. The result retains that axis with dimension one. Rank zero yields `None`.
+/// Evaluate each last-axis power series at the exact parameter using
+/// [`Real::eval_poly`]. Keep all source extents and a unit final extent, even for
+/// a constant result. Rank zero yields `None`. For a validated non-scalar
+/// tensor, `None` means a refused output row.
 pub fn dense_specialize_last_axis(
     polynomial: &DenseTensorPolynomial,
     parameter: &Real,
 ) -> Option<DenseTensorPolynomial> {
     let target_count = *polynomial.dimensions().last()?;
-    let mut dimensions = polynomial.dimensions().to_vec();
+    let mut dimensions = polynomial.copy_dimensions()?;
     *dimensions.last_mut()? = 1;
     let fiber_count = polynomial.coefficients().len().checked_div(target_count)?;
-    let mut coefficients = Vec::new();
-    coefficients.try_reserve_exact(fiber_count).ok()?;
+    let mut coefficients = reserved_row(fiber_count).ok()?;
     for fiber in polynomial.coefficients().chunks_exact(target_count) {
         coefficients.push(Real::eval_poly(fiber, parameter));
     }

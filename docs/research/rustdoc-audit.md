@@ -58934,6 +58934,116 @@ Local evidence branch `rustdoc-independent-axis-projection-20261223` at
 `a621fdf7b0a433f346c99746b1c312b3e9bb1499` retains `docs/evidence/2026-12-23-independent-axis-projection`
 (490 files, 2,583,236 bytes, digest `ea756c297a031a01f79f1530512577d0b8c4d92d8e20656395a75af74c39d109`).
 
+## Tensor layout storage (23 December 2026)
+
+**Scope and witnesses.** P4, P6, P8–P10, P14, P19–P20 and
+P35–P37. Hypersolve owns the power grid and the image report.
+Hypercurve owns selection and proof fallback. On `39798d60d`,
+withholding one 56-byte row on the rank-seven input 2 + 3t + 5t²
+aborted extraction, specialization, differentiation, packing,
+both zero and positive shifts, and diagonal and affine substitution
+in separate processes. A 16-byte shape refusal aborted conversion
+of the bivariate row [3, 2]. A refused 336-byte coefficient row
+aborted recursive field extraction in Hypercurve.
+
+**Review.** Read all of `crates/hypersolve/src/tensor_support.rs`,
+including its test, and all of Hypercurve’s
+`bezier_offset/selected_dense/budget_tests.rs`. Checked the affected
+declarations and consumers in the other ten Rust files in part.
+For finite row-major grids with positive extents, the last axis
+varies fastest.
+A scalar can be lifted or packed but has no last variable. Distinguish
+an out-of-degree coefficient (a full zero grid) from missing storage.
+The last axis remains present with extent one after extraction or
+specialization. Specialization delegates to `Real::eval_poly`, including
+its shortcuts and decomposition for long symbolic inputs. Reduction
+at source equations preserves values at their roots. A nonzero remainder
+need not be nonzero at a particular selection.
+
+In `tensor_resultant.rs`, a positive shift prefixes zero slices within
+each block. A zero shift copies both rows. Inserting a unit axis already
+checked both rows. In `tensor_support.rs`, packing pads to the largest
+extent on each source axis. Its strides include the final power count.
+The base index is therefore a multiple of that count and the new power
+fits in the remaining space. For diagonal substitution, the removed
+axis uses the retained stride. For affine expansion it contributes
+zero to the base index. Add the retained power from each binomial term
+in ascending order. For positive extents a and b, a + b − 1 ≤ ab,
+so the merged dimension and full result fit the validated grid.
+Pascal rows still use quadratic storage.
+
+The public layout functions keep their optional results. Callers
+must establish the shape and axis conditions before interpreting
+absence as unavailable storage. `algebraic_tensor_image.rs` checks
+the input copy and reports failed substitutions without counting
+an elimination or publishing an image. Preparing a separate list
+of live axes keeps the original source selections intact. The selected coefficient
+adapter in `bezier_offset/selected_dense.rs` preserves shared work
+denials. An unavailable leading term cannot lower the reported
+degree. Candidate-box proofs distinguish an inapplicable or
+inconclusive test from refused derivative and face rows. The
+recursive field, parallel chord and semicircle callers propagate
+those failures before trying other proofs. Bivariate coordinate
+and frame import distinguish a failed grid from a declined reduction.
+
+**Regression evidence.** `tests/tensor_sign_storage.rs` retains
+the original shapes, checks that packing no longer requests the
+old scratch row, rejects individual new rows and retries with
+independent coefficient expectations. The Pascal constant is
+tested separately even when its layout matches the outer row.
+Exact point 2 and duplicate selected √2 sources recover y⁶ − 2.
+Prefixing either product with the exact factor 1 checks refusal
+after one completed elimination. The count remains one.
+Dispatch assertions cover the rectangular grid. In Hypercurve
+the two coefficient refusal sites retry to 9/8, the positive
+solution of 2x² = 1 certifies a crossing of t² − x² inside the
+target bracket, and a vertical contact recovers (√(1/2), 2)
+under both policies.
+
+An independent integer calculation matched 37,887 output grids
+over 363 shapes with ranks one through five and extents one through
+three. It includes both orders of substitution and negative and
+zero scales. See the [workload measurements](feature-tradeoffs.md#tensor-layout-storage-23-december-2026).
+These observations do not bound arbitrary degree, scalar internals,
+normalization, refinement state, or recursive field allocations.
+
+**Documentation.** The twelve changed Rust files have 3,255
+literal descriptions in 3,286 parsed declarations. The remaining
+31 resolve to documented modules. The tracked Rust inventory
+changed from 99,902 of 101,662 to 99,914 of 101,674. The same
+1,757 module declarations resolve to 1,451 files with inner
+documentation. Three doctest modules include their package
+README. All 1,249 block-local declarations have literal docs.
+
+Checked the public, private, hidden and test builds, including
+95 rendered passages and 16 expanded descriptions. The Hypersolve
+library inventories omit 22 sources with all features and 42
+without defaults. The minimal Hypercurve test inventory omits
+24. No changed implementation file was absent from the applicable
+checks. An intermediate build mixed source positions from different
+edits. Fresh enumeration, expansion and rendering restored agreement.
+Expanded Hypersolve, represented root and storage test inventories
+covered 715, 83 and 65 tests. Hypercurve covered 3,114 with all
+features, 3,024 without defaults and 3,110 on WASI. The raw
+derived-member findings were compiler-generated Eq witnesses.
+The separate annotations and indexes passed verification.
+
+**Validation.** Formatting, Hypersolve all-target Clippy,
+Hypercurve library and test Clippy, downstream library checks
+and repository audit checks passed. Hypersolve passed 2,107 debug
+tests, 1,089 release tests, 19 doctests and 187 tests each without
+defaults on the host and WASI. Hypercurve passed 63 focused
+tests per debug configuration, 68 release library tests and
+144 release integration tests. Two ignored K06 diagnostics
+were excluded. The final change expanded the elimination-count
+fixture. Its 65-test binary passed again in debug and release,
+and the no-default suites were rerun. Hyperpath passed 673
+release tests. The owner waived full workflow checks.
+
+Local evidence branch `rustdoc-tensor-layout-storage-20261223` at
+`3ac7fa6e60d8c83582beb58d628501cedeca8501` retains `docs/evidence/2026-12-23-tensor-layout-storage`
+(361 files, 2,865,309 bytes, digest `f50fc8250283833d6c4ccf5f9b11d1c0c9d4f26a19d8f2df156938888c1ea5f7`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -58955,12 +59065,15 @@ contacts, radial root copies and the represented contact map owner.
 Review storage in dense products, including coefficient limits and
 interruptions before and after multiplication. Carry those reasons
 through the circle-pair radial and contact parameter systems.
-Check infallible shape and exponent copies in shifts, axis insertion,
-substitution and modular reduction. Follow earlier allocations in
-last-axis extraction, recursive field arithmetic and field setup.
-Hypercurve now consumes the classified tensor basis.
-Review the separate affine axis substitution, multiplication and
-tensor image failures, including the mixed point vector shortcuts.
+Review modular reduction and the remaining coefficient and shape
+copies in tuple signs, recursive field arithmetic and field setup.
+Check `root_sign.rs` selected tuple copies, `represented_root.rs`
+optional reductions, the optional packing and reduction callers in
+`recursive_quadratic_field.rs`, and radical expression copies.
+Check the initial clone in `selected_dense_last_axis_projection`.
+Follow candidate refinement state, source equations, boxes and
+shared proof owners. Check tensor image normalization and mixed point
+vector shortcuts. Scalar payloads can allocate within checked grids.
 Check Hyperpath arrangement order after a refused proof.
 Check the remaining product, reduction and primitive component
 steps in the tagged tensor norm, relation normalization, rank-one

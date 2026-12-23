@@ -6,6 +6,24 @@ use super::*;
 #[cfg(test)]
 mod budget_tests;
 
+/// Extract a coefficient on the output axis. A scalar has no such
+/// axis. With a valid axis even a power above the degree has an exact
+/// zero grid, so an absent row can only mean refused storage.
+pub(super) fn selected_dense_coefficient(
+    polynomial: &DenseTensorPolynomial,
+    power: usize,
+) -> Classification<DenseTensorPolynomial> {
+    crate::policy::classify_with_work(|| {
+        if polynomial.dimensions().is_empty() {
+            return Classification::Uncertain(UncertaintyReason::Unsupported);
+        }
+        match dense_last_axis_coefficient(polynomial, power) {
+            Some(row) => Classification::Decided(row),
+            None => Classification::Uncertain(UncertaintyReason::StorageUnavailable),
+        }
+    })
+}
+
 /// Remove the reserved output axis from each temporary tensor before
 /// admitting a common field. Dependence or an unresolved sign declines
 /// this construction. Resource failures stop it. Discard the entire batch
@@ -150,34 +168,41 @@ pub(super) enum BezierDenseCandidateBoxIncidence2 {
 /// unconditionally. A crossing can occur elsewhere in the interval.
 ///
 /// Refine the sources `source_lead` steps ahead of a fixed schedule
-/// through at most `min(maximum_steps, 512)` target steps. Return
-/// `None` on inapplicable input, stalled refinement or insufficient
-/// evidence. The caller must also observe the shared work receipt.
+/// through at most `min(maximum_steps, 512)` target steps. A decided
+/// absence means inapplicable input, stalled refinement or insufficient
+/// evidence. Carry refused derivative or face rows and source parameter
+/// failures through the classification before another proof is attempted.
 pub(super) fn projected_selected_dense_candidate_box_incidence(
     polynomial: &DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
     candidate: &BezierParameter2,
     maximum_steps: usize,
     source_lead: usize,
-) -> Option<BezierDenseCandidateBoxIncidence2> {
+) -> Classification<Option<BezierDenseCandidateBoxIncidence2>> {
+    use crate::policy::{decided_after_work, optional_coordinate_proof};
+    decided!(decided_after_work(()));
     if polynomial.dimensions().len() != sources.len() + 1 {
-        return None;
+        return Classification::Decided(None);
     }
     let BezierParameter2::Algebraic(_) = candidate else {
-        return None;
+        return Classification::Decided(None);
     };
-    let derivative = dense_last_axis_derivative(polynomial)?;
+    let Some(derivative) = dense_last_axis_derivative(polynomial) else {
+        return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+    };
     let strict = &CurveContext::STRICT;
-    let retained_parameter = |root: &AlgebraicRootRepresentation| {
-        match BezierParameter2::from_algebraic_root_representation_unbounded(root, strict).ok()? {
-            Classification::Decided(parameter) => Some(parameter),
-            Classification::Uncertain(_) => None,
-        }
-    };
-    let source_parameters = sources
-        .iter()
-        .map(retained_parameter)
-        .collect::<Option<Vec<_>>>()?;
+    let mut source_parameters = Vec::new();
+    if source_parameters.try_reserve_exact(sources.len()).is_err() {
+        return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+    }
+    for source in sources {
+        let Some(parameter) = decided!(optional_coordinate_proof(
+            BezierParameter2::from_algebraic_root_representation_unbounded(source, strict)
+        )) else {
+            return Classification::Decided(None);
+        };
+        source_parameters.push(parameter);
+    }
     let mut source_refinements = source_parameters
         .iter()
         .map(|source| BezierParameterRefinement2::new(source, strict))
@@ -235,11 +260,14 @@ pub(super) fn projected_selected_dense_candidate_box_incidence(
             .iter()
             .zip(&source_defining)
             .any(|(source, defining)| defining_face_signs(source, defining).is_none());
-        let (Some(lower), Some(upper)) = (
-            dense_specialize_last_axis(polynomial, &refined_candidate.interval.lower),
-            dense_specialize_last_axis(polynomial, &refined_candidate.interval.upper),
-        ) else {
-            return None;
+        decided!(decided_after_work(()));
+        let Some(lower) = dense_specialize_last_axis(polynomial, &refined_candidate.interval.lower)
+        else {
+            return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+        };
+        let Some(upper) = dense_specialize_last_axis(polynomial, &refined_candidate.interval.upper)
+        else {
+            return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
         };
         let coefficient_bits = source_steps.max(64).min(i32::MAX as usize) as i32;
         let face_sign = |face: &DenseTensorPolynomial| {
@@ -258,12 +286,12 @@ pub(super) fn projected_selected_dense_candidate_box_incidence(
                 | (Some(RealSign::Positive), Some(RealSign::Negative))
         ) && source_defining_ok
         {
-            return Some(BezierDenseCandidateBoxIncidence2::Root(
+            return decided_after_work(Some(BezierDenseCandidateBoxIncidence2::Root(
                 BezierDenseSelectedCandidateBox2 {
                     sources: refined_sources,
                     candidate: refined_candidate,
                 },
-            ));
+            )));
         }
         let mut selected = refined_sources.clone();
         selected.push(refined_candidate.clone());
@@ -279,11 +307,11 @@ pub(super) fn projected_selected_dense_candidate_box_incidence(
                 sources: refined_sources,
                 candidate: refined_candidate,
             };
-            return Some(if sign == RealSign::Zero {
+            return decided_after_work(Some(if sign == RealSign::Zero {
                 BezierDenseCandidateBoxIncidence2::Root(certificate)
             } else {
                 BezierDenseCandidateBoxIncidence2::Disjoint(certificate)
-            });
+            }));
         }
         if matches!(
             face_signs,
@@ -298,15 +326,15 @@ pub(super) fn projected_selected_dense_candidate_box_incidence(
         .and_then(dense_strict_interval_sign)
         .is_some_and(|sign| sign != RealSign::Zero)
         {
-            return Some(BezierDenseCandidateBoxIncidence2::Disjoint(
+            return decided_after_work(Some(BezierDenseCandidateBoxIncidence2::Disjoint(
                 BezierDenseSelectedCandidateBox2 {
                     sources: refined_sources,
                     candidate: refined_candidate,
                 },
-            ));
+            )));
         }
     }
-    None
+    decided_after_work(None)
 }
 
 /// Reusable outcome of eliminating the source axes before choosing a target domain.
@@ -628,7 +656,9 @@ pub(super) fn selected_dense_last_axis_univariate_parameters_with_incident_domai
 }
 
 /// Returns the exact degree of a dense target polynomial after fixing every
-/// selected source root. `None` means the complete selected fiber is zero.
+/// selected source root. `Decided(None)` means the complete selected fiber
+/// is zero. An unavailable coefficient stops the scan before a lower power
+/// can be mistaken for the leading term.
 ///
 /// Sequential resultants can vanish because a different conjugate source
 /// tuple owns a target-wide component. This local coefficient replay does not
@@ -648,9 +678,7 @@ pub(super) fn selected_dense_last_axis_active_degree(
         .expect("a selected dense polynomial has a target axis");
     let strict = policy.strict_counterpart();
     for target_power in (0..target_count).rev() {
-        let Some(coefficient) = dense_last_axis_coefficient(polynomial, target_power) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let coefficient = decided!(selected_dense_coefficient(polynomial, target_power), Ok);
         let value = decided!(represented_dense_value_refined(&coefficient, sources), Ok);
         match represented_policy_sign(&value, &strict) {
             Classification::Decided(RealSign::Zero) => {}

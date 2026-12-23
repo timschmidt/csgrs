@@ -2727,7 +2727,7 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
             16,
             0,
         );
-        match decided!(decided_after_work(incidence), Ok) {
+        match decided!(incidence, Ok) {
             // Unlike the system enumerator, an arbitrary component did not
             // define the candidate's isolating polynomial. A transverse zero
             // somewhere in the candidate box therefore does not prove that
