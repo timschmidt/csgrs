@@ -52,6 +52,8 @@ pub(crate) use sweep_progress::certified_sweep_progress;
 pub(crate) use sweep_progress::polynomial_sweep_area_integral;
 /// Check the sign of one interpolated corner turn on a complete loft span.
 pub(crate) use sweep_progress::positive_loft_turn;
+/// Stream the common sweep determinant and weight coefficients for construction and replay.
+pub(crate) use sweep_progress::sweep_frame_product;
 mod plane_tensor;
 mod planes;
 mod point;
@@ -65,6 +67,8 @@ mod selected_pcurves;
 mod spline;
 mod surface_point;
 mod tensor;
+/// Preserve the common rational weights of two-column swept and translated surfaces.
+pub(crate) use tensor::duplicated_tensor_weights;
 mod tensor_graph;
 /// Carry the oriented UV boundary piece used by tensor graph integration.
 pub(crate) use tensor_graph::GraphTrim;

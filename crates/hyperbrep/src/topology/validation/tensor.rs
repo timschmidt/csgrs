@@ -434,7 +434,7 @@ impl ArenaModelBuilder {
         let direction = &surface_points[0][1] - &surface_points[0][0];
         Ok(TrimmedRationalTensorProfile {
             points: translation_tensor_rows(&control_points, &direction),
-            weights: duplicated_tensor_weights(&weights),
+            weights: crate::geometry::duplicated_tensor_weights(&weights)?,
             start,
             end,
         })
@@ -473,7 +473,7 @@ impl ArenaModelBuilder {
         let direction = &surface_points[0][1] - &surface_points[0][0];
         Ok(TrimmedNurbsTensorProfile {
             points: translation_tensor_rows(&control_points, &direction),
-            weights: duplicated_tensor_weights(&weights),
+            weights: crate::geometry::duplicated_tensor_weights(&weights)?,
             knots,
         })
     }

@@ -459,20 +459,23 @@ pub fn sweep_region(
 
 /// Sweeps one exact polygon along a rational Bézier path in a fixed frame.
 ///
-/// `path(t) + u*x + v*y` embeds every section. The path is the absolute locus
-/// of the profile origin and must cross the oriented profile planes with
-/// certified strictly positive speed at every parameter, so each section plane
-/// meets it exactly once. Affine progress is recognized by an exact Bernstein
-/// identity; other progress by a Bernstein or exact Sturm proof that its
-/// derivative never vanishes. A straight image may additionally have isolated
-/// stationary parameters: nonnegative progress and distinct endpoints prove
-/// strict increase, and regular planar side charts replace the singular tensor
-/// chart. Canonical spatial line edges retain the authored progress through
-/// exact rational pcurves and coordinate correspondences. Backtracking and
-/// lateral stationary paths return [`ConstructionError::NonMonotoneSweepPath`].
-/// Other lateral curvature retains native tensor rational Bézier translation
-/// sides. No moving-frame, sampling, or corner policy is inferred. Exact Sturm
-/// work is not charged to the current root-refinement/promotions budget.
+/// The absolute origin path gives the section map
+/// `path(t) + u*x + v*y`. Its height along `u × v` must increase
+/// strictly on the closed unit interval. For curved paths the height
+/// derivative must be positive everywhere, including at both ends.
+/// The builder checks the affine identity first, then Bernstein signs
+/// and, when necessary, an exact Sturm root count.
+///
+/// A straight path with distinct endpoints may have isolated stops.
+/// Nonnegative speed then proves strict increase. Regular planar walls
+/// and exact pcurves retain that motion along canonical line edges.
+/// Other admitted paths use tensor rational Bézier walls.
+///
+/// A different path family returns [`ConstructionError::UnsupportedSweepPath`].
+/// Backtracking or a stop on a curved path returns
+/// [`ConstructionError::NonMonotoneSweepPath`]. Unresolved predicates
+/// and refused coefficient storage propagate as build errors. The
+/// solver's refinement and promotion counters do not bound Sturm work.
 pub fn sweep_curve(
     profile: &[Point2],
     u: Vector3,
@@ -487,9 +490,9 @@ pub fn sweep_curve(
 ///
 /// The outer loop and holes obey the same exact nesting contract as
 /// [`extrude_region`]. All loops share the authored path and fixed `u`/`v`
-/// frame. The result is one genus shell: cap holes are inner wires and their
-/// tensor side walls face the removed material. No detached void shell,
-/// moving frame, sampling, or corner policy is inferred.
+/// frame and the progress requirements of [`sweep_curve`]. Cap holes
+/// are inner wires. Their walls face the removed material and belong
+/// to the same shell. A failed proof prevents publication of the region.
 pub fn sweep_curve_region(
     outer: &[Point2],
     holes: &[Vec<Point2>],

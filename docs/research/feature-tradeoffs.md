@@ -14,6 +14,51 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Sweep frame storage (23 December 2026)
+
+Keep the [sweep progress and frame checks](rustdoc-audit.md#sweep-frame-storage-23-december-2026).
+A refused array now gives a typed failure. Reuse one numerator buffer
+and borrow the connector curves and tensor walls during admission.
+
+Measured against `e28c5473b` with Rust 1.95.0 on Linux x86-64 in
+release mode with all HyperBREP features. A unit square follows a
+cubic with a dipping control polygon, a straight cubic with an
+isolated stop, a weighted quadratic, a quadratic with affine height
+or a moving frame with quartic area. Each delta held across three
+warm samples under each ambient policy.
+
+| Sweep | Build requests | Build bytes | Replay requests | Replay bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Dipping | −170 | −30,880 | −169 | −30,640 |
+| Stationary | −42 | −11,104 | −40 | −10,624 |
+| Weighted, affine or quartic | −136 | −22,816 | −136 | −22,816 |
+
+The allocator counts requested sizes including growth. Peak and
+retained live bytes relative to each entry baseline were unchanged.
+Measurements end with the returned model alive and exclude stack,
+allocator overhead and subsequent validation queries. All 20
+comparisons matched byte for byte on archives, exact volumes,
+certification and dispatch. All 128 kernel checksum rows agreed.
+
+The timing probes use the system allocator. For each case sum the
+median times across both stages and policies. Twelve alternating
+pairs of four operations on CPU 19 gave increases from 0.04% to 2.19%.
+Eight alternating pairs on CPU 22 used fresh processes. First-call
+changes ranged from −1.11% to +2.18%. Subsequent 32-call samples
+fell by 1.03% to 3.16%. The kernel's curved sweep took 851–859 µs
+against 870 µs and its moving taper 701–702 µs against 709–714 µs
+in two runs each. Compilation and tests ran concurrently. No general
+latency improvement follows.
+
+GNU text grew by 5,232 bytes in the allocation probe, 3,816 in the
+short timing probe, 4,600 in the fresh-process probe and 1,284 in
+the kernel benchmark. Text identified by linked HyperBREP symbol
+names grew by 2,792–3,307 bytes. That measure misses stripped and
+inlined code without matching names. These development executables
+measure the cost of the added failure paths together with the
+simplification. Recheck with higher degrees, split connectors and
+linked clients at the next release.
+
 ### Tensor lattice storage (23 December 2026)
 
 Keep the [shared tensor grid check](rustdoc-audit.md#tensor-lattice-storage-23-december-2026).

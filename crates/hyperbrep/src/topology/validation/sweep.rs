@@ -1,5 +1,6 @@
 //! Recover sweep frames and their selected domains from a closed shell.
 
+use crate::reservation::reserved_geometry_buffer;
 use crate::topology::*;
 
 impl ArenaModelBuilder {
@@ -119,7 +120,9 @@ impl ArenaModelBuilder {
     /// section area. Nonaffine progress requires fixed axes. Reverse the
     /// lower loops to recover one positive polygon and its negative holes.
     /// Corner pairing and wall matching can require quadratic searches.
-    /// Decline incompatible data and propagate failed exact operations.
+    /// Borrow connector and wall nets for comparison. Decline
+    /// incompatible data. Failed operations and refused axis or
+    /// determinant storage propagate before any certificate is returned.
     pub(in crate::topology) fn certified_grouped_curve_sweep_cap_pair(
         &self,
         faces: &[FaceId],
@@ -227,15 +230,13 @@ impl ArenaModelBuilder {
         {
             return Ok(None);
         }
-        let Curve3ExactData::RationalBezier {
-            control_points: path_controls,
-            weights: path_weights,
-        } = path.exact_data()
-        else {
-            unreachable!("connector kind was checked");
-        };
+        let net = path
+            .rational_bezier_geometry()
+            .expect("connector kind was checked");
+        let path_controls = net.control_points;
+        let path_weights = net.weights;
         let Some(progress) =
-            certified_sweep_progress(&path_controls, &path_weights, &lower_u.cross(&lower_v))?
+            certified_sweep_progress(path_controls, path_weights, &lower_u.cross(&lower_v))?
         else {
             return Ok(None);
         };
@@ -253,15 +254,13 @@ impl ArenaModelBuilder {
                     &lower_v,
                 )?,
             );
-            let Curve3ExactData::RationalBezier {
-                control_points,
-                weights,
-            } = connector_by_lower[lower].exact_data()
-            else {
-                unreachable!("connector kind was checked");
-            };
+            let net = connector_by_lower[lower]
+                .rational_bezier_geometry()
+                .expect("connector kind was checked");
+            let control_points = net.control_points;
+            let weights = net.weights;
             if control_points.len() != path_controls.len()
-                || !rational_bezier_weights_proportional(&weights, &path_weights)?
+                || !rational_bezier_weights_proportional(weights, path_weights)?
             {
                 return Ok(None);
             }
@@ -296,8 +295,8 @@ impl ArenaModelBuilder {
         let second_coordinate = &lower_coordinates[&second_basis];
         let first_controls = &connector_controls[&first_basis];
         let second_controls = &connector_controls[&second_basis];
-        let mut u_controls = Vec::with_capacity(path_controls.len());
-        let mut v_controls = Vec::with_capacity(path_controls.len());
+        let mut u_controls = reserved_geometry_buffer(path_controls.len())?;
+        let mut v_controls = reserved_geometry_buffer(path_controls.len())?;
         for index in 0..path_controls.len() {
             let first_difference = &first_controls[index] - &path_controls[index];
             let second_difference = &second_controls[index] - &path_controls[index];
@@ -323,7 +322,7 @@ impl ArenaModelBuilder {
         let Some(area_scale_integral) = certified_sweep_frame_area_integral(
             &u_controls,
             &v_controls,
-            &path_weights,
+            path_weights,
             &lower_u.cross(&lower_v),
         )?
         else {
@@ -416,19 +415,15 @@ impl ArenaModelBuilder {
                         &path_parameter_start,
                         &path_parameter_end,
                     )?;
-                    let SurfaceExactData::RationalBezier {
-                        control_points,
-                        weights,
-                    } = restricted_surface.exact_data()
-                    else {
-                        unreachable!("side surface kind was checked");
-                    };
+                    let wall = restricted_surface
+                        .bezier_surface_net()
+                        .expect("side surface kind was checked");
                     if framed_rational_bezier_surface_equal(
-                        &control_points,
-                        &weights,
+                        wall.controls,
+                        wall.weights,
                         RationalBezierSweepControlView {
-                            path_points: &path_controls,
-                            path_weights: &path_weights,
+                            path_points: path_controls,
+                            path_weights,
                             u_controls: &u_controls,
                             v_controls: &v_controls,
                         },
@@ -517,9 +512,9 @@ impl ArenaModelBuilder {
         Ok(Some(CertifiedCurveSweepShell {
             profile,
             holes,
+            u_path: vector_control_curve(u_controls, path_weights)?,
+            v_path: vector_control_curve(v_controls, path_weights)?,
             path,
-            u_path: vector_control_curve(u_controls, &path_weights)?,
-            v_path: vector_control_curve(v_controls, &path_weights)?,
             area_scale_integral,
             progress,
         }))
@@ -1084,32 +1079,28 @@ impl ArenaModelBuilder {
         {
             return Ok(None);
         }
-        let Curve3ExactData::RationalBezier {
-            control_points: path_controls,
-            weights: path_weights,
-        } = path.exact_data()
-        else {
-            unreachable!("connector kind was checked");
-        };
+        let net = path
+            .rational_bezier_geometry()
+            .expect("connector kind was checked");
+        let path_controls = net.control_points;
+        let path_weights = net.weights;
         let Some(progress) =
-            certified_sweep_progress(&path_controls, &path_weights, &lower_u.cross(&lower_v))?
+            certified_sweep_progress(path_controls, path_weights, &lower_u.cross(&lower_v))?
         else {
             return Ok(None);
         };
         for lower in &lower_vertices {
             let offset = self.vertex_ref(*lower)?.represented_point()? - &reference_point;
-            let Curve3ExactData::RationalBezier {
+            let net = connector_by_lower[lower]
+                .rational_bezier_geometry()
+                .expect("connector kind was checked");
+            let control_points = net.control_points;
+            let weights = net.weights;
+            if !translated_rational_bezier_data_equal(
                 control_points,
                 weights,
-            } = connector_by_lower[lower].exact_data()
-            else {
-                unreachable!("connector kind was checked");
-            };
-            if !translated_rational_bezier_data_equal(
-                &control_points,
-                &weights,
-                &path_controls,
-                &path_weights,
+                path_controls,
+                path_weights,
                 &offset,
             )? {
                 return Ok(None);
@@ -1176,18 +1167,15 @@ impl ArenaModelBuilder {
                 self.vertex_ref(lower_edge.start)?.represented_point()? - &reference_point;
             let end_offset =
                 self.vertex_ref(lower_edge.end)?.represented_point()? - &reference_point;
-            let SurfaceExactData::RationalBezier {
-                control_points,
-                weights,
-            } = self.surface_ref(face.surface)?.exact_data()
-            else {
-                unreachable!("side surface kind was checked");
-            };
+            let wall = self
+                .surface_ref(face.surface)?
+                .bezier_surface_net()
+                .expect("side surface kind was checked");
             if !translated_rational_bezier_surface_equal(
-                &control_points,
-                &weights,
-                &path_controls,
-                &path_weights,
+                wall.controls,
+                wall.weights,
+                path_controls,
+                path_weights,
                 &start_offset,
                 &end_offset,
             )? {
@@ -1248,9 +1236,9 @@ impl ArenaModelBuilder {
         Ok(Some(CertifiedCurveSweepShell {
             profile,
             holes: Vec::new(),
+            u_path: constant_vector_curve(&lower_u, path_weights)?,
+            v_path: constant_vector_curve(&lower_v, path_weights)?,
             path,
-            u_path: constant_vector_curve(&lower_u, &path_weights)?,
-            v_path: constant_vector_curve(&lower_v, &path_weights)?,
             area_scale_integral: Real::one(),
             progress,
         }))

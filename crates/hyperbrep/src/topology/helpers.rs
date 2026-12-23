@@ -491,7 +491,7 @@ pub(super) fn divide_vector_by_real(
 ///
 /// The caller checks positive progress and holds axes fixed for nonaffine
 /// height. Return `None` for incompatible frames and propagate
-/// numeric or comparison errors. The product has a quadratic number of terms
+/// storage, numeric or comparison errors. The product has a quadratic number of terms
 /// and binomial factors are computed separately for each term.
 pub(super) fn certified_sweep_frame_area_integral(
     u_controls: &[Vector3],
@@ -510,26 +510,12 @@ pub(super) fn certified_sweep_frame_area_integral(
             return Ok(None);
         }
     }
-    let degree = u_controls.len() - 1;
-    let Some(product_degree) = degree.checked_mul(2) else {
-        return Ok(None);
-    };
+    let product = crate::geometry::sweep_frame_product(u_controls, v_controls, weights)?;
     let normal_squared = normal.norm_squared();
     let mut constant_area = true;
-    let mut determinant_numerators = Vec::with_capacity(product_degree + 1);
-    for product_index in 0..=product_degree {
-        let first_min = product_index.saturating_sub(degree);
-        let first_max = degree.min(product_index);
-        let mut cross_coefficient = Vector3::zero();
-        let mut weight_coefficient = Real::zero();
-        for first in first_min..=first_max {
-            let second = product_index - first;
-            let coefficient = model_bernstein_product_coefficient(degree, first, second)?;
-            let weighted_u = u_controls[first].clone() * &weights[first];
-            let weighted_v = v_controls[second].clone() * &weights[second];
-            cross_coefficient = cross_coefficient + weighted_u.cross(&weighted_v) * &coefficient;
-            weight_coefficient += &coefficient * &weights[first] * &weights[second];
-        }
+    let mut determinant_numerators = crate::reservation::reserved_geometry_buffer(product.len())?;
+    for term in product {
+        let (cross_coefficient, weight_coefficient) = term?;
         let expected = normal.clone() * weight_coefficient;
         constant_area &= vectors_equal(&cross_coefficient, &expected)?;
         let determinant_numerator =
@@ -556,46 +542,17 @@ pub(super) fn certified_sweep_frame_area_integral(
     )?)
 }
 
-/// Weight a product of two degree-d basis functions at indices i and j
-/// by `C(d,i) C(d,j) / C(2d,i+j)`. Indices must be at most d. Reject
-/// overflow of the product degree and propagate numeric errors.
-pub(super) fn model_bernstein_product_coefficient(
-    degree: usize,
-    first: usize,
-    second: usize,
-) -> Result<Real, BuildError> {
-    let product_degree = degree
-        .checked_mul(2)
-        .ok_or(GeometryError::Numeric(hyperreal::Problem::OutOfRange))?;
-    let numerator = model_binomial_real(degree, first)? * model_binomial_real(degree, second)?;
-    (numerator / model_binomial_real(product_degree, first + second)?)
-        .map_err(|problem| GeometryError::Numeric(problem).into())
-}
-
-/// Compute n choose k through exact ratios using the shorter symmetric
-/// index. Callers supply `k <= n` with `n + 1` representable.
-pub(super) fn model_binomial_real(n: usize, k: usize) -> Result<Real, BuildError> {
-    let k = k.min(n - k);
-    let mut result = Real::one();
-    for index in 1..=k {
-        result = (result
-            * Real::from(u128::try_from(n + 1 - index).expect("usize is representable as u128"))
-            / Real::from(u128::try_from(index).expect("usize is representable as u128")))
-        .map_err(GeometryError::Numeric)?;
-    }
-    Ok(result)
-}
-
 /// Encode direction controls as points with the shared sweep weights.
 /// The resulting Bézier curve evaluates a vector relative to zero.
-/// Reject invalid control counts and weights through the curve constructor.
+/// Propagate storage failure and reject invalid counts and weights
+/// through the curve constructor.
 pub(super) fn vector_control_curve(
     controls: Vec<Vector3>,
     weights: &[Real],
 ) -> Result<Curve3, GeometryError> {
     Curve3::rational_bezier(
-        controls.into_iter().map(Point3::from).collect(),
-        weights.to_vec(),
+        crate::reservation::geometry_table(controls.into_iter().map(Point3::from))?,
+        crate::reservation::copy_slice(weights)?,
     )
 }
 
@@ -605,7 +562,12 @@ pub(super) fn constant_vector_curve(
     vector: &Vector3,
     weights: &[Real],
 ) -> Result<Curve3, GeometryError> {
-    vector_control_curve(vec![vector.clone(); weights.len()], weights)
+    Curve3::rational_bezier(
+        crate::reservation::geometry_table(
+            (0..weights.len()).map(|_| Point3::from(vector.clone())),
+        )?,
+        crate::reservation::copy_slice(weights)?,
+    )
 }
 
 /// Apply only the linear part of a spatial transform to each axis
@@ -1157,15 +1119,6 @@ pub(super) fn translation_tensor_rows(
     control_points
         .iter()
         .map(|point| vec![point.clone(), point.clone() + direction])
-        .collect()
-}
-
-/// Assign both endpoints of each translated ruling the same weight
-/// so interpolation across it remains affine.
-pub(super) fn duplicated_tensor_weights(weights: &[Real]) -> Vec<Vec<Real>> {
-    weights
-        .iter()
-        .map(|weight| vec![weight.clone(), weight.clone()])
         .collect()
 }
 

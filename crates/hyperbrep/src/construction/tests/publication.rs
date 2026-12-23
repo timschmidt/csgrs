@@ -4,6 +4,8 @@ use super::*;
 use crate::reservation::with_refused_reservation;
 use crate::{BodySet, Matrix4, SheetSet, builder};
 
+mod sweep;
+
 /// Two rows with a collinear middle control in the horizontal direction.
 /// The affine patch has area six on either parameter chart.
 fn net(x: i32) -> Vec<Vec<Point3>> {

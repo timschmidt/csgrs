@@ -7,6 +7,40 @@ use super::*;
 use crate::reservation::{geometry_vec, reserved_geometry_buffer};
 use hypersolve::BivariatePolynomial;
 
+/// Borrow the Cartesian controls and weights of a unit-square tensor
+/// together. Both arrays have the same rectangular shape.
+pub(crate) struct BezierSurfaceNet<'a> {
+    /// Controls ordered by v row and then u column.
+    pub(crate) controls: &'a [Vec<Point3>],
+    /// Positive denominator coefficients in control order.
+    pub(crate) weights: &'a [Vec<Real>],
+}
+
+impl Surface {
+    /// Inspect a Bézier wall without materializing an owned interchange
+    /// record. Other carriers, including splines, have different chart rules.
+    pub(crate) fn bezier_surface_net(&self) -> Option<BezierSurfaceNet<'_>> {
+        let SurfaceGeometry::RationalBezier(patch) = &self.data.geometry else {
+            return None;
+        };
+        Some(BezierSurfaceNet {
+            controls: &patch.control_points,
+            weights: &patch.weights,
+        })
+    }
+}
+
+/// Give both endpoints of each ruling the same positive weight so
+/// interpolation across the row is affine. A failed row or outer
+/// reservation discards all earlier rows.
+pub(crate) fn duplicated_tensor_weights(weights: &[Real]) -> GeometryResult<Vec<Vec<Real>>> {
+    crate::reservation::collect_geometry(
+        weights
+            .iter()
+            .map(|weight| geometry_vec([weight.clone(), weight.clone()])),
+    )
+}
+
 /// Weight an already validated rectangular net in row order. Keep this
 /// independent of publication so interval preparation can use a private grid.
 pub(super) fn weighted_grid(

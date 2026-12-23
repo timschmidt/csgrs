@@ -1,6 +1,7 @@
 //! Sweep progress, straight images and positive sections in sweeps and lofts.
 
 use super::*;
+use crate::reservation::{collect_geometry, geometry_table, reserved_geometry_buffer};
 
 /// How a certified sweep path advances through its parallel section planes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -28,6 +29,10 @@ pub(crate) enum SweepProgress {
 /// `(0, 1]` decides. A zero of `h'` anywhere, including a stationary endpoint
 /// such as `h = t²`, is outside this certificate and returns `None`, as does
 /// progress that decreases somewhere although its endpoints increase.
+/// Mismatched lengths and fewer than two controls also return `None`.
+/// Refused coefficient storage, arithmetic failures and unresolved
+/// signs propagate. The local arrays have linear length. The polynomial
+/// solver and exact scalar operations have separate storage costs.
 pub(crate) fn certified_sweep_progress(
     control_points: &[Point3],
     weights: &[Real],
@@ -40,9 +45,7 @@ pub(crate) fn certified_sweep_progress(
     else {
         return Ok(None);
     };
-    let Some(elevated_degree) = degree.checked_add(1) else {
-        return Ok(None);
-    };
+    let elevated_degree = control_points.len();
     if weights.len() != control_points.len() {
         return Ok(None);
     }
@@ -57,15 +60,23 @@ pub(crate) fn certified_sweep_progress(
     {
         return Ok(None);
     }
-    let numerators = control_points
-        .iter()
-        .zip(weights)
-        .map(|(control, weight)| weight * scalar(control))
-        .collect::<Vec<_>>();
+    let mut numerators = geometry_table(
+        control_points
+            .iter()
+            .zip(weights)
+            .map(|(control, weight)| weight * scalar(control)),
+    )?;
     if affine_progress_identity(&numerators, weights, &start, &end, elevated_degree)? {
         return Ok(Some(SweepProgress::Affine));
     }
-    if monotone_progress_certificate(control_points, weights, &start, scalar, false)? {
+    if monotone_progress_certificate(
+        control_points,
+        weights,
+        &start,
+        scalar,
+        false,
+        &mut numerators,
+    )? {
         Ok(Some(SweepProgress::Monotone))
     } else {
         Ok(None)
@@ -80,6 +91,8 @@ pub(crate) fn certified_sweep_progress(
 /// source order, to be used with those same rational Bézier weights.
 /// Nonnegative polynomial `N'W - NW'` then has only finitely many zeros, so
 /// every nonempty parameter interval has positive integrated progress.
+/// Decline a noncollinear path or a reversal. An undecided sign or a
+/// refused coefficient buffer cannot establish a straight image.
 pub(crate) fn certified_straight_sweep_image(
     control_points: &[Point3],
     weights: &[Real],
@@ -106,15 +119,22 @@ pub(crate) fn certified_straight_sweep_image(
         }
     }
     let scalar = |point: &Point3| normal.dot(&Vector3::from(point.clone()));
-    if !monotone_progress_certificate(control_points, weights, &scalar(start), scalar, true)? {
+    let mut numerators = reserved_geometry_buffer(control_points.len())?;
+    if !monotone_progress_certificate(
+        control_points,
+        weights,
+        &scalar(start),
+        scalar,
+        true,
+        &mut numerators,
+    )? {
         return Ok(None);
     }
-    Ok(Some(
-        control_points
-            .iter()
-            .map(|point| (normal.dot(&(point - start)) / &progress).map_err(GeometryError::Numeric))
-            .collect::<Result<Vec<_>, _>>()?,
-    ))
+    // Return unweighted controls for use with the original weights.
+    for (value, point) in numerators.iter_mut().zip(control_points) {
+        *value = (normal.dot(&(point - start)) / &progress).map_err(GeometryError::Numeric)?;
+    }
+    Ok(Some(numerators))
 }
 
 /// Compare each degree-elevated numerator control with the corresponding control
@@ -168,27 +188,35 @@ fn affine_progress_identity(
 /// Bernstein coefficient is inconclusive, use a Sturm count to exclude roots.
 /// Straight-image admission allows stationary points and instead asks whether
 /// the polynomial is nonnegative on the entire closed unit interval.
+/// Reuse the caller's reserved numerator array, replacing any affine
+/// trial with translated heights. Allocate a power table only when
+/// direct signs do not suffice. Propagate allocation and solver errors.
 fn monotone_progress_certificate(
     control_points: &[Point3],
     weights: &[Real],
     start: &Real,
     scalar: impl Fn(&Point3) -> Real,
     allow_stationary: bool,
+    numerators: &mut Vec<Real>,
 ) -> GeometryResult<bool> {
     let degree = control_points.len() - 1;
-    let numerators = control_points
-        .iter()
-        .zip(weights)
-        .map(|(control, weight)| weight * (scalar(control) - start))
-        .collect::<Vec<_>>();
-    let derivative_binomials = (0..degree)
-        .map(|index| binomial_real(degree - 1, index))
-        .collect::<Result<Vec<_>, _>>()?;
-    let binomials = (0..=degree)
-        .map(|index| binomial_real(degree, index))
-        .collect::<Result<Vec<_>, _>>()?;
-    let product_degree = 2 * degree - 1;
-    let mut coefficients = Vec::with_capacity(product_degree + 1);
+    let count = degree
+        .checked_mul(2)
+        .ok_or(GeometryError::Numeric(hyperreal::Problem::OutOfRange))?;
+    let product_degree = count - 1;
+    numerators.clear();
+    debug_assert!(numerators.capacity() >= control_points.len());
+    numerators.extend(
+        control_points
+            .iter()
+            .zip(weights)
+            .map(|(control, weight)| weight * (scalar(control) - start)),
+    );
+    let derivative_binomials =
+        collect_geometry((0..degree).map(|index| binomial_real(degree - 1, index)))?;
+    let binomials =
+        collect_geometry((0..control_points.len()).map(|index| binomial_real(degree, index)))?;
+    let mut coefficients = reserved_geometry_buffer(count)?;
     let mut interior_negative = false;
     for product_index in 0..=product_degree {
         let mut coefficient = Real::zero();
@@ -219,7 +247,8 @@ fn monotone_progress_certificate(
         return Ok(true);
     }
     // `D / d = Σ Eₖ tᵏ (1 - t)²ᵈ⁻¹⁻ᵏ` in the power basis.
-    let mut power = vec![Real::zero(); product_degree + 1];
+    let mut power = reserved_geometry_buffer(count)?;
+    power.resize(count, Real::zero());
     for (index, coefficient) in coefficients.iter().enumerate() {
         for offset in 0..=product_degree - index {
             let term = coefficient * binomial_real(product_degree - index, offset)?;
@@ -240,6 +269,51 @@ fn monotone_progress_certificate(
         .ok_or_else(unresolved_polynomial_sign);
     }
     no_unit_interval_roots(&power)
+}
+
+/// Form the coefficients of the weighted axis cross product and the
+/// squared denominator in increasing Bernstein order. The three
+/// nonempty slices must have equal length. Check the doubled degree
+/// before evaluating any coefficient. Callers decide planarity and
+/// constant area in their own predicate order, stopping at the first
+/// error. Each term uses exact ratios for its three binomial factors.
+pub(crate) fn sweep_frame_product<'a>(
+    u: &'a [Vector3],
+    v: &'a [Vector3],
+    weights: &'a [Real],
+) -> GeometryResult<impl ExactSizeIterator<Item = GeometryResult<(Vector3, Real)>> + 'a> {
+    let degree = weights.len() - 1;
+    let product_degree = degree
+        .checked_mul(2)
+        .ok_or(GeometryError::Numeric(hyperreal::Problem::OutOfRange))?;
+    Ok((0..product_degree + 1).map(move |index| {
+        let mut cross = Vector3::zero();
+        let mut square = Real::zero();
+        for first in index.saturating_sub(degree)..=degree.min(index) {
+            let second = index - first;
+            let coefficient = bernstein_product_coefficient(degree, first, second)?;
+            let weighted_u = u[first].clone() * &weights[first];
+            let weighted_v = v[second].clone() * &weights[second];
+            cross = cross + weighted_u.cross(&weighted_v) * &coefficient;
+            square += &coefficient * &weights[first] * &weights[second];
+        }
+        Ok((cross, square))
+    }))
+}
+
+/// Factor of the degree-2d basis function at i+j in the product
+/// of the degree-d functions at i and j. Both indices must be at
+/// most d. Reject degree overflow before computing either binomial.
+fn bernstein_product_coefficient(
+    degree: usize,
+    first: usize,
+    second: usize,
+) -> GeometryResult<Real> {
+    let product_degree = degree
+        .checked_mul(2)
+        .ok_or(GeometryError::Numeric(hyperreal::Problem::OutOfRange))?;
+    let numerator = binomial_real(degree, first)? * binomial_real(degree, second)?;
+    (numerator / binomial_real(product_degree, first + second)?).map_err(GeometryError::Numeric)
 }
 
 /// Integrate the relative oriented section area for a frame with a
@@ -349,4 +423,17 @@ fn no_unit_interval_roots(power: &[Real]) -> GeometryResult<bool> {
         .count_distinct_roots(&Real::zero(), &Real::one(), crate::STRICT_PREDICATES)
         .ok_or_else(unresolved_polynomial_sign)?
         == 0)
+}
+
+/// Require an unrepresentable combined Bernstein degree to fail before coefficient
+/// evaluation.
+#[cfg(test)]
+#[test]
+fn bernstein_degree_overflow_is_a_range_error() {
+    assert_eq!(
+        bernstein_product_coefficient(usize::MAX, 0, 0).map_err(crate::BuildError::from),
+        Err(crate::BuildError::Geometry(GeometryError::Numeric(
+            hyperreal::Problem::OutOfRange
+        )))
+    );
 }

@@ -78,9 +78,9 @@ pub enum ConstructionError {
     /// strictly increasing straight image in a fixed frame. Moving frames
     /// still require affine progress when their axes vary.
     NonMonotoneSweepPath,
-    /// The moving frame has fewer than two controls, inconsistent
-    /// array lengths or an unrepresentable product degree. Invalid
-    /// projective weights produce a nested geometry error.
+    /// The moving frame has fewer than two controls or inconsistent
+    /// array lengths. Invalid projective weights and out-of-range
+    /// storage requests produce nested geometry errors.
     InvalidSweepFrame,
     /// A moving frame leaves the parallel section-plane family established
     /// by its initial axes.
@@ -177,6 +177,8 @@ impl RationalBezierSweepFrame {
     /// the solver's refinement and promotion counters. An unresolved
     /// sign is an error. The sweep builder checks transverse motion
     /// separately, so a valid frame can still yield a rejected sweep.
+    /// Refused determinant storage returns numeric exhaustion through
+    /// [`ConstructionError::Build`] before the frame is published.
     pub fn try_new(
         origins: Vec<Point3>,
         u_axes: Vec<Vector3>,
@@ -2820,20 +2822,23 @@ pub fn sweep_region(
 
 /// Sweeps one exact polygon along a rational Bézier path in a fixed frame.
 ///
-/// `path(t) + u*x + v*y` embeds every section. The path is the absolute locus
-/// of the profile origin and must cross the oriented profile planes with
-/// certified strictly positive speed at every parameter, so each section plane
-/// meets it exactly once. Affine progress is recognized by an exact Bernstein
-/// identity; other progress by a Bernstein or exact Sturm proof that its
-/// derivative never vanishes. A straight image may additionally have isolated
-/// stationary parameters: nonnegative progress and distinct endpoints prove
-/// strict increase, and regular planar side charts replace the singular tensor
-/// chart. Canonical spatial line edges retain the authored progress through
-/// exact rational pcurves and coordinate correspondences. Backtracking and
-/// lateral stationary paths return [`ConstructionError::NonMonotoneSweepPath`].
-/// Other lateral curvature retains native tensor rational Bézier translation
-/// sides. No moving-frame, sampling, or corner policy is inferred. Exact Sturm
-/// work is not charged to the current root-refinement/promotions budget.
+/// The absolute origin path gives the section map
+/// `path(t) + u*x + v*y`. Its height along `u × v` must increase
+/// strictly on the closed unit interval. For curved paths the height
+/// derivative must be positive everywhere, including at both ends.
+/// The builder checks the affine identity first, then Bernstein signs
+/// and, when necessary, an exact Sturm root count.
+///
+/// A straight path with distinct endpoints may have isolated stops.
+/// Nonnegative speed then proves strict increase. Regular planar walls
+/// and exact pcurves retain that motion along canonical line edges.
+/// Other admitted paths use tensor rational Bézier walls.
+///
+/// A different path family returns [`ConstructionError::UnsupportedSweepPath`].
+/// Backtracking or a stop on a curved path returns
+/// [`ConstructionError::NonMonotoneSweepPath`]. Unresolved predicates
+/// and refused coefficient storage propagate as build errors. The
+/// solver's refinement and promotion counters do not bound Sturm work.
 pub fn sweep_curve(
     profile: &[Point2],
     u: Vector3,
@@ -2848,9 +2853,9 @@ pub fn sweep_curve(
 ///
 /// The outer loop and holes obey the same exact nesting contract as
 /// [`extrude_region`]. All loops share the authored path and fixed `u`/`v`
-/// frame. The result is one genus shell: cap holes are inner wires and their
-/// tensor side walls face the removed material. No detached void shell,
-/// moving frame, sampling, or corner policy is inferred.
+/// frame and the progress requirements of [`sweep_curve`]. Cap holes
+/// are inner wires. Their walls face the removed material and belong
+/// to the same shell. A failed proof prevents publication of the region.
 pub fn sweep_curve_region(
     outer: &[Point2],
     holes: &[Vec<Point2>],
@@ -2859,15 +2864,13 @@ pub fn sweep_curve_region(
     path: Curve3,
 ) -> Result<(ArenaModel, SolidId), ConstructionError> {
     crate::context::strict(|| {
-        let Curve3ExactData::RationalBezier {
-            control_points: origins,
-            weights,
-        } = path.exact_data()
-        else {
-            return Err(ConstructionError::UnsupportedSweepPath);
-        };
-        let u_axes = vec![u; origins.len()];
-        let v_axes = vec![v; origins.len()];
+        let net = path
+            .rational_bezier_geometry()
+            .ok_or(ConstructionError::UnsupportedSweepPath)?;
+        let origins = copy_slice(net.control_points)?;
+        let weights = copy_slice(net.weights)?;
+        let u_axes = geometry_table(std::iter::repeat_n(u, origins.len()))?;
+        let v_axes = geometry_table(std::iter::repeat_n(v, origins.len()))?;
         sweep_rational_bezier_frame_region(outer, holes, origins, u_axes, v_axes, weights, None)
     })
 }
@@ -3025,16 +3028,20 @@ fn sweep_rational_bezier_frame_region(
     let upper_v = v_axes[v_axes.len() - 1].clone();
     let lower_offset = |point: &Point2| lower_u.clone() * &point.x + lower_v.clone() * &point.y;
     let upper_offset = |point: &Point2| upper_u.clone() * &point.x + upper_v.clone() * &point.y;
-    let lower_points = loops
-        .iter()
-        .flatten()
-        .map(|point| path_start.clone() + lower_offset(point))
-        .collect::<Vec<_>>();
-    let upper_points = loops
-        .iter()
-        .flatten()
-        .map(|point| path_end.clone() + upper_offset(point))
-        .collect::<Vec<_>>();
+    let mut lower_points = reserved_geometry_buffer(count)?;
+    lower_points.extend(
+        loops
+            .iter()
+            .flatten()
+            .map(|point| path_start.clone() + lower_offset(point)),
+    );
+    let mut upper_points = reserved_geometry_buffer(count)?;
+    upper_points.extend(
+        loops
+            .iter()
+            .flatten()
+            .map(|point| path_end.clone() + upper_offset(point)),
+    );
 
     let mut builder = ArenaModelBuilder::new();
     let lower_vertices = collect_geometry(
@@ -3079,16 +3086,15 @@ fn sweep_rational_bezier_frame_region(
             let translated_path = builder.curve(if straight_image.is_some() {
                 Curve3::line(lower_points[index].clone(), upper_points[index].clone())?
             } else {
-                let translated_controls = origins
-                    .iter()
-                    .zip(u_axes.iter().zip(&v_axes))
-                    .map(|(origin, (u, v))| {
-                        origin.clone()
-                            + u.clone() * &profile[local].x
-                            + v.clone() * &profile[local].y
-                    })
-                    .collect();
-                Curve3::rational_bezier(translated_controls, weights.clone())?
+                let translated_controls =
+                    geometry_table(origins.iter().zip(u_axes.iter().zip(&v_axes)).map(
+                        |(origin, (u, v))| {
+                            origin.clone()
+                                + u.clone() * &profile[local].x
+                                + v.clone() * &profile[local].y
+                        },
+                    ))?;
+                Curve3::rational_bezier(translated_controls, copy_slice(&weights)?)?
             })?;
             path_edges.push(builder.edge(
                 lower_vertices[index],
@@ -3173,21 +3179,24 @@ fn sweep_rational_bezier_frame_region(
         CurvePoint2::new(Real::zero(), end),
     ];
     let straight_pcurves = if let Some(progress) = &straight_image {
-        let forward = progress
-            .iter()
-            .map(|value| CurvePoint2::new(Real::one(), value.clone()))
-            .collect();
-        let reverse = progress
-            .iter()
-            .rev()
-            .map(|value| CurvePoint2::new(Real::zero(), value.clone()))
-            .collect();
+        let forward = geometry_table(
+            progress
+                .iter()
+                .map(|value| CurvePoint2::new(Real::one(), value.clone())),
+        )?;
+        let reverse = geometry_table(
+            progress
+                .iter()
+                .rev()
+                .map(|value| CurvePoint2::new(Real::zero(), value.clone())),
+        )?;
         Some([
             builder.pcurve(Pcurve::new(Curve2::from(
-                RationalBezier2::try_new(forward, weights.clone()).map_err(GeometryError::from)?,
+                RationalBezier2::try_new(forward, copy_slice(&weights)?)
+                    .map_err(GeometryError::from)?,
             )))?,
             builder.pcurve(Pcurve::new(Curve2::from(
-                RationalBezier2::try_new(reverse, weights.iter().rev().cloned().collect())
+                RationalBezier2::try_new(reverse, geometry_table(weights.iter().rev().cloned())?)
                     .map_err(GeometryError::from)?,
             )))?,
         ])
@@ -3208,20 +3217,16 @@ fn sweep_rational_bezier_frame_region(
                     &origins[origins.len() - 1] - &origins[0],
                 )?
             } else {
-                let surface_controls = origins
-                    .iter()
-                    .zip(u_axes.iter().zip(&v_axes))
-                    .map(|(origin, (u, v))| {
-                        vec![
-                            origin.clone() + u.clone() * &start.x + v.clone() * &start.y,
-                            origin.clone() + u.clone() * &end.x + v.clone() * &end.y,
-                        ]
-                    })
-                    .collect::<Vec<_>>();
-                let surface_weights = weights
-                    .iter()
-                    .map(|weight| vec![weight.clone(), weight.clone()])
-                    .collect::<Vec<_>>();
+                let surface_controls =
+                    collect_geometry(origins.iter().zip(u_axes.iter().zip(&v_axes)).map(
+                        |(origin, (u, v))| {
+                            geometry_vec([
+                                origin.clone() + u.clone() * &start.x + v.clone() * &start.y,
+                                origin.clone() + u.clone() * &end.x + v.clone() * &end.y,
+                            ])
+                        },
+                    ))?;
+                let surface_weights = crate::geometry::duplicated_tensor_weights(&weights)?;
                 Surface::rational_bezier(surface_controls, surface_weights)?
             })?;
             let specs = [
@@ -3295,7 +3300,7 @@ fn certify_sweep_frame(
     {
         return Err(ConstructionError::InvalidSweepFrame);
     }
-    Curve3::rational_bezier(origins.to_vec(), weights.to_vec())?;
+    Curve3::rational_bezier(copy_slice(origins)?, copy_slice(weights)?)?;
 
     let normal = u_axes[0].cross(&v_axes[0]);
     if decided_construction_order(compare_reals(
@@ -3317,26 +3322,12 @@ fn certify_sweep_frame(
         }
     }
 
-    let degree = origins.len() - 1;
-    let product_degree = degree
-        .checked_mul(2)
-        .ok_or(ConstructionError::InvalidSweepFrame)?;
+    let product = crate::geometry::sweep_frame_product(u_axes, v_axes, weights)?;
     let normal_squared = normal.norm_squared();
     let mut constant_area = true;
-    let mut determinant_numerators = Vec::with_capacity(product_degree + 1);
-    for product_index in 0..=product_degree {
-        let first_min = product_index.saturating_sub(degree);
-        let first_max = degree.min(product_index);
-        let mut cross_coefficient = Vector3::zero();
-        let mut weight_coefficient = Real::zero();
-        for first in first_min..=first_max {
-            let second = product_index - first;
-            let coefficient = bernstein_product_coefficient(degree, first, second)?;
-            let weighted_u = u_axes[first].clone() * &weights[first];
-            let weighted_v = v_axes[second].clone() * &weights[second];
-            cross_coefficient = cross_coefficient + weighted_u.cross(&weighted_v) * &coefficient;
-            weight_coefficient += &coefficient * &weights[first] * &weights[second];
-        }
+    let mut determinant_numerators = reserved_geometry_buffer(product.len())?;
+    for term in product {
+        let (cross_coefficient, weight_coefficient) = term?;
         let expected = normal.clone() * weight_coefficient;
         let mut this_constant = true;
         for component in 0..3 {
@@ -3379,39 +3370,6 @@ fn certify_sweep_frame(
         crate::geometry::polynomial_sweep_area_integral(&determinant_numerators, &weights[0])?
             .ok_or(ConstructionError::NonPositiveSweepFrameArea)?;
     Ok((normal, integral))
-}
-
-/// Compute the factor on the Bernstein basis function of index
-/// `first + second` when multiplying two entries of the same degree.
-/// Both indices must lie in that degree. Check the doubled degree.
-fn bernstein_product_coefficient(
-    degree: usize,
-    first: usize,
-    second: usize,
-) -> Result<Real, ConstructionError> {
-    let numerator = binomial_real(degree, first)? * binomial_real(degree, second)?;
-    (numerator
-        / binomial_real(
-            degree
-                .checked_mul(2)
-                .ok_or(ConstructionError::InvalidSweepFrame)?,
-            first + second,
-        )?)
-    .map_err(|problem| GeometryError::Numeric(problem).into())
-}
-
-/// Evaluate n choose k for `k <= n` in the frame's validated index
-/// range. Use symmetry and exact successive ratios to avoid factorials.
-fn binomial_real(n: usize, k: usize) -> Result<Real, ConstructionError> {
-    let k = k.min(n - k);
-    let mut result = Real::one();
-    for index in 1..=k {
-        result = (result
-            * Real::from(u128::try_from(n + 1 - index).expect("usize is representable as u128"))
-            / Real::from(u128::try_from(index).expect("usize is representable as u128")))
-        .map_err(GeometryError::Numeric)?;
-    }
-    Ok(result)
 }
 
 /// Require every control on each nonempty axis path to equal its

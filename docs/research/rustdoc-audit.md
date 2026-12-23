@@ -57248,6 +57248,121 @@ Local evidence branch `rustdoc-tensor-lattice-storage-20261223` at
 `eb1636e44cbc345ea8b5dee8b77cd362e1731760` retains `docs/evidence/2026-12-23-tensor-lattice-storage`
 (183 files, 597,270 bytes, digest `d1578fc035cb9b653ba37a3408aaba7f147319a093e41eba8789b4374d79156a`).
 
+## Sweep frame storage (23 December 2026)
+
+**Scope.** Reviewed P4–P6, P10, P20, P27 and P35–P37 from
+`e28c5473b` for rational Bézier sweeps and their native replay. Read
+`crates/hyperbrep/src/geometry/sweep_progress.rs`, including the
+separate loft discriminant and strict root-count consumers, and
+`crates/hyperbrep/src/construction/tests/publication/sweep.rs`.
+Traced both grouped and simple cap proofs in
+`crates/hyperbrep/src/topology/validation/sweep.rs`. The grouped
+proof can restrict a connector and its wall to different chart
+intervals. It requires a connected chain and complete coverage in
+each chart. The fallback checks full carriers.
+
+Reviewed affected entries and helpers in
+`crates/hyperbrep/src/construction.rs`,
+`crates/hyperbrep/src/ownership/builder.rs`,
+`crates/hyperbrep/src/ownership/mod.rs`,
+`crates/hyperbrep/src/geometry.rs`,
+`crates/hyperbrep/src/geometry/tensor.rs`,
+`crates/hyperbrep/src/topology/helpers.rs` and
+`crates/hyperbrep/src/topology/validation/analytic_image.rs`.
+Checked the shared weight-row callers in
+`crates/hyperbrep/src/topology/validation/tensor.rs` and followed
+the proof from `crates/hyperbrep/src/topology/builder.rs` through
+`crates/hyperbrep/src/persistence.rs`. These are partial reviews.
+
+**Findings.** Four new tests on the parent missed their targeted
+reservations. The affine and translated heights, derivative factors,
+Bernstein and power coefficients and both frame determinant tables
+used unchecked storage. Construction and validation also computed
+the same weighted cross product independently. The shared iterator
+now yields one coefficient pair at a time. Construction still checks
+all three components for constant area. Replay still tries the known
+zero difference before strict comparison and may stop at a mismatch.
+The overflow regression from `crates/hyperbrep/src/topology/tests.rs`
+now exercises the shared factor and the same build error conversion.
+
+Height is measured along the initial oriented normal. With strictly
+positive weights the sign of the derivative is the sign of
+`N′W − NW′`. The affine test comes first. For nonaffine progress
+the same buffer is refilled with weighted heights relative to the
+start. The derivative test has 2d coefficients for degree d. A
+negative interior coefficient alone cannot prove reversal. The
+strict test excludes even repeated roots after checking the endpoints.
+The straight-image test permits isolated zeros, requiring collinearity,
+distinct endpoints and a nonnegative derivative throughout. On success
+the same storage returns the unweighted normalized controls. Paired
+with the original weights these preserve the authored motion.
+
+Frame certification checks relative area separately. Unequal weights
+require constant unit scale. For common weights the area law is
+polynomial. Strict endpoint signs together with nonnegative interior
+controls suffice. A negative interior control requires the quadratic
+discriminant or a root count. A varying frame also needs positive
+affine advance. The fixed-frame path can instead invert monotone height.
+Wall comparisons borrow the validated grids. Stationary trajectories
+keep the directed pcurves and recheck their lifted images on replay.
+
+**Composition.** Also read `crates/hyperbrep/src/topology/sweep.rs`
+and `crates/hyperbrep/src/boolean_kernel/sweep.rs`. Reusing a clipped
+sweep requires constant axes, the same complete translated path and
+matching oriented exterior and hole polygons. Linear wall bounds only
+propose the interval. The progress proof runs on the full source, so a
+gap between operands cannot hide a reversal. Touching spans join for
+union and give an empty regularized intersection. A directed difference
+can retain two separated spans. The existing shared-cap test rejects
+both a change in lateral bow and a displaced hole. Follow the remaining
+displacement vectors, hole matching list and component arrays through
+`sweep_translation_interval` on the next pass.
+
+**Regressions.** Five new tests cover 20 refused reservations. A
+test-only trace in a separate copy verified the callers. A cubic
+with heights 0, 13, 1, 14 has minimum speed 3/2 at the midpoint.
+The straight cubic with heights 3, 8, 3, 8 has a double zero there.
+Retries preserve volumes 14 and 5 for unit squares, closed edge
+incidence and archive bytes. Heights 0, 12, −1, 11 reverse and
+fail both certificates. Construction checks 2,017 and 1,084 rational
+comparisons respectively for the accepted curved and stationary
+sweeps under both policies. Replay refusals in the axes and determinant
+return numeric exhaustion through `PersistenceError::Build` because
+solid insertion reconstructs the proof before finalization.
+
+**Evidence.** The [cost record](feature-tradeoffs.md#sweep-frame-storage-23-december-2026)
+includes exact comparisons, allocation counts, mixed timing results
+and increased development text sizes. Across 320 separate process
+runs, the original model and a reflected nonuniform image retained
+the expected volumes, interior and exterior classifications and paired
+edge incidence. Revalidating the image preserved its bytes. The local
+proof checks do not bound total scalar storage, solver memory, work
+or cancellation. The power conversion for frame area and the interval
+stack for nonnegativity still allocate inside HyperSolve. Sweep chain
+and cap reconstruction have additional unchecked collections.
+
+**Validation.** HyperBREP passed 743 debug and release unit tests,
+739 release integration tests across all 87 targets in the Cargo
+inventory, 263 selected WASI tests, 266 selected tests without default
+features and nine doctests. The downstream HyperBREP I/O selection
+passed 81 tests. Library and test Clippy with all features and warnings
+denied, formatting and diff checks passed. Full workflows were waived.
+
+Nightly public and private documentation built with warnings denied.
+All-feature and no-default runs checked 1,654 and 1,625 fields, 404
+and 383 public derived method appearances and 1,207 and 1,163 private
+appearances. Link checks passed. All 743 expanded tests were documented.
+The test build included all 25 sources missing from the ordinary
+all-feature view. Only derived members lacked direct prose. Of 868
+hidden-inclusive method appearances, 61 compiler-generated `Eq`
+assertions lacked rendered descriptions. The companion entries
+matched each gap. This inventory does not establish repository-wide
+semantic coverage.
+
+Local evidence branch `rustdoc-sweep-frame-storage-20261223` at
+`2b8f491a3090bbad7f01079580734a32768253ae` retains `docs/evidence/2026-12-23-sweep-frame-storage`
+(173 files, 505,665 bytes, digest `79d90da97e4a934e30a163affcec1185d5a7ca38ae3e9035e266b1b55152dc01`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -57255,8 +57370,11 @@ Check private and generated bindings separately from the named item
 inventory.
 Review the extra scalar allocations during mixed face partition.
 Review shared plane ownership and reconstruction of prism profiles.
-Check the scalar and derivative tables in sweep progress certification
-and the two revolution area parameter lists. Check the remaining
+Check sweep chain adjacency, interval coverage tables, cap and
+wall grouping, polygon reconstruction and clipped translation
+storage. Review the nested solver arrays for frame power conversion,
+Sturm chains and sign subdivision. Check the two revolution area
+parameter lists. Check the remaining
 owned surface and curve exports, planar image reconstruction and
 persistent path allocations in revolution recognition. Follow
 supported parallel and restriction copies through planar path
@@ -57298,7 +57416,6 @@ integer limbs and shared rational data while preserving weak
 cache identities and stable borrowed access. Keep the six
 refusal cases from the subnormal audit. Recheck diagonal line
 costs, short flips and direct corridor recovery.
-Follow storage in sweep sections and prism profile reconstruction.
 Check the bivariate arithmetic and isolated crossing buffers used by
 tensor graph height queries. Locate the source of the measured
 tensor slowdown on default builds, especially the clipped ramp.

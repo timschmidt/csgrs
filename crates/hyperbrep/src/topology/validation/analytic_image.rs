@@ -138,7 +138,9 @@ impl ArenaModelBuilder {
 
     /// A regular plane chart can carry an authored rational boundary progress
     /// even when its derivative vanishes. Reprove its whole image and strict
-    /// traversal on replay; endpoints and serialized flags are insufficient.
+    /// traversal on replay. Borrow the source controls and check storage
+    /// for the lifted curve. An unresolved comparison or refused table
+    /// must reach the caller before accepting the correspondence.
     fn validate_coordinate_plane_image(
         &self,
         curve: &Curve3,
@@ -148,7 +150,7 @@ impl ArenaModelBuilder {
         scale: &Real,
         offset: &Real,
     ) -> Result<(), BuildError> {
-        let Curve3ExactData::Line(line) = curve.exact_data() else {
+        let Some((start, end)) = curve.line_endpoints() else {
             return Err(BuildError::EdgeUseSupportMismatch);
         };
         let source = pcurve
@@ -156,17 +158,20 @@ impl ArenaModelBuilder {
             .source_restriction()
             .map(|(source, _, _)| source)
             .unwrap_or(pcurve.curve());
+        let line_points;
+        let line_weights;
         let (points, weights) = match source.geometry() {
-            Some(CurveGeometry2::Line(line)) => (
-                vec![line.start().clone(), line.end().clone()],
-                vec![Real::one(); 2],
-            ),
+            Some(CurveGeometry2::Line(line)) => {
+                line_points = [line.start().clone(), line.end().clone()];
+                let one = Real::one();
+                line_weights = [one.clone(), one];
+                (line_points.as_slice(), line_weights.as_slice())
+            }
             Some(CurveGeometry2::RationalBezier(source)) => (
                 source
                     .affine_control_points()
-                    .ok_or(BuildError::EdgeUseSupportMismatch)?
-                    .to_vec(),
-                source.weights().to_vec(),
+                    .ok_or(BuildError::EdgeUseSupportMismatch)?,
+                source.weights(),
             ),
             _ => return Err(BuildError::EdgeUseSupportMismatch),
         };
@@ -176,32 +181,41 @@ impl ArenaModelBuilder {
             hypercurve::Axis2::X => points[0].y(),
             hypercurve::Axis2::Y => points[0].x(),
         };
-        for point in &points {
+        for point in points {
             let coefficient = match axis {
                 hypercurve::Axis2::X => point.y(),
                 hypercurve::Axis2::Y => point.x(),
             };
             require_real_equal(coefficient, constant, BuildError::EdgeUseSupportMismatch)?;
         }
-        let lifted = points
-            .iter()
-            .map(|p| origin.clone() + u.clone() * p.x() + v.clone() * p.y())
-            .collect::<Vec<_>>();
+        let lifted = crate::reservation::geometry_table(
+            points
+                .iter()
+                .map(|p| origin.clone() + u.clone() * p.x() + v.clone() * p.y()),
+        )?;
         let direction = &lifted[lifted.len() - 1] - &lifted[0];
         // This also validates positive denominator guards before certifying
         // the finite source's injectivity and endpoint coverage.
-        Curve3::rational_bezier(lifted.clone(), weights.clone())?;
-        if crate::geometry::certified_straight_sweep_image(&lifted, &weights, &direction)?.is_none()
+        let lifted = Curve3::rational_bezier(lifted, crate::reservation::copy_slice(weights)?)?;
+        let net = lifted
+            .rational_bezier_geometry()
+            .expect("constructed a Bézier curve");
+        if crate::geometry::certified_straight_sweep_image(
+            net.control_points,
+            net.weights,
+            &direction,
+        )?
+        .is_none()
         {
             return Err(BuildError::EdgeUseSupportMismatch);
         }
-        for (point, lifted) in points.iter().zip(lifted) {
+        for (point, lifted) in points.iter().zip(net.control_points) {
             let coordinate = match axis {
                 hypercurve::Axis2::X => point.x(),
                 hypercurve::Axis2::Y => point.y(),
             };
             let parameter = scale * coordinate + offset;
-            if !points_equal(&lifted, &line.start.lerp(&line.end, &parameter))? {
+            if !points_equal(lifted, &start.lerp(end, &parameter))? {
                 return Err(BuildError::EdgeUseSupportMismatch);
             }
         }

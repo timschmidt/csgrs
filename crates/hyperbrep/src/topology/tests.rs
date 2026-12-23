@@ -50,18 +50,6 @@ fn construction_error_chain_retains_numeric_failure() {
     );
 }
 
-/// Require an unrepresentable combined Bernstein degree to fail before coefficient
-/// evaluation.
-#[test]
-fn bernstein_degree_overflow_is_a_range_error() {
-    assert_eq!(
-        model_bernstein_product_coefficient(usize::MAX, 0, 0),
-        Err(BuildError::Geometry(GeometryError::Numeric(
-            hyperreal::Problem::OutOfRange
-        )))
-    );
-}
-
 /// Stage a forward right triangle in the xy plane with legs 2 and 3. Return the face
 /// and its three directed edges for adjacency checks.
 fn add_planar_triangle(builder: &mut ArenaModelBuilder) -> (FaceId, [EdgeId; 3]) {
