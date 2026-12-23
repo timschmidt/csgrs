@@ -6703,6 +6703,22 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#coaxial-profile-storage-22-december-2026",
       "limits": "The checked tables do not cover every allocation inside scalar arithmetic, planar arrangements or shell construction. The full-turn specialization requires a common axis line."
+    },
+    {
+      "id": "revolution-sheet-storage",
+      "source_base_revision": "eca119e07",
+      "properties": ["P1", "P4", "P6", "P8", "P9", "P10", "P11", "P15", "P16", "P17", "P18", "P19", "P20", "P30", "P35", "P36", "P37"],
+      "change": "Check radial turn recovery, contact staging, projected sheet boundaries and Hypercurve Boolean carrier and candidate pair storage.",
+      "source": "../src/boolean_kernel/revolution.rs",
+      "regressions": [
+        "recovered_sheet_storage_retry",
+        "revolution_contact_storage_retry",
+        "revolution_turn_storage_retry",
+        "boolean_carrier_storage_retry",
+        "orientation_preserves_witness_refusals"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#revolution-sheet-storage-22-december-2026",
+      "limits": "Shared root solvers, scalar arithmetic, later arrangement stages and nested curve allocations have separate storage requirements."
     }
   ],
   "work_packages": [

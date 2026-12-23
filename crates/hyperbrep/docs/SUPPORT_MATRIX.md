@@ -1024,6 +1024,13 @@ angular visit can cover part or all of that overlap. This exercises
 coplanar projection. The rectangular `revolution_patch` constructor
 still requires a sweep strictly shorter than one turn.
 
+The [coplanar sheet tests](../../../docs/research/rustdoc-audit.md#revolution-sheet-storage-22-december-2026)
+check a profile with two recovered turns. Refused radial cut, side,
+edge or projected curve storage fails the entire face query with
+numeric exhaustion. When joining the sheets, a failed carrier or
+candidate pair reservation retains the planar Boolean storage blocker.
+A union of just the earlier sheets cannot stand in for the image.
+
 Coaxial revolution/revolution intersections project each supported meridian
 into a common exact `(radius, axial-height)` frame after proving every affine
 control lies in one strictly positive radial half-plane. Hypercurve then owns

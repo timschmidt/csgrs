@@ -1918,6 +1918,9 @@ impl CurveRegion2 {
     /// The default policy is strict. Inside [`crate::provisional`], the enclosing
     /// evaluation reports whether the computation consumed approximate evidence.
     /// Unresolved topology or incompatible retained evidence can block completion.
+    /// If the boundary, preparation or pair tables cannot grow, the operation
+    /// returns a Boolean blocker with [`crate::UncertaintyReason::StorageUnavailable`].
+    /// No partial boundary is returned.
     pub fn boolean_region(
         &self,
         other: &Self,
@@ -2412,22 +2415,23 @@ impl<'a> CurveRegionBooleanContext<'a> {
         policy: &'a CurveContext,
     ) -> ExactCurveResult<Self> {
         let mut rational_quadratic_area_cache = RationalQuadraticAreaIntegralCache::default();
-        let first_carriers = build_region_carriers(
+        let carriers = build_region_carriers(
+            Vec::new(),
             first,
             CurveRegionBooleanOperand2::First,
             policy,
             &mut rational_quadratic_area_cache,
             true,
         )?;
-        let first_carrier_count = first_carriers.len();
-        let mut carriers = first_carriers;
-        carriers.extend(build_region_carriers(
+        let first_carrier_count = carriers.len();
+        let carriers = build_region_carriers(
+            carriers,
             second,
             CurveRegionBooleanOperand2::Second,
             policy,
             &mut rational_quadratic_area_cache,
             true,
-        )?);
+        )?;
 
         let authored_carrier_pair_count =
             first_carrier_count.saturating_mul(carriers.len() - first_carrier_count);
@@ -2456,11 +2460,11 @@ impl<'a> CurveRegionBooleanContext<'a> {
         region: &'a CurveRegion2,
         policy: &CurveContext,
     ) -> ExactCurveResult<Self> {
-        let mut carriers = Vec::with_capacity(
+        let mut carriers = boolean_workspace(
             source_spans
                 .len()
                 .saturating_add(region_carrier_count(region)),
-        );
+        )?;
         for &(fragment_index, span) in source_spans {
             carriers.push(build_parameterized_carrier(
                 &span.fragment,
@@ -2472,13 +2476,14 @@ impl<'a> CurveRegionBooleanContext<'a> {
         }
         let first_carrier_count = carriers.len();
         let mut rational_quadratic_area_cache = RationalQuadraticAreaIntegralCache::default();
-        carriers.extend(build_region_carriers(
+        let carriers = build_region_carriers(
+            carriers,
             region,
             CurveRegionBooleanOperand2::Second,
             policy,
             &mut rational_quadratic_area_cache,
             false,
-        )?);
+        )?;
 
         let authored_carrier_pair_count =
             first_carrier_count.saturating_mul(carriers.len() - first_carrier_count);
@@ -2508,6 +2513,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
     fn try_new_unary(region: &'a CurveRegion2, policy: &'a CurveContext) -> ExactCurveResult<Self> {
         let mut rational_quadratic_area_cache = RationalQuadraticAreaIntegralCache::default();
         let mut carriers = build_region_carriers(
+            Vec::new(),
             region,
             CurveRegionBooleanOperand2::First,
             policy,
@@ -4796,13 +4802,21 @@ fn affine_contour_is_exact_zero_chain(contour: &crate::Contour2) -> bool {
     true
 }
 
-/// Counts boundary fragments across all loops before allocating carrier slots.
+/// Reserve a complete arrangement table. Its slots describe the whole
+/// Boolean operation, so a refusal has no single source family.
+fn boolean_workspace<T>(count: usize) -> ExactCurveResult<Vec<T>> {
+    ExactCurveError::decided(CurveOperation2::Boolean, crate::storage::workspace(count))
+}
+
+/// Count all loop fragments. Saturation preserves the diagnostic upper
+/// bound and forces an impossible carrier layout to fail reservation.
 fn region_carrier_count(region: &CurveRegion2) -> usize {
     region
         .boundary_loops()
         .iter()
-        .map(|boundary| boundary.fragments().len())
-        .sum()
+        .fold(0usize, |count, boundary| {
+            count.saturating_add(boundary.fragments().len())
+        })
 }
 
 /// Prepares pair operands in their original support charts. A native unit
@@ -4837,15 +4851,17 @@ fn prepare_bezier_carrier_curves(
     carriers: &[RegionCarrier],
     policy: &CurveContext,
 ) -> ExactCurveResult<Vec<Option<Curve2>>> {
-    carriers
-        .iter()
-        .map(|carrier| {
-            (matches!(carrier.geometry, CurveSupport2::Bezier(_))
-                && !carrier_preparation_is_infallible(carrier))
-            .then(|| prepare_carrier_curve(carrier, policy))
-            .transpose()
-        })
-        .collect()
+    let mut curves = boolean_workspace(carriers.len())?;
+    for carrier in carriers {
+        let eager = matches!(carrier.geometry, CurveSupport2::Bezier(_))
+            && !carrier_preparation_is_infallible(carrier);
+        curves.push(
+            eager
+                .then(|| prepare_carrier_curve(carrier, policy))
+                .transpose()?,
+        );
+    }
+    Ok(curves)
 }
 
 /// For a Bezier support without selected endpoint images and with Bezier
@@ -4879,7 +4895,7 @@ fn carrier_scheduling_bounds(
     policy: &CurveContext,
 ) -> ExactCurveResult<Vec<Option<Aabb2>>> {
     policy.strict_predicate_pass(|| {
-        let mut boxes = Vec::with_capacity(carriers.len());
+        let mut boxes = boolean_workspace(carriers.len())?;
         for carrier in carriers {
             boxes.push(carrier.optional_bounds(0, policy)?);
         }
@@ -4888,14 +4904,15 @@ fn carrier_scheduling_bounds(
 }
 
 /// Builds distinct candidate pairs within an operand and adds self contexts wherever
-/// the selected carrier image lacks an injectivity proof.
+/// the selected carrier image lacks an injectivity proof. Check both
+/// the initial estimate and growth beyond it before returning a schedule.
 fn build_unary_carrier_pairs(
     carriers: &[RegionCarrier],
     policy: &CurveContext,
 ) -> ExactCurveResult<Vec<RegionCarrierPair>> {
     let count = carriers.len();
     let mut curves = prepare_bezier_carrier_curves(carriers, policy)?;
-    let mut pairs = Vec::with_capacity(count.saturating_mul(2));
+    let mut pairs = boolean_workspace(count.saturating_mul(2))?;
     let mut intersection_cache = CurveIntersectionBatchCache::default();
     let mut visit = |first, second, _| -> ExactCurveResult<()> {
         if first < second
@@ -4908,7 +4925,10 @@ fn build_unary_carrier_pairs(
                 &mut intersection_cache,
             )?
         {
-            pairs.push(pair);
+            ExactCurveError::decided(
+                CurveOperation2::Boolean,
+                crate::storage::push(&mut pairs, pair),
+            )?;
         }
         Ok(())
     };
@@ -4942,7 +4962,7 @@ fn build_unary_carrier_pairs(
     let pair_count = pairs.len();
     for (index, carrier) in carriers.iter().enumerate() {
         if !carrier_has_certified_injective_image(carrier, policy)? {
-            pairs.push(RegionCarrierPair {
+            let pair = RegionCarrierPair {
                 first_carrier_index: index,
                 second_carrier_index: index,
                 context: RegionCarrierPairContext::Common(CurveIntersectionContext::new_self(
@@ -4950,7 +4970,11 @@ fn build_unary_carrier_pairs(
                     policy,
                     &mut intersection_cache,
                 )),
-            });
+            };
+            ExactCurveError::decided(
+                CurveOperation2::Boolean,
+                crate::storage::push(&mut pairs, pair),
+            )?;
         }
     }
     if pairs.len() != pair_count {
@@ -4970,7 +4994,9 @@ fn build_unary_carrier_pairs(
     Ok(pairs)
 }
 
-/// Schedules pairs across the operand split, retaining indices in the combined carrier table.
+/// Schedule pairs across the operand split in the combined index space.
+/// The first reservation is an estimate. A refused append discards the
+/// prefix even when earlier pairs have already been prepared.
 fn build_cross_operand_carrier_pairs(
     carriers: &[RegionCarrier],
     first_carrier_count: usize,
@@ -4979,7 +5005,7 @@ fn build_cross_operand_carrier_pairs(
     let second_carrier_count = carriers.len() - first_carrier_count;
     let cartesian_pair_count = first_carrier_count.saturating_mul(second_carrier_count);
     let mut curves = prepare_bezier_carrier_curves(carriers, policy)?;
-    let mut pairs = Vec::with_capacity(carriers.len().min(cartesian_pair_count));
+    let mut pairs = boolean_workspace(carriers.len().min(cartesian_pair_count))?;
     let mut intersection_cache = CurveIntersectionBatchCache::default();
     let mut visit = |first_index, second_index, _| -> ExactCurveResult<()> {
         if let Some(pair) = build_candidate_carrier_pair(
@@ -4990,7 +5016,10 @@ fn build_cross_operand_carrier_pairs(
             policy,
             &mut intersection_cache,
         )? {
-            pairs.push(pair);
+            ExactCurveError::decided(
+                CurveOperation2::Boolean,
+                crate::storage::push(&mut pairs, pair),
+            )?;
         }
         Ok(())
     };
@@ -5406,10 +5435,11 @@ fn carrier_optional_outer_bounds_uncached(
     })
 }
 
-/// Enumerate fragments in loop order. When needed, share the area cache to decide which
-/// side contains material and propagate a failed decision. Otherwise the side flags are
-/// placeholders.
+/// Append this operand in loop order to the owned carrier table. Borrow
+/// the certified material sides when needed. Otherwise the side flags are
+/// placeholders. A failed decision or reservation discards both operands.
 fn build_region_carriers(
+    mut carriers: Vec<RegionCarrier>,
     region: &CurveRegion2,
     operand: CurveRegionBooleanOperand2,
     policy: &CurveContext,
@@ -5418,7 +5448,7 @@ fn build_region_carriers(
 ) -> ExactCurveResult<Vec<RegionCarrier>> {
     crate::curve::curve_operation_with_work(CurveOperation2::Boolean, None, || {
         if region.is_empty() {
-            return Ok(Vec::new());
+            return Ok(carriers);
         }
         let filled_sides = if require_filled_sides {
             let sides = region
@@ -5426,11 +5456,14 @@ fn build_region_carriers(
                 .map_err(|cause| {
                     ExactCurveError::invalid_unattributed(CurveOperation2::Boolean, cause)
                 })?;
-            ExactCurveError::decided(CurveOperation2::Boolean, sides)?.to_vec()
+            Some(ExactCurveError::decided(CurveOperation2::Boolean, sides)?)
         } else {
-            vec![false; region.boundary_loops().len()]
+            None
         };
-        let mut carriers = Vec::new();
+        ExactCurveError::decided(
+            CurveOperation2::Boolean,
+            crate::storage::reserve_for_append(&mut carriers, region_carrier_count(region)),
+        )?;
         for (loop_index, boundary_loop) in region.boundary_loops().iter().enumerate() {
             for (fragment_index, fragment) in boundary_loop.fragments().iter().enumerate() {
                 carriers.push(build_region_carrier(
@@ -5438,7 +5471,7 @@ fn build_region_carriers(
                     operand,
                     loop_index,
                     fragment_index,
-                    filled_sides[loop_index],
+                    filled_sides.is_some_and(|sides| sides[loop_index]),
                     policy,
                 )?);
             }

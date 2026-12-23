@@ -55208,6 +55208,110 @@ Local evidence branch `rustdoc-coaxial-profile-storage-20261222` at
 `7e66b5cbb37d7862d2eab2d1ab133d66088f3b28` retains `docs/evidence/2026-12-22-coaxial-profile-storage`
 (83 files, 9,122,052 bytes, digest `9336d688ba756abb52fa4040dd0de0141e2cd8708377bb75a7a3d70ad712fbd0`).
 
+## Revolution sheet storage (22 December 2026)
+
+**Scope.** Reviewed `crates/hyperbrep/src/geometry/curve_revolution.rs`,
+the coplanar image and sheet routines in `boolean_kernel/revolution.rs`,
+their callers and the public contracts in `geometry.rs` and
+`ownership/boolean.rs`. Followed the sheet union into Hypercurve
+`curve_region_boolean.rs` through region, open path and unary carrier
+preparation and candidate pair scheduling. Reviewed the affected
+tests in `construction/tests/revolution_trim.rs`,
+`geometry/tests/contact_storage.rs` and
+`curve_region_boolean/certified_successor_tests.rs`.
+P1, P4, P6, P8–P11, P15–P20, P30 and P35–P37 apply.
+
+**Reproduction.** Four new tests missed the intended reservations
+at `eca119e07`. In release child processes, failure at 62 direct
+revolution requests aborted the parent. The first fix handled those
+tables but left the sheet union exposed. On both the parent and the
+intermediate build, refusing carrier growth, merging the tables or
+growing the candidate list aborted another 24 runs per build.
+
+**Revolution.** The kernel checks storage for meridian sides and
+reuses the two sorted angles for a short sweep. A sweep covering
+the full circle uses three angles on the stack to cover one orbit
+in two half turns. Each sheet reserves four directed spatial edges
+and space for the surviving projections. A collapsed latitude
+contributes no edge. Storage failure cannot erase a sheet or publish
+a partial union. The squared-radius and height quotient checks its
+weight, displacement, axial and point tables. Turn recovery checks
+residual and numerator copies, proposals and the retained cuts.
+Curve contacts check the profile images, point hits and overlap
+ranges before assembly. These refusals propagate numeric exhaustion.
+
+**Planar union.** Hypercurve borrows the material sides and appends
+the second operand directly to the first table in boundary order.
+The curve preparation and bounds tables reserve one slot per carrier.
+Candidate pairs can exceed the initial estimate. Every append past capacity must succeed
+before the schedule is usable. The Boolean storage blocker has no
+single family and survives the face query. A rational Bézier winding
+proof still reports its own family. The existing orientation test
+first intercepted the new unary reservation. It now exercises both
+four-slot refusals and retries each one.
+
+**Exact witnesses.**
+
+- `revolution_contact_storage_retry` checks two transverse unit
+  cylinder hits at parameters 1/4 and 3/4 and a separate coincident
+  generator clipped to that closed range. `revolution_turn_storage_retry`
+  recovers the perpendicular foot at 1/2.
+- `recovered_sheet_storage_retry` revolves the cubic with radial
+  controls (8, 14, 2, 10)/4 and weights (1, 2, 4, 8) by a quarter
+  turn. Substituting 2t/(1+t) into the unweighted cubic preserves
+  its turns at original parameters (9 ± 2√6)/19. The radial image is
+  [(3050 − 192√6)/1444, 5/2]. Only the last sheet covers (7/4, 7/4).
+  The test refuses each edge and projection table in turn and
+  checks source bytes, area, membership and boundary. Both policies
+  require 1,154 exact rational and 1,491 certified real comparisons.
+- `boolean_carrier_storage_retry` verifies two crossing indices and
+  an empty symmetric difference with the independently specified
+  unit square. Coincident squares require twelve pairs in eight
+  initial slots. Refusing pair nine discards the prefix. A retry
+  recovers the four overlaps and eight endpoint pairs in order.
+
+**Public clients.** The folded line retained area 3π/4 − 1 and the
+doubly covered point (3/4, 3/4). The cubic in the other operand
+order had empty symmetric difference with the prescribed quarter
+annulus. Both projected boundaries survived path reconstruction,
+planar face construction and native validation. Reloading both
+operands reproduced the result. Full dispatch traces and serialized
+models matched the parent under STRICT and APPROXIMATE_512.
+All 48 remaining direct revolution denials and 30 Boolean preparation
+denials returned the expected typed error. Each child retried the
+same query and recovered the complete result. The request sets changed
+as temporary tables disappeared. These checks exclude arbitrary
+nested allocations and later arrangement stages. See the
+[measurements](feature-tradeoffs.md#revolution-sheet-storage-22-december-2026).
+
+**Checks.** HyperBREP passed 699 library tests, 25 face and work
+budget cases, nine doctests, 81 release integration tests and twelve
+focused cases on each of the minimal host, full host and WASI builds.
+Hypercurve passed five focused cases on the host and WASI,
+160 Boolean and storage cases in debug and release, and 192 release
+integration tests.
+Both crates passed all-feature library and test Clippy. Workspace
+formatting passed. Full workflow validation was waived.
+
+Both crates built public and private Rustdoc with all features and
+without defaults. Checked links, rendered contracts, 699 HyperBREP
+and 2,950 Hypercurve expanded tests, 1,640 and 3,324 fields respectively,
+and Hypercurve test helpers.
+Checked Hypercurve derived methods on public library pages (641)
+and private test pages (2,277).
+HyperBREP had 1,207 private and 404 public derived methods in the
+ordinary build. Verified the supplement for the 61 hidden Eq methods
+in the expanded test build. Of 1,601 declarations in the affected
+files, 1,551 have literal documentation and 50 refer to modules.
+Across the repository 99,458 of 101,211 declarations and all 1,248
+block locals have literal prose. The remainder comprises 1,750
+module references to 1,444 documented targets and three README
+inclusions. Semantic review remains open.
+
+Local evidence branch `rustdoc-revolution-sheet-storage-20261222` at
+`112e8b9bfb6e86f2a1283117228a927df10acf28` retains `docs/evidence/2026-12-22-revolution-sheet-storage`
+(130 files, 4,996,247 bytes, digest `f42d3456be67addb3fa3dfc9392eb7d8c15c74f2cc16b24b4a12f78bfee8747a`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -55260,10 +55364,12 @@ Follow storage in sweep sections and prism profile reconstruction.
 Check the bivariate arithmetic and isolated crossing buffers used by
 tensor graph height queries. Locate the source of the measured
 tensor slowdown on default builds, especially the clipped ramp.
-Check side, turn, edge and projected curve storage in the coplanar
-`planar_image` and `planar_sheet` paths of `boolean_kernel/revolution.rs`.
-Verify refusal across a recovered radial turn and the subsequent
-region union. Sorted levels and angles already reserve before insertion.
+Check the shared exact and radical root candidate buffers in
+`geometry/tensor_image.rs`, their tensor and planar consumers and
+the meridian and projection copies in `geometry.rs`. Check loop roles
+and fill tables in `project_face_region_to_plane`. Follow the sheet
+union through Hypercurve split topology, vertex merging and retained
+fragment assembly, including growth after successful carrier preparation.
 Check required scalar storage on cold signed integer misses and
 other arithmetic results with fresh owner or limb allocations.
 Keep the [isolated ellipse](#signed-integer-negation-22-december-2026)

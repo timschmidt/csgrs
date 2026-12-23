@@ -235,7 +235,9 @@ impl<'a> FacePairIntersectionRef<'a> {
 /// only the visits inside that chart loop. A different sheet can fill
 /// part or all of its planar image. If only the boundaries meet, the
 /// paired ranges in [`FacePairTrim::PlanarBoundaryContact`] refer to
-/// the two projected region boundaries in operand order.
+/// the two projected region boundaries in operand order. Refused
+/// radial cut, side or sheet buffers return numeric exhaustion through
+/// [`BooleanError::Geometry`], even after earlier sheets were combined.
 ///
 /// For a rational span, a linear or quadratic factor of the stationary
 /// equation can supply a cut if its root provably equals the selected

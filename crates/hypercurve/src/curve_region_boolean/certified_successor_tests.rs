@@ -9161,6 +9161,7 @@ fn carrier_enumeration_preserves_region_work_refusal() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let build = || {
             build_region_carriers(
+                Vec::new(),
                 &square,
                 CurveRegionBooleanOperand2::First,
                 &policy,
@@ -10239,9 +10240,9 @@ fn orientation_preserves_witness_refusals() {
                 3,
                 3..8,
             ),
-            // This carrier retains its power basis. The first four-slot
-            // request during replay belongs to the winding proof.
-            (crate::test_support::weighted_cubic().into(), 4, 0..1),
+            // The unary pair table needs four slots before replay
+            // reaches the winding proof for the retained power basis.
+            (crate::test_support::weighted_cubic().into(), 4, 1..2),
         ] {
             let family = curve.family();
             let path = CurvePath2::try_new(vec![
@@ -10256,6 +10257,16 @@ fn orientation_preserves_witness_refusals() {
             };
             let expected = Ok(CurveLoopOrientation2::Clockwise);
             assert_eq!(query(), expected);
+            if family == CurveFamily2::RationalBezier {
+                assert_eq!(
+                    with_refused_workspace(4, 0, query),
+                    Err(ExactCurveError::blocked_unattributed(
+                        CurveOperation2::Boolean,
+                        UncertaintyReason::StorageUnavailable
+                    ))
+                );
+                assert_eq!(query(), expected);
+            }
             for skip in skips {
                 assert_eq!(
                     with_refused_workspace(slots, skip, query),
@@ -10335,6 +10346,77 @@ fn orientation_line_storage_retry() {
         assert_eq!(
             query().unwrap(),
             crate::CurveLoopOrientation2::Counterclockwise
+        );
+    }
+}
+
+/// The four sides of each square occupy the first and second halves
+/// of the combined table. Refuse both operands, preparation slots,
+/// pair storage and bounds separately. A retry must recover the same
+/// two boundary crossings and the complete unit square intersection.
+/// Coincident squares also force the pair table past its estimate.
+#[test]
+fn boolean_carrier_storage_retry() {
+    use crate::storage::with_refused_workspace;
+    let first = square_region(0, 0, 2, 2);
+    let second = square_region(1, 1, 3, 3);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let build = || CurveRegionBooleanContext::try_new(&first, &second, &policy);
+        let context = build().unwrap();
+        let refused = ExactCurveError::blocked_unattributed(
+            CurveOperation2::Boolean,
+            UncertaintyReason::StorageUnavailable,
+        );
+        for slots in [4, 8] {
+            for skip in 0..2 {
+                assert_eq!(
+                    with_refused_workspace(slots, skip, build).unwrap_err(),
+                    refused
+                );
+            }
+        }
+        let bounds = || carrier_scheduling_bounds(&context.data.carriers, &policy);
+        assert_eq!(with_refused_workspace(8, 0, bounds).unwrap_err(), refused);
+        assert_eq!(bounds().unwrap().len(), 8);
+        let retried = build().unwrap();
+        assert_eq!(retried.data.first_carrier_count, 4);
+        assert_eq!(retried.data.carriers.len(), 8);
+        assert_eq!(retried.data.authored_carrier_pair_count, 16);
+        let pairs = |ctx: &CurveRegionBooleanContext<'_>| {
+            ctx.data
+                .pairs
+                .iter()
+                .map(|pair| (pair.first_carrier_index, pair.second_carrier_index))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(pairs(&retried), [(1, 4), (2, 7)]);
+        assert_eq!(pairs(&retried), pairs(&context));
+        // Four matching edges and two corner contacts per edge survive
+        // the bounds test. Admission of pair nine requires another slot.
+        let coincident = || CurveRegionBooleanContext::try_new(&first, &first, &policy);
+        assert_eq!(
+            with_refused_workspace(1, 0, coincident).unwrap_err(),
+            refused
+        );
+        let contacts = coincident().unwrap();
+        assert_eq!(
+            pairs(&contacts),
+            (0..4)
+                .flat_map(|i| (0..4)
+                    .filter(move |&j| (i + 2) % 4 != j)
+                    .map(move |j| (i, j + 4)))
+                .collect::<Vec<_>>()
+        );
+
+        let intersection = first
+            .boolean_region_raw(&second, BooleanOp::Intersection, &policy)
+            .unwrap();
+        let expected = square_region(1, 1, 2, 2);
+        assert!(
+            intersection
+                .boolean_region_raw(&expected, BooleanOp::Xor, &policy)
+                .unwrap()
+                .is_empty()
         );
     }
 }

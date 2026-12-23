@@ -288,3 +288,117 @@ fn circular_profile_turns_at_the_outer_radius() {
         );
     }
 }
+
+/// Reparameterizing the cubic of radii 8, 14, 2, 10 by 2t/(1+t)
+/// keeps its two interior turns. Scale by 1/4 to fit the square.
+/// The last sheet must extend the preceding union out to radius 5/2.
+/// Refusing any sheet must discard the partial region.
+#[test]
+fn recovered_sheet_storage_retry() {
+    use crate::reservation::{with_refused_layout, with_refused_reservation};
+    let (plane, sheet) = square();
+    let profile = Curve3::rational_bezier(
+        [8, 14, 2, 10]
+            .map(|x| Point3::new((r(x) / r(4)).unwrap(), r(0), r(0)))
+            .to_vec(),
+        [1, 2, 4, 8].map(r).to_vec(),
+    )
+    .unwrap();
+    let (model, face) = revolution_patch(
+        profile,
+        Point3::origin(),
+        Vector3::z(),
+        r(0),
+        (Real::pi() / r(2)).unwrap(),
+    )
+    .unwrap();
+    let run = || intersect_faces(&model, face, &plane, sheet);
+    let source = model.to_json().unwrap();
+    let check = |error| {
+        assert!(
+            matches!(
+                error,
+                crate::BooleanError::Geometry(GeometryError::Numeric(
+                    hyperreal::Problem::Exhausted
+                ))
+            ),
+            "{error:?}"
+        )
+    };
+    let surface = model.surface(model.face(face).unwrap().surface()).unwrap();
+    let range = crate::ParameterRange::new(r(0).into(), r(1).into()).unwrap();
+    let cuts = || surface.planar_revolution_cuts(&range);
+    // Each selected turn uses an eleven-coefficient residual and the
+    // seven numerator controls after six degree-six Bernstein products.
+    for skip in 0..2 {
+        for (len, index) in [(11, skip), (7, 6 + skip)] {
+            assert!(matches!(
+                with_refused_layout::<Real, _>(Some(len), index, cuts),
+                Err(GeometryError::Numeric(hyperreal::Problem::Exhausted))
+            ));
+        }
+    }
+    assert!(cuts().unwrap().unwrap().recovered_turn);
+    check(with_refused_reservation::<(&Real, &Real, &Real), _>(0, run).unwrap_err());
+    for sheet_index in 0..3 {
+        check(with_refused_layout::<Curve3, _>(Some(4), sheet_index, run).unwrap_err());
+        check(with_refused_layout::<Curve2, _>(Some(4), sheet_index, run).unwrap_err());
+    }
+    assert_eq!(model.to_json().unwrap(), source);
+    let pair = run().unwrap().unwrap();
+    #[cfg(feature = "dispatch-trace")]
+    for policy in [
+        hypercurve::PredicatePolicy::STRICT,
+        hypercurve::PredicatePolicy::APPROXIMATE_512,
+    ] {
+        use hyperreal::dispatch_trace;
+        dispatch_trace::reset();
+        let measured = hypercurve::evaluate_under(policy, || dispatch_trace::with_recording(run));
+        let counts = dispatch_trace::take_trace();
+        assert!(matches!(
+            measured.certified().unwrap().unwrap().unwrap().trim(),
+            FacePairTrim::SurfaceRegion {
+                covers_contained_face: true,
+                ..
+            }
+        ));
+        assert_eq!(
+            counts.path_count("hyperlimit", "compare_reals", "exact-rational"),
+            1154
+        );
+        assert_eq!(
+            counts.path_count("hyperlimit", "compare_reals", "certified-real-ordering"),
+            1491
+        );
+    }
+    let FacePairTrim::SurfaceRegion {
+        region,
+        covers_contained_face: true,
+        ..
+    } = pair.trim()
+    else {
+        panic!("expected a complete quarter annulus")
+    };
+    let inner = ((r(3050) - r(192) * r(6).sqrt().unwrap()) / r(1444)).unwrap();
+    let expected = (Real::pi() * ((r(25) / r(4)).unwrap() - &inner * &inner) / r(4)).unwrap();
+    assert_eq!(
+        compare_reals(
+            &region.filled_area().unwrap().unwrap(),
+            &expected,
+            crate::STRICT_PREDICATES
+        )
+        .value(),
+        Some(std::cmp::Ordering::Equal)
+    );
+    use hypercurve::RegionPointLocation::{Boundary, Inside, Outside};
+    for (x, y, location) in [
+        (5, 5, Outside),
+        (6, 6, Inside),
+        (7, 7, Inside),
+        (6, 8, Boundary),
+        (8, 8, Outside),
+    ] {
+        let p = CurvePoint2::new((r(x) / r(4)).unwrap(), (r(y) / r(4)).unwrap());
+        assert_eq!(region.classify_point(&p.into()).unwrap(), location);
+    }
+}

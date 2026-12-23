@@ -14,6 +14,33 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Revolution sheet storage (22 December 2026)
+
+**Keep the checked preparation and shared carrier table.** The
+[face queries](rustdoc-audit.md#revolution-sheet-storage-22-december-2026)
+now report the sampled storage failures and allow exact retry. The
+folded line saved 15 requests and 13,151 cumulative bytes. The cubic
+saved 21 requests and 8,074 bytes. Peak live growth fell by 96 bytes
+in both cases, to 80,817 and 277,144 bytes. Live deltas with the result
+retained stayed at 6,144 and 76,432 bytes respectively in both policies.
+
+Ten alternating release process pairs on CPU 18 each ran two warm
+public queries, including the trim assertion and drop. The table
+gives median milliseconds per query, parent then revised. Both
+clients linked dispatch support and shared the host with other work.
+
+| Profile and policy | Without allocator probe | With allocator probe |
+| --- | ---: | ---: |
+| Line STRICT | 5.763 → 5.768 | 5.979 → 6.002 |
+| Line APPROXIMATE_512 | 5.767 → 5.820 | 5.825 → 5.825 |
+| Cubic STRICT | 71.153 → 72.235 | 76.462 → 77.410 |
+| Cubic APPROXIMATE_512 | 41.737 → 39.018 | 75.474 → 75.753 |
+
+The unmetered development client grew by 18,084 text bytes and the
+metered one by 18,148. Both grew by 20,484 total bytes. Repeat the
+strict cubic measurement on an isolated host before attributing its
+1.5% increase. Shipped size and other profile families remain unmeasured.
+
 ### Coaxial profile storage (22 December 2026)
 
 **Keep the borrowed profiles and checked buffers.** The

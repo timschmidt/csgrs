@@ -14,6 +14,7 @@
 use super::curve_extrusion::classify_one_sided;
 use super::curve_plane::{assemble, classify_derivative};
 use super::*;
+use crate::reservation::{append_geometry, geometry_table, push_geometry};
 use hypercurve::{CurveIntersectionPairBlockerKind2, CurveParameterSet2, CurvePointLocations2};
 
 use super::rational_span::{Span, spans};
@@ -34,35 +35,22 @@ enum Image {
 
 /// Form the three homogeneous quotient polynomials by Bernstein products about
 /// the authored unit axis. Certify a constant image by comparing every
-/// dehomogenized control, propagating arithmetic and comparison failures.
+/// dehomogenized control. Check coefficient and point tables before
+/// filling them. Propagate arithmetic, comparison and storage failures.
 fn image(controls: &[HomogeneousPoint3], surface: &RevolutionSurface) -> GeometryResult<Image> {
     let origin = &surface.axis_origin;
     let axis = &surface.axis;
-    let weight = controls
-        .iter()
-        .map(|point| point.w.clone())
-        .collect::<Vec<_>>();
+    let weight = geometry_table(controls.iter().map(|point| point.w.clone()))?;
     let displacement = [
-        controls
-            .iter()
-            .map(|point| &point.x - &origin.x * &point.w)
-            .collect::<Vec<_>>(),
-        controls
-            .iter()
-            .map(|point| &point.y - &origin.y * &point.w)
-            .collect::<Vec<_>>(),
-        controls
-            .iter()
-            .map(|point| &point.z - &origin.z * &point.w)
-            .collect::<Vec<_>>(),
+        geometry_table(controls.iter().map(|point| &point.x - &origin.x * &point.w))?,
+        geometry_table(controls.iter().map(|point| &point.y - &origin.y * &point.w))?,
+        geometry_table(controls.iter().map(|point| &point.z - &origin.z * &point.w))?,
     ];
-    let axial = (0..controls.len())
-        .map(|i| {
-            &axis[0] * &displacement[0][i]
-                + &axis[1] * &displacement[1][i]
-                + &axis[2] * &displacement[2][i]
-        })
-        .collect::<Vec<_>>();
+    let axial = geometry_table((0..controls.len()).map(|i| {
+        &axis[0] * &displacement[0][i]
+            + &axis[1] * &displacement[1][i]
+            + &axis[2] * &displacement[2][i]
+    }))?;
     let mut radial_squared = bernstein_product(&displacement[0], &displacement[0])?;
     for coordinate in &displacement[1..] {
         for (total, term) in radial_squared
@@ -82,7 +70,7 @@ fn image(controls: &[HomogeneousPoint3], surface: &RevolutionSurface) -> Geometr
     let height = bernstein_product(&axial, &weight)?;
     let weight = bernstein_product(&weight, &weight)?;
     // Positive native weights give positive Bernstein coefficients of W^2.
-    let mut points = Vec::with_capacity(weight.len());
+    let mut points = reserved_geometry_buffer(weight.len())?;
     for ((x, y), w) in radial_squared.iter().zip(&height).zip(&weight) {
         points.push(CurvePoint2::new(
             (x / w).map_err(GeometryError::Numeric)?,
@@ -120,7 +108,8 @@ fn image(controls: &[HomogeneousPoint3], surface: &RevolutionSurface) -> Geometr
 /// Exact common factors with N and D can expose a quadratic even for
 /// a high-degree selection. Accept only a proved match to the original
 /// root, including at a possible axis contact. A missing match leaves
-/// the parameter unrepresentable. Solver exhaustion propagates.
+/// the parameter unrepresentable. Preserve solver exhaustion and
+/// propagate refused coefficient or candidate storage before deciding.
 fn recover_radial_turn(
     radial: &RationalBezier2,
     root: hypercurve::BezierAlgebraicParameter2,
@@ -134,13 +123,10 @@ fn recover_radial_turn(
         return Err(GeometryError::WorkBudget(receipt));
     }
     let mut candidates = Vec::new();
-    let mut residual = root.polynomial().coefficients().to_vec();
+    let mut residual = copy_slice(root.polynomial().coefficients())?;
     if residual.len() > 3 {
-        let numerator: Vec<_> = radial
-            .homogeneous_controls()
-            .iter()
-            .map(|p| p.x().clone())
-            .collect();
+        let numerator =
+            geometry_table(radial.homogeneous_controls().iter().map(|p| p.x().clone()))?;
         for (factor, axis) in [(radial.weights(), false), (numerator.as_slice(), true)] {
             let polynomial = bernstein_scalar_power_basis(factor);
             let Some(gcd) =
@@ -155,7 +141,7 @@ fn recover_radial_turn(
                 // A zero of the numerator can be an axis crossing.
                 // Denominator zeros are outside the positive-weight chart.
                 if axis && gcd.len() <= 3 {
-                    candidates.extend(tensor_image::exact_root_candidates(gcd)?);
+                    append_geometry(&mut candidates, tensor_image::exact_root_candidates(gcd)?)?;
                 }
                 residual = quotient;
             }
@@ -168,7 +154,10 @@ fn recover_radial_turn(
         return Err(GeometryError::WorkBudget(receipt));
     }
     if residual.len() <= 3 {
-        candidates.extend(tensor_image::exact_root_candidates(residual)?);
+        append_geometry(
+            &mut candidates,
+            tensor_image::exact_root_candidates(residual)?,
+        )?;
     }
     let selected = Parameter::from_bezier(hypercurve::BezierParameter2::Algebraic(root));
     tensor_image::first_proved_equal(candidates, |value| {
@@ -193,6 +182,7 @@ impl Surface {
     /// Preserve the authored chart across spline knots. Missing represented
     /// cuts inside the trim and unsupported families prevent boundary
     /// reconstruction. Discard excluded roots before asking for a scalar.
+    /// Refused growth discards the cuts from all previous spans.
     pub(crate) fn planar_revolution_cuts(
         &self,
         range: &ParameterRange,
@@ -209,7 +199,7 @@ impl Surface {
                 let offset = &surface.axis_origin - &line.start;
                 let foot = (direction.dot(&offset) / direction.norm_squared())?;
                 if range.contains_real(&foot)? {
-                    cuts.push(foot);
+                    push_geometry(&mut cuts, foot)?;
                 }
             }
             CurveGeometry3::CircleArc(arc) => {
@@ -229,12 +219,13 @@ impl Surface {
                             if !range.contains(&p.parameter)? {
                                 continue;
                             }
-                            cuts.push(
+                            push_geometry(
+                                &mut cuts,
                                 p.parameter
                                     .try_real()
                                     .ok_or(GeometryError::UnrepresentableParameter)?
                                     .clone(),
-                            );
+                            )?;
                         }
                     }
                     CurveSurfaceIntersection::None => {}
@@ -254,7 +245,7 @@ impl Surface {
                         continue;
                     }
                     if range.contains_real(&span.start)? {
-                        cuts.push(span.start.clone());
+                        push_geometry(&mut cuts, span.start.clone())?;
                     }
                     let Image::Curve(quotient) = image(&span.controls, surface)? else {
                         return Ok(None);
@@ -277,7 +268,7 @@ impl Surface {
                                 }
                             }
                         };
-                        cuts.push(&span.start + &span.length * local);
+                        push_geometry(&mut cuts, &span.start + &span.length * local)?;
                     }
                 }
             }
@@ -312,14 +303,15 @@ pub(super) fn intersect_rational_curve_revolution(
 /// Locate constant query images on each profile and intersect all varying
 /// image pairs. A constant profile image is unsupported. Adjacent span hits
 /// meet in the authored chart, where assembly merges duplicate parameters and
-/// touching overlap ranges.
+/// touching overlap ranges. Refused profile, point or overlap storage
+/// aborts the query before any partial contact set can be published.
 fn intersect_spans(
     curve: &Curve3,
     surface: &RevolutionSurface,
     curve_spans: &[Span],
     profile_spans: &[Span],
 ) -> GeometryResult<CurveSurfaceIntersection> {
-    let mut profiles = Vec::with_capacity(profile_spans.len());
+    let mut profiles = reserved_geometry_buffer(profile_spans.len())?;
     for span in profile_spans {
         match image(&span.controls, surface)? {
             Image::Curve(image) => profiles.push(image),
@@ -353,7 +345,7 @@ fn intersect_spans(
                     }
                 }
                 if on_surface {
-                    overlaps.push(local_unit()?);
+                    push_geometry(&mut overlaps, local_unit()?)?;
                 }
                 continue;
             }
@@ -388,11 +380,14 @@ fn intersect_spans(
                         classify_one_sided(&image, &local, profile, &contact.second().parameter()?)?
                     }
                 };
-                points.push(CurveSurfacePoint {
-                    point: curve.point_at(&parameter)?,
-                    parameter,
-                    kind,
-                });
+                push_geometry(
+                    &mut points,
+                    CurveSurfacePoint {
+                        point: curve.point_at(&parameter)?,
+                        parameter,
+                        kind,
+                    },
+                )?;
             }
             // Hypercurve may promote a span internally; its ranges are local
             // to the promoted span and are mapped back through the image.
@@ -410,12 +405,17 @@ fn intersect_spans(
                         (first, second)
                     };
                     match start.compare(&end)? {
-                        Ordering::Less => overlaps.push(ParameterRange::new(start, end)?),
-                        Ordering::Equal => points.push(CurveSurfacePoint {
-                            point: curve.point_at(&start)?,
-                            parameter: start,
-                            kind: CurveSurfaceContactKind::Boundary,
-                        }),
+                        Ordering::Less => {
+                            push_geometry(&mut overlaps, ParameterRange::new(start, end)?)?
+                        }
+                        Ordering::Equal => push_geometry(
+                            &mut points,
+                            CurveSurfacePoint {
+                                point: curve.point_at(&start)?,
+                                parameter: start,
+                                kind: CurveSurfaceContactKind::Boundary,
+                            },
+                        )?,
                         Ordering::Greater => {}
                     }
                     Ok(())

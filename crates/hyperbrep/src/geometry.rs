@@ -5222,6 +5222,8 @@ impl Surface {
     /// from the exact projection along the extrusion direction.
     /// Full revolutions of such profiles use the exact quotient map to
     /// squared axis distance and height, again returning complete contacts.
+    /// A refused quotient control, profile image or contact array returns
+    /// numeric exhaustion and discards all earlier spans.
     /// Tensor-image curves against planes, spheres, cylinders, cones and
     /// ring tori use the pulled-back surface equation on the UV square.
     /// A closed spline overlap needs an unambiguous value at each included

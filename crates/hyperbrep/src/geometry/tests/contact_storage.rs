@@ -449,3 +449,66 @@ fn contact_storage_plane_components() {
             .unwrap()
     );
 }
+
+/// The unit wall between heights 0 and 2 cuts the diameter twice.
+/// A line at radius one instead has a single closed overlap. Reject
+/// refused quotient controls, profile images and both staging and
+/// normalization buffers before retrying on the same surface.
+#[test]
+fn revolution_contact_storage_retry() {
+    use crate::reservation::with_refused_layout;
+    let wall = Surface::revolution(
+        Curve3::line(p(1, 0, 0), p(1, 0, 2)).unwrap(),
+        Point3::origin(),
+        Vector3::z(),
+    )
+    .unwrap();
+    let diameter = Curve3::line(p(-2, 0, 1), p(2, 0, 1)).unwrap();
+    let run = || wall.intersect_curve(&diameter);
+    exhausted::<Curve2, _>(0, run);
+    // Each linear span has two weights, three displacements and an
+    // axial projection array, each with two entries.
+    for skip in 0..10 {
+        assert_eq!(
+            with_refused_layout::<Real, _>(Some(2), skip, run).unwrap_err(),
+            GeometryError::Numeric(hyperreal::Problem::Exhausted)
+        );
+    }
+    for skip in 0..2 {
+        exhausted::<CurvePoint2, _>(skip, run);
+        exhausted::<CurveSurfacePoint, _>(skip, run);
+    }
+    let CurveSurfaceIntersection::Points(points) = run().unwrap() else {
+        panic!("two simple hits")
+    };
+    assert_eq!(points.len(), 2);
+    for (hit, x, t) in [(&points[0], -1, q(1, 4)), (&points[1], 1, q(3, 4))] {
+        assert_eq!(hit.kind, CurveSurfaceContactKind::Simple);
+        assert_eq!(hit.parameter.try_real(), Some(&t));
+        assert_points_equal(hit.point.try_coordinates().unwrap(), &p(x, 0, 1));
+    }
+    let generator = Curve3::line(p(0, 1, -1), p(0, 1, 3)).unwrap();
+    let overlap = || wall.intersect_curve(&generator);
+    for skip in 0..3 {
+        exhausted::<ParameterRange, _>(skip, overlap);
+    }
+    let CurveSurfaceIntersection::Overlap(range) = overlap().unwrap() else {
+        panic!("one closed interval")
+    };
+    assert_eq!(range.start().try_real(), Some(&q(1, 4)));
+    assert_eq!(range.end().try_real(), Some(&q(3, 4)));
+}
+
+/// A radial minimum halfway along the segment must split the planar
+/// sweep even when the first attempt cannot store the cut.
+#[test]
+fn revolution_turn_storage_retry() {
+    let profile = Curve3::line(p(1, -1, 0), p(1, 1, 0)).unwrap();
+    let surface = Surface::revolution(profile, Point3::origin(), Vector3::z()).unwrap();
+    let range = ParameterRange::new(r(0).into(), r(1).into()).unwrap();
+    let run = || surface.planar_revolution_cuts(&range);
+    exhausted::<Real, _>(0, run);
+    let cuts = run().unwrap().unwrap();
+    assert_eq!(cuts.parameters, [q(1, 2)]);
+    assert!(!cuts.recovered_turn);
+}

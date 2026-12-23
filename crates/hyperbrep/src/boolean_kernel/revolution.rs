@@ -261,7 +261,9 @@ pub(super) fn axis_in_trim(
 /// Split at every such turn and every chart vertex. Between consecutive
 /// levels the validated meridians have constant angular order and pair
 /// by parity, including around holes. Missing image proofs give no region.
-/// Propagate ordering, projection and Boolean failures.
+/// Propagate ordering, projection and Boolean failures. Refused side,
+/// cut or sheet storage discards all earlier sheets, including any
+/// partial union.
 pub(super) fn planar_image(
     model: &ArenaModel,
     id: FaceId,
@@ -295,7 +297,7 @@ pub(super) fn planar_image(
             }
             insert_sorted_parameter(&mut levels, lo.clone())?;
             insert_sorted_parameter(&mut levels, hi.clone())?;
-            sides.push((a.x(), lo, hi));
+            push_geometry(&mut sides, (a.x(), lo, hi))?;
         }
     }
     let (Some(lo), Some(hi)) = (levels.first(), levels.last()) else {
@@ -323,12 +325,14 @@ pub(super) fn planar_image(
         if !remainder.is_empty() {
             return Ok(None);
         }
-        for [start, end] in spans {
-            let turns = if exact_order(&(end - start), &Real::tau())? == Ordering::Less {
-                vec![start.clone(), end.clone()]
+        for span @ [start, end] in spans {
+            let orbit;
+            let turns: &[Real] = if exact_order(&(end - start), &Real::tau())? == Ordering::Less {
+                span
             } else {
-                // A full orbit has two regular half-turn charts.
-                vec![start.clone(), start + Real::pi(), start + Real::tau()]
+                // One orbit covers every angle. Split it into regular half turns.
+                orbit = [start.clone(), start + Real::pi(), start + Real::tau()];
+                &orbit
             };
             for interval in turns.windows(2) {
                 let Some(piece) = planar_sheet(
@@ -356,7 +360,9 @@ pub(super) fn planar_image(
 /// A strictly monotone radius distinguishes profile parameters. Less
 /// than one turn distinguishes all longitudes except at the axis, where
 /// the collapsed latitude contributes no edge. Project the four directed
-/// sides into the plane, declining unsupported conic images.
+/// sides into the plane, declining unsupported conic images. Check
+/// space for all four spatial edges, then for exactly the surviving
+/// projections. A failed reservation cannot certify an empty sheet.
 fn planar_sheet(
     surface: &Surface,
     plane: &Surface,
@@ -368,7 +374,7 @@ fn planar_sheet(
 ) -> Result<Option<CurveRegion2>, GeometryError> {
     let origin = plane.plane_origin().expect("plane section");
     let (x, y) = plane.plane_directions().expect("plane section");
-    let mut edges = Vec::with_capacity(4);
+    let mut edges = reserved_geometry_buffer(4)?;
     for (v, u, reverse) in [(lo, end, false), (hi, start, true)] {
         match surface.revolution_latitude_curve(v, start.clone(), end.clone()) {
             Ok(arc) => edges.push(if reverse { arc.reversed()? } else { arc }),
@@ -382,7 +388,7 @@ fn planar_sheet(
             meridian
         });
     }
-    let mut projected = Vec::with_capacity(edges.len());
+    let mut projected = reserved_geometry_buffer(edges.len())?;
     for edge in edges {
         let Some(curve) = crate::geometry::project_curve_to_plane_frame(&edge, origin, x, y)?
         else {
