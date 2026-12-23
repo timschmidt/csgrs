@@ -328,10 +328,19 @@ public view starts at the crate root and follows public names. A private
 module can supply the type behind a public export. The checker follows
 inlined modules, renamed modules and local module globs. For example,
 HyperBRep renders `BooleanError` both at the crate root and in `boolean`.
-Each page needs its own heading, signatures and descriptions. A linked
-re-export must lead to a listed page with the same compiler ID. It adds
-no extra copy. Count signatures per page. Neither view measures distinct
-operations.
+Each defining or inlined module and type needs one matching link in
+its parent's listing. A link to a module alias cannot stand in for the
+link to the original module, even when both names share a compiler ID.
+A linked re-export may lead to any listed page with the same compiler
+ID and adds no extra copy.
+
+Each type page needs its own heading, signatures and descriptions.
+The checker also requires a unique section ID for each derived method
+and associated type. For example, two implementations can use
+`associatedtype.Abi` and `associatedtype.Abi-1` on the same page.
+The trait link and source still identify which implementation owns
+each signature. Counts are per page and can include several appearances
+of the same operation.
 
 Use fresh directories and matching features. Copy the JSON files before
 rebuilding with other flags. Moving Cargo's output directory can leave
@@ -57017,6 +57026,62 @@ Nested solver and scalar allocations remain outside these probes.
 Local evidence branch `rustdoc-bivariate-sign-replay-20261223` at
 `0513edcccc63844fc3384ee14d26c378ce0dd188` retains `docs/evidence/2026-12-23-bivariate-sign-replay` (120 files, 1,691,040 bytes, digest `4add3eabcb2a230ce00c36b92a52dd90bbb27de9c7eba69c925a0bd1359030b9`).
 See the README for reproduction and `counts.sh` for assertions.
+
+## Derived member navigation and feature coverage (23 December 2026)
+
+**Review scope.** Reviewed `scripts/check_rustdoc_derived.py` and the
+affected parts of `scripts/document_rustdoc_generated.py`,
+`scripts/build-binding-docs.py` and `scripts/test-rustdoc-fields.py` for
+P37. This pass checks how readers reach generated members. It adds
+no whole Rust file reviews.
+
+**Regressions.** On `5a0b6683a`, a link labelled `public` could lead
+to an inlined alias of the module, and a section named `method.wrong`
+could pass for `PartialEq::eq`. Reproduced both false passes in public
+and private Rustdoc on 1.88.0, 1.95.0, 1.98.1 and nightly. All eight
+views now accept the clean fixture and reject each alteration. The
+parser counts links even when two occur in one listing term. The
+checker, companion generator and binding verifier share the section
+ID check. Numbered IDs remain valid for repeated member names.
+
+**Workspace libraries.** Built all 26 with nightly `8006091eb`,
+warnings denied, in fresh targets. The declaration column reports
+named declarations and fields counted by the private item inventory.
+All had direct prose, as did the separately counted implementation
+members and named and unnamed re-exports. The remaining columns count
+rendered appearances, including inlined copies.
+
+| Cargo features and view | Declarations | Public methods | Private methods | Associated types per view | Raw prose gaps |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| No default features | 50,169 | 7,900 | 12,585 | 0 | 0 |
+| Default features | 50,875 | 7,966 | 12,686 | 0 | 0 |
+| All features | 61,270 | 10,797 | 15,946 | 148 | 0 |
+| All features with hidden items | 61,270 | — | 14,241 | 148 | 1,000 |
+
+The ordinary all-feature inventory counted 13,381 derived members,
+96 with direct descriptions. The rendered checks also accept inherited
+trait prose. Showing hidden items changes which exports Rustdoc inlines.
+All 1,000 missing descriptions in that build belonged to compiler
+`Eq::assert_fields_are_eq` methods. The companion matched those owners
+page by page, added 96 binding entries and passed verification of the
+rendered index and annotated copy. The supplemental notes leave the
+raw gaps open.
+
+**Validation.** The local and sibling page checks reported no broken
+destinations across 93,736 HTML pages in seven views and performed no
+interval repairs. These checks do not validate arbitrary fragments.
+All 54 rendering regressions passed on each compiler and with optimized
+Python on 1.95.0. Nine crate-specific checks passed per ordinary feature
+set. Both native and `wasm32-unknown-unknown` binding builds verified
+96 members per public and private view. The scope and release fixtures
+passed. The expanded-test fixture requires nightly for `-Zunpretty`.
+After a stable invocation rejected the flag, all six checks passed on
+nightly. Full CI was waived. This inventory does not establish semantic
+coverage of every source, feature combination or generated target.
+
+Local evidence branch `rustdoc-derived-module-links-20261223` at
+`d5db7f0d27420c573df18410a11864262b26378e` retains `docs/evidence/2026-12-23-derived-module-links`
+(103 files, 423,793 bytes, digest `b504a90bdae97338638df46c675b971896c3da108a9fc720b829056640593758`).
 
 ## Next work
 

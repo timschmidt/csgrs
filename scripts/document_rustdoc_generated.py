@@ -384,8 +384,8 @@ def crate_notes(report, root, annotations, *, exports):
                 if len(matches) != 1:
                     raise ValueError(f"{page} {trait}::{name} has {len(matches)} signatures at {source}")
                 anchor, _ = matches[0]
-                if not anchor or parser.ids[anchor] != 1:
-                    raise ValueError(f"{page} missing or ambiguous section for {trait}::{name}")
+                if not parser.valid_anchor(anchor, name):
+                    raise ValueError(f"{page} expected a unique matching section ID for {trait}::{name}")
                 info = report["paths"][owner]
                 title = "::".join([crate, *page.parent.parts, page.stem.split(".", 1)[1]])
                 if (trait, name) in rows[title]:

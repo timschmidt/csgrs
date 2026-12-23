@@ -13,16 +13,17 @@ For From<Local> on an external type, check the local argument's page
 and require both type paths in the enclosing implementation header.
 For wasm-bindgen's two hidden descriptor traits, a fragment must refer
 to a unique fully qualified guide entry linking back to that exact method.
-Require the expected number of matching trait signatures and a description
-on each. The source location, member name and trait link identify it even
-when its body has no prose. This keeps hidden compiler methods visible
-as gaps and detects duplicate signatures with a single description.
+Require the expected number of matching trait signatures, each with a unique
+section ID and prose. The source location, member name and trait link
+identify it even when its body has no prose. This keeps hidden compiler
+methods visible as gaps and detects duplicate signatures with a single
+description.
 On checked method pages, reject local Eq field assertions absent from
 the inventory. This catches some mixed hidden and ordinary builds.
 This does not change the direct-doc counts in check_rustdoc_items.py
 or assess whether the type explains the semantics of the derived operation.
 Exit 1 for missing pages, mismatched listings, headings, signature
-counts or missing prose.
+counts, invalid section IDs or missing prose.
 Exit 2 for an unusable inventory, including distinct source paths
 that map to the same rendered filename within a member kind.
 """
@@ -34,6 +35,7 @@ from html.parser import HTMLParser
 import json
 import os
 from pathlib import Path
+import re
 import sys
 
 from check_rustdoc_html import item_filename
@@ -186,6 +188,12 @@ class MemberDocs(HTMLParser):
         self.members.append((self.source, self.link, tuple(self.types),
                              "".join(self.label), self.anchor, documented))
 
+    def valid_anchor(self, anchor, name):
+        """Require one target on this page, allowing Rustdoc's numbered name collisions."""
+        base = f"{self.section_class}.{name}"
+        return (anchor is not None and self.ids[anchor] == 1
+                and re.fullmatch(re.escape(base) + r"(?:-[1-9][0-9]*)?", anchor) is not None)
+
     def matches(self, source, trait, method, types):
         """Yield the page anchor and prose flag for each matching signature."""
         anchors = ("associatedtype",) if self.section_class == "associatedtype" else ("tymethod", "method")
@@ -313,12 +321,12 @@ class TypeListing(HTMLParser):
         self.kind = None
 
     def handle_starttag(self, tag, attrs):
-        """Record only type links in listing terms, never links in summaries."""
+        """Collect type and module links from listing terms, excluding summaries."""
         attrs = dict(attrs)
         if tag == "dt":
             self.in_term = True
             self.term = []
-            self.module_link = None
+            self.module_links = []
             self.alias = attrs.get("id", "").removeprefix("reexport.")
         if self.in_term and tag == "a" and attrs.get("class") in (*TYPE_KINDS, "mod"):
             if self.alias:
@@ -340,13 +348,12 @@ class TypeListing(HTMLParser):
         if tag == "a" and self.kind:
             name = "".join(self.label)
             if self.kind == "mod":
-                self.module_link = (name, self.href)
+                self.module_links.append((name, self.href))
             else:
                 self.pages[item_filename(self.kind, name)].append(self.href)
             self.kind = None
         if tag == "dt":
-            if self.module_link:
-                name, href = self.module_link
+            for name, href in self.module_links:
                 text = "".join(self.term).strip()
                 if text.startswith("pub use ") and text.endswith("::*;"):
                     self.globs[text.removeprefix("pub use ").removesuffix("::*;")].append(href)
@@ -358,8 +365,10 @@ class TypeListing(HTMLParser):
 def export_targets(report, directory, mode, owners):
     """Map each rendered local type to its definition using compiler IDs.
 
-    Module indexes decide whether a use is inlined. A linked name must
-    resolve to a listed page for that same ID, possibly another alias.
+    Require one link from the parent for each defining or inlined page,
+    including each module on the way to a type. Module indexes decide
+    whether a use is inlined. A linked re-export must resolve to a listed
+    page for that same ID, possibly another alias.
     Never infer visibility from files left by a previous documentation run.
     """
     index = report["index"]
@@ -436,7 +445,7 @@ def export_targets(report, directory, mode, owners):
                 if listing(folder).pages[file]:
                     errors.append(f"{page} both linked and inlined")
                 continue
-            if (exported or not module) and listing(folder).pages[file] != [file]:
+            if listing(folder).pages[file] != [file]:
                 errors.append(f"{page} expected one matching module link")
             if module:
                 pending.append((folder / name, owner, public_only or exported, ancestors | {module_id}))
@@ -482,7 +491,7 @@ def export_pages(report, directory, mode, methods, types):
 
 
 def check_pages(pages, directory, *, associated_types=False, check_titles=False):
-    """Require a distinct defining link and description for every selected member."""
+    """Check the local section ID separately from the defining link and prose."""
     errors = []
     for page, expected in sorted(pages.items()):
         path = directory / page
@@ -499,6 +508,8 @@ def check_pages(pages, directory, *, associated_types=False, check_titles=False)
             matches = list(parser.matches(source, trait, method, types))
             signatures = len(matches)
             documented = sum(prose for _, prose in matches)
+            if signatures == count and any(not parser.valid_anchor(anchor, method) for anchor, _ in matches):
+                errors.append(f"{page} {trait}::{method} at {source} expected a unique matching section ID")
             if signatures != count or documented != count:
                 noun = "signature" if signatures == 1 else "signatures"
                 errors.append(

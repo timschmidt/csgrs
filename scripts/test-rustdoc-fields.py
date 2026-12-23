@@ -187,12 +187,33 @@ class DerivedMethodTests(unittest.TestCase):
             },
         }
         self.method = (
-            '<details class="toggle method-toggle"><summary><section class="method trait-impl">'
+            '<details class="toggle method-toggle"><summary><section id="method.eq" class="method trait-impl">'
             '<a class="src rightside" href="../../src/geometry/root.rs.html#12">Source</a>'
             '<a href="../core/cmp/trait.PartialEq.html#tymethod.eq" class="fn">eq</a>'
             '</section></summary><div class="docblock">Equality <code>==</code>. '
             '<a href="#">Read more</a></div></details>'
         )
+
+    def test_derived_method_requires_a_unique_matching_section_id(self):
+        """Allow numbered overloads but reject unreachable or misleading fragments."""
+        pages = derived_methods(self.report)
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder)
+            page = directory / "root/enum.Root.html"
+            page.parent.mkdir()
+            numbered = self.method.replace('id="method.eq"', 'id="method.eq-12"')
+            page.write_text(numbered)
+            self.assertEqual(check_pages(pages, directory), [])
+            for broken in (self.method.replace('id="method.eq"', ""),
+                           self.method.replace('id="method.eq"', 'id="method.ne"'),
+                           self.method.replace('id="method.eq"', 'id="associatedtype.eq"'),
+                           numbered.replace("eq-12", "eq-extra"),
+                           numbered + '<span id="method.eq-12"></span>'):
+                with self.subTest(broken=broken):
+                    page.write_text(broken)
+                    error, = check_pages(pages, directory)
+                    self.assertIn("PartialEq::eq", error)
+                    self.assertIn("section", error)
 
     def test_rust_188_derive_marker(self):
         """Format 45 surrounds the derive marker with attribute syntax."""
@@ -211,7 +232,7 @@ class DerivedMethodTests(unittest.TestCase):
             page = directory / "root/enum.Root.html"
             page.parent.mkdir()
             self.assertEqual(check_pages(pages, directory), ["root/enum.Root.html missing owner page"])
-            other = self.method.replace("#12", "#41-44")
+            other = self.method.replace("#12", "#41-44").replace('id="method.eq"', 'id="method.eq-1"')
             page.write_text(self.method + other)
             self.assertEqual(check_pages(pages, directory), [])
             for broken in [
@@ -238,7 +259,8 @@ class DerivedMethodTests(unittest.TestCase):
             index[key] = dict(index["1"], name=None, visibility="public", inner={"use": binding})
         listing = ('<dt><a class="enum" href="enum.Root.html">Root</a></dt>'
                    '<dt><a class="enum" href="enum.RootKey.html">Root<wbr>Key</a></dt>'
-                   '<dt id="reexport.Link"><a class="enum" href="enum.RootKey.html">Root</a></dt>')
+                   '<dt id="reexport.Link"><a class="enum" href="enum.RootKey.html">Root</a></dt>'
+                   '<dt><a class="mod" href="root/index.html">root</a></dt>')
         heading = '<h1>Enum <span class="enum">Root</span></h1>'
         renamed = heading.replace("Root", "Root<wbr>Key") + self.method
         with tempfile.TemporaryDirectory() as folder:
@@ -286,6 +308,40 @@ class DerivedMethodTests(unittest.TestCase):
                     module.write_text(broken)
                     self.assertEqual(run("--exports", "public").returncode, 1)
 
+    def test_defining_module_needs_its_own_link_even_with_an_inline_alias(self):
+        """Neither the page on disk nor an alias for the same ID proves reachability."""
+        index = self.report["index"]
+        index["1"]["inner"] = {"module": {"items": [4, 5]}}
+        index["4"] = dict(index["1"], name="root", visibility="public",
+                          inner={"module": {"items": [8]}})
+        index["8"] = dict(index["1"], name="Root", visibility="public", inner={"enum": {}})
+        binding = {"id": 4, "name": "plane", "is_glob": False, "source": "root"}
+        index["5"] = dict(index["1"], name=None, visibility="public", inner={"use": binding})
+        direct = '<dt><a class="mod" href="root/index.html">root</a></dt>'
+        alias = direct.replace("root", "plane")
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder)
+            for name in ("root", "plane"):
+                module = directory / name
+                module.mkdir()
+                (module / "index.html").write_text('<dt><a class="enum" href="enum.Root.html">Root</a></dt>')
+                (module / "enum.Root.html").write_text('<h1><span class="enum">Root</span></h1>' + self.method)
+            listing = directory / "index.html"
+            methods = derived_methods(self.report)
+            for mode in ("public", "private"):
+                listing.write_text(direct + alias)
+                pages, _, errors = export_pages(self.report, directory, mode, methods, {})
+                self.assertEqual(errors, [])
+                self.assertEqual(len(pages), 2)
+                self.assertEqual(check_pages(pages, directory, check_titles=True), [])
+                redirected = direct.replace("root/index", "plane/index")
+                two_links = redirected.removesuffix("</dt>") + direct.removeprefix("<dt>")
+                for broken in ("", direct * 2, redirected, two_links):
+                    with self.subTest(mode=mode, broken=broken):
+                        listing.write_text(broken + alias)
+                        _, _, errors = export_pages(self.report, directory, mode, methods, {})
+                        self.assertEqual(errors, ["root/index.html expected one matching module link"])
+
     def test_module_aliases_and_globs_retain_each_derived_signature(self):
         """Check a type on its own page, through an inlined module and through a glob."""
         index = self.report["index"]
@@ -298,6 +354,7 @@ class DerivedMethodTests(unittest.TestCase):
             index[key] = dict(index["1"], name=None, visibility="public", inner={"use": binding})
         self.report["paths"]["4"] = {"kind": "module", "crate_id": 0, "path": ["geometry", "root"]}
         entry = '<dt><a class="enum" href="enum.Root.html">Root</a></dt>'
+        direct = '<dt><a class="mod" href="root/index.html">root</a></dt>'
         inline = '<dt><a class="mod" href="boolean/index.html">bool<wbr>ean</a></dt>'
         linked = '<dt><code>pub use <a class="mod" href="root/index.html">root</a>::*;</code></dt>'
         heading = '<h1>Enum <span class="enum">Root</span></h1>'
@@ -308,7 +365,7 @@ class DerivedMethodTests(unittest.TestCase):
                 (owner / "index.html").write_text(entry)
                 (owner / "enum.Root.html").write_text(heading + self.method)
             module = root / "index.html"
-            module.write_text(inline + entry)
+            module.write_text(direct + inline + entry)
             for mode, count in (("public", 2), ("private", 3)):
                 pages, _, errors = export_pages(self.report, root, mode, derived_methods(self.report), {})
                 self.assertEqual(errors, [])
@@ -320,7 +377,7 @@ class DerivedMethodTests(unittest.TestCase):
                     error, = check_pages(pages, root, check_titles=True)
                     self.assertIn(path, error)
                     page.write_text(heading + self.method)
-            module.write_text(inline + linked)
+            module.write_text(direct + inline + linked)
             pages, _, errors = export_pages(self.report, root, "private", derived_methods(self.report), {})
             self.assertEqual(errors, [])
             self.assertEqual(set(pages), {Path("root/enum.Root.html"), Path("boolean/enum.Root.html")})
@@ -328,7 +385,7 @@ class DerivedMethodTests(unittest.TestCase):
                            inline + linked.replace("root/index", "other/index"),
                            inline.replace("boolean/index", "root/index") + linked):
                 with self.subTest(broken=broken):
-                    module.write_text(broken)
+                    module.write_text(direct + broken)
                     self.assertTrue(export_pages(self.report, root, "private", derived_methods(self.report), {})[2])
 
     def test_glob_through_an_exported_module_keeps_private_items_local(self):
@@ -399,7 +456,7 @@ class DerivedMethodTests(unittest.TestCase):
     def test_hidden_html_with_ordinary_inventory(self):
         """Catch a locally derived hidden method even on an otherwise complete page."""
         extra = self.method.replace("PartialEq.html#tymethod.eq", "Eq.html#method.assert_fields_are_eq")
-        extra = extra.replace(">eq<", ">assert_fields_are_eq<")
+        extra = extra.replace(">eq<", ">assert_fields_are_eq<").replace("method.eq", "method.assert_fields_are_eq")
         pages = derived_methods(self.report)
         with tempfile.TemporaryDirectory() as folder:
             directory = Path(folder)
@@ -424,7 +481,7 @@ class DerivedMethodTests(unittest.TestCase):
         pages = derived_methods(self.report)
         method = self.method.split("</summary>")[0].replace(
             "trait.PartialEq.html#tymethod.eq", "trait.Eq.html#method.assert_fields_are_eq"
-        ).replace(">eq<", ">assert_fields_are_eq<")
+        ).replace(">eq<", ">assert_fields_are_eq<").replace("method.eq", "method.assert_fields_are_eq")
         method += ('</summary><span class="item-info"><div class="stab unstable">'
                    'Nightly-only <code>derive_eq_internals</code></div></span></details>')
         with tempfile.TemporaryDirectory() as folder:
@@ -455,7 +512,8 @@ class DerivedMethodTests(unittest.TestCase):
             page.write_text(self.method + bare)
             error, = check_pages(pages, directory)
             self.assertIn("2 matching signatures", error)
-            page.write_text(self.method + bare.replace("trait.PartialEq", "trait.Other"))
+            other = bare.replace("trait.PartialEq", "trait.Other").replace("method.eq", "method.eq-1")
+            page.write_text(self.method + other)
             self.assertEqual(check_pages(pages, directory), [])
 
     def test_duplicate_signature_with_only_one_description(self):
@@ -482,7 +540,7 @@ class DerivedMethodTests(unittest.TestCase):
             for broken in [
                 empty.replace("Read more", "Read <span>more</span>"),
                 empty.replace("</section>", '<div class="docblock">header</div></section>'),
-                empty.replace('<a href="#">Read more</a>', self.method),
+                empty.replace('<a href="#">Read more</a>', self.method.replace('id="method.eq"', 'id="method.eq-1"')),
             ]:
                 with self.subTest(broken=broken):
                     page.write_text(broken)
@@ -496,7 +554,7 @@ class DerivedMethodTests(unittest.TestCase):
         self.report["index"]["3"]["name"] = "into_abi"
         trait = "wasm_bindgen/convert/traits/trait.IntoWasmAbi"
         method = self.method.replace("core/cmp/trait.PartialEq", trait)
-        method = method.replace("tymethod.eq", "tymethod.into_abi").replace(">eq<", ">into_abi<")
+        method = method.replace("method.eq", "method.into_abi").replace(">eq<", ">into_abi<")
         impl = self.report["index"]["2"]["inner"]["impl"]
         impl["items"].append(4)
         self.report["index"]["4"] = dict(
@@ -504,7 +562,7 @@ class DerivedMethodTests(unittest.TestCase):
         )
         link = f'<a class="associatedtype" href="../{trait}.html#associatedtype.Abi">'
         section = (
-            '<section class="associatedtype trait-impl">'
+            '<section id="associatedtype.Abi-1" class="associatedtype trait-impl">'
             '<a class="src" href="../../src/geometry/root.rs.html#12">Source</a>'
             f'type {link}Abi</a> = u32</section>'
         )
@@ -532,6 +590,9 @@ class DerivedMethodTests(unittest.TestCase):
             for broken in [
                 section,
                 item.replace(body, ""),
+                item.replace("associatedtype.Abi-1", "method.Abi-1"),
+                item.replace("associatedtype.Abi-1", "associatedtype.Other"),
+                item + '<div id="associatedtype.Abi-1"></div>',
                 item.replace("#12", "#13"),
                 item.replace(link, '<a class="associatedtype">').replace("= u32", f"= {link}Abi</a>"),
                 item.replace(link, link.replace("IntoWasmAbi", "Other")).replace("= u32", f"= {link}Abi</a>"),
@@ -561,7 +622,7 @@ class DerivedMethodTests(unittest.TestCase):
         self.report["index"]["3"]["name"] = "from"
         pages = derived_methods(self.report)
         method = self.method.replace("cmp/trait.PartialEq", "convert/trait.From").replace(
-            "tymethod.eq", "tymethod.from").replace(">eq<", ">from<")
+            "method.eq", "method.from").replace(">eq<", ">from<")
         heading = (
             '<details class="toggle implementors-toggle"><summary><section class="impl">'
             'impl From&lt;<a title="enum geometry::root::Root">Root</a>&gt; for '
@@ -609,7 +670,7 @@ class DerivedMethodTests(unittest.TestCase):
             index[key].update(crate_id=0, attrs=[])
         html = self.method.replace("PartialEq.html#tymethod.eq", "Eq.html#method.assert_fields_are_eq")
         html = html.replace(">eq<", ">assert_fields_are_eq<").replace(
-            "<section ", '<section id="method.assert_fields_are_eq-2" ')
+            'id="method.eq"', 'id="method.assert_fields_are_eq-2"')
         html = html.replace("Equality <code>==</code>. ", "")
         return ('<section id="variant.Known" class="variant"></section>'
                 '<span id="variant.Known.field.0" class="section-header"></span>'
@@ -775,6 +836,7 @@ class DerivedMethodTests(unittest.TestCase):
             for broken in [
                 html + '<div id="method.assert_fields_are_eq-2"></div>',
                 html.replace('id="method.assert_fields_are_eq-2"', ""),
+                html.replace("method.assert_fields_are_eq-2", "method.ne"),
                 html.replace("#12", "#13"), html + html,
             ]:
                 page.write_text(broken)
@@ -944,6 +1006,11 @@ class DerivedMethodTests(unittest.TestCase):
             for path, name in ((crate, "Heap"), (crate / "root", "Root")):
                 (path / "index.html").write_text(f'<dt><a class="enum" href="enum.{name}.html">{name}</a></dt>')
                 (path / f"enum.{name}.html").write_text(f'<h1><span class="enum">{name}</span></h1>' + html)
+            listing = crate / "index.html"
+            entry = listing.read_text()
+            with self.assertRaisesRegex(ValueError, "root/index.html"):
+                reference([inventory], root, exports=True)
+            listing.write_text(entry + '<dt><a class="mod" href="root/index.html">root</a></dt>')
             output = root.parent / "annotated"
             self.assertNotIn("geometry::Heap", reference([inventory], root))
             notes = reference([inventory], root, exports=True, annotated_root=output)
@@ -1046,8 +1113,7 @@ class DerivedMethodTests(unittest.TestCase):
             pages = derived_methods(self.report)
             guide = (f'<a id="tymethod.{name}" href="#method.{name}">'
                      f'<code>{trait}::{name}</code></a>')
-            member = (self.method.replace('class="method trait-impl"',
-                                          f'class="method trait-impl" id="method.{name}"')
+            member = (self.method.replace('id="method.eq"', f'id="method.{name}"')
                       .replace('../core/cmp/trait.PartialEq.html#tymethod.eq', f'#tymethod.{name}')
                       .replace('>eq</a>', f'>{name}</a>'))
             with tempfile.TemporaryDirectory() as folder:
@@ -1083,7 +1149,7 @@ class DerivedMethodTests(unittest.TestCase):
         }
         trait = "wasm_bindgen/describe/trait.WasmDescribe.html"
         section = '<section id="impl-WasmDescribe-for-Root"></section>' + (
-            self.method.replace('class="method trait-impl"', 'class="method trait-impl" id="method.describe"')
+            self.method.replace('id="method.eq"', 'id="method.describe"')
             .replace('../core/cmp/trait.PartialEq.html#tymethod.eq', f'../../{trait}#tymethod.describe')
             .replace('>eq</a>', '>describe</a>'))
         with tempfile.TemporaryDirectory() as folder:
@@ -1106,6 +1172,11 @@ class DerivedMethodTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "trait destination"):
                     verify(self.report, root / "geometry")
             target.write_text('<section id="tymethod.describe"></section>')
+            repaired = page.read_text()
+            page.write_text(repaired.replace('id="method.describe"', 'id="method.other"'))
+            with self.assertRaisesRegex(ValueError, "expected one documented"):
+                verify(self.report, root / "geometry")
+            page.write_text(repaired)
             # This single valid definition cannot represent all 16 binding families.
             with self.assertRaisesRegex(ValueError, "binding exports"):
                 verify(self.report, root / "geometry")

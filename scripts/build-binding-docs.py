@@ -98,7 +98,7 @@ def verify_bindings(report, html):
             pages[kind, page] = MemberDocs.read(html / page, associated_types=kind == "assoc_type")
         parser = pages[kind, page]
         matches = list(parser.matches(*key))
-        if len(matches) != 1 or not matches[0][1] or parser.ids[matches[0][0]] != 1:
+        if len(matches) != 1 or not matches[0][1] or not parser.valid_anchor(matches[0][0], name):
             raise ValueError(f"{page} expected one documented {trait}::{name}")
         anchor, _ = matches[0]
         link, = (entry[1] for entry in parser.members if entry[4] == anchor)
