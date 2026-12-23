@@ -408,7 +408,10 @@ The opt-in `qr-coordinates` feature constructs exact unpivoted QR frames from a 
   difference comparison preserves direct/self orders before trying point
   polynomial replay, interval GCD evidence, narrowed-operand construction, or
   a represented difference sign. Rational sign decisions stay in rational
-  payloads; unsupported identities remain explicit `Undecided` reports.
+  payloads. A refused row in the shared-root or translation proof stops
+  difference comparison with `StorageUnavailable` and no ordering. The
+  optional translation and affine relation helpers return `None` on this
+  failure. That result cannot establish that two roots are independent.
 - Möbius transforms strictly replay their source carrier, accept general exact
   `Real` defining coefficients, and retain the power-sum construction as a
   fallback when homogeneous Horner trimming is undecided. Exact rational

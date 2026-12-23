@@ -58112,6 +58112,107 @@ Local evidence branch `rustdoc-rational-horner-storage-20261223` at
 `b6f481f70cfbdf2414e40411d4a9da0ae87f7c8c` retains `docs/evidence/2026-12-23-rational-horner-storage`
 (377 files, 1,910,772 bytes, digest `a88d232f5cf5f76c92e52e8b34a8208c2edfbccd65b7a5308ee4b205c0ad31f8`).
 
+## Shared root proof storage (23 December 2026)
+
+**Scope.** Reviewed the changed paths and their callers in
+`crates/hypersolve/src/root_isolation.rs`,
+`crates/hypersolve/src/algebraic.rs`,
+`crates/hypersolve/src/algebraic/tests.rs`,
+`crates/hypersolve/src/algebraic_fiber.rs`,
+`crates/hypersolve/src/algebraic_tensor_image.rs`,
+`crates/hypersolve/src/represented_root.rs` and
+`crates/hypersolve/tests/tensor_sign_storage.rs`. Checked the
+difference comparison passage in `crates/hypersolve/README.md`.
+This is a partial review under P4, P6, P10, P14, P17–P20 and P35–P37.
+It covers locally admitted roots, finite polynomial rows and consumers
+that must establish a common root or a certified affine substitution.
+
+**Failure on `dbeda777a`.** Ran each new refusal test in a separate
+process with only the allocator test file replaced. Five aborted during
+translation, common-carrier copying, axis identification, homogeneous
+Horner substitution or cache growth. One comparison returned an order
+and one field admitted a foreign parameter after a refused proof.
+The positive dispatch test already passed. An earlier translation
+probe hit a modular row with the same layout as a borrowed rational
+row. The permanent test targets the transformed polynomial and its
+proof copy after the two GCD inputs and two retained selections.
+
+**Contract.** The intersection of two positive-width isolators owns
+its upper endpoint and excludes its lower endpoint. A single common
+root in that intersection proves equality. An inconclusive count
+leaves the order open. Admitted point comparisons keep the existing
+witness and incidence rules. A refused checked row in the GCD,
+square-free reduction or Sturm proof stops comparison before an
+alternative proof. An initial failure retains the original selections
+and zero rounds. A translation failure preserves the preceding
+refinement report. Neither publishes an order or a difference.
+
+The two possible scales stay in principal-then-opposite order.
+Rational homogeneous Horner reserves both the work row and the
+converted result. The general path reserves the full real row.
+The selected field retries without caching a failed substitution.
+The tensor image retains the count of completed substitutions and
+the represented coordinate reports uncertainty on storage refusal.
+Optional relation, basis, substitution and order queries can yield
+`None`. Absence of a certificate does not prove independence.
+Public signatures and status variants are unchanged.
+
+**Regression witnesses.** In (1,2], x(x⁵−2) and x⁵−2 have exactly
+one common root. Two non-nested selections (0,2] and (1,3] of x⁶−2
+exercise the equal-polynomial count. Translating the positive sixth
+root of two by 1/2 gives a root of 64((x−1/2)⁶−2) and the ordered
+difference −1/2. For positive a and b with a⁶ = 2 and b⁶ = 128,
+b = 2a proves both the collapsed zero row and the selection z = 0
+from z + 2a − b. Retry checks keep the selected source, exact
+residuals, the three zero slots of the combined degree and the
+positive generator after two cache refusals. A shift by √2
+exercises nonrational storage. The dispatch test fixes counts for
+equality, translation, refinement, doubling and reflection.
+
+These checks cover specific reservations. Report and source clones,
+point carriers, scalar limbs, modular and division scratch and outer
+materialization can still allocate. The optional boundary is visible in
+`crates/hypercurve/src/bezier_offset/multivariate_sign.rs` where
+translation can fall through to an affine query. The frame and
+center checks in `crates/hypercurve/src/bezier_offset/cusp_semicircle/frames.rs`
+and `crates/hypercurve/src/bezier_offset/cusp_semicircle/pair_kernel.rs`
+can try equality after a missing relation. The order query in
+`crates/hyperpath/src/bezier_arrangement/roots.rs` reads only the
+optional ordering. These interfaces can lose the reason for a stop. The measurements
+in [the tradeoff ledger](feature-tradeoffs.md#shared-root-proof-storage-23-december-2026)
+apply only to the listed completed workloads.
+
+**Documentation.** Stable private docs passed with all features
+and without defaults for Hypersolve, Hyperreal, Hyperpath and
+Hypercurve. Nightly public and private Hypersolve pages passed
+link, field and derived checks under both configurations. The
+rendered pages contained all 28 checked passages. Hidden
+test builds covered all seven changed Rust files, with 9,627
+Hypersolve and 115 allocator-suite items. Expanded test lists
+matched 714 of 714 and 36 of 36 documented tests. Plain hidden
+Rustdoc lacked prose for 201 generated Eq checks in Hypersolve
+and three in the allocator suite.
+Both annotated copies and member indexes verified. The repository
+scanner found 1,186 of 1,193 literal declarations in the edited
+files and 99,828 of 101,588 across the tree. The seven edited-file
+exceptions are module declarations. All 1,757 external declarations
+resolve to 1,451 files with inner documentation. Three inclusions
+use README examples. All 1,249 block locals had literal docs.
+
+**Validation.** Formatting, Hypersolve all-feature all-target Clippy
+and the downstream Hypercurve, Hyperpath, HyperBREP and csgrs
+library checks passed. Hypersolve passed 2,073 debug tests, 18
+doctests and 1,041 selected release tests with all features. The
+no-default runs passed 63 Linux and 179 WASI tests. Hyperpath
+passed 533 release and 530 WASI cases. Hypercurve passed 143
+selected library cases and 144 cases in ten integration targets
+in release mode. Full CI was waived. The repository-wide review
+of semantics and applicable configurations remains open.
+
+Local evidence branch `rustdoc-shared-root-storage-20261223` at
+`0d31b603e355444266826b6e1045d16eeb339cca` retains `docs/evidence/2026-12-23-shared-root-storage`
+(142 files, 952,113 bytes, digest `f735a33a386e7fd707c461f4840e1dd650c9f84ebdd5c0ed0ea6d439978cc4a0`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -58119,8 +58220,11 @@ Check private and generated bindings separately from the named item
 inventory.
 Review the extra scalar allocations during mixed face partition.
 Review shared plane ownership and reconstruction of prism profiles.
-Follow optional Sturm and GCD results in shared-root comparison,
-remaining resultants and selected fibers. Check the tagged tensor norm,
+Follow optional Sturm and GCD results in remaining resultants and
+selected fibers. Review unit-scale equality and the optional ordering
+and parameter proofs in Hypercurve. Trace semicircle frame, center
+and translation fallback and Hyperpath arrangement order after a
+refused proof. Check the tagged tensor norm,
 relation normalization, rank-one cancellation, optional inverse proofs,
 scalar limb growth, mixed and unit-argument polynomial evaluation
 and unchanged-bound convenience paths.

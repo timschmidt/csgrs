@@ -2809,6 +2809,7 @@ fn affine_homogeneous_horner_matches_retained_power_sum() {
     let offset = real(-1);
     let horner =
         affine_transformed_polynomial(&polynomial, &scale, &offset, PredicatePolicy::STRICT)
+            .expect("affine coefficient storage")
             .unwrap();
     let power_sum = affine_transformed_polynomial_power_sum(
         &polynomial,
@@ -2837,6 +2838,7 @@ fn affine_exact_real_horner_matches_retained_power_sum() {
     let offset = real(-1);
     let horner =
         affine_transformed_polynomial(&polynomial, &scale, &offset, PredicatePolicy::STRICT)
+            .expect("affine coefficient storage")
             .unwrap();
     let power_sum = affine_transformed_polynomial_power_sum(
         &polynomial,
@@ -2878,7 +2880,7 @@ proptest! {
             &scale,
             &offset,
             PredicatePolicy::STRICT,
-        );
+        ).expect("affine coefficient storage");
         let power_sum = affine_transformed_polynomial_power_sum(
             &polynomial,
             &scale,
@@ -2909,7 +2911,7 @@ proptest! {
             &scale,
             &offset,
             PredicatePolicy::STRICT,
-        );
+        ).expect("affine coefficient storage");
         let power_sum = affine_transformed_polynomial_power_sum(
             &polynomial,
             &scale,

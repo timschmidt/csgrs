@@ -2702,32 +2702,40 @@ pub(crate) fn gcd_for_proof(
     monic_normalize(left, policy).ok_or(SturmError::Undecided)
 }
 
-/// Count distinct roots of the square-free common divisor in (lower, upper]. Empty or reversed bounds return false.
+/// Decide whether the square-free GCD has one distinct root in `(lower, upper]`.
+/// Empty or reversed bounds exclude a common root. More than one root
+/// cannot identify a unique selection. Preserve storage failure through
+/// both input copies, reduction, chain construction and endpoint signs.
+#[inline]
 pub(crate) fn polynomials_share_one_root_in_interval(
     left: &[Real],
     right: &[Real],
     lower: &Real,
     upper: &Real,
     policy: PredicatePolicy,
-) -> Option<bool> {
+) -> Result<bool, SturmError> {
     let policy = policy.certified_only();
-    if compare_reals(lower, upper, policy).value()? != Ordering::Less {
-        return Some(false);
+    if compare_reals(lower, upper, policy)
+        .value()
+        .ok_or(SturmError::Undecided)?
+        != Ordering::Less
+    {
+        return Ok(false);
     }
     let gcd = if left == right {
-        left.to_vec()
+        copy_row(left)?
     } else {
-        polynomial_gcd(left.to_vec(), right.to_vec(), policy)?
+        gcd_for_proof(copy_row(left)?, copy_row(right)?, policy)?
     };
     if gcd.len() <= 1 {
-        return Some(false);
+        return Ok(false);
     }
-    let square_free = square_free_part(gcd, policy)?;
-    let sturm = UnivariateSturmSequence::new(&square_free, policy)?;
-    match sturm.count_distinct_roots(lower, upper, policy)? {
-        0 => Some(false),
-        1 => Some(true),
-        _ => None,
+    let square_free = square_free_for_proof(gcd, policy)?;
+    let sturm = UnivariateSturmSequence::from_coefficients(&square_free, policy)?;
+    match sturm.root_count(lower, upper, policy)? {
+        0 => Ok(false),
+        1 => Ok(true),
+        _ => Err(SturmError::Undecided),
     }
 }
 

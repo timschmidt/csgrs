@@ -13,6 +13,7 @@ use std::cmp::Ordering;
 
 use hyperreal::{Real, RealSign, ZeroKnowledge};
 
+use crate::algebraic::affine_relation_for_proof;
 use crate::bivariate_arithmetic::polynomial_derivative;
 use crate::classification::{Classification, UncertaintyReason};
 use crate::radical_expression::TwoSquareRootExpression;
@@ -332,6 +333,7 @@ pub(crate) fn represented_tensor_coordinate_refined(
 /// terms with zero coefficients. Malformed evidence returns unsupported.
 /// A single-root image with unresolved transformed bounds returns predicate
 /// uncertainty. A stopped isolation attempt returns budget exhaustion.
+/// A refused affine proof reports storage uncertainty before any tensor fallback.
 pub fn represented_affine_coordinate(
     terms: &[(&AlgebraicRootRepresentation, &Real)],
     offset: &Real,
@@ -405,7 +407,10 @@ pub fn represented_affine_coordinate(
                 offset: Real::zero(),
             })
         } else {
-            algebraic_root_affine_relation(base, source)
+            match affine_relation_for_proof(base, source) {
+                Ok(candidate) => candidate,
+                Err(reason) => return Classification::Uncertain(reason),
+            }
         };
         let Some(relation) = relation else {
             all_affine = false;
@@ -871,7 +876,8 @@ pub fn represented_roots_strictly_equal(
 /// reserving a final singleton output axis. Point witnesses become constants.
 /// Equal selections and certified rational affine relations share an axis.
 /// Irrational affine coefficients leave the coordinate on its own source axis.
-/// Invalid local evidence or an unrepresentable tensor shape yields `None`.
+/// Invalid local evidence, an unavailable identification proof or an
+/// unrepresentable tensor shape yields `None`.
 pub fn represented_affine_tensor_basis(
     coordinates: &[AlgebraicRootRepresentation],
 ) -> Option<(Vec<AlgebraicRootRepresentation>, Vec<DenseTensorPolynomial>)> {
@@ -885,13 +891,14 @@ pub fn represented_affine_tensor_basis(
             descriptions.push((None, Real::zero(), value.clone()));
             continue;
         }
-        let relation = sources.iter().enumerate().find_map(|(axis, source)| {
+        let mut shared = None;
+        for (axis, source) in sources.iter().enumerate() {
             let relation = if source == coordinate {
                 crate::AlgebraicRootAffineRelation {
                     scale: Real::one(),
                     offset: Real::zero(),
                 }
-            } else if let Some(relation) = algebraic_root_affine_relation(source, coordinate)
+            } else if let Some(relation) = affine_relation_for_proof(source, coordinate).ok()?
                 && let (Some(scale), Some(offset)) = (
                     rational_tensor_constant(&relation.scale),
                     rational_tensor_constant(&relation.offset),
@@ -901,17 +908,18 @@ pub fn represented_affine_tensor_basis(
                 // sqrt(2/3) * sqrt(1/2)) would move a field generator into
                 // tensor coefficients; give that root its own axis instead.
                 crate::AlgebraicRootAffineRelation { scale, offset }
-            } else if represented_roots_strictly_equal(source, coordinate) {
+            } else if strict_order_for_proof(source, coordinate).ok()? == Some(Ordering::Equal) {
                 crate::AlgebraicRootAffineRelation {
                     scale: Real::one(),
                     offset: Real::zero(),
                 }
             } else {
-                return None;
+                continue;
             };
-            Some((axis, relation))
-        });
-        if let Some((axis, relation)) = relation {
+            shared = Some((axis, relation));
+            break;
+        }
+        if let Some((axis, relation)) = shared {
             descriptions.push((Some(axis), relation.scale, relation.offset));
         } else {
             let axis = sources.len();
@@ -1013,10 +1021,20 @@ fn represented_tensor_nested_value_refined(
 /// Compare two upstream-isolated values under strict policy, using their
 /// current local evidence, refinement and, if needed, an algebraic difference.
 /// Return an order only for a decided comparison or a shared representation.
+/// This projection also returns `None` when a proof cannot reserve its rows.
 pub fn represented_strict_order(
     left: &AlgebraicRootRepresentation,
     right: &AlgebraicRootRepresentation,
 ) -> Option<Ordering> {
+    strict_order_for_proof(left, right).ok().flatten()
+}
+
+/// Distinguish a refused proof from absence of an order before assigning
+/// a new axis or trying affine substitution.
+fn strict_order_for_proof(
+    left: &AlgebraicRootRepresentation,
+    right: &AlgebraicRootRepresentation,
+) -> Result<Option<Ordering>, UncertaintyReason> {
     let report = compare_algebraic_root_representations_by_difference(
         left,
         right,
@@ -1025,12 +1043,14 @@ pub fn represented_strict_order(
             ..AlgebraicRootRefinementComparisonConfig::default()
         },
     );
-    matches!(
-        report.comparison.status,
-        AlgebraicRootComparisonStatus::Compared | AlgebraicRootComparisonStatus::SameRepresentation
-    )
-    .then_some(report.comparison.ordering)
-    .flatten()
+    match report.comparison.status {
+        AlgebraicRootComparisonStatus::Compared
+        | AlgebraicRootComparisonStatus::SameRepresentation => Ok(report.comparison.ordering),
+        AlgebraicRootComparisonStatus::StorageUnavailable => {
+            Err(UncertaintyReason::StorageUnavailable)
+        }
+        _ => Ok(None),
+    }
 }
 
 /// Sign an upstream-isolated root under strict policy. A replayable interval
@@ -1366,7 +1386,8 @@ pub fn represented_zero_offset_unit_scales(
 
 /// Collapses affine-related selected tensor axes before quotient reduction
 /// or image projection, preserving their root correlation. Rank mismatch,
-/// failed local evidence replay or an unrepresentable substitution yields `None`.
+/// failed local evidence replay, unavailable proof storage or an
+/// unrepresentable substitution yields `None`.
 pub fn dense_substitute_affinely_related_sources(
     mut polynomial: DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
@@ -1379,14 +1400,15 @@ pub fn dense_substitute_affinely_related_sources(
         for retained in 0..sources.len() {
             for removed in retained + 1..sources.len() {
                 let relation = if sources[retained] == sources[removed]
-                    || represented_roots_strictly_equal(&sources[retained], &sources[removed])
+                    || strict_order_for_proof(&sources[retained], &sources[removed]).ok()?
+                        == Some(Ordering::Equal)
                 {
                     Some(crate::AlgebraicRootAffineRelation {
                         scale: Real::one(),
                         offset: Real::zero(),
                     })
                 } else {
-                    algebraic_root_affine_relation(&sources[retained], &sources[removed])
+                    affine_relation_for_proof(&sources[retained], &sources[removed]).ok()?
                 };
                 let Some(relation) = relation else {
                     continue;

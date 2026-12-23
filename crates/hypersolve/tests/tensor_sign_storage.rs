@@ -1262,3 +1262,363 @@ fn refused_field_denominator_retries_in_same_field() {
         .unwrap();
     assert_eq!(field.sign(&residual), Ok(std::cmp::Ordering::Equal));
 }
+
+/// The only common root of x(x⁵−2) and x⁵−2 in (1,2] is the positive
+/// fifth root of two. A rejected proof must not start a refinement.
+#[test]
+fn refused_shared_root_comparison() {
+    use hypersolve::{
+        AlgebraicRootComparisonStatus as Status, AlgebraicRootRefinementComparisonConfig,
+        compare_algebraic_root_representations_by_difference,
+    };
+    let left = support::root(&[0, -2, 0, 0, 0, 0, 1], Real::zero(), Real::from(2));
+    let right = support::root(&[-2, 0, 0, 0, 0, 1], Real::one(), Real::from(2));
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let run = || {
+            compare_algebraic_root_representations_by_difference(
+                &left,
+                &right,
+                AlgebraicRootRefinementComparisonConfig {
+                    policy,
+                    ..Default::default()
+                },
+            )
+        };
+        let report = refuse_row::<&hyperreal::Rational, _>(7, run);
+        assert_eq!(report.comparison.status, Status::StorageUnavailable);
+        assert_eq!(report.comparison.ordering, None);
+        assert_eq!(report.refinement.comparison, report.comparison);
+        assert_eq!(report.refinement.refinement_rounds, 0);
+        assert!(report.refinement.left_refinements.is_empty());
+        assert!(report.refinement.right_refinements.is_empty());
+        assert_eq!(report.refinement.refined_left, left);
+        assert_eq!(report.refinement.refined_right, right);
+        assert!(report.difference.is_none());
+        let retry = run();
+        assert_eq!(retry.comparison.status, Status::Compared);
+        assert_eq!(retry.comparison.ordering, Some(std::cmp::Ordering::Equal));
+        assert_eq!(retry.refinement.refinement_rounds, 0);
+        assert!(retry.difference.is_none());
+    }
+}
+
+/// The second polynomial is 64((x−1/2)⁶−2). After checking the two
+/// independent rows, the translated selection needs a fresh proof.
+#[test]
+fn refused_translation_proof() {
+    use hypersolve::{
+        AlgebraicRootComparisonStatus as Status, AlgebraicRootRefinementComparisonConfig,
+        compare_algebraic_root_representations_by_difference,
+    };
+    let left = support::root(&[-2, 0, 0, 0, 0, 0, 1], Real::one(), Real::from(2));
+    let right = support::root(
+        &[-127, -12, 60, -160, 240, -192, 64],
+        Real::one(),
+        Real::from(2),
+    );
+    let run = || {
+        compare_algebraic_root_representations_by_difference(
+            &left,
+            &right,
+            AlgebraicRootRefinementComparisonConfig {
+                max_refinement_rounds: 0,
+                ..Default::default()
+            },
+        )
+    };
+    // Two input copies for the first GCD and two retained isolators
+    // precede the affine result row and the common-root proof copy.
+    for skip in [4, 5] {
+        let report = refuse_matching_row::<Real, _>(7, skip, run);
+        assert_eq!(report.comparison.status, Status::StorageUnavailable);
+        assert_eq!(report.comparison.ordering, None);
+        assert!(report.difference.is_none());
+        assert_eq!(
+            report.refinement.comparison.status,
+            Status::OverlappingIntervals
+        );
+        assert_eq!(report.refinement.refined_left, left);
+        assert_eq!(report.refinement.refined_right, right);
+    }
+    let retry = run();
+    assert_eq!(retry.comparison.ordering, Some(std::cmp::Ordering::Less));
+    assert_eq!(
+        retry.difference.unwrap().exact_result,
+        Some(support::q(-1, 2))
+    );
+}
+
+/// Repeating failed transport must still attempt the same proof. Once
+/// admitted, the foreign generator is either the original or twice it.
+#[test]
+fn refused_parameter_transport() {
+    use hypersolve::algebraic_fiber::{AlgebraicField, AlgebraicFieldError};
+    let source = support::root(&[-2, 0, 0, 0, 0, 0, 1], Real::one(), Real::from(2));
+    for (n, leading, scale) in [(4, 2, 1), (128, 1, 2)] {
+        let target = support::root(
+            &[-n, 0, 0, 0, 0, 0, leading],
+            Real::from(scale),
+            Real::from(scale + 1),
+        );
+        let mut field = AlgebraicField::new(&source).unwrap();
+        let mut run = || field.rational_function(&target, ints(&[0, 1]), ints(&[1]));
+        for _ in 0..2 {
+            assert_eq!(
+                refuse_row::<&hyperreal::Rational, _>(7, &mut run).err(),
+                Some(AlgebraicFieldError::StorageUnavailable)
+            );
+        }
+        let value = run().unwrap();
+        let expected = field
+            .rational_function(&source, ints(&[0, scale]), ints(&[1]))
+            .unwrap();
+        let residual = field.subtract(&value, &expected).unwrap();
+        assert_eq!(field.sign(&residual), Ok(std::cmp::Ordering::Equal));
+    }
+}
+
+/// Non-nested intervals for x⁶−2 select the same positive root. Neither
+/// contains the other, so even equal polynomials require a root count.
+#[test]
+fn refused_shared_sturm_chain() {
+    use hypersolve::{
+        AlgebraicRootComparisonStatus as Status,
+        compare_algebraic_root_representations_by_difference,
+    };
+    let p = [-2, 0, 0, 0, 0, 0, 1];
+    let left = support::root(&p, Real::zero(), Real::from(2));
+    let right = support::root(&p, Real::one(), Real::from(3));
+    let run =
+        || compare_algebraic_root_representations_by_difference(&left, &right, Default::default());
+    // Refuse the common carrier and the primitive rows for normalization,
+    // the derivative GCD and the Sturm chain in turn.
+    for report in [
+        refuse_row::<Real, _>(7, run),
+        refuse_row::<num::BigInt, _>(7, run),
+        refuse_matching_row::<num::BigInt, _>(7, 1, run),
+        refuse_matching_row::<num::BigInt, _>(7, 2, run),
+    ] {
+        assert_eq!(report.comparison.status, Status::StorageUnavailable);
+        assert_eq!(report.comparison.ordering, None);
+        assert_eq!(report.refinement.refinement_rounds, 0);
+        assert!(report.difference.is_none());
+    }
+    let retry = run();
+    assert_eq!(retry.comparison.ordering, Some(std::cmp::Ordering::Equal));
+    assert_eq!(retry.refinement.refinement_rounds, 0);
+}
+
+/// For a⁶ = 2 and b⁶ = 128 with both selections positive, b = 2a.
+/// Refused affine evidence must not leave two independent generators.
+#[test]
+fn refused_affine_axis_identification() {
+    use hypersolve::{
+        AlgebraicTensorImageStatus as Status, IsolatedRootInterval,
+        dense_substitute_affinely_related_sources, represent_algebraic_tensor_image,
+        represented_affine_coordinate, represented_affine_tensor_basis,
+    };
+    let a = support::root(&[-2, 0, 0, 0, 0, 0, 1], Real::one(), Real::from(2));
+    let b = support::root(&[-128, 0, 0, 0, 0, 0, 1], Real::from(2), Real::from(3));
+    let sources = [a, b];
+    let coordinate = || {
+        represented_affine_coordinate(
+            &[(&sources[0], &Real::from(-2)), (&sources[1], &Real::one())],
+            &Real::zero(),
+        )
+    };
+    assert_eq!(
+        refuse_row::<hyperreal::Rational, _>(7, coordinate),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    let Classification::Decided(point) = coordinate() else {
+        panic!("expected the exact affine cancellation")
+    };
+    assert_eq!(point.interval.exact_root, Some(Real::zero()));
+    let basis = || represented_affine_tensor_basis(&sources);
+    assert!(refuse_row::<hyperreal::Rational, _>(7, basis).is_none());
+    assert_eq!(basis().unwrap().0, sources[..1]);
+    let residual = on_axis(2, 1, ints(&[0, 1]))
+        .subtract(&on_axis(2, 0, ints(&[0, 2])))
+        .unwrap();
+    let collapse = || dense_substitute_affinely_related_sources(residual.clone(), &sources);
+    assert!(refuse_row::<hyperreal::Rational, _>(7, collapse).is_none());
+    let (zero, retained) = collapse().unwrap();
+    assert_eq!(retained, sources[..1]);
+    assert_eq!(zero, on_axis(1, 0, ints(&[0, 0, 0])));
+    let z = on_axis(3, 2, ints(&[0, 1]));
+    let relation = z
+        .add(&on_axis(3, 0, ints(&[0, 2])))
+        .unwrap()
+        .subtract(&on_axis(3, 1, ints(&[0, 1])))
+        .unwrap();
+    let interval = IsolatedRootInterval {
+        lower: Real::from(-1),
+        upper: Real::one(),
+        distinct_root_count: 1,
+        exact_root: None,
+    };
+    let image = || represent_algebraic_tensor_image(&relation, &sources, &interval);
+    let report = refuse_row::<hyperreal::Rational, _>(7, image);
+    assert_eq!(report.status, Status::StorageUnavailable);
+    assert_eq!(report.elimination_count, 0);
+    assert!(report.failed_elimination.is_none());
+    assert!(report.representation.is_none());
+    let retry = image();
+    assert_eq!(retry.status, Status::Transformed);
+    assert_eq!(retry.elimination_count, 2);
+    assert_eq!(
+        retry.representation.unwrap().interval.exact_root,
+        Some(Real::zero())
+    );
+}
+
+/// Substitution y = 2x maps the positive sixth root of two to the
+/// positive sixth root of 128. A nonrational offset uses the real row.
+#[test]
+fn refused_affine_horner_rows() {
+    use hypersolve::{
+        AlgebraicRootAffineTransformStatus as Status, transform_algebraic_root_affine,
+    };
+    let source = support::root(&[-2, 0, 0, 0, 0, 0, 1], Real::one(), Real::from(2));
+    let run = || {
+        transform_algebraic_root_affine(
+            &source,
+            Real::from(2),
+            Real::zero(),
+            PredicatePolicy::STRICT,
+        )
+    };
+    let radical = Real::from(2).sqrt().unwrap();
+    let shift = || {
+        transform_algebraic_root_affine(
+            &source,
+            Real::one(),
+            radical.clone(),
+            PredicatePolicy::STRICT,
+        )
+    };
+    for report in [
+        refuse_row::<hyperreal::Rational, _>(7, run),
+        refuse_row::<Real, _>(7, run),
+        refuse_row::<Real, _>(7, shift),
+    ] {
+        assert_eq!(report.status, Status::StorageUnavailable);
+        assert!(report.representation.is_none());
+    }
+    let retry = run().representation.unwrap();
+    assert_eq!(
+        retry.polynomial_coefficients,
+        ints(&[-128, 0, 0, 0, 0, 0, 1])
+    );
+    assert_eq!(retry.interval.lower, Real::from(2));
+    assert_eq!(retry.interval.upper, Real::from(4));
+    let translated = shift().representation.unwrap();
+    assert_eq!(translated.polynomial_coefficients[6], Real::one());
+    assert_eq!(
+        translated.polynomial_coefficients[5],
+        Real::from(-6) * radical
+    );
+}
+
+/// Pin the exact comparison and primitive-row counts for overlapping
+/// selections, a translated difference and both affine scale branches.
+/// Both caller policies must stay on their certified stages.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn shared_root_dispatch_counts() {
+    use hyperreal::dispatch_trace;
+    use hypersolve::{
+        AlgebraicRootRefinementComparisonConfig, algebraic_root_affine_relation,
+        compare_algebraic_root_representations_by_difference,
+    };
+    use std::cmp::Ordering::{Equal, Less};
+    use support::{int, root};
+    let p = [-2, 0, 0, 0, 0, 0, 1];
+    let base = root(&p, int(1), int(2));
+    let other = root(&[0, -2, 0, 0, 0, 0, 1], int(0), int(2));
+    let fifth = root(&[-2, 0, 0, 0, 0, 1], int(1), int(2));
+    let shift = root(&[-127, -12, 60, -160, 240, -192, 64], int(1), int(2));
+    let twice = root(&[-128, 0, 0, 0, 0, 0, 1], int(2), int(3));
+    let negative = root(&p, int(-2), int(-1));
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for (left, right, rounds, expected, comparisons, rows) in [
+            (&other, &fifth, 16, Equal, 11, 6),
+            (&base, &shift, 0, Less, 19, 8),
+            (&base, &fifth, 16, Less, 34, 2),
+        ] {
+            dispatch_trace::reset();
+            let result = dispatch_trace::with_recording(|| {
+                compare_algebraic_root_representations_by_difference(
+                    left,
+                    right,
+                    AlgebraicRootRefinementComparisonConfig {
+                        policy,
+                        max_refinement_rounds: rounds,
+                        steps_per_round: 1,
+                    },
+                )
+            });
+            let trace = dispatch_trace::take_trace();
+            assert_eq!(result.comparison.ordering, Some(expected));
+            assert_eq!(
+                trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                comparisons
+            );
+            assert_eq!(
+                trace.path_count("rational", "common-scale", "primitive-bigint-ratio"),
+                rows
+            );
+        }
+    }
+    for (right, scale, comparisons) in [(&twice, 2, 13), (&negative, -1, 18)] {
+        dispatch_trace::reset();
+        let relation =
+            dispatch_trace::with_recording(|| algebraic_root_affine_relation(&base, right))
+                .unwrap();
+        let trace = dispatch_trace::take_trace();
+        assert_eq!(relation.scale, int(scale));
+        assert_eq!(relation.offset, Real::zero());
+        assert_eq!(
+            trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
+            comparisons
+        );
+        assert_eq!(
+            trace.path_count("rational", "common-scale", "primitive-bigint-ratio"),
+            4
+        );
+    }
+}
+
+/// Changing only the source identifier proves identity directly. Deny
+/// the first transport table allocation on two consecutive attempts,
+/// then consume the exact generator in the same field.
+#[test]
+fn refused_transport_cache_retries() {
+    use hypersolve::algebraic_fiber::{AlgebraicField, AlgebraicFieldError};
+    use hypersolve::{AlgebraicRootAffineRelation, AlgebraicRootRepresentation};
+    use std::sync::Arc;
+    let base = sqrt2();
+    let mut other = base.clone();
+    other.constraint_index += 1;
+    let mut field = AlgebraicField::new(&base).unwrap();
+    let mut run = || field.rational_function(&other, ints(&[0, 1]), ints(&[1]));
+    /// Match the shared source and optional affine proof stored by a field.
+    type Entry = (
+        Arc<AlgebraicRootRepresentation>,
+        Option<AlgebraicRootAffineRelation>,
+    );
+    // Derive Vec's first capacity on this target.
+    let mut entries = Vec::<Entry>::new();
+    entries.try_reserve(1).unwrap();
+    for _ in 0..2 {
+        let failed = refuse_row::<Entry, _>(entries.capacity(), &mut run);
+        assert_eq!(failed.err(), Some(AlgebraicFieldError::StorageUnavailable));
+    }
+    let value = run().unwrap();
+    let square = field.multiply(&value, &value).unwrap();
+    let residual = field
+        .subtract(&square, &field.constant(Real::from(2)))
+        .unwrap();
+    assert_eq!(field.sign(&residual), Ok(std::cmp::Ordering::Equal));
+    assert_eq!(field.sign(&value), Ok(std::cmp::Ordering::Greater));
+}

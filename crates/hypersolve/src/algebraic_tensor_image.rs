@@ -15,7 +15,7 @@ use hyperreal::Real;
 
 use crate::algebraic::{
     AlgebraicRootAffineRelation, AlgebraicRootRepresentation, AlgebraicRootValidationReport,
-    AlgebraicRootValidationStatus, algebraic_root_affine_relation,
+    AlgebraicRootValidationStatus, affine_relation_for_proof,
     validate_algebraic_root_representation,
 };
 use crate::algebraic_fiber::{
@@ -639,6 +639,8 @@ fn exact_polynomial_divides(polynomial: &[Real], factor: &[Real]) -> bool {
 /// A supplied witness is checked for incidence, containment and uniqueness.
 /// The declared root count must be one. A reached promotion or refinement
 /// budget is reported through [`AlgebraicTensorImageStatus::BudgetExhausted`].
+/// Refused storage during affine identification stops before eliminating
+/// the affected axis and preserves the count of prior substitutions.
 pub fn represent_algebraic_tensor_image(
     relation: &DenseTensorPolynomial,
     source_roots: &[AlgebraicRootRepresentation],
@@ -740,21 +742,34 @@ pub(crate) fn select_tensor_image(
             eliminated_source_count += 1;
             continue;
         }
-        let affine =
-            source_roots[..source_index]
-                .iter()
-                .enumerate()
-                .find_map(|(retained_index, source)| {
-                    let affine = if source == &source_roots[source_index] {
-                        Some(AlgebraicRootAffineRelation {
-                            scale: Real::one(),
-                            offset: Real::zero(),
-                        })
-                    } else {
-                        algebraic_root_affine_relation(source, source_roots[source_index])
-                    }?;
-                    Some((retained_index, affine))
-                });
+        let mut affine = None;
+        for (retained_index, source) in source_roots[..source_index].iter().enumerate() {
+            let candidate = if source == &source_roots[source_index] {
+                AlgebraicRootAffineRelation {
+                    scale: Real::one(),
+                    offset: Real::zero(),
+                }
+            } else {
+                match affine_relation_for_proof(source, source_roots[source_index]) {
+                    Ok(Some(candidate)) => candidate,
+                    Err(crate::classification::UncertaintyReason::StorageUnavailable) => {
+                        return unavailable_image_storage(eliminated_source_count);
+                    }
+                    Err(crate::classification::UncertaintyReason::BudgetExhausted) => {
+                        return report(
+                            AlgebraicTensorImageStatus::BudgetExhausted,
+                            eliminated_source_count,
+                            None,
+                            None,
+                            "affine source identification exhausted its work budget",
+                        );
+                    }
+                    _ => continue,
+                }
+            };
+            affine = Some((retained_index, candidate));
+            break;
+        }
         if let Some((retained_index, affine)) = affine {
             let Some(diagonal) = relation.substitute_affine_axis(
                 retained_index,
@@ -2417,7 +2432,7 @@ mod tests {
             },
         };
         let sources = [source(0, -2, -1), source(1, 0, 1)];
-        assert!(algebraic_root_affine_relation(&sources[0], &sources[1]).is_none());
+        assert!(crate::algebraic_root_affine_relation(&sources[0], &sources[1]).is_none());
         let relation = sum_relation(2, Real::zero());
         let interval = IsolatedRootInterval {
             lower: real(-2),

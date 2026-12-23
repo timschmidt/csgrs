@@ -14,6 +14,56 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Shared root proof storage (23 December 2026)
+
+Keep the [checked proof rows](rustdoc-audit.md#shared-root-proof-storage-23-december-2026).
+A refused proof used to abort a process, disappear into another
+comparison or allow a foreign generator into a field. The new
+regressions require failure before publication and exact retry.
+
+Compared `dbeda777a` with the archived patch on x86-64 Linux in
+release mode. The six comparison cases covered shared roots,
+a changed constraint index, repeated factors, translation, disjoint
+isolators and refinement. Under `STRICT` and `APPROXIMATE_512`, three
+warmed calls per case matched the parent in allocation count, bytes
+requested, peak live increase and live bytes with the result held.
+Translation varied across calls and matched in sequence. For
+doubling, the four values went from 144 / 6,584 / 3,000 / 320 to
+143 / 6,488 / 2,904 / 320. For reflection they went from
+138 / 6,384 / 2,512 / 0 to 137 / 6,288 / 2,416 / 0. The two
+candidate slots save a heap request. These totals exclude allocator
+overhead and RSS. All 16 certified Debug reports and dispatch traces
+matched byte for byte.
+
+The first layout increased the affine stack peak by 528 bytes.
+Keep coefficient inference in a separate frame and inline the
+candidate check and common-root count where profitable. Measured
+worker depth with a byte sentinel on a 2 MiB pthread, including
+startup, the query and return, excluding parent input preparation
+and post-join processing. No sample was censored. For each case
+and policy, 12 fresh processes each launched 12 sequential workers
+and a second series used three. The disjoint comparison under
+`APPROXIMATE_512` rose from 15,112 to 15,144 in the first series
+and fell from 15,160 to 15,096 in the second. Across both series
+the peak for each case and policy fell. Each affine peak changed
+from 11,304 to 11,176 bytes and refinement from 18,768 to 18,752.
+These observations do not bound other inputs or stack layouts.
+
+On CPU 13, 128 alternating process pairs used 100 calls per sample
+after compilation. The sum of policy medians in ns per call went
+from 73,683.0 to 74,271.3 for doubling, 73,798.7 to 74,245.0 for
+reflection, 193,768.1 to 194,373.4 for translation and 48,009.4
+to 47,403.6 for refinement. Across the eight cases the changes
+ranged from −1.26 to +0.80 percent. An earlier 24-pair series
+during other work ranged from −1.31 to +0.58 percent. These
+short runs establish no speedup.
+
+GNU size section totals changed from 4,375,675 to 4,375,679 bytes
+for the allocation probe and 4,342,846 to 4,342,850 for timing.
+These development binaries leave shipped-client sizes unmeasured.
+Recheck generated affine chains and wide coefficient rows when
+extending the remaining optional consumers.
+
 ### Rational Horner storage (23 December 2026)
 
 Keep the [rational Horner change](rustdoc-audit.md#rational-horner-storage-23-december-2026).

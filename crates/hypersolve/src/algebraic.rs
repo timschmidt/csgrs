@@ -9,11 +9,14 @@
 //! consumed.
 
 use std::cmp::Ordering;
+use std::collections::TryReserveError;
 
 use hyperlimit::{PredicatePolicy, compare_reals};
 use hyperreal::{Rational, Real};
 
 use crate::analysis::ProblemAnalysis;
+use crate::classification::UncertaintyReason;
+use crate::integer_interpolation::reserved_row;
 use crate::interval::rational_interval_product;
 use crate::model::{ConstraintKind, Problem};
 use crate::root_isolation::{
@@ -65,7 +68,7 @@ pub enum AlgebraicRootComparisonStatus {
     OverlappingIntervals,
     /// Strict replay could not establish an input witness, or the certified comparison could not order the values.
     Undecided,
-    /// A refinement needed to compare the selected roots could not reserve a proof row.
+    /// A shared-root, translation, refinement or difference proof could not reserve a required row.
     StorageUnavailable,
 }
 
@@ -126,7 +129,8 @@ pub struct AlgebraicRootRefinementComparisonReport {
 #[derive(Clone, Debug, PartialEq)]
 pub struct AlgebraicRootDifferenceComparisonReport {
     /// First comparison pass, using direct interval order and configured
-    /// source-root refinement.
+    /// source-root refinement. A stopped initial shared-root proof appears
+    /// here with zero rounds. Later stops preserve the completed refinement pass.
     pub refinement: AlgebraicRootRefinementComparisonReport,
     /// Arithmetic evidence for `left - right` when the refinement pass still
     /// left overlapping intervals.
@@ -173,7 +177,7 @@ pub enum AlgebraicRootArithmeticStatus {
     Undecided,
     /// The enclosing operation declined required promotion or refinement work.
     BudgetExhausted,
-    /// A required root refinement could not reserve its proof storage.
+    /// A required root refinement or image construction could not reserve a proof row.
     StorageUnavailable,
     /// Division is undefined because the selected denominator is exactly zero.
     CertifiedZeroDenominator,
@@ -211,7 +215,7 @@ pub enum AlgebraicRootAffineTransformStatus {
     Undecided,
     /// The enclosing work scope denied refinement or stopped publication.
     BudgetExhausted,
-    /// A refinement needed to reverse endpoint ownership could not reserve a proof row.
+    /// Endpoint refinement or substitution of an interval polynomial could not reserve a row.
     StorageUnavailable,
 }
 
@@ -894,6 +898,24 @@ fn compare_admitted_algebraic_root_representations_with_refinement(
     )
 }
 
+/// Only a positive shared-root proof decides equality. A refused reservation
+/// stops comparison. A negative or inconclusive proof leaves ordering open.
+fn shared_root_comparison(
+    proof: Result<bool, SturmError>,
+) -> Option<AlgebraicRootComparisonReport> {
+    match proof {
+        Ok(true) => Some(algebraic_comparison_report(
+            AlgebraicRootComparisonStatus::Compared,
+            Some(Ordering::Equal),
+            Some("equality certified by a shared polynomial root in the overlapping isolating intervals".to_owned()),
+        )),
+        Err(SturmError::StorageUnavailable) => Some(algebraic_comparison_report(
+            AlgebraicRootComparisonStatus::StorageUnavailable, None, None,
+        )),
+        _ => None,
+    }
+}
+
 /// Compare represented roots by constructing and signing `left - right`.
 ///
 /// Direct ordering and a shared-root proof precede refinement. For an admitted
@@ -905,6 +927,9 @@ fn compare_admitted_algebraic_root_representations_with_refinement(
 /// remaining paths use the last selected operands to prove a translation or
 /// construct and sign the difference. Inspect the final comparison for the
 /// order and the optional arithmetic report for construction evidence.
+/// A refused shared-root or translation proof stops the attempt without
+/// an ordering or subtraction. Earlier refinement evidence survives.
+/// Report copies and arbitrary-precision arithmetic can still allocate.
 pub fn compare_algebraic_root_representations_by_difference(
     left: &AlgebraicRootRepresentation,
     right: &AlgebraicRootRepresentation,
@@ -947,15 +972,7 @@ pub fn compare_algebraic_root_representations_by_difference(
     }
     let common_root =
         admitted_represented_roots_share_isolated_common_root(left, right, config.policy);
-    if common_root == Some(true) {
-        let comparison = algebraic_comparison_report(
-            AlgebraicRootComparisonStatus::Compared,
-            Some(Ordering::Equal),
-            Some(
-                "equality certified by a shared polynomial root in the overlapping isolating intervals"
-                    .to_owned(),
-            ),
-        );
+    if let Some(comparison) = shared_root_comparison(common_root) {
         let refinement = algebraic_refinement_comparison_report(
             comparison.clone(),
             left.clone(),
@@ -984,22 +1001,15 @@ pub fn compare_algebraic_root_representations_by_difference(
             None,
         );
     }
-    if common_root.is_none()
-        && admitted_represented_roots_share_isolated_common_root(
-            &refinement.refined_left,
-            &refinement.refined_right,
-            config.policy,
-        ) == Some(true)
+    if common_root.is_err()
+        && let Some(comparison) =
+            shared_root_comparison(admitted_represented_roots_share_isolated_common_root(
+                &refinement.refined_left,
+                &refinement.refined_right,
+                config.policy,
+            ))
     {
-        return algebraic_difference_comparison_report(
-            algebraic_comparison_report(
-                AlgebraicRootComparisonStatus::Compared,
-                Some(Ordering::Equal),
-                Some("equality certified by a shared polynomial root in the overlapping isolating intervals".to_owned()),
-            ),
-            refinement,
-            None,
-        );
+        return algebraic_difference_comparison_report(comparison, refinement, None);
     }
     if refinement.comparison.status != AlgebraicRootComparisonStatus::OverlappingIntervals {
         return algebraic_difference_comparison_report(
@@ -1008,11 +1018,28 @@ pub fn compare_algebraic_root_representations_by_difference(
             None,
         );
     }
-    if let Some(difference_value) = translated_algebraic_root_difference(
+    let translation = match translation_for_proof(
         &refinement.refined_left,
         &refinement.refined_right,
         config.policy,
-    ) && let Some(ordering) = algebraic_value_sign(&difference_value, config.policy)
+    ) {
+        Ok(result) => result,
+        Err(reason) => {
+            let status = match reason {
+                UncertaintyReason::StorageUnavailable => {
+                    AlgebraicRootComparisonStatus::StorageUnavailable
+                }
+                _ => AlgebraicRootComparisonStatus::Undecided,
+            };
+            return algebraic_difference_comparison_report(
+                algebraic_comparison_report(status, None, None),
+                refinement,
+                None,
+            );
+        }
+    };
+    if let Some(difference_value) = translation
+        && let Some(ordering) = algebraic_value_sign(&difference_value, config.policy)
     {
         let comparison = algebraic_comparison_report(
             AlgebraicRootComparisonStatus::Compared,
@@ -1117,10 +1144,38 @@ pub fn compare_algebraic_root_representations_by_difference(
 /// candidate is accepted only after affine construction and an exact
 /// common-root proof on the translated isolator, so unrelated polynomials
 /// cannot turn the coefficient heuristic into topology evidence.
+/// This optional projection returns `None` for unrelated roots, inconclusive
+/// predicates and resource stops. Use [difference comparison](compare_algebraic_root_representations_by_difference)
+/// for ordering with explicit proof-storage diagnostics.
 pub fn translated_algebraic_root_difference(
     left: &AlgebraicRootRepresentation,
     right: &AlgebraicRootRepresentation,
     policy: PredicatePolicy,
+) -> Option<Real> {
+    translation_for_proof(left, right, policy).ok().flatten()
+}
+
+/// Check the inferred offset before using its negative as the difference.
+/// Only a completed but unproved candidate permits a different construction.
+fn translation_for_proof(
+    left: &AlgebraicRootRepresentation,
+    right: &AlgebraicRootRepresentation,
+    policy: PredicatePolicy,
+) -> Result<Option<Real>, UncertaintyReason> {
+    let Some(offset) = translation_offset(left, right) else {
+        return Ok(None);
+    };
+    Ok(
+        affine_candidate_certified(left, right, Real::one(), offset.clone(), policy)?
+            .then(|| -offset),
+    )
+}
+
+/// Infer the shift of two equal-degree rational polynomials from the
+/// difference of their root means. This does not certify either selection.
+fn translation_offset(
+    left: &AlgebraicRootRepresentation,
+    right: &AlgebraicRootRepresentation,
 ) -> Option<Real> {
     replay_root_comparison_inputs(left, right).ok()?;
     let left_coefficients = &left.polynomial_coefficients;
@@ -1143,14 +1198,39 @@ pub fn translated_algebraic_root_difference(
     let left_normalized = (left_next.clone() / left_leading.clone()).ok()?;
     let right_normalized = (right_next.clone() / right_leading.clone()).ok()?;
     let degree = u64::try_from(degree).ok()?;
-    let offset = ((left_normalized - right_normalized) / Real::from(degree)).ok()?;
-    let translated = transform_algebraic_root_affine(left, Real::one(), offset.clone(), policy);
-    if translated.status != AlgebraicRootAffineTransformStatus::Transformed {
-        return None;
+    ((left_normalized - right_normalized) / Real::from(degree)).ok()
+}
+
+/// Test a candidate by transporting the left selection and proving a
+/// common root. False means the candidate was not certified. Resource
+/// stops must reach the caller before it considers another candidate.
+#[inline]
+fn affine_candidate_certified(
+    left: &AlgebraicRootRepresentation,
+    right: &AlgebraicRootRepresentation,
+    scale: Real,
+    offset: Real,
+    policy: PredicatePolicy,
+) -> Result<bool, UncertaintyReason> {
+    let image = transform_algebraic_root_affine(left, scale, offset, policy);
+    match image.status {
+        AlgebraicRootAffineTransformStatus::StorageUnavailable => {
+            return Err(UncertaintyReason::StorageUnavailable);
+        }
+        AlgebraicRootAffineTransformStatus::BudgetExhausted => {
+            return Err(UncertaintyReason::BudgetExhausted);
+        }
+        AlgebraicRootAffineTransformStatus::Transformed => {}
+        _ => return Ok(false),
     }
-    let translated = translated.representation.as_ref()?;
-    (admitted_represented_roots_share_isolated_common_root(translated, right, policy) == Some(true))
-        .then(|| -offset)
+    let transformed = image
+        .representation
+        .as_ref()
+        .expect("a transformed affine root retains its representation");
+    match admitted_represented_roots_share_isolated_common_root(transformed, right, policy) {
+        Err(SturmError::StorageUnavailable) => Err(UncertaintyReason::StorageUnavailable),
+        result => Ok(result == Ok(true)),
+    }
 }
 
 /// Finds a strictly certified exact affine relation between two selected roots.
@@ -1162,10 +1242,60 @@ pub fn translated_algebraic_root_difference(
 /// candidates.  A candidate is returned only after [`transform_algebraic_root_affine`]
 /// and an exact common-root proof certify the selected isolating intervals;
 /// coefficient inference alone is never accepted as evidence.
+/// `None` includes invalid inputs, inconclusive proofs and unavailable
+/// resources. It does not prove that the roots are independent.
 pub fn algebraic_root_affine_relation(
     left: &AlgebraicRootRepresentation,
     right: &AlgebraicRootRepresentation,
 ) -> Option<AlgebraicRootAffineRelation> {
+    affine_relation_for_proof(left, right).ok().flatten()
+}
+
+/// Certify the first successful scale in the original candidate order.
+/// No certificate leaves the relation open. A resource stop precludes
+/// further substitution or elimination in the current attempt.
+pub(crate) fn affine_relation_for_proof(
+    left: &AlgebraicRootRepresentation,
+    right: &AlgebraicRootRepresentation,
+) -> Result<Option<AlgebraicRootAffineRelation>, UncertaintyReason> {
+    let Some(candidates) = affine_candidates(left, right) else {
+        return Ok(None);
+    };
+    for scale in candidates.scales.into_iter().flatten() {
+        let offset = &candidates.right_mean - &scale * &candidates.left_mean;
+        if affine_candidate_certified(
+            left,
+            right,
+            scale.clone(),
+            offset.clone(),
+            PredicatePolicy::STRICT,
+        )? {
+            return Ok(Some(AlgebraicRootAffineRelation { scale, offset }));
+        }
+    }
+    Ok(None)
+}
+
+/// Coefficient evidence for possible affine substitutions before checking
+/// the two selected real roots.
+struct AffineCandidates {
+    /// Mean of all complex roots of the left polynomial with multiplicity.
+    left_mean: Real,
+    /// Corresponding mean for the target, fixing the offset for each scale.
+    right_mean: Real,
+    /// Principal scale and, for even powers, its opposite. Identically
+    /// vanishing centered coefficients use just the unit scale.
+    scales: [Option<Real>; 2],
+}
+
+/// Read centered coefficients in descending order. A mismatched zero,
+/// failed division or unresolved sign yields no candidates.
+// Release coefficient arithmetic temporaries before certifying a candidate.
+#[inline(never)]
+fn affine_candidates(
+    left: &AlgebraicRootRepresentation,
+    right: &AlgebraicRootRepresentation,
+) -> Option<AffineCandidates> {
     let policy = PredicatePolicy::STRICT;
     let left_coefficients = &left.polynomial_coefficients;
     let right_coefficients = &right.polynomial_coefficients;
@@ -1205,7 +1335,7 @@ pub fn algebraic_root_affine_relation(
         Some(sum)
     };
 
-    let mut scales = Vec::with_capacity(2);
+    let mut scales = [None, None];
     for coefficient_index in (0..degree.saturating_sub(1)).rev() {
         let left = (centered_coefficient(left_coefficients, &left_mean, coefficient_index)?
             / left_leading.clone())
@@ -1232,57 +1362,54 @@ pub fn algebraic_root_affine_relation(
             .map(Real::new)
             .unwrap_or(power);
         let scale = power.root_n(exponent_u32).ok()?;
-        scales.push(scale.clone());
+        scales[0] = Some(scale.clone());
         if exponent.is_multiple_of(2) {
-            scales.push(-scale);
+            scales[1] = Some(-scale);
         }
         break;
     }
-    if scales.is_empty() {
-        scales.push(Real::one());
+    if scales[0].is_none() {
+        scales[0] = Some(Real::one());
     }
-
-    for scale in scales {
-        let offset = &right_mean - &scale * &left_mean;
-        let transformed =
-            transform_algebraic_root_affine(left, scale.clone(), offset.clone(), policy);
-        if transformed.status != AlgebraicRootAffineTransformStatus::Transformed {
-            continue;
-        }
-        let transformed = transformed.representation.as_ref()?;
-        if admitted_represented_roots_share_isolated_common_root(transformed, right, policy)
-            == Some(true)
-        {
-            return Some(AlgebraicRootAffineRelation { scale, offset });
-        }
-    }
-    None
+    Some(AffineCandidates {
+        left_mean,
+        right_mean,
+        scales,
+    })
 }
 
-/// Compare selected point witnesses or count common roots in the intersection of the two owned intervals.
+/// Compare admitted points by value or incidence. For two proper intervals,
+/// count common roots in their half-open intersection. Failure to order the
+/// bounds leaves the question open. A refused proof row stops this attempt.
 fn admitted_represented_roots_share_isolated_common_root(
     left: &AlgebraicRootRepresentation,
     right: &AlgebraicRootRepresentation,
     policy: PredicatePolicy,
-) -> Option<bool> {
+) -> Result<bool, SturmError> {
     match (left.admitted_point_value(), right.admitted_point_value()) {
         (Some(left), Some(right)) => {
-            return Some(compare_algebraic_values(left, right, policy)? == Ordering::Equal);
+            return compare_algebraic_values(left, right, policy)
+                .map(|order| order == Ordering::Equal)
+                .ok_or(SturmError::Undecided);
         }
         (Some(point), None) => {
-            return admitted_exact_point_is_represented_root(point, right, policy);
+            return admitted_exact_point_is_represented_root(point, right, policy)
+                .ok_or(SturmError::Undecided);
         }
         (None, Some(point)) => {
-            return admitted_exact_point_is_represented_root(point, left, policy);
+            return admitted_exact_point_is_represented_root(point, left, policy)
+                .ok_or(SturmError::Undecided);
         }
         (None, None) => {}
     }
-    let lower = match compare_algebraic_values(&left.interval.lower, &right.interval.lower, policy)?
+    let lower = match compare_algebraic_values(&left.interval.lower, &right.interval.lower, policy)
+        .ok_or(SturmError::Undecided)?
     {
         Ordering::Less => &right.interval.lower,
         Ordering::Equal | Ordering::Greater => &left.interval.lower,
     };
-    let upper = match compare_algebraic_values(&left.interval.upper, &right.interval.upper, policy)?
+    let upper = match compare_algebraic_values(&left.interval.upper, &right.interval.upper, policy)
+        .ok_or(SturmError::Undecided)?
     {
         Ordering::Greater => &right.interval.upper,
         Ordering::Equal | Ordering::Less => &left.interval.upper,
@@ -2370,6 +2497,9 @@ pub(super) fn transform_input_failure<S>(
 /// inconclusive source or image proof returns [`AlgebraicRootAffineTransformStatus::Undecided`].
 /// The alternative enclosure costs one root-refinement unit in an active work
 /// scope. A resource refusal or observed cancellation suppresses the output.
+/// A refused interval polynomial row reports
+/// [`AlgebraicRootAffineTransformStatus::StorageUnavailable`]. Scalar arithmetic,
+/// point carriers and owned diagnostic copies can still allocate.
 pub fn transform_algebraic_root_affine(
     root: &AlgebraicRootRepresentation,
     scale: Real,
@@ -2440,17 +2570,29 @@ pub fn transform_algebraic_root_affine(
         let value = eval_affine(source_value, &scale, &offset);
         return exact_affine_image(root, scale, offset, value);
     }
-    let Some(polynomial_coefficients) =
-        affine_transformed_polynomial(&root.polynomial_coefficients, &scale, &offset, policy)
-    else {
-        return algebraic_affine_transform_report(
-            AlgebraicRootAffineTransformStatus::Undecided,
-            scale,
-            offset,
-            None,
-            Some("could not construct transformed polynomial exactly".to_owned()),
-        );
-    };
+    let polynomial_coefficients =
+        match affine_transformed_polynomial(&root.polynomial_coefficients, &scale, &offset, policy)
+        {
+            Ok(Some(coefficients)) => coefficients,
+            Ok(None) => {
+                return algebraic_affine_transform_report(
+                    AlgebraicRootAffineTransformStatus::Undecided,
+                    scale,
+                    offset,
+                    None,
+                    Some("could not construct transformed polynomial exactly".to_owned()),
+                );
+            }
+            Err(_) => {
+                return algebraic_affine_transform_report(
+                    AlgebraicRootAffineTransformStatus::StorageUnavailable,
+                    scale,
+                    offset,
+                    None,
+                    None,
+                );
+            }
+        };
     let Some(interval) = affine_transformed_interval(&root.interval, &scale, &offset, scale_sign)
     else {
         return algebraic_affine_transform_report(
@@ -3687,62 +3829,87 @@ fn evaluate_polynomial(polynomial: &[Real], point: &Real) -> Real {
 }
 
 /// Build sⁿP((y−b)/s) by homogeneous Horner steps on a known nonzero scale s and offset b.
+/// Empty input and an undecided degree give no polynomial. A refused
+/// coefficient row must stop substitution before an alternative proof.
 fn affine_transformed_polynomial(
     polynomial: &[Real],
     scale: &Real,
     offset: &Real,
     policy: PredicatePolicy,
-) -> Option<Vec<Real>> {
+) -> Result<Option<Vec<Real>>, TryReserveError> {
+    if polynomial.is_empty() {
+        return Ok(None);
+    }
     if polynomial
         .iter()
         .chain([scale, offset])
         .all(|coefficient| coefficient.exact_rational_ref().is_some())
     {
-        return affine_transformed_polynomial_rational_horner(polynomial, scale, offset);
+        return affine_transformed_polynomial_rational_horner(polynomial, scale, offset).map(Some);
     }
     affine_transformed_polynomial_real_horner(polynomial, scale, offset, policy)
 }
 
-/// Accumulate the transformed polynomial in rational arithmetic and remove rational high zeros.
+/// Accumulate a nonempty, verified rational row and remove high zeros.
+/// Reserve both the rational work row and the final exact scalar row.
+/// Each multiply by a monic linear factor grows the row by one term.
 fn affine_transformed_polynomial_rational_horner(
     polynomial: &[Real],
     scale: &Real,
     offset: &Real,
-) -> Option<Vec<Real>> {
-    let scale = scale.exact_rational_ref()?;
-    let negative_offset = -offset.exact_rational_ref()?;
-    let mut transformed = Vec::with_capacity(polynomial.len());
-    transformed.push(polynomial.last()?.exact_rational_ref()?.clone());
+) -> Result<Vec<Real>, TryReserveError> {
+    let scale = scale.exact_rational_ref().expect("checked rational scale");
+    let negative_offset = -offset
+        .exact_rational_ref()
+        .expect("checked rational offset");
+    let mut transformed = reserved_row(polynomial.len())?;
+    let mut coefficients = polynomial.iter().rev().map(|c| {
+        c.exact_rational_ref()
+            .expect("checked rational coefficient")
+    });
+    transformed.push(
+        coefficients
+            .next()
+            .expect("nonempty affine polynomial")
+            .clone(),
+    );
     let mut scale_power = Rational::one();
-    for coefficient in polynomial[..polynomial.len() - 1].iter().rev() {
+    for coefficient in coefficients {
         rational_polynomial_mul_monic_linear_in_place(&mut transformed, &negative_offset);
         scale_power = &scale_power * scale;
-        let coefficient = coefficient.exact_rational_ref()?;
         transformed[0] = &transformed[0] + coefficient * &scale_power;
     }
     while transformed.len() > 1 && transformed.last().is_some_and(Rational::is_zero) {
         transformed.pop();
     }
-    Some(transformed.into_iter().map(Real::from).collect())
+    let mut result = reserved_row(transformed.len())?;
+    result.extend(transformed.into_iter().map(Real::from));
+    Ok(result)
 }
 
-/// Accumulate the affine substitution with exact real coefficients and certify the resulting degree.
+/// Substitute into a nonempty exact real row. Reserve its maximum length
+/// before the first Horner step, then certify the resulting degree.
 fn affine_transformed_polynomial_real_horner(
     polynomial: &[Real],
     scale: &Real,
     offset: &Real,
     policy: PredicatePolicy,
-) -> Option<Vec<Real>> {
+) -> Result<Option<Vec<Real>>, TryReserveError> {
     let negative_offset = -offset.clone();
-    let mut transformed = Vec::with_capacity(polynomial.len());
-    transformed.push(polynomial.last()?.clone());
+    let mut transformed = reserved_row(polynomial.len())?;
+    transformed.push(
+        polynomial
+            .last()
+            .expect("nonempty affine polynomial")
+            .clone(),
+    );
     let mut scale_power = Real::one();
     for coefficient in polynomial[..polynomial.len() - 1].iter().rev() {
         real_polynomial_mul_monic_linear_in_place(&mut transformed, &negative_offset);
         scale_power *= scale.clone();
         transformed[0] = transformed[0].clone() + coefficient.clone() * scale_power.clone();
     }
-    trim_polynomial(transformed, policy)
+    Ok(trim_polynomial(transformed, policy))
 }
 
 /// Multiply ascending rational coefficients by y+c, updating high powers first.

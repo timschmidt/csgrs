@@ -32,6 +32,7 @@ use crate::algebraic::{
     evaluate_polynomial_at_algebraic_root, strict_root_payload_validity,
     validate_algebraic_root_representation,
 };
+use crate::classification::UncertaintyReason;
 use crate::curve_resultant::{BivariatePolynomial, CurveResultantParameter};
 use crate::integer_interpolation::{
     rational_polynomial_inverse_modulo, rational_polynomial_product_modulo,
@@ -100,7 +101,7 @@ pub enum AlgebraicFieldError {
     Undecided,
     /// An enclosing resource limit or cancellation prevented completion.
     BudgetExhausted,
-    /// A proof row needed to refine the selected base root could not be reserved.
+    /// A proof row or transport cache entry could not be reserved.
     StorageUnavailable,
 }
 
@@ -221,6 +222,8 @@ impl AlgebraicField {
     }
 
     /// Reuse a proved substitution, or establish equality or an affine relation to the foreign parameter under strict policy.
+    /// A refused comparison or substitution proof leaves the cache unchanged.
+    /// Only a completed search without a certificate permits trying another presentation.
     fn parameter_transport(
         &self,
         root: &AlgebraicRootRepresentation,
@@ -244,40 +247,52 @@ impl AlgebraicField {
                 ..crate::algebraic::AlgebraicRootRefinementComparisonConfig::default()
             },
         );
-        if comparison.comparison.status
-            == crate::algebraic::AlgebraicRootComparisonStatus::InvalidEvidence
-        {
-            return Err(AlgebraicFieldError::InvalidEvidence);
-        }
-        let relation = if comparison.comparison.ordering == Some(Ordering::Equal)
-            && matches!(
-                comparison.comparison.status,
-                crate::algebraic::AlgebraicRootComparisonStatus::Compared
-                    | crate::algebraic::AlgebraicRootComparisonStatus::SameRepresentation
-            ) {
-            None
-        } else {
-            // The original presentation can retain an affine relation after a
-            // local division removes foreign factors from the working modulus.
-            Some(
-                crate::algebraic::algebraic_root_affine_relation(&self.source, root)
-                    .or_else(|| {
-                        if self.state.root == *self.source {
-                            None
-                        } else {
-                            crate::algebraic::algebraic_root_affine_relation(&self.state.root, root)
-                        }
-                    })
-                    .ok_or(AlgebraicFieldError::Undecided)?,
-            )
+        use crate::algebraic::{
+            AlgebraicRootComparisonStatus as Status, affine_relation_for_proof,
         };
-        self.transports
-            .borrow_mut()
-            .push(SelectedParameterTransport {
-                source: Arc::new(root.clone()),
-                relation: relation.clone(),
-            });
+        let relation = match comparison.comparison.status {
+            Status::InvalidEvidence => return Err(AlgebraicFieldError::InvalidEvidence),
+            Status::StorageUnavailable => return Err(AlgebraicFieldError::StorageUnavailable),
+            Status::Compared | Status::SameRepresentation
+                if comparison.comparison.ordering == Some(Ordering::Equal) =>
+            {
+                None
+            }
+            _ => {
+                // Local division can remove factors. Try the original presentation first.
+                let infer = |source| {
+                    affine_relation_for_proof(source, root).map_err(|reason| match reason {
+                        UncertaintyReason::StorageUnavailable => {
+                            AlgebraicFieldError::StorageUnavailable
+                        }
+                        UncertaintyReason::BudgetExhausted => AlgebraicFieldError::BudgetExhausted,
+                        _ => AlgebraicFieldError::Undecided,
+                    })
+                };
+                let mut relation = infer(&self.source)?;
+                if relation.is_none() && self.state.root != *self.source {
+                    relation = infer(&self.state.root)?;
+                }
+                Some(relation.ok_or(AlgebraicFieldError::Undecided)?)
+            }
+        };
+        self.cache_transport(Arc::new(root.clone()), relation.clone())?;
         Ok(relation)
+    }
+
+    /// Retain only completed identities and affine proofs. A failed table
+    /// reservation adds no entry. The shared source itself can still allocate.
+    fn cache_transport(
+        &self,
+        source: Arc<AlgebraicRootRepresentation>,
+        relation: Option<AlgebraicRootAffineRelation>,
+    ) -> Result<(), AlgebraicFieldError> {
+        let mut transports = self.transports.borrow_mut();
+        transports
+            .try_reserve(1)
+            .map_err(|_| AlgebraicFieldError::StorageUnavailable)?;
+        transports.push(SelectedParameterTransport { source, relation });
+        Ok(())
     }
 
     /// Evaluate a foreign power-basis polynomial at the affine generator by reduced Horner steps.
@@ -318,12 +333,7 @@ impl AlgebraicField {
             // An owned value proves that its refined/factored root still names
             // the original parameter. Retain the successful transport for that
             // presentation too, avoiding another failed inference on reuse.
-            self.transports
-                .borrow_mut()
-                .push(SelectedParameterTransport {
-                    source: value.source.clone(),
-                    relation: relation.clone(),
-                });
+            self.cache_transport(value.source.clone(), relation.clone())?;
             Ok(relation)
         })?;
         let Some(relation) = relation else {
@@ -379,6 +389,8 @@ impl AlgebraicField {
     /// nonzero at this selected root. A foreign parameter is substituted only
     /// after strict identity or affine-image replay selects that exact root.
     /// Sharing a polynomial is insufficient. In particular, zero over zero is rejected.
+    /// A refused comparison, affine proof or transport table returns
+    /// [`AlgebraicFieldError::StorageUnavailable`]. The same field can retry.
     pub fn rational_function(
         &mut self,
         parameter: &AlgebraicRootRepresentation,
@@ -528,7 +540,7 @@ pub enum AlgebraicFiberRootCountStatus {
     Undecided,
     /// An enclosing resource limit or cancellation prevented completion.
     BudgetExhausted,
-    /// A proof row needed to refine the selected base root could not be reserved.
+    /// A proof row or transport cache entry could not be reserved.
     StorageUnavailable,
 }
 
@@ -570,7 +582,7 @@ pub enum AlgebraicFiberDiagonalDeflationStatus {
     Undecided,
     /// An enclosing resource limit or cancellation prevented completion.
     BudgetExhausted,
-    /// A proof row needed to refine the selected base root could not be reserved.
+    /// A proof row or transport cache entry could not be reserved.
     StorageUnavailable,
 }
 
@@ -610,7 +622,7 @@ pub enum AlgebraicFiberRationalReductionStatus {
     Undecided,
     /// An enclosing resource limit or cancellation prevented completion.
     BudgetExhausted,
-    /// A proof row needed to refine the selected base root could not be reserved.
+    /// A proof row or transport cache entry could not be reserved.
     StorageUnavailable,
 }
 
@@ -652,7 +664,7 @@ pub enum AlgebraicFiberPolynomialImageProjectionStatus {
     Undecided,
     /// The enclosing operation declined required promotion or refinement work.
     BudgetExhausted,
-    /// A proof row needed to refine the selected base root could not be reserved.
+    /// A proof row or transport cache entry could not be reserved.
     StorageUnavailable,
 }
 
@@ -762,7 +774,7 @@ pub enum AlgebraicFiberRootIsolationStatus {
     Undecided,
     /// The enclosing operation budget recorded a denial before or during isolation.
     BudgetExhausted,
-    /// A proof row needed to refine the selected base root could not be reserved.
+    /// A proof row or transport cache entry could not be reserved.
     StorageUnavailable,
 }
 
@@ -3846,7 +3858,7 @@ enum LocalFieldError {
     Undecided,
     /// The enclosing resource scope denied work or was already exhausted.
     BudgetExhausted,
-    /// A proof row needed to refine the selected base root could not be reserved.
+    /// A proof row or transport cache entry could not be reserved.
     StorageUnavailable,
 }
 
