@@ -56173,6 +56173,70 @@ Local evidence branch `rustdoc-generated-member-index-20261223` at
 `3c2ae2533d667cc05662c092dc47c86c5cb6f709` retains `docs/evidence/2026-12-23-generated-member-index`
 (79 files, 355,808 bytes, digest `5abb2d4bae6fcd196c1957e43f2388e3bf8fccc80623b75357ff02b3e508f971`).
 
+## Offset tangent refusals (23 December 2026)
+
+**Review.** Read all of
+`crates/hypercurve/src/bezier_region/tests/tangent_joins.rs`,
+`crates/hypercurve/src/bezier_offset/budget_tests.rs`,
+`crates/hypercurve/src/bezier_offset/conversion_tests/tangent_replay.rs`,
+`crates/hypercurve/tests/tangent_relations.rs` and
+`crates/hypersolve/tests/cancellation_retention.rs`. The cancellation
+test checks whether a transient negation becomes shared after the
+scope ends. It does not exercise a curve edit. Followed the offset,
+projection and conversion paths below under P4–P6, P8–P11, P14–P20,
+P30 and P35–P37. The production review covers those paths only.
+
+**Reproduction.** Six tests added to `d08e9df2f` failed. A refused
+homogeneous row could separate smooth spans, turn an ordering or
+axis query into `Unsupported`, or leave a convexity check with an
+ordinary negative answer after work denial. Dilation reported the
+wrong support and invalid options on an empty region named a line.
+After fixing the join comparisons, a selected circle still obtained a
+direction through a second projection. Tracing the first pass located
+the lost refusal in chord axis selection. The wider test run then
+exposed a panic in native arc recovery on both revisions.
+
+**Contract.** In `crates/hypercurve/src/bezier_region/offset_joins.rs`,
+preserve resource failures across cross, opposition and turn decisions.
+In `crates/hypercurve/src/bezier_offset.rs`, the first axis estimate
+and later refinements must retain a refused endpoint projection even
+when the other endpoint has no usable bound. Checked equality and
+shared-endpoint fallbacks in
+`crates/hypercurve/src/bezier_offset/algebraic_chord.rs` and
+`crates/hypercurve/src/bezier_offset/algebraic_chord/tangent.rs`.
+In `crates/hypercurve/src/bezier_offset/parallel.rs` and
+`crates/hypercurve/src/bezier_region.rs`, an inconclusive convexity
+proof still allows the arrangement. A refused proof stops the attempt.
+Curvature errors identify the fragment family. Region-wide edits can
+leave the family absent. In `crates/hypercurve/src/arc_bezier.rs`,
+use fallible quadratic promotion before circle recognition.
+`crates/hypercurve/src/bezier_region/tests.rs` now distinguishes all
+three promotion buffers from the fragment list and checks the exact
+clockwise three-piece retry.
+
+**Checks.** Formatting and all-feature Hypercurve library and test
+Clippy passed with warnings denied. Passed 339 focused native tests,
+86 without default features, 86 on WASI, 105 release integration
+tests, 37 csgrs tests and 36 HyperBREP tests. The
+[release client](feature-tradeoffs.md#offset-tangent-refusals-23-december-2026)
+compared both policies and retried each recovered allocation failure.
+The owner waived full CI.
+
+**Documentation.** Checked public and private Hypercurve docs without
+defaults and with all features, including links and rendered descriptions.
+The expanded test build accounted for 3,066 tests and 3,462 fields.
+The raw JSON report listed 1,783 derived methods. The private hidden
+pages documented 1,673. Verified the generated index and separate
+annotations for the remaining 110 compiler-generated Eq assertions.
+Across the repository 99,576 of 101,330 parsed declarations had literal
+docs, including all 1,248 block locals. Resolved 1,751 module references
+to 1,445 files with inner docs. Three README inclusions complete the
+syntax inventory. These counts measure presence only.
+
+Local evidence branch `rustdoc-offset-tangent-refusals-20261223` at
+`a3ccfec98cd4bf4b319f962eb448e46fd062bf5d` retains `docs/evidence/2026-12-23-offset-tangent-refusals`
+(126 files, 1,379,061 bytes, digest `601e0f6bc846df4a89c0a371cccb9021d4f46031cb3d55600bc2bd02dda3729d`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -56526,8 +56590,8 @@ refusal while extending a cached prefix. Review the allocation of
 retained support evidence and how point components survive optional
 rational specialization of a circle and a parallel. Follow the
 prepared span table into batch caches across policy changes.
-Verify family attribution when a rational boundary loop fails during
-an edit.
+Check family attribution during rational loop promotion and construction
+after the [offset review](#offset-tangent-refusals-23-december-2026).
 Check scaling and bivariate pullback in the selected scalar derivative
 adapter. Trace optional exact point and scalar views after projection.
 Follow the Boolean-only injectivity shortcuts in rational overlap and
@@ -56561,10 +56625,15 @@ and edit allocation, the image transform list and the degree-one
 pullback used to compose affine maps.
 In `crates/hypercurve/src/curve_fillet.rs`,
 check the bounded source regularity proof before accepting a selected
-center constraint. In
-`crates/hypercurve/src/bezier_region/offset_joins.rs`, follow projection
-errors from the shared-endpoint chord cross and chord dot kernels
-through the fallback to `Unsupported`.
+center constraint.
+Follow the three 192-byte coefficient allocations in
+`BezierParallel2::differential` into
+`crates/hypersolve/src/bivariate_arithmetic.rs`. The release disk
+client still aborts at each product and their difference during
+dilation and at the 72-byte shared allocation during erosion.
+Trace optional circle center and normal projections in
+`crates/hypercurve/src/bezier_offset/cusp_semicircle/fragment.rs`
+and the analytic pair in the chord tangent comparison.
 Review the lazy affine control cache
 and the retained circle contact buffer in
 `crates/hypercurve/src/rational_bezier_general.rs`. Follow storage growth

@@ -533,13 +533,23 @@ fn endpoint_angular_sign<'a>(
         .map(|contact| contact.map_or(RealSign::Zero, |(_, sign)| sign))
 }
 
-/// Run circle recognition on the general homogeneous representation of a rational
-/// quadratic.
+/// Promote the weighted controls with their conic evidence and run the
+/// general circle recognizer. A refused control or weight row blocks
+/// recognition before any geometric fallback.
 pub(crate) fn rational_quadratic_circular_arc(
     curve: &RationalQuadraticBezier2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Option<CircularArc2>>> {
-    rational_bezier_circular_arc(&RationalBezier2::from(curve.clone()), policy)
+    let promoted = match RationalBezier2::promote_rational_quadratic(curve) {
+        Ok(promoted) => promoted,
+        Err(CurveError::StorageUnavailable) => {
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable,
+            ));
+        }
+        Err(error) => return Err(error),
+    };
+    rational_bezier_circular_arc(&promoted, policy)
 }
 
 /// Check the pole-free chart, reuse its retained circle or recognize circular implicit

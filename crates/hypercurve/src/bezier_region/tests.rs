@@ -1643,15 +1643,22 @@ fn native_circle_fallback_preserves_exhaustion_and_recovers_the_major_arc() {
 }
 
 /// A native line needs one fragment and one span. A clockwise major
-/// arc needs three rational pieces. Refused storage at these points must
-/// block publication even though the supports are already certified.
+/// arc needs three rows for its promoted controls, weights and homogeneous
+/// controls. Refuse the three-piece fragment list independently after
+/// recognition so that earlier rows cannot mask the final reservation.
 #[test]
 fn regular_offset_native_fragments_require_storage() {
     let source = LineSeg2::try_new(p(0, 0), p(2, 0)).unwrap();
     let line = BezierSubcurve2::Quadratic(QuadraticBezier2::from_line_segment(source));
     let arc = clockwise_major_arc_chart();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        for (curve, slots, skip, count) in [(&line, 1, 0, 1), (&line, 1, 1, 1), (&arc, 3, 0, 3)] {
+        for (curve, slots, skip, count) in [
+            (&line, 1, 0, 1),
+            (&line, 1, 1, 1),
+            (&arc, 3, 0, 3),
+            (&arc, 3, 1, 3),
+            (&arc, 3, 2, 3),
+        ] {
             let query = || exact_offset_spans_from_materialized_curve(curve, &r!(1), &policy);
             assert!(matches!(
                 crate::storage::with_refused_workspace(slots, skip, query),
@@ -1672,6 +1679,22 @@ fn regular_offset_native_fragments_require_storage() {
             assert_eq!(span.offset_start.coordinates(), Some(&start));
             assert_eq!(span.offset_end.coordinates(), Some(&end));
         }
+        let Segment2::Arc(native) =
+            crate::test_support::decided_ok(materialized_native_subcurve_segment(&arc, &policy))
+        else {
+            panic!("expected a clockwise major arc")
+        };
+        let query = || exact_offset_span_from_native_arc(&arc, &native, &r!(1), &policy);
+        assert!(matches!(
+            crate::storage::with_refused_workspace(3, 0, query),
+            Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        ));
+        let retry = crate::test_support::decided_ok(query());
+        assert_eq!(retry.fragments.len(), 3);
+        assert_eq!(retry.offset_start.coordinates(), Some(&p(2, 0)));
+        assert_eq!(retry.offset_end.coordinates(), Some(&p(0, 2)));
     }
 }
 

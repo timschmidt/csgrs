@@ -1,4 +1,4 @@
-//! Regression witnesses for promotion accounting in selected trivariate elimination.
+//! Resource failures in selected elimination, endpoint bounds and chord construction.
 
 use super::*;
 use crate::{WorkBudget, WorkKind, evaluate_with_budget};
@@ -258,5 +258,58 @@ fn incremental_endpoint_bounds_preserve_refusal_and_retry() {
         assert!(fine.min_x() > &Real::zero());
         assert!(fine.min_x() * fine.min_x() < fraction(1, 2));
         assert!(fine.max_x() * fine.max_x() > fraction(1, 2));
+    }
+}
+
+/// A cold rational cubic needs an input and output row for each homogeneous
+/// component. At zero the box is the origin. Refuse each row before the
+/// zero-offset endpoint can select the vertical chord's ordering axis.
+#[test]
+fn cold_rational_endpoint_projection() {
+    use crate::storage::with_refused_workspace;
+    use crate::test_support::weighted_cubic;
+    let zero = BezierParameter2::Exact(Real::zero());
+    let north = CurvePoint2::from(pt!(0, 1));
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for row in 0..6 {
+            let curve = weighted_cubic();
+            let bounds = || rational_bezier_point_bounds_refined(&curve, &zero, 0, &policy);
+            assert_eq!(
+                with_refused_workspace(4, row, bounds),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+            assert_eq!(
+                bounds(),
+                Classification::Decided(Aabb2::from_point(pt!(0, 0)))
+            );
+            for reverse in [false, true] {
+                let origin = CurvePoint2::from(BezierAnalyticParallelPoint2::new(
+                    weighted_cubic().parallel_left(Real::zero()).unwrap(),
+                    zero.clone(),
+                    &policy,
+                ));
+                let (a, b) = if reverse {
+                    (&north, &origin)
+                } else {
+                    (&origin, &north)
+                };
+                let axis = || algebraic_chord_parameter_axis(a, b, &policy);
+                assert_eq!(
+                    with_refused_workspace(4, row, axis),
+                    Ok(Classification::Uncertain(
+                        UncertaintyReason::StorageUnavailable
+                    ))
+                );
+                assert_eq!(
+                    axis(),
+                    Ok(Classification::Decided(
+                        BezierAlgebraicChordParameterAxis2 {
+                            axis: Axis2::Y,
+                            coordinate_increases: !reverse,
+                        }
+                    ))
+                );
+            }
+        }
     }
 }

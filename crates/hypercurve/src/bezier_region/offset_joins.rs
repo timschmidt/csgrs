@@ -1,6 +1,7 @@
 //! Exact offset bands, joins and tangent relations.
 
 use super::*;
+use crate::policy::projection_failure;
 
 /// Decide whether adjacent span bands already cover the corner and, if
 /// a sector is needed, which side of its traversal contains the sector.
@@ -2468,7 +2469,7 @@ pub(super) fn exact_circular_tangent_cross_vector(
                 Classification::Decided(exact_sign_product(radial_projection_sign, orientation))
             }
             Ok(Classification::Uncertain(reason)) => Classification::Uncertain(reason),
-            Err(_) => Classification::Uncertain(UncertaintyReason::Unsupported),
+            Err(error) => projection_failure(error),
         }
     }
 }
@@ -2518,7 +2519,7 @@ pub(super) fn exact_algebraic_chord_parallel_factor(
             return Classification::Uncertain(UncertaintyReason::Boundary);
         }
         Ok(Classification::Uncertain(reason)) => return Classification::Uncertain(reason),
-        Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
+        Err(error) => return projection_failure(error),
     }
     match reference.tangent_dot_sign(candidate, policy) {
         Ok(Classification::Decided(sign @ (RealSign::Negative | RealSign::Positive))) => {
@@ -2528,7 +2529,7 @@ pub(super) fn exact_algebraic_chord_parallel_factor(
             Classification::Uncertain(UncertaintyReason::Boundary)
         }
         Ok(Classification::Uncertain(reason)) => Classification::Uncertain(reason),
-        Err(_) => Classification::Uncertain(UncertaintyReason::Unsupported),
+        Err(error) => projection_failure(error),
     }
 }
 
@@ -2546,7 +2547,7 @@ pub(super) fn exact_algebraic_chord_vector_factor(
             return Classification::Uncertain(UncertaintyReason::Boundary);
         }
         Ok(Classification::Uncertain(reason)) => return Classification::Uncertain(reason),
-        Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
+        Err(error) => return projection_failure(error),
     }
     match reference.tangent_dot_vector_sign(candidate, policy) {
         Ok(Classification::Decided(sign @ (RealSign::Negative | RealSign::Positive))) => {
@@ -2556,7 +2557,7 @@ pub(super) fn exact_algebraic_chord_vector_factor(
             Classification::Uncertain(UncertaintyReason::Boundary)
         }
         Ok(Classification::Uncertain(reason)) => Classification::Uncertain(reason),
-        Err(_) => Classification::Uncertain(UncertaintyReason::Unsupported),
+        Err(error) => projection_failure(error),
     }
 }
 
@@ -2603,7 +2604,7 @@ pub(super) fn exact_algebraic_chord_retained_parallel_relation(
                 }
             }
             Ok(Classification::Uncertain(reason)) => return Classification::Uncertain(reason),
-            Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
+            Err(error) => return projection_failure(error),
         }
     } else {
         let zero = Real::zero();
@@ -2617,7 +2618,7 @@ pub(super) fn exact_algebraic_chord_retained_parallel_relation(
         ) {
             Ok(Classification::Decided(relation)) => relation,
             Ok(Classification::Uncertain(reason)) => return Classification::Uncertain(reason),
-            Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
+            Err(error) => return projection_failure(error),
         }
     };
     let parallel_scale =
@@ -2627,7 +2628,7 @@ pub(super) fn exact_algebraic_chord_retained_parallel_relation(
                 return Classification::Uncertain(UncertaintyReason::Boundary);
             }
             Ok(Classification::Uncertain(reason)) => return Classification::Uncertain(reason),
-            Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
+            Err(error) => return projection_failure(error),
         };
     Classification::Decided(exact_sign_product(
         relation,
@@ -2660,7 +2661,7 @@ pub(super) fn exact_retained_parallel_tangent_cross_and_dot_vector(
         Ok(Classification::Uncertain(reason)) => {
             return Classification::Uncertain(reason);
         }
-        Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
+        Err(error) => return projection_failure(error),
     }
     let (vector_cross_parallel, vector_dot_parallel) = match parallel
         .vector_tangent_cross_and_dot_signs(&parameter.clone().into(), &vector.0, &vector.1, policy)
@@ -2669,7 +2670,7 @@ pub(super) fn exact_retained_parallel_tangent_cross_and_dot_vector(
         Ok(Classification::Uncertain(reason)) => {
             return Classification::Uncertain(reason);
         }
-        Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
+        Err(error) => return projection_failure(error),
     };
     let parallel_scale =
         match parallel.parallel_derivative_scale_sign(&parameter.clone().into(), policy) {
@@ -2680,7 +2681,7 @@ pub(super) fn exact_retained_parallel_tangent_cross_and_dot_vector(
             Ok(Classification::Uncertain(reason)) => {
                 return Classification::Uncertain(reason);
             }
-            Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
+            Err(error) => return projection_failure(error),
         };
     let factor = exact_sign_product(source_direction, parallel_scale);
     Classification::Decided((
@@ -2712,7 +2713,7 @@ pub(super) fn exact_retained_parallel_tangent_pair_cross_and_dot(
         Ok(Classification::Uncertain(reason)) => {
             return Classification::Uncertain(reason);
         }
-        Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
+        Err(error) => return projection_failure(error),
     };
     let second_represented = match exact_retained_parallel_represented_tangent(
         second_parallel,
@@ -2724,7 +2725,7 @@ pub(super) fn exact_retained_parallel_tangent_pair_cross_and_dot(
         Ok(Classification::Uncertain(reason)) => {
             return Classification::Uncertain(reason);
         }
-        Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
+        Err(error) => return projection_failure(error),
     };
     if let (Some(first), Some(second)) = (first_represented, second_represented) {
         let cross = offset_vector_cross(&first, &second);
@@ -2748,7 +2749,7 @@ pub(super) fn exact_retained_parallel_tangent_pair_cross_and_dot(
             ))
         }
         Ok(Classification::Uncertain(reason)) => Classification::Uncertain(reason),
-        Err(_) => Classification::Uncertain(UncertaintyReason::Unsupported),
+        Err(error) => projection_failure(error),
     }
 }
 
@@ -2756,6 +2757,7 @@ pub(super) fn exact_retained_parallel_tangent_pair_cross_and_dot(
 /// A transverse cross suffices. For parallel tangents seek a dot sign,
 /// including through overlap on the original source range. Without a local
 /// cross or an overlap proof, preserve the local uncertainty when available.
+/// A work or storage refusal in the local proof precludes overlap fallback.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn exact_selected_circle_retained_parallel_tangent_cross_and_dot(
     source_fragment: &crate::BezierAlgebraicCuspSemicircleFragment2,
@@ -2772,27 +2774,26 @@ pub(super) fn exact_selected_circle_retained_parallel_tangent_cross_and_dot(
     policy: &CurveContext,
 ) -> Classification<(RealSign, Option<RealSign>)> {
     let mut cross_uncertainty = None;
-    let cross = match fragment.endpoint_tangent_cross_retained_parallel(
-        at_start,
-        source_parallel,
-        parameter,
-        source_direction,
-        policy,
-    ) {
-        Ok(Classification::Decided(cross)) => cross,
-        Ok(Classification::Uncertain(reason)) if reason.is_resource_failure() => {
+    let cross = match fragment
+        .endpoint_tangent_cross_retained_parallel(
+            at_start,
+            source_parallel,
+            parameter,
+            source_direction,
+            policy,
+        )
+        .unwrap_or_else(projection_failure)
+    {
+        Classification::Decided(cross) => cross,
+        Classification::Uncertain(reason) if reason.is_resource_failure() => {
             return Classification::Uncertain(reason);
         }
-        Ok(Classification::Uncertain(reason)) => {
+        Classification::Uncertain(reason) => {
             // This is an optional local tangent predicate. Independently
             // represented source carriers can make it inconclusive even when
             // the authored carriers retain an exact positive-length overlap;
             // try that stronger topology certificate below before blocking.
             cross_uncertainty = Some(reason);
-            None
-        }
-        Err(_) => {
-            cross_uncertainty = Some(UncertaintyReason::Unsupported);
             None
         }
     };
@@ -2818,7 +2819,7 @@ pub(super) fn exact_selected_circle_retained_parallel_tangent_cross_and_dot(
             Ok(Classification::Uncertain(reason)) => {
                 return Classification::Uncertain(reason);
             }
-            Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
+            Err(error) => return projection_failure(error),
         }
     }
     match fragment.endpoint_tangent_dot_retained_parallel_source_overlap(
@@ -2838,7 +2839,7 @@ pub(super) fn exact_selected_circle_retained_parallel_tangent_cross_and_dot(
             Classification::Uncertain(cross_uncertainty.unwrap_or(UncertaintyReason::Unsupported))
         }
         Ok(Classification::Uncertain(reason)) => Classification::Uncertain(reason),
-        Err(_) => Classification::Uncertain(UncertaintyReason::Unsupported),
+        Err(error) => projection_failure(error),
     }
 }
 
@@ -2862,7 +2863,7 @@ pub(super) fn exact_selected_circle_pair_tangent_cross_and_dot(
         }
         Ok(Classification::Decided(None)) => {}
         Ok(Classification::Uncertain(reason)) => return Classification::Uncertain(reason),
-        Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
+        Err(error) => return projection_failure(error),
     }
     match first.endpoint_pair_tangent_cross_and_dot_source_circle(
         first_source,
@@ -2894,7 +2895,7 @@ pub(super) fn exact_selected_circle_pair_tangent_cross_and_dot(
             }
         }
         Ok(Classification::Uncertain(reason)) => Classification::Uncertain(reason),
-        Err(_) => Classification::Uncertain(UncertaintyReason::Unsupported),
+        Err(error) => projection_failure(error),
     }
 }
 
@@ -2916,18 +2917,18 @@ pub(super) fn exact_selected_circle_pair_tangent_cross_and_dot_by_chords(
         Ok(Classification::Decided(Some(chord))) => chord,
         Ok(Classification::Decided(None)) => return Classification::Decided(None),
         Ok(Classification::Uncertain(reason)) => return Classification::Uncertain(reason),
-        Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
+        Err(error) => return projection_failure(error),
     };
     let second = match second.endpoint_tangent_chord(second_start, policy) {
         Ok(Classification::Decided(Some(chord))) => chord,
         Ok(Classification::Decided(None)) => return Classification::Decided(None),
         Ok(Classification::Uncertain(reason)) => return Classification::Uncertain(reason),
-        Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
+        Err(error) => return projection_failure(error),
     };
     let cross = match first.tangent_cross_sign(&second, policy) {
         Ok(Classification::Decided(cross)) => cross,
         Ok(Classification::Uncertain(reason)) => return Classification::Uncertain(reason),
-        Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
+        Err(error) => return projection_failure(error),
     };
     if cross != RealSign::Zero {
         return Classification::Decided(Some((cross, None)));
@@ -2935,7 +2936,7 @@ pub(super) fn exact_selected_circle_pair_tangent_cross_and_dot_by_chords(
     match first.tangent_dot_sign(&second, policy) {
         Ok(Classification::Decided(dot)) => Classification::Decided(Some((cross, Some(dot)))),
         Ok(Classification::Uncertain(reason)) => Classification::Uncertain(reason),
-        Err(_) => Classification::Uncertain(UncertaintyReason::Unsupported),
+        Err(error) => projection_failure(error),
     }
 }
 
@@ -2965,7 +2966,7 @@ pub(super) fn exact_current_selected_circle_pair_tangent_cross_and_dot(
         }
         Ok(Classification::Decided(None)) => {}
         Ok(Classification::Uncertain(reason)) => return Classification::Uncertain(reason),
-        Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
+        Err(error) => return projection_failure(error),
     }
     match exact_selected_circle_pair_tangent_cross_and_dot_by_chords(
         first,
@@ -3010,7 +3011,8 @@ pub(super) fn exact_offset_tangent_relation_is_opposite(
 /// Use stored tangency, represented radial rotations and family-specific
 /// chord or selected-parameter evidence. Swapping arguments negates
 /// the cross. Parallelism alone does not distinguish a reversal.
-/// A refusal while matching retained contact evidence blocks the turn.
+/// Work and storage refusals block the turn even when returned as errors
+/// during projection of a chord, circular endpoint or parallel tangent.
 pub(super) fn curve_tangent_cross_sign(
     first: &CurveTangent2,
     second: &CurveTangent2,
@@ -3122,12 +3124,12 @@ pub(super) fn curve_tangent_cross_sign(
             if let Some(sign) = first.tangent_cross_sign_with_shared_endpoint(second, policy) {
                 return match sign {
                     Ok(sign) => sign,
-                    Err(_) => Classification::Uncertain(UncertaintyReason::Unsupported),
+                    Err(error) => projection_failure(error),
                 };
             }
             match first.tangent_cross_sign(second, policy) {
                 Ok(sign) => sign,
-                Err(_) => Classification::Uncertain(UncertaintyReason::Unsupported),
+                Err(error) => projection_failure(error),
             }
         }
         (
@@ -3166,13 +3168,13 @@ pub(super) fn curve_tangent_cross_sign(
         (CurveTangent2::AlgebraicChord(first), CurveTangent2::RepresentedDirection(second)) => {
             match first.tangent_cross_vector_sign(second, policy) {
                 Ok(sign) => sign,
-                Err(_) => Classification::Uncertain(UncertaintyReason::Unsupported),
+                Err(error) => projection_failure(error),
             }
         }
         (CurveTangent2::RepresentedDirection(first), CurveTangent2::AlgebraicChord(second)) => {
             match second.tangent_cross_vector_sign(first, policy) {
                 Ok(sign) => sign.map(exact_sign_reverse),
-                Err(_) => Classification::Uncertain(UncertaintyReason::Unsupported),
+                Err(error) => projection_failure(error),
             }
         }
         (
@@ -3233,7 +3235,7 @@ pub(super) fn curve_tangent_cross_sign(
             );
             match fragment.endpoint_tangent_cross_vector(*at_start, second, policy) {
                 Ok(cross) => cross,
-                Err(_) => Classification::Uncertain(UncertaintyReason::Unsupported),
+                Err(error) => projection_failure(error),
             }
         }
         (
@@ -3250,7 +3252,7 @@ pub(super) fn curve_tangent_cross_sign(
             );
             match fragment.endpoint_tangent_cross_vector(*at_start, first, policy) {
                 Ok(cross) => cross.map(exact_sign_reverse),
-                Err(_) => Classification::Uncertain(UncertaintyReason::Unsupported),
+                Err(error) => projection_failure(error),
             }
         }
         (
@@ -3348,7 +3350,7 @@ pub(super) fn curve_tangent_cross_sign(
                 }
                 Classification::Uncertain(_) => fragment
                     .endpoint_tangent_cross_vector(*at_start, second, policy)
-                    .unwrap_or(Classification::Uncertain(UncertaintyReason::Unsupported)),
+                    .unwrap_or_else(projection_failure),
             }
         }
         (
@@ -3377,7 +3379,7 @@ pub(super) fn curve_tangent_cross_sign(
                 Classification::Uncertain(_) => fragment
                     .endpoint_tangent_cross_vector(*at_start, first, policy)
                     .map(|cross| cross.map(exact_sign_reverse))
-                    .unwrap_or(Classification::Uncertain(UncertaintyReason::Unsupported)),
+                    .unwrap_or_else(projection_failure),
             }
         }
         (
@@ -3405,7 +3407,7 @@ pub(super) fn curve_tangent_cross_sign(
                 }
                 Classification::Uncertain(_) => fragment
                     .endpoint_tangent_cross_algebraic_chord(*at_start, second, true, policy)
-                    .unwrap_or(Classification::Uncertain(UncertaintyReason::Unsupported)),
+                    .unwrap_or_else(projection_failure),
             }
         }
         (
@@ -3434,7 +3436,7 @@ pub(super) fn curve_tangent_cross_sign(
                 Classification::Uncertain(_) => fragment
                     .endpoint_tangent_cross_algebraic_chord(*at_start, first, true, policy)
                     .map(|cross| cross.map(exact_sign_reverse))
-                    .unwrap_or(Classification::Uncertain(UncertaintyReason::Unsupported)),
+                    .unwrap_or_else(projection_failure),
             }
         }
         (
@@ -3459,7 +3461,7 @@ pub(super) fn curve_tangent_cross_sign(
                     true,
                     policy,
                 )
-                .unwrap_or(Classification::Uncertain(UncertaintyReason::Unsupported))
+                .unwrap_or_else(projection_failure)
         }
         (
             CurveTangent2::AlgebraicChord(first),
@@ -3484,7 +3486,7 @@ pub(super) fn curve_tangent_cross_sign(
                     policy,
                 )
                 .map(|cross| cross.map(exact_sign_reverse))
-                .unwrap_or(Classification::Uncertain(UncertaintyReason::Unsupported))
+                .unwrap_or_else(projection_failure)
         }
         (
             CurveTangent2::SelectedCircularEndpoint {
@@ -3749,7 +3751,7 @@ pub(super) fn curve_tangents_are_opposite(
                     Classification::Uncertain(UncertaintyReason::Boundary)
                 }
                 Ok(Classification::Uncertain(reason)) => Classification::Uncertain(reason),
-                Err(_) => Classification::Uncertain(UncertaintyReason::Unsupported),
+                Err(error) => projection_failure(error),
             }
         }
         (
@@ -3793,7 +3795,7 @@ pub(super) fn curve_tangents_are_opposite(
                     Classification::Uncertain(UncertaintyReason::Boundary)
                 }
                 Ok(Classification::Uncertain(reason)) => Classification::Uncertain(reason),
-                Err(_) => Classification::Uncertain(UncertaintyReason::Unsupported),
+                Err(error) => projection_failure(error),
             }
         }
         (
@@ -3913,7 +3915,7 @@ pub(super) fn curve_tangents_are_opposite(
                     Classification::Uncertain(UncertaintyReason::Boundary)
                 }
                 Ok(Classification::Uncertain(reason)) => Classification::Uncertain(reason),
-                Err(_) => Classification::Uncertain(UncertaintyReason::Unsupported),
+                Err(error) => projection_failure(error),
             }
         }
         (
@@ -3944,7 +3946,7 @@ pub(super) fn curve_tangents_are_opposite(
                     Classification::Uncertain(UncertaintyReason::Boundary)
                 }
                 Ok(Classification::Uncertain(reason)) => Classification::Uncertain(reason),
-                Err(_) => Classification::Uncertain(UncertaintyReason::Unsupported),
+                Err(error) => projection_failure(error),
             }
         }
         (

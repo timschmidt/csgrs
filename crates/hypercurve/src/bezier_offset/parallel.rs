@@ -5865,27 +5865,31 @@ impl BezierParallel2 {
     /// regularity is essential: a cusp can reverse the tangent even when this
     /// polynomial never changes sign. An inconclusive hull is not a rejection
     /// of the curve; the caller must use its general arrangement path.
+    /// Refusal during range selection or sign evaluation blocks the offset.
     pub(crate) fn certifies_nonnegative_turn(
         &self,
         range: &CurveParameterRange2,
         reversed: bool,
         policy: &CurveContext,
     ) -> CurveResult<bool> {
-        policy.bounded_exact_predicate_pass(|| {
+        use crate::policy::{optional_coordinate_proof, require_projection};
+
+        crate::policy::check_curve_work()?;
+        let certified = policy.bounded_exact_predicate_pass(|| -> CurveResult<bool> {
             let unit = CurveParameterRange2::unit();
-            let native = matches!(
+            let native = require_projection(optional_coordinate_proof(
                 CurveParameterDomain2::new(&unit, None).contains_finite_range(range, policy),
-                Ok(Classification::Decided(true))
-            );
+            ))? == Some(true);
             // Preserve the cheap whole-unit proof when it covers this range.
             // Otherwise an outward finite envelope is only a sufficient sign
             // certificate; it never replaces the retained endpoint authority.
             let envelope = if native { &unit } else { range };
-            let (_, [lower, upper]) =
-                match CurveParameterDomain2::new(envelope, None).finite_envelope(policy) {
-                    Ok(Classification::Decided(envelope)) => envelope,
-                    Ok(Classification::Uncertain(_)) | Err(_) => return Ok(false),
-                };
+            let Some((_, [lower, upper])) = require_projection(optional_coordinate_proof(
+                CurveParameterDomain2::new(envelope, None).finite_envelope(policy),
+            ))?
+            else {
+                return Ok(false);
+            };
             let differential = self.differential()?;
             let curvature = polynomial_trim_structural_zeros(polynomial_subtract(
                 &polynomial_multiply(&differential.tangent_x, &differential.tangent_derivative_y),
@@ -5932,7 +5936,8 @@ impl BezierParallel2 {
                 univariate_unit_interval_strict_bernstein_sign(&speed_squared, policy)?
                     == Some(RealSign::Positive),
             )
-        })
+        })?;
+        require_projection(Classification::Decided(certified))
     }
 
     /// Returns which strict side of its oriented tangent contains the local

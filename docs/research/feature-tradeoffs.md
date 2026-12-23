@@ -14,6 +14,35 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Offset tangent refusals (23 December 2026)
+
+**Keep.** The [offset checks](rustdoc-audit.md#offset-tangent-refusals-23-december-2026)
+cover a radius-two disk with round offsets of +1 and −1.
+On `d08e9df2f`, denying the 24, 144 or 432 bytes needed to promote
+a quadratic during erosion caused a panic. Each failure now blocks
+the offset and allows exact retry on the same disk. Neither those
+failures nor the two 1,856-byte span reservations imply a line.
+Refusal of a Bernstein row during dilation identifies the rational
+quadratic. Both builds still abort on the 72-byte shared allocation
+and on three 192-byte polynomial rows. Counts refer to this Linux
+x86-64 release build.
+
+Each successful offset retained the expected disk membership and
+radius through native SVG replay and a further dilation. SVG bytes,
+dispatch traces and allocation sequences matched the parent for each
+policy and distance. The heap columns give requested bytes for the
+first offset, including the peak above entry and net retained bytes.
+
+| Policy | Distance | Dispatch rows | Requests | Requested | Peak | Retained |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Strict | +1 | 43 | 846 | 87,164 | 19,258 | 16,600 |
+| Approximate 512 | +1 | 43 | 846 | 87,164 | 19,258 | 16,600 |
+| Strict | −1 | 145 | 20,253 | 1,953,896 | 228,480 | 83,864 |
+| Approximate 512 | −1 | 140 | 20,640 | 1,988,664 | 215,720 | 84,368 |
+
+The development client’s text, data and BSS total rose by four bytes
+to 19,010,248. No shipped size or timing claim follows from this probe.
+
 ### Tangent proof storage (23 December 2026)
 
 **Keep recoverable tangent and curvature proofs.** In the

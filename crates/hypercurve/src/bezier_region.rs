@@ -2194,6 +2194,27 @@ fn retained_subcurve_parallel(
     }
 }
 
+/// A left turn or straight continuation preserves the convex dilation
+/// shortcut. A reversal, right turn or unresolved direction requires the
+/// arrangement. A refused proof stops dilation before either route.
+fn join_certifies_nonnegative_turn(
+    previous: &CurveTangent2,
+    next: &CurveTangent2,
+    policy: &CurveContext,
+) -> Classification<bool> {
+    use crate::policy::optional_predicate;
+    match decided!(optional_predicate(curve_tangent_cross_sign(
+        previous, next, policy
+    ))) {
+        Some(RealSign::Positive) => Classification::Decided(true),
+        Some(RealSign::Zero) => {
+            optional_predicate(curve_tangents_are_opposite(previous, next, policy))
+                .map(|opposite| opposite == Some(false))
+        }
+        Some(RealSign::Negative) | None => Classification::Decided(false),
+    }
+}
+
 /// A normalized boundary can still be concave between its junctions. The
 /// convex-offset shortcut needs a certificate for every intervening carrier,
 /// in addition to the endpoint turn checks made during span assembly.
@@ -2351,10 +2372,10 @@ fn arrange_unordered_native_segments_raw(
     raw.finish_construction(policy)
 }
 
-/// Attribute a native region edit failure to the requested operation with line-family
-/// context.
+/// Attach the requested operation to a region edit. Preserve a support
+/// identified by the cause and leave region-wide failures unattributed.
 fn curve_region_edit_error(operation: CurveOperation2, cause: CurveError) -> ExactCurveError {
-    ExactCurveError::invalid(operation, CurveFamily2::Line, cause)
+    ExactCurveError::invalid_unattributed(operation, cause)
 }
 
 /// A selected circular contact and the incident source data required to reconstruct and
@@ -4934,7 +4955,11 @@ impl CurveRegion2 {
     /// radii can select a minor round join even without a tangent at the
     /// center. Missing tangent or selection evidence can still block other
     /// corners. Unsupported constructions and undecided predicates return
-    /// typed errors. No display approximation supplies boundary geometry.
+    /// typed errors. Refused work or storage during tangent comparison
+    /// blocks the offset, including when testing a convexity shortcut.
+    /// A failed curvature proof identifies its retained support. Options
+    /// and region-wide failures can have no family. No display approximation
+    /// supplies boundary geometry.
     pub fn offset(
         &self,
         distance: Real,
@@ -4951,15 +4976,11 @@ impl CurveRegion2 {
         corner_style: &OffsetCornerStyle2,
         policy: &CurveContext,
     ) -> ExactCurveResult<CurveOutcome<Self>> {
-        resolve_curve_operation(CurveOperation2::Offset, None, policy, |attempt| match self
-            .offset_raw(distance.clone(), corner_style, attempt)?
-        {
-            Classification::Decided(region) => Ok(region),
-            Classification::Uncertain(reason) => Err(ExactCurveError::blocked(
+        resolve_curve_operation(CurveOperation2::Offset, None, policy, |attempt| {
+            ExactCurveError::decided(
                 CurveOperation2::Offset,
-                CurveFamily2::Line,
-                reason,
-            )),
+                self.offset_raw(distance.clone(), corner_style, attempt)?,
+            )
         })
     }
 
@@ -5114,9 +5135,13 @@ impl CurveRegion2 {
         for (loop_index, boundary_loop) in self.data.boundary_loops.iter().enumerate() {
             if certified_convex_filled_left_dilation {
                 for fragment in boundary_loop.fragments() {
-                    if !fragment_certifies_nonnegative_turn(fragment, policy)
-                        .map_err(|cause| curve_region_edit_error(CurveOperation2::Offset, cause))?
-                    {
+                    if !fragment_certifies_nonnegative_turn(fragment, policy).map_err(|cause| {
+                        ExactCurveError::invalid(
+                            CurveOperation2::Offset,
+                            CurveSupport2::from_fragment(fragment).family(),
+                            cause,
+                        )
+                    })? {
                         certified_convex_filled_left_dilation = false;
                         break;
                     }
@@ -5157,21 +5182,12 @@ impl CurveRegion2 {
                         certified_convex_filled_left_dilation = false;
                         break;
                     };
-                    match curve_tangent_cross_sign(previous_tangent, next_tangent, policy) {
-                        Classification::Decided(RealSign::Positive) => {}
-                        Classification::Decided(RealSign::Zero) => {
-                            if curve_tangents_are_opposite(previous_tangent, next_tangent, policy)
-                                != Classification::Decided(false)
-                            {
-                                certified_convex_filled_left_dilation = false;
-                                break;
-                            }
-                        }
-                        Classification::Decided(RealSign::Negative)
-                        | Classification::Uncertain(_) => {
-                            certified_convex_filled_left_dilation = false;
-                            break;
-                        }
+                    if !decided!(
+                        join_certifies_nonnegative_turn(previous_tangent, next_tangent, policy),
+                        Ok
+                    ) {
+                        certified_convex_filled_left_dilation = false;
+                        break;
                     }
                 }
             }
@@ -5439,24 +5455,23 @@ impl CurveRegion2 {
                     })
                 };
                 let is_corner = |previous: &ExactOffsetSpan2, next: &ExactOffsetSpan2| {
-                    spans.len() > 1
-                        && !(straight(previous) && straight(next))
-                        && previous
-                            .end_tangent
-                            .as_ref()
-                            .zip(next.start_tangent.as_ref())
-                            .is_some_and(|(previous, next)| {
-                                matches!(
-                                    curve_tangent_cross_sign(previous, next, policy),
-                                    Classification::Decided(
-                                        RealSign::Positive | RealSign::Negative
-                                    )
-                                )
-                            })
+                    if spans.len() <= 1 || (straight(previous) && straight(next)) {
+                        return Classification::Decided(false);
+                    }
+                    let Some((a, b)) = previous
+                        .end_tangent
+                        .as_ref()
+                        .zip(next.start_tangent.as_ref())
+                    else {
+                        return Classification::Decided(false);
+                    };
+                    crate::policy::optional_predicate(curve_tangent_cross_sign(a, b, policy))
+                        .map(|sign| matches!(sign, Some(RealSign::Positive | RealSign::Negative)))
                 };
-                let start_vertex = is_corner(&spans[previous_index], &spans[span_index])
-                    .then_some(&spans[previous_index].source_end);
-                let end_vertex = is_corner(&spans[span_index], &spans[next_index])
+                let start_vertex =
+                    decided!(is_corner(&spans[previous_index], &spans[span_index]), Ok)
+                        .then_some(&spans[previous_index].source_end);
+                let end_vertex = decided!(is_corner(&spans[span_index], &spans[next_index]), Ok)
                     .then_some(&spans[span_index].source_end);
                 let band = decided!(
                     exact_offset_span_band_loop(

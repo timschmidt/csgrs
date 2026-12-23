@@ -5360,7 +5360,7 @@ fn rational_bezier_point_bounds_refined(
 
 /// Enclose the two affine coordinates by interval division. A weight
 /// box containing zero prevents a bound even when the selected point
-/// itself is finite.
+/// itself is finite. Refusal to expand a homogeneous row blocks the bound.
 fn rational_bezier_point_bounds_over_interval(
     curve: &RationalBezier2,
     parameter: &RealInterval,
@@ -5368,7 +5368,7 @@ fn rational_bezier_point_bounds_over_interval(
     decided!(crate::policy::decided_after_work(()));
     let source = match curve.homogeneous_power_basis() {
         Ok(source) => source,
-        Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
+        Err(error) => return crate::policy::projection_failure(error),
     };
     let evaluate = |polynomial: &[Real]| RealInterval::evaluate_power_basis(polynomial, parameter);
     let (Some(x), Some(y), Some(weight)) = (
@@ -5409,7 +5409,8 @@ fn analytic_parallel_point_bounds_over_interval(
 /// Enclose the source, add signed normal and tangent offsets, then
 /// translate. Use the supplied tangent polynomials in place of the
 /// source derivative for a retained one-sided frame. An unresolved
-/// weight or speed division leaves the bound undecided.
+/// weight or speed division leaves the bound undecided. Propagate
+/// resource failures while expanding the source or its differential.
 fn analytic_parallel_point_bounds_over_interval_with_tangent(
     parallel: &BezierParallel2,
     parameter: &RealInterval,
@@ -5422,7 +5423,7 @@ fn analytic_parallel_point_bounds_over_interval_with_tangent(
     let evaluate = |polynomial: &[Real]| RealInterval::evaluate_power_basis(polynomial, parameter);
     let source = match parallel.source_power_basis() {
         Ok(source) => source,
-        Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
+        Err(error) => return crate::policy::projection_failure(error),
     };
     let (Some(mut point_x), Some(mut point_y)) =
         (evaluate(source.x_numerator), evaluate(source.y_numerator))
@@ -5450,7 +5451,7 @@ fn analytic_parallel_point_bounds_over_interval_with_tangent(
             None => {
                 differential = match parallel.differential() {
                     Ok(differential) => differential,
-                    Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
+                    Err(error) => return crate::policy::projection_failure(error),
                 };
                 (&differential.tangent_x[..], &differential.tangent_y[..])
             }
@@ -10591,7 +10592,8 @@ fn recursive_line_parameter_at_incident_point(
 /// Select a monotone component for two distinct endpoints. Rounded
 /// midpoints schedule the axes only. Strict box separation or a
 /// coordinate comparison must establish traversal. Return uncertainty
-/// when neither component supplies an order.
+/// when neither component supplies an order. A work or storage refusal
+/// stops axis selection even in the initial scheduling pass.
 fn algebraic_chord_parameter_axis(
     start: &CurvePoint2,
     end: &CurvePoint2,
@@ -10599,10 +10601,13 @@ fn algebraic_chord_parameter_axis(
 ) -> CurveResult<Classification<BezierAlgebraicChordParameterAxis2>> {
     let mut uncertainty = None;
     let mut axes = [Axis2::X, Axis2::Y];
-    if let (Classification::Decided(start), Classification::Decided(end)) = (
-        algebraic_chord_endpoint_bounds_refined(start, 0, policy),
-        algebraic_chord_endpoint_bounds_refined(end, 0, policy),
-    ) {
+    let bounds = |steps| {
+        crate::policy::optional_predicate(
+            algebraic_chord_endpoint_bounds_refined(start, steps, policy)
+                .zip(algebraic_chord_endpoint_bounds_refined(end, steps, policy)),
+        )
+    };
+    if let Some((start, end)) = decided!(bounds(0), Ok) {
         let midpoint = |bounds: &Aabb2, axis| {
             let (lower, upper) = match axis {
                 Axis2::X => (bounds.min().x(), bounds.max().x()),
@@ -10627,10 +10632,7 @@ fn algebraic_chord_parameter_axis(
     // a large compositum even though the other component is already separated
     // in the two carriers' native interval fields.
     for refinement_steps in [0, 2, 4, 8, 16, 32, 64] {
-        let (Classification::Decided(start_bounds), Classification::Decided(end_bounds)) = (
-            algebraic_chord_endpoint_bounds_refined(start, refinement_steps, policy),
-            algebraic_chord_endpoint_bounds_refined(end, refinement_steps, policy),
-        ) else {
+        let Some((start_bounds, end_bounds)) = decided!(bounds(refinement_steps), Ok) else {
             continue;
         };
         for axis in axes {
@@ -10672,6 +10674,9 @@ fn algebraic_chord_parameter_axis(
                 ));
             }
             Classification::Decided(std::cmp::Ordering::Equal) => {}
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Ok(Classification::Uncertain(reason));
+            }
             Classification::Uncertain(reason) => {
                 uncertainty.get_or_insert(reason);
             }

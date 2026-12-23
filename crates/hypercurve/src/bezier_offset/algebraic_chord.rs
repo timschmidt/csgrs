@@ -300,6 +300,9 @@ impl BezierAlgebraicChord2 {
         } else {
             match algebraic_chord_parameter_axis(&start, &end, policy)? {
                 Classification::Decided(axis) => axis,
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Ok(Classification::Uncertain(reason));
+                }
                 Classification::Uncertain(reason) => {
                     return Ok(Classification::Uncertain(match equality {
                         Classification::Decided(false) => reason,

@@ -946,7 +946,8 @@ impl BezierAlgebraicChord2 {
     /// chord tangents. Offset corner construction is the consumer: its source
     /// loop has already certified endpoint connectivity, while the general
     /// chord-pair kernel deliberately keeps its established four-endpoint
-    /// dispatch for unrelated Boolean pairs.
+    /// dispatch for unrelated Boolean pairs. A failed diagonal projection
+    /// may fall back to oriented area only after an ordinary geometric decline.
     pub(crate) fn tangent_cross_sign_with_shared_endpoint(
         &self,
         other: &Self,
@@ -1095,7 +1096,13 @@ impl BezierAlgebraicChord2 {
                 Ok(Classification::Uncertain(reason)) if reason.is_resource_failure() => {
                     return Ok(Classification::Uncertain(reason));
                 }
-                Ok(Classification::Uncertain(_)) | Err(_) => {}
+                Ok(Classification::Uncertain(_)) => {}
+                Err(error) => {
+                    let failure = crate::policy::projection_failure(error);
+                    if failure.is_resource_failure() {
+                        return Ok(failure);
+                    }
+                }
             }
             let other_point = second_points[1 - second_index];
             let side = decided!(self.represented_oriented_side(other_point, policy)?, Ok);
