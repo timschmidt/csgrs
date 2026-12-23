@@ -21,12 +21,10 @@ pub(super) fn pullback(
         .ok_or_else(|| blocked(UncertaintyReason::Unsupported))?;
     if let CurvePointData2::Polynomial(point) = &form.source().0 {
         let [a, b, c] = form.coefficients();
-        let source = point
-            .source_query(
-                &BivariatePolynomial::new(vec![vec![c.clone(), b.clone()], vec![a.clone()]]),
-                &BivariatePolynomial::new(vec![vec![Real::one()]]),
-            )
-            .ok_or_else(|| blocked(UncertaintyReason::Unsupported))?;
+        let source = decided(point.source_query(
+            &BivariatePolynomial::new(vec![vec![c.clone(), b.clone()], vec![a.clone()]]),
+            &BivariatePolynomial::new(vec![vec![Real::one()]]),
+        ))?;
         let CurvePointDefinition2::PolynomialFiber { parameter, .. } =
             source.source.definition()?
         else {

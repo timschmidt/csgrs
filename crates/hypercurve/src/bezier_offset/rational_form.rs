@@ -30,6 +30,30 @@ impl PointFormSource2 {
             denominator,
         }
     }
+
+    /// Test identity first, then structural equality. A negative result
+    /// merely requires alignment and says nothing about geometric equality.
+    pub(crate) fn same_source(&self, other: &Self) -> bool {
+        self.source.shares_storage(&other.source) || self.source == other.source
+    }
+
+    /// Preserve the exact query and its point selection for another owner.
+    pub(crate) fn checked_copy(&self) -> Classification<Self> {
+        Self::copy_from(&self.source, &self.numerator, &self.denominator)
+    }
+
+    /// Retain both borrowed grids unchanged or propagate a refused row or grid.
+    fn copy_from(
+        source: &CurvePoint2,
+        numerator: &BivariatePolynomial,
+        denominator: &BivariatePolynomial,
+    ) -> Classification<Self> {
+        Classification::Decided(Self::new(
+            source.clone(),
+            decided!(crate::storage::copy_bivariate(numerator)),
+            decided!(crate::storage::copy_bivariate(denominator)),
+        ))
+    }
 }
 
 /// Similarities and represented procedural displacements can transport a
@@ -88,35 +112,41 @@ pub(crate) fn point_retains_joint_field(point: &CurvePoint2) -> bool {
 /// caller keeps the original immutable inputs and denominator guards; these
 /// pulled-back forms are temporary predicate views, not replacement points.
 pub(crate) fn common_point_form_sources(
-    mut first: PointFormSource2,
-    mut second: PointFormSource2,
+    first: PointFormSource2,
+    second: PointFormSource2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<[PointFormSource2; 2]>> {
-    if first.source.shares_storage(&second.source) || first.source == second.source {
+    if first.same_source(&second) {
         return Ok(Classification::Decided([first, second]));
     }
-    let original = [first.clone(), second.clone()];
-    // Both pullbacks share one sign scope, so a guard common to the two
-    // operands' ancestors is proved once.
+    align_distinct_form_sources([first, second], policy)
+}
+
+/// Pull structurally distinct sources back in one sign scope. Keep the
+/// originals for the joint-field fallback without cloning either grid.
+pub(crate) fn align_distinct_form_sources(
+    original: [PointFormSource2; 2],
+    policy: &CurveContext,
+) -> CurveResult<Classification<[PointFormSource2; 2]>> {
     let mut scope = PointSignScope::new(policy);
-    for form in [&mut first, &mut second] {
-        *form = decided!(
-            scope.form_source(&form.source, &form.numerator, &form.denominator)?,
+    let mut pull = |input: &PointFormSource2| -> CurveResult<Classification<PointFormSource2>> {
+        let mut form = decided!(
+            scope.form_source(&input.source, &input.numerator, &input.denominator)?,
             Ok
         );
         if let Some(point) = form.source.coordinates() {
-            form.numerator = BivariatePolynomial::new(vec![vec![bivariate_evaluate_exact(
-                &form.numerator,
-                point.x(),
-                point.y(),
-            )]]);
-            form.denominator = BivariatePolynomial::new(vec![vec![bivariate_evaluate_exact(
-                &form.denominator,
-                point.x(),
-                point.y(),
-            )]]);
+            let evaluate = |grid: &BivariatePolynomial| {
+                let value = bivariate_evaluate_exact(grid, point.x(), point.y());
+                let row = decided!(crate::storage::singleton(value));
+                crate::storage::singleton(row).map(BivariatePolynomial::new)
+            };
+            form.numerator = decided!(evaluate(&form.numerator), Ok);
+            form.denominator = decided!(evaluate(&form.denominator), Ok);
         }
-    }
+        Ok(Classification::Decided(form))
+    };
+    let mut first = decided!(pull(&original[0])?, Ok);
+    let mut second = decided!(pull(&original[1])?, Ok);
     let constant = |polynomial: &BivariatePolynomial| {
         polynomial.coefficients.iter().enumerate().all(|(i, row)| {
             row.iter()
@@ -129,7 +159,7 @@ pub(crate) fn common_point_form_sources(
     } else if constant(&second.numerator) && constant(&second.denominator) {
         second.source = first.source.clone();
     }
-    if first.source.shares_storage(&second.source) || first.source == second.source {
+    if first.same_source(&second) {
         return Ok(Classification::Decided([first, second]));
     }
     // Equality is only an alignment shortcut here. Query-pair coordinates
@@ -147,14 +177,10 @@ pub(crate) fn common_point_form_sources(
     if same_point == Some(Classification::Decided(true)) {
         return Ok(Classification::Decided([first, second]));
     }
-    if same_point
-        == Some(Classification::Uncertain(
-            UncertaintyReason::BudgetExhausted,
-        ))
+    if let Some(Classification::Uncertain(reason)) = same_point
+        && reason.is_resource_failure()
     {
-        return Ok(Classification::Uncertain(
-            UncertaintyReason::BudgetExhausted,
-        ));
+        return Ok(Classification::Uncertain(reason));
     }
     match crate::polynomial_point::PolynomialPoint2::from_queries(original, policy)? {
         Classification::Decided(source) => {
@@ -663,14 +689,13 @@ pub(super) fn common_point_oriented_side(
     // Preserve the original native field, including shared radicals and
     // compact scalar witnesses, before forming new query-pair coordinates.
     // General polynomial fields still use the source-bound fallback below.
-    match recursive_projective_point_evidence_oriented_side(start, end, point, false, policy)? {
-        Classification::Decided(Some(side)) => return Ok(Classification::Decided(side)),
-        Classification::Uncertain(UncertaintyReason::BudgetExhausted) => {
-            return Ok(Classification::Uncertain(
-                UncertaintyReason::BudgetExhausted,
-            ));
-        }
-        Classification::Decided(None) | Classification::Uncertain(_) => {}
+    if let Some(side) = decided!(
+        crate::policy::optional_specialization(recursive_projective_point_evidence_oriented_side(
+            start, end, point, false, policy
+        )?),
+        Ok
+    ) {
+        return Ok(Classification::Decided(side));
     }
     let [ux, uy] = decided!(common_point_displacement(end, start, policy)?, Ok);
     let [vx, vy] = decided!(common_point_displacement(point, start, policy)?, Ok);
@@ -836,12 +861,7 @@ impl PointSignScope<'_> {
                 };
                 self.form_source(&image.source, &numerator, &denominator)
             }
-            CurvePointData2::Polynomial(point) => {
-                Ok(match point.source_query(numerator, denominator) {
-                    Some(query) => Classification::Decided(query),
-                    None => Classification::Uncertain(UncertaintyReason::Unsupported),
-                })
-            }
+            CurvePointData2::Polynomial(point) => Ok(point.source_query(numerator, denominator)),
             CurvePointData2::Algebraic(image) => {
                 image.rational_query_source(numerator, denominator, policy)
             }
@@ -885,18 +905,17 @@ impl PointSignScope<'_> {
                 )
             }
             CurvePointData2::AlgebraicCuspChordDerived(point) => {
-                match derived_circle_point_form(point, numerator, denominator, policy)? {
-                    Classification::Decided(Some(form)) => Ok(Classification::Decided(form)),
-                    Classification::Uncertain(UncertaintyReason::BudgetExhausted) => Ok(
-                        Classification::Uncertain(UncertaintyReason::BudgetExhausted),
-                    ),
-                    Classification::Decided(None) | Classification::Uncertain(_) => {
-                        Ok(Classification::Decided(PointFormSource2::new(
-                            source.clone(),
-                            numerator.clone(),
-                            denominator.clone(),
-                        )))
-                    }
+                match decided!(
+                    crate::policy::optional_specialization(derived_circle_point_form(
+                        point,
+                        numerator,
+                        denominator,
+                        policy
+                    )?),
+                    Ok
+                ) {
+                    Some(form) => Ok(Classification::Decided(form)),
+                    None => Ok(PointFormSource2::copy_from(source, numerator, denominator)),
                 }
             }
             CurvePointData2::Endpoint(endpoint) => match endpoint.resolve(policy)? {
@@ -908,11 +927,7 @@ impl PointSignScope<'_> {
                 }
                 Classification::Uncertain(reason) => Ok(Classification::Uncertain(reason)),
             },
-            _ => Ok(Classification::Decided(PointFormSource2::new(
-                source.clone(),
-                numerator.clone(),
-                denominator.clone(),
-            ))),
+            _ => Ok(PointFormSource2::copy_from(source, numerator, denominator)),
         }
     }
 }
@@ -945,6 +960,21 @@ fn point_polynomial_sign(
     policy: &CurveContext,
 ) -> CurveResult<Classification<RealSign>> {
     PointSignScope::new(policy).polynomial_sign(source, polynomial)
+}
+
+/// A declined recursive chord-pair proof can use the selected field. Keep
+/// the earlier reason if that representation cannot answer the query.
+fn selected_after_recursive<T>(
+    recursive: Classification<T>,
+    selected: impl FnOnce() -> CurveResult<Classification<T>>,
+) -> CurveResult<Classification<T>> {
+    if recursive.is_decided() || recursive.is_resource_failure() {
+        return Ok(recursive);
+    }
+    match selected()? {
+        Classification::Uncertain(UncertaintyReason::Unsupported) => Ok(recursive),
+        result => Ok(result),
+    }
 }
 
 /// Successful signs belong to one query and one policy. Owned immutable points
@@ -1030,8 +1060,11 @@ impl<'a> PointSignScope<'a> {
         if self.memoize
             && let Classification::Decided(sign) = &result
         {
-            self.decided
-                .push((source.clone(), polynomial.clone(), *sign));
+            let key = decided!(crate::storage::copy_bivariate(polynomial), Ok);
+            decided!(
+                crate::storage::push(&mut self.decided, (source.clone(), key, *sign)),
+                Ok
+            );
         }
         Ok(result)
     }
@@ -1083,26 +1116,14 @@ impl<'a> PointSignScope<'a> {
                     }
                     Classification::Uncertain(reason) => Classification::Uncertain(reason),
                 };
-                if !matches!(recursive, Classification::Uncertain(reason) if reason != UncertaintyReason::BudgetExhausted)
-                {
-                    return Ok(recursive);
-                }
-                let selected = crate::selected_field::finish(|| {
-                    let values = point.selected_field_values(policy)?;
-                    crate::selected_field::decided(
-                        crate::selected_field::bivariate(polynomial, &values)?.sign(policy)?,
-                    )
-                })?;
-                Ok(
-                    if matches!(
-                        selected,
-                        Classification::Uncertain(UncertaintyReason::Unsupported)
-                    ) {
-                        recursive
-                    } else {
-                        selected
-                    },
-                )
+                selected_after_recursive(recursive, || {
+                    crate::selected_field::finish(|| {
+                        let values = point.selected_field_values(policy)?;
+                        crate::selected_field::decided(
+                            crate::selected_field::bivariate(polynomial, &values)?.sign(policy)?,
+                        )
+                    })
+                })
             }
             CurvePointData2::AlgebraicChordParallel(point) if point.uses_selected_field() => {
                 crate::selected_field::finish(|| {
@@ -1210,37 +1231,25 @@ impl PointSignScope<'_> {
                     sign,
                     policy,
                 )?;
-                if !matches!(recursive, Classification::Uncertain(reason) if reason != UncertaintyReason::BudgetExhausted)
-                {
-                    return Ok(recursive);
-                }
-                let selected = crate::selected_field::finish(|| {
-                    let value = crate::selected_field::query(
-                        [numerator, denominator],
-                        &point.selected_field_values(policy)?,
-                        policy,
-                    )?;
-                    let query = PointFormSource2::new(
-                        source.clone(),
-                        numerator.clone(),
-                        denominator.clone(),
-                    );
-                    Ok(CurveParameter2::from_polynomial_query(
-                        crate::selected_query_scalar::SelectedQueryScalar2::new(
-                            query, value, policy,
-                        )?,
-                    ))
-                })?;
-                Ok(
-                    if matches!(
-                        selected,
-                        Classification::Uncertain(UncertaintyReason::Unsupported)
-                    ) {
-                        recursive
-                    } else {
-                        selected
-                    },
-                )
+                selected_after_recursive(recursive, || {
+                    crate::selected_field::finish(|| {
+                        let value = crate::selected_field::query(
+                            [numerator, denominator],
+                            &point.selected_field_values(policy)?,
+                            policy,
+                        )?;
+                        let query = crate::selected_field::decided(PointFormSource2::copy_from(
+                            source,
+                            numerator,
+                            denominator,
+                        ))?;
+                        Ok(CurveParameter2::from_polynomial_query(
+                            crate::selected_query_scalar::SelectedQueryScalar2::new(
+                                query, value, policy,
+                            )?,
+                        ))
+                    })
+                })
             }
             CurvePointData2::AlgebraicChordParallel(point) if point.uses_selected_field() => {
                 crate::selected_field::finish(|| {
@@ -1249,11 +1258,11 @@ impl PointSignScope<'_> {
                         &point.selected_field_values(policy)?,
                         policy,
                     )?;
-                    let query = PointFormSource2::new(
-                        source.clone(),
-                        numerator.clone(),
-                        denominator.clone(),
-                    );
+                    let query = crate::selected_field::decided(PointFormSource2::copy_from(
+                        source,
+                        numerator,
+                        denominator,
+                    ))?;
                     Ok(CurveParameter2::from_polynomial_query(
                         crate::selected_query_scalar::SelectedQueryScalar2::new(
                             query, value, policy,
@@ -1369,4 +1378,66 @@ pub(super) fn recursive_rational_value(
                 },
             ),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    //! A query-local proof needs a complete key and a slot before it can be reused.
+    use super::*;
+    use crate::test_support::{bivariate, point};
+
+    /// A failed insertion must not turn the next lookup into a hit on a partial key.
+    #[test]
+    fn refused_sign_memo_does_not_publish_a_decision() {
+        let source = CurvePoint2::from(point(1, 2));
+        let polynomial = bivariate(&[&[-1, 0, 1], &[], &[1]]);
+        for (n, skip) in [(3, 0), (3, 1), (1, 1)] {
+            let mut scope = PointSignScope::new(&CurveContext::STRICT);
+            scope.memoize = true;
+            let result = crate::storage::with_refused_workspace(n, skip, || {
+                scope.polynomial_sign(&source, &polynomial)
+            });
+            assert_eq!(
+                result.unwrap(),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+            assert!(scope.decided.is_empty());
+            for _ in 0..2 {
+                assert_eq!(
+                    scope.polynomial_sign(&source, &polynomial).unwrap(),
+                    Classification::Decided(RealSign::Positive)
+                );
+                assert_eq!(scope.decided.len(), 1);
+                assert_eq!(scope.decided[0].1, polynomial);
+            }
+        }
+    }
+
+    /// Only ordinary declines can request another proof. A missing second
+    /// representation must not erase the original predicate uncertainty.
+    #[test]
+    fn chord_pair_fallback_stops_at_resource_failure() {
+        use Classification::{Decided, Uncertain};
+        use UncertaintyReason::{BudgetExhausted, Predicate, StorageUnavailable, Unsupported};
+        for terminal in [
+            Decided(true),
+            Uncertain(BudgetExhausted),
+            Uncertain(StorageUnavailable),
+        ] {
+            assert_eq!(
+                selected_after_recursive(terminal, || panic!("retried {terminal:?}")).unwrap(),
+                terminal
+            );
+        }
+        for (second, expected) in [
+            (Decided(false), Decided(false)),
+            (Uncertain(StorageUnavailable), Uncertain(StorageUnavailable)),
+            (Uncertain(Unsupported), Uncertain(Predicate)),
+        ] {
+            assert_eq!(
+                selected_after_recursive(Uncertain(Predicate), || Ok(second)).unwrap(),
+                expected
+            );
+        }
+    }
 }

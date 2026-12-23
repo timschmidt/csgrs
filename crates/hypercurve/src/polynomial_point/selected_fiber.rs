@@ -28,7 +28,7 @@ pub(super) fn coefficients(
     parameter: &CurveParameter2,
     policy: &CurveContext,
 ) -> field::Result<(Value, Vec<Value>)> {
-    let query = field::available(parameter.as_polynomial_query())?.query();
+    let query = field::decided(field::available(parameter.as_polynomial_query())?.checked_query())?;
     // Re-evaluate the original recipe, including its denominator. The stored
     // enclosure and a serialized singleton flag are not selection evidence.
     let x = crate::bezier_offset::selected_field_query(&query, policy)?;

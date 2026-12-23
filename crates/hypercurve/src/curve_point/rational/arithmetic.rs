@@ -51,10 +51,11 @@ impl CurvePointRationalForm2 {
 
     /// Scales a query without changing its original source or pole guard.
     pub fn scaled(&self, factor: &Real) -> ExactCurveResult<Self> {
-        let mut form = self.source.rational_form(
-            bivariate_scale(self.numerator.clone(), factor),
-            self.denominator.clone(),
-        )?;
+        let copy =
+            ExactCurveError::decided(CurveOperation2::Construction, self.recipe.checked_copy())?;
+        let mut form = copy
+            .source
+            .rational_form(bivariate_scale(copy.numerator, factor), copy.denominator)?;
         form.operands = self.operands.clone();
         Ok(form)
     }
@@ -63,23 +64,24 @@ impl CurvePointRationalForm2 {
     /// before attaching the two original operands. Division requires a checked nonzero divisor.
     fn combine(&self, other: &Self, operation: Operation) -> ExactCurveResult<Self> {
         let (source, numerator, denominator) = resolve(CurveOperation2::Construction, |policy| {
-            use crate::bezier_offset::{PointFormSource2, common_point_form_sources};
-            let [first, second] = decided!(
-                common_point_form_sources(
-                    PointFormSource2::new(
-                        self.source.clone(),
-                        self.numerator.clone(),
-                        self.denominator.clone(),
-                    ),
-                    PointFormSource2::new(
-                        other.source.clone(),
-                        other.numerator.clone(),
-                        other.denominator.clone(),
-                    ),
-                    policy,
-                )?,
-                Ok
-            );
+            // Aligned inputs are already immutable views of the right field.
+            // Only distinct sources require owned pullbacks.
+            let aligned;
+            let [first, second] = if self.recipe.same_source(&other.recipe) {
+                [&self.recipe, &other.recipe]
+            } else {
+                aligned = decided!(
+                    crate::bezier_offset::align_distinct_form_sources(
+                        [
+                            decided!(self.recipe.checked_copy(), Ok),
+                            decided!(other.recipe.checked_copy(), Ok)
+                        ],
+                        policy,
+                    )?,
+                    Ok
+                );
+                [&aligned[0], &aligned[1]]
+            };
             // Keeping one already shared denominator prevents finite sums
             // (including dot products) from multiplying its degree at every
             // addition. This is structural equality, not a guessed identity.
@@ -106,7 +108,7 @@ impl CurvePointRationalForm2 {
                 Operation::Divide => bivariate_multiply(&first.numerator, &second.denominator),
             };
             let denominator = if common_denominator {
-                first.denominator.clone()
+                decided!(copy_bivariate(&first.denominator), Ok)
             } else {
                 bivariate_multiply(
                     &first.denominator,
@@ -131,13 +133,23 @@ impl CurvePointRationalForm2 {
                     (numerator, denominator)
                 };
             Ok(Classification::Decided((
-                first.source,
+                first.source.clone(),
                 numerator,
                 denominator,
             )))
         })?;
         let mut result = source.rational_form(numerator, denominator)?;
-        result.operands = Some(std::sync::Arc::new([self.clone(), other.clone()]));
+        // Copy only the two roots. Each earlier history stays shared.
+        let retain = |form: &Self| -> ExactCurveResult<Self> {
+            Ok(Self {
+                recipe: ExactCurveError::decided(
+                    CurveOperation2::Construction,
+                    form.recipe.checked_copy(),
+                )?,
+                operands: form.operands.clone(),
+            })
+        };
+        result.operands = Some(std::sync::Arc::new([retain(self)?, retain(other)?]));
         Ok(result)
     }
 }

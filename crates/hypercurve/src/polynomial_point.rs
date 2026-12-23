@@ -145,9 +145,7 @@ impl PolynomialPoint2 {
             return fiber.predicate_sign(polynomial, policy);
         }
         let one = BivariatePolynomial::new(vec![vec![Real::one()]]);
-        let Some((numerator, denominator)) = self.pullback(polynomial, &one) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let (numerator, denominator) = decided!(self.pullback(polynomial, &one), Ok);
         let sign = decided!(fiber.predicate_sign(&denominator, policy)?, Ok);
         if sign == hyperreal::RealSign::Zero {
             return Err(CurveError::ZeroRationalPointDenominator);
@@ -181,9 +179,7 @@ impl PolynomialPoint2 {
                 .rational_image_in_retained_field(numerator, denominator, policy)?
                 .map(CurveParameter2::from_selected_fiber));
         }
-        let Some((numerator, denominator)) = self.pullback(numerator, denominator) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let (numerator, denominator) = decided!(self.pullback(numerator, denominator), Ok);
         Ok(fiber
             .rational_image_in_retained_field(&numerator, &denominator, policy)?
             .map(CurveParameter2::from_selected_fiber))
@@ -277,7 +273,9 @@ impl PolynomialPoint2 {
     }
 
     /// Pull a quotient back to the original coordinates, newest map first.
-    /// Return no form if a required substitution declines.
+    /// Borrow the initial grids until a map actually substitutes them. An
+    /// unsupported substitution and a refusal to retain unchanged grids
+    /// are distinct failures.
     ///
     /// At common degree zero every homogeneous factor has exponent zero.
     /// Older maps then leave both constant grids unchanged once composition
@@ -287,20 +285,33 @@ impl PolynomialPoint2 {
         &self,
         numerator: &BivariatePolynomial,
         denominator: &BivariatePolynomial,
-    ) -> Option<(BivariatePolynomial, BivariatePolynomial)> {
-        let mut pair = (numerator.clone(), denominator.clone());
+    ) -> Classification<(BivariatePolynomial, BivariatePolynomial)> {
+        let mut mapped = None;
         let fixed = |p: &BivariatePolynomial| match p.coefficients.as_slice() {
             [] => true,
             [row] => matches!(row.as_slice(), [c] if !c.definitely_zero()),
             _ => false,
         };
         for map in self.map_ancestry() {
-            if fixed(&pair.0) && fixed(&pair.1) {
+            let (n, d) = match &mapped {
+                Some((n, d)) => (n, d),
+                None => (numerator, denominator),
+            };
+            if fixed(n) && fixed(d) {
                 break;
             }
-            pair = map.pullback(&pair.0, &pair.1)?;
+            let Some(pair) = map.pullback(n, d) else {
+                return Classification::Uncertain(UncertaintyReason::Unsupported);
+            };
+            mapped = Some(pair);
         }
-        Some(pair)
+        Classification::Decided(match mapped {
+            Some(pair) => pair,
+            None => (
+                decided!(crate::storage::copy_bivariate(numerator)),
+                decided!(crate::storage::copy_bivariate(denominator)),
+            ),
+        })
     }
 
     /// Pair the pulled-back numerator and denominator with the corresponding unmapped point.
@@ -308,11 +319,11 @@ impl PolynomialPoint2 {
         &self,
         numerator: &BivariatePolynomial,
         denominator: &BivariatePolynomial,
-    ) -> Option<crate::bezier_offset::PointFormSource2> {
-        let (numerator, denominator) = self.pullback(numerator, denominator)?;
+    ) -> Classification<crate::bezier_offset::PointFormSource2> {
+        let (numerator, denominator) = decided!(self.pullback(numerator, denominator));
         let mut source = self.clone();
         source.maps = None;
-        Some(crate::bezier_offset::PointFormSource2::new(
+        Classification::Decided(crate::bezier_offset::PointFormSource2::new(
             CurvePoint2(CurvePointData2::Polynomial(std::sync::Arc::new(source))),
             numerator,
             denominator,
@@ -530,7 +541,7 @@ mod tests {
         ] {
             let through_step = step.pullback(&n, &d).unwrap();
             let expected = project.pullback(&through_step.0, &through_step.1).unwrap();
-            assert_eq!(point.pullback(&n, &d).unwrap(), expected);
+            assert_eq!(point.pullback(&n, &d), Classification::Decided(expected));
         }
         // The translated abscissa is zero. Even x/x is undefined here.
         for weight in [p(&[&[0]]), x] {

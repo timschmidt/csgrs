@@ -2117,7 +2117,7 @@ impl PolynomialCurveBranch2 {
         if self.maps.is_empty()
             && let Some(query) = value.as_polynomial_query()
         {
-            let source = query.query().source;
+            let source = query.source_point();
             // An affine-form parameter can pull back a similarity and retain
             // its point in the source chart. Try both exact interpretations;
             // each must prove branch incidence and the requested abscissa.

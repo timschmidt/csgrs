@@ -70,6 +70,20 @@ pub(crate) fn copy<T: Clone>(values: &[T]) -> Classification<Vec<T>> {
     Classification::Decided(result)
 }
 
+/// Copy the outer grid and each coefficient row without normalizing it.
+/// Empty rows, explicit zero coefficients and the original pole factors
+/// survive. A refusal drops all rows copied so far. Scalar internals have
+/// their own allocation requirements.
+pub(crate) fn copy_bivariate(
+    polynomial: &hypersolve::BivariatePolynomial,
+) -> Classification<hypersolve::BivariatePolynomial> {
+    let mut rows = decided!(workspace(polynomial.coefficients.len()));
+    for row in &polynomial.coefficients {
+        rows.push(decided!(copy(row)));
+    }
+    Classification::Decided(hypersolve::BivariatePolynomial::new(rows))
+}
+
 /// A single pending interruption for a test of fallible storage.
 #[cfg(test)]
 struct WorkspaceInterrupt {

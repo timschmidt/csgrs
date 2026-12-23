@@ -55634,6 +55634,90 @@ Local evidence branch `rustdoc-selected-surface-storage-20261222` at
 `971247e1ef93ec89b0476f5b01b50b3df8716be3` retains `docs/evidence/2026-12-22-selected-surface-storage`
 (147 files, 2,884,342 bytes, digest `4298a7fbbc799a58ff2dcb67556cc5fcaf173118387016389e163c512ae3ee5a`).
 
+## Rational form storage (22 December 2026)
+
+**Scope and contracts.** Reviewed the retained quotient and its arithmetic
+in `crates/hypercurve/src/curve_point/rational.rs` and
+`crates/hypercurve/src/curve_point/rational/arithmetic.rs`. Traced the
+changed paths through field alignment, polynomial point pullback, abscissa
+selection, scalar charts and cusp centers. Checked selected spatial linear
+and dot products as consumers. P1, P4, P6, P8–P11, P15–P20, P30 and
+P35–P37 apply. This review covers the affected paths in eleven files.
+It does not extend whole-file review to unrelated geometry.
+
+**Reproduction.** On `a03c252a6` the 30 existing rational form and
+fiber integration tests passed. Three new tests missed their intended
+reservations during comparison, binary arithmetic and sign memoization.
+Extracting the existing chord-pair decision from its two callers exposed
+a retry after injected storage refusal. This isolates the decision from
+the particular geometry needed to reach it. The initial repair passed all
+five checks including the dispatch control. Two further tests then
+reproduced unchecked copies at native fiber pullback and complemented
+scalar mapping. All seven regressions are in the library test suite.
+
+**Ownership and failure.** The form stores one source recipe. Identical
+sources can borrow both operands during arithmetic. Distinct sources keep
+their originals until the shared-field decision, including any joint
+fallback. Retaining a new grid reserves each row without trimming empty
+rows or trailing zeros. A failed memo insertion leaves no entry for the
+attempted sign. The recursive chord-pair proofs stop on storage or work
+refusal. An unsupported second proof still returns the earlier geometric
+reason. The shared denominator shortcut and the check of the original
+divisor precede publication. Both immediate operand recipes remain
+inspectable and deeper history stays shared.
+
+For x = 1/2 and y³ = x the guard 2y⁴ − y − 1 evaluates to −1.
+The quotient with numerator 1 + y³ is −3/2. The complement is 5/2
+and its reciprocal is 2/5. The original guard excludes y = 1 even
+after zero scaling, constant mapping and inversion. The trace test
+retains six point sign dispatches and the original one interval and
+four singleton parameter sign decisions under both policies.
+
+**Release controls.** Denying individual allocations in separate
+processes aborted 196 sampled parent runs. All 150 sampled refusals
+in the revision returned a storage blocker and retried to the same
+result. The selected sites differ because some copies disappeared.
+The [resource record](feature-tradeoffs.md#rational-form-storage-22-december-2026)
+separates these client measurements from the algebraic contract.
+Explicit Clone, owned recipe inspection, shared owner creation, solver
+arithmetic, homogeneous composition and scalar internals can still
+allocate outside these reservations. No total memory bound follows.
+
+**Checks.** The archived scripts record commands and feature sets.
+Host dispatch tests passed 30 focused unit and 30 integration cases.
+Ten focused tests passed on WASI and nine without default features.
+The optimized dispatch, SVG and interval build passed 73 filtered
+library tests, 290 integration tests across 24 targets, 13 work and
+cancellation tests and 12 doctests. All-feature HyperBREP passed
+316 release cases across 36 targets and 17 focused library tests.
+Workspace formatting and all-feature Hypercurve library and test
+Clippy passed. The owner waived full workflow validation.
+
+**Rustdoc.** Public and private builds and links passed under all
+features and without defaults. The dispatch build checked 2,957 expanded
+test registrations, 3,322 fields and 641 public and 2,277 private
+derived methods. The hidden inventory omitted 24 feature-specific
+source files. The all-feature test inventory
+included every Hypercurve source file, all 3,042 registered tests and
+3,456 fields. The all-feature build also passed ten focused unit tests.
+The raw hidden renders lacked 105 and 110 descriptions respectively,
+all for compiler-generated Eq checks. Verified the supplementary
+annotations for each build against its own rendered signatures.
+Raw and supplemented coverage remain distinct.
+
+The eleven files contain 301 literal declarations and eleven
+documented module links. The initial inventory helper missed seven
+explicit module paths in `polynomial_curve.rs`. The corrected pass
+verified each destination. The repository scan counted 99,515 of
+101,269 declarations with literal documentation, including 1,248
+of 1,248 block locals. The other entries are 1,751 module links to
+1,445 documented files and three README inclusions. A syntax scan
+cannot establish the accuracy of each contract.
+
+Local evidence branch `rustdoc-rational-form-storage-20261222` at
+`e1a33e7f955d9fb0575a067ae8c407959af53fd2` retains `docs/evidence/2026-12-22-rational-form-storage`
+(117 files, 5,412,113 bytes, digest `8cd45640f71710ef695df88d2932af1a73d8fcad566a148c79fdb00cd2be5315`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -55686,10 +55770,11 @@ Follow storage in sweep sections and prism profile reconstruction.
 Check the bivariate arithmetic and isolated crossing buffers used by
 tensor graph height queries. Locate the source of the measured
 tensor slowdown on default builds, especially the clipped ramp.
-Check retained rational form copies in
-`crates/hypercurve/src/curve_point/rational.rs` and its arithmetic
-module, including operand history and selected vector queries in
-`crates/hyperbrep/src/geometry/vector/algebra.rs`. Trace the axis-factor
+Follow [retained rational queries](#rational-form-storage-22-december-2026)
+into the joint coordinate and squared divisor copies in
+`crates/hyperbrep/src/geometry/vector/algebra.rs`. Review owned
+coordinate extraction, root scaling and replay without discarding
+the sign or positivity proof. Trace the axis-factor
 fallback into the swapped chart when an isolated crossing has
 already projected a shared component to a scalar uncertainty.
 Check the shared solver allocations
@@ -55996,10 +56081,10 @@ selection. Check allocation of selected image polynomials in
 `crates/hypercurve/src/bezier_offset/parallel_construction.rs`.
 In `crates/hypercurve/src/rational_bezier.rs`, check reservations
 when transforming a circle's contact list and collecting candidates
-for point inversion. Check recipe copies in
-`crates/hypercurve/src/polynomial_point.rs` and
-`crates/hypercurve/src/polynomial_point/joint.rs` and complementary
-numerators in `crates/hypercurve/src/selected_query_scalar.rs`.
+for point inversion. Check the remaining scaled coordinate and dot
+product temporaries in `crates/hypercurve/src/bezier_offset/rational_form.rs`.
+Follow complemented numerator subtraction into solver arithmetic,
+infallible recipe inspection and the native SVG graph writer.
 In `crates/hypercurve/src/polynomial_curve.rs`, follow storage
 refusal through event fibers, incidence rows, graph arcs, isolated
 points and exchanged components in topology admission. Check map

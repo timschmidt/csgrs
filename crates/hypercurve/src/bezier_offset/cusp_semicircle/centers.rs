@@ -297,7 +297,7 @@ impl BezierSelectedParallelNormalFrameData2 {
         ) {
             return Ok(Classification::Decided(Some(parameter.into())));
         }
-        let recipe = query.query();
+        let recipe = decided!(query.checked_query(), Ok);
         Ok(point_rational_form_parameter(
             &recipe.source,
             &recipe.numerator,

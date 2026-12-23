@@ -14,6 +14,50 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Rational form storage (22 December 2026)
+
+**Keep checked copies and borrowed arithmetic inputs.**
+The [regressions](rustdoc-audit.md#rational-form-storage-22-december-2026)
+cover pole exclusion and retry. The release client completed arithmetic
+and built a retained scalar. It then checked the value and original
+operands. Debug views and full dispatch traces matched the parent under
+STRICT and APPROXIMATE_512. Both policies gave the same counts and heap
+sizes. Reallocation counts at the requested new size. The peak and live
+columns measure bytes above warm entry.
+
+| Operation | Requests | Requested bytes | Peak bytes | Live bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Shared sum | 4,667 → 4,655 | 233,948 → 232,508 | 18,844 → 18,364 | 4,608 |
+| Self division | 8,958 → 8,946 | 430,688 → 428,912 | 22,248 → 21,432 | 5,280 |
+| Sum with an exact point ratio | 4,535 → 4,522 | 224,800 → 223,528 | 21,340 → 20,812 | 4,568 |
+
+The largest observed stack watermark on separate 2 MiB threads fell
+from 16,008 to 15,832 bytes in each case. This includes runtime overhead.
+The plain development client grew by 10,084 text bytes and 8,180 bytes
+across text, data and BSS. The metered client grew by 10,152 and 8,200
+bytes respectively. These are development binaries. No shipped size
+claim follows.
+
+Median microseconds per warm operation on one pinned core follow.
+The plain and metered runs used 20 alternating process pairs with
+110 sums or 55 divisions per process. The longer plain run used 24
+pairs and three times as many operations per process.
+
+| Operation and policy | Plain | Metered | Longer plain run |
+| --- | ---: | ---: | ---: |
+| Sum STRICT | 358.6 → 363.3 | 503.9 → 501.4 | 322.4 → 324.2 |
+| Sum APPROXIMATE_512 | 359.8 → 359.5 | 499.9 → 500.7 | 324.9 → 326.4 |
+| Division STRICT | 677.4 → 681.2 | 949.4 → 952.9 | 607.2 → 614.8 |
+| Division APPROXIMATE_512 | 676.9 → 683.0 | 946.1 → 951.7 | 610.6 → 613.0 |
+| Aligned sum STRICT | 340.4 → 345.0 | 434.5 → 434.2 | 305.5 → 308.8 |
+| Aligned sum APPROXIMATE_512 | 340.1 → 342.2 | 434.1 → 434.4 | 306.3 → 308.0 |
+
+All six longer plain medians rose. Median paired increases ranged
+from 0.45% to 1.27%, largest for the aligned sum under STRICT.
+Retain the typed failure behavior and revisit the copy overhead at
+the next review. These are local client observations, with no claim
+of a speedup or a bound on arbitrary degrees.
+
 ### Selected surface storage (22 December 2026)
 
 **Keep the checked coefficient tables and last-use moves.**

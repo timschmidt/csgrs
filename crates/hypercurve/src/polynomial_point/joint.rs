@@ -80,7 +80,15 @@ impl PolynomialPoint2 {
         denominator: &BivariatePolynomial,
         policy: &CurveContext,
     ) -> field::Result<Value> {
-        let (numerator, denominator) = field::available(self.pullback(numerator, denominator))?;
+        // A field evaluation only borrows an unmapped recipe. Ownership
+        // is required separately when retaining a parameter for replay.
+        let pulled;
+        let inputs = if self.maps.is_none() {
+            [numerator, denominator]
+        } else {
+            pulled = field::decided(self.pullback(numerator, denominator))?;
+            [&pulled.0, &pulled.1]
+        };
         let native;
         let values = match &self.authority {
             PolynomialPointAuthority2::Fiber { fiber, .. } => {
@@ -89,7 +97,7 @@ impl PolynomialPoint2 {
             }
             PolynomialPointAuthority2::Queries(queries) => &queries.values,
         };
-        field::query([&numerator, &denominator], values, policy)
+        field::query(inputs, values, policy)
     }
 
     /// Retain the source rational form together with its selected value so subsequent
@@ -104,8 +112,8 @@ impl PolynomialPoint2 {
             let value = self.field_query(numerator, denominator, policy)?;
             let query = PointFormSource2::new(
                 CurvePoint2(CurvePointData2::Polynomial(Arc::new(self.clone()))),
-                numerator.clone(),
-                denominator.clone(),
+                field::decided(crate::storage::copy_bivariate(numerator))?,
+                field::decided(crate::storage::copy_bivariate(denominator))?,
             );
             Ok(CurveParameter2::from_polynomial_query(
                 crate::selected_query_scalar::SelectedQueryScalar2::new(query, value, policy)?,

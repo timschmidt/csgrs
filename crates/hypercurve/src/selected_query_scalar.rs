@@ -3,6 +3,7 @@
 use crate::bezier_offset::PointFormSource2;
 use crate::selected_field::{self as field, Enclosure, Value};
 use crate::selected_scalar::SelectedScalar2;
+use crate::storage::copy_bivariate;
 use crate::{Classification, CurveContext, CurveResult, Real, UncertaintyReason};
 use hypersolve::bivariate_arithmetic::{bivariate_add, bivariate_scale, bivariate_subtract};
 use hypersolve::{BivariatePolynomial, RealInterval};
@@ -67,7 +68,6 @@ impl SelectedQueryScalar2 {
         })
     }
 
-    #[cfg(feature = "svg")]
     /// Borrow the point shared by the quotient and its unit complement.
     /// Replay can visit this dependency without copying the polynomials
     /// or forming the complementary numerator.
@@ -98,6 +98,21 @@ impl SelectedQueryScalar2 {
             query.numerator = bivariate_subtract(&query.denominator, &query.numerator);
         }
         query
+    }
+
+    /// Retain this chart for a fallible consumer. A complement needs a
+    /// new numerator but never a copy of the numerator it replaces.
+    pub(crate) fn checked_query(&self) -> Classification<PointFormSource2> {
+        if !self.complement {
+            return self.source.checked_copy();
+        }
+        let denominator = decided!(copy_bivariate(&self.source.denominator));
+        let numerator = bivariate_subtract(&denominator, &self.source.numerator);
+        Classification::Decided(PointFormSource2::new(
+            self.source.source.clone(),
+            numerator,
+            denominator,
+        ))
     }
 
     /// Evaluates an ascending-power polynomial at the selected value and asks its field for the sign.
@@ -182,12 +197,12 @@ impl SelectedQueryScalar2 {
     ) -> CurveResult<Classification<Self>> {
         field::finish(|| {
             let image = field::polynomial(&[offset.clone(), scale.clone()], &self.value()?)?;
-            let query = self.query();
+            let query = field::decided(self.checked_query())?;
             // An affine chart introduces no new pole: (s*N + o*D)/D.
             // Keep D even for a constant image, without squaring its guard.
             let numerator = bivariate_add(
                 &bivariate_scale(query.numerator, scale),
-                &bivariate_scale(query.denominator.clone(), offset),
+                &bivariate_scale(field::decided(copy_bivariate(&query.denominator))?, offset),
             );
             let source = PointFormSource2::new(query.source, numerator, query.denominator);
             Self::new(source, image, policy)
@@ -207,20 +222,29 @@ impl SelectedQueryScalar2 {
                 field::polynomial(numerator, &value)?
                     .divide(&field::polynomial(denominator, &value)?, policy)?,
             )?;
-            let query = self.query();
-            let map = |coefficients: &[Real; 2]| {
-                bivariate_add(
-                    &bivariate_scale(query.denominator.clone(), &coefficients[0]),
-                    &bivariate_scale(query.numerator.clone(), &coefficients[1]),
-                )
-            };
-            // Keep the original query denominator as a guard even if the chart
-            // moves it to the numerator or the image is identically constant.
-            let guard = &query.denominator;
+            let query = field::decided(self.checked_query())?;
+            // Use the owned grids for the second linear form and borrow
+            // the original guard, which also applies to a complement.
+            let top = bivariate_add(
+                &bivariate_scale(
+                    field::decided(copy_bivariate(&query.denominator))?,
+                    &numerator[0],
+                ),
+                &bivariate_scale(
+                    field::decided(copy_bivariate(&query.numerator))?,
+                    &numerator[1],
+                ),
+            );
+            let guard = &self.source.denominator;
+            let top = hypersolve::bivariate_arithmetic::bivariate_multiply(&top, guard);
+            let bottom = bivariate_add(
+                &bivariate_scale(query.denominator, &denominator[0]),
+                &bivariate_scale(query.numerator, &denominator[1]),
+            );
             let source = PointFormSource2::new(
-                query.source.clone(),
-                hypersolve::bivariate_arithmetic::bivariate_multiply(&map(numerator), guard),
-                hypersolve::bivariate_arithmetic::bivariate_multiply(&map(denominator), guard),
+                query.source,
+                top,
+                hypersolve::bivariate_arithmetic::bivariate_multiply(&bottom, guard),
             );
             Self::new(source, image, policy)
         })
@@ -313,13 +337,17 @@ impl SelectedQueryScalar2 {
         denominator: &[Real],
         policy: &CurveContext,
     ) -> crate::ExactCurveResult<crate::CurvePoint2> {
-        let query = self.query();
+        let query = crate::ExactCurveError::decided_for(
+            crate::CurveOperation2::Evaluation,
+            crate::CurveFamily2::RationalBezier,
+            self.checked_query(),
+        )?;
         let chart = crate::RationalMap2::new(
             [
-                query.numerator.clone(),
+                query.numerator,
                 BivariatePolynomial::new(vec![vec![Real::zero()]]),
             ],
-            query.denominator.clone(),
+            query.denominator,
         );
         let pullback = |coefficients: &[Real]| {
             chart.pullback(
@@ -342,7 +370,7 @@ impl SelectedQueryScalar2 {
             ));
         };
         use hypersolve::bivariate_arithmetic::bivariate_multiply as mul;
-        let guard = &query.denominator;
+        let guard = chart.denominator();
         query.source.rational_image_with_policy(
             &crate::RationalMap2::new(
                 [mul(&mul(&x, &yw), guard), mul(&mul(&y, &xw), guard)],
