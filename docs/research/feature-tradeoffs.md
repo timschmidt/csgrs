@@ -14,6 +14,38 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Bivariate sign replay (23 December 2026)
+
+Keep the [fallible sign and remainder paths](rustdoc-audit.md#bivariate-sign-replay-23-december-2026).
+On independent positive roots x² = y³ = 1/2, the full pivot row
+of (2x²−1)(1+y) now needs no copy. Its warm release query saved
+one 96-byte request compared with `522d80ada`. A short pivot row
+still needs padding. Each test ran the same sequence of queries
+on the same roots in each build, with STRICT before APPROXIMATE_512.
+
+| Query | STRICT requests | STRICT bytes | APPROXIMATE_512 requests | APPROXIMATE_512 bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Full pivot row | 1,364 → 1,363 | 89,588 → 89,492 | 1,319 → 1,318 | 84,980 → 84,884 |
+| Padded pivot row | 1,333 | 87,956 | 1,333 | 87,956 |
+| Two remainders | 2,011 | 128,664 | 1,996 | 126,744 |
+| First axis | 1,053 | 64,876 | 1,052 | 64,700 |
+| Second axis | 1,382 | 80,696 | 1,382 | 80,696 |
+| Diagonal x − x | 865 | 54,824 | 865 | 54,824 |
+
+Each sign was certified zero. All twelve dispatch snapshots matched.
+These are per-thread request counts from the existing test allocator.
+Shared state can differ between successive policies. Separately, the
+public cubic crossing, cubic loop, line crossing and both disk offset
+directions preserved recorded outputs, traces and heap measurements.
+Every line allocation refusal recovered on retry in each policy
+and build.
+
+GNU size totals for linked development probes changed from 15,794,604
+to 15,794,592 bytes for cubics, 15,741,344 to 15,741,348 for lines
+and 19,120,852 to 19,129,028 for disks. Revisit row padding and
+transpose storage on larger grids. Shipped sizes, elapsed time and
+peak live storage for the private sign queries remain unmeasured.
+
 ### Rational tangent certificates (23 December 2026)
 
 Keep the [strict determinant check](rustdoc-audit.md#rational-tangent-certificates-23-december-2026).

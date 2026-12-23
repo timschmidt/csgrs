@@ -1,8 +1,14 @@
-//! Bivariate parameter-pair replay and polynomial helpers.
+//! Match projected roots to an ordered bivariate system, then consume the
+//! paired selectors in contact and normal-side tests. A second proof may
+//! resolve geometric uncertainty. Resource refusals must survive replay.
 
 use super::*;
+use crate::policy::{
+    classification_after_work, decided_after_work, optional_predicate, optional_specialization,
+};
+use crate::storage::{copy, copy_bivariate, workspace};
 
-/// Exercise denial, retry and reuse of rational cofactor evidence.
+/// Check retries of sign, remainder and cofactor proofs on selected roots.
 #[cfg(test)]
 mod budget_tests;
 
@@ -611,6 +617,7 @@ pub(crate) struct BivariateParameterPairReplayCache {
 /// Try direct signs, local common-root counts in both orientations, then rational cofactor
 /// lifts. The projection isolators must separate the respective candidates. Reuse the
 /// axis caches only for the same ordered equations and construction configuration.
+/// Work and storage refusals stop replay before another proof can admit the pair.
 pub(super) fn replay_bivariate_parameter_pair(
     first: &BivariatePolynomial,
     second: &BivariatePolynomial,
@@ -637,10 +644,8 @@ pub(super) fn replay_bivariate_parameter_pair(
                 BivariateParameterPairReplay::Rejected,
             ));
         }
-        Classification::Uncertain(UncertaintyReason::BudgetExhausted) => {
-            return Ok(Classification::Uncertain(
-                UncertaintyReason::BudgetExhausted,
-            ));
+        Classification::Uncertain(reason) if reason.is_resource_failure() => {
+            return Ok(Classification::Uncertain(reason));
         }
         Classification::Uncertain(_) => {}
     }
@@ -666,9 +671,9 @@ pub(super) fn replay_bivariate_parameter_pair(
             policy,
         )? {
             Classification::Decided(replay) => return Ok(Classification::Decided(replay)),
-            Classification::Uncertain(
-                reason @ (UncertaintyReason::Boundary | UncertaintyReason::BudgetExhausted),
-            ) => {
+            Classification::Uncertain(reason)
+                if reason == UncertaintyReason::Boundary || reason.is_resource_failure() =>
+            {
                 return Ok(Classification::Uncertain(reason));
             }
             Classification::Uncertain(_) => {}
@@ -697,10 +702,8 @@ pub(super) fn replay_bivariate_parameter_pair(
         };
         match parameter_pair_matches_linear_lift(report, retained, lifted, policy)? {
             Classification::Decided(replay) => return Ok(Classification::Decided(replay)),
-            Classification::Uncertain(UncertaintyReason::BudgetExhausted) => {
-                return Ok(Classification::Uncertain(
-                    UncertaintyReason::BudgetExhausted,
-                ));
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Ok(Classification::Uncertain(reason));
             }
             Classification::Uncertain(reason) => blocker = reason,
         }
@@ -845,8 +848,12 @@ pub(super) fn bivariate_pair_satisfies_system(
     }
     if matches!(first_sign, Classification::Decided(RealSign::Zero))
         && matches!(second_sign, Classification::Uncertain(_))
-        && let Classification::Decided(Some(reduced)) =
-            reduce_bivariate_by_single_axis_equation(first, second, policy)?
+        && let Some(reduced) = decided!(
+            optional_specialization(reduce_bivariate_by_single_axis_equation(
+                first, second, policy
+            )?),
+            Ok
+        )
     {
         second_sign = signed_bivariate_at_parameter_pair(
             &reduced,
@@ -864,8 +871,12 @@ pub(super) fn bivariate_pair_satisfies_system(
     let mut first_sign = first_sign;
     if matches!(second_sign, Classification::Decided(RealSign::Zero))
         && matches!(first_sign, Classification::Uncertain(_))
-        && let Classification::Decided(Some(reduced)) =
-            reduce_bivariate_by_single_axis_equation(second, first, policy)?
+        && let Some(reduced) = decided!(
+            optional_specialization(reduce_bivariate_by_single_axis_equation(
+                second, first, policy
+            )?),
+            Ok
+        )
     {
         first_sign = signed_bivariate_at_parameter_pair(
             &reduced,
@@ -961,10 +972,8 @@ pub(super) fn parameter_pair_matches_linear_lift(
                     BivariateParameterPairReplay::Rejected,
                 ));
             }
-            Classification::Uncertain(UncertaintyReason::BudgetExhausted) => {
-                return Ok(Classification::Uncertain(
-                    UncertaintyReason::BudgetExhausted,
-                ));
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Ok(Classification::Uncertain(reason));
             }
             Classification::Uncertain(reason) => {
                 blocker = reason;
@@ -1135,7 +1144,9 @@ pub(super) fn bivariate_parameter_pair_is_exact_common_root(
 /// Evaluate a bivariate query at represented or isolated parameters. Specialize represented
 /// coordinates directly. For two isolators try box signs, univariate and separable factors,
 /// parameter relations and remainders. Return uncertainty when these routes cannot decide.
-/// An exhausted scope declines before any specialization or box evaluation.
+/// A work or storage refusal stops the search, including when a later
+/// substitution could prove the sign. A geometric decline leaves the last
+/// blocker available if none of the remaining proofs succeeds.
 pub(crate) fn signed_bivariate_at_parameter_pair(
     polynomial: &BivariatePolynomial,
     first_parameter: &BezierParameter2,
@@ -1187,39 +1198,45 @@ pub(crate) fn signed_bivariate_at_parameter_pair(
                 return Ok(Classification::Decided(sign));
             }
             let mut blocker = UncertaintyReason::Predicate;
-            match bivariate_single_axis_coefficients(
-                polynomial,
-                CurveResultantParameter::First,
-                policy,
-            )? {
-                Classification::Decided(Some(coefficients)) => {
-                    return signed_coefficients_at_parameter(&coefficients, first, policy);
+            // Finding a single-axis representation commits to its sign
+            // result, even if the univariate predicate cannot decide.
+            let single_axis = |query: &BivariatePolynomial, blocker: &mut UncertaintyReason| {
+                for (axis, parameter) in [
+                    (CurveResultantParameter::First, first),
+                    (CurveResultantParameter::Second, second),
+                ] {
+                    match bivariate_single_axis_coefficients(query, axis, policy)? {
+                        Classification::Decided(Some(coefficients)) => {
+                            return signed_coefficients_at_parameter(
+                                &coefficients,
+                                parameter,
+                                policy,
+                            )
+                            .map(Some);
+                        }
+                        Classification::Decided(None) => {}
+                        Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                            return Ok(Some(Classification::Uncertain(reason)));
+                        }
+                        Classification::Uncertain(reason) => *blocker = reason,
+                    }
                 }
-                Classification::Decided(None) => {}
-                Classification::Uncertain(reason) => blocker = reason,
-            }
-            match bivariate_single_axis_coefficients(
-                polynomial,
-                CurveResultantParameter::Second,
-                policy,
-            )? {
-                Classification::Decided(Some(coefficients)) => {
-                    return signed_coefficients_at_parameter(&coefficients, second, policy);
-                }
-                Classification::Decided(None) => {}
-                Classification::Uncertain(reason) => blocker = reason,
+                Ok(None)
+            };
+            if let Some(sign) = single_axis(polynomial, &mut blocker)? {
+                return Ok(sign);
             }
             match signed_rank_one_bivariate_at_parameter_pair(polynomial, first, second, policy)? {
                 Classification::Decided(Some(sign)) => {
                     return Ok(Classification::Decided(sign));
                 }
                 Classification::Decided(None) => {}
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Ok(Classification::Uncertain(reason));
+                }
                 Classification::Uncertain(reason) => blocker = reason,
             }
-            if matches!(
-                first.same_value(second, policy)?,
-                Classification::Decided(true)
-            ) {
+            if decided!(optional_predicate(first.same_value(second, policy)?), Ok) == Some(true) {
                 return signed_coefficients_at_parameter(
                     &bivariate_substitute_second_equal_first(polynomial),
                     first,
@@ -1227,51 +1244,32 @@ pub(crate) fn signed_bivariate_at_parameter_pair(
                 );
             }
             let complemented = first.clone().unit_complement();
-            if matches!(
-                complemented.same_value(second, policy)?,
-                Classification::Decided(true)
-            ) {
+            if decided!(
+                optional_predicate(complemented.same_value(second, policy)?),
+                Ok
+            ) == Some(true)
+            {
                 return signed_coefficients_at_parameter(
                     &bivariate_substitute_second_equal_one_minus_first(polynomial),
                     first,
                     policy,
                 );
             }
-            let reduced = match bivariate_reduce_parameter_polynomials(
+            match bivariate_reduce_parameter_polynomials(
                 polynomial,
                 first_algebraic.polynomial(),
                 second_algebraic.polynomial(),
                 policy,
             )? {
-                Classification::Decided(reduced) => Some(reduced),
-                Classification::Uncertain(reason) => {
-                    blocker = reason;
-                    None
-                }
-            };
-            if let Some(reduced) = reduced.as_ref() {
-                match bivariate_single_axis_coefficients(
-                    reduced,
-                    CurveResultantParameter::First,
-                    policy,
-                )? {
-                    Classification::Decided(Some(coefficients)) => {
-                        return signed_coefficients_at_parameter(&coefficients, first, policy);
+                Classification::Decided(reduced) => {
+                    if let Some(sign) = single_axis(&reduced, &mut blocker)? {
+                        return Ok(sign);
                     }
-                    Classification::Decided(None) => {}
-                    Classification::Uncertain(reason) => blocker = reason,
                 }
-                match bivariate_single_axis_coefficients(
-                    reduced,
-                    CurveResultantParameter::Second,
-                    policy,
-                )? {
-                    Classification::Decided(Some(coefficients)) => {
-                        return signed_coefficients_at_parameter(&coefficients, second, policy);
-                    }
-                    Classification::Decided(None) => {}
-                    Classification::Uncertain(reason) => blocker = reason,
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Ok(Classification::Uncertain(reason));
                 }
+                Classification::Uncertain(reason) => blocker = reason,
             }
             if let Some((scale, offset)) = exact_parameter_affine_relation(first, second) {
                 return signed_coefficients_at_parameter(
@@ -1280,20 +1278,36 @@ pub(crate) fn signed_bivariate_at_parameter_pair(
                     policy,
                 );
             }
-            Ok(Classification::Uncertain(blocker))
+            Ok(classification_after_work(Classification::Uncertain(
+                blocker,
+            )))
         }
     }
+}
+
+/// Copy one column in ascending row order. An absent entry in a ragged
+/// row contributes zero. Reserve the whole column before cloning scalars.
+fn coefficient_column(rows: &[Vec<Real>], index: usize) -> Classification<Vec<Real>> {
+    let mut column = decided!(workspace(rows.len()));
+    column.extend(
+        rows.iter()
+            .map(|row| row.get(index).cloned().unwrap_or_else(Real::zero)),
+    );
+    decided_after_work(column)
 }
 
 /// Check a separable coefficient matrix by its pivot minors, treating missing entries
 /// as zero. Sign its pivot row and column at their respective selectors and compensate
 /// for the pivot sign. A nonzero minor declines the factorization.
+/// A known zero factor resolves an undecided geometric sign on the other
+/// axis. Neither factor may override a work or storage refusal.
 pub(super) fn signed_rank_one_bivariate_at_parameter_pair(
     polynomial: &BivariatePolynomial,
     first_parameter: &BezierParameter2,
     second_parameter: &BezierParameter2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Option<RealSign>>> {
+    decided!(decided_after_work(()), Ok);
     let column_count = polynomial
         .coefficients
         .iter()
@@ -1350,46 +1364,39 @@ pub(super) fn signed_rank_one_bivariate_at_parameter_pair(
         }
     }
 
-    let first_sign = signed_coefficients_at_parameter(
-        &polynomial
-            .coefficients
-            .iter()
-            .map(|row| {
-                row.get(pivot_column_index)
-                    .cloned()
-                    .unwrap_or_else(Real::zero)
-            })
-            .collect::<Vec<_>>(),
-        first_parameter,
-        policy,
-    )?;
-    let second_sign = signed_coefficients_at_parameter(
-        &(0..column_count)
-            .map(|column_index| {
-                pivot_row
-                    .get(column_index)
-                    .cloned()
-                    .unwrap_or_else(Real::zero)
-            })
-            .collect::<Vec<_>>(),
-        second_parameter,
-        policy,
-    )?;
+    let first_sign = {
+        let column = decided!(
+            coefficient_column(&polynomial.coefficients, pivot_column_index),
+            Ok
+        );
+        signed_coefficients_at_parameter(&column, first_parameter, policy)?
+    };
+    if let Classification::Uncertain(reason) = first_sign
+        && reason.is_resource_failure()
+    {
+        return Ok(Classification::Uncertain(reason));
+    }
+    let second_sign = if pivot_row.len() == column_count {
+        signed_coefficients_at_parameter(pivot_row, second_parameter, policy)?
+    } else {
+        let mut row = decided!(workspace(column_count), Ok);
+        row.extend_from_slice(pivot_row);
+        row.resize_with(column_count, Real::zero);
+        signed_coefficients_at_parameter(&row, second_parameter, policy)?
+    };
+    if let Classification::Uncertain(reason) = second_sign
+        && reason.is_resource_failure()
+    {
+        return Ok(Classification::Uncertain(reason));
+    }
     Ok(match (first_sign, second_sign) {
         (Classification::Decided(RealSign::Zero), _)
         | (_, Classification::Decided(RealSign::Zero)) => {
             Classification::Decided(Some(RealSign::Zero))
         }
-        (
-            Classification::Decided(first @ (RealSign::Positive | RealSign::Negative)),
-            Classification::Decided(second @ (RealSign::Positive | RealSign::Negative)),
-        ) => Classification::Decided(Some(
-            if (first == second) == (pivot_sign == RealSign::Positive) {
-                RealSign::Positive
-            } else {
-                RealSign::Negative
-            },
-        )),
+        (Classification::Decided(first), Classification::Decided(second)) => {
+            Classification::Decided(Some(product_sign(product_sign(first, second), pivot_sign)))
+        }
         (Classification::Uncertain(reason), _) | (_, Classification::Uncertain(reason)) => {
             Classification::Uncertain(reason)
         }
@@ -1417,130 +1424,90 @@ pub(super) fn bivariate_reduce_parameter_polynomials(
 }
 
 /// Reduce each power-basis column or row modulo the given univariate equation on its
-/// axis. Lower-degree inputs pass through. Missing coefficients in ragged rows are zero.
+/// axis. Lower-degree inputs pass through as a fallible copy. Missing
+/// coefficients in ragged rows are zero. A refused column, row or transpose
+/// stops both axes before any partial remainder can escape.
 pub(super) fn bivariate_reduce_axis(
     polynomial: &BivariatePolynomial,
     modulus: &BezierParameterPolynomial,
     axis: CurveResultantParameter,
     policy: &CurveContext,
 ) -> CurveResult<Classification<BivariatePolynomial>> {
-    let axis_degree = match axis {
-        CurveResultantParameter::First => polynomial.coefficients.len().saturating_sub(1),
-        CurveResultantParameter::Second => polynomial
-            .coefficients
-            .iter()
-            .map(|row| row.len().saturating_sub(1))
-            .max()
-            .unwrap_or(0),
+    decided!(decided_after_work(()), Ok);
+    let rows = &polynomial.coefficients;
+    let width = || rows.iter().map(Vec::len).max().unwrap_or(0);
+    let axis_len = match axis {
+        CurveResultantParameter::First => rows.len(),
+        CurveResultantParameter::Second => width(),
     };
-    if modulus.degree() > axis_degree {
-        return Ok(Classification::Decided(polynomial.clone()));
+    if modulus.degree() > axis_len.saturating_sub(1) {
+        return Ok(classification_after_work(copy_bivariate(polynomial)));
     }
-    match axis {
+
+    let coefficients = match axis {
         CurveResultantParameter::First => {
-            let second_count = polynomial
-                .coefficients
-                .iter()
-                .map(Vec::len)
-                .max()
-                .unwrap_or(0);
-            let mut columns = Vec::with_capacity(second_count);
+            let second_count = width();
+            let mut columns = decided!(workspace(second_count), Ok);
             for second_power in 0..second_count {
-                let coefficients = polynomial
-                    .coefficients
-                    .iter()
-                    .map(|row| row.get(second_power).cloned().unwrap_or_else(Real::zero))
-                    .collect();
-                match modulus.reduce_power_basis(coefficients, policy)? {
-                    Classification::Decided(coefficients) => columns.push(coefficients),
-                    Classification::Uncertain(reason) => {
-                        return Ok(Classification::Uncertain(reason));
-                    }
-                }
+                let column = decided!(coefficient_column(rows, second_power), Ok);
+                columns.push(decided!(modulus.reduce_power_basis(column, policy)?, Ok));
             }
             let first_count = columns.iter().map(Vec::len).max().unwrap_or(0);
-            let coefficients = (0..first_count)
-                .map(|first_power| {
-                    columns
-                        .iter()
-                        .map(|column| column.get(first_power).cloned().unwrap_or_else(Real::zero))
-                        .collect()
-                })
-                .collect();
-            Ok(Classification::Decided(BivariatePolynomial::new(
-                coefficients,
-            )))
+            let mut coefficients = decided!(workspace(first_count), Ok);
+            for first_power in 0..first_count {
+                coefficients.push(decided!(coefficient_column(&columns, first_power), Ok));
+            }
+            coefficients
         }
         CurveResultantParameter::Second => {
-            let mut coefficients = Vec::with_capacity(polynomial.coefficients.len());
-            for row in &polynomial.coefficients {
-                match modulus.reduce_power_basis(row.clone(), policy)? {
-                    Classification::Decided(row) => coefficients.push(row),
-                    Classification::Uncertain(reason) => {
-                        return Ok(Classification::Uncertain(reason));
-                    }
-                }
+            let mut coefficients = decided!(workspace(rows.len()), Ok);
+            for row in rows {
+                let row = decided!(copy(row), Ok);
+                coefficients.push(decided!(modulus.reduce_power_basis(row, policy)?, Ok));
             }
-            Ok(Classification::Decided(BivariatePolynomial::new(
-                coefficients,
-            )))
+            coefficients
         }
-    }
+    };
+    Ok(decided_after_work(BivariatePolynomial::new(coefficients)))
 }
 
 /// Extract ascending coefficients on one axis if all coefficients of positive powers of
 /// the other axis vanish. A nonzero off-axis term disproves the representation. An
-/// undecided off-axis sign can prevent extraction.
+/// undecided off-axis sign can prevent extraction. A refused coefficient
+/// buffer must reach the caller even when another sign proof is available.
 pub(super) fn bivariate_single_axis_coefficients(
     polynomial: &BivariatePolynomial,
     axis: CurveResultantParameter,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Option<Vec<Real>>>> {
+    decided!(decided_after_work(()), Ok);
+    let rows = &polynomial.coefficients;
+    let (skip_rows, skip_columns) = match axis {
+        CurveResultantParameter::First => (0, 1),
+        CurveResultantParameter::Second => (1, 0),
+    };
     let mut unknown = false;
-    match axis {
-        CurveResultantParameter::First => {
-            for row in &polynomial.coefficients {
-                for coefficient in row.iter().skip(1) {
-                    match real_sign(coefficient, policy) {
-                        Some(RealSign::Zero) => {}
-                        Some(RealSign::Positive | RealSign::Negative) => {
-                            return Ok(Classification::Decided(None));
-                        }
-                        None => unknown = true,
-                    }
+    for row in rows.iter().skip(skip_rows) {
+        for coefficient in row.iter().skip(skip_columns) {
+            match real_sign(coefficient, policy) {
+                Some(RealSign::Zero) => {}
+                Some(RealSign::Positive | RealSign::Negative) => {
+                    return Ok(decided_after_work(None));
                 }
+                None => unknown = true,
             }
-            if unknown {
-                return Ok(Classification::Uncertain(UncertaintyReason::RealSign));
-            }
-            Ok(Classification::Decided(Some(
-                polynomial
-                    .coefficients
-                    .iter()
-                    .map(|row| row.first().cloned().unwrap_or_else(Real::zero))
-                    .collect(),
-            )))
-        }
-        CurveResultantParameter::Second => {
-            for row in polynomial.coefficients.iter().skip(1) {
-                for coefficient in row {
-                    match real_sign(coefficient, policy) {
-                        Some(RealSign::Zero) => {}
-                        Some(RealSign::Positive | RealSign::Negative) => {
-                            return Ok(Classification::Decided(None));
-                        }
-                        None => unknown = true,
-                    }
-                }
-            }
-            if unknown {
-                return Ok(Classification::Uncertain(UncertaintyReason::RealSign));
-            }
-            Ok(Classification::Decided(Some(
-                polynomial.coefficients.first().cloned().unwrap_or_default(),
-            )))
         }
     }
+    if unknown {
+        return Ok(classification_after_work(Classification::Uncertain(
+            UncertaintyReason::RealSign,
+        )));
+    }
+    let coefficients = match axis {
+        CurveResultantParameter::First => coefficient_column(rows, 0),
+        CurveResultantParameter::Second => copy(rows.first().map_or(&[], Vec::as_slice)),
+    };
+    Ok(classification_after_work(coefficients.map(Some)))
 }
 
 /// Confirm that a known vanishing speed has roots only at the closed range endpoints.

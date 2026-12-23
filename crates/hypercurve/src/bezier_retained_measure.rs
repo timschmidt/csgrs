@@ -482,6 +482,8 @@ fn retained_algebraic_source_extrema_bounds(
 /// Exact parameters are evaluated directly on the source curve. Algebraic
 /// parameters consume their retained endpoint image; if that image is absent,
 /// the caller must fall back to a coarser retained source envelope.
+/// A work or storage refusal during image evaluation or reduction
+/// blocks the envelope instead of authorizing this fallback.
 fn parameter_endpoint_interval(
     source_curve: &BezierSubcurve2,
     parameter: &BezierParameter2,
@@ -496,11 +498,14 @@ fn parameter_endpoint_interval(
         ))
         .map(|point| point.as_ref().map(native_endpoint_interval)),
         BezierParameter2::Algebraic(_) => {
-            let Some(Ok(point)) = image.map(|image| image.point()) else {
+            let Some(image) = image else {
                 return Classification::Decided(None);
             };
-            crate::policy::optional_predicate(point)
-                .map(|point| point.and_then(algebraic_endpoint_interval))
+            let Some(point) = decided!(crate::policy::optional_coordinate_proof(image.point()))
+            else {
+                return Classification::Decided(None);
+            };
+            algebraic_endpoint_interval(point)
         }
     }
 }
@@ -689,61 +694,81 @@ fn native_endpoint_interval(point: &Point2) -> EndpointInterval {
 }
 
 /// Require both coordinates of the selected point. A missing projection
-/// leaves the caller free to bound the source interval.
+/// permits a source bound. Refusing either projection stops the query.
 fn algebraic_endpoint_interval(
     point: &RationalBezierAlgebraicPointImage2,
-) -> Option<EndpointInterval> {
-    Some(EndpointInterval {
-        x: algebraic_coordinate_interval(point.x()?, &point.parameter().polynomial_coefficients)?,
-        y: algebraic_coordinate_interval(point.y()?, &point.parameter().polynomial_coefficients)?,
+) -> Classification<Option<EndpointInterval>> {
+    let modulus = &point.parameter().polynomial_coefficients;
+    let Some(x) = decided!(algebraic_coordinate_interval(point.x(), modulus)) else {
+        return Classification::Decided(None);
+    };
+    let Some(y) = decided!(algebraic_coordinate_interval(point.y(), modulus)) else {
+        return Classification::Decided(None);
+    };
+    Classification::Decided(Some(EndpointInterval {
+        x,
+        y,
         kind: BezierRetainedEnvelopeSourceKind::Algebraic,
-    })
+    }))
 }
 
 /// If the denominator is one and the numerator reduces to a constant
 /// at the defining root, use that scalar exactly. Otherwise retain the
-/// selected coordinate witness or its isolating interval.
+/// selected witness or its isolator. A refused remainder is terminal.
 fn algebraic_coordinate_interval(
-    coordinate: &crate::BezierAlgebraicRationalCoordinateImage,
+    coordinate: Option<&crate::BezierAlgebraicRationalCoordinateImage>,
     parameter_polynomial: &[Real],
-) -> Option<RealInterval> {
+) -> Classification<Option<RealInterval>> {
+    let Some(coordinate) = coordinate else {
+        return Classification::Decided(None);
+    };
     if coordinate.denominator_coefficients() == [Real::one()]
-        && let Some(exact) = polynomial_image_constant_remainder(
+        && let Some(exact) = decided!(polynomial_image_constant_remainder(
             coordinate.numerator_coefficients(),
             parameter_polynomial,
-        )
+        ))
     {
-        return Some(RealInterval {
+        return Classification::Decided(Some(RealInterval {
             lower: exact.clone(),
             upper: exact,
-        });
+        }));
     }
-    Some(represented_coordinate_interval(
-        coordinate.representation()?,
-    ))
+    Classification::Decided(
+        coordinate
+            .representation()
+            .map(represented_coordinate_interval),
+    )
 }
 
 /// A constant remainder gives the value at every root of the modulus.
-/// Use the parameter layer's degree-decreasing division. Inconclusive
-/// normalization declines this shortcut without assuming a zero term.
-fn polynomial_image_constant_remainder(coefficients: &[Real], modulus: &[Real]) -> Option<Real> {
+/// An uncertifiable degree or a nonconstant remainder declines this
+/// shortcut. Preserve work and storage failures from both polynomials.
+fn polynomial_image_constant_remainder(
+    coefficients: &[Real],
+    modulus: &[Real],
+) -> Classification<Option<Real>> {
+    use crate::policy::{decided_after_work, optional_coordinate_proof};
+    decided!(decided_after_work(()));
     let strict = &CurveContext::STRICT;
-    let Classification::Decided(polynomial) =
-        crate::BezierParameterPolynomial::try_new_power_basis_with_policy(modulus.to_vec(), strict)
-            .ok()?
-    else {
-        return None;
+    let Some(polynomial) = decided!(optional_coordinate_proof(
+        crate::BezierParameterPolynomial::try_new_power_basis_with_policy(
+            decided!(crate::storage::copy(modulus)),
+            strict,
+        )
+    )) else {
+        return Classification::Decided(None);
     };
     if polynomial.degree() == 0 {
-        return None;
+        return Classification::Decided(None);
     }
-    match polynomial
-        .reduce_power_basis(coefficients.to_vec(), strict)
-        .ok()?
-    {
-        Classification::Decided(remainder) if remainder.len() == 1 => remainder.into_iter().next(),
-        _ => None,
-    }
+    optional_coordinate_proof(
+        polynomial.reduce_power_basis(decided!(crate::storage::copy(coefficients)), strict),
+    )
+    .map(|remainder| {
+        remainder
+            .filter(|r| r.len() == 1)
+            .and_then(|r| r.into_iter().next())
+    })
 }
 
 /// Prefer a represented point witness. Without one, preserve both
@@ -933,16 +958,53 @@ mod tests {
         );
     }
 
+    /// At the selected root 2t² = 1, the quadratic (2t²−1, 4t²+1)
+    /// has the exact endpoint (0, 3). Refusing either coordinate modulus
+    /// must stop the envelope before a coarser interval can replace it.
+    #[test]
+    fn endpoint_retries_coordinate_reduction_storage() {
+        use crate::test_support::{decided, decided_ok, sqrt_half_parameter};
+        let curve = QuadraticBezier2::new(pt!(-1, 1), pt!(-1, 1), pt!(1, 5));
+        let source = BezierSubcurve2::Quadratic(curve.clone());
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let root = sqrt_half_parameter();
+            let image = decided_ok(crate::BezierAlgebraicEndpointImage2::quadratic(
+                &curve, &root, &policy,
+            ));
+            let parameter = BezierParameter2::Algebraic(root);
+            let query = || parameter_endpoint_interval(&source, &parameter, Some(&image), &policy);
+            for skip in [0, 1] {
+                assert!(matches!(
+                    crate::storage::with_refused_workspace(3, skip, query),
+                    Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                ));
+            }
+            let interval = decided(query()).unwrap();
+            assert_eq!((interval.x.lower, interval.x.upper), (r!(0), r!(0)));
+            assert_eq!((interval.y.lower, interval.y.upper), (r!(3), r!(3)));
+        }
+    }
+
     /// Reduce t⁴ + 2 modulo 2t² − 1, including trailing zero coefficients.
     /// Nonconstant and uncertifiable remainders cannot supply a singleton.
     #[test]
     fn coordinate_reduction_requires_a_proved_constant() {
         let modulus = [r!(-1), r!(0), r!(2), r!(0)];
-        let reduce = |terms: &[Real]| polynomial_image_constant_remainder(terms, &modulus);
+        let reduce = |terms: &[Real]| {
+            crate::test_support::decided(polynomial_image_constant_remainder(terms, &modulus))
+        };
         assert_eq!(
             reduce(&[r!(2), r!(0), r!(0), r!(0), r!(1)]),
             Some(r!(9 / 4))
         );
+        for (slots, skip) in [(4, 0), (4, 1), (1, 0)] {
+            assert_eq!(
+                crate::storage::with_refused_workspace(slots, skip, || {
+                    polynomial_image_constant_remainder(&modulus, &modulus)
+                }),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable),
+            );
+        }
         assert_eq!(reduce(&modulus), Some(r!(0)));
         assert_eq!(reduce(&[r!(3), r!(1)]), None);
         assert_eq!(
@@ -951,7 +1013,7 @@ mod tests {
         );
         assert_eq!(
             polynomial_image_constant_remainder(&[r!(1)], &[r!(0)]),
-            None
+            Classification::Decided(None)
         );
     }
 }

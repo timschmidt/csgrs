@@ -56910,6 +56910,114 @@ Local evidence branch `rustdoc-rational-tangent-certificates-20261223` at
 The README gives the replay order. See `changes.sh`, `refusal.sh`
 and `counts.sh` for trace, retry and report assertions.
 
+## Bivariate sign replay (23 December 2026)
+
+**Reproduction.** On `522d80ada` three sign and reduction fixtures and
+one retained endpoint fixture missed their intended storage refusals.
+They exercised unchecked collection growth. Inspection also found that
+a zero factor could take precedence over a blocked sign, and later
+pair proofs could replace a storage refusal. These are different
+failures from the previously fixed box-refinement budget leak.
+
+The initial full sign probe also caught a typed projection error at
+an earlier allocation. The regression now targets remainder storage
+directly and then checks the complete sign. See `initial.patch`,
+`tests.patch` and `endpoint.patch` in the archive. The parent failures
+demonstrate missing fallible reservations. They do not establish that
+the parent published a wrong point.
+
+**Review and changes.** P6, P8–P11, P14–P20, P30 and P37 apply.
+Rechecked the following three files throughout, including private
+items and tests. The archive records their hashes in `source.sha256`.
+
+- `crates/hypercurve/src/bezier_offset/bivariate_replay.rs` builds
+  squared contact equations. On finite regular charts the signs of
+  the weight product, tangent cross product and projections restore
+  the offset sides. Parallel tangents require the dot product and
+  signed normal separation. Reviewed direct signs, specialized fiber
+  counts, lift maps, orientation and denominator checks. The two
+  cached reports belong to one ordered system and configuration.
+  Work and storage refusals now stop the direct, reduction and lift
+  paths before another proof can replace the reason.
+- For a rank-one matrix with nonzero pivot p, the polynomial equals
+  the pivot column in x times the pivot row in y divided by p.
+  A known zero resolves geometric uncertainty in the other factor.
+  Check resource failures first. Borrow a full pivot row and reserve
+  a padded row only when needed. Extract columns with the same
+  fallible helper for factorization, single-axis signs and reduction.
+  Each axis preserves ragged zeros and discards partial results on
+  refusal. The sign search retains first-axis priority both before
+  and after reduction.
+- `crates/hypercurve/src/bezier_offset/bivariate_replay/budget_tests.rs`
+  checks cache lifetime, detached lift denials, correlated and
+  independent signs and retries. For x(2x²−1)(2−y), check a negative
+  pivot, both nonzero signs, each vanishing factor, prior exhaustion
+  and cancellation while obtaining the second factor. At x = y =
+  √(1/2), refuse each of the three length-three requests in the
+  projected pair. No lift may be cached. Retry with the same cache.
+  At x² = y³ = 1/2 on the positive branches, x²+y³−1 reduces first
+  to y³−1/2 and then to zero. Refuse all twelve grid and coefficient
+  requests. A separate lower-degree fixture checks the empty row and
+  trailing zero on both axes.
+- `crates/hypercurve/src/bezier_retained_measure.rs` separates empty
+  geometry from nonempty envelopes. Control hulls and larger source
+  intervals can overbound a fragment. Endpoint images alone cannot
+  establish a bound on its interior. Reversal preserves the original
+  interval and flips traversal. Checked extrema, pole handling,
+  candidate deduplication, merging and the terminal ordering fallback.
+  The endpoint path now uses the shared optional projection rules.
+  Refused image and coefficient storage stops the query. At 2t² = 1
+  the quadratic (2t²−1, 4t²+1) retries to the singleton (0, 3).
+  The constant-remainder fixture also denies both polynomial buffers
+  and the canonical zero slot.
+
+**Partial review.** In `crates/hypercurve/src/bezier_parameter.rs`,
+checked degree-decreasing division, normalization and canonical zero
+publication. Keep one coefficient for the zero polynomial. Poll work
+at entry and publication and preserve storage refusal. Traced the
+image, parallel-component and envelope consumers and the rational
+pair caller of the [tangent check](#rational-tangent-certificates-23-december-2026).
+No public signature changed.
+
+**Checks.** Passed 692 native, 514 minimal and 54 WASI library tests,
+19 additional fiber and refinement tests, 39 rational and parallel
+integration tests, 519 release tests across 39 suites, 36 HyperBREP
+and 87 adapter and storage tests including dispatch tracing.
+Selections overlap. Workspace formatting, warning-denied Hypercurve
+Clippy for the library and tests with all features and the
+[release comparisons](feature-tradeoffs.md#bivariate-sign-replay-23-december-2026)
+passed. Full CI remains waived.
+
+Warning-denied public and private Rustdoc builds passed. Link checks
+covered 497 and 3,712 pages without defaults and 606 and 4,065 with
+all features. Verified the rendered changes, 3,095 expanded library
+tests and 3,464 fields. The private and hidden inventory covered every
+Hypercurve source. Raw docs covered 14,509 of 16,293 entries. All
+1,784 exceptions were derived members. The 110 missing rendered
+descriptions were generated `Eq::assert_fields_are_eq` methods.
+The annotated pages and generated companion verified separately.
+
+Of 507 parsed declarations in the edited files, 506 had literal
+documentation. The remaining module has inner docs. Across the
+repository 99,657 of 101,411 declarations and all 1,248
+block-local items had literal docs. The same 1,754 exceptions remain. Of these, 1,751
+resolve to 1,445 files with inner docs and three include READMEs.
+Ledger references cover all 3,466 Rust paths and 5,182 of 5,185
+tracked paths. The three ledgers lack self-references. File inventory
+and semantic review remain separate.
+
+**Limits.** This change covers the named buffers and proof paths.
+The common-root helper still uses a Boolean certificate and allocates
+defining grids. Follow resource failures through its callers, the
+one-sided endpoint speed check and multivariate sign specializations.
+Also check the source tags and stationary lists in retained bounds,
+and error conversions on the interval, chord and semicircle paths.
+Nested solver and scalar allocations remain outside these probes.
+
+Local evidence branch `rustdoc-bivariate-sign-replay-20261223` at
+`0513edcccc63844fc3384ee14d26c378ce0dd188` retains `docs/evidence/2026-12-23-bivariate-sign-replay` (120 files, 1,691,040 bytes, digest `4add3eabcb2a230ce00c36b92a52dd90bbb27de9c7eba69c925a0bd1359030b9`).
+See the README for reproduction and `counts.sh` for assertions.
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -57309,8 +57417,11 @@ through infallible conversion, reversal, transforms, circle tangent
 slices and retained arc facts. Follow [intersection report storage](#intersection-report-storage-23-december-2026)
 into mixed-weight subdivision, overlap correspondences and path-wide
 shared results. Follow [rational tangent certificates](#rational-tangent-certificates-23-december-2026)
-through scalar and specialized contacts, rank-one factors, bivariate
-sign fallbacks, root owners and parallel conversions.
+through scalar and specialized contacts, root owners and parallel
+conversions. Follow [bivariate sign replay](#bivariate-sign-replay-23-december-2026)
+through common-root grids, endpoint speed checks and multivariate
+sign consumers. Check both source-tag lists and error conversions
+in the retained envelope.
 Investigate the slower cold
 64-control evaluation and the 7,000 requests matching the point
 layout per containment query on the 64-disk chain.

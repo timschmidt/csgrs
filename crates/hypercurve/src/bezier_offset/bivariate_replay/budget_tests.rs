@@ -238,3 +238,148 @@ fn independent_and_correlated_signs_propagate_a_denied_box_refinement() {
         }
     }
 }
+
+/// The negative pivot of x(2x²−1)(2−y) reverses the product of the
+/// column and row signs. Zero on either axis cannot erase a refusal.
+#[test]
+fn rank_one_sign_requires_both_factor_workspaces() {
+    use crate::test_support::{after_denial, bivariate};
+    let query = bivariate(&[&[], &[-2, 1], &[], &[4, -2, 0]]);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for (x, y, expected) in [
+            (0, 1, RealSign::Zero),
+            (1, 2, RealSign::Zero),
+            (1, 1, RealSign::Positive),
+            (1, 3, RealSign::Negative),
+        ] {
+            let sign = || {
+                signed_rank_one_bivariate_at_parameter_pair(
+                    &query,
+                    &BezierParameter2::Exact(Real::from(x)),
+                    &BezierParameter2::Exact(Real::from(y)),
+                    &policy,
+                )
+                .unwrap()
+            };
+            after_denial(|| {
+                assert_eq!(
+                    sign(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                )
+            });
+            for slots in [4, 3] {
+                assert_eq!(
+                    crate::storage::with_refused_workspace(slots, 0, sign),
+                    Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                );
+            }
+            let token = crate::CancellationToken::new();
+            let cancelled = hypersolve::work_budget::with_cancellable_budget(
+                WorkBudget::UNLIMITED,
+                &token,
+                || {
+                    assert_eq!(
+                        crate::storage::interrupt_workspace(3, 0, Some(token.clone()), sign),
+                        Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                    );
+                },
+            );
+            assert_eq!(cancelled.result.unwrap_err().kind(), WorkKind::Cancellation);
+            assert_eq!(sign(), Classification::Decided(Some(expected)));
+        }
+    }
+}
+
+/// At x = y = √(1/2), (2x²−1)(1+y) and 2y²−1 both vanish.
+/// Neither diagonal substitution nor a fiber or lift proof may hide a
+/// refused factor or axis extraction. Retry on the original pair cache.
+#[test]
+fn projected_pair_retries_rank_one_and_single_axis_storage() {
+    use crate::test_support::{bivariate, sqrt_half_parameter};
+    let equations = [
+        bivariate(&[&[-1, -1], &[], &[2, 2, 0]]),
+        bivariate(&[&[-1, 0, 2]]),
+    ];
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let x = BezierParameter2::Algebraic(sqrt_half_parameter());
+        let y = BezierParameter2::Algebraic(sqrt_half_parameter());
+        let replay = |cache: &mut BivariateParameterPairReplayCache| {
+            replay_projected_bivariate_parameter_pair(
+                &equations,
+                &x,
+                &y,
+                &policy,
+                CurveIntersectionResultantConfig::default(),
+                cache,
+            )
+            .unwrap()
+        };
+        let mut cache = BivariateParameterPairReplayCache::default();
+        for skip in 0..3 {
+            assert_eq!(
+                crate::storage::with_refused_workspace(3, skip, || replay(&mut cache)),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+            assert!(cache.parameter_lifts.iter().all(Option::is_none));
+            assert_eq!(replay(&mut cache), Classification::Decided(true));
+        }
+    }
+}
+
+/// The independent positive roots x² = y³ = 1/2 annihilate x²+y³−1.
+/// Reduction needs four ragged columns and a one-row transpose.
+/// Refusing the original, transposed or reduced buffers must stop replay.
+#[test]
+fn bivariate_sign_retries_independent_remainders() {
+    use crate::test_support::{bivariate, sqrt_half_parameter, strict_parameter};
+    let query = bivariate(&[&[-1, 0, 0, 1], &[], &[1]]);
+    let x = sqrt_half_parameter();
+    let y = strict_parameter(vec![r!(-1), r!(0), r!(0), r!(2)], r!(0), r!(1));
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let reduce = || {
+            bivariate_reduce_parameter_polynomials(&query, x.polynomial(), y.polynomial(), &policy)
+                .unwrap()
+        };
+        for (slots, count) in [(4, 3), (3, 4), (1, 5)] {
+            for skip in 0..count {
+                assert_eq!(
+                    crate::storage::with_refused_workspace(slots, skip, reduce),
+                    Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                );
+            }
+        }
+        assert_eq!(reduce(), Classification::Decided(bivariate(&[&[0]])));
+        let sign = signed_bivariate_at_parameter_pair(
+            &query,
+            &BezierParameter2::Algebraic(x.clone()),
+            &BezierParameter2::Algebraic(y.clone()),
+            &policy,
+        )
+        .unwrap();
+        assert_eq!(sign, Classification::Decided(RealSign::Zero));
+    }
+}
+
+/// Both axes have degree below three. Even a pass-through must retain the
+/// empty first row and the explicit trailing zero without publishing a prefix.
+#[test]
+fn lower_degree_remainder_retries_ragged_grid_storage() {
+    use crate::test_support::{bivariate, strict_parameter};
+    let grid = bivariate(&[&[], &[1, 2, 0]]);
+    let root = strict_parameter(vec![r!(-1), r!(0), r!(0), r!(2)], r!(0), r!(1));
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for axis in [
+            CurveResultantParameter::First,
+            CurveResultantParameter::Second,
+        ] {
+            let reduce = || bivariate_reduce_axis(&grid, root.polynomial(), axis, &policy).unwrap();
+            for slots in [2, 3] {
+                assert_eq!(
+                    crate::storage::with_refused_workspace(slots, 0, reduce),
+                    Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                );
+            }
+            assert_eq!(reduce(), Classification::Decided(grid.clone()));
+        }
+    }
+}

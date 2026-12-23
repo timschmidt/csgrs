@@ -525,16 +525,20 @@ impl BezierParameterPolynomial {
     /// At any root of `self`, the returned remainder has exactly the same
     /// value as the input expression. Algebraic image construction uses this
     /// to avoid rebuilding values already implied by retained root evidence.
+    /// A zero remainder needs one slot for its canonical zero coefficient.
+    /// Denied work or storage blocks reduction before returning a polynomial.
     pub(crate) fn reduce_power_basis(
         &self,
         coefficients: Vec<Real>,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Vec<Real>>> {
-        match polynomial_remainder(coefficients, &self.coefficients, policy)? {
-            Classification::Decided(Some(remainder)) => Ok(Classification::Decided(remainder)),
-            Classification::Decided(None) => Ok(Classification::Decided(vec![Real::zero()])),
-            Classification::Uncertain(reason) => Ok(Classification::Uncertain(reason)),
-        }
+        crate::policy::classify_result_with_work(|| {
+            match polynomial_remainder(coefficients, &self.coefficients, policy)? {
+                Classification::Decided(Some(remainder)) => Ok(Classification::Decided(remainder)),
+                Classification::Decided(None) => Ok(crate::storage::singleton(Real::zero())),
+                Classification::Uncertain(reason) => Ok(Classification::Uncertain(reason)),
+            }
+        })
     }
 
     /// Counts distinct roots in `interval` using a Sturm sequence.
