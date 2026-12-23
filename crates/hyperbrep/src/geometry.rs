@@ -7057,6 +7057,16 @@ pub(crate) fn insert_sorted_real_unique(values: &mut Vec<Real>, value: Real) -> 
     Ok(())
 }
 
+/// Expand one Bernstein control line into ascending powers. Check
+/// space for every coefficient, including trailing zeros, before
+/// doing scalar work. The solver reuses this allocation for differences.
+fn bernstein_power_series(values: &[Real]) -> GeometryResult<Vec<Real>> {
+    let mut coefficients = reserved_geometry_buffer(values.len())?;
+    hypersolve::curve_substitution::write_bernstein_power_basis(values, &mut coefficients)
+        .map_err(|_| GeometryError::Numeric(hyperreal::Problem::Exhausted))?;
+    Ok(coefficients)
+}
+
 /// Convolve Bernstein coefficients using the ratio of input and output
 /// binomial factors. Reject empty inputs or an overflowing degree sum and
 /// propagate refused output storage and coefficient arithmetic errors.

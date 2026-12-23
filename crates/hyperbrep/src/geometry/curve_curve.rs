@@ -1442,8 +1442,9 @@ fn certify_conic_parameter(
 
 /// Propose represented local parameters for a conic contact numerator. The
 /// caller must prove equality with the selected contact before using a candidate.
+/// Refused coefficient storage stops the search before root proposals.
 fn bernstein_root_candidates(numerator: &[Real]) -> GeometryResult<Vec<Real>> {
-    let polynomial = hypersolve::curve_substitution::bernstein_scalar_power_basis(numerator);
+    let polynomial = bernstein_power_series(numerator)?;
     root_candidates::exact_root_candidates(&polynomial)
 }
 
@@ -1454,8 +1455,8 @@ mod tests {
 
     /// The circle and ellipse contact polynomial −5t⁴+118t²−5 has
     /// squared roots (59 ± 24√6)/5. Only the smaller positive root lies
-    /// on the quarter span. Refuse the quadratic and lifted root lists
-    /// separately, then compare against the isolated contact on [0,1].
+    /// on the quarter span. Refuse the power series, quadratic roots
+    /// and lifted roots separately, then compare against the isolated contact on [0,1].
     #[test]
     fn conic_candidate_storage_retry() {
         let numerator = [
@@ -1466,7 +1467,7 @@ mod tests {
             108.into(),
         ];
         let run = || bernstein_root_candidates(&numerator);
-        for skip in 0..2 {
+        for skip in 0..3 {
             assert_eq!(
                 crate::reservation::with_refused_reservation::<Real, _>(skip, run),
                 Err(GeometryError::Numeric(hyperreal::Problem::Exhausted))

@@ -3,39 +3,66 @@
 use super::*;
 use crate::bivariate_arithmetic::{polynomial_add, polynomial_multiply, polynomial_scale};
 
-/// Converts scalar Bernstein coefficients to ascending power coefficients.
-///
-/// Input and output have the same length, including trailing zero coefficients.
-/// Empty input denotes the zero polynomial. Through degree 32 the native
-/// conversion sums scaled controls in basis order. Higher degrees use forward
-/// differences `binomial(n,k) * delta^k(values)[0]` with exact scalar factors.
-/// Both perform quadratic scalar work in the number of controls. Individual
-/// coefficients can grow with the degree.
+/// Convert scalar Bernstein controls to ascending power coefficients,
+/// including trailing zeros. Empty input denotes the zero polynomial.
+/// This convenience allocates the result infallibly. Use
+/// [`write_bernstein_power_basis`] to reuse storage or handle refusal.
 pub fn bernstein_scalar_power_basis(values: &[Real]) -> Vec<Real> {
+    let mut result = Vec::with_capacity(values.len());
+    expand_bernstein(values, &mut result);
+    result
+}
+
+/// Replace `output` with the ascending power coefficients of a scalar
+/// Bernstein polynomial. Preserve the control count, including trailing
+/// zeros. Empty input clears the output.
+///
+/// Reserve space for the entire result before replacing any entries.
+/// A reservation error leaves the previous output intact. A vector
+/// with room for the controls needs no further coefficient buffer.
+/// Scalar arithmetic can still allocate and grow with the degree.
+///
+/// Through degree 32 the conversion sums scaled controls in basis
+/// order. Higher degrees use forward differences
+/// `binomial(n,k) * delta^k(values)[0]`. Both take quadratic scalar work.
+pub fn write_bernstein_power_basis(
+    values: &[Real],
+    output: &mut Vec<Real>,
+) -> Result<(), std::collections::TryReserveError> {
+    output.try_reserve_exact(values.len().saturating_sub(output.len()))?;
+    output.clear();
+    expand_bernstein(values, output);
+    Ok(())
+}
+
+/// Fill an empty vector with room for all controls. Each difference
+/// pass frees its last slot for the next coefficient. The finished
+/// suffix therefore grows in descending power order.
+fn expand_bernstein(values: &[Real], output: &mut Vec<Real>) {
     let Some(degree) = values.len().checked_sub(1) else {
-        return Vec::new();
+        return;
     };
     if degree <= NATIVE_BERNSTEIN_MAX_DEGREE {
-        // Share the existing native conversion and its arithmetic order on
-        // the degree range where its fixed-width binomial products are safe.
-        return bernstein_scalars_to_power_basis(values);
+        output.resize(values.len(), Real::zero());
+        bernstein_scalars_to_power_basis(values, output);
+        return;
     }
-    let mut differences = values.to_vec();
+    output.extend_from_slice(values);
     let mut binomial = Real::one();
-    let mut result = Vec::with_capacity(values.len());
     for power in 0..=degree {
-        result.push(&binomial * &differences[0]);
-        if power == degree {
+        let coefficient = &binomial * &output[0];
+        let last = degree - power;
+        for index in 0..last {
+            output[index] = &output[index + 1] - &output[index];
+        }
+        output[last] = coefficient;
+        if last == 0 {
             break;
         }
-        for index in 0..degree - power {
-            differences[index] = &differences[index + 1] - &differences[index];
-        }
-        binomial = (binomial * Real::from((degree - power) as u128)
-            / Real::from((power + 1) as u128))
-        .expect("positive integer binomial divisor");
+        binomial = (binomial * Real::from(last as u128) / Real::from((power + 1) as u128))
+            .expect("positive integer binomial divisor");
     }
-    result
+    output.reverse();
 }
 
 /// Expand the B-spline basis functions active on one positive-length knot span.

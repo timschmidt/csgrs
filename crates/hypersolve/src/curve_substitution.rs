@@ -870,12 +870,15 @@ pub use basis::bernstein_scalar_power_basis;
 /// Expands active basis functions in the original knot coordinate on a positive-length span.
 ///
 pub use basis::bspline_span_basis_power_basis;
+/// Write scalar power coefficients into reusable storage, preserving the output on refusal.
+///
+pub use basis::write_bernstein_power_basis;
 
-/// Expand a nonempty Bernstein sequence of native degree in ascending powers, including trailing zeros.
-fn bernstein_scalars_to_power_basis(values: &[Real]) -> Vec<Real> {
+/// Accumulate a nonempty native-degree expansion into one zero per
+/// control. Up to degree 32 the binomial products fit signed words.
+fn bernstein_scalars_to_power_basis(values: &[Real], coefficients: &mut [Real]) {
     let degree = values.len() - 1;
-    let mut coefficients = vec![Real::zero(); degree + 1];
-    for (power, coefficient) in coefficients.iter_mut().enumerate().take(degree + 1) {
+    for (power, coefficient) in coefficients.iter_mut().enumerate() {
         for (basis_index, value) in values.iter().enumerate().take(power + 1) {
             let mut scale = Real::from(
                 (binomial(degree, basis_index)
@@ -887,7 +890,6 @@ fn bernstein_scalars_to_power_basis(values: &[Real]) -> Vec<Real> {
             *coefficient += value.clone() * scale;
         }
     }
-    coefficients
 }
 
 /// Compute a binomial coefficient for the native degree range, returning zero for k greater than n.

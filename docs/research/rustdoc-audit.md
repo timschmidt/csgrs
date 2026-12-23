@@ -57575,6 +57575,92 @@ Local evidence branch `rustdoc-collinear-run-storage-20261223` at
 `6f91bae4cd72b0f47ba1bd0124f24e0a1a76068f` retains `docs/evidence/2026-12-23-collinear-run-storage`
 (84 files, 424,609 bytes, digest `25ad864d861b6f1bb3483b24ca7b03f6b6c48d230dd4f060b4a7809c99a2e6a0`).
 
+## Bernstein output storage (23 December 2026)
+
+**Scope.** P4–P6, P10, P14, P16–P20, P27 and P35–P37,
+admission §7. Reviewed scalar conversion and the public exports in
+`crates/hypersolve/src/curve_substitution.rs` and
+`crates/hypersolve/src/curve_substitution/basis.rs`, with the
+allocator in `crates/hypersolve/tests/tensor_sign_storage.rs`.
+Followed the shared geometry helper in `crates/hyperbrep/src/geometry.rs`
+into `geometry/sweep_progress.rs`, `geometry/curve_curve.rs`,
+`geometry/curve_revolution.rs`, `geometry/surface_point/rational.rs`
+and `construction/tests/revolution_trim.rs`. These are selected paths.
+
+**Contract.** On `c7a3776ca` the sweep integral missed a refused
+five-slot power buffer. HyperSolve now exposes
+`curve_substitution::write_bernstein_power_basis` for reusable output.
+Reserve before clearing. Failure returns `TryReserveError` and leaves
+the prior polynomial intact. Empty input clears it. Successful output
+has one coefficient per control, including trailing zeros.
+`bernstein_scalar_power_basis` keeps its infallible allocation contract.
+Neither API bounds scalar storage or arithmetic work.
+
+Through degree 32 the native sum uses the same scaled terms in
+the same order. For higher degrees, before step k the prefix holds
+the kth forward differences. Multiply its first entry by C(n,k).
+Subtract neighbors from left to right, so both operands still
+belong to that prefix. Store the coefficient in the vacated final
+slot. The completed suffix grows in descending power order. Reverse
+once after the last step. This needs a single vector and quadratic
+scalar work. HyperBREP reserves the vector before expansion. Tensor
+maps reuse the u rows across X, Y, Z and W. A failed component
+cannot publish an incomplete map or establish a geometric sign.
+
+**Acceptance.** For even degrees 4, 32 and 34, controls
+(2i − n)² − 1 give n(n − 1)(2t − 1)² + n − 1. The negative middle
+control forces conversion. Refuse the power buffer, then recover
+the integral (n − 1)(n + 3)/3. Further tests refuse both tensor
+axes and the profile components before recovering (2u, v, 2uv)
+and (2u, 2u(1 − u), 0). Extended conic and revolution tests retain
+the original quadratic and lifted roots, residuals and numerator
+controls alongside the new power buffers. Instrumentation located
+42 refusals, including 24 in the shared geometry helper.
+
+A system allocator fixture rejects output growth, retries and then
+prevents a second table of that size. The i(i − 1) controls give
+n(n − 1)t². Counts pin the native and difference arithmetic at
+degrees 32, 33 and 80. Independently, Pascal rows gave the expected
+coefficient (−1)^(k−i) C(n,k) C(k,i) for k ≥ i and zero otherwise.
+All 40,425 coefficients of 1,225 unit nets through degree 48 matched
+under each policy. See the
+[cost record](feature-tradeoffs.md#bernstein-output-storage-23-december-2026).
+
+**Validation.** HyperSolve passed 28 focused unit tests, one
+doctest and 11 integration tests. The integration tests also passed
+on WASI without defaults. HyperBREP passed 756 debug and 756 release
+unit tests, 739 release integration tests in 87 targets, 334 selected
+WASI tests, 334 selected tests without defaults and nine doctests.
+HyperBREP I/O passed 81 selected tests. Workspace formatting, diff
+checks and all-feature Clippy with warnings denied passed for the
+HyperBREP library and tests and the HyperSolve library and both
+integration targets. Full workflows were waived.
+
+The public and private documentation matrix covered native Linux,
+`wasm32-wasip1` and `wasm32-unknown-unknown`, with all features and
+with defaults disabled. Each build denied warnings and passed
+link and derived method checks. The source spans, names, kinds
+and descriptions of local items with source locations matched
+across targets for each configuration. Counts with all features
+and without defaults were 16,958 and 15,201 for HyperSolve and
+11,233 and 10,947 for HyperBREP. This compares documentation,
+without asserting target-independent behavior.
+
+Native integrated inventories recovered the 22 HyperSolve and 26
+HyperBREP source files absent from ordinary all-feature builds.
+All 714 and 756 expanded unit tests and the seven allocator binary
+tests had prose. The companion indexes matched every hidden
+compiler-generated `Eq` assertion lacking rendered prose, 199 in
+HyperSolve, 61 in HyperBREP and three in the allocator binary.
+The public export checker exposed a joined introduction on the
+new writer. The corrected separator passed the crate and module
+checks. The separate release comparison preceded that one-line
+documentation fix. Review of the remaining solver storage is open.
+
+Local evidence branch `rustdoc-bernstein-output-storage-20261223` at
+`eda7d447159f5536ac849e816fe13b809073fe77` retains `docs/evidence/2026-12-23-bernstein-output-storage`
+(253 files, 995,561 bytes, digest `9cd0d7dbca7b362d51ed4b482c4394c60e97ac8ecffa768d19f4752e0368c46d`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -57582,14 +57668,13 @@ Check private and generated bindings separately from the named item
 inventory.
 Review the extra scalar allocations during mixed face partition.
 Review shared plane ownership and reconstruction of prism profiles.
-Review the solver storage used by `geometry/sweep_progress.rs`.
-Follow `bernstein_scalar_power_basis` through the native coefficient
-buffer and the higher-degree difference and output buffers,
-`UnivariateSturmSequence::new` through both integer and field
-chains, and
-`certify_univariate_polynomial_nonnegative` through the polynomial copy
-and sign subdivision stack. Check the two revolution area
-parameter lists. Check the remaining
+Follow `UnivariateSturmSequence::new` through integer and field
+chains and `certify_univariate_polynomial_nonnegative` through its
+polynomial copy and subdivision stack. Preserve the distinction
+between a refused reservation and an unresolved sign. Check the
+allocating polynomial, rational and spline substitution reports,
+including retained controls and the B-spline basis recurrence.
+Check the two revolution area parameter lists. Check the remaining
 owned surface and curve exports, planar image reconstruction and
 persistent path allocations in revolution recognition. Follow
 supported parallel and restriction copies through planar path

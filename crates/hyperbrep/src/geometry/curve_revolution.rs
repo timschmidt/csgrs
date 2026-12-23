@@ -117,7 +117,6 @@ fn recover_radial_turn(
     use hypersolve::curve_resultant::{
         divide_univariate_polynomial_exact, greatest_common_divisor_univariate_polynomials_exact,
     };
-    use hypersolve::curve_substitution::bernstein_scalar_power_basis;
 
     if let Some(receipt) = hypersolve::work_budget::exhaustion() {
         return Err(GeometryError::WorkBudget(receipt));
@@ -128,7 +127,7 @@ fn recover_radial_turn(
         let numerator =
             geometry_table(radial.homogeneous_controls().iter().map(|p| p.x().clone()))?;
         for (factor, axis) in [(radial.weights(), false), (numerator.as_slice(), true)] {
-            let polynomial = bernstein_scalar_power_basis(factor);
+            let polynomial = bernstein_power_series(factor)?;
             let Some(gcd) =
                 greatest_common_divisor_univariate_polynomials_exact(&residual, &polynomial)
             else {

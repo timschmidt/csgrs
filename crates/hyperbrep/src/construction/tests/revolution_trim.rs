@@ -328,10 +328,12 @@ fn recovered_sheet_storage_retry() {
     let surface = model.surface(model.face(face).unwrap().surface()).unwrap();
     let range = crate::ParameterRange::new(r(0).into(), r(1).into()).unwrap();
     let cuts = || surface.planar_revolution_cuts(&range);
-    // Each selected turn uses an eleven-coefficient residual and the
-    // seven numerator controls after six degree-six Bernstein products.
+    // After six degree-six Bernstein products, each selected turn uses
+    // an eleven-coefficient residual, seven numerator controls and the
+    // two power expansions for denominator and axis deflation.
     for skip in 0..2 {
-        for (len, index) in [(11, skip), (7, 6 + skip)] {
+        let first = 6 + 3 * skip;
+        for (len, index) in [(11, skip), (7, first), (7, first + 1), (7, first + 2)] {
             assert!(matches!(
                 with_refused_layout::<Real, _>(Some(len), index, cuts),
                 Err(GeometryError::Numeric(hyperreal::Problem::Exhausted))

@@ -326,7 +326,8 @@ fn bernstein_product_coefficient(
 /// positive in the open interval. A negative interior control calls
 /// for an exact discriminant or root count, including repeated roots.
 /// Return `None` for a collapse or reversal. Unresolved arithmetic
-/// remains an error. Basis conversion costs quadratic scalar work.
+/// remains an error. A refused power series reports exhaustion before
+/// root counting. Basis conversion costs quadratic scalar work.
 /// The Sturm chain can grow with degree and coefficient size and is
 /// outside the refinement and promotion counters.
 pub(crate) fn polynomial_sweep_area_integral(
@@ -354,9 +355,7 @@ pub(crate) fn polynomial_sweep_area_integral(
     if needs_root_count {
         let positive = match numerators {
             [a, b, c] => positive_between_ends(a, &(b + b), c)?,
-            _ => no_unit_interval_roots(
-                &hypersolve::curve_substitution::bernstein_scalar_power_basis(numerators),
-            )?,
+            _ => no_unit_interval_roots(&bernstein_power_series(numerators)?)?,
         };
         if !positive {
             return Ok(None);
@@ -436,4 +435,26 @@ fn bernstein_degree_overflow_is_a_range_error() {
             hyperreal::Problem::OutOfRange
         )))
     );
+}
+
+/// Controls (2i−n)²−1 represent n(n−1)(2t−1)² + n−1. Their negative
+/// middle control requires conversion before strict positivity can be
+/// certified. Check both conversion algorithms and the degree boundary.
+#[cfg(test)]
+#[test]
+fn sweep_area_power_storage_retry() {
+    for n in [4_i32, 32, 34] {
+        let controls = (0..=n)
+            .map(|i| Real::from((2 * i - n).pow(2) - 1))
+            .collect::<Vec<_>>();
+        let run = || polynomial_sweep_area_integral(&controls, &Real::one());
+        assert_eq!(
+            crate::reservation::with_refused_layout::<Real, _>(Some(controls.len()), 0, run),
+            Err(GeometryError::Numeric(hyperreal::Problem::Exhausted))
+        );
+        assert_eq!(
+            run().unwrap(),
+            Some((Real::from((n - 1) * (n + 3)) / Real::from(3)).unwrap())
+        );
+    }
 }

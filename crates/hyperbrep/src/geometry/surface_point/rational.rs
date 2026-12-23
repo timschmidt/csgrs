@@ -6,9 +6,7 @@ use hypersolve::BivariatePolynomial;
 use hypersolve::bivariate_arithmetic::{
     bivariate_add, bivariate_multiply, bivariate_outer_product, bivariate_scale,
 };
-use hypersolve::curve_substitution::{
-    bernstein_scalar_power_basis, bspline_span_basis_power_basis,
-};
+use hypersolve::curve_substitution::{bspline_span_basis_power_basis, write_bernstein_power_basis};
 
 /// Prepared coefficient maps share one checked UV source at the point owner.
 /// The immutable surface remains the replay definition; these derived maps
@@ -160,29 +158,32 @@ pub(in crate::geometry) fn nurbs_span_coefficients(
 /// Convert the validated rectangular Bézier net to power-basis X, Y, Z and W
 /// maps. Every coefficient grid uses the u exponent first and the v exponent second.
 /// Reuse one line of scratch and the row table across all four components.
-/// Refused local tables discard the expansion. The solver allocates the
-/// individual univariate expansions independently.
+/// Reserve the u power rows once. Each column expansion in v owns
+/// its final coefficient vector. A refused row or column discards
+/// the expansion before any of the four maps is returned.
 pub(in crate::geometry) fn tensor_coefficients(
     grid: &[Vec<HomogeneousPoint3>],
 ) -> GeometryResult<[BivariatePolynomial; 4]> {
     let mut line = reserved_geometry_buffer(grid.len().max(grid[0].len()))?;
-    let mut rows = reserved_geometry_buffer(grid.len())?;
+    let mut rows = crate::reservation::collect_geometry(
+        grid.iter().map(|row| reserved_geometry_buffer(row.len())),
+    )?;
     let mut maps = std::array::from_fn(|_| BivariatePolynomial::new(Vec::new()));
     for (component, map) in maps.iter_mut().enumerate() {
-        rows.clear();
-        for row in grid {
+        for (row, powers) in grid.iter().zip(&mut rows) {
             line.clear();
             line.extend(
                 row.iter()
                     .map(|point| homogeneous_component(point, component)),
             );
-            rows.push(bernstein_scalar_power_basis(&line));
+            write_bernstein_power_basis(&line, powers)
+                .map_err(|_| GeometryError::Numeric(hyperreal::Problem::Exhausted))?;
         }
         // Equal u powers from each row now give the controls in v.
-        let coefficients = crate::reservation::geometry_table((0..rows[0].len()).map(|i| {
+        let coefficients = crate::reservation::collect_geometry((0..rows[0].len()).map(|i| {
             line.clear();
             line.extend(rows.iter().map(|row| row[i].clone()));
-            bernstein_scalar_power_basis(&line)
+            bernstein_power_series(&line)
         }))?;
         *map = BivariatePolynomial::new(coefficients);
     }
@@ -266,7 +267,8 @@ fn extrusion_coefficients(
 
 /// Expand a line, rational Bézier or selected NURBS profile in u for extrusion.
 /// Return the four homogeneous power series. Other profile families report
-/// unsupported selected evaluation.
+/// unsupported selected evaluation. A refused Bézier component
+/// discards the full set of four series.
 fn profile_coefficients(
     curve: &Curve3,
     uv: &hypercurve::CurvePoint2,
@@ -281,15 +283,17 @@ fn profile_coefficients(
         CurveGeometry3::RationalBezier(curve) => {
             let controls = curve.homogeneous_controls()?;
             let mut coefficients = reserved_geometry_buffer(controls.len())?;
-            Ok(std::array::from_fn(|component| {
+            let mut maps = std::array::from_fn(|_| Vec::new());
+            for (component, map) in maps.iter_mut().enumerate() {
                 coefficients.clear();
                 coefficients.extend(
                     controls
                         .iter()
                         .map(|point| homogeneous_component(point, component)),
                 );
-                bernstein_scalar_power_basis(&coefficients)
-            }))
+                *map = bernstein_power_series(&coefficients)?;
+            }
+            Ok(maps)
         }
         CurveGeometry3::Nurbs(curve) => {
             let span = selected_span(
@@ -321,5 +325,76 @@ fn profile_coefficients(
             }))
         }
         _ => Err(GeometryError::UnsupportedSelectedEvaluation),
+    }
+}
+
+/// The two-by-three control grid represents (2u, v, 2uv). Exercise
+/// each scratch row and all twelve final columns, including the last
+/// weight coefficient. A retry must preserve both axis orders.
+#[cfg(test)]
+#[test]
+fn tensor_power_storage_retry() {
+    let grid = (0..2)
+        .map(|j| {
+            (0..3)
+                .map(|i| HomogeneousPoint3 {
+                    x: Real::from(i),
+                    y: Real::from(j),
+                    z: Real::from(i * j),
+                    w: Real::one(),
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    let run = || tensor_coefficients(&grid);
+    for (len, count) in [(3, 3), (2, 12)] {
+        for skip in 0..count {
+            assert_eq!(
+                crate::reservation::with_refused_layout::<Real, _>(Some(len), skip, run)
+                    .unwrap_err(),
+                GeometryError::Numeric(hyperreal::Problem::Exhausted)
+            );
+        }
+    }
+    for (map, (u, v, value)) in
+        run()
+            .unwrap()
+            .iter()
+            .zip([(1, 0, 2), (0, 1, 1), (1, 1, 2), (0, 0, 1)])
+    {
+        let mut expected = vec![vec![Real::zero(); 2]; 3];
+        expected[u][v] = Real::from(value);
+        assert_eq!(map.coefficients, expected);
+    }
+}
+
+/// A quadratic profile has X=2u, Y=2u(1−u), Z=0 and W=1.
+/// Refusal of any component must stop the full homogeneous expansion.
+#[cfg(test)]
+#[test]
+fn profile_power_storage_retry() {
+    let profile = Curve3::rational_bezier(
+        vec![
+            Point3::new(0.into(), 0.into(), 0.into()),
+            Point3::new(1.into(), 1.into(), 0.into()),
+            Point3::new(2.into(), 0.into(), 0.into()),
+        ],
+        vec![Real::one(); 3],
+    )
+    .unwrap();
+    let uv = CurvePoint2::from_values(0, 0).into();
+    let run = || profile_coefficients(&profile, &uv);
+    for skip in 0..5 {
+        assert_eq!(
+            crate::reservation::with_refused_layout::<Real, _>(Some(3), skip, run).unwrap_err(),
+            GeometryError::Numeric(hyperreal::Problem::Exhausted)
+        );
+    }
+    for (map, expected) in run()
+        .unwrap()
+        .iter()
+        .zip([[0, 2, 0], [0, 2, -2], [0, 0, 0], [1, 0, 0]])
+    {
+        assert_eq!(map.as_slice(), expected.map(Real::from));
     }
 }

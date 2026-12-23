@@ -1,4 +1,4 @@
-//! Exercise tensor queries and selected polynomial arithmetic with unavailable storage.
+//! Exercise tensor queries, scalar basis conversion and selected polynomial arithmetic with unavailable storage.
 
 /// Selected √2 and a deferring one-root authority with a hook at the fallback boundary.
 #[path = "support/represented_roots.rs"]
@@ -317,6 +317,63 @@ fn rational_tangent_products_retry_after_each_refusal() {
                 .iter()
                 .find(|row| row.layer == "real" && row.operation == operation && row.path == path);
             assert_eq!(row.map(|row| row.count), Some(expected));
+        }
+    }
+}
+
+/// A refused expansion must leave the previous polynomial intact.
+/// Once the output fits, the difference table uses the same slots.
+/// The controls i(i−1) give n(n−1)t², including zero high powers.
+#[test]
+fn bernstein_output_retries_without_a_second_buffer() {
+    use hypersolve::curve_substitution::write_bernstein_power_basis;
+    for n in [32_i32, 33, 80] {
+        let values = (0..=n).map(|i| Real::from(i * (i - 1))).collect::<Vec<_>>();
+        let mut output = vec![Real::one()];
+        let bytes = values.len() * size_of::<Real>();
+        REFUSAL.set(Some((bytes, 0)));
+        let failed = write_bernstein_power_basis(&values, &mut output);
+        assert!(failed.is_err());
+        assert_eq!(output, [Real::one()]);
+
+        write_bernstein_power_basis(&values, &mut output).unwrap();
+        let mut expected = vec![Real::zero(); values.len()];
+        expected[2] = Real::from(n * (n - 1));
+        assert_eq!(output, expected);
+        write_bernstein_power_basis(&[], &mut output).unwrap();
+        assert!(output.is_empty());
+        SIZE_LIMIT.set(Some(bytes));
+        let retry = write_bernstein_power_basis(&values, &mut output);
+        SIZE_LIMIT.set(None);
+        retry.unwrap();
+        assert_eq!(output, expected);
+
+        // Trace outside the allocation limit. Native summation switches
+        // to forward differences at degree 33 without repeated passes.
+        #[cfg(feature = "dispatch-trace")]
+        {
+            use hyperreal::dispatch_trace;
+            dispatch_trace::reset();
+            dispatch_trace::with_recording(|| write_bernstein_power_basis(&values, &mut output))
+                .unwrap();
+            let trace = dispatch_trace::take_trace();
+            let (adds, products, differences, divisions) = match n {
+                32 => (561, 561, 0, 0),
+                33 => (0, 67, 561, 33),
+                80 => (0, 161, 3240, 80),
+                _ => unreachable!(),
+            };
+            assert_eq!(
+                trace.path_count("real", "add", "exact-rational-assign"),
+                adds
+            );
+            assert_eq!(trace.path_count("real", "mul", "exact-rational"), products);
+            assert_eq!(
+                trace.path_count("real", "sub", "same-symbolic-basis"),
+                differences
+            );
+            assert_eq!(trace.path_count("real", "div", "same-class"), divisions);
+            assert_eq!(output, expected);
         }
     }
 }

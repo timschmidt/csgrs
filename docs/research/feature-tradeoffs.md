@@ -14,6 +14,49 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Bernstein output storage (23 December 2026)
+
+Keep the [shared scalar expansion and checked spatial callers](rustdoc-audit.md#bernstein-output-storage-23-december-2026).
+The output doubles as the forward difference table above degree 32.
+The new writer can also reuse an existing vector. The original
+allocating entry point remains available.
+
+Against `c7a3776ca`, both policies gave identical exact results,
+certification and dispatch traces at degrees 0, 1, 2, 4, 16, 32,
+33, 34, 48, 80 and 128 for the i(i − 1) controls. Six paired
+samples per degree agreed. Through degree 32 allocation measurements
+were unchanged. Above it the allocating entry point saved one
+allocation and 48(n + 1) requested and peak bytes per call on this
+host. That is 1,632 bytes at degree 33 and 6,192 at degree 128.
+Retained bytes were unchanged. The tensor expansion also reuses
+the first-axis row table and its individual vectors across components.
+
+Over 24 alternating pairs on CPU 13 the sums of the two per-policy
+median times changed by −0.82% to +0.37% above degree 32. A second
+24 pairs on CPU 23 gave −0.45% to −0.30%. Through degree 32 the
+two runs spanned −3.86% to +0.51%. The first Criterion polynomial
+measurements varied from 1.79 to 2.36 µs on the new build. Reversing
+the initial order gave 1.88–1.89 to 1.77 µs for the polynomial
+quadratic control case and 3.87–3.88 to 3.82–3.83 µs for the
+rational quadratic. The polynomial quadratic uses its own expansion.
+Small timing changes are sensitive to build layout and concurrent
+work. The repeat suppressed automatic report writes.
+
+All 14 HyperBREP case and policy pairs preserved volume, archive
+bytes, certification, dispatch and allocation measurements. The
+seven cases include clipped sweeps and analytic intervals. Their
+median time changes spanned −1.82% to +1.24% on the first pass
+and −2.23% to +0.68% on repeat. All 128 kernel checksum rows
+matched. In 16 alternating pairs the six-step extruded L profile
+from `successive_operations` took a median 20.35 ms on both builds.
+Geometry summaries, allocation counts and rounded memory agreed.
+
+GNU text fell by 4,060 bytes in the solver allocation probe, 744 in
+the spatial allocation probe and 7,696 in the root benchmark. Linked
+text attributed to HyperBREP fell by 4,560–4,867 bytes across three
+probes. These are development binaries. Recheck scalar allocation
+and dispatch after changes to basis or root isolation storage.
+
 ### Collinear run storage (23 December 2026)
 
 Keep the [checked open and cyclic run tables](rustdoc-audit.md#collinear-run-storage-23-december-2026).
