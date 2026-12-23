@@ -14,6 +14,30 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Rational projection replay (23 December 2026)
+
+Keep fallible fixed projections, borrowed reports, symmetric root
+reuse and [qualified endpoint admission](rustdoc-audit.md#rational-projection-replay-23-december-2026).
+Compared with `4f13ad57a` under both policies, the completed release
+queries gave the following allocator counts. Single values were unchanged.
+
+| Warm query | Requests | Requested bytes | Extra peak bytes | Net live bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Cubics (t², t³) and (u², 1 − u³) | 2,271 → 2,273 | 145,798 → 145,910 | 30,282 → 30,298 | 27,320 |
+| Cubic loop at 1/4 and 3/4 | 645 → 644 | 37,988 → 37,892 | 5,976 → 5,880 | 2,176 |
+| Rational line crossing | 12 | 2,624 | 2,096 | 560 |
+
+The cubic pair adds two 56-byte requests. Refusing either returns
+`StorageUnavailable` with both families. Each retry and all 12
+line-crossing retries recovered the complete certified report.
+Report bytes and dispatch traces matched. Both disk offset directions
+preserved SVG bytes, dispatch traces and measured heap counts.
+
+GNU size totals for the development clients changed from 15,790,488
+to 15,786,392 bytes for cubics, 15,741,340 to 15,733,148 for lines
+and 19,116,736 to 19,112,644 for disks. Revisit fixed-array transfer
+on larger span tables. Elapsed time and shipped sizes remain unmeasured.
+
 ### Intersection report storage (23 December 2026)
 
 Keep fallible report and topology construction. In the

@@ -56740,6 +56740,98 @@ Local evidence branch `rustdoc-intersection-report-storage-20261223` at
 See its README for reproduction, `counts.sh` for suite checks and
 `measure.sh` for the two release clients.
 
+## Rational projection replay (23 December 2026)
+
+**Reproduction.** On `4f13ad57a`, repeated reads of a partial rational
+report copied both unpaired projection lists. Three injected refusals
+missed their intended buffers. The unguarded requests copied resultant
+coefficients, appended an exterior root and copied a source equation
+during projective transport. Separately, refusing the shrink from a
+vector of capacity eight to a one-element boxed slice aborted an
+isolated Rust 1.95 process. That probe tests the conversion mechanism.
+
+The WASI batch exposed another failure. Running
+`circular_point_batch_preserves_endpoint_policy` before
+`resultant_domains_own_finite_and_incident_roots_in_the_original_chart`
+on one thread left a terminal observation active. Qualified selected
+endpoints then blocked strict projection. The original quartic test
+passed alone. An independent native witness explicitly qualified the
+boundaries. The parent returned a certified receipt on an attempt
+that failed to admit the qualified dependency.
+
+**Partial review.** P6, P8–P11, P14, P15 and P17–P20 govern these
+decisions. Paths below are relative to `crates/hypercurve/src/`.
+
+- Traced both sources of prepared evidence in
+  `rational_bezier_general.rs` and
+  `rational_bezier_general/intersections.rs`. Self-contact residuals
+  use one projection for both symmetric axes. Native and cached reads
+  borrow their reports. A cold read with temporary restrictions owns
+  the result. In `curve_support_intersection.rs` the consumer inspects
+  completeness before using a fast path. In `rational_bezier_tests.rs`
+  the comparison with two direct reports still checks the same visits.
+- In `curve_intersection.rs`, reviewed both fixed projection arrays
+  and their consumers. Fallible fixed slices retain parameter order
+  and release the first owner on second-array refusal. Check work
+  before publication. The endpoint regression now observes its
+  terminal comparison separately from the cached circular inverse.
+- Checked coefficient copies, square-free isolation, finite clipping,
+  ray ownership and barriers. In `bezier_parameter.rs` a compact
+  root of 2u² − 4u + 1 in (0, 1/2) maps by t = 1/(1−u) to the
+  positive root of t² − 2. After refusal the retry retains the source
+  equation and isolator [1, 2]. The incident test denies each of
+  four one-slot requests including the final append of t = 2.
+- Followed `bezier_split.rs` through strict endpoint comparison
+  and finite list publication. Reused the input scope from
+  `bezier_offset/selected_fiber.rs` via `bezier_offset.rs`.
+  A nonzero projection consumes qualified endpoints before entering
+  strict clipping. The scope admits only the given authorities.
+  With α⁹ = 1/2 and 32768u¹⁵ = α on the positive branches,
+  1/4 < u < 1/2. Both traversals of [u+3/4, u+5/4] contain
+  the unique root 3/2 of 2t − 3. Checked the inherited receipt,
+  strict refusal, budget denial and fresh replay.
+
+**Checks.** All five regressions that failed on the parent and the new
+fixed-slice cancellation case passed in native, minimal and WASI
+selections. Totals were 604 all-feature and 426 minimal native tests,
+41 WASI tests, 39 rational and parallel integration tests and 518
+release tests across 39 suites. Downstream, 36 HyperBREP, six adapter
+and 40 modeling storage tests passed, plus 41 storage tests with
+dispatch tracing. Selections overlap. Workspace formatting and
+warning-denied all-feature Hypercurve library and test Clippy passed.
+Full CI remains waived. See the
+[release comparisons](feature-tradeoffs.md#rational-projection-replay-23-december-2026)
+for allocation and development size evidence.
+
+Warning-denied public and private Rustdoc builds passed. Link checks
+covered 497 and 3,711 pages without defaults, 606 and 4,064 with all
+features. Checked rendered prose, 3,090 expanded tests and 3,464 local
+fields. The private and hidden inventory covered every Hypercurve
+source. Raw coverage was 14,507 of 16,291 entries. All 1,784
+exceptions were derived members. The 110 missing rendered descriptions
+were generated `Eq::assert_fields_are_eq` checks. The generated
+companion and annotated pages verified separately.
+
+Literal docs covered 3,358 of 3,401 declarations in the changed
+files, with inner docs for all 43 exceptions. Repository counts were
+99,649 of 101,403 declarations and all 1,248 block-local items.
+The same 1,754 exceptions remain as on the parent. Of these, 1,751
+resolve to 1,445 files with inner docs and three include READMEs.
+Exact ledger references cover all 3,466 Rust paths and 5,182 of
+5,185 tracked paths. The exceptions are the audit ledgers.
+
+**Limits.** The storage checks do not cover all isolator owners,
+nested scalar and solver allocations or every parallel conversion.
+Matching reports cannot establish geometric correctness. In particular,
+a reduced projection can select a multiple contact with a simple root.
+The tangent certificate needs independent review. The inventory is
+separate from whole-file review.
+
+Local evidence branch `rustdoc-rational-projection-replay-20261223` at
+`d36f15557f23e12ebf751ec981a085bdb780b8f7` retains `docs/evidence/2026-12-23-rational-projection-replay` (115 files, 1,202,717 bytes, digest `3b6dfa3a4ee818a26c2347ac58a192e163654507284c938e9688c8a82a139fa6`).
+The README gives the replay order. See `counts.sh`, `retained.sh`
+and `measure.sh` for verification of the recorded comparisons.
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -57137,8 +57229,9 @@ rational parametric tangent construction. Follow
 and [circular chart storage](#circular-chart-storage-23-december-2026)
 through infallible conversion, reversal, transforms, circle tangent
 slices and retained arc facts. Follow [intersection report storage](#intersection-report-storage-23-december-2026)
-into incomplete candidate clones, mixed-weight subdivision, overlap
-correspondences and path-wide shared results.
+into mixed-weight subdivision, overlap correspondences and path-wide
+shared results. Follow [rational projection replay](#rational-projection-replay-23-december-2026)
+through tangent certification, root owners and parallel conversions.
 Investigate the slower cold
 64-control evaluation and the 7,000 requests matching the point
 layout per containment query on the 64-disk chain.

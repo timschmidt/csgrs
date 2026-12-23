@@ -44,6 +44,7 @@ mod recursive_quadratic;
 mod represented;
 mod selected_dense;
 mod selected_fiber;
+pub(crate) use selected_fiber::with_admitted_fibers;
 mod similarity_point;
 pub(crate) use similarity_point::BezierSimilarityPoint2;
 

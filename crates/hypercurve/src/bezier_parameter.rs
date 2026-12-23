@@ -418,6 +418,15 @@ impl BezierParameterPolynomial {
         &self.coefficients
     }
 
+    /// Copy an already normalized polynomial for a new root certificate.
+    /// Keep the exact coefficients and their order without another sign
+    /// decision. Refused storage or work leaves the source available.
+    pub(crate) fn copy_for_root(&self) -> Classification<Self> {
+        crate::policy::classify_with_work(|| {
+            crate::storage::copy(&self.coefficients).map(|coefficients| Self { coefficients })
+        })
+    }
+
     /// Returns the certified degree.
     pub fn degree(&self) -> usize {
         self.coefficients.len() - 1
@@ -773,6 +782,8 @@ impl BezierParameterPolynomial {
     /// value also retains it when a strict singleton bracket can be recovered.
     /// Otherwise the represented scalar is returned, as for rational values.
     /// A denied work scope blocks the whole list, including an empty result.
+    /// Refusal to copy an isolated root's defining polynomial also blocks
+    /// the list. A represented scalar cannot replace that lost evidence.
     pub fn isolate_incident_ray_roots(
         &self,
         anchor: &Real,
@@ -1206,7 +1217,8 @@ impl BezierParameterPolynomial {
 /// singleton with that scalar witness. A neighboring root on a trial
 /// bound requires a finer bracket. If none of the six enclosures through
 /// 2⁻⁵¹² succeeds, keep the scalar. Work refusal blocks both outcomes.
-/// The chart pole cannot be divided out.
+/// Refusal to retain the source equation propagates through the required
+/// projection. The chart pole cannot be divided out.
 fn map_compact_incident_ray_root(
     source: &BezierParameterPolynomial,
     compact: BezierParameter2,
@@ -1256,8 +1268,10 @@ fn map_compact_incident_ray_root(
                 if require_projection(optional_specialization(count))? != Some(1) {
                     continue;
                 }
-                let retained =
-                    BezierAlgebraicParameter2::from_certified_singleton(source.clone(), interval);
+                let retained = BezierAlgebraicParameter2::from_certified_singleton(
+                    require_projection(source.copy_for_root())?,
+                    interval,
+                );
                 let _ = retained.data.shared.represented_exact_point.set(mapped);
                 return Ok(BezierParameter2::Algebraic(retained));
             }
@@ -1281,7 +1295,7 @@ fn map_compact_incident_ray_root(
                 BezierParameterRayDirection2::Increasing => Real::one(),
             };
             let mapped = BezierAlgebraicParameter2::from_certified_projective_image(
-                source.clone(),
+                require_projection(source.copy_for_root())?,
                 interval,
                 &parameter,
                 [anchor.clone(), direction_sign - anchor],
@@ -6670,6 +6684,40 @@ mod conversion_tests {
                 BezierParameter2::Exact(Real::from(-2_i8)),
             ]
         );
+    }
+
+    /// For t = 1/(1−u), the root of 2u² − 4u + 1 in (0, 1/2)
+    /// selects the positive root of t² − 2. Refusal to retain the
+    /// source coefficients must block transport, leaving the compact
+    /// selection usable for another attempt.
+    #[test]
+    fn incident_ray_retries_source_polynomial_storage() {
+        let source = polynomial(&[-2, 0, 1]);
+        let compact = crate::test_support::strict_parameter(
+            vec![r!(1), r!(-4), r!(2)],
+            Real::zero(),
+            r!(1 / 2),
+        );
+        let transport = || {
+            map_compact_incident_ray_root(
+                &source,
+                BezierParameter2::Algebraic(compact.clone()),
+                &Real::one(),
+                BezierParameterRayDirection2::Increasing,
+            )
+        };
+        assert!(matches!(
+            crate::storage::with_refused_workspace(3, 0, transport),
+            Err(CurveError::UncertainFiniteCurveProjection {
+                reason: UncertaintyReason::StorageUnavailable
+            })
+        ));
+        let BezierParameter2::Algebraic(root) = transport().unwrap() else {
+            panic!("source equation lost")
+        };
+        assert_eq!(root.polynomial(), &source);
+        assert_eq!(root.interval().start(), &Real::one());
+        assert_eq!(root.interval().end(), &r!(2));
     }
 
     /// Keep the source equation for an exterior square root of two and verify its selected

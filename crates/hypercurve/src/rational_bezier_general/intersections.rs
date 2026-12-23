@@ -272,7 +272,7 @@ impl RationalBezier2 {
                     first: self.clone(),
                     second: other.clone(),
                     evidence: RationalBezierPairEvidence::Candidates {
-                        projections: candidates.into_fixed_projections(),
+                        projections: decided!(candidates.into_fixed_projections(), Ok),
                         contacts: Default::default(),
                     },
                 },
@@ -571,8 +571,9 @@ impl RationalBezier2 {
 
     /// An injective axis excludes distinct visits. Otherwise check the unit
     /// denominator and project the symmetric residual after diagonal removal.
-    /// Allow the caller to supply missing point evidence during replay. Keep
-    /// one copy of each unordered pair with its tangent information.
+    /// Both axes borrow the same roots. Allow the caller to supply missing
+    /// point evidence during replay. Keep one copy of each unordered
+    /// pair with its tangent information.
     pub(crate) fn self_intersection_contacts_with_point_evidence_classified(
         &self,
         policy: &CurveContext,
@@ -598,20 +599,18 @@ impl RationalBezier2 {
             Ok
         );
         let replayed = match &candidates {
-            CurveIntersectionCandidates2::NoIntersection => {
+            ResultantParameterProjection::Empty => {
                 RationalBezierIntersectionContacts2::NoIntersection
             }
-            CurveIntersectionCandidates2::DegenerateResultant => {
+            ResultantParameterProjection::Degenerate => {
                 RationalBezierIntersectionContacts2::DegenerateResultant
             }
-            CurveIntersectionCandidates2::Candidates {
-                first_parameters,
-                second_parameters,
-            } => decided!(
+            ResultantParameterProjection::Parameters(parameters)
+            | ResultantParameterProjection::SelectedParameters(parameters) => decided!(
                 self.replay_intersection_candidates_with_pair_filter(
                     self,
-                    first_parameters,
-                    second_parameters,
+                    parameters,
+                    parameters,
                     true,
                     Some(&equations),
                     Some(fallback_point_evidence),

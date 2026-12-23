@@ -766,7 +766,8 @@ impl<'a> CurveParameterDomain2<'a> {
 
     /// Isolate roots on the finite interval in the polynomial’s original chart. For a general
     /// range, isolate on an outer envelope and compare each root to the retained endpoints under
-    /// strict predicates. An undecided comparison prevents publishing a partial root list.
+    /// strict predicates. A refused result buffer or undecided comparison
+    /// prevents publishing a partial root list.
     pub(crate) fn finite_roots(
         self,
         polynomial: &crate::BezierParameterPolynomial,
@@ -782,7 +783,7 @@ impl<'a> CurveParameterDomain2<'a> {
                 polynomial.isolate_interval_roots(outer_lower, outer_upper, policy)?,
                 Ok
             );
-            let mut retained = Vec::with_capacity(roots.len());
+            let mut retained = decided!(crate::storage::workspace(roots.len()), Ok);
             for root in roots {
                 match parameter_is_in_ordered_range(
                     &root.clone().into(),
@@ -798,7 +799,7 @@ impl<'a> CurveParameterDomain2<'a> {
                     }
                 }
             }
-            Ok(Classification::Decided(retained))
+            Ok(crate::policy::decided_after_work(retained))
         })
     }
 }

@@ -37,7 +37,7 @@ impl Drop for FiberScope {
 /// Charge qualified boundaries and any candidate fiber before strict comparisons.
 /// The isolator can then compare against the same selected roots without
 /// another terminal decision. A strict caller cannot open this scope.
-pub(super) fn with_admitted_fibers<T>(
+pub(crate) fn with_admitted_fibers<T>(
     range: &CurveParameterRange2,
     candidate: Option<&BezierAlgebraicSelectedFiberParameter2>,
     policy: &CurveContext,

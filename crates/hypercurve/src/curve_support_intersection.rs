@@ -1327,7 +1327,7 @@ impl Pair<'_> {
         // every component and off-diagonal pair on the active domains is
         // needed.
         if matches!(
-            evidence,
+            evidence.as_ref(),
             RationalBezierIntersectionContacts2::Incomplete { .. }
                 | RationalBezierIntersectionContacts2::DegenerateResultant
         ) {

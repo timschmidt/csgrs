@@ -1207,7 +1207,7 @@ fn direct_circle_replay_inverts_the_line_chart() {
         let prepared = RationalBezierIntersectionContext::try_new(&circle, &line, &policy).unwrap();
         assert!(circle.retained_circular_conic().is_some());
         for (evidence, swapped) in [
-            (prepared.try_contacts().unwrap(), false),
+            (prepared.try_contacts().unwrap().into_owned(), false),
             (line.intersection_contacts(&circle, &policy).unwrap(), true),
             (circle.intersection_contacts(&line, &policy).unwrap(), false),
         ] {

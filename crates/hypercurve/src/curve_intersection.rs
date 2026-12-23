@@ -25,7 +25,9 @@ use hyperreal::Real;
 
 use crate::classify::compare_reals;
 use crate::intersect::{circle_relation_from_supports, oriented_param_range_overlap};
-use crate::policy::{CurveCertainty, resolve_certified_operation, resolve_certified_value};
+use crate::policy::{
+    CurveCertainty, decided_after_work, resolve_certified_operation, resolve_certified_value,
+};
 use crate::rational_bezier::RationalQuadraticCircle2;
 use crate::rational_bezier_general::{
     CircularPointParameters, RationalBezierIntersectionContext,
@@ -731,21 +733,26 @@ pub(crate) enum CurveIntersectionCandidates2<Parameters = Vec<BezierParameter2>>
 }
 
 impl CurveIntersectionCandidates2 {
-    /// Keep both projections at their final lengths for the lifetime of a prepared pair.
+    /// Store both lists at their final lengths for a prepared pair. A
+    /// vector can have spare capacity after clipping. Boxing it may need
+    /// an infallible shrink, so allocate each fixed slice fallibly and
+    /// discard the first if the second is refused.
     pub(crate) fn into_fixed_projections(
         self,
-    ) -> CurveIntersectionCandidates2<Box<[BezierParameter2]>> {
-        match self {
+    ) -> Classification<CurveIntersectionCandidates2<triomphe::Arc<[BezierParameter2]>>> {
+        decided!(decided_after_work(()));
+        let projections = match self {
             Self::NoIntersection => CurveIntersectionCandidates2::NoIntersection,
             Self::DegenerateResultant => CurveIntersectionCandidates2::DegenerateResultant,
             Self::Candidates {
                 first_parameters,
                 second_parameters,
             } => CurveIntersectionCandidates2::Candidates {
-                first_parameters: first_parameters.into_boxed_slice(),
-                second_parameters: second_parameters.into_boxed_slice(),
+                first_parameters: decided!(crate::storage::share_slice(first_parameters)),
+                second_parameters: decided!(crate::storage::share_slice(second_parameters)),
             },
-        }
+        };
+        decided_after_work(projections)
     }
 
     /// Exchange the two completed projection lists when the operands are reversed.
@@ -4576,9 +4583,8 @@ mod native_dispatch_tests {
             let [PreparedRationalPair::Rational(context)] = &table[..] else {
                 panic!("one rational pair")
             };
-            let RationalBezierIntersectionContacts2::Overlap(overlap) =
-                context.try_contacts().unwrap()
-            else {
+            let report = context.try_contacts().unwrap();
+            let RationalBezierIntersectionContacts2::Overlap(overlap) = report.as_ref() else {
                 panic!("one common image")
             };
             assert_eq!(overlap.orientation(), CurveOverlapOrientation2::Reversed);
@@ -5232,7 +5238,7 @@ mod native_dispatch_tests {
                 resolve_certified_operation(&policy, |_| prepared.value.try_contacts()).unwrap();
             assert_eq!(report.certainty, CurveCertainty::Approximate512Consumed);
             assert!(matches!(
-                report.value,
+                report.value.as_ref(),
                 crate::rational_bezier_general::RationalBezierIntersectionContacts2::NoIntersection
             ));
         }
@@ -5274,15 +5280,20 @@ mod native_dispatch_tests {
                     panic!("expected the start endpoint")
                 };
                 assert_eq!(parameters.len(), 1);
+                // Comparing the reconstructed coordinate can itself
+                // consume the terminal. Keep this observation local.
+                let compared = resolve_certified_operation(&policy, |attempt| {
+                    parameters[0].cmp_by_refinement_with_policy(
+                        &BezierParameter2::Exact(Real::zero()),
+                        attempt,
+                    )
+                })
+                .unwrap();
                 assert_eq!(
-                    parameters[0]
-                        .cmp_by_refinement_with_policy(
-                            &BezierParameter2::Exact(Real::zero()),
-                            &policy
-                        )
-                        .unwrap(),
+                    compared.value,
                     Classification::Decided(std::cmp::Ordering::Equal)
                 );
+                assert_eq!(compared.certainty, CurveCertainty::Approximate512Consumed);
                 assert_eq!(read.certainty, CurveCertainty::Approximate512Consumed);
             }
         }
@@ -5435,8 +5446,8 @@ mod native_dispatch_tests {
                         panic!("one disjoint span pair");
                     };
                     assert_eq!(
-                        context.try_contacts().unwrap(),
-                        RationalBezierIntersectionContacts2::NoIntersection
+                        context.try_contacts().unwrap().as_ref(),
+                        &RationalBezierIntersectionContacts2::NoIntersection
                     );
                     assert_eq!(batch.circular_point_parameters.len(), 2);
                     assert!(

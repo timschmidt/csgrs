@@ -2,6 +2,7 @@
 
 #[cfg(test)]
 use crate::CurvePointData2;
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::sync::{Mutex, OnceLock};
 use triomphe::Arc as Shared;
@@ -1050,7 +1051,7 @@ enum RationalBezierPairEvidence {
     /// Projections whose affine images still require comparison.
     Candidates {
         /// Both parameter lists or the disjoint/shared-component elimination outcome.
-        projections: CurveIntersectionCandidates2<Box<[BezierParameter2]>>,
+        projections: CurveIntersectionCandidates2<Shared<[BezierParameter2]>>,
         /// Reuse ordinary replay and its certainty even if a later pair in the batch fails.
         contacts: crate::curve_intersection::IntersectionEvidenceCell<
             RationalBezierIntersectionContacts2,
@@ -1105,7 +1106,12 @@ impl RationalBezierIntersectionContext {
 
     /// Consume the preparation receipt. Replay any unpaired candidates under the active
     /// work and predicate scope so a later attempt can recover from refused work.
-    pub(crate) fn try_contacts(&self) -> ExactCurveResult<RationalBezierIntersectionContacts2> {
+    /// Borrow native and cached reports, including both projection lists
+    /// on an incomplete replay. A restricted cold pass owns its temporary
+    /// evidence and cannot install it for a less restricted reader.
+    pub(crate) fn try_contacts(
+        &self,
+    ) -> ExactCurveResult<Cow<'_, RationalBezierIntersectionContacts2>> {
         let op = CurveOperation2::Intersection;
         let family = CurveFamily2::RationalBezier;
         if !self.policy.consume_certainty(self.preparation_certainty) {
@@ -1119,7 +1125,7 @@ impl RationalBezierIntersectionContext {
             RationalBezierPairEvidence::Contacts(contacts) => ExactCurveError::decided_for(
                 op,
                 family,
-                crate::policy::classification_after_work(Classification::Decided(contacts.clone())),
+                decided_after_work(Cow::Borrowed(contacts)),
             ),
             RationalBezierPairEvidence::Candidates {
                 projections,
@@ -1140,8 +1146,7 @@ impl RationalBezierIntersectionContext {
                         .map_err(|cause| ExactCurveError::invalid(op, family, cause))?;
                     ExactCurveError::decided_for(op, family, result)
                 },
-            )
-            .map(std::borrow::Cow::into_owned),
+            ),
         }
     }
 
@@ -1377,7 +1382,7 @@ fn project_rational_residual_system(
 fn project_symmetric_self_intersection_system(
     equations: &[BivariatePolynomial; 2],
     policy: &CurveContext,
-) -> CurveResult<Classification<CurveIntersectionCandidates2>> {
+) -> CurveResult<Classification<ResultantParameterProjection>> {
     // A projective line's off-diagonal coordinate difference is a nonzero
     // constant. It excludes every contact, including
     // when the other coordinate equation vanishes identically. A degenerate
@@ -1387,9 +1392,7 @@ fn project_symmetric_self_intersection_system(
             && let [constant] = row.as_slice()
             && is_zero(constant, &policy.strict_counterpart()) == Some(false)
         {
-            return Ok(Classification::Decided(
-                CurveIntersectionCandidates2::NoIntersection,
-            ));
+            return Ok(Classification::Decided(ResultantParameterProjection::Empty));
         }
     }
     // Degree elevation and projective parameter changes can leave common
@@ -1420,7 +1423,7 @@ fn project_symmetric_self_intersection_system(
         Classification::Decided(Some(polynomial)) => polynomial,
         Classification::Decided(None) => {
             return Ok(Classification::Decided(
-                CurveIntersectionCandidates2::DegenerateResultant,
+                ResultantParameterProjection::Degenerate,
             ));
         }
         Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
@@ -1429,12 +1432,9 @@ fn project_symmetric_self_intersection_system(
         .isolate_unit_interval_roots_with_policy(policy)?
         .map(|parameters| {
             if parameters.is_empty() {
-                CurveIntersectionCandidates2::NoIntersection
+                ResultantParameterProjection::Empty
             } else {
-                CurveIntersectionCandidates2::Candidates {
-                    first_parameters: parameters.clone(),
-                    second_parameters: parameters,
-                }
+                ResultantParameterProjection::Parameters(parameters)
             }
         }))
 }
@@ -6456,11 +6456,13 @@ fn candidate_parameter_is_simple_root(
 
 /// Translate the elimination report into a root polynomial, with `None` for an
 /// identically zero projection. Keep the original polynomial when strict square-free
-/// reduction is unavailable.
+/// reduction is algebraically inconclusive. Refusal of the working
+/// coefficient copy blocks projection before the solver can consume it.
 pub(crate) fn resultant_parameter_polynomial(
     evidence: CurveIntersectionResultantReport,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Option<BezierParameterPolynomial>>> {
+    decided!(decided_after_work(()), Ok);
     match evidence.status {
         CurveIntersectionResultantStatus::Constructed => {}
         CurveIntersectionResultantStatus::BudgetExhausted => {
@@ -6501,21 +6503,26 @@ pub(crate) fn resultant_parameter_polynomial(
     // reduction under both public policies; retaining the original polynomial
     // remains exact when the GCD cannot be certified.
     let coefficients = hypersolve::square_free_part(
-        evidence.resultant_coefficients.clone(),
+        decided!(crate::storage::copy(&evidence.resultant_coefficients), Ok),
         hypersolve::PredicatePolicy::STRICT,
     )
     .unwrap_or(evidence.resultant_coefficients);
-    Ok(
-        match BezierParameterPolynomial::try_new_power_basis_with_policy(coefficients, policy)? {
-            Classification::Decided(polynomial) => Classification::Decided(Some(polynomial)),
-            Classification::Uncertain(reason) => Classification::Uncertain(reason),
-        },
-    )
+    crate::policy::classify_result_with_work(|| {
+        Ok(
+            BezierParameterPolynomial::try_new_power_basis_with_policy(coefficients, policy)?
+                .map(Some),
+        )
+    })
 }
 
 /// Projects one resultant onto an exact finite range and an optional open
 /// extension. The caller retains any exact pole or speed-zero barrier; the
 /// polynomial and its root certificates share one authority in both domains.
+/// A geometric decline of the rational shortcut permits ordinary isolation.
+/// Work or storage denial blocks both routes, including an empty projection.
+/// For a nonzero projection, consume qualified selected boundaries before
+/// strict clipping. This preserves their receipt without authorizing a
+/// new terminal decision during the endpoint comparisons.
 pub(crate) fn resultant_parameter_projection(
     evidence: CurveIntersectionResultantReport,
     domain: CurveParameterDomain2<'_>,
@@ -6532,6 +6539,19 @@ pub(crate) fn resultant_parameter_projection(
             return Ok(Classification::Uncertain(reason));
         }
     };
+    crate::bezier_offset::with_admitted_fibers(domain.finite, None, policy, || {
+        project_resultant_roots(&polynomial, domain, policy)
+    })
+}
+
+/// Isolate a nonzero resultant in its admitted chart. Restore the
+/// original polynomial on irrational roots after square-free isolation
+/// and keep finite ownership when the chart includes an incident ray.
+fn project_resultant_roots(
+    polynomial: &BezierParameterPolynomial,
+    domain: CurveParameterDomain2<'_>,
+    policy: &CurveContext,
+) -> CurveResult<Classification<ResultantParameterProjection>> {
     // Only distinct roots matter to the projection. A rational resultant's
     // exact square-free part has exactly those roots and certifies each
     // Bernstein sign variation as one simple root, whereas the Sturm
@@ -6539,12 +6559,15 @@ pub(crate) fn resultant_parameter_projection(
     // or undecided sign still replays the complete isolator. A finite domain
     // inside the unit interval keeps the unit isolation's roots it contains.
     // Each root's interval isolates the same distinct root of the resultant.
-    if let Some(square_free) = rational_square_free_polynomial(&polynomial, policy) {
+    if let Some(square_free) = decided!(rational_square_free_polynomial(polynomial, policy), Ok) {
         let within_unit = domain.is_closed_unit()
             || match domain.finite_envelope(policy)? {
                 Classification::Decided((_, [lower, upper])) => {
                     compare_reals(lower, &Real::zero(), policy).is_some_and(Ordering::is_ge)
                         && compare_reals(upper, &Real::one(), policy).is_some_and(Ordering::is_le)
+                }
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Ok(Classification::Uncertain(reason));
                 }
                 Classification::Uncertain(_) => false,
             };
@@ -6553,7 +6576,7 @@ pub(crate) fn resultant_parameter_projection(
                 square_free.isolate_square_free_unit_interval_roots(policy)?,
                 Ok
             );
-            let mut parameters = Vec::with_capacity(roots.len());
+            let mut parameters = decided!(crate::storage::workspace(roots.len()), Ok);
             for root in roots {
                 if !domain.is_closed_unit() {
                     match domain.contains_finite_parameter(&root.clone().into(), policy)? {
@@ -6576,7 +6599,7 @@ pub(crate) fn resultant_parameter_projection(
                             Classification::Decided(Some(value)) => BezierParameter2::Exact(value),
                             Classification::Decided(None) => BezierParameter2::Algebraic(
                                 BezierAlgebraicParameter2::from_certified_singleton(
-                                    polynomial.clone(),
+                                    decided!(polynomial.copy_for_root(), Ok),
                                     root.interval().clone(),
                                 ),
                             ),
@@ -6588,37 +6611,44 @@ pub(crate) fn resultant_parameter_projection(
                     exact @ BezierParameter2::Exact(_) => exact,
                 });
             }
-            return extend_resultant_parameter_projection(&polynomial, parameters, domain, policy);
+            return extend_resultant_parameter_projection(polynomial, parameters, domain, policy);
         }
     }
-    let parameters = decided!(domain.finite_roots(&polynomial, policy)?, Ok);
-    extend_resultant_parameter_projection(&polynomial, parameters, domain, policy)
+    decided!(decided_after_work(()), Ok);
+    let parameters = decided!(domain.finite_roots(polynomial, policy)?, Ok);
+    extend_resultant_parameter_projection(polynomial, parameters, domain, policy)
 }
 
-/// Returns the exact square-free part of an exactly rational polynomial.
+/// Try the strict square-free shortcut for rational polynomials of
+/// degree at least two. Only an algebraic decline permits a fallback.
+/// A denied coefficient copy or interrupted reduction stops isolation.
 fn rational_square_free_polynomial(
     polynomial: &BezierParameterPolynomial,
     policy: &CurveContext,
-) -> Option<BezierParameterPolynomial> {
+) -> Classification<Option<BezierParameterPolynomial>> {
     let coefficients = polynomial.coefficients();
     if coefficients.len() < 3
         || coefficients
             .iter()
             .any(|coefficient| coefficient.exact_rational_ref().is_none())
     {
-        return None;
+        return decided_after_work(None);
     }
-    let square_free =
-        hypersolve::square_free_part(coefficients.to_vec(), hypersolve::PredicatePolicy::STRICT)?;
-    match BezierParameterPolynomial::try_new_power_basis_with_policy(square_free, policy) {
-        Ok(Classification::Decided(square_free)) => Some(square_free),
-        _ => None,
-    }
+    let Some(square_free) = hypersolve::square_free_part(
+        decided!(crate::storage::copy(coefficients)),
+        hypersolve::PredicatePolicy::STRICT,
+    ) else {
+        return decided_after_work(None);
+    };
+    crate::policy::optional_coordinate_proof(
+        BezierParameterPolynomial::try_new_power_basis_with_policy(square_free, policy),
+    )
 }
 
 /// Extends an already certified finite projection while retaining its root
-/// ownership. Symmetric systems reuse the polynomial and finite certificates
-/// across their independently ordered axes.
+/// ownership. The finite span owns shared roots. A barrier excludes
+/// itself and every point farther along the ray. Refused growth discards
+/// the whole list so the finite prefix cannot appear complete.
 fn extend_resultant_parameter_projection(
     polynomial: &BezierParameterPolynomial,
     mut parameters: Vec<BezierParameter2>,
@@ -6658,10 +6688,10 @@ fn extend_resultant_parameter_projection(
                     continue;
                 }
             }
-            parameters.push(parameter);
+            decided!(crate::storage::push(&mut parameters, parameter), Ok);
         }
     }
-    Ok(Classification::Decided(if parameters.is_empty() {
+    Ok(decided_after_work(if parameters.is_empty() {
         ResultantParameterProjection::Empty
     } else {
         ResultantParameterProjection::Parameters(parameters)
@@ -8430,7 +8460,7 @@ mod tests {
             );
             assert!(attempt.result.is_err());
             let result = context.try_contacts().unwrap();
-            let RationalBezierIntersectionContacts2::Contacts(contacts) = result else {
+            let RationalBezierIntersectionContacts2::Contacts(contacts) = result.as_ref() else {
                 panic!("the larger-budget retry must recover the unique contact")
             };
             assert!(reported_denial, "the first read must report exhausted work");
@@ -8453,12 +8483,12 @@ mod tests {
                 policy.predicate_policy(),
                 crate::WorkBudget::ZERO,
                 || {
-                    let RationalBezierIntersectionContacts2::Contacts(warm) =
-                        context.try_contacts().unwrap()
+                    let report = context.try_contacts().unwrap();
+                    let RationalBezierIntersectionContacts2::Contacts(warm) = report.as_ref()
                     else {
                         panic!("expected the completed pair report")
                     };
-                    assert!(Shared::ptr_eq(&warm, &contacts));
+                    assert!(Shared::ptr_eq(warm, contacts));
                 },
             );
             assert!(warm.result.is_ok());
@@ -8595,6 +8625,267 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// A clipped vector may have spare capacity. Denial of either
+    /// fixed-length slice must discard both. Cancellation during the
+    /// second allocation must also leave a fresh retry possible.
+    #[test]
+    fn resultant_projection_retries_fixed_storage() {
+        let prepare = || {
+            let mut roots = vec![BezierParameter2::Exact(r!(1 / 4)); 4];
+            roots.truncate(1);
+            CurveIntersectionCandidates2::Candidates {
+                first_parameters: roots,
+                second_parameters: vec![BezierParameter2::Exact(r!(3 / 4))],
+            }
+            .into_fixed_projections()
+        };
+        for skip in [0, 1] {
+            assert!(matches!(
+                crate::storage::with_refused_workspace(1, skip, prepare),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            ));
+        }
+        let token = crate::CancellationToken::new();
+        let cancelled = hypersolve::work_budget::with_cancellable_budget(
+            crate::WorkBudget::UNLIMITED,
+            &token,
+            || {
+                assert!(matches!(
+                    crate::storage::interrupt_workspace(1, 1, Some(token.clone()), prepare),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                ));
+            },
+        );
+        assert_eq!(
+            cancelled.result.unwrap_err().kind(),
+            hypersolve::work_budget::WorkKind::Cancellation
+        );
+        let Classification::Decided(CurveIntersectionCandidates2::Candidates {
+            first_parameters,
+            second_parameters,
+        }) = prepare()
+        else {
+            panic!("both lists must survive a retry")
+        };
+        assert_eq!(&*first_parameters, &[BezierParameter2::Exact(r!(1 / 4))]);
+        assert_eq!(&*second_parameters, &[BezierParameter2::Exact(r!(3 / 4))]);
+    }
+
+    /// Exercise both prepared report paths with a deliberately partial
+    /// replay. No read may copy the two nonempty lists or lose the second
+    /// possible visit while the consumer decides whether to use a fallback.
+    #[test]
+    fn rational_contact_replay_borrows_incomplete_projections() {
+        use crate::CurveCertainty::Certified;
+        use crate::test_support::weighted_cubic;
+        let first = weighted_cubic();
+        let second = first.reversed();
+        let report = RationalBezierIntersectionContacts2::Incomplete {
+            contacts: crate::test_support::decided(crate::storage::share_slice([])),
+            candidates: CurveIntersectionCandidates2::Candidates {
+                first_parameters: vec![BezierParameter2::Exact(r!(1 / 4))],
+                second_parameters: vec![
+                    BezierParameter2::Exact(r!(1 / 2)),
+                    BezierParameter2::Exact(r!(3 / 4)),
+                ],
+            },
+        };
+        let addresses = |report: &RationalBezierIntersectionContacts2| {
+            let RationalBezierIntersectionContacts2::Incomplete {
+                candidates:
+                    CurveIntersectionCandidates2::Candidates {
+                        first_parameters,
+                        second_parameters,
+                    },
+                ..
+            } = report
+            else {
+                panic!("incomplete evidence lost")
+            };
+            assert_eq!(first_parameters.len(), 1);
+            assert_eq!(second_parameters.len(), 2);
+            (first_parameters.as_ptr(), second_parameters.as_ptr())
+        };
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for evidence in [
+                RationalBezierPairEvidence::Contacts(report.clone()),
+                RationalBezierPairEvidence::Candidates {
+                    projections: CurveIntersectionCandidates2::DegenerateResultant,
+                    contacts: crate::CurveOutcome::new(Ok(report.clone()), Certified).into(),
+                },
+            ] {
+                let context = RationalBezierIntersectionContext {
+                    data: RationalBezierIntersectionContextData {
+                        first: first.clone(),
+                        second: second.clone(),
+                        evidence,
+                    },
+                    policy,
+                    preparation_certainty: Certified,
+                };
+                let a = context.try_contacts().unwrap();
+                let b = context.try_contacts().unwrap();
+                assert_eq!(a, b);
+                assert_eq!(addresses(&a), addresses(&b));
+            }
+        }
+    }
+
+    /// The only unit root of 2t² − 1 is positive. Losing either coefficient
+    /// buffer must stop the projection even when ordinary isolation could
+    /// recover the same value without the optional square-free polynomial.
+    #[test]
+    fn resultant_projection_retries_coefficient_storage() {
+        let report = CurveIntersectionResultantReport {
+            status: CurveIntersectionResultantStatus::Constructed,
+            retained_parameter: CurveResultantParameter::First,
+            eliminated_parameter: CurveResultantParameter::Second,
+            degree_bound: 2,
+            resultant_coefficients: vec![r!(-1), r!(0), r!(2)],
+            resultant_error: None,
+        };
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let project = || {
+                resultant_parameter_projection(
+                    report.clone(),
+                    CurveParameterDomain2::new(&CurveParameterRange2::unit(), None),
+                    &policy,
+                )
+                .unwrap()
+            };
+            let polynomial = || resultant_parameter_polynomial(report.clone(), &policy).unwrap();
+            assert!(matches!(
+                crate::storage::with_refused_workspace(3, 0, polynomial),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            ));
+            for skip in 0..2 {
+                let denied = crate::storage::with_refused_workspace(3, skip, project);
+                assert!(matches!(
+                    denied,
+                    Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                ));
+            }
+            crate::test_support::after_denial(|| {
+                assert!(matches!(
+                    project(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                ));
+            });
+            let Classification::Decided(ResultantParameterProjection::Parameters(roots)) =
+                project()
+            else {
+                panic!("retry must return ordinary roots")
+            };
+            let [root] = roots.as_slice() else {
+                panic!("one positive root")
+            };
+            assert_eq!(
+                root.cmp_by_refinement_with_policy(
+                    &BezierParameter2::Exact(r!(1 / 2).sqrt().unwrap()),
+                    &policy
+                )
+                .unwrap(),
+                Classification::Decided(Ordering::Equal)
+            );
+        }
+    }
+
+    /// The only root of t − 2 lies beyond the closed unit span. Refusing
+    /// the first exterior slot cannot turn this ray into an empty projection.
+    #[test]
+    fn resultant_projection_retries_incident_storage() {
+        let polynomial =
+            BezierParameterPolynomial::try_new_power_basis(vec![r!(-2), r!(1)]).unwrap();
+        let unit = CurveParameterRange2::unit();
+        let anchor = Real::one();
+        let ray = BezierParameterRay2 {
+            anchor: &anchor,
+            direction: BezierParameterRayDirection2::Increasing,
+            barrier: None,
+        };
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let project = || {
+                extend_resultant_parameter_projection(
+                    &polynomial,
+                    Vec::new(),
+                    CurveParameterDomain2::new(&unit, Some(ray)),
+                    &policy,
+                )
+                .unwrap()
+            };
+            // Three one-slot reservations isolate and map the root.
+            // The fourth admits it to the initially empty projection.
+            for skip in 0..4 {
+                let denied = crate::storage::with_refused_workspace(1, skip, project);
+                assert!(matches!(
+                    denied,
+                    Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                ));
+            }
+            let Classification::Decided(ResultantParameterProjection::Parameters(roots)) =
+                project()
+            else {
+                panic!("the retry must recover the incident root")
+            };
+            assert_eq!(roots, [BezierParameter2::Exact(r!(2))]);
+        }
+    }
+
+    /// A qualified selected endpoint needs admission before strict
+    /// clipping. For 32768 u^15 = (1/2)^(1/9), 1/4 < u < 1/2.
+    /// The translated interval [u+3/4, u+5/4] contains the unique
+    /// root 3/2 of 2t − 3, in either traversal. A restricted caller
+    /// cannot borrow another observation's admission.
+    #[test]
+    fn resultant_projection_preserves_selected_boundary_qualification() {
+        let policy = CurveContext::APPROXIMATE_512;
+        let selected = crate::policy::resolve_certified_value(&policy, |attempt| {
+            attempt.observe_approximate_512();
+            crate::bezier_offset::degree_nine_selected_fiber_parameter_for_test(
+                r!(1 / 2),
+                32_768,
+                attempt,
+            )
+        });
+        assert_eq!(
+            selected.certainty,
+            crate::CurveCertainty::Approximate512Consumed
+        );
+        let source = CurveParameter2::from_selected_fiber(selected.value);
+        let [lo, hi] = [r!(3 / 4), r!(5 / 4)].map(|offset| {
+            let moved = crate::policy::resolve_certified_value(&policy, |attempt| {
+                source.affine_image_unbounded(&Real::one(), &offset, attempt)
+            });
+            assert_eq!(
+                moved.certainty,
+                crate::CurveCertainty::Approximate512Consumed
+            );
+            crate::test_support::decided_ok(moved.value)
+        });
+        let report = CurveIntersectionResultantReport {
+            status: CurveIntersectionResultantStatus::Constructed,
+            retained_parameter: CurveResultantParameter::First,
+            eliminated_parameter: CurveResultantParameter::Second,
+            degree_bound: 1,
+            resultant_coefficients: vec![r!(-3), r!(2)],
+            resultant_error: None,
+        };
+        for [start, end] in [[lo.clone(), hi.clone()], [hi, lo]] {
+            let range = CurveParameterRange2::new_validated(start, end);
+            let projection = crate::test_support::qualified_replay(|| {
+                resultant_parameter_projection(
+                    report.clone(),
+                    CurveParameterDomain2::new(&range, None),
+                    &policy,
+                )
+            });
+            let ResultantParameterProjection::Parameters(roots) = projection else {
+                panic!("a single root must survive clipping")
+            };
+            assert_eq!(roots, [BezierParameter2::Exact(r!(3 / 2))]);
         }
     }
 
@@ -9864,7 +10155,7 @@ mod tests {
             decided_ok(parameter.same_value(&BezierParameter2::Exact(value.clone()), policy))
         };
         for result in [
-            first.intersection_contacts(second, policy).unwrap(),
+            Cow::Owned(first.intersection_contacts(second, policy).unwrap()),
             pair.try_contacts().unwrap(),
             pair.try_contacts().unwrap(),
         ] {
