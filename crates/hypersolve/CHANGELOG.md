@@ -2,6 +2,14 @@
 
 ## [0.4.0] - Unreleased
 
+- `represented_quarter_turns` certifies an origin-centered rotation
+  between two vectors of selected roots. A missing certificate leaves
+  other proofs open. A resource failure stops the search.
+- `represented_policy_sign` and `represented_order_to_real` preserve
+  storage refusal during strict comparison. The optional strict sign
+  returns `None` on refusal. A stopped unit-scale query returns an
+  empty mask, which cannot establish inequality.
+
 - Selected polynomial convolutions report length overflow and refused
   coefficient buffers as `SelectedPolynomialArithmeticError::StorageUnavailable`.
   Optional inverse construction and replay propagate storage uncertainty.

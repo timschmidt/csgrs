@@ -8,6 +8,8 @@
 //! `Boundary` when a value required to be nonzero is certified zero. The checked
 //! tensor copies in tuple-sign queries and the nested-radical residual lift can
 //! report `StorageUnavailable` when their buffers cannot be reserved.
+//! A refused comparison row also stops sign, scalar order and quarter-turn
+//! proofs before a fallback can consume a different certificate.
 
 use std::cmp::Ordering;
 
@@ -865,6 +867,7 @@ pub fn represented_dense_value_refined(
 /// Proves equality of two selected algebraic numbers even when their defining
 /// eliminants differ. This is STRICT construction evidence: a shared isolated
 /// polynomial root or an exactly signed algebraic difference is required.
+/// False includes an unavailable proof and cannot establish inequality.
 pub fn represented_roots_strictly_equal(
     left: &AlgebraicRootRepresentation,
     right: &AlgebraicRootRepresentation,
@@ -1049,6 +1052,7 @@ fn strict_order_for_proof(
         AlgebraicRootComparisonStatus::StorageUnavailable => {
             Err(UncertaintyReason::StorageUnavailable)
         }
+        _ if crate::work_budget::exhaustion().is_some() => Err(UncertaintyReason::BudgetExhausted),
         _ => Ok(None),
     }
 }
@@ -1059,8 +1063,22 @@ fn strict_order_for_proof(
 /// cannot separate them, replay the local evidence and sign the polynomial
 /// `x` at the selected root. This last query relies on the upstream singleton
 /// proof and can decline at endpoints. Invalid evidence or an unresolved
-/// query yields no sign.
+/// query yields no sign. Refused comparison storage stops before the
+/// polynomial query and also yields `None`. Use [`represented_policy_sign`]
+/// to retain the reason for a resource stop.
 pub fn represented_strict_sign(value: &AlgebraicRootRepresentation) -> Option<RealSign> {
+    match strict_sign_for_proof(value) {
+        Classification::Decided(sign) => Some(sign),
+        Classification::Uncertain(_) => None,
+    }
+}
+
+/// Try enclosure, comparison with zero and finally the selected sign of
+/// the identity polynomial. Only a predicate gap permits another proof.
+fn strict_sign_for_proof(value: &AlgebraicRootRepresentation) -> Classification<RealSign> {
+    if crate::work_budget::exhaustion().is_some() {
+        return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+    }
     let bound_sign = if strict_compare_reals(&value.interval.upper, &Real::zero())
         == Some(Ordering::Less)
     {
@@ -1069,27 +1087,37 @@ pub fn represented_strict_sign(value: &AlgebraicRootRepresentation) -> Option<Re
     {
         RealSign::Positive
     } else {
-        return represented_strict_order(
+        let order = match strict_order_for_proof(
             value,
             &AlgebraicRootRepresentation::from_exact_value(&Real::zero()),
-        )
-        .or_else(|| {
-            if crate::work_budget::exhaustion().is_some() || !value.has_valid_local_evidence() {
-                return None;
+        ) {
+            Ok(Some(order)) => order,
+            Err(reason) => return Classification::Uncertain(reason),
+            Ok(None) => {
+                if !value.has_valid_local_evidence() {
+                    return Classification::Uncertain(UncertaintyReason::Predicate);
+                }
+                let Some(order) = sign_at_selected_root(
+                    &value.polynomial_coefficients,
+                    &[Real::zero(), Real::one()],
+                    &value.interval,
+                ) else {
+                    return Classification::Uncertain(UncertaintyReason::Predicate);
+                };
+                order
             }
-            sign_at_selected_root(
-                &value.polynomial_coefficients,
-                &[Real::zero(), Real::one()],
-                &value.interval,
-            )
-        })
-        .map(|order| match order {
+        };
+        return Classification::Decided(match order {
             Ordering::Less => RealSign::Negative,
             Ordering::Equal => RealSign::Zero,
             Ordering::Greater => RealSign::Positive,
         });
     };
-    value.has_valid_local_evidence().then_some(bound_sign)
+    if value.has_valid_local_evidence() {
+        Classification::Decided(bound_sign)
+    } else {
+        Classification::Uncertain(UncertaintyReason::Predicate)
+    }
 }
 
 /// Exact represented ratio over represented algebraic roots.
@@ -1310,13 +1338,29 @@ fn represented_structural_unit_scale(
 /// A selected zero admits both signs, including a zero given only by an
 /// isolator. This ambiguity is needed for axial quarter turns. Stale local
 /// evidence yields an empty mask. A reflected partition with a root at an
-/// endpoint goes through the ownership-aware affine transform.
+/// endpoint goes through the ownership-aware affine transform. A resource
+/// stop discards any partial mask and returns zero, which does not exclude
+/// either relation. For two vectors, [`represented_quarter_turns`] retains
+/// the reason the search stopped.
+#[inline]
 pub fn represented_zero_offset_unit_scales(
     left: &AlgebraicRootRepresentation,
     right: &AlgebraicRootRepresentation,
 ) -> u8 {
+    unit_scale_proof(left, right).unwrap_or(0)
+}
+
+/// Certify the signs relating two selected coordinates without publishing
+/// a partial mask after a refused comparison, reflection or affine proof.
+fn unit_scale_proof(
+    left: &AlgebraicRootRepresentation,
+    right: &AlgebraicRootRepresentation,
+) -> Result<u8, UncertaintyReason> {
+    if crate::work_budget::exhaustion().is_some() {
+        return Err(UncertaintyReason::BudgetExhausted);
+    }
     if !left.has_valid_local_evidence() || !right.has_valid_local_evidence() {
-        return 0;
+        return Err(UncertaintyReason::Unsupported);
     }
     if let (Some(left), Some(right)) = (left.exact_point_witness(), right.exact_point_witness()) {
         let mut scales = 0;
@@ -1326,7 +1370,7 @@ pub fn represented_zero_offset_unit_scales(
         if strict_compare_reals(&(-left), right) == Some(Ordering::Equal) {
             scales |= NEGATIVE_UNIT_SCALE;
         }
-        return scales;
+        return Ok(scales);
     }
 
     // A unique zero can be selected without a point witness. Check its
@@ -1337,7 +1381,7 @@ pub fn represented_zero_offset_unit_scales(
         && crate::algebraic::represented_root_sign_admitted(right, PredicatePolicy::STRICT)
             == Some(Ordering::Equal)
     {
-        return POSITIVE_UNIT_SCALE | NEGATIVE_UNIT_SCALE;
+        return Ok(POSITIVE_UNIT_SCALE | NEGATIVE_UNIT_SCALE);
     }
 
     let mut scales = 0;
@@ -1348,10 +1392,10 @@ pub fn represented_zero_offset_unit_scales(
         scales |= NEGATIVE_UNIT_SCALE;
     }
     if scales != 0 {
-        return scales;
+        return Ok(scales);
     }
 
-    if represented_roots_strictly_equal(left, right) {
+    if strict_order_for_proof(left, right)? == Some(Ordering::Equal) {
         scales |= POSITIVE_UNIT_SCALE;
     }
     let reflected = crate::transform_algebraic_root_affine(
@@ -1360,18 +1404,25 @@ pub fn represented_zero_offset_unit_scales(
         Real::zero(),
         crate::PredicatePolicy::STRICT,
     );
-    if reflected
-        .representation
-        .as_ref()
-        .is_some_and(|reflected| represented_roots_strictly_equal(reflected, right))
+    match reflected.status {
+        AlgebraicRootAffineTransformStatus::StorageUnavailable => {
+            return Err(UncertaintyReason::StorageUnavailable);
+        }
+        AlgebraicRootAffineTransformStatus::BudgetExhausted => {
+            return Err(UncertaintyReason::BudgetExhausted);
+        }
+        _ => {}
+    }
+    if let Some(image) = &reflected.representation
+        && strict_order_for_proof(image, right)? == Some(Ordering::Equal)
     {
         scales |= NEGATIVE_UNIT_SCALE;
     }
     if scales != 0 {
-        return scales;
+        return Ok(scales);
     }
 
-    if let Some(relation) = algebraic_root_affine_relation(left, right)
+    if let Some(relation) = affine_relation_for_proof(left, right)?
         && strict_compare_reals(&relation.offset, &Real::zero()) == Some(Ordering::Equal)
     {
         if strict_compare_reals(&relation.scale, &Real::one()) == Some(Ordering::Equal) {
@@ -1381,7 +1432,61 @@ pub fn represented_zero_offset_unit_scales(
             scales |= NEGATIVE_UNIT_SCALE;
         }
     }
-    scales
+    Ok(scales)
+}
+
+/// Counterclockwise rotation about the origin, in multiples of π/2.
+/// Each variant gives the image of a vector `(x, y)`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum QuarterTurns {
+    /// Keep `(x, y)`.
+    Zero,
+    /// Rotate to `(−y, x)`.
+    One,
+    /// Negate both coordinates to obtain `(−x, −y)`.
+    Two,
+    /// Rotate to `(y, −x)`.
+    Three,
+}
+
+/// Seek a signed permutation proving that `second` is a rotation of `first`.
+///
+/// Coordinates must be upstream-isolated scalars with replayable evidence.
+/// No unit-length assumption is needed. Try zero and two turns before
+/// swapping the axes for one and three turns. A selected zero admits
+/// both signs, so two zero vectors return [`QuarterTurns::Zero`].
+/// `Decided(None)` means no rotation was certified, leaving a general
+/// dot and cross product available. Invalid local evidence is unsupported.
+/// A refused proof or exhausted work budget stops before the next axis.
+/// Scalar arithmetic and report copies may still allocate.
+pub fn represented_quarter_turns(
+    first: &[AlgebraicRootRepresentation; 2],
+    second: &[AlgebraicRootRepresentation; 2],
+) -> Classification<Option<QuarterTurns>> {
+    let scales = |left, right| match unit_scale_proof(left, right) {
+        Ok(mask) => Classification::Decided(mask),
+        Err(reason) => Classification::Uncertain(reason),
+    };
+    let direct_x = crate::decided!(scales(&first[0], &second[0]));
+    let direct_y = crate::decided!(scales(&first[1], &second[1]));
+    let common = direct_x & direct_y;
+    if common & POSITIVE_UNIT_SCALE != 0 {
+        return Classification::Decided(Some(QuarterTurns::Zero));
+    }
+    if common & NEGATIVE_UNIT_SCALE != 0 {
+        return Classification::Decided(Some(QuarterTurns::Two));
+    }
+    let x_from_y = crate::decided!(scales(&first[1], &second[0]));
+    let y_from_x = crate::decided!(scales(&first[0], &second[1]));
+    Classification::Decided(
+        if x_from_y & NEGATIVE_UNIT_SCALE != 0 && y_from_x & POSITIVE_UNIT_SCALE != 0 {
+            Some(QuarterTurns::One)
+        } else if x_from_y & POSITIVE_UNIT_SCALE != 0 && y_from_x & NEGATIVE_UNIT_SCALE != 0 {
+            Some(QuarterTurns::Three)
+        } else {
+            None
+        },
+    )
 }
 
 /// Collapses affine-related selected tensor axes before quotient reduction
@@ -1640,12 +1745,15 @@ pub trait ApproximationPolicy {
 /// First seek a strict sign. If the policy permits a terminal comparison,
 /// replay local evidence and sign the explicit witness or both enclosure bounds.
 /// Bounds must agree. Record one receipt when a consumed decision is approximate.
+/// A refused strict comparison returns [`UncertaintyReason::StorageUnavailable`]
+/// without consulting the approximate terminal or recording a receipt.
 pub fn represented_policy_sign(
     value: &AlgebraicRootRepresentation,
     policy: &impl ApproximationPolicy,
 ) -> Classification<RealSign> {
-    if let Some(sign) = represented_strict_sign(value) {
-        return Classification::Decided(sign);
+    match strict_sign_for_proof(value) {
+        Classification::Uncertain(UncertaintyReason::Predicate) => {}
+        result => return result,
     }
     if !policy.permits_approximate_512() {
         return Classification::Uncertain(UncertaintyReason::Predicate);
@@ -1696,7 +1804,8 @@ pub fn represented_policy_sign(
 /// budget exhaustion before a terminal sign can be consumed. An
 /// `APPROXIMATE_512` operation stops at 512 refinement steps, where it either
 /// consumes the approximate terminal or, inside a strict pass, reports the
-/// sign as undecided for the outer replay.
+/// sign as undecided for the outer replay. A refused image comparison
+/// stops before further refinement or a terminal sign.
 pub fn dense_tuple_sign_by_refinement(
     polynomial: &DenseTensorPolynomial,
     value: &DenseTensorPolynomial,
@@ -1780,12 +1889,12 @@ pub fn dense_tuple_sign_by_refinement(
                 coefficient_precision,
             ) {
                 Classification::Decided(image) => {
-                    let sign = represented_strict_sign(&image);
+                    let sign = strict_sign_for_proof(&image);
                     if crate::work_budget::exhaustion().is_some() {
                         return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
                     }
-                    if let Some(sign) = sign {
-                        return Classification::Decided(sign);
+                    if sign != Classification::Uncertain(UncertaintyReason::Predicate) {
+                        return sign;
                     }
                 }
                 Classification::Uncertain(reason)
@@ -1834,10 +1943,9 @@ fn represented_value_nonzero(
         Classification::Decided(value) => value,
         uncertain => return uncertain.map(|_| ()),
     };
-    match represented_strict_sign(&value) {
-        Some(RealSign::Positive | RealSign::Negative) => Classification::Decided(()),
-        Some(RealSign::Zero) => Classification::Uncertain(UncertaintyReason::Boundary),
-        None => Classification::Uncertain(UncertaintyReason::Predicate),
+    match crate::decided!(strict_sign_for_proof(&value)) {
+        RealSign::Positive | RealSign::Negative => Classification::Decided(()),
+        RealSign::Zero => Classification::Uncertain(UncertaintyReason::Boundary),
     }
 }
 
@@ -1884,7 +1992,7 @@ fn validate_nested_radical(
         };
         match represented_dense_value_refined(&query, &axes) {
             Classification::Decided(value) => {
-                represented_strict_sign(&value).map(|sign| sign == RealSign::Zero)
+                Some(crate::decided!(strict_sign_for_proof(&value)) == RealSign::Zero)
             }
             Classification::Uncertain(reason) => return Classification::Uncertain(reason),
         }
@@ -2217,18 +2325,22 @@ pub fn represented_tensor_ratio(
     )
 }
 
-/// Orders a represented value against an exact real: a certified STRICT
-/// order, else the policy sign of their exact difference.
+/// Compare a selected root with an exact scalar under STRICT. If the
+/// order remains open, sign the exact difference under `policy`. Refused
+/// comparison storage returns [`UncertaintyReason::StorageUnavailable`]
+/// before constructing the difference or consuming an approximate sign.
 pub fn represented_order_to_real(
     value: &AlgebraicRootRepresentation,
     target: &Real,
     policy: &impl ApproximationPolicy,
 ) -> Classification<Ordering> {
-    if let Some(order) = represented_strict_order(
+    match strict_order_for_proof(
         value,
         &AlgebraicRootRepresentation::from_exact_value(target),
     ) {
-        return Classification::Decided(order);
+        Ok(Some(order)) => return Classification::Decided(order),
+        Err(reason) => return Classification::Uncertain(reason),
+        Ok(None) => {}
     }
     match represented_affine_coordinate(&[(value, &Real::one())], &(-target)) {
         Classification::Decided(difference) => {

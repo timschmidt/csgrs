@@ -57,7 +57,8 @@ pub(super) fn represented_contact_point(
 /// Enclose a point in the Cartesian product of its two coordinate isolators.
 /// Replay local evidence, then request optional strict refinement. The original
 /// certified bounds suffice when refinement makes no progress within the admitted work.
-/// A refusal before or during refinement terminates the bounds query.
+/// A reached work limit stops the query. If a refinement row cannot be
+/// reserved, the optional refinement helper keeps the previous enclosure.
 pub(super) fn represented_point_bounds_refined(
     x: &AlgebraicRootRepresentation,
     y: &AlgebraicRootRepresentation,
@@ -85,6 +86,7 @@ pub(super) fn represented_point_bounds_refined(
 /// A negative oriented cross excludes the contact. At zero cross, the dot
 /// selects an endpoint. An interior contact uses cross / (r² + dot + cross).
 /// A zero diameter vector at a purported nonzero contact is a topology error.
+/// Strict sign queries propagate resource failures before selecting a branch.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn represented_tensor_circle_contact_location_parameter(
     unit_radial: &[DenseTensorPolynomial; 2],
@@ -150,16 +152,18 @@ pub(super) fn represented_tensor_circle_contact_location_parameter(
         signed_radical,
     );
     let (dot_value, cross_value) = decided!(dot_value.zip(cross_value), Ok);
-    let Some(cross_sign) = represented_strict_sign(&cross_value) else {
-        return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
-    };
+    let cross_sign = decided!(
+        represented_policy_sign(&cross_value, &CurveContext::STRICT),
+        Ok
+    );
     if cross_sign == RealSign::Negative {
         return Ok(Classification::Decided(None));
     }
     if cross_sign == RealSign::Zero {
-        let Some(dot_sign) = represented_strict_sign(&dot_value) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
-        };
+        let dot_sign = decided!(
+            represented_policy_sign(&dot_value, &CurveContext::STRICT),
+            Ok
+        );
         return match dot_sign {
             RealSign::Positive => Ok(Classification::Decided(Some((
                 BezierAlgebraicCuspSemicircleContactLocation2::Start,
@@ -178,7 +182,11 @@ pub(super) fn represented_tensor_circle_contact_location_parameter(
         represented_affine_coordinate(&[(&dot_value, &Real::one())], radius_squared),
         Ok
     );
-    if represented_strict_sign(&radial_complement) != Some(RealSign::Positive) {
+    if decided!(
+        represented_policy_sign(&radial_complement, &CurveContext::STRICT),
+        Ok
+    ) != RealSign::Positive
+    {
         return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
     }
     let Some((parameter_denominator_retained, parameter_denominator_candidate)) = (|| {
@@ -252,6 +260,7 @@ pub(super) fn represented_strict_interior_bezier_parameter(
 /// r² + dot and positive denominator before constructing the selected ratio.
 /// A negative cross lies outside this half. A zero cross uses the dot sign
 /// to select start or end, with two zero coordinates reported as inconsistent.
+/// A resource stop in a strict sign query precludes contact classification.
 pub(super) fn represented_circle_contact_location_parameter_from_dot_cross(
     dot: AlgebraicRootRepresentation,
     oriented_cross: AlgebraicRootRepresentation,
@@ -264,16 +273,15 @@ pub(super) fn represented_circle_contact_location_parameter_from_dot_cross(
         )>,
     >,
 > {
-    let Some(cross_sign) = represented_strict_sign(&oriented_cross) else {
-        return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
-    };
+    let cross_sign = decided!(
+        represented_policy_sign(&oriented_cross, &CurveContext::STRICT),
+        Ok
+    );
     if cross_sign == RealSign::Negative {
         return Ok(Classification::Decided(None));
     }
     if cross_sign == RealSign::Zero {
-        let Some(dot_sign) = represented_strict_sign(&dot) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
-        };
+        let dot_sign = decided!(represented_policy_sign(&dot, &CurveContext::STRICT), Ok);
         return match dot_sign {
             RealSign::Positive => Ok(Classification::Decided(Some((
                 BezierAlgebraicCuspSemicircleContactLocation2::Start,
@@ -292,7 +300,11 @@ pub(super) fn represented_circle_contact_location_parameter_from_dot_cross(
         represented_affine_coordinate(&[(&dot, &Real::one())], radius_squared),
         Ok
     );
-    if represented_strict_sign(&radial_complement) != Some(RealSign::Positive) {
+    if decided!(
+        represented_policy_sign(&radial_complement, &CurveContext::STRICT),
+        Ok
+    ) != RealSign::Positive
+    {
         return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
     }
     let denominator = decided!(
@@ -302,7 +314,11 @@ pub(super) fn represented_circle_contact_location_parameter_from_dot_cross(
         ),
         Ok
     );
-    if represented_strict_sign(&denominator) != Some(RealSign::Positive) {
+    if decided!(
+        represented_policy_sign(&denominator, &CurveContext::STRICT),
+        Ok
+    ) != RealSign::Positive
+    {
         return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
     }
     let parameter = decided!(represented_ratio(&oriented_cross, &denominator), Ok);
@@ -376,44 +392,22 @@ pub(super) fn represented_circle_diameter_predicate_sign(
 /// can still certify an orthogonal signed permutation exactly. The
 /// orientation-preserving permutations reduce to `(+-scale_product, 0)` or
 /// `(0, +-scale_product)` without inventing independent coordinate sheets.
+/// The frame supplies unit length. A refused rotation proof stops before
+/// the general tensor products or any endpoint fallback.
 pub(super) fn represented_scaled_unit_radial_dot_cross(
     first: &[AlgebraicRootRepresentation; 2],
     second: &[AlgebraicRootRepresentation; 2],
     scale_product: &Real,
 ) -> Classification<[AlgebraicRootRepresentation; 2]> {
-    let direct_x = represented_zero_offset_unit_scales(&first[0], &second[0]);
-    let direct_y = represented_zero_offset_unit_scales(&first[1], &second[1]);
-    let zero = || AlgebraicRootRepresentation::from_exact_value(&Real::zero());
-    if direct_x & POSITIVE_UNIT_SCALE != 0 && direct_y & POSITIVE_UNIT_SCALE != 0 {
-        return Classification::Decided([
-            AlgebraicRootRepresentation::from_exact_value(scale_product),
-            zero(),
-        ]);
-    }
-    if direct_x & NEGATIVE_UNIT_SCALE != 0 && direct_y & NEGATIVE_UNIT_SCALE != 0 {
-        return Classification::Decided([
-            AlgebraicRootRepresentation::from_exact_value(&(-scale_product)),
-            zero(),
-        ]);
-    }
-
-    let second_x_from_first_y = represented_zero_offset_unit_scales(&first[1], &second[0]);
-    let second_y_from_first_x = represented_zero_offset_unit_scales(&first[0], &second[1]);
-    if second_x_from_first_y & NEGATIVE_UNIT_SCALE != 0
-        && second_y_from_first_x & POSITIVE_UNIT_SCALE != 0
-    {
-        return Classification::Decided([
-            zero(),
-            AlgebraicRootRepresentation::from_exact_value(scale_product),
-        ]);
-    }
-    if second_x_from_first_y & POSITIVE_UNIT_SCALE != 0
-        && second_y_from_first_x & NEGATIVE_UNIT_SCALE != 0
-    {
-        return Classification::Decided([
-            zero(),
-            AlgebraicRootRepresentation::from_exact_value(&(-scale_product)),
-        ]);
+    if let Some(turn) = decided!(represented_quarter_turns(first, second)) {
+        let zero = || AlgebraicRootRepresentation::from_exact_value(&Real::zero());
+        let scaled = AlgebraicRootRepresentation::from_exact_value;
+        return Classification::Decided(match turn {
+            QuarterTurns::Zero => [scaled(scale_product), zero()],
+            QuarterTurns::Two => [scaled(&(-scale_product)), zero()],
+            QuarterTurns::One => [zero(), scaled(scale_product)],
+            QuarterTurns::Three => [zero(), scaled(&(-scale_product))],
+        });
     }
     match represented_vector_dot_cross(first, second) {
         Classification::Decided([dot, cross]) => {
@@ -464,6 +458,7 @@ pub(super) fn represented_circle_dot_cross_from_exact_radial(
 /// sign from a one-sided enclosure or zero from an exact zero box. Invalid
 /// local evidence and inconclusive bounds decline the filter. A reached shared
 /// work limit terminates the query, including when the old box still encloses the root.
+/// Optional refinement can reuse the original box after a storage refusal.
 pub(super) fn represented_exact_radial_linear_sign(
     frame: &BezierRepresentedSelectedRadialCircleFrame2,
     x_scale: &Real,

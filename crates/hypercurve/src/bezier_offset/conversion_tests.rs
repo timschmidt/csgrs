@@ -63038,3 +63038,57 @@ fn represented_quarter_replay_preserves_work_refusal() {
         assert_eq!(cell.orientation(), CurveOverlapOrientation2::Same);
     }
 }
+
+/// A denied work scope cannot publish a contact location, even when the
+/// cross and dot are already exact. A fresh scope selects the start.
+#[test]
+fn represented_contact_sign_preserves_denial() {
+    let query = || {
+        represented_circle_contact_location_parameter_from_dot_cross(
+            AlgebraicRootRepresentation::from_exact_value(&Real::one()),
+            AlgebraicRootRepresentation::from_exact_value(&Real::zero()),
+            &Real::one(),
+        )
+        .unwrap()
+    };
+    crate::test_support::after_denial(|| {
+        assert!(matches!(
+            query(),
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        ));
+    });
+    let Classification::Decided(Some((location, BezierParameter2::Exact(t)))) = query() else {
+        panic!("the start must have an exact parameter")
+    };
+    assert_eq!(
+        location,
+        BezierAlgebraicCuspSemicircleContactLocation2::Start
+    );
+    assert_eq!(t, Real::zero());
+}
+
+/// Rotating (1,0) in quarter turns gives all four signed dot/cross pairs.
+/// A negative radius product reverses both signs. Refusal is never a
+/// reason to try the general product on the same operands.
+#[test]
+fn represented_radial_rotation_preserves_denial_and_scale() {
+    let vector = |x: i8, y: i8| {
+        [x, y].map(|c| AlgebraicRootRepresentation::from_exact_value(&Real::from(c)))
+    };
+    let first = vector(1, 0);
+    for (x, y) in [(1, 0), (0, 1), (-1, 0), (0, -1)] {
+        let second = vector(x, y);
+        let query = || represented_scaled_unit_radial_dot_cross(&first, &second, &Real::from(-6));
+        crate::test_support::after_denial(|| {
+            assert!(matches!(
+                query(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ));
+        });
+        let Classification::Decided([dot, cross]) = query() else {
+            panic!("expected a certified signed permutation")
+        };
+        assert_eq!(dot.exact_point_witness(), Some(&Real::from(-6 * x)));
+        assert_eq!(cross.exact_point_witness(), Some(&Real::from(-6 * y)));
+    }
+}

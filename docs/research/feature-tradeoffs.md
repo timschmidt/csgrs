@@ -14,6 +14,61 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Selected signs and quarter turns (23 December 2026)
+
+Keep the [strict comparison and rotation change](rustdoc-audit.md#selected-signs-and-quarter-turns-23-december-2026).
+It prevents a refused proof from becoming an order, sign or unit
+scale and preserves the stop through radial products and contact
+selection. It adds a cancellation poll on structural paths.
+
+Compare the archived patch with `7bed37b13` in x86-64 Linux release
+builds. All 16 report and dispatch snapshots matched under `STRICT`
+and `APPROXIMATE_512`. The quarter-turn comparison measures the
+original ordered scalar checks against the typed rotation query,
+ending before geometric materialization. The original axial case
+used 84 exact rational comparisons in debug and 74 in release,
+with ten primitive normalizations in both. The regression checks
+each profile independently.
+
+All three heap samples per case and policy matched in sequence.
+A warmed strict sign of the repeated cube root used 142 requests,
+7,099 requested bytes and 2,747 peak bytes above baseline. Scalar
+order used 277 / 12,270 / 4,123, and the axial rotation used
+308 / 11,856 / 1,848. Structural identity and selected zero
+allocated nothing. The first strict sign and scalar order each
+retained 176 bytes in the first policy. The measurements exclude
+allocator overhead and process memory.
+
+A separate mask wrapper initially cost 16 stack bytes for structural
+identity and selected zero. Inlining the projection restored the
+7,616 and 7,152 byte peaks. Axial rotation fell from 12,768 to
+12,752, identity by common root from 13,200 to 13,184 and reflection
+from 11,384 to 11,368. No case or policy increased its measured
+peak. Six fresh sequential workers per case used 2 MiB pthread
+stacks and a byte sentinel. The first 4,096-byte probe margin
+censored two cases. Remeasured both builds with a 512-byte margin
+below the wrapper stack pointer. Worker startup, query and return
+are included. Parent inputs and post-join processing are excluded.
+
+With compilation finished, 128 alternating process pairs on CPU 13
+used 100 calls per sample. The sum of policy medians in ns per
+call rose from 136.8 to 147.4 for selected zero, 587.8 to 591.8
+for structural identity and 7,417.9 to 7,492.2 for reflection.
+The zero case was 7.8 percent slower, consistent with the new poll
+on a short path. The 24- and 64-pair runs during compilation also
+showed increases of 7.86 and 7.82 percent. Retain the stop before
+structural publication and recheck long runs of axial contacts.
+The other sums were 31,422.6 → 30,274.3 for strict sign,
+31,289.4 → 30,176.7 for policy sign, 60,491.9 → 58,241.9 for
+order, 39,980.9 → 39,413.0 for common-root identity and
+100,325.6 → 98,816.6 for the rotation. These are focused
+observations without a general speed claim.
+
+GNU size section totals changed from 4,527,227 to 4,527,223 bytes
+for allocation tracing and 4,502,586 to 4,502,598 for timing.
+These are development probes. Measure shipped clients and longer
+contact chains separately before generalizing.
+
 ### Shared root proof storage (23 December 2026)
 
 Keep the [checked proof rows](rustdoc-audit.md#shared-root-proof-storage-23-december-2026).

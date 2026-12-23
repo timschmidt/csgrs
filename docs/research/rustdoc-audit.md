@@ -58213,6 +58213,110 @@ Local evidence branch `rustdoc-shared-root-storage-20261223` at
 `0d31b603e355444266826b6e1045d16eeb339cca` retains `docs/evidence/2026-12-23-shared-root-storage`
 (142 files, 952,113 bytes, digest `f735a33a386e7fd707c461f4840e1dd650c9f84ebdd5c0ed0ea6d439978cc4a0`).
 
+## Selected signs and quarter turns (23 December 2026)
+
+**Scope and admission.** Hypersolve owns the selected root and
+the proof of equality up to sign. Hypercurve owns the unit radial,
+signed radius and contact convention. Under P4, P6, P8–P10, P14,
+P17–P20 and P35–P37 a refused proof cannot authorize an alternative
+proof, a fresh axis, an approximate terminal or an incomplete success.
+The domain here is upstream-isolated scalars with replayable evidence,
+coordinate pairs drawn from those scalars and on-circle contacts.
+Reviewed the changed paths in `crates/hypersolve/src/represented_root.rs`,
+`crates/hypersolve/tests/tensor_sign_storage.rs`,
+`crates/hypersolve/tests/represented_roots.rs`,
+`crates/hypercurve/src/bezier_offset.rs`,
+`crates/hypercurve/src/bezier_offset/represented.rs` and
+`crates/hypercurve/src/bezier_offset/conversion_tests.rs`.
+This entry claims no fresh whole-file review of the surrounding modules.
+
+**Reproduction on `7bed37b13`.** An ordinary sign-changing bracket
+avoided the targeted primitive row. The test-local rational Sturm
+oracle certifies one distinct root of (x³−2)² in (−1,2] and in (0,2].
+After refusal, the parent returned a positive strict sign, a decided
+policy sign and an order above one. A zero refinement budget produced
+predicate uncertainty on the policy sign. Order already preserved
+that budget denial. For x⁶−2, refusing common-root evidence on
+non-nested selections still certified identity. Refusing the reflected
+row on disjoint selections still certified negation. The two new
+Hypercurve tests also failed on the parent in an already denied scope.
+
+**Sign and order.** Strict comparison with zero precedes the selected
+sign of the identity polynomial when the enclosure straddles zero.
+A refused comparison now blocks that second proof. Scalar ordering
+stops before constructing the translated value. Policy signs, dense
+image signs, nonzero checks and nested radical validation preserve
+the typed stop. The optional strict sign omits the reason. The tests
+exercise strict policy and both approximate passes with zero receipts,
+a denied refinement, cancellation and exact retry.
+
+**Rotation.** The existing scalar bit mask still projects a missing
+certificate to zero. A stopped proof withholds even a previously
+proved bit. The new `represented_quarter_turns` query returns a typed
+classification of an optional `QuarterTurns` value. No change to an
+existing signature is required. The direct coordinates certify identity
+or negation. Exchanged coordinates with opposite signs certify a
+counterclockwise or clockwise quarter turn. Selected zero permits both
+signs. Two zero vectors choose identity. No unit length is assumed.
+No certificate leaves general products available. Invalid evidence
+and resource failures stop the search.
+
+Hypercurve supplies unit length before recovering the signed dot
+and determinant. A refused rotation precludes general multiplication.
+Strict contact signs now preserve resource failures before choosing
+an endpoint or constructing an interior ratio. The coincident pair
+handler in `crates/hypercurve/src/bezier_offset/cusp_semicircle/pair_kernel.rs`
+already rejects resource failures before its endpoint fallback.
+Controls include all four rotations of (2,3), reflection, dilation,
+stale coordinates on either side, axial endpoint ownership, a
+negative radius product and fresh start-contact recovery.
+
+**Limits.** The scalar sign and mask projections remain lossy. Other
+semicircle and curve consumers still use them. Optional point and
+radial bounds can keep the original valid enclosure after a refused
+refinement row. The strict selected-sign fallback itself still builds
+polynomial products and remainder chains with unchecked allocations.
+Scalar limbs, report copies and general tensor construction remain
+outside this storage claim. See the
+[measured cases](feature-tradeoffs.md#selected-signs-and-quarter-turns-23-december-2026).
+
+**Documentation.** Checked public and private builds with all features
+and without defaults. The two Hypersolve views verified 1,639 private
+and 1,339 public derived members with all features, 1,405 and 1,210
+without defaults. Hypercurve, Hyperpath and Hyperreal private links
+also passed. Checked 49 rendered passages. Hidden inventories covered
+all six changed Rust files. Expanded test lists matched 3,101 of 3,101
+Hypercurve tests, 714 of 714 Hypersolve tests, 81 of 81 represented
+root tests and 44 of 44 storage tests. Plain hidden docs lacked prose
+on compiler Eq checks, respectively 110, 202, three and three.
+Verified annotated pages and indexes for each.
+
+The syntax scan found literal descriptions on 2,781 of 2,811
+declarations in these files and 99,848 of 101,608 across the tree.
+All 30 local exceptions were module declarations. The same 1,757
+external declarations resolve to 1,451 files with inner docs. Three
+inclusions use README examples. All 1,249 block locals had literal
+docs. Configuration and repository-wide semantic review remain open.
+
+**Validation.** Formatting, all-feature Clippy for Hypersolve targets
+and Hypercurve library and tests, downstream library checks and
+repository audit checks passed. Hypersolve passed 2,083 all-feature
+debug cases, 18 doctests, 70 cases without defaults, 1,051 selected
+release cases and 188 WASI cases. An earlier build replaced the
+chamfer executable while its test was running. The child launch
+failed with ENOENT. The isolated final test passed the fresh-process
+receipt check. Hyperpath passed 533 release and 530 WASI cases.
+Hypercurve passed 151 selected library cases and 144 integration
+cases in release mode. Twelve cases also passed in all-feature
+debug, no-default debug and all-feature WASI builds. The release
+notes in `crates/hypersolve/CHANGELOG.md` and
+`crates/hypercurve/CHANGELOG.md` describe the new query and stops.
+The owner waived full CI for this session.
+
+Local evidence branch `rustdoc-selected-sign-rotation-20261223` at
+`f4c5e77e090d354c0508f182dbe0c6a6e390cc06` retains `docs/evidence/2026-12-23-selected-sign-rotation`
+(160 files, 1,109,836 bytes, digest `5d878823d5228d1249e664f4e7ec3cf833c269040fccc7fc177629412490c454`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -58221,10 +58325,10 @@ inventory.
 Review the extra scalar allocations during mixed face partition.
 Review shared plane ownership and reconstruction of prism profiles.
 Follow optional Sturm and GCD results in remaining resultants and
-selected fibers. Review unit-scale equality and the optional ordering
-and parameter proofs in Hypercurve. Trace semicircle frame, center
-and translation fallback and Hyperpath arrangement order after a
-refused proof. Check the tagged tensor norm,
+selected fibers. Follow the remaining optional order, equality,
+sign and parameter proofs in Hypercurve, including semicircle frame,
+center, chord, pair and translation fallbacks. Check Hyperpath arrangement
+order after a refused proof. Check the tagged tensor norm,
 relation normalization, rank-one cancellation, optional inverse proofs,
 scalar limb growth, mixed and unit-argument polynomial evaluation
 and unchanged-bound convenience paths.

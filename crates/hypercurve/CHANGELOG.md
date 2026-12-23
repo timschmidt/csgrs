@@ -2,6 +2,11 @@
 
 ## [0.4.0] - Unreleased
 
+- Semicircle parameter recovery from selected dot and cross products
+  preserves resource failures from strict sign queries. A stopped
+  quarter-turn proof on unit radials blocks the general product
+  fallback. Both queries can retry with the original selections.
+
 - `Contour2::try_clone` reports `StorageUnavailable` if the segment
   array cannot be reserved. Successful copies retain the original
   source identity, junction evidence and shared integral caches.

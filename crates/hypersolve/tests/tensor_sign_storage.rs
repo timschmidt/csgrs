@@ -1622,3 +1622,220 @@ fn refused_transport_cache_retries() {
     assert_eq!(field.sign(&residual), Ok(std::cmp::Ordering::Equal));
     assert_eq!(field.sign(&value), Ok(std::cmp::Ordering::Greater));
 }
+
+/// (x³−2)² has a single distinct root in (−1,2], the positive
+/// cube root of two. A failed refinement cannot authorize another exact sign query.
+#[test]
+fn refused_strict_sign() {
+    let value = support::root(&[4, 0, 0, -4, 0, 0, 1], Real::from(-1), Real::from(2));
+    let sign = || hypersolve::represented_strict_sign(&value);
+    assert_eq!(refuse_row::<&hyperreal::Rational, _>(7, sign), None);
+    assert_eq!(sign(), Some(RealSign::Positive));
+}
+
+/// A refused proof is independent of terminal permission. The sign remains
+/// unavailable and no approximation is consumed before a fresh exact retry.
+#[test]
+fn refused_policy_sign() {
+    use support::{Mode, Policy};
+    let value = support::root(&[4, 0, 0, -4, 0, 0, 1], Real::from(-1), Real::from(2));
+    for mode in [
+        Mode::Strict,
+        Mode::StrictPassOfApproximate,
+        Mode::Approximate,
+    ] {
+        let policy = Policy::new(mode);
+        let sign = || hypersolve::represented_policy_sign(&value, &policy);
+        assert_eq!(
+            refuse_row::<&hyperreal::Rational, _>(7, sign),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        assert_eq!(sign(), Classification::Decided(RealSign::Positive));
+        assert_eq!(policy.observed.get(), 0);
+    }
+}
+
+/// The repeated cube root of two exceeds one. A failed refinement may not be replaced
+/// by constructing and signing a translated copy.
+#[test]
+fn refused_scalar_order() {
+    use support::{Mode, Policy};
+    let value = support::root(&[4, 0, 0, -4, 0, 0, 1], Real::zero(), Real::from(2));
+    for mode in [
+        Mode::Strict,
+        Mode::StrictPassOfApproximate,
+        Mode::Approximate,
+    ] {
+        let policy = Policy::new(mode);
+        let order = || hypersolve::represented_order_to_real(&value, &Real::one(), &policy);
+        assert_eq!(
+            refuse_row::<&hyperreal::Rational, _>(7, order),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        assert_eq!(
+            order(),
+            Classification::Decided(std::cmp::Ordering::Greater)
+        );
+        assert_eq!(policy.observed.get(), 0);
+    }
+}
+
+/// Non-nested isolators force a common-root proof. Refusing the proof
+/// must not certify identity by trying another affine presentation.
+#[test]
+fn refused_unit_scale_identity() {
+    let p = [-2, 0, 0, 0, 0, 0, 1];
+    let left = support::root(&p, Real::zero(), Real::from(2));
+    let right = support::root(&p, Real::one(), Real::from(3));
+    let scales = || hypersolve::represented_zero_offset_unit_scales(&left, &right);
+    assert_eq!(refuse_row::<num::BigInt, _>(7, scales), 0);
+    assert_eq!(scales(), hypersolve::POSITIVE_UNIT_SCALE);
+}
+
+/// Disjoint isolators exclude identity. Refusing the reflected row
+/// must not permit affine inference to retry within the same query.
+#[test]
+fn refused_unit_scale_reflection() {
+    let p = [-2, 0, 0, 0, 0, 0, 1];
+    let left = support::root(&p, Real::one(), Real::from(2));
+    let right = support::root(&p, Real::from(-3), Real::from(-1));
+    let scales = || hypersolve::represented_zero_offset_unit_scales(&left, &right);
+    assert_eq!(refuse_row::<hyperreal::Rational, _>(7, scales), 0);
+    assert_eq!(scales(), hypersolve::NEGATIVE_UNIT_SCALE);
+}
+
+/// Both an initial refusal and a later failure after a successful equality
+/// proof must reach the radial consumer without publishing a partial mask.
+#[test]
+fn refused_quarter_turns() {
+    use hypersolve::{QuarterTurns, represented_quarter_turns};
+    use support::{exact, int, root};
+    let p = [-2, 0, 0, 0, 0, 0, 1];
+    let zero = exact(&int(0));
+    let a = root(&p, int(0), int(2));
+    let b = root(&p, int(1), int(3));
+    for (first, second) in [
+        ([a.clone(), zero.clone()], [b.clone(), zero.clone()]),
+        ([zero.clone(), a.clone()], [zero.clone(), b.clone()]),
+    ] {
+        let run = || represented_quarter_turns(&first, &second);
+        assert_eq!(
+            refuse_row::<num::BigInt, _>(7, run),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        assert_eq!(run(), Classification::Decided(Some(QuarterTurns::Zero)));
+    }
+    // The narrower interval selects the very same root. Direct equality
+    // succeeds before the reflected polynomial requests its work row.
+    let c = root(&p, int(1), int(2));
+    let pair = [a, zero.clone()];
+    let other = [c.clone(), zero.clone()];
+    let run = || represented_quarter_turns(&pair, &other);
+    assert_eq!(
+        refuse_row::<hyperreal::Rational, _>(7, run),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    assert_eq!(run(), Classification::Decided(Some(QuarterTurns::Zero)));
+    let mask = || hypersolve::represented_zero_offset_unit_scales(&pair[0], &other[0]);
+    assert_eq!(refuse_row::<hyperreal::Rational, _>(7, mask), 0);
+    assert_eq!(mask(), hypersolve::POSITIVE_UNIT_SCALE);
+}
+
+/// A cancelled operation must stop before certifying a sign or rotation
+/// even on the structural paths. Its evidence remains valid on retry.
+#[test]
+fn cancelled_sign_and_rotation() {
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+    };
+    use hypersolve::{QuarterTurns, represented_policy_sign, represented_quarter_turns};
+    let token = CancellationToken::new();
+    let vector = [sqrt2(), support::exact(&Real::zero())];
+    let policy = support::Policy::new(support::Mode::Approximate);
+    let run = || represented_quarter_turns(&vector, &vector);
+    token.cancel();
+    let result = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+        assert_eq!(
+            run(),
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        );
+        assert_eq!(
+            represented_policy_sign(&vector[0], &policy),
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        );
+    });
+    assert_eq!(result.result.unwrap_err().kind(), WorkKind::Cancellation);
+    assert_eq!(policy.observed.get(), 0);
+    assert_eq!(run(), Classification::Decided(Some(QuarterTurns::Zero)));
+    assert_eq!(
+        represented_policy_sign(&vector[0], &policy),
+        Classification::Decided(RealSign::Positive)
+    );
+}
+
+/// Ordinary sixth-root and repeated cubic proofs retain the original
+/// exact comparisons and primitive integer normalizations.
+#[test]
+#[cfg(feature = "dispatch-trace")]
+fn selected_sign_and_rotation_dispatch() {
+    use hyperreal::dispatch_trace;
+    use hypersolve::{QuarterTurns, represented_zero_offset_unit_scales as scales};
+    use support::{Mode, Policy, int, root};
+    let value = root(&[4, 0, 0, -4, 0, 0, 1], int(-1), int(2));
+    let check = |comparisons, rows| {
+        let trace = dispatch_trace::take_trace();
+        assert_eq!(
+            trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
+            comparisons
+        );
+        assert_eq!(
+            trace.path_count("rational", "common-scale", "primitive-bigint-ratio"),
+            rows
+        );
+    };
+    for mode in [
+        Mode::Strict,
+        Mode::StrictPassOfApproximate,
+        Mode::Approximate,
+    ] {
+        let policy = Policy::new(mode);
+        dispatch_trace::reset();
+        let sign =
+            dispatch_trace::with_recording(|| hypersolve::represented_policy_sign(&value, &policy));
+        assert_eq!(sign, Classification::Decided(RealSign::Positive));
+        check(20, 1);
+        dispatch_trace::reset();
+        let order = dispatch_trace::with_recording(|| {
+            hypersolve::represented_order_to_real(&value, &int(1), &policy)
+        });
+        assert_eq!(order, Classification::Decided(std::cmp::Ordering::Greater));
+        check(40, 2);
+        assert_eq!(policy.observed.get(), 0);
+    }
+    let p = [-2, 0, 0, 0, 0, 0, 1];
+    let left = root(&p, int(0), int(2));
+    let right = root(&p, int(1), int(3));
+    dispatch_trace::reset();
+    assert_eq!(
+        dispatch_trace::with_recording(|| scales(&left, &right)),
+        hypersolve::POSITIVE_UNIT_SCALE
+    );
+    check(13, 4);
+    let left = root(&p, int(1), int(2));
+    let negative = root(&p, int(-3), int(-1));
+    dispatch_trace::reset();
+    assert_eq!(
+        dispatch_trace::with_recording(|| scales(&left, &negative)),
+        hypersolve::NEGATIVE_UNIT_SCALE
+    );
+    check(4, 0);
+    let one = root(&[0, -1, 1], int(0), int(1));
+    let zero = root(&[0, 1, 1], int(-1), int(0));
+    let a = [one.clone(), zero.clone()];
+    let b = [zero, one];
+    dispatch_trace::reset();
+    let rotation = dispatch_trace::with_recording(|| hypersolve::represented_quarter_turns(&a, &b));
+    assert_eq!(rotation, Classification::Decided(Some(QuarterTurns::One)));
+    // The parent performs ten more comparisons with debug assertions.
+    check(if cfg!(debug_assertions) { 84 } else { 74 }, 10);
+}

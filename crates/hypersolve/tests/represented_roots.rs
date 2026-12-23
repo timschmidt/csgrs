@@ -1064,6 +1064,76 @@ fn unit_scales_certify_identity_and_reflection() {
 
 // Affine images.
 
+/// Independent quarter turns of (2,3) verify sign, axis order and the
+/// absence of a normalization prerequisite. A reflection or dilation
+/// must not produce a certificate.
+#[test]
+fn planar_quarter_turns_preserve_orientation() {
+    let pair = |x, y| [exact(&int(x)), exact(&int(y))];
+    let a = pair(2, 3);
+    for (b, expected) in [
+        (pair(2, 3), Some(QuarterTurns::Zero)),
+        (pair(-3, 2), Some(QuarterTurns::One)),
+        (pair(-2, -3), Some(QuarterTurns::Two)),
+        (pair(3, -2), Some(QuarterTurns::Three)),
+        (pair(3, 2), None),
+        (pair(4, 6), None),
+    ] {
+        assert_eq!(
+            represented_quarter_turns(&a, &b),
+            Classification::Decided(expected)
+        );
+    }
+    let zero = pair(0, 0);
+    assert_eq!(
+        represented_quarter_turns(&zero, &zero),
+        Classification::Decided(Some(QuarterTurns::Zero))
+    );
+    for axis in 0..2 {
+        let mut stale = a.clone();
+        stale[axis].polynomial_coefficients[0] = int(0);
+        for (left, right) in [(&a, &stale), (&stale, &a)] {
+            assert_eq!(
+                represented_quarter_turns(left, right),
+                Classification::Uncertain(UncertaintyReason::Unsupported)
+            );
+        }
+    }
+}
+
+/// A zero refinement budget stops the repeated-root comparison before
+/// an alternative sign or order proof, including in the approximate pass.
+#[test]
+fn selected_sign_and_order_respect_refinement_denial() {
+    let value = root(&[4, 0, 0, -4, 0, 0, 1], int(-1), int(2));
+    let policy = Policy::new(Mode::Approximate);
+    for scalar_order in [false, true] {
+        let run = || {
+            if scalar_order {
+                represented_order_to_real(&value, &int(1), &policy).map(|o| o == Ordering::Greater)
+            } else {
+                represented_policy_sign(&value, &policy).map(|s| s == RealSign::Positive)
+            }
+        };
+        let result = work_budget::with_budget(
+            WorkBudget {
+                refinements: 0,
+                promotions: usize::MAX,
+            },
+            || {
+                assert_eq!(
+                    run(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                );
+            },
+        );
+        assert_eq!(result.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        assert_eq!(result.usage.refinements, 0);
+        assert_eq!(run(), Classification::Decided(true));
+        assert_eq!(policy.observed.get(), 0);
+    }
+}
+
 /// Check exact affine point witnesses, including empty and zero-coefficient sums.
 #[test]
 fn affine_images_of_exact_points_stay_exact() {
