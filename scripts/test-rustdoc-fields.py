@@ -844,6 +844,87 @@ class DerivedMethodTests(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError, "field"):
                             reference([inventory], root)
 
+    def test_tuple_anchors_do_not_excuse_a_stale_heading(self):
+        """Every rendered tuple position must agree with the JSON even when anchors exist."""
+        html = self.eq_reference_fixture()
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            page = root / "geometry/root/enum.Root.html"
+            page.parent.mkdir(parents=True)
+            inventory = root / "private.json"
+            inventory.write_text(json.dumps(self.report))
+            for signature in ["Known((u8, u16))", "Known(u8, u16)", "Known()", "Known",
+                              "Other(u8)", "Known(u8, Vec&lt;u8)"]:
+                with self.subTest(signature=signature):
+                    heading = f'<h3 class="code-header">{signature}</h3>'
+                    page.write_text(html.replace("</section>", heading + "</section>", 1))
+                    if signature == "Known((u8, u16))":
+                        self.assertIn("`Known.0`", reference([inventory], root))
+                    else:
+                        with self.assertRaisesRegex(ValueError, "field"):
+                            reference([inventory], root)
+
+    def test_rendered_index_requires_each_exact_member_and_note(self):
+        """A correct annotated page cannot repair a stale or misdirected index."""
+        html = self.eq_reference_fixture()
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / "html"
+            page = root / "geometry/root/enum.Root.html"
+            page.parent.mkdir(parents=True)
+            page.write_text(html)
+            inventory = root.parent / "private.json"
+            inventory.write_text(json.dumps(self.report))
+            output = root.parent / "annotated"
+            markdown = root.parent / "members.md"
+            expected = reference([inventory], root, annotated_root=output)
+            markdown.write_text(expected, encoding="utf-8")
+            subprocess.run(["rustdoc", "--edition=2024", "-Dwarnings", markdown, "-o", output],
+                           check=True)
+            index = output / "members.html"
+            content = index.read_text(encoding="utf-8")
+            options = dict(verify_annotated_root=output, verify_index=index)
+            self.assertEqual(reference([inventory], root, **options), expected)
+            original_index = root / "members.html"
+            original_index.write_text(content, encoding="utf-8")
+            self.assertEqual(reference([inventory], root, verify_index=original_index), expected)
+            if sys.platform != "win32":
+                with self.subTest(location="symlink outside the HTML root"):
+                    alias = root.parent / "alias.html"
+                    alias.symlink_to(index)
+                    with self.assertRaisesRegex(ValueError, "index"):
+                        reference([inventory], root, verify_annotated_root=output, verify_index=alias)
+            with self.assertRaisesRegex(ValueError, "index"):
+                reference([inventory], root, verify_index=index)
+            with self.assertRaisesRegex(ValueError, "index"):
+                reference([inventory], root, annotated_root=root.parent / "other", verify_index=index)
+            self.assertFalse((root.parent / "other").exists())
+            start = content.index('<li><a href="geometry/')
+            row = content[start:content.index("</li>", start) + 5]
+            for bad in (
+                content.replace(row, ""),
+                content.replace(row, row * 2),
+                content.replace("#method.assert_fields_are_eq-2", "#method.assert_fields_are_eq"),
+                content.replace("geometry/root/enum.Root.html", "geometry/root/enum.Other.html"),
+                content.replace("Root::assert_fields_are_eq", "Other::assert_fields_are_eq"),
+                content.replace("Known.0", "Known.1"),
+                content.replace("<code>Known.0</code>", "Known.0"),
+                content.replace('<a href="geometry/', '<a href="wrong.html" href="geometry/'),
+                content.replace('<a href="geometry/', '<a href href="geometry/'),
+                content.replace("<code>geometry</code>", "<code>elsewhere</code>"),
+                content.replace("never compares", "always compares"),
+                content.replace("<head>", '<head><base href="../">'),
+                content[:start] + row[:-5],
+            ):
+                with self.subTest(edit=bad[start:start + len(row)]):
+                    self.assertNotEqual(content, bad)
+                    index.write_text(bad, encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "index"):
+                        reference([inventory], root, **options)
+                    self.assertEqual(index.read_text(encoding="utf-8"), bad)
+            index.unlink()
+            with self.assertRaises(FileNotFoundError):
+                reference([inventory], root, **options)
+
     def test_eq_notes_cover_inlined_export_independently(self):
         """A defining page cannot supply the field list or anchor for a second copy."""
         html = self.eq_reference_fixture()

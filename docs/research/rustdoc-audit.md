@@ -394,8 +394,9 @@ then have a note beside the field check. With `--annotated-root` it also
 copies the HTML tree and places a labelled note beside each matching
 signature in that copy. The original pages stay unchanged. Use
 `--verify-annotated-root` to recheck an existing copy against the
-original build. Omit both options to produce Markdown alone. These
-commands require Python 3.11 or newer.
+original build. Omit both options to produce Markdown alone. Render the
+Markdown beside the checked crate directories and pass the resulting
+HTML file to `--verify-index`. These commands require Python 3.11 or newer.
 
 Each link targets the defining signature, including the numeric suffix
 that distinguishes one `Abi` from another. The notes list fields checked
@@ -424,6 +425,7 @@ For a smaller build substitute `-p hyperbrep` for `--workspace`.
     rustdoc +nightly --edition=2024 -Dwarnings "$work/generated-members.md" \
         -o "$work/annotated"
     python3 -B scripts/document_rustdoc_generated.py --exports \
+        --verify-index "$work/annotated/generated-members.html" \
         --verify-annotated-root "$work/annotated" "$CARGO_TARGET_DIR/doc" "$work"/json/*.json \
         > "$work/verified.md"
     cmp "$work/generated-members.md" "$work/verified.md"
@@ -440,19 +442,27 @@ The script rejects ambiguous anchors, incomplete payloads, repeated
 annotation and changes to the reviewed binding ABI. An equality check
 must have the reviewed hidden `fn(&self)` signature in JSON. Every
 variant must have a unique anchor, including empty variants alongside
-payloads. The field list must match the rendered field anchors. For
-tuple variants without individual anchors it checks the arity in the
-variant heading. These checks cannot
-detect every stale build, including changes to field types that preserve
-names and positions. Review the underlying generator and the
-notes again when changing wasm-bindgen.
+payloads. The field list must match the rendered field anchors. Tuple
+headings must agree with the positional field count even when Rustdoc
+also emits individual anchors. A change to a field type can still escape
+detection if the names and positions stay the same. Review the underlying
+generator and the notes again when changing wasm-bindgen.
 
 Verification reconstructs each selected owner page from the original
 HTML and the inventory. It checks the complete text, including the
 position, target and content of every note, one page at a time. Use
 the same `--exports` setting to include the same copies. The command
-leaves both trees unchanged. It checks neither unrelated pages nor the
-rendered Markdown index. The `cmp` above checks the index source.
+leaves both trees unchanged. The `cmp` above checks the index source.
+
+`--verify-index` checks the rendered body in order, including headings,
+explanations, code spans and each member label with its exact destination.
+Every checked signature must have one link, including its fragment.
+With `--verify-annotated-root`, place the index in the annotated tree.
+Otherwise place it in the original HTML root. Relative links must work
+from that directory. Run this check separately from `--annotated-root`,
+which creates the copy before the index exists. The check covers the
+generator's Markdown subset. It skips navigation, styling, general HTML
+validation and unrelated pages.
 
 Run the raw checker separately. Supplementary prose never changes its
 counts. It verifies the displayed member name as well as the trait link.
@@ -56116,6 +56126,52 @@ further whole-file reviews.
 Local evidence branch `rustdoc-tangent-proof-storage-20261223` at
 `f0956a3417319df9569eaeaf225e525300357bcf` retains `docs/evidence/2026-12-23-tangent-proof-storage`
 (98 files, 3,689,910 bytes, digest `828abb86953b62b3d8d89e6ab613e994622e84c94990b687090a314eef082152`).
+
+## Generated member index (23 December 2026)
+
+**Review scope.** Reviewed all of `scripts/document_rustdoc_generated.py`
+and `scripts/check_rustdoc_derived.py` for P37, along with the relevant
+fixtures in `scripts/test-rustdoc-fields.py`. This pass covers the
+generated member checks. It adds no whole Rust file reviews.
+
+**Regressions.** On `0b4b881f5`, changing a rendered index link to a
+missing method left both the owner check and the Markdown comparison
+green. A two-field variant could also show three fields in its heading
+if it kept both anchors. Reproduced both cases with Rust 1.88.0, 1.95.0,
+1.98.1 and nightly. The documented verification command now checks
+the rendered index. The generator checks tuple headings even with
+field anchors. All four toolchains rejected both edits with status 2
+and no partial output. The 52 field and rendering tests passed on each,
+including regressions for duplicate destinations, ambiguous links,
+wrong labels, stale notes and tuple arity. Six test inventory checks
+and nine crate-specific documentation commands passed.
+
+**All-feature libraries.** Built 26 workspace libraries with nightly
+`8006091eb`, warnings denied. Both private inventories found descriptions
+for 61,234 declarations including 20,086 fields, 2,155 implementation
+members, 4,461 named re-exports and 33 unnamed uses. Derived members
+were counted separately. Each ordinary view had descriptions for
+all checked method appearances (10,797 public and 15,945 private)
+and 148 associated type appearances. The workspace page link checks
+passed on 7,463 public and 19,981 private pages. No interval rewrites
+were needed. Scanning the separately built Clap dependency also found
+one unresolved `CONTRIBUTING.md` link on its own index. That dependency
+remained available during both workspace scans.
+
+**Hidden items.** The private hidden view checked 14,240 method
+appearances and 148 associated types. Its only raw gaps were 999
+compiler-generated `Eq` assertions and one inlined copy on
+`perf_atlas::Heap`. Independently matched all 1,000 links and 96
+WebAssembly hooks to their anchors and adjacent notes. Removing the
+notes recovered the original owner pages byte for byte. The raw
+reports before and after annotation were identical. A second generation
+and verification reproduced the entire copy and Markdown. These checks
+cover the supplied builds and leave the hidden gaps visible. The full
+CI suite was waived for this session.
+
+Local evidence branch `rustdoc-generated-member-index-20261223` at
+`3c2ae2533d667cc05662c092dc47c86c5cb6f709` retains `docs/evidence/2026-12-23-generated-member-index`
+(79 files, 355,808 bytes, digest `5abb2d4bae6fcd196c1957e43f2388e3bf8fccc80623b75357ff02b3e508f971`).
 
 ## Next work
 

@@ -6,6 +6,8 @@ with rustdoc in the HTML root so each entry links to its actual signature.
 Use --exports to include the corresponding inlined copies in the private view.
 Optionally publish a separate HTML copy with the same notes at each signature,
 or verify those pages against the originals without writing a second copy.
+Use --verify-index to check the rendered HTML companion beside the
+crate directories in the original or verified copy.
 The input pages stay unchanged. Supplementary notes supply no coverage to
 check_rustdoc_derived.py. Run that checker separately for all raw gaps.
 """
@@ -13,7 +15,8 @@ check_rustdoc_derived.py. Run that checker separately for all raw gaps.
 import argparse
 from collections import Counter, defaultdict
 from html import escape
-from itertools import groupby
+from html.parser import HTMLParser
+from itertools import groupby, zip_longest
 import json
 from pathlib import Path
 import re
@@ -116,7 +119,7 @@ def check_field_anchors(title, names, variants, parser):
 
     Verify empty variants even when the same enum has payloads elsewhere.
     Rustdoc omits all field anchors for a tuple variant without field prose.
-    Only then use the variant signature to verify its positional fields.
+    Check the positional field count against the heading in both cases.
     """
     expected_variants = Counter("variant." + name for name in variants)
     actual_variants = {k: n for k, n in parser.ids.items() if re.fullmatch(r"variant\.[^.]+", k)}
@@ -130,11 +133,18 @@ def check_field_anchors(title, names, variants, parser):
               if key.startswith("structfield.") or re.fullmatch(r"variant\.[^.]+\.field\.[^.]+", key)}
     for variant, heading in parser.variants.items():
         prefix = f"variant.{variant}.field."
-        if heading.startswith(variant + "(") and not any(key.startswith(prefix) for key in actual):
+        anchors = {key for key in actual if key.startswith(prefix)}
+        if heading.startswith(variant + "("):
             if not heading.endswith(")") or parser.ids["variant." + variant] != 1:
                 raise ValueError(f"{title} ambiguous tuple field list for {variant}")
-            for slot in range(tuple_arity(heading[len(variant) + 1:-1])):
-                actual[prefix + str(slot)] = 1
+            arity = tuple_arity(heading[len(variant) + 1:-1])
+            positions = {prefix + str(slot) for slot in range(arity)}
+            if anchors and anchors != positions:
+                raise ValueError(f"{title} tuple field anchors disagree with the heading for {variant}")
+            if not anchors:
+                actual.update(dict.fromkeys(positions, 1))
+        elif any(key[len(prefix):].isdigit() for key in anchors):
+            raise ValueError(f"{title} positional fields require a tuple heading for {variant}")
     if any(count != 1 for count in expected.values()) or actual != expected:
         raise ValueError(f"{title} field anchors disagree with the inventory")
 
@@ -407,10 +417,106 @@ def crate_notes(report, root, annotations, *, exports):
     return rows
 
 
-def reference(inventories, root, *, annotated_root=None, verify_annotated_root=None, exports=False):
+class RenderedIndex(HTMLParser):
+    """Read the companion's headings, paragraphs and linked list entries in order.
+
+    Only the generated Markdown subset is supported. Ignore Rustdoc's table
+    of contents and heading numbers so a navigation link cannot stand in for
+    an entry. Keep code spans and member destinations with their own labels.
+    """
+
+    def __init__(self):
+        """Track the current body block and all member links outside navigation."""
+        super().__init__()
+        self.navigation = False
+        self.block = None
+        self.link = None
+        self.lines = []
+        self.targets = Counter()
+
+    def handle_starttag(self, tag, attrs):
+        """Distinguish local section navigation from links to owner pages."""
+        if tag == "base":
+            raise ValueError("index must resolve member links relative to its own directory")
+        if tag == "nav":
+            self.navigation = True
+        if self.navigation:
+            return
+        if tag in ("h1", "h2", "p", "li"):
+            if self.block:
+                raise ValueError("nested index entries")
+            self.block = tag
+            self.text = []
+            self.title = tag == "h1" and dict(attrs).get("class") == "title"
+        elif tag == "code" and self.block:
+            self.text.append("`")
+        elif tag == "a":
+            links = [value for key, value in attrs if key == "href"]
+            if len(links) != 1 or not links[0]:
+                raise ValueError("missing or ambiguous index link")
+            href = links[0]
+            if self.block in ("h1", "h2") and href.startswith("#"):
+                return
+            if self.block != "li" or self.link is not None:
+                raise ValueError("unexpected index link")
+            self.link = href
+            self.targets[href] += 1
+            self.text.append("[")
+
+    def handle_data(self, data):
+        """Retain decoded text, including types containing angle brackets."""
+        if self.block and not self.navigation:
+            self.text.append(data)
+
+    def handle_endtag(self, tag):
+        """Recover one Markdown line for each complete body block."""
+        if tag == "nav":
+            self.navigation = False
+        if self.navigation or not self.block:
+            return
+        if tag == "a" and self.link is not None:
+            self.text.append(f"]({self.link})")
+            self.link = None
+        elif tag == "code":
+            self.text.append("`")
+        elif tag == self.block:
+            text = "".join(self.text)
+            if self.title:
+                text = "% " + text
+            elif tag in ("h1", "h2"):
+                text = "#" * int(tag[1]) + " " + re.sub(r"^§[0-9.]+ ", "", text)
+            elif tag == "li":
+                text = "- " + text
+            self.lines.append(text)
+            self.block = None
+
+
+def verify_rendered_index(path, lines, rows):
+    """Require one link to each checked signature and the complete generated text."""
+    parser = RenderedIndex()
+    parser.feed(path.read_text(encoding="utf-8"))
+    parser.close()
+    if parser.block or parser.navigation or parser.link:
+        raise ValueError(f"{path} incomplete index")
+    targets = Counter(url for entries in rows.values() for url, _ in entries.values())
+    if parser.targets != targets or any(count != 1 for count in targets.values()):
+        raise ValueError(f"{path} index links differ from the checked signatures")
+    for number, (actual, expected) in enumerate(zip_longest(parser.lines, filter(None, lines)), 1):
+        if actual != expected:
+            raise ValueError(f"{path} index block {number} expected {expected!r}, found {actual!r}")
+
+
+def reference(inventories, root, *, annotated_root=None, verify_annotated_root=None,
+              verify_index=None, exports=False):
     """Build a deterministic standalone Rustdoc page without crediting raw prose."""
     if annotated_root is not None and verify_annotated_root is not None:
         raise ValueError("choose either publication or verification")
+    if verify_index is not None:
+        if annotated_root is not None:
+            raise ValueError("verify the index after publishing the annotated copy")
+        tree = (verify_annotated_root or root).resolve()
+        if verify_index.parent.resolve() != tree or verify_index.resolve().parent != tree:
+            raise ValueError("the index must be beside the checked crate directories")
     annotations = None if annotated_root is None and verify_annotated_root is None else defaultdict(list)
     rows = {}
     seen = set()
@@ -461,6 +567,8 @@ def reference(inventories, root, *, annotated_root=None, verify_annotated_root=N
         for path, text in annotated_pages(root, verify_annotated_root, annotations):
             if path.read_text(encoding="utf-8") != text:
                 raise ValueError(f"{path} differs from the expected annotated page")
+    if verify_index is not None:
+        verify_rendered_index(verify_index, lines, rows)
     return "\n".join(lines)
 
 
@@ -476,10 +584,13 @@ def main():
                       help="Copy the HTML tree and add labelled notes beside generated members.")
     mode.add_argument("--verify-annotated-root", type=Path, metavar="DIRECTORY",
                       help="Check existing annotated owner pages against the original build.")
+    parser.add_argument("--verify-index", type=Path, metavar="HTML",
+                        help="Check the rendered member index at the root of the tree being verified.")
     args = parser.parse_args()
     try:
         print(reference(args.inventories, args.root, annotated_root=args.annotated_root,
-                        verify_annotated_root=args.verify_annotated_root, exports=args.exports))
+                        verify_annotated_root=args.verify_annotated_root,
+                        verify_index=args.verify_index, exports=args.exports))
     except (OSError, KeyError, IndexError, TypeError, ValueError) as error:
         print(f"cannot document generated members ({error})", file=sys.stderr)
         return 2
