@@ -14,6 +14,105 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Native fragment storage (23 December 2026)
+
+**Keep checked native promotion for recoverable storage failure.**
+The [regressions](rustdoc-audit.md#native-fragment-storage-23-december-2026)
+exercise the same selected line, weighted quadratic and single-span
+NURBS queries as [native control projection](#native-control-projection-22-december-2026).
+On `613afcf83` a one-shot allocation refusal aborted 52 cold and 28
+warm runs. All 80 now report storage refusal and permit exact retry.
+Both builds still recover from all 68 earlier projection refusals.
+These are process runs across two policies, including repeated calls
+at the same source site.
+
+Both policies certified the signed plane comparisons and the selected
+second derivatives after two affine maps. Traces, returned value
+views and native edge bytes matched, including fresh-process replay
+in both directions. Reallocation counts the full new size.
+
+| Warm query | Requests | Requested bytes | Peak bytes above entry | Retained bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Line point | 86 | 4,944 → 4,920 | 3,752 → 3,728 | 0 |
+| Bézier point | 93 | 5,816 → 5,792 | 4,472 → 4,448 | 0 |
+| NURBS point | 123 | 12,512 → 11,264 | 10,704 → 9,456 | 0 |
+| Bézier derivative | 551 | 29,451 → 29,427 | 11,923 → 11,899 | 848 |
+| NURBS derivative | 4,811 | 242,697 → 241,449 | 35,129 → 33,881 | 5,288 |
+| Replayed NURBS derivative | 4,833 | 244,049 → 242,801 | 35,129 → 33,881 | 5,288 |
+
+**[Stack exception](../admission.md#bounded-memory-growth-exceptions).**
+For this Linux x86-64 all-feature release client, one 2 MiB worker
+returns the selected derivative and comparison. The scope includes
+the runtime, the complete derivative calculation and both transforms.
+Input preparation and subsequent result checks are outside this
+boundary. A byte sentinel below a 4 KiB guard measured the deepest
+observed write from stack top. Three fresh processes per policy
+gave identical uncensored samples on separate first and warm threads.
+The NURBS point watermark fell from 18,920 to 16,936 bytes. The
+other point watermarks were unchanged.
+
+Allow 32 bytes and 0.1% of the previous watermark per step, 64 bytes
+and 0.2% of the fixed `7f52d7e94` baseline cumulatively for each
+derivative row and policy. These caps allow up to two aligned
+16-byte steps per change, subject to the cumulative limit. Keep
+the 64 KiB total limit and at least 1,984 KiB free. The largest
+observed use leaves 2,054,808 bytes free. Checking the previous
+warm results separately from the maximum revealed an existing
+48-byte charge in the warm NURBS row. Both policies now use its
+entire absolute allowance.
+
+| Derivative | Baseline | Parent | Current | Added | Cumulative | Bytes left |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Bézier first | 42,328 | 42,328 | 42,344 | 16 | 16 | 48 |
+| Bézier warm | 41,760 | 41,760 | 41,760 | 0 | 0 | 64 |
+| NURBS first | 42,328 | 42,328 | 42,344 | 16 | 16 | 48 |
+| NURBS warm | 41,896 | 41,944 | 41,960 | 16 | 64 | 0 |
+
+Allow zero growth in successful requested heap peak, retained bytes,
+request count and total requested bytes for these calls. All qualify.
+Warm peak and retained use each stay under 64 KiB and requests under
+512 KiB. The separate end-to-end worker includes checks and result
+destruction. On 48 cold and warm refusals with same-thread retry
+it used at most 42,712 stack bytes, 372,891 peak requested heap
+bytes over entry and 109,890 retained bytes. The limits for this
+new workload are 128 KiB stack, 2 MiB peak and 128 KiB retained.
+The parent abort has no usable percentage baseline. The largest
+request count was 11,930. A separate glibc run found up to 384,640
+peak usable bytes and 117,512 retained. On the successful cold
+Bézier derivative, usable peak and retained each rose by 48 bytes
+even though requested bytes fell. Process high-water RSS in the
+retry runs ranged from 11,216 to 12,208 KiB. These observations do
+not bound other inputs, platforms or concurrent calls.
+
+Both development executables grew by 824 text bytes and shrank
+by eight bytes across text, data and BSS. No shipped image was
+measured. The table gives median microseconds per completed call
+on a pinned core. First calls used 16 alternating pairs. Warm runs
+used 14 pairs of batches of 1,600, 700, 400, 120 and 55 calls in
+row-group order. Timed loops dropped results. Exact checks ran
+outside the timer.
+
+| Query and policy | First call | Warm | Warm with heap meter |
+| --- | ---: | ---: | ---: |
+| Line point STRICT | 146.27 → 149.22 | 15.78 → 16.09 | 16.64 → 16.29 |
+| Line point APPROXIMATE_512 | 147.44 → 151.69 | 15.72 → 16.17 | 16.67 → 16.45 |
+| Bézier point STRICT | 165.65 → 166.19 | 18.12 → 18.83 | 18.31 → 18.69 |
+| Bézier point APPROXIMATE_512 | 165.44 → 173.23 | 18.03 → 18.88 | 18.28 → 18.59 |
+| NURBS point STRICT | 209.60 → 194.84 | 36.78 → 36.31 | 35.14 → 34.22 |
+| NURBS point APPROXIMATE_512 | 207.91 → 194.26 | 36.79 → 36.48 | 35.21 → 34.37 |
+| Bézier derivative STRICT | 1,152.34 → 1,133.61 | 123.88 → 123.70 | 123.00 → 123.54 |
+| Bézier derivative APPROXIMATE_512 | 1,247.32 → 1,270.90 | 123.73 → 123.34 | 123.03 → 123.36 |
+| NURBS derivative STRICT | 1,358.32 → 1,334.15 | 756.54 → 736.87 | 850.88 → 844.56 |
+| NURBS derivative APPROXIMATE_512 | 1,363.46 → 1,332.82 | 742.22 → 733.45 | 853.14 → 844.63 |
+
+After compilation, two pinned cores showed a repeatable cost in
+the plain warm client. Line points took about 2–3% longer and
+Bézier points 4–5% longer. The heap meter reversed the line result.
+Warm NURBS points and derivatives were generally faster. Keep
+the typed refusal and exact retry. Recheck single-span promotion
+and linked client costs at the next review. These timings do not
+isolate a cause or establish a general speedup.
+
 ### Planar control storage (22 December 2026)
 
 **Keep checked homogeneous lifting and span construction.** The

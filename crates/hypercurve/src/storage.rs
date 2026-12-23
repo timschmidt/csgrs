@@ -11,6 +11,19 @@ pub(crate) fn workspace<T>(len: usize) -> Classification<Vec<T>> {
     Classification::Decided(values)
 }
 
+/// Reserve the known number of slots before evaluating a fallible sequence.
+/// Stop at the first error and discard the prefix. Keep growth fallible even
+/// if an iterator underestimates its length.
+pub(crate) fn collect_exact<T, E>(
+    items: impl ExactSizeIterator<Item = Result<T, E>>,
+) -> Result<Classification<Vec<T>>, E> {
+    let mut values = decided!(workspace(items.len()), Ok);
+    for item in items {
+        decided!(push(&mut values, item?), Ok);
+    }
+    Ok(Classification::Decided(values))
+}
+
 /// Move one completed value into a fallibly allocated result list.
 /// A refused slot drops the value without publishing an empty list.
 pub(crate) fn singleton<T>(value: T) -> Classification<Vec<T>> {

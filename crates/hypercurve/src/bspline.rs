@@ -1610,10 +1610,13 @@ mod tests {
             .unwrap(),
         );
         let lift = || RationalBezier2::optional_from_subcurve(&span);
-        assert_eq!(
-            with_refused_workspace(3, 0, lift),
-            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
-        );
+        // Deny points, weights and the original homogeneous lift in turn.
+        for skip in 0..3 {
+            assert_eq!(
+                with_refused_workspace(3, skip, lift),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+        }
         let curve = decided(lift()).unwrap();
         assert_eq!(curve.point_at(&ratio(1, 2)).unwrap(), point(2, 4));
     }

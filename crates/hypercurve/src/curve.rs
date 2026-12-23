@@ -2599,7 +2599,9 @@ impl Curve2 {
     /// A decided promotion is cached for reuse under compatible policies.
     /// Arc and spline spans retain their source order and exact parameter
     /// intervals. A carrier without directly stored native geometry can return
-    /// an unsupported native-topology error. For an authored restriction,
+    /// an unsupported native-topology error. If the fragment list cannot be
+    /// reserved, the operation reports [`StorageUnavailable`](crate::UncertaintyReason::StorageUnavailable)
+    /// and leaves the cache open for retry. For an authored restriction,
     /// [`Self::source_restriction`] exposes the native source and its exact trim.
     #[inline(always)]
     pub fn native_bezier_fragments(&self) -> crate::ExactCurveResult<&[NativeBezierFragment2]> {
@@ -2656,7 +2658,8 @@ impl Curve2 {
     }
 
     /// Rationalize the native spans in order and cache the complete evaluator slice
-    /// under the promotion policy. Forward uncertainty before building evaluators.
+    /// under the promotion policy. Reserve the list once and discard any
+    /// completed prefix if a later span fails to lift into homogeneous form.
     pub(crate) fn rational_evaluators_with_policy(
         &self,
         policy: &CurveContext,
@@ -2664,11 +2667,18 @@ impl Curve2 {
         Ok(
             match resolve_cached_evaluation(&self.data.rational_evaluators, policy, |attempt| {
                 let fragments = decided!(self.native_bezier_fragments_raw(attempt)?, Ok);
-                fragments
-                    .iter()
-                    .map(|fragment| rationalize_subcurve(fragment.native_curve(), self.family()))
-                    .collect::<ExactCurveResult<Vec<_>>>()
-                    .map(Classification::Decided)
+                // The requesting operation supplies the context for a
+                // refused control row just as it does for the outer list.
+                match crate::storage::collect_exact(
+                    fragments.iter().map(|fragment| {
+                        rationalize_subcurve(fragment.native_curve(), self.family())
+                    }),
+                ) {
+                    Err(ExactCurveError::Blocked(blocker)) => {
+                        Ok(Classification::Uncertain(blocker.reason()))
+                    }
+                    result => result,
+                }
             })? {
                 Classification::Decided(evaluators) => {
                     Classification::Decided(evaluators.as_slice())
@@ -3972,8 +3982,8 @@ impl NativeBezierFragment2 {
     /// that require simple-path topology must retain that distinction instead
     /// of assuming the fragment self-intersects. Cancellation or exhausted
     /// work blocks classification even if the span has a cached proof.
-    /// A refused coordinate workspace also blocks the query before another
-    /// coordinate is tried.
+    /// A refused control row or coordinate workspace blocks classification
+    /// before another coordinate is tried.
     pub fn has_certified_injective_axis(&self) -> crate::ExactCurveResult<bool> {
         self.has_certified_injective_axis_with_policy(&crate::policy::principal_context())
     }
@@ -3988,7 +3998,9 @@ impl NativeBezierFragment2 {
             ExactCurveError::decided_for(
                 CurveOperation2::Classification,
                 family,
-                rationalize_subcurve(&self.curve, family)?.has_certified_injective_axis(policy),
+                rationalize_subcurve(&self.curve, family)
+                    .map_err(|error| error.with_operation(CurveOperation2::Classification))?
+                    .has_certified_injective_axis(policy),
             )
         })
     }
@@ -4219,93 +4231,60 @@ fn promote_native_bezier_fragments(
             },
         })
     };
-    let unit = || (Real::zero(), Real::one());
+    let single = |piece| {
+        Ok(crate::storage::singleton(native(
+            piece,
+            Real::zero(),
+            Real::one(),
+        )?))
+    };
     match curve.geometry() {
         None => Ok(Classification::Uncertain(
             crate::UncertaintyReason::Unsupported,
         )),
-        Some(CurveGeometry2::Line(line)) => {
-            let (start, end) = unit();
-            Ok(Classification::Decided(vec![native(
-                BezierSubcurve2::Quadratic(QuadraticBezier2::from_line_segment(line.clone())),
-                start,
-                end,
-            )?]))
-        }
+        Some(CurveGeometry2::Line(line)) => single(BezierSubcurve2::Quadratic(
+            QuadraticBezier2::from_line_segment(line.clone()),
+        )),
         Some(CurveGeometry2::CircularArc(value)) => {
-            let decomposition = decided!(decompose_circular_arc(value, policy)?, Ok);
-            Ok(Classification::Decided(
-                decomposition
-                    .spans()
-                    .iter()
-                    .map(|span| {
-                        let (start, end) = span.parameter_range();
-                        native(
-                            BezierSubcurve2::RationalQuadratic(span.curve().clone()),
-                            start.clone(),
-                            end.clone(),
-                        )
-                    })
-                    .collect::<ExactCurveResult<_>>()?,
-            ))
+            let decomposition = decided!(value.rational_bezier_decomposition_raw(policy)?, Ok);
+            crate::storage::collect_exact(decomposition.spans().iter().map(|span| {
+                let (start, end) = span.parameter_range();
+                native(
+                    BezierSubcurve2::RationalQuadratic(span.curve().clone()),
+                    start.clone(),
+                    end.clone(),
+                )
+            }))
         }
         Some(CurveGeometry2::QuadraticBezier(value)) => {
-            let (start, end) = unit();
-            Ok(Classification::Decided(vec![native(
-                BezierSubcurve2::Quadratic(value.clone()),
-                start,
-                end,
-            )?]))
+            single(BezierSubcurve2::Quadratic(value.clone()))
         }
-        Some(CurveGeometry2::CubicBezier(value)) => {
-            let (start, end) = unit();
-            Ok(Classification::Decided(vec![native(
-                BezierSubcurve2::Cubic(value.clone()),
-                start,
-                end,
-            )?]))
-        }
+        Some(CurveGeometry2::CubicBezier(value)) => single(BezierSubcurve2::Cubic(value.clone())),
         Some(CurveGeometry2::RationalQuadraticBezier(value)) => {
-            let (start, end) = unit();
-            Ok(Classification::Decided(vec![native(
-                BezierSubcurve2::RationalQuadratic(value.clone()),
-                start,
-                end,
-            )?]))
+            single(BezierSubcurve2::RationalQuadratic(value.clone()))
         }
         Some(CurveGeometry2::RationalBezier(value)) => {
-            let (start, end) = unit();
-            Ok(Classification::Decided(vec![native(
-                BezierSubcurve2::Rational(value.clone()),
-                start,
-                end,
-            )?]))
+            single(BezierSubcurve2::Rational(value.clone()))
         }
         Some(CurveGeometry2::PolynomialBSpline(value)) => {
             let decomposition = decided!(value.bezier_decomposition_with_policy(policy)?, Ok);
-            Ok(Classification::Decided(
+            crate::storage::collect_exact(
                 decomposition
                     .native_spans()
                     .iter()
                     .zip(decomposition.intervals())
-                    .map(|(curve, (start, end))| native(curve.clone(), start.clone(), end.clone()))
-                    .collect::<ExactCurveResult<_>>()?,
-            ))
+                    .map(|(curve, (start, end))| native(curve.clone(), start.clone(), end.clone())),
+            )
         }
         Some(CurveGeometry2::Nurbs(value)) => {
             let decomposition = decided!(value.bezier_decomposition_with_policy(policy)?, Ok);
             let subcurves = decided!(value.native_subcurves_raw(policy)?, Ok);
             debug_assert_eq!(decomposition.spans().len(), subcurves.len());
-            Ok(Classification::Decided(
-                decomposition
-                    .spans()
-                    .iter()
-                    .zip(subcurves)
-                    .map(|(span, curve)| {
-                        let (start, end) = span.knot_interval();
-                        native(curve.clone(), start.clone(), end.clone())
-                    })
-                    .collect::<ExactCurveResult<_>>()?,
+            crate::storage::collect_exact(decomposition.spans().iter().zip(subcurves).map(
+                |(span, curve)| {
+                    let (start, end) = span.knot_interval();
+                    native(curve.clone(), start.clone(), end.clone())
+                },
             ))
         }
     }
@@ -6291,6 +6270,11 @@ enum FilletLinearSource2<'a> {
         &'a crate::BezierAlgebraicChord2,
     ),
 }
+
+/// Exercise storage refusal before publication and exact retry on the same curve.
+#[cfg(test)]
+#[path = "native_storage_tests.rs"]
+mod native_storage_tests;
 
 /// Exercise authored parameter domains, exact corner selection, trimming and
 /// transformation of generated geometry.

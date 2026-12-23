@@ -1599,9 +1599,25 @@ impl PartialEq for RationalBezier2 {
     }
 }
 
+/// Copy the affine controls or weights of a fixed-degree span in Bernstein
+/// order. Reserve the entire row before cloning any of its entries.
+fn copy_control_row<T: Clone, const N: usize>(entries: [&T; N]) -> CurveResult<Vec<T>> {
+    let Classification::Decided(mut row) = crate::storage::workspace(N) else {
+        return Err(CurveError::StorageUnavailable);
+    };
+    row.extend(entries.into_iter().cloned());
+    Ok(row)
+}
+
 impl From<RationalQuadraticBezier2> for RationalBezier2 {
     /// Promote validated weighted controls and carry any retained implicit
     /// conic with its accompanying circle evidence into the general span.
+    ///
+    /// # Panics
+    ///
+    /// This conversion panics if it cannot reserve the affine controls,
+    /// weights or homogeneous controls. Native curve queries can instead
+    /// report a storage blocker while promoting the same span.
     fn from(curve: RationalQuadraticBezier2) -> Self {
         Self::promote_rational_quadratic(&curve)
             .expect("infallible quadratic conversion requires storage for the promoted net")
@@ -1702,8 +1718,8 @@ impl RationalBezier2 {
     /// Embed the quadratic’s Bernstein controls at unit weight, retaining
     /// any certified finite line and its directed parent support.
     pub(crate) fn try_from_quadratic(curve: &crate::QuadraticBezier2) -> CurveResult<Self> {
-        let controls = curve.control_points().into_iter().cloned().collect();
-        let weights = vec![Real::one(); 3];
+        let controls = copy_control_row(curve.control_points())?;
+        let weights = copy_control_row([&Real::one(); 3])?;
         match curve.retained_exact_line_image() {
             Some(line) => Self::try_new_with_exact_line_image(controls, weights, line.clone()),
             None => Self::try_new(controls, weights),
@@ -1713,8 +1729,8 @@ impl RationalBezier2 {
     /// Promote a weighted quadratic without losing its implicit or circular
     /// witnesses. Fallible consumers can propagate a refused control buffer.
     fn promote_rational_quadratic(curve: &RationalQuadraticBezier2) -> CurveResult<Self> {
-        let control_points = curve.control_points().into_iter().cloned().collect();
-        let weights = curve.weights().into_iter().cloned().collect();
+        let control_points = copy_control_row(curve.control_points())?;
+        let weights = copy_control_row(curve.weights())?;
         let implicit_quadratic_conic = curve.retained_implicit_quadratic_conic().cloned();
         let circular_conic = curve.retained_circular_conic().cloned();
         match implicit_quadratic_conic {
@@ -1739,8 +1755,8 @@ impl RationalBezier2 {
         match curve {
             BezierSubcurve2::Quadratic(curve) => Self::try_from_quadratic(curve),
             BezierSubcurve2::Cubic(curve) => Self::try_new(
-                curve.control_points().into_iter().cloned().collect(),
-                vec![Real::one(); 4],
+                copy_control_row(curve.control_points())?,
+                copy_control_row([&Real::one(); 4])?,
             ),
             BezierSubcurve2::RationalQuadratic(curve) => Self::promote_rational_quadratic(curve),
             BezierSubcurve2::Rational(curve) => Ok(curve.clone()),

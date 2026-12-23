@@ -7,6 +7,52 @@ use hypercurve::{CurveError, UncertaintyReason};
 mod test_allocation;
 use test_allocation::refuse;
 
+/// Refuse the actual native list and each rational lift buffer on the same
+/// quadratic. Classification must keep its operation and source at the
+/// modeling boundary and the completed retry must recover the exact tangent.
+#[test]
+fn native_fragment_storage_survives_the_modeling_boundary() {
+    use hypercurve::{
+        Curve2, CurveFamily2, CurveOperation2, CurveParameter2, ExactCurveError,
+        HomogeneousControl2, NativeBezierFragment2, Point2, QuadraticBezier2, RationalBezier2,
+        Real,
+    };
+    use std::alloc::Layout;
+    let curve = Curve2::from(QuadraticBezier2::new(
+        Point2::from_values(0, 0),
+        Point2::from_values(2, 4),
+        Point2::from_values(4, 0),
+    ));
+    let classify = || curve.has_certified_injective_image();
+    for layout in [
+        Layout::new::<NativeBezierFragment2>(),
+        Layout::new::<RationalBezier2>(),
+        Layout::array::<Point2>(3).unwrap(),
+        Layout::array::<Real>(3).unwrap(),
+        Layout::array::<HomogeneousControl2>(3).unwrap(),
+    ] {
+        let denied = refuse(Some(layout), 0, classify).unwrap_err();
+        assert!(matches!(&denied, ExactCurveError::Blocked(b)
+            if b.operation() == CurveOperation2::Classification
+                && b.family() == Some(CurveFamily2::QuadraticBezier)
+                && b.reason() == UncertaintyReason::StorageUnavailable));
+        let error = ValidationError::from(denied.clone());
+        assert_eq!(error.kind(), ValidationErrorKind::ResourceUnavailable);
+        assert_eq!(
+            std::error::Error::source(&error)
+                .unwrap()
+                .downcast_ref::<ExactCurveError>(),
+            Some(&denied)
+        );
+    }
+    assert!(classify().unwrap());
+    let half = CurveParameter2::from((Real::one() / Real::from(2)).unwrap());
+    let tangent = curve.derivative_at(&half).unwrap();
+    let components = tangent.represented_coordinates().unwrap();
+    assert_eq!(components.0, &Real::from(4));
+    assert_eq!(components.1, &Real::zero());
+}
+
 /// Deny the actual projective control buffer on the public Bézier and NURBS
 /// paths. The modeling boundary must keep the cause and permit a fresh retry.
 #[test]

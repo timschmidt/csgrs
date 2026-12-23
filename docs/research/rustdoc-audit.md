@@ -55963,6 +55963,82 @@ Local evidence branch `rustdoc-planar-control-storage-20261222` at
 `9a5f62186472b7ac42fdb22fa7723f0c0f47944c` retains `docs/evidence/2026-12-22-planar-control-storage`
 (213 files, 6,022,590 bytes, digest `7b9e31ae69139786ab0253f17d6e3f653a31ec4badd6a650d54345a6f9f71163`).
 
+## Native fragment storage (23 December 2026)
+
+**Review.** Read all of `crates/hypercurve/src/storage.rs` and
+`crates/hypercurve/src/native_storage_tests.rs`. In `curve.rs` followed
+the ordered native spans, source lineage, per-curve caches, path cache,
+derivatives and fragment classification. Reviewed the corresponding
+lifting paths in `rational_bezier_general.rs`, optional proof test in
+`bspline.rs`, arc chart access in `arc_bezier.rs`, image proof in
+`curve_injectivity.rs` and policy and error handling in `policy.rs`
+and `error.rs`. These are path reviews outside the two complete files.
+The contract covers P1, P4, P6, P8–P11, P14–P20, P30 and P35–P37.
+
+**Reproduction.** On `613afcf83` the 61 focused parent tests passed.
+Three new tests missed their intended reservations. The
+[release client](feature-tradeoffs.md#native-fragment-storage-23-december-2026)
+aborted on 28 individual allocation refusals. The first repair also
+exposed an operation mismatch. A derivative query reported native
+topology when the quadratic control row could not be copied.
+
+**Publication.** Use a checked singleton for each directly stored
+line or Bézier span. Borrow the arc charts and reserve the exact
+number of native fragments for arcs and splines. Reserve the evaluator
+list before promoting any span. Copy fixed-size affine controls and
+weights into checked rows, retaining signed weights and line or circle
+evidence. A failed lift discards the evaluator prefix. Previously
+completed native spans can still be reused. The requesting operation
+supplies the context for a blocked lift. The optional proof test
+now denies each row, including the original homogeneous lift.
+
+**Oracles.** Check exact midpoints for five one-span families.
+Two semicircle charts meet at (0, 1) at parameter 1/2 and retain
+circle evidence. For the polynomial spline and unit-weight NURBS
+the repeated knot at four separates [2, 4] and [4, 8]. The second
+span has x = 4 + 4t and y = 8t(1 − t). At authored parameter six
+the position is (6, 2) and the first two derivatives are (1, 0)
+and (0, −1). An initial fixture attempted to interrupt the cache
+through the scalar derivative path. That path delegates to the
+spline kernel. The corrected test denies the second lift directly
+and checks the public derivatives independently. A separate quadratic
+checks evaluation, whole-image and fragment injectivity diagnostics.
+
+**Validation.** Focused Hypercurve runs passed 288 debug and
+258 release library tests, a further 68 debug checks, 125 without
+defaults, 104 on WASI, 111 integration tests and 12 doctests.
+HyperBREP passed 141 tests in 21 release integration targets,
+49 library tests and nine doctests. The 31 CSGRS storage tests
+passed. In `tests/storage_failures.rs` the actual native list,
+evaluator and three control allocations now check the modeling
+category, typed cause and exact tangent on retry. The isolated
+release fixture aborted on a 408-byte request on the parent.
+Workspace formatting and focused Clippy passed with warnings
+denied. The owner waived full workflow checks.
+
+**Rustdoc.** Hypercurve public and private docs built with warnings
+denied and links checked under all features and without defaults.
+Checked rendered promotion, storage and retry contracts. Expanded
+all-feature test and private inventories accounted for all source
+files, 3,054 registered tests and 3,456 fields. Verified companion
+annotations for the 110 compiler-generated Eq assertions lacking
+descriptions on hidden pages. Checked the 31 expanded modeling
+tests against the Cargo target features. The repository syntax
+scan found literal documentation on 99,554 of 101,308 declarations
+including all 1,248 block locals. The balance comprises 1,751 module
+links to 1,445 files with inner docs and three README inclusions.
+This inventory gives no additional line-by-line review credit.
+
+**Limits.** The infallible quadratic `From` conversion can panic on
+refused storage. Its rendered docs now identify the three rows.
+Arc chart construction, scalar internals, shared owners, fidelity
+edits and optional consumers have separate allocation behavior.
+These tests cover specific reservation boundaries.
+
+Local evidence branch `rustdoc-native-fragment-storage-20261223` at
+`376a3f813e40010162725c92e7710b715e591fad` retains `docs/evidence/2026-12-23-native-fragment-storage`
+(193 files, 4,164,111 bytes, digest `d2c81c821100cf67099a4ed1bc28d23dcf320a75b8cf736666ee89d5653f6842`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -56015,15 +56091,12 @@ Follow storage in sweep sections and prism profile reconstruction.
 Check the bivariate arithmetic and isolated crossing buffers used by
 tensor graph height queries. Locate the source of the measured
 tensor slowdown on default builds, especially the clipped ramp.
-Follow [planar control storage](#planar-control-storage-22-december-2026)
-into the remaining infallible control arrays, the legacy quadratic
-`From` conversion and optional views. Review the curvature tie breaker
-in `co_directed_ray_precedes` and the cross-family comparison in
-`shares_parameterized_curve_evidence` when promotion is refused.
-Check the native fragment list after projection in
-`promote_native_bezier_fragments` and the evaluator list in
-`rational_evaluators_with_policy`. Trace repeated-knot no-op copies
-and removal through the edit caches.
+Follow [native fragment storage](#native-fragment-storage-23-december-2026)
+into arc chart construction, fidelity replay and the remaining
+infallible conversions and optional views. Check refusal propagation in
+`co_directed_ray_precedes`
+and the cross-family comparison `shares_parameterized_curve_evidence`.
+Trace repeated-knot no-op copies and removal through the edit caches.
 Check boxed vector
 storage and owned coordinate exports. Review the always successful
 `Parameter::from_curve` clone and its callers against the existing
