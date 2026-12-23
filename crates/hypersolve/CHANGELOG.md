@@ -2,6 +2,11 @@
 
 ## [0.4.0] - Unreleased
 
+- `root_isolation::prove_one_owned_root`, `square_free_for_proof`
+  and `represented_root::refine_source_bounds` expose refused proof
+  rows to callers. Bernstein counting and subdivision report unavailable
+  conversion rows. `DenseTensorPolynomial::into_parts` transfers both
+  buffers without copying.
 - `DenseTensorPolynomial::reduce_axis_in_place` preserves the original
   tensor on uncertainty. Selected tuple signs, nested radical checks,
   tensor images and field imports report refused reduction rows as

@@ -670,7 +670,8 @@ pub fn dense_tensor_interval(
 /// a clone of the input. A refused reservation or inconclusive proof also
 /// leaves the bounds unchanged. A new interval is published only after successful
 /// refinement and structural validation. For status and work counts consult
-/// [`refine_isolated_univariate_polynomial_interval`].
+/// [`refine_isolated_univariate_polynomial_interval`]. To distinguish
+/// work or storage refusal from unchanged bounds use [`refine_source_bounds`].
 pub fn refined_represented_root(
     source: &AlgebraicRootRepresentation,
     refinement_steps: usize,
@@ -681,17 +682,27 @@ pub fn refined_represented_root(
     }
 }
 
-/// Keep the last certified enclosure when subdivision makes no progress.
-/// A refused proof row stops consumers that can report resource failures.
-fn refine_source_bounds(
+/// Tighten an upstream singleton isolator by at most `refinement_steps`
+/// strict bisections. Keep its defining row, identity and selectors.
+/// Zero steps, a point witness or inconclusive refinement preserve the
+/// input. Local validation of a narrower interval does not certify that
+/// the original interval isolated the intended root.
+///
+/// A denied shared work scope or refused proof or copy row stops the
+/// query. The step count bounds subdivisions, not scalar arithmetic
+/// or total allocation.
+pub fn refine_source_bounds(
     source: &AlgebraicRootRepresentation,
     refinement_steps: usize,
 ) -> Classification<AlgebraicRootRepresentation> {
-    if refinement_steps == 0
-        || source.interval.exact_root.is_some()
-        || crate::work_budget::exhaustion().is_some()
-    {
-        return Classification::Decided(source.clone());
+    if crate::work_budget::exhaustion().is_some() {
+        return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+    }
+    let Ok(mut refined) = copy_tensor_source(source) else {
+        return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+    };
+    if refinement_steps == 0 || source.interval.exact_root.is_some() {
+        return Classification::Decided(refined);
     }
     #[cfg(feature = "dispatch-trace")]
     hyperreal::dispatch_trace::record("hypersolve", "represented-root-bounds", "refine");
@@ -704,21 +715,23 @@ fn refine_source_bounds(
             max_refinement_steps: refinement_steps,
         },
     );
+    if crate::work_budget::exhaustion().is_some() {
+        return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+    }
     if report.status == IsolatedRootRefinementStatus::StorageUnavailable {
         return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
     }
-    let Some(interval) = report.refined_interval else {
-        return Classification::Decided(source.clone());
-    };
-    let mut refined = source.clone();
-    refined.interval = interval;
-    refined.validation =
-        validate_algebraic_root_representation(&refined, crate::PredicatePolicy::STRICT);
-    Classification::Decided(if refined.is_valid() {
-        refined
-    } else {
-        source.clone()
-    })
+    if let Some(interval) = report.refined_interval {
+        refined.interval = interval;
+        let validation =
+            validate_algebraic_root_representation(&refined, crate::PredicatePolicy::STRICT);
+        if validation.status == AlgebraicRootValidationStatus::Valid {
+            refined.validation = validation;
+        } else {
+            refined.interval = source.interval.clone();
+        }
+    }
+    Classification::Decided(refined)
 }
 
 /// Reserve one entry per retained source and stop at the first refused
@@ -914,6 +927,15 @@ fn retain_tensor_source(
     source: &AlgebraicRootRepresentation,
 ) -> Result<(), std::collections::TryReserveError> {
     sources.try_reserve(1)?;
+    sources.push(copy_tensor_source(source)?);
+    Ok(())
+}
+
+/// Reserve the validation message and polynomial row before returning
+/// a separate owner of the same selected root and its local evidence.
+fn copy_tensor_source(
+    source: &AlgebraicRootRepresentation,
+) -> Result<AlgebraicRootRepresentation, std::collections::TryReserveError> {
     let message = if let Some(original) = &source.validation.message {
         let mut copy = String::new();
         copy.try_reserve_exact(original.len())?;
@@ -922,7 +944,7 @@ fn retain_tensor_source(
     } else {
         None
     };
-    sources.push(AlgebraicRootRepresentation {
+    Ok(AlgebraicRootRepresentation {
         polynomial_coefficients: crate::root_isolation::copy_row(&source.polynomial_coefficients)?,
         interval: source.interval.clone(),
         validation: AlgebraicRootValidationReport {
@@ -930,8 +952,7 @@ fn retain_tensor_source(
             message,
         },
         ..*source
-    });
-    Ok(())
+    })
 }
 
 /// Borrow a slice or the components of two vectors. Only newly retained

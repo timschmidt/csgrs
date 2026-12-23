@@ -367,6 +367,11 @@ fn dense_projection_refused_candidate_rows() {
             Classification::Uncertain(UncertaintyReason::StorageUnavailable)
         ));
     }
+    // The source equation must also survive preparation of the face signs.
+    assert!(matches!(
+        crate::storage::with_refused_workspace(3, 0, incidence),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    ));
     let Classification::Decided(Some(BezierDenseCandidateBoxIncidence2::Root(certificate))) =
         incidence()
     else {
@@ -419,5 +424,227 @@ fn dense_projection_refused_input_and_reduction() {
                 &[-1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2],
             );
         }
+    }
+}
+
+/// A univariate target with explicit padding through the last stored power.
+fn target_row(coefficients: &[i32]) -> DenseTensorPolynomial {
+    DenseTensorPolynomial::try_new(
+        vec![coefficients.len()],
+        coefficients.iter().copied().map(Real::from).collect(),
+    )
+    .unwrap()
+}
+
+/// Refusing the copy or primitive row of t⁶ − 1 must stop projection,
+/// even though isolation of the full equation could otherwise succeed.
+#[test]
+fn dense_projection_square_free_refusal() {
+    use super::super::k06_selected_field_bench::refuse_matching_row;
+    let p = target_row(&[-1, 0, 0, 0, 0, 0, 1]);
+    for context in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let project = || selected_dense_last_axis_univariate(&p, &[], &context).unwrap();
+        for result in [
+            crate::storage::with_refused_workspace(7, 0, project),
+            refuse_matching_row::<&hyperreal::Rational, _>(7, 0, project),
+        ] {
+            assert!(matches!(
+                result,
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            ));
+        }
+        let Classification::Decided(BezierSelectedDenseLastAxisUnivariate2::Polynomial {
+            polynomial,
+            square_free: true,
+        }) = project()
+        else {
+            panic!("square-free projection required")
+        };
+        assert_eq!(polynomial.coefficients(), p.coefficients());
+    }
+}
+
+/// Withhold each numeric row, the result list and both root equations.
+/// Retrying must certify disjoint intervals around −1 and +1. A zero
+/// radicand separately declines the numeric guide without claiming roots.
+#[test]
+fn dense_projection_guide_refusal_and_retry() {
+    let p = target_row(&[-1, 0, 1, 0, 0, 0, 0]);
+    let zero = target_row(&[0]);
+    let one = target_row(&[1]);
+    let guide = || selected_dense_guided_quadratic_parameters(&p, &zero, &one, &p, &[]).unwrap();
+    for (len, skip) in [(7, 0), (7, 1), (2, 0), (2, 1), (3, 0), (3, 1)] {
+        assert!(matches!(
+            crate::storage::with_refused_workspace(len, skip, guide),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        ));
+    }
+    let Classification::Decided(Some(roots)) = guide() else {
+        panic!("two certified candidates expected")
+    };
+    assert_eq!(roots.len(), 2);
+    for (root, x) in roots.iter().zip([-1, 1]) {
+        let BezierParameter2::Algebraic(root) = root else {
+            panic!("missing certificate")
+        };
+        assert_equation(root.polynomial().coefficients(), &[-1, 0, 1]);
+        let lower = root.interval().start();
+        let upper = root.interval().end();
+        assert!(lower < &Real::from(x) && &Real::from(x) < upper);
+        assert!(if x < 0 {
+            upper < &Real::zero()
+        } else {
+            lower > &Real::zero()
+        });
+    }
+    assert!(matches!(
+        selected_dense_guided_quadratic_parameters(&p, &zero, &zero, &p, &[]),
+        Ok(Classification::Decided(None))
+    ));
+}
+
+/// The selected equation t² − x with 2x² = 1 has norm 2t⁴ − 1.
+/// Check that a denied request cannot return a midpoint guide and
+/// that the retry retains the source and last-axis power ordering.
+#[test]
+fn dense_projection_midpoint_guide() {
+    let sources = [source(2, fraction(2, 3), fraction(3, 4))];
+    let p =
+        DenseTensorPolynomial::try_new(vec![2, 3], [0, 0, 1, -1, 0, 0].map(Real::from).to_vec())
+            .unwrap();
+    let query = || guide_coefficients(&p, &sources);
+    for skip in [0, 1] {
+        assert_eq!(
+            crate::storage::with_refused_workspace(1, skip, query),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+    }
+    let Classification::Decided(Some(row)) = query() else {
+        panic!("missing guide")
+    };
+    assert!(row[0] < -2.0 / 3.0 && row[0] > -3.0 / 4.0);
+    assert_eq!(&row[1..], &[0.0, 1.0]);
+    let Classification::Decided(BezierSelectedDenseLastAxisUnivariate2::Polynomial {
+        polynomial,
+        square_free: true,
+    }) = selected_dense_last_axis_univariate(&p, &sources, &CurveContext::STRICT).unwrap()
+    else {
+        panic!("missing norm")
+    };
+    assert_equation(polynomial.coefficients(), &[-1, 0, 0, 0, 2]);
+}
+
+/// (t − 1/4)(t − 3/4) has two roots in the reversed closed range.
+/// Raising the lower bound removes exactly the first. A denied work
+/// scope must stop before the general isolation fallback.
+#[test]
+fn dense_projection_subrange_after_denial() {
+    use hypersolve::work_budget::{consume, with_budget};
+    let p = BezierParameterPolynomial::try_new_power_basis(vec![
+        fraction(3, 16),
+        -Real::one(),
+        Real::one(),
+    ])
+    .unwrap();
+    for context in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for (low, expected) in [(1, &[1, 3][..]), (2, &[3][..])] {
+            let range =
+                CurveParameterRange2::try_new(fraction(7, 8).into(), fraction(low, 4).into())
+                    .unwrap();
+            let query = || square_free_rational_unit_subrange_roots(&p, &range, &context).unwrap();
+            let denied = with_budget(WorkBudget::ZERO, || {
+                consume(WorkKind::RootRefinement, 1).unwrap_err();
+                assert!(matches!(
+                    query(),
+                    Some(Classification::Uncertain(
+                        UncertaintyReason::BudgetExhausted
+                    ))
+                ));
+            });
+            assert!(denied.result.is_err());
+            let Some(Classification::Decided(roots)) = query() else {
+                panic!("missing subrange")
+            };
+            assert_eq!(roots.len(), expected.len());
+            for (root, &numerator) in roots.iter().zip(expected) {
+                assert_eq!(
+                    root.cmp_by_refinement_with_policy(
+                        &BezierParameter2::Exact(fraction(numerator, 4)),
+                        &context
+                    )
+                    .unwrap(),
+                    Classification::Decided(std::cmp::Ordering::Equal)
+                );
+            }
+        }
+    }
+}
+
+/// Compare successful strict and approximate-policy dispatch with the
+/// original rational projections, candidate certificates and subrange.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn dense_projection_isolation_dispatch_counts() {
+    use hyperreal::dispatch_trace;
+    let repeated = target_row(&[-1, 0, 3, 0, -3, 0, 1]);
+    let p = target_row(&[-1, 0, 1, 0, 0, 0, 0]);
+    let zero = target_row(&[0]);
+    let one = target_row(&[1]);
+    let sources = [source(2, fraction(2, 3), fraction(3, 4))];
+    let selected =
+        DenseTensorPolynomial::try_new(vec![2, 3], [0, 0, 1, -1, 0, 0].map(Real::from).to_vec())
+            .unwrap();
+    let range =
+        CurveParameterRange2::try_new(fraction(7, 8).into(), fraction(1, 4).into()).unwrap();
+    let poly = BezierParameterPolynomial::try_new_power_basis(vec![
+        fraction(3, 16),
+        -Real::one(),
+        Real::one(),
+    ])
+    .unwrap();
+    let check = |comparisons, scales| {
+        let trace = dispatch_trace::take_trace();
+        assert_eq!(
+            trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
+            comparisons
+        );
+        assert_eq!(
+            trace.path_count("rational", "common-scale", "primitive-bigint-ratio"),
+            scales
+        );
+    };
+    for context in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        crate::evaluate_under(context.predicate_policy(), || {
+            for (row, axes, comparisons, scales) in
+                [(&repeated, &[][..], 2, 5), (&selected, &sources[..], 3, 3)]
+            {
+                dispatch_trace::reset();
+                let result = dispatch_trace::with_recording(|| {
+                    selected_dense_last_axis_univariate(row, axes, &context).unwrap()
+                });
+                assert!(matches!(
+                    result,
+                    Classification::Decided(BezierSelectedDenseLastAxisUnivariate2::Polynomial {
+                        square_free: true,
+                        ..
+                    })
+                ));
+                check(comparisons, scales);
+            }
+            dispatch_trace::reset();
+            let result = dispatch_trace::with_recording(|| {
+                selected_dense_guided_quadratic_parameters(&p, &zero, &one, &p, &[]).unwrap()
+            });
+            assert!(matches!(result,Classification::Decided(Some(roots)) if roots.len()==2));
+            check(12, 3);
+            dispatch_trace::reset();
+            let result = dispatch_trace::with_recording(|| {
+                square_free_rational_unit_subrange_roots(&poly, &range, &context).unwrap()
+            });
+            assert!(matches!(result,Some(Classification::Decided(roots)) if roots.len()==2));
+            check(27, 3);
+        })
+        .certified()
+        .unwrap();
     }
 }

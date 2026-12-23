@@ -886,6 +886,33 @@ fn refused_expression_coefficients() {
         BernsteinSubdivisionStatus::StorageUnavailable
     );
     assert!(failure[0].intervals.is_empty());
+    // After expression extraction, refuse the shifted power row
+    // and the final controls independently.
+    for skip in [2, 3] {
+        let reports = refuse_matching_row::<Real, _>(11, skip, bernstein);
+        let row = &reports[0];
+        assert_eq!(row.status, BernsteinRootCountStatus::StorageUnavailable);
+        assert_eq!(
+            (row.root_at_lower, row.root_at_upper),
+            (Some(false), Some(false))
+        );
+        assert!(row.bernstein_coefficients.is_empty());
+        assert_eq!((row.variation_bound, row.root_count_parity), (None, None));
+        let failure = refuse_matching_row::<Real, _>(11, skip, subdivide);
+        assert_eq!(
+            failure[0].status,
+            BernsteinSubdivisionStatus::StorageUnavailable
+        );
+        assert!(failure[0].intervals.is_empty());
+    }
+    // (2t)^10 − 1 has only its last control above zero.
+    let retry = bernstein();
+    assert_eq!(retry[0].bernstein_coefficients[..10], ints(&[-1; 10]));
+    assert_eq!(retry[0].bernstein_coefficients[10], Real::from(1023));
+    assert_eq!(
+        (retry[0].variation_bound, retry[0].root_count_parity),
+        (Some(1), Some(1))
+    );
     assert_eq!(isolate()[0].intervals.len(), 2);
     assert_eq!(descartes()[0].status, DescartesRootCountStatus::Counted);
     assert_eq!(bernstein()[0].status, BernsteinRootCountStatus::Counted);
@@ -3032,4 +3059,143 @@ fn axis_reduction_radical_residual() {
     };
     assert!(retry.has_valid_local_evidence());
     assert_eq!(retry.polynomial_coefficients, ints(&[-2, 0, 1]));
+}
+
+/// √2 x⁶ − 1 increases strictly on (0, 2) but its derivative vanishes
+/// at zero. Both affine conversion rows must be available for variation.
+#[test]
+fn owned_root_conversion_retry() {
+    use hypersolve::root_isolation::prove_one_owned_root;
+    let mut p = ints(&[-1, 0, 0, 0, 0, 0, 1]);
+    p[6] = Real::from(2).sqrt().unwrap();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let query =
+            || prove_one_owned_root(&p, &Real::zero(), &Real::from(2), policy, false, false);
+        for failure in [
+            refuse_row::<Real, _>(6, query),
+            refuse_row::<Real, _>(7, query),
+            refuse_matching_row::<Real, _>(7, 1, query),
+        ] {
+            assert_eq!(failure, Err(SturmError::StorageUnavailable));
+            assert_eq!(query(), Ok(true));
+        }
+        assert_eq!(
+            refuse_row::<Real, _>(6, || {
+                hypersolve::polynomial_has_one_distinct_root_in_open_interval(
+                    &p,
+                    &Real::zero(),
+                    &Real::from(2),
+                    policy,
+                )
+            }),
+            None
+        );
+    }
+}
+
+/// A repeated endpoint counts once if owned. Removing repeated factors
+/// preserves both conjugates of (x² − 1)³ and never certifies a zero row.
+#[test]
+fn owned_root_endpoints_and_square_free_retry() {
+    use hypersolve::root_isolation::{prove_one_owned_root, square_free_for_proof};
+    let p = ints(&[0, 1, -2, 1]);
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for lower in [false, true] {
+            for upper in [false, true] {
+                let count = |row: &[Real]| {
+                    prove_one_owned_root(row, &Real::zero(), &Real::one(), policy, lower, upper)
+                };
+                assert_eq!(count(&p), Ok(lower != upper));
+                assert_eq!(count(&[Real::zero()]), Ok(false));
+            }
+        }
+        let repeated = || ints(&[-1, 0, 3, 0, -3, 0, 1]);
+        let row = repeated();
+        assert_eq!(
+            refuse_row::<&hyperreal::Rational, _>(7, || square_free_for_proof(row, policy)),
+            Err(SturmError::StorageUnavailable)
+        );
+        assert_eq!(
+            square_free_for_proof(repeated(), policy),
+            Ok(ints(&[-1, 0, 1]))
+        );
+        assert_eq!(square_free_for_proof(Vec::new(), policy), Ok(ints(&[0])));
+        assert_eq!(
+            square_free_for_proof(vec![Real::one(), support::unknown_zero()], policy),
+            Err(SturmError::Undecided)
+        );
+    }
+}
+
+/// A copied selector must keep its full defining row even at zero
+/// steps. Retry the same source and enclose √2 between 5/4 and 3/2.
+#[test]
+fn owned_root_copy_and_refine() {
+    use hypersolve::represented_root::refine_source_bounds;
+    let source = sqrt2();
+    for steps in [0, 2] {
+        assert!(matches!(
+            refuse_row::<Real, _>(3, || refine_source_bounds(&source, steps)),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        ));
+    }
+    assert_eq!(
+        refine_source_bounds(&source, 0),
+        Classification::Decided(source.clone())
+    );
+    let Classification::Decided(refined) = refine_source_bounds(&source, 2) else {
+        panic!("strict refinement failed")
+    };
+    assert_eq!(refined.interval.lower, support::q(5, 4));
+    assert_eq!(refined.interval.upper, support::q(3, 2));
+    assert_eq!(
+        refined.polynomial_coefficients,
+        source.polynomial_coefficients
+    );
+    assert!(refined.is_valid());
+}
+
+/// Pin strict sign dispatch for the irrational fallback and rational
+/// control construction independently of the ambient policy.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn owned_root_dispatch_counts() {
+    use hyperreal::dispatch_trace;
+    use hypersolve::root_isolation::prove_one_owned_root;
+    let problem = tenth_power_problem();
+    let analysis = problem.analyze();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let mut p = ints(&[-1, 0, 0, 0, 0, 0, 1]);
+        p[6] = Real::from(2).sqrt().unwrap();
+        dispatch_trace::reset();
+        let singleton = dispatch_trace::with_recording(|| {
+            prove_one_owned_root(&p, &Real::zero(), &Real::from(2), policy, false, false)
+        });
+        let trace = dispatch_trace::take_trace();
+        assert_eq!(singleton, Ok(true));
+        assert_eq!(
+            trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
+            26
+        );
+        assert_eq!(
+            trace.path_count("hyperlimit", "compare_reals", "certified-real-ordering"),
+            16
+        );
+        dispatch_trace::reset();
+        let reports = dispatch_trace::with_recording(|| {
+            hypersolve::count_bernstein_univariate_polynomial_interval_roots(
+                &analysis,
+                Real::zero(),
+                Real::from(2),
+                policy,
+            )
+        });
+        let trace = dispatch_trace::take_trace();
+        assert_eq!(reports[0].variation_bound, Some(1));
+        assert_eq!(
+            trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
+            15
+        );
+        assert_eq!(trace.path_count("rational", "div", "word-sized"), 45);
+    }
 }

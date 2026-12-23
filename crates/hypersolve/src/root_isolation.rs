@@ -637,7 +637,8 @@ pub enum BernsteinRootCountStatus {
     UnsupportedCoefficient,
     /// Exact signs, endpoint comparisons, or coefficient conversion did not decide.
     Undecided,
-    /// An expression coefficient row could not be reserved before counting.
+    /// Expression extraction, affine composition or the initial Bernstein
+    /// control row needed storage that could not be reserved.
     StorageUnavailable,
 }
 
@@ -665,9 +666,9 @@ pub struct BernsteinRootCountReport {
     pub status: BernsteinRootCountStatus,
     /// Exact Bernstein coefficients over `[lower, upper]`, when supported.
     pub bernstein_coefficients: Vec<Real>,
-    /// Bernstein sign-variation upper bound for roots in the interval.
+    /// Upper bound on open-interval roots counted with multiplicity.
     pub variation_bound: Option<usize>,
-    /// True interval-root count has the same parity as this value.
+    /// Parity of that count, excluding both endpoints.
     pub root_count_parity: Option<usize>,
     /// Whether `p(lower) == 0` was certified.
     pub root_at_lower: Option<bool>,
@@ -724,7 +725,8 @@ pub enum BernsteinSubdivisionStatus {
     UnsupportedCoefficient,
     /// Exact signs, endpoint comparisons, or coefficient conversion did not decide.
     Undecided,
-    /// An expression coefficient row could not be reserved before counting.
+    /// Expression extraction, affine composition or the initial Bernstein
+    /// control row needed storage that could not be reserved.
     StorageUnavailable,
 }
 
@@ -1747,9 +1749,11 @@ pub fn count_descartes_univariate_polynomial_expr(
 ///
 /// Each supported row is converted exactly to Bernstein form over the supplied
 /// interval. The sign variation of the Bernstein coefficients is an exact upper
-/// bound on the number of roots in the interval, with the same parity as the
-/// true count. Endpoint roots are reported separately so callers can keep open
-/// and closed interval policy outside this algebraic filter.
+/// bound on the number of interior roots counted with multiplicity,
+/// with the same parity as that count. Endpoint roots are separate.
+/// A refused power or control row reports `StorageUnavailable` without
+/// a variation bound. The outer report list and scalar arithmetic have
+/// separate allocation costs.
 pub fn count_bernstein_univariate_polynomial_interval_roots(
     analysis: &ProblemAnalysis<'_>,
     lower: Real,
@@ -1773,7 +1777,10 @@ pub fn count_bernstein_univariate_polynomial_interval_roots(
     reports
 }
 
-/// Compute a Bernstein interval root-count bound for one expression.
+/// Bound the interior roots of one supported univariate expression
+/// on increasing finite bounds. Count multiplicity and report endpoint
+/// zeros separately. A refused conversion row preserves the known
+/// endpoint flags and publishes neither controls nor a variation bound.
 pub fn count_bernstein_univariate_polynomial_interval_expr(
     constraint_index: usize,
     expression: &Expr,
@@ -1956,20 +1963,25 @@ pub fn count_bernstein_univariate_polynomial_interval_expr(
             }
         };
     let bernstein = match power_to_bernstein_on_interval(&poly, &lower, &upper) {
-        Some(coefficients) => coefficients,
-        None => {
+        Ok(coefficients) => coefficients,
+        Err(error) => {
+            let storage = error == SturmError::StorageUnavailable;
             return bernstein_report(
                 constraint_index,
                 symbol,
                 Some(poly.len().saturating_sub(1)),
                 lower,
                 upper,
-                BernsteinRootCountStatus::Undecided,
+                if storage {
+                    BernsteinRootCountStatus::StorageUnavailable
+                } else {
+                    BernsteinRootCountStatus::Undecided
+                },
                 Vec::new(),
                 Some(endpoint_lower),
                 Some(endpoint_upper),
                 None,
-                Some("could not convert polynomial to Bernstein form".to_owned()),
+                (!storage).then(|| "could not convert polynomial to Bernstein form".to_owned()),
             );
         }
     };
@@ -2656,11 +2668,6 @@ fn derivative_terms(polynomial: &[Real]) -> impl Iterator<Item = Real> + '_ {
         .chain((polynomial.len() <= 1).then(Real::zero))
 }
 
-/// Materialize the derivative for isolation and GCD callers, with canonical zero for constants.
-fn derivative(polynomial: &[Real]) -> Vec<Real> {
-    derivative_terms(polynomial).collect()
-}
-
 /// Reserve the exact Taylor or field-chain derivative length before arithmetic.
 fn derivative_row(polynomial: &[Real]) -> Result<Vec<Real>, TryReserveError> {
     let mut row = reserved_row(polynomial.len().saturating_sub(1).max(1))?;
@@ -2820,7 +2827,8 @@ pub(crate) fn owned_root_vanishing_evidence<'a>(
 /// If a Bernstein control sign is unresolved, a Sturm count can still decide
 /// the question. This can require a full polynomial remainder sequence and
 /// endpoint sign evaluations. The policy sets no bound on coefficient growth.
-/// `None` means the available proofs did not decide the result.
+/// `None` includes unavailable proof rows. For a typed result use
+/// [`prove_one_owned_root`] with both endpoint flags set to false.
 pub fn polynomial_has_one_distinct_root_in_open_interval(
     polynomial: &[Real],
     lower: &Real,
@@ -2855,9 +2863,33 @@ pub(crate) fn polynomial_has_one_distinct_root_with_ownership(
     .ok()
 }
 
-/// Preserve checked Bernstein, GCD and Sturm row failures for selected-root consumers.
-/// The optional Bernstein enclosure remains an independent sufficient proof.
-pub(crate) fn prove_one_owned_root(
+/// Decide whether an ascending power polynomial has exactly one
+/// distinct real root between the supplied bounds. The two flags
+/// independently include the lower and upper endpoints. A repeated
+/// root counts once. Non-increasing bounds and the zero polynomial
+/// cannot certify a singleton by this test. Use a separate exact
+/// evaluation to test a point interval.
+///
+/// Both policies require certified signs. Endpoint and derivative
+/// tests precede Bernstein variation and, when necessary, a Sturm
+/// count. An inconclusive enclosure can still lead to an exact count.
+/// [`SturmError::StorageUnavailable`] stops the proof before fallback.
+/// Scalar payloads, integer magnitudes and total work remain unbounded
+/// by the precision policy.
+///
+/// ```
+/// use hyperreal::Real;
+/// use hypersolve::{PredicatePolicy, root_isolation::prove_one_owned_root};
+///
+/// // x(x − 1)² on (0, 1] owns only the double root at one.
+/// let p = [0, 1, -2, 1].map(Real::from);
+/// let count = |a, b| prove_one_owned_root(
+///     &p, &Real::zero(), &Real::one(), PredicatePolicy::STRICT, a, b,
+/// );
+/// assert_eq!(count(false, true), Ok(true));
+/// assert_eq!(count(true, true), Ok(false));
+/// ```
+pub fn prove_one_owned_root(
     polynomial: &[Real],
     lower: &Real,
     upper: &Real,
@@ -2896,7 +2928,7 @@ pub(crate) fn prove_one_owned_root(
     // root or none. Quadratics instead take their complete constant-size
     // Bernstein/discriminant path below.
     if polynomial.len() != 3
-        && polynomial_derivative_interval_excludes_zero(polynomial, lower, upper, policy)
+        && polynomial_derivative_interval_excludes_zero(polynomial, lower, upper, policy)?
             == Some(true)
     {
         let open_root_count =
@@ -3103,22 +3135,28 @@ fn polynomial_interval_excludes_zero(
     Some(range_lower_sign == Ordering::Greater || range_upper_sign == Ordering::Less)
 }
 
-/// Certify a strict derivative sign across the interval when the derivative enclosure excludes zero.
+/// Certify a strict derivative sign across the interval when its enclosure excludes zero.
+/// A refused nonrational derivative row stops the proof.
 fn polynomial_derivative_interval_excludes_zero(
     polynomial: &[Real],
     lower: &Real,
     upper: &Real,
     policy: PredicatePolicy,
-) -> Option<bool> {
+) -> Result<Option<bool>, TryReserveError> {
     if polynomial.len() <= 1 {
-        return Some(false);
+        return Ok(Some(false));
     }
     if let Some(excludes_zero) =
         exact_rational_polynomial_derivative_interval_excludes_zero(polynomial, lower, upper)
     {
-        return Some(excludes_zero);
+        return Ok(Some(excludes_zero));
     }
-    polynomial_interval_excludes_zero(&derivative(polynomial), lower, upper, policy)
+    Ok(polynomial_interval_excludes_zero(
+        &derivative_row(polynomial)?,
+        lower,
+        upper,
+        policy,
+    ))
 }
 
 /// Test zero exclusion directly on ordered rational bounds with rational coefficients.
@@ -3359,8 +3397,11 @@ fn polynomial_interval_bernstein_variations(
     {
         return Ok(Some(count));
     }
-    Ok(power_to_bernstein_on_interval(polynomial, lower, upper)
-        .and_then(|controls| sign_variations_for_coefficients(&controls, policy)))
+    match power_to_bernstein_on_interval(polynomial, lower, upper) {
+        Ok(controls) => Ok(sign_variations_for_coefficients(&controls, policy)),
+        Err(SturmError::Undecided) => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 /// Reuse the endpoint signs of a linear or quadratic polynomial, computing
@@ -3509,18 +3550,30 @@ fn exact_rational_polynomial_interval_bernstein_variations(
 /// discards its common denominator and integer content. `None` means that
 /// coefficient classification, GCD construction, or exact division could not
 /// be certified under `policy`, or a required row could not be reserved.
-/// Every returned polynomial is exact.
+/// Every returned polynomial is exact. Use [`square_free_for_proof`]
+/// when a resource failure must stop a later proof.
 pub fn square_free_part(polynomial: Vec<Real>, policy: PredicatePolicy) -> Option<Vec<Real>> {
     square_free_for_proof(polynomial, policy).ok()
 }
 
-/// Remove repeated factors without falling back to field arithmetic after
-/// a refused primitive row. Exact integer division still has independent
-/// internal allocations beyond these polynomial rows.
-pub(crate) fn square_free_for_proof(
-    polynomial: Vec<Real>,
+/// Remove repeated factors from a nonzero ascending coefficient row.
+/// The result preserves every distinct root, including conjugates.
+/// Rational inputs can change scale. This does not select a particular
+/// root or preserve multiplicity. An empty or all-zero input represents
+/// zero and returns a single zero, with no square-free certificate.
+///
+/// Only certified signs may lower the degree. A refused primitive,
+/// derivative or GCD row gives [`SturmError::StorageUnavailable`]
+/// before any alternate division. Unresolved signs or division may
+/// yield [`SturmError::Undecided`]. Exact integer division and scalar
+/// operations still allocate independently of these row checks.
+pub fn square_free_for_proof(
+    mut polynomial: Vec<Real>,
     policy: PredicatePolicy,
 ) -> Result<Vec<Real>, SturmError> {
+    if polynomial.is_empty() {
+        polynomial.try_reserve_exact(1)?;
+    }
     let policy = policy.certified_only();
     let polynomial = trim_polynomial(polynomial, policy).ok_or(SturmError::Undecided)?;
     // Root evidence is unchanged by a nonzero rational content. Keep that
@@ -3878,18 +3931,24 @@ fn sign_variations_for_coefficients(
 }
 
 /// Compose the power polynomial with the affine interval chart and convert to Bernstein controls
-/// with their original magnitudes. Empty storage or an unavailable scalar operation yields no controls.
+/// with their original magnitudes. Reserve both complete rows before
+/// filling each one. Distinguish a refused row from a scalar operation
+/// that cannot decide the bound.
 fn power_to_bernstein_on_interval(
     polynomial: &[Real],
     lower: &Real,
     upper: &Real,
-) -> Option<Vec<Real>> {
-    let leading = polynomial.last()?.clone();
+) -> Result<Vec<Real>, SturmError> {
+    let leading = polynomial
+        .last()
+        .ok_or(SturmError::EmptyPolynomial)?
+        .clone();
     let degree = polynomial.len().saturating_sub(1);
     let width = upper.clone() - lower.clone();
     // Horner composition by `lower + width*x` performs the affine power-basis
     // change in quadratic time without materializing large binomial integers.
-    let mut shifted_power = vec![leading];
+    let mut shifted_power = reserved_row(polynomial.len())?;
+    shifted_power.push(leading);
     for coefficient in polynomial[..degree].iter().rev() {
         let old_len = shifted_power.len();
         shifted_power.push(Real::zero());
@@ -3900,21 +3959,24 @@ fn power_to_bernstein_on_interval(
         shifted_power[0] = shifted_power[0].clone() * lower + coefficient;
     }
 
-    let mut bernstein = vec![Real::zero(); degree + 1];
+    let mut bernstein = reserved_row(polynomial.len())?;
+    bernstein.resize(polynomial.len(), Real::zero());
     for (i, target) in bernstein.iter_mut().enumerate().take(degree + 1) {
         let mut value = Real::zero();
         let mut ratio = Real::one();
         for (j, coefficient) in shifted_power.iter().enumerate().take(i + 1) {
             value += coefficient * &ratio;
             if j != i {
-                let numerator = Real::from(u64::try_from(i - j).ok()?);
-                let denominator = Real::from(u64::try_from(degree - j).ok()?);
-                ratio = ((ratio * numerator) / denominator).ok()?;
+                let numerator =
+                    Real::from(u64::try_from(i - j).map_err(|_| SturmError::Undecided)?);
+                let denominator =
+                    Real::from(u64::try_from(degree - j).map_err(|_| SturmError::Undecided)?);
+                ratio = ((ratio * numerator) / denominator).map_err(|_| SturmError::Undecided)?;
             }
         }
         *target = value;
     }
-    Some(bernstein)
+    Ok(bernstein)
 }
 
 /// Evidence for one restricted polynomial before deciding whether to bisect it.

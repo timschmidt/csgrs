@@ -69,9 +69,11 @@ impl DenseTensorPolynomial {
         self
     }
 
-    /// Moves the validated shape and coefficient storage into an internal
-    /// consumer without cloning either dense vector.
-    pub(crate) fn into_parts(self) -> (Vec<usize>, Vec<Real>) {
+    /// Move out the dimensions and flat coefficient row without copying
+    /// either buffer. The last axis varies fastest. A scalar has no axes
+    /// and one coefficient. Pass both vectors to [`Self::try_new`] to
+    /// reconstruct the tensor, including its stored high zeros.
+    pub fn into_parts(self) -> (Vec<usize>, Vec<Real>) {
         (self.dimensions, self.coefficients)
     }
 

@@ -14,6 +14,48 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Selected root isolation storage (23 December 2026)
+
+Keep the [classified root proofs and projection checks](rustdoc-audit.md#selected-root-isolation-storage-23-december-2026).
+In instrumented x86-64 Linux release tests, five complete queries
+under STRICT and APPROXIMATE_512 matched `bdfeabf94` byte for byte
+in their output, policy and dispatch records. The queries included
+projection of (t² − 1)³, elimination of x from t² − x with 2x² = 1,
+quadratic guides with both certificates, reversed range filtering
+and uniqueness for √2 x⁶ − 1. The last query needs Bernstein
+variation because the derivative vanishes at the lower bound.
+
+The table shows allocation calls, cumulative requested bytes and
+peak live bytes above entry for each warmed query, including its
+output. Range rows vary with cache state. Retained byte counts
+matched for corresponding observations.
+
+| Query | Calls before → after | Requested bytes | Peak bytes |
+| --- | --- | --- | --- |
+| Repeated factors | 203 → 200 | 8,632 → 8,200 | 3,456 → 3,112 |
+| Selected source | 76 → 73 | 4,544 → 4,208 | 1,672 → 1,424 |
+| Guides | 121 → 111 | 6,640 → 6,232 | 4,408 → 4,064 |
+| Range | 214/217 → 213/216 | 10,384/10,912 → 10,288/10,816 | 2,480/2,720 unchanged |
+| Uniqueness | 101 → 99 | 6,192 → 5,904 | 2,072 unchanged |
+
+Nine alternating pairs on CPU 13 showed a slower median for the
+range query. For 50 completions, STRICT rose from 1.897 to 1.924 ms
+and APPROXIMATE_512 from 1.881 to 1.930 ms. After the release
+builds finished, another 60 alternating pairs gave 1.849 → 1.902 ms
+and 1.817 → 1.905 ms respectively. The other four medians fell
+under both policies. Treat these as observations for the stated
+fixtures. The reversed range costs roughly 1–2 µs more per query.
+Keep the work checks to prevent a denied envelope from authorizing
+general isolation. Profile that cost again with longer root lists
+at release review.
+
+The instrumented development executable measured 56,005,432 →
+55,950,136 bytes. The candidate preceded the new Hypercurve
+unit tests. Both binaries included the probe and the parent also
+contained a filtered reproduction test. This comparison establishes neither
+shipped size nor an application speedup. Scalar payloads, shared
+proof owners and integer arithmetic still allocate independently.
+
 ### Tensor quotient storage (23 December 2026)
 
 Keep the [classified remainder and selected proofs](rustdoc-audit.md#tensor-quotient-storage-23-december-2026).

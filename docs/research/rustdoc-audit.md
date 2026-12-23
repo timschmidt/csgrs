@@ -59153,6 +59153,101 @@ Local evidence branch `rustdoc-tensor-quotient-storage-20261223` at
 `d06c42fc633968651770210eea09c4c422aa58fc` retains `docs/evidence/2026-12-23-tensor-quotient-storage`
 (619 files, 4,472,245 bytes, digest `6ace08fcb5e2b93242aacc49e080619764824e1cdfa07336630b5cfa4e3bd892`).
 
+## Selected root isolation storage (23 December 2026)
+
+**Scope and reproduction.** P4, P6, P8–P10, P14, P19–P20 and
+P35–P37. On `bdfeabf94` six isolated processes aborted on
+unavailable storage. For √2 x⁶ − 1 on (0, 2), the derivative and
+Bernstein controls requested 288 and 336 bytes. For x¹⁰ − 1 on
+[0, 2], refusal of the third eleven-scalar row aborted at 528
+bytes. The second reservation already reported refusal. Hypercurve
+aborted on the two 336-byte copies for normalization and removal
+of multiplicities and on a 56-byte numeric guide. Refusing seven
+rational references during the square-free proof failed to reach
+the projection caller.
+
+**Review and interface.** Rechecked the changed portions of
+`bezier_offset/selected_dense.rs` and its `budget_tests.rs`
+against the previous file reviews. Read the affected paths and
+their consumers in `bezier_parameter.rs`, `root_isolation.rs`,
+`represented_root.rs`, `tensor_resultant.rs` and
+`tests/tensor_sign_storage.rs`. Checked the chord, parallel and
+recursive field callers. These are partial reviews of the larger
+files. Updated both crate changelogs.
+
+Hypersolve exposes the existing `prove_one_owned_root` and
+`square_free_for_proof` through `root_isolation`, the existing
+`refine_source_bounds` through `represented_root` and
+`DenseTensorPolynomial::into_parts` for moving an owned grid.
+The compatibility entry points still project a failed proof to
+absence or unchanged bounds. A locally valid refined interval
+still depends on upstream isolation. The two endpoint flags name
+the roots owned by a nondegenerate increasing interval. Distinct
+root counts and Bernstein bounds differ on repeated factors.
+The latter count multiplicities in the interior. Failed conversion
+keeps known endpoint flags and publishes no variation or partial
+control row. A refused derivative, control or square-free row
+cannot authorize another proof on the new classified paths.
+
+Hypercurve normalizes the projected row in place. The original
+equation stays available when square-free reduction is inconclusive.
+Checked source equation copies, guide buffers, results and parameter
+equations propagate refusal. A denied envelope cannot select the
+general subrange fallback. Membership compacts the unit roots in
+their original order. Approximate source midpoints and a quadratic
+formula only locate guesses. Exact signs, open-interval counts and
+disjoint brackets certify projected roots. The caller still needs
+the expected count and original sheet. A crossing of an unrelated
+component inside a candidate box cannot prove selected incidence.
+
+**Regressions.** Four new solver tests cover conversion, independent
+endpoint ownership, square-free and source-copy retries and dispatch.
+The expression fixture now refuses both conversion rows during counting
+and subdivision, then checks ten −1 controls followed by 1023. An
+independent product grid used multiplicities zero through three at
+−1, 0 and 1, with negative scale or the factor 5(x² + 1), optional
+padding, seven intervals and all four endpoint choices. Both policies
+passed 256 square-free coefficient comparisons up to scale and 7,168
+singleton checks. Five new curve tests and the extended box test
+cover projection refusal, guide scratch and exact retries, including
+the norm 2t⁴ − 1, disjoint roots at ±1 and reversed subranges that
+retain both or only the larger of 1/4 and 3/4. See the
+[measurements](feature-tradeoffs.md#selected-root-isolation-storage-23-december-2026).
+
+**Coverage and validation.** Literal coverage rose from 99,935 of
+101,695 to 99,949 of 101,709 declarations. The same 1,757 module
+declarations resolve to 1,451 files with inner documentation. Three
+doctest modules include package READMEs. All 1,249 block-local
+declarations have literal documentation. In the seven changed Rust
+files, 1,084 of 1,088 declarations have literal documentation and
+all four module targets carry inner docs.
+
+Checked 61 rendered passages, 18 expanded test descriptions,
+field docs, links and generated indexes. Compiler-generated Eq
+witnesses account for the raw derived-method findings in hidden
+builds. Verified their separate annotations. Hypersolve library
+views omit 22 sources with all features and 42 without defaults.
+The minimal Hypercurve test build omits 24. No affected implementation
+file was absent. Expanded inventories covered all 715 Hypersolve
+library tests, 83 represented root, 77 storage and one scale test.
+Hypercurve covered 3,120 tests with all features, 3,029 without
+defaults and 3,116 on WASI. These counts do not establish complete
+semantic review.
+
+Hypersolve passed 2,119 debug tests, 1,101 focused release tests,
+21 doctests and 198 tests each without defaults on native and WASI.
+Hypercurve passed 69 focused tests each on native and WASI with
+all features, 68 without defaults, 74 release library tests and
+144 release integration tests. Two ignored K06 diagnostics were
+excluded. Formatting, all-target Hypersolve and library/test
+Hypercurve Clippy, downstream library checks for Hypercurve,
+HyperBREP, Hyperpath and csgrs and the affected Rustdoc checks
+passed. The owner waived full workflow checks. No push.
+
+Local evidence branch `rustdoc-selected-root-isolation-storage-20261223` at
+`5b6ea1e0c3950a7298a6431ceacd7af7085aeae9` retains `docs/evidence/2026-12-23-selected-root-isolation-storage`
+(145 files, 1,189,847 bytes, digest `a7800191a50304c4219527062125beb37908c979bc6bb9c5a99edf6e97485a1b`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -59166,9 +59261,9 @@ calls and the frame identification and translation proofs. Check
 remaining optional order, equality and parameter proofs, including
 multivariate parameter relations and recursive field matching.
 Review general resultant grid sizing, interpolation scratch and
-canonicalization after the quadratic path. Check optional root
-uniqueness wrappers and nonrational Bernstein conversion for
-lost storage failures.
+canonicalization after the quadratic path. Follow the optional
+ownership proof and refinement failures in
+`certify_algebraic_image_interval` through polynomial and rational images.
 Check fallible storage in frame projections, retained translation
 contacts, radial root copies and the represented contact map owner.
 Review storage in dense products, including coefficient limits and
@@ -59178,12 +59273,14 @@ Review the univariate sign sequence, remaining optional reductions
 in `represented_root.rs`, field inverses and reduced-value copies.
 Check the optional packing and reduction callers in
 `recursive_quadratic_field.rs` and radical expression copies.
-In `selected_dense.rs` follow the coefficient and square-free copies,
-subrange retention and guided root scratch. Check whether a refused
-range envelope or singleton proof can disappear into a fallback.
-Follow candidate refinement state, source equations, boxes and
-shared proof owners. Check tensor image normalization and mixed point
-vector shortcuts. Scalar payloads can allocate within checked grids.
+Check optional square-free and singleton proofs in `fiber_sign.rs`,
+`recursive_field.rs`, `parallel.rs`, `recursive_quadratic.rs`,
+`bezier_offset.rs`, `polynomial_curve.rs` and `rational_bezier_general.rs`.
+Follow the guide through the authored candidate list and sheet sign
+in `cusp_semicircle/chord_kernel.rs`. Check candidate refinement state,
+copies inside individual boxes and shared proof owners. Check tensor
+image normalization and mixed point vector shortcuts. Scalar payloads
+can allocate within checked grids.
 Check Hyperpath arrangement order after a refused proof.
 Check the remaining product, reduction and primitive component
 steps in the tagged tensor norm, relation normalization, rank-one

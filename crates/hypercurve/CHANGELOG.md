@@ -2,6 +2,9 @@
 
 ## [0.4.0] - Unreleased
 
+- Selected dense root projection and quadratic guides propagate refused
+  normalization, guide and isolation rows. Subrange filtering reuses the
+  isolated roots and preserves exhausted work.
 - Selected dense projections report unavailable input and modular
   reduction rows before elimination. A retry can reuse the same
   tensor and root selections.

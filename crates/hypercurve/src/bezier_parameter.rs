@@ -4805,8 +4805,9 @@ fn reconstruct_rational_root(
 }
 
 /// Preserve a refused solver row before the enclosing work scope is checked.
-/// The parameter caller supplies a nonzero row and has no interval to order.
-fn sturm_evidence<T>(
+/// Callers validate the input shape and endpoint order separately.
+/// Other proof failures leave the sign or root count unresolved.
+pub(crate) fn sturm_evidence<T>(
     result: Result<T, hypersolve::root_isolation::SturmError>,
 ) -> Classification<T> {
     match result {

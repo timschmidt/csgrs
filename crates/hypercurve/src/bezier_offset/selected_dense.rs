@@ -212,19 +212,18 @@ pub(super) fn projected_selected_dense_candidate_box_incidence(
         };
         source_parameters.push(parameter);
     }
-    let mut source_refinements = source_parameters
-        .iter()
-        .map(|source| BezierParameterRefinement2::new(source, strict))
-        .collect::<Vec<_>>();
+    let mut source_refinements = decided!(crate::storage::workspace(sources.len()));
+    source_refinements.extend(
+        source_parameters
+            .iter()
+            .map(|source| BezierParameterRefinement2::new(source, strict)),
+    );
     let mut candidate_refinement = BezierParameterRefinement2::new(candidate, strict);
-    let square_free_defining = |root: &AlgebraicRootRepresentation| {
-        hypersolve::square_free_part(
-            root.polynomial_coefficients.clone(),
-            hypersolve::PredicatePolicy::STRICT,
-        )
-        .unwrap_or_else(|| root.polynomial_coefficients.clone())
-    };
-    let source_defining = sources.iter().map(square_free_defining).collect::<Vec<_>>();
+    let mut source_defining = decided!(crate::storage::workspace(sources.len()));
+    for source in sources {
+        let row = decided!(crate::storage::copy(&source.polynomial_coefficients));
+        source_defining.push(decided!(square_free_projection(row)));
+    }
     let defining_face_signs = |root: &AlgebraicRootRepresentation, coefficients: &[Real]| {
         if root.interval.lower == root.interval.upper {
             return None;
@@ -250,10 +249,12 @@ pub(super) fn projected_selected_dense_candidate_box_incidence(
             break;
         }
         let source_steps = target_steps.saturating_add(source_lead);
-        let refined_sources = source_refinements
-            .iter_mut()
-            .map(|source| bezier_parameter_root_representation(source.refine_to(source_steps)))
-            .collect::<Vec<_>>();
+        let mut refined_sources = decided!(crate::storage::workspace(sources.len()));
+        refined_sources.extend(
+            source_refinements
+                .iter_mut()
+                .map(|source| bezier_parameter_root_representation(source.refine_to(source_steps))),
+        );
         let refined_candidate =
             bezier_parameter_root_representation(candidate_refinement.refine_to(target_steps));
         if previous
@@ -268,7 +269,13 @@ pub(super) fn projected_selected_dense_candidate_box_incidence(
         let source_defining_ok = !refined_sources
             .iter()
             .zip(&source_defining)
-            .any(|(source, defining)| defining_face_signs(source, defining).is_none());
+            .zip(sources)
+            .any(|((source, defining), original)| {
+                let row = defining
+                    .as_deref()
+                    .unwrap_or(&original.polynomial_coefficients);
+                defining_face_signs(source, row).is_none()
+            });
         decided!(decided_after_work(()));
         let Some(lower) = dense_specialize_last_axis(polynomial, &refined_candidate.interval.lower)
         else {
@@ -371,14 +378,38 @@ pub(super) struct BezierRepresentedCenterParallelSchedule2 {
     pub(super) unit_interval: OnceLock<BezierAlgebraicFiberProjection2>,
 }
 
+/// Reuse the projection's ascending row. Collapse an exact rational
+/// normal form where available and keep every other scalar unchanged.
+fn projected_power_coefficients(projection: DenseTensorPolynomial) -> Vec<Real> {
+    let (_, mut coefficients) = projection.into_parts();
+    for coefficient in &mut coefficients {
+        if let Some(value) = coefficient.exact_rational_normal_form() {
+            *coefficient = Real::new(value);
+        }
+    }
+    coefficients
+}
+
+/// Try to remove multiplicities before checking projected isolators.
+/// Only an inconclusive proof permits reuse of the original equation.
+fn square_free_projection(coefficients: Vec<Real>) -> Classification<Option<Vec<Real>>> {
+    crate::policy::optional_predicate(crate::bezier_parameter::sturm_evidence(
+        hypersolve::root_isolation::square_free_for_proof(
+            coefficients,
+            hypersolve::PredicatePolicy::STRICT,
+        ),
+    ))
+}
+
 /// Eliminates every already-selected source axis into one reusable exact
 /// univariate authority. Isolation domains must not repeat this projection or
 /// its potentially expensive square-free normalization. Checked storage
 /// failure in the tagged norm stops projection before any fallback.
 /// When the eliminant vanishes, replay the selected coefficients to
 /// distinguish a whole fiber, a nonzero constant and a component from
-/// another conjugate. An unavailable square-free part leaves the full
-/// polynomial for general isolation.
+/// another conjugate. An inconclusive square-free proof leaves the
+/// full polynomial for general isolation. A refused copy or proof
+/// row stops the operation.
 pub(super) fn selected_dense_last_axis_univariate(
     polynomial: &DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
@@ -388,26 +419,12 @@ pub(super) fn selected_dense_last_axis_univariate(
         selected_dense_last_axis_projection(polynomial, sources)?,
         Ok
     );
-    let mut coefficients = projection
-        .coefficients()
-        .iter()
-        .cloned()
-        .map(|coefficient| {
-            coefficient
-                .exact_rational_normal_form()
-                .map(Real::new)
-                .unwrap_or(coefficient)
-        })
-        .collect::<Vec<_>>();
-    let exact_rational_zero = coefficients
-        .iter()
-        .map(Real::exact_rational_ref)
-        .collect::<Option<Vec<_>>>()
-        .map(|coefficients| {
-            coefficients
-                .into_iter()
-                .all(|coefficient| coefficient.is_zero())
-        });
+    let mut coefficients = projected_power_coefficients(projection);
+    let exact_rational_zero = coefficients.iter().try_fold(true, |zero, coefficient| {
+        coefficient
+            .exact_rational_ref()
+            .map(|q| zero && q.is_zero())
+    });
     let structural_zero = if let Some(zero) = exact_rational_zero {
         Classification::Decided(zero)
     } else {
@@ -489,10 +506,8 @@ pub(super) fn selected_dense_last_axis_univariate(
             return Ok(Classification::Uncertain(reason));
         }
     }
-    let (coefficients, square_free) = match hypersolve::square_free_part(
-        coefficients.clone(),
-        hypersolve::PredicatePolicy::STRICT,
-    ) {
+    let row = decided!(crate::storage::copy(&coefficients), Ok);
+    let (coefficients, square_free) = match decided!(square_free_projection(row), Ok) {
         Some(coefficients) => (coefficients, true),
         None => (coefficients, false),
     };
@@ -569,8 +584,9 @@ pub(super) fn isolate_selected_dense_last_axis_univariate(
 /// chart, then test each isolated root against the exact range endpoints.
 /// Decline with `None` unless the coefficients and both outward bounds
 /// are stored rationals and the envelope is certified inside the unit
-/// interval. Once isolation begins, propagate undecided isolation or
-/// membership without publishing a partial list.
+/// interval. Resource refusal stops the shortcut even before isolation.
+/// Compact the isolated row in place in increasing parameter order.
+/// Undecided membership never publishes a prefix.
 fn square_free_rational_unit_subrange_roots(
     polynomial: &BezierParameterPolynomial,
     range: &CurveParameterRange2,
@@ -584,11 +600,14 @@ fn square_free_rational_unit_subrange_roots(
         return Ok(None);
     }
     let domain = CurveParameterDomain2::new(range, None);
-    let Classification::Decided((_, [outer_lower, outer_upper])) =
-        domain.finite_envelope(policy)?
-    else {
-        return Ok(None);
-    };
+    let [outer_lower, outer_upper] =
+        match crate::policy::optional_predicate(domain.finite_envelope(policy)?) {
+            Classification::Decided(Some((_, bounds))) => bounds,
+            Classification::Decided(None) => return Ok(None),
+            Classification::Uncertain(reason) => {
+                return Ok(Some(Classification::Uncertain(reason)));
+            }
+        };
     use std::cmp::Ordering::{Equal, Greater, Less};
     if !matches!(
         compare_reals(outer_lower, &Real::zero(), policy),
@@ -601,23 +620,27 @@ fn square_free_rational_unit_subrange_roots(
     {
         return Ok(None);
     }
-    let roots = match polynomial.isolate_square_free_unit_interval_roots(policy)? {
+    let mut roots = match polynomial.isolate_square_free_unit_interval_roots(policy)? {
         Classification::Decided(roots) => roots,
         Classification::Uncertain(reason) => {
             return Ok(Some(Classification::Uncertain(reason)));
         }
     };
-    let mut retained = Vec::with_capacity(roots.len());
-    for root in roots {
-        match domain.contains_finite_parameter(&root.clone().into(), policy)? {
-            Classification::Decided(true) => retained.push(root),
+    let mut retained = 0;
+    for index in 0..roots.len() {
+        match domain.contains_finite_parameter(&roots[index].clone().into(), policy)? {
+            Classification::Decided(true) => {
+                roots.swap(index, retained);
+                retained += 1;
+            }
             Classification::Decided(false) => {}
             Classification::Uncertain(reason) => {
                 return Ok(Some(Classification::Uncertain(reason)));
             }
         }
     }
-    Ok(Some(Classification::Decided(retained)))
+    roots.truncate(retained);
+    Ok(Some(crate::policy::decided_after_work(roots)))
 }
 
 /// Eliminates every already-selected source axis and isolates all candidates
@@ -706,12 +729,144 @@ pub(super) fn selected_dense_last_axis_active_degree(
     Ok(Classification::Decided(None))
 }
 
+/// Substitute approximate source midpoints into a dense polynomial,
+/// preserving the last axis and its stored high zeros. These numbers
+/// can only propose intervals. Missing or nonfinite conversions decline
+/// the guide, while denied source refinement or storage stops it.
+fn guide_coefficients(
+    polynomial: &DenseTensorPolynomial,
+    sources: &[AlgebraicRootRepresentation],
+) -> Classification<Option<Vec<f64>>> {
+    let dimensions = polynomial.dimensions();
+    if dimensions.len() != sources.len() + 1 {
+        return Classification::Decided(None);
+    }
+    let mut source_values = decided!(crate::storage::workspace(sources.len()));
+    for source in sources {
+        let refined = decided!(hypersolve::represented_root::refine_source_bounds(
+            source, 64
+        ));
+        let (Some(lower), Some(upper)) = (
+            refined.interval.lower.to_f64_lossy(),
+            refined.interval.upper.to_f64_lossy(),
+        ) else {
+            return Classification::Decided(None);
+        };
+        source_values.push((lower + upper) * 0.5);
+    }
+    let target_count = dimensions[sources.len()];
+    let mut result = decided!(crate::storage::workspace(target_count));
+    result.resize(target_count, 0.0_f64);
+    let mut exponents = decided!(crate::storage::workspace(sources.len()));
+    exponents.resize(sources.len(), 0_usize);
+    for (flat_index, coefficient) in polynomial.coefficients().iter().enumerate() {
+        let mut remaining = flat_index / target_count;
+        for axis in (0..sources.len()).rev() {
+            exponents[axis] = remaining % dimensions[axis];
+            remaining /= dimensions[axis];
+        }
+        let Some(mut value) = coefficient.to_f64_lossy() else {
+            return Classification::Decided(None);
+        };
+        for (source, &exponent) in source_values.iter().zip(&exponents) {
+            let Ok(power) = i32::try_from(exponent) else {
+                return Classification::Decided(None);
+            };
+            value *= source.powi(power);
+        }
+        result[flat_index % target_count] += value;
+    }
+    crate::policy::decided_after_work(
+        result
+            .iter()
+            .all(|value| value.is_finite())
+            .then_some(result),
+    )
+}
+
+/// Propose one or two finite parameters for the selected quadratic.
+/// Scale-relative thresholds only choose guesses. A nonpositive speed
+/// or a numerically degenerate equation can decline the shortcut.
+/// Release the coefficient buffers before starting exact projection.
+fn quadratic_guide_roots(
+    rational: &DenseTensorPolynomial,
+    radical: &DenseTensorPolynomial,
+    radicand: &DenseTensorPolynomial,
+    sources: &[AlgebraicRootRepresentation],
+) -> Classification<Option<Vec<f64>>> {
+    let Some(rational) = decided!(guide_coefficients(rational, sources)) else {
+        return crate::policy::decided_after_work(None);
+    };
+    let Some(radical) = decided!(guide_coefficients(radical, sources)) else {
+        return crate::policy::decided_after_work(None);
+    };
+    let Some(radicand) = decided!(guide_coefficients(radicand, sources)) else {
+        return crate::policy::decided_after_work(None);
+    };
+    let speed_squared = radicand[0];
+    if speed_squared <= 0.0 {
+        return crate::policy::decided_after_work(None);
+    }
+    let speed = speed_squared.sqrt();
+    let coefficient_count = rational.len().max(radical.len());
+    let mut coefficients = decided!(crate::storage::workspace(coefficient_count));
+    coefficients.extend((0..coefficient_count).map(|index| {
+        rational.get(index).copied().unwrap_or(0.0)
+            + speed * radical.get(index).copied().unwrap_or(0.0)
+    }));
+    let mut roots = decided!(crate::storage::workspace(2));
+    while coefficients.len() > 1
+        && coefficients
+            .last()
+            .is_some_and(|coefficient| *coefficient == 0.0)
+    {
+        coefficients.pop();
+    }
+    let scale = coefficients
+        .iter()
+        .map(|coefficient| coefficient.abs())
+        .fold(0.0_f64, f64::max);
+    if !scale.is_finite() || scale <= 0.0 {
+        return Classification::Decided(None);
+    }
+    let tolerance = scale * 1.0e-12;
+    let c = coefficients.first().copied().unwrap_or(0.0);
+    let b = coefficients.get(1).copied().unwrap_or(0.0);
+    let a = coefficients.get(2).copied().unwrap_or(0.0);
+    if a.abs() <= tolerance {
+        if b.abs() <= tolerance {
+            return Classification::Decided(None);
+        }
+        roots.push(-c / b);
+    } else {
+        let discriminant = b * b - 4.0 * a * c;
+        let discriminant_tolerance = (b * b).abs().max((4.0 * a * c).abs()).max(1.0) * 1.0e-12;
+        if discriminant.is_nan() || discriminant < -discriminant_tolerance {
+            return Classification::Decided(None);
+        }
+        let square_root = discriminant.max(0.0).sqrt();
+        roots.push((-b - square_root) / (2.0 * a));
+        if square_root > discriminant_tolerance.sqrt() {
+            roots.push((-b + square_root) / (2.0 * a));
+        }
+    }
+    if !roots.iter().all(|root| root.is_finite()) {
+        return crate::policy::decided_after_work(None);
+    }
+    roots.sort_by(f64::total_cmp);
+    roots.dedup_by(|first, second| {
+        (*first - *second).abs() <= 1.0e-11 * first.abs().max(second.abs()).max(1.0)
+    });
+    crate::policy::decided_after_work(Some(roots))
+}
+
 /// Uses a binary64 solve only to locate the at-most-two roots of one selected
 /// quadratic `P + sqrt(Q) R` with target-independent positive Q.
 /// The caller supplies those degree assumptions. Each proposed parameter
 /// must isolate a simple root of the square-free projection inside a
 /// rational interval disjoint from the other guides. A failed certificate
-/// declines the shortcut. The caller must still check the original sheet
+/// declines the shortcut unless work or storage was denied, in which
+/// case the failure propagates. The caller must still check the original sheet
 /// and the exact number of distinct roots before using this list.
 pub(super) fn selected_dense_guided_quadratic_parameters(
     rational: &DenseTensorPolynomial,
@@ -720,121 +875,25 @@ pub(super) fn selected_dense_guided_quadratic_parameters(
     projection: &DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
 ) -> CurveResult<Classification<Option<Vec<BezierParameter2>>>> {
-    let approximate_coefficients = |polynomial: &DenseTensorPolynomial| -> Option<Vec<f64>> {
-        let dimensions = polynomial.dimensions();
-        if dimensions.len() != sources.len() + 1 {
-            return None;
-        }
-        let target_count = *dimensions.last()?;
-        let source_values = sources
-            .iter()
-            .map(|source| refined_represented_root(source, 64))
-            .map(|source| {
-                Some(
-                    (source.interval.lower.to_f64_lossy()?
-                        + source.interval.upper.to_f64_lossy()?)
-                        * 0.5,
-                )
-            })
-            .collect::<Option<Vec<_>>>()?;
-        let mut result = vec![0.0_f64; target_count];
-        for (flat_index, coefficient) in polynomial.coefficients().iter().enumerate() {
-            let mut remaining = flat_index;
-            let mut exponents = vec![0_usize; dimensions.len()];
-            for axis in (0..dimensions.len()).rev() {
-                exponents[axis] = remaining % dimensions[axis];
-                remaining /= dimensions[axis];
-            }
-            let mut value = coefficient.to_f64_lossy()?;
-            for (source, exponent) in source_values.iter().zip(&exponents[..sources.len()]) {
-                value *= source.powi((*exponent).try_into().ok()?);
-            }
-            result[exponents[sources.len()]] += value;
-        }
-        result
-            .iter()
-            .all(|value| value.is_finite())
-            .then_some(result)
-    };
-    let Some(mut roots) = (|| {
-        let rational = approximate_coefficients(rational)?;
-        let radical = approximate_coefficients(radical)?;
-        let radicand = approximate_coefficients(radicand)?;
-        let speed_squared = *radicand.first()?;
-        (speed_squared.is_finite() && speed_squared > 0.0).then_some(())?;
-        let speed = speed_squared.sqrt();
-        let coefficient_count = rational.len().max(radical.len());
-        let mut coefficients = (0..coefficient_count)
-            .map(|index| {
-                rational.get(index).copied().unwrap_or(0.0)
-                    + speed * radical.get(index).copied().unwrap_or(0.0)
-            })
-            .collect::<Vec<_>>();
-        while coefficients.len() > 1
-            && coefficients
-                .last()
-                .is_some_and(|coefficient| *coefficient == 0.0)
-        {
-            coefficients.pop();
-        }
-        let scale = coefficients
-            .iter()
-            .map(|coefficient| coefficient.abs())
-            .fold(0.0_f64, f64::max);
-        (scale.is_finite() && scale > 0.0).then_some(())?;
-        let tolerance = scale * 1.0e-12;
-        let c = coefficients.first().copied().unwrap_or(0.0);
-        let b = coefficients.get(1).copied().unwrap_or(0.0);
-        let a = coefficients.get(2).copied().unwrap_or(0.0);
-        let mut roots = Vec::with_capacity(2);
-        if a.abs() <= tolerance {
-            (b.abs() > tolerance).then_some(())?;
-            roots.push(-c / b);
-        } else {
-            let discriminant = b * b - 4.0 * a * c;
-            let discriminant_tolerance = (b * b).abs().max((4.0 * a * c).abs()).max(1.0) * 1.0e-12;
-            (discriminant >= -discriminant_tolerance).then_some(())?;
-            let square_root = discriminant.max(0.0).sqrt();
-            roots.push((-b - square_root) / (2.0 * a));
-            if square_root > discriminant_tolerance.sqrt() {
-                roots.push((-b + square_root) / (2.0 * a));
-            }
-        }
-        roots.iter().all(|root| root.is_finite()).then_some(roots)
-    })() else {
-        return Ok(Classification::Decided(None));
-    };
-    roots.sort_by(|first, second| first.total_cmp(second));
-    roots.dedup_by(|first, second| {
-        (*first - *second).abs() <= 1.0e-11 * first.abs().max(second.abs()).max(1.0)
-    });
-    if roots.is_empty() {
-        return Ok(Classification::Decided(None));
-    }
-
-    let Some(univariate) = decided!(
-        crate::policy::optional_predicate(selected_dense_last_axis_projection(
-            projection, sources
-        )?),
+    use crate::policy::{decided_after_work, optional_predicate};
+    decided!(decided_after_work(()), Ok);
+    let Some(roots) = decided!(
+        quadratic_guide_roots(rational, radical, radicand, sources),
         Ok
     ) else {
-        return Ok(Classification::Decided(None));
+        return Ok(decided_after_work(None));
     };
-    let coefficients = univariate
-        .coefficients()
-        .iter()
-        .cloned()
-        .map(|coefficient| {
-            coefficient
-                .exact_rational_normal_form()
-                .map(Real::new)
-                .unwrap_or(coefficient)
-        })
-        .collect::<Vec<_>>();
-    let Some(coefficients) =
-        hypersolve::square_free_part(coefficients, hypersolve::PredicatePolicy::STRICT)
-    else {
-        return Ok(Classification::Decided(None));
+    let Some(univariate) = decided!(
+        optional_predicate(selected_dense_last_axis_projection(projection, sources)?),
+        Ok
+    ) else {
+        return Ok(decided_after_work(None));
+    };
+    let Some(coefficients) = decided!(
+        square_free_projection(projected_power_coefficients(univariate)),
+        Ok
+    ) else {
+        return Ok(decided_after_work(None));
     };
     /// Fractional bits of the grid used to propose root intervals.
     /// Exact projection signs, root counts and disjointness must
@@ -842,11 +901,11 @@ pub(super) fn selected_dense_guided_quadratic_parameters(
     const GUIDE_BITS: u32 = 44;
     let denominator_integer = 1_i128 << GUIDE_BITS;
     let denominator = Real::from(denominator_integer);
-    let mut parameters = Vec::with_capacity(roots.len());
+    let mut parameters = decided!(crate::storage::workspace(roots.len()), Ok);
     for root in roots {
         let scaled = root * denominator_integer as f64;
         if !scaled.is_finite() || scaled.abs() > i128::MAX as f64 {
-            return Ok(Classification::Decided(None));
+            return Ok(decided_after_work(None));
         }
         let center = scaled.round() as i128;
         let mut parameter = None;
@@ -874,26 +933,34 @@ pub(super) fn selected_dense_guided_quadratic_parameters(
             ) {
                 continue;
             }
-            let singleton = hypersolve::polynomial_has_one_distinct_root_in_open_interval(
-                &coefficients,
-                &lower,
-                &upper,
-                hypersolve::PredicatePolicy::STRICT,
+            let singleton = decided!(
+                optional_predicate(crate::bezier_parameter::sturm_evidence(
+                    hypersolve::root_isolation::prove_one_owned_root(
+                        &coefficients,
+                        &lower,
+                        &upper,
+                        hypersolve::PredicatePolicy::STRICT,
+                        false,
+                        false
+                    )
+                )),
+                Ok
             );
             if singleton != Some(true) {
                 continue;
             }
-            let interval = match BezierParameterInterval::try_new_with_policy(
-                lower,
-                upper,
-                &CurveContext::STRICT,
-            ) {
-                Ok(Classification::Decided(interval)) => interval,
-                Ok(Classification::Uncertain(_)) => continue,
-                Err(error) => return Err(error),
+            let Some(interval) = decided!(
+                optional_predicate(BezierParameterInterval::try_new_with_policy(
+                    lower,
+                    upper,
+                    &CurveContext::STRICT,
+                )?),
+                Ok
+            ) else {
+                continue;
             };
             parameter = BezierAlgebraicParameter2::from_certified_simple_power_basis(
-                coefficients.clone(),
+                decided!(crate::storage::copy(&coefficients), Ok),
                 interval,
             )
             .map(BezierParameter2::Algebraic);
@@ -902,7 +969,7 @@ pub(super) fn selected_dense_guided_quadratic_parameters(
             }
         }
         let Some(parameter) = parameter else {
-            return Ok(Classification::Decided(None));
+            return Ok(decided_after_work(None));
         };
         // Two distinct numeric guesses can converge to the same projected
         // root. Only disjoint, ordered isolators count as two witnesses.
@@ -914,9 +981,9 @@ pub(super) fn selected_dense_guided_quadratic_parameters(
                 &CurveContext::STRICT,
             ) != Some(std::cmp::Ordering::Less)
         {
-            return Ok(Classification::Decided(None));
+            return Ok(decided_after_work(None));
         }
         parameters.push(parameter);
     }
-    Ok(Classification::Decided(Some(parameters)))
+    Ok(decided_after_work(Some(parameters)))
 }
