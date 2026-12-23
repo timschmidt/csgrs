@@ -62124,7 +62124,8 @@ fn mapped_circle_cut_ray_retains_concentric_offsets_and_reversal() {
 }
 
 /// A shared generated center at (0, -1) has a two-coordinate tensor base.
-/// A reached promotion limit must remain visible even for identical center evidence.
+/// A reached promotion limit or refusal of the six source slots must
+/// remain visible even for identical center evidence.
 #[test]
 fn represented_common_center_preserves_work_refusal_and_retries() {
     use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
@@ -62146,6 +62147,10 @@ fn represented_common_center_preserves_work_refusal_and_retries() {
             denied.result.unwrap_err().kind(),
             WorkKind::AlgebraicPromotion
         );
+        assert!(matches!(
+            crate::storage::with_refused_workspace(6, 0, recover),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        ));
         let Classification::Decided(Some(center)) = recover() else {
             panic!("the fresh query must recover the shared center");
         };
@@ -63147,7 +63152,8 @@ fn represented_chord_filter_preserves_refusal() {
 }
 
 /// The authored center relation normally defers to the general pair
-/// solver. A denied scope must stop before that handoff.
+/// solver. A denied scope must stop before that handoff. On the tangent
+/// path both single-contact lists must be available before publication.
 #[test]
 fn represented_translation_preserves_refusal() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -63168,6 +63174,14 @@ fn represented_translation_preserves_refusal() {
             ));
         });
         assert!(query(true).is_none());
+        for skip in 0..2 {
+            assert!(matches!(
+                crate::storage::with_refused_workspace(1, skip, || query(false)),
+                Some(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable
+                ))
+            ));
+        }
         #[cfg(feature = "dispatch-trace")]
         let result = {
             use hyperreal::dispatch_trace;

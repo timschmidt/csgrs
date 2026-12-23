@@ -58599,6 +58599,114 @@ Local evidence branch `rustdoc-frame-relation-proofs-20261223` at
 `b9768bb8b87a660b611e0674a69de5fcfea104c3` retains `docs/evidence/2026-12-23-frame-relation-proofs`
 (173 files, 1,315,676 bytes, digest `14ec5a0fc4892fd9d3948355c7cf4aa920eadaf9f14d0f2e3000dba51668dfa2`).
 
+## Circle frame storage (23 December 2026)
+
+**Scope.** P4, P6, P8–P10, P14, P19–P20 and P35–P37. Reviewed
+the tensor shape, axis, scaling, addition and subtraction paths of
+`crates/hypersolve/src/tensor_resultant.rs` and the represented
+shared center, frame, translation and pair system in
+`crates/hypercurve/src/bezier_offset/cusp_semicircle/pair_kernel.rs`.
+This is a partial review of both files.
+
+**Parent failures.** On `fd7aad83c`, a rank-seven shape request
+used 56 bytes on this host. Refusing the first such request in each
+of three extracted construction blocks panicked at the base x axis,
+first radial x axis and zero polynomial respectively. The two source
+axes and four radial axes are in range but rank and coefficient
+reservations can still fail. Separately, rejecting the shape of a
+unit scale or padded x + y aborted both isolated solver test
+processes. The probes target the allocations directly. No claim is
+made about a particular user model exhausting physical memory.
+
+**Solver.** Scale, add and subtract reserve their owned shape before
+publication. An equal shape preserves coefficient count. Padding
+moves the shape into the result and uses its extents for strides.
+Scalar internals have separate allocation requirements. The existing
+optional API still combines incompatible shape and unavailable rows.
+The tests in `crates/hypersolve/tests/tensor_sign_storage.rs`
+withhold shape and coefficient rows for zero, unit and negative
+scales, sums and differences. They also refuse the stride row of
+each padded result and check exact coefficients and extents on retry.
+See `crates/hypersolve/CHANGELOG.md` and the
+[measurements](feature-tradeoffs.md#circle-frame-storage-23-december-2026).
+
+**Consumer.** The shared basis has two selected center coordinates,
+four radial components and one reserved output axis. All affine
+tensors have at most four entries. Their valid fixed shapes exclude
+rank and product overflow, so a missing row reports storage refusal.
+A regression denies all 34 seven-word allocations in turn, then
+checks rotation, reflection, translation, radial placement and the
+zero tensor. A negative control rejects rank zero for the constant.
+`crates/hypercurve/src/bezier_offset/conversion_tests.rs` refuses
+the six source slots and both single-contact lists on a tangent.
+Retry checks the shared center (0, −1) and the unique endpoint contact
+with zero tangent cross sign. See `crates/hypercurve/CHANGELOG.md`.
+
+**Harness review.** Read
+`crates/hypercurve/src/bezier_offset/k06_selected_field_bench.rs`
+through the final test. The allocator now skips a chosen number of
+matching layouts on the calling thread. Existing comparison
+fixtures still deny the first. Reviewed the square-root, cubic and
+ellipse fixtures, finite chord and implicit branch, selected field
+imports, deadline handling, receipt checks, two-way unique point
+matching, timed validation and diagnostic output. The harness
+checks point correspondence. It cannot validate tangent signs
+or equivalent parameterizations from the section route. The four
+regular K06 tests passed in each configuration. The two long
+ignored diagnostics were outside this check.
+
+**Limits.** Scalar payload copies, contact map ownership and
+subsequent tensor products are outside the checked rows. Products
+can still lose the specific reason for a decline. The tensor
+review also found infallible shape or scratch copies in shifts,
+independent-axis insertion and removal, substitution and modular
+reduction. The independence query can decline on unavailable output
+storage even after a successful proof. Follow these separately.
+
+**Separate resultant witness.** On the candidate, eliminating
+x modulo x² − 2 from 1 + y⁶ needs a seven-coefficient constant
+fiber and a matching zero fiber. Refusing either coefficient row
+returned `DimensionOverflow` with no tensor. The shape fits. Retry
+returned 1 + 2y⁶ + y¹². The archived `norm-gap.sh` and
+`norm-gap.rs` isolate the existing classification gap in the
+quadratic resultant consumer. This patch does not fix that report.
+
+**Documentation.** Matched all 714 solver library tests, 83
+represented-root tests and 49 storage tests to expanded descriptions.
+Hypercurve matched 3,108 tests with all features, 3,018 without
+defaults and 3,104 on WASI. Public and private builds, fields and
+links passed. Checked 36 rendered passages and 11 expanded test
+descriptions. All-feature hidden inventories included each changed
+Rust source. Plain hidden pages lacked descriptions for 202 compiler
+Eq checks in Hypersolve, three per integration harness and 110 in
+Hypercurve (105 without defaults). Verified the generated companion
+indexes and annotated pages separately.
+
+The changed Rust files have 1,070 literal descriptions for 1,073
+declarations. Three module declarations use inner documentation.
+The repository syntax count moved from 99,869 of 101,629 to 99,876
+of 101,636. The same 1,757 module declarations resolve to 1,451
+documented files, with three README inclusions counted separately.
+All 1,249 block locals have literal docs. The repository-wide semantic
+review remains open.
+
+**Validation.** Formatting, all-feature Hypersolve Clippy on all
+targets, Hypercurve Clippy on library and tests, downstream library
+checks and repository audit checks passed. An intermediate build
+caught the wrong return wrapper in translation. The caller now
+returns an attempted classification with the refusal. The first
+solver edit passed 2,090 debug cases. After reducing stack use,
+854 solver debug cases, 1,058 release cases, 18 doctests and 158
+tests each without defaults and on WASI passed. Hypercurve passed
+39 focused debug tests in each configuration, 44 release library
+tests including recursive tangency and 144 release integration cases.
+Recursive tangency was outside the debug and WASI selections.
+Hyperpath passed 673 release tests. Full CI was waived.
+
+Local evidence branch `rustdoc-circle-frame-storage-20261223` at
+`77ec68619cbb3189cc205b55f274d5b0f3ca0f53` retains `docs/evidence/2026-12-23-circle-frame-storage`
+(208 files, 1,389,477 bytes, digest `98ea066df864571e826e993e1e0a9ba28e6430170dec799eac9ab5fee732a38a`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -58611,8 +58719,17 @@ selected fibers. Hypercurve has migrated its direct selected sign
 calls and the frame identification and translation proofs. Check
 remaining optional order, equality and parameter proofs, including
 multivariate parameter relations and recursive field matching.
-Review the six tensor axis constructions in the common-source
-circle pair solver and fallible storage in frame projections.
+Add the quadratic resultant regression from the circle frame audit.
+For 1 + y⁶ modulo x² − 2, distinguish allocation failure from
+dimension overflow when either fiber reservation fails.
+Check fallible storage in frame projections, retained translation
+contacts, radial root copies and the represented contact map owner.
+Review storage in dense products, including coefficient limits and
+interruptions before and after multiplication. Carry those reasons
+through the circle-pair radial and contact parameter systems.
+Check the infallible shape and exponent copies in shifts, independent
+axis insertion and removal, substitution and modular reduction. Check
+how independent-axis removal reports a refused output after proof.
 Hypercurve now consumes the classified tensor basis.
 Review the separate affine axis substitution, multiplication and
 tensor image failures, including the mixed point vector shortcuts.

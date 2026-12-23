@@ -20,7 +20,7 @@ use std::cell::Cell;
 use std::time::{Duration, Instant};
 
 /// Count allocation traffic on this thread, including failed requests.
-/// The clipping regression can refuse one checked comparison row. Other
+/// Regressions can refuse one checked seven-word row. Other
 /// requests go to the system. Neither peak live storage nor worker traffic
 /// contributes to the benchmark totals on the calling thread.
 struct CountingAllocator;
@@ -32,19 +32,26 @@ thread_local! {
     static CALLS: Cell<u64> = const { Cell::new(0) };
     /// Sum of requested sizes, counting a resize at its full new size.
     static BYTES: Cell<u64> = const { Cell::new(0) };
-    /// Reject the next seven-entry borrowed rational row on this thread only.
-    static REFUSE_ROW: Cell<bool> = const { Cell::new(false) };
+    /// Matching seven-word allocations to skip before refusing one on this thread.
+    static REFUSE_ROW: Cell<Option<usize>> = const { Cell::new(None) };
 }
 
-/// Exercise the checked comparison allocation for the degree-six clipping
-/// fixture. Require the exact layout to be requested and disarm before retry.
-/// Only use with a query whose first matching allocation is fallible.
+/// Reject the first seven-entry borrowed rational row of the clipping
+/// or selected-root comparison fixture.
 pub(super) fn refuse_comparison_row<T>(query: impl FnOnce() -> T) -> T {
-    REFUSE_ROW.set(true);
+    refuse_seven_word_row(0, query)
+}
+
+/// Refuse a checked tensor shape, stride or borrowed rational row.
+/// Count only matching layouts on this thread and require the selected
+/// request to occur. Only use when the target allocation is fallible.
+pub(super) fn refuse_seven_word_row<T>(skip: usize, query: impl FnOnce() -> T) -> T {
+    REFUSE_ROW.set(Some(skip));
     let result = query();
-    assert!(
-        !REFUSE_ROW.replace(false),
-        "comparison row was never requested"
+    assert_eq!(
+        REFUSE_ROW.take(),
+        None,
+        "seven-word row was never requested"
     );
     result
 }
@@ -64,7 +71,17 @@ unsafe impl GlobalAlloc for CountingAllocator {
         count(layout.size());
         if layout == Layout::new::<[&hyperreal::Rational; 7]>()
             && REFUSE_ROW
-                .try_with(|armed| armed.replace(false))
+                .try_with(|armed| match armed.get() {
+                    None => false,
+                    Some(0) => {
+                        armed.set(None);
+                        true
+                    }
+                    Some(n) => {
+                        armed.set(Some(n - 1));
+                        false
+                    }
+                })
                 .unwrap_or(false)
         {
             return std::ptr::null_mut();

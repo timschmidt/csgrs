@@ -15,6 +15,7 @@
 
 use hyperreal::{CertifiedRealSign, Real, RealSign};
 
+use crate::integer_interpolation::reserved_row;
 use crate::resultant::{FiberNormScale, quotient_ring_fiber_resultant_polynomial};
 use crate::resultant::{UnivariateResultantError, resultant_univariate_polynomials};
 use crate::root_isolation::CertifiedPolynomialDivisor;
@@ -121,21 +122,35 @@ impl DenseTensorPolynomial {
         self.combine(other, true)
     }
 
-    /// Scales every coefficient by one exact scalar.
+    /// Copy the validated extents without committing to a coefficient row.
+    /// Refused rank storage leaves this tensor intact.
+    fn copy_dimensions(&self) -> Option<Vec<usize>> {
+        let mut dimensions = reserved_row(self.dimensions.len()).ok()?;
+        dimensions.extend_from_slice(&self.dimensions);
+        Some(dimensions)
+    }
+
+    /// Scale each coefficient without changing the nominal extents. Even
+    /// zero and unit scales need owned output rows. Return `None` if the
+    /// shape or coefficient reservation fails. Scalar internals allocate
+    /// separately.
     pub fn scale(&self, scale: &Real) -> Option<Self> {
+        // The shape is already validated and each branch preserves its
+        // coefficient count, including when every entry becomes zero.
+        let dimensions = self.copy_dimensions()?;
         if stored_rational_zero(scale) {
-            return Self::zero(self.dimensions.clone());
+            return Self::zero(dimensions);
         }
         if scale
             .exact_rational_ref()
             .is_some_and(|value| value.is_one())
         {
-            return Some(self.clone());
+            return Some(Self {
+                dimensions,
+                coefficients: crate::root_isolation::copy_row(&self.coefficients).ok()?,
+            });
         }
-        let mut coefficients = Vec::new();
-        coefficients
-            .try_reserve_exact(self.coefficients.len())
-            .ok()?;
+        let mut coefficients = reserved_row(self.coefficients.len()).ok()?;
         coefficients.extend(self.coefficients.iter().map(|coefficient| {
             if stored_rational_zero(coefficient) {
                 Real::zero()
@@ -143,7 +158,10 @@ impl DenseTensorPolynomial {
                 coefficient * scale
             }
         }));
-        Self::try_new(self.dimensions.clone(), coefficients)
+        Some(Self {
+            dimensions,
+            coefficients,
+        })
     }
 
     /// Accumulate an exact weighted sum in one output tensor with the largest
@@ -645,31 +663,32 @@ impl DenseTensorPolynomial {
         Some(reduced)
     }
 
-    /// Add or subtract coefficientwise, padding mismatched extents with zero. Different ranks cannot be combined.
+    /// Add or subtract coefficientwise. Equal shapes reuse the flat order.
+    /// Otherwise pad to the larger extent per axis. Rank mismatch, size
+    /// overflow or a refused shape, coefficient or stride row returns `None`.
     fn combine(&self, other: &Self, subtract: bool) -> Option<Self> {
         if self.dimensions.len() != other.dimensions.len() {
             return None;
         }
+        let mut dimensions = self.copy_dimensions()?;
         if self.dimensions == other.dimensions {
-            let mut coefficients = Vec::new();
-            coefficients
-                .try_reserve_exact(self.coefficients.len())
-                .ok()?;
+            let mut coefficients = reserved_row(self.coefficients.len()).ok()?;
             coefficients.extend(self.coefficients.iter().zip(&other.coefficients).map(
                 |(left, right)| {
                     if subtract { left - right } else { left + right }
                 },
             ));
-            return Self::try_new(self.dimensions.clone(), coefficients);
+            // Equal extents give equal lengths, so zip preserves the full row.
+            return Some(Self {
+                dimensions,
+                coefficients,
+            });
         }
-        let dimensions = self
-            .dimensions
-            .iter()
-            .zip(&other.dimensions)
-            .map(|(left, right)| (*left).max(*right))
-            .collect::<Vec<_>>();
-        let mut result = Self::zero(dimensions.clone())?;
-        let target_strides = row_major_strides(&dimensions)?;
+        for (extent, other_extent) in dimensions.iter_mut().zip(&other.dimensions) {
+            *extent = (*extent).max(*other_extent);
+        }
+        let mut result = Self::zero(dimensions)?;
+        let target_strides = row_major_strides(&result.dimensions)?;
         for (source, subtract_source) in [(self, false), (other, subtract)] {
             for (index, coefficient) in source.coefficients.iter().enumerate() {
                 let target = embedded_flat_index(&source.dimensions, &target_strides, index)?;

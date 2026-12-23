@@ -1988,3 +1988,53 @@ fn tensor_coordinate_source_retains_provenance() {
         Classification::Decided((vec![source.clone()], vec![on_axis(2, 0, ints(&[0, 1]))]))
     );
 }
+
+/// A rank-seven circle frame needs a fresh shape and coefficient row
+/// even when scaling by zero or one. A retry retains the nominal x degree.
+#[test]
+fn tensor_scale_refused_shape_and_coefficients() {
+    let x = on_axis(7, 0, ints(&[0, 1]));
+    for factor in [1, 0, -2] {
+        let scalar = Real::from(factor);
+        let scale = || x.scale(&scalar);
+        assert!(refuse_row::<usize, _>(7, scale).is_none());
+        assert!(refuse_row::<Real, _>(2, scale).is_none());
+        let result = scale().unwrap();
+        assert_eq!(result.dimensions(), x.dimensions());
+        assert_eq!(result.coefficients(), &[Real::zero(), scalar]);
+    }
+}
+
+/// Padding the x and y axes requires a new shape, a stride row and four
+/// ascending coefficients. Equal shapes omit the strides. Refuse each
+/// reservation separately and recover the exact sum and difference.
+#[test]
+fn tensor_sum_refused_shape_and_coefficients() {
+    let x = on_axis(7, 0, ints(&[0, 1]));
+    let y = on_axis(7, 1, ints(&[0, 1]));
+    for (rhs, slots, sum, difference) in [
+        (&x, 2, ints(&[0, 2]), ints(&[0, 0])),
+        (&y, 4, ints(&[0, 1, 1, 0]), ints(&[0, -1, 1, 0])),
+    ] {
+        for subtract in [false, true] {
+            let combine = || {
+                if subtract {
+                    x.subtract(rhs)
+                } else {
+                    x.add(rhs)
+                }
+            };
+            assert!(refuse_row::<usize, _>(7, combine).is_none());
+            if slots == 4 {
+                assert!(refuse_matching_row::<usize, _>(7, 1, combine).is_none());
+            }
+            assert!(refuse_row::<Real, _>(slots, combine).is_none());
+            let result = combine().unwrap();
+            assert_eq!(result.dimensions(), &[2, slots / 2, 1, 1, 1, 1, 1]);
+            assert_eq!(
+                result.coefficients(),
+                if subtract { &difference } else { &sum }
+            );
+        }
+    }
+}

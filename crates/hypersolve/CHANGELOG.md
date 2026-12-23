@@ -2,6 +2,9 @@
 
 ## [0.4.0] - Unreleased
 
+- Dense tensor scaling, addition and subtraction return `None` if
+  shape or coefficient storage is refused, including zero and unit
+  scales and sums with different extents.
 - `represented_order` preserves the reason a strict comparison of
   selected roots stopped. `represented_affine_relation` can certify
   identity across different defining equations and distinguishes a

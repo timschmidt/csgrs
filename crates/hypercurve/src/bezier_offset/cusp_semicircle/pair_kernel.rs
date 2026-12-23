@@ -6,6 +6,61 @@ use crate::policy::{
     optional_specialization,
 };
 
+/// Lift a scalar onto axis zero with singleton extents. Every pair
+/// reserves an output axis, even when all source coordinates are exact
+/// points. With positive rank the only possible refusal is storage.
+fn represented_pair_constant(
+    rank: usize,
+    value: &Real,
+) -> Result<DenseTensorPolynomial, UncertaintyReason> {
+    if rank == 0 {
+        return Err(UncertaintyReason::Unsupported);
+    }
+    DenseTensorPolynomial::from_axis_polynomial(rank, 0, std::slice::from_ref(value))
+        .ok_or(UncertaintyReason::StorageUnavailable)
+}
+
+/// Lift two world centers from a single selected (x, y), followed by
+/// the four radial components on separate axes in operand order. Axis six
+/// stays free for the output. All operations below have equal rank,
+/// valid axes and at most four coefficients per tensor. A missing
+/// tensor therefore means a refused row, never an unsupported transform.
+fn represented_common_frame_tensors(
+    transforms: &[[Real; 6]; 2],
+) -> Classification<([DenseTensorPolynomial; 4], [DenseTensorPolynomial; 4])> {
+    let rank = 7;
+    let tensors = (|| {
+        let axis = |axis| {
+            DenseTensorPolynomial::from_axis_polynomial(rank, axis, &[Real::zero(), Real::one()])
+        };
+        let base_x = axis(0)?;
+        let base_y = axis(1)?;
+        let affine = |components: &[Real; 6], x_axis: bool| {
+            let (x_scale, y_scale, translation) = if x_axis {
+                (&components[0], &components[1], &components[4])
+            } else {
+                (&components[2], &components[3], &components[5])
+            };
+            base_x
+                .scale(x_scale)?
+                .add(&base_y.scale(y_scale)?)?
+                .add(&represented_pair_constant(rank, translation).ok()?)
+        };
+        let center_coordinates = [
+            affine(&transforms[0], true)?,
+            affine(&transforms[0], false)?,
+            affine(&transforms[1], true)?,
+            affine(&transforms[1], false)?,
+        ];
+        let unit_radial_coordinates = [axis(2)?, axis(3)?, axis(4)?, axis(5)?];
+        Some((center_coordinates, unit_radial_coordinates))
+    })();
+    match tensors {
+        Some(pair) => decided_after_work(pair),
+        None => Classification::Uncertain(UncertaintyReason::StorageUnavailable),
+    }
+}
+
 /// Check whether two admitted frame vectors have a strict identity proof.
 /// Separated isolators skip elimination. A negative answer also covers
 /// inconclusive comparisons and cannot prove distinct points. A work or
@@ -380,9 +435,12 @@ impl BezierAlgebraicCuspSemicircle2 {
 
         let first_transform = Self::optional_similarity_components(first.similarity.as_ref());
         let second_transform = Self::optional_similarity_components(second.similarity.as_ref());
+        // The pair adds four radial coordinates to these two selected roots.
+        let mut sources = decided!(crate::storage::workspace(6), Ok);
+        sources.extend(first_center);
         Ok(decided_after_work(Some(
             BezierRepresentedCommonSourceCenter2 {
-                sources: first_center.to_vec(),
+                sources,
                 transforms: [first_transform, second_transform],
             },
         )))
@@ -979,6 +1037,8 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// contact keeps its exact radial for lazy angular predicates.
     /// Denied work precludes a handoff to the general solver. Refusal of
     /// the strict tangent sign precludes publication of the contact list.
+    /// A refused contact or evidence list returns an attempted classification
+    /// with the storage reason so the general solver cannot mask it.
     pub(in crate::bezier_offset) fn represented_translation_pair_intersections(
         &self,
         other: &Self,
@@ -1092,8 +1152,9 @@ impl BezierAlgebraicCuspSemicircle2 {
         let denominator = Real::from(2_i8) * &q;
         let turn_product = self.turn_sign() * other.turn_sign();
         let radial_dot = &first_radius_squared + &second_radius_squared - &q;
-        let mut contacts = Vec::with_capacity(branches.len());
-        let mut represented_contacts = Vec::with_capacity(branches.len());
+        let stopped = |result| Ok(Some(result));
+        let mut contacts = decided!(crate::storage::workspace(branches.len()), stopped);
+        let mut represented_contacts = decided!(crate::storage::workspace(branches.len()), stopped);
         for &branch in branches {
             let signed_radical = Real::from(branch) * &radical;
             let first_contact_radial = [
@@ -1216,8 +1277,10 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// Rank-independent exact circle-pair fallback. Compact fixed-field
     /// systems remain the first choice; this path materializes only the two
     /// circle frames and the retained outputs needed by later topology.
-    /// A refused center, discriminant or tangent sign aborts the whole
-    /// classification, including when an earlier branch yielded a contact.
+    /// A refused shared frame, constant tensor or contact list stops
+    /// before publication. Tensor products can still decline without
+    /// a specific cause. A refused center, discriminant or tangent sign
+    /// stops the classification even after an earlier contact.
     pub(in crate::bezier_offset) fn represented_pair_intersections(
         &self,
         other: &Self,
@@ -1248,46 +1311,10 @@ impl BezierAlgebraicCuspSemicircle2 {
             let mut sources = common_source.sources;
             sources.extend(first_frame.unit_radial.iter().cloned());
             sources.extend(second_frame.unit_radial.iter().cloned());
-            let rank = sources.len() + 1;
-            let axis = |axis| {
-                DenseTensorPolynomial::from_axis_polynomial(
-                    rank,
-                    axis,
-                    &[Real::zero(), Real::one()],
-                )
-            };
-            let constant = |value: &Real| {
-                DenseTensorPolynomial::from_axis_polynomial(rank, 0, std::slice::from_ref(value))
-            };
-            let base_x = axis(0).expect("a common-source tensor has its base x axis");
-            let base_y = axis(1).expect("a common-source tensor has its base y axis");
-            let affine = |components: &[Real; 6], x_axis: bool| {
-                let (x_scale, y_scale, translation) = if x_axis {
-                    (&components[0], &components[1], &components[4])
-                } else {
-                    (&components[2], &components[3], &components[5])
-                };
-                base_x
-                    .scale(x_scale)?
-                    .add(&base_y.scale(y_scale)?)?
-                    .add(&constant(translation)?)
-            };
-            let Some(center_coordinates) = (|| {
-                Some([
-                    affine(&common_source.transforms[0], true)?,
-                    affine(&common_source.transforms[0], false)?,
-                    affine(&common_source.transforms[1], true)?,
-                    affine(&common_source.transforms[1], false)?,
-                ])
-            })() else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            };
-            let unit_radial_coordinates = [
-                axis(2).expect("a common-source tensor has its first radial x axis"),
-                axis(3).expect("a common-source tensor has its first radial y axis"),
-                axis(4).expect("a common-source tensor has its second radial x axis"),
-                axis(5).expect("a common-source tensor has its second radial y axis"),
-            ];
+            let (center_coordinates, unit_radial_coordinates) = decided!(
+                represented_common_frame_tensors(&common_source.transforms),
+                Ok
+            );
             (sources, center_coordinates, unit_radial_coordinates)
         } else {
             // Keep both local frames and the circle-pair construction in one
@@ -1353,37 +1380,37 @@ impl BezierAlgebraicCuspSemicircle2 {
         let structural_center_relation =
             structural_center_relation.or(equivalent_center_relation.as_ref());
         let rank = sources.len() + 1;
-        let constant = |value: &Real| {
-            DenseTensorPolynomial::from_axis_polynomial(rank, 0, std::slice::from_ref(value))
-        };
-        let Some((
-            first_center_x,
-            first_center_y,
-            dx,
-            dy,
-            q,
-            line,
-            discriminant,
-            radial_dot,
-            twice_q,
-        )) = (|| {
+        let constant = |value: &Real| represented_pair_constant(rank, value);
+        // All sums and differences here have matching rank and bounded
+        // extents. Products also enforce coefficient and work limits.
+        let system = (|| {
+            use UncertaintyReason::{StorageUnavailable, Unsupported};
             let [first_x, first_y, second_x, second_y] = center_coordinates;
-            let dx = second_x.subtract(&first_x)?;
-            let dy = second_y.subtract(&first_y)?;
+            let dx = second_x.subtract(&first_x).ok_or(StorageUnavailable)?;
+            let dy = second_y.subtract(&first_y).ok_or(StorageUnavailable)?;
             let q = match structural_center_relation {
                 Some(relation) => constant(&relation.distance_squared)?,
-                None => dx.multiply(&dx)?.add(&dy.multiply(&dy)?)?,
+                None => dx
+                    .multiply(&dx)
+                    .ok_or(Unsupported)?
+                    .add(&dy.multiply(&dy).ok_or(Unsupported)?)
+                    .ok_or(StorageUnavailable)?,
             };
-            let line = q.add(&constant(
-                &(&first_radius_squared - &second_radius_squared),
-            )?)?;
+            let line = q
+                .add(&constant(
+                    &(&first_radius_squared - &second_radius_squared),
+                )?)
+                .ok_or(StorageUnavailable)?;
             let discriminant = q
-                .scale(&(Real::from(4_i8) * &first_radius_squared))?
-                .subtract(&line.multiply(&line)?)?;
-            let radial_dot =
-                constant(&(&first_radius_squared + &second_radius_squared))?.subtract(&q)?;
-            let twice_q = q.scale(&Real::from(2_i8))?;
-            Some((
+                .scale(&(Real::from(4_i8) * &first_radius_squared))
+                .ok_or(StorageUnavailable)?
+                .subtract(&line.multiply(&line).ok_or(Unsupported)?)
+                .ok_or(StorageUnavailable)?;
+            let radial_dot = constant(&(&first_radius_squared + &second_radius_squared))?
+                .subtract(&q)
+                .ok_or(StorageUnavailable)?;
+            let twice_q = q.scale(&Real::from(2_i8)).ok_or(StorageUnavailable)?;
+            Ok((
                 first_x,
                 first_y,
                 dx,
@@ -1394,10 +1421,14 @@ impl BezierAlgebraicCuspSemicircle2 {
                 radial_dot,
                 twice_q,
             ))
-        })()
-        else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        })();
+        let (first_center_x, first_center_y, dx, dy, q, line, discriminant, radial_dot, twice_q) =
+            match system {
+                Ok(system) => system,
+                Err(reason) => {
+                    return Ok(classification_after_work(Classification::Uncertain(reason)));
+                }
+            };
         let q_value = decided!(represented_dense_value_refined(&q, &sources), Ok);
         let q_sign = decided!(represented_policy_sign(&q_value, &CurveContext::STRICT), Ok);
         match q_sign {
@@ -1435,8 +1466,10 @@ impl BezierAlgebraicCuspSemicircle2 {
         };
         let radial_dot_value = decided!(represented_dense_value_refined(&radial_dot, &sources), Ok);
         let turn_product = self.turn_sign() * other.turn_sign();
-        let zero = constant(&Real::zero())
-            .expect("a represented circle-pair tensor has its zero polynomial");
+        let zero = match constant(&Real::zero()) {
+            Ok(zero) => zero,
+            Err(reason) => return Ok(Classification::Uncertain(reason)),
+        };
         let authored_tangent = if branches == [0] {
             if let Some(relation) = structural_center_relation {
                 let center_line =
@@ -1470,8 +1503,8 @@ impl BezierAlgebraicCuspSemicircle2 {
             }
             None => (None, None),
         };
-        let mut contacts = Vec::with_capacity(branches.len());
-        let mut represented_contacts = Vec::with_capacity(branches.len());
+        let mut contacts = decided!(crate::storage::workspace(branches.len()), Ok);
+        let mut represented_contacts = decided!(crate::storage::workspace(branches.len()), Ok);
         for &branch in branches {
             let radical = square_root_algebraic_root_representation(&discriminant_value, branch);
             let signed_radical = match radical.status {
@@ -3171,5 +3204,59 @@ fn represented_frame_translation_stops() {
     assert_eq!(
         BezierAlgebraicCuspSemicircle2::represented_certified_frame_translation(&first, &first),
         Classification::Decided(Some([Real::zero(), Real::zero()]))
+    );
+}
+
+/// Refuse each rank-seven row in two rotated or reflected center maps.
+/// The shared x and y come first, then four radial axes and a singleton
+/// output. Row-major order puts the y coefficient before the x coefficient.
+#[test]
+fn represented_common_frame_storage_and_retry() {
+    use crate::bezier_offset::k06_selected_field_bench::refuse_seven_word_row;
+    let transforms = [
+        [0, -1, 1, 0, 3, -4].map(Real::from),
+        [1, 0, 0, -1, -2, 5].map(Real::from),
+    ];
+    let build = || represented_common_frame_tensors(&transforms);
+    // Two base shapes, seven shape or stride rows per affine coordinate
+    // (two scales, two padded sums and a constant), then four radials.
+    for skip in 0..(2 + 4 * 7 + 4) {
+        assert_eq!(
+            refuse_seven_word_row(skip, build),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+    }
+    crate::test_support::after_denial(|| {
+        assert_eq!(
+            build(),
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        );
+    });
+    let (centers, radials) = crate::test_support::decided(build());
+    for (tensor, expected) in
+        centers
+            .iter()
+            .zip([[3, -1, 0, 0], [-4, 0, 1, 0], [-2, 0, 1, 0], [5, -1, 0, 0]])
+    {
+        assert_eq!(tensor.dimensions(), &[2, 2, 1, 1, 1, 1, 1]);
+        assert_eq!(tensor.coefficients(), expected.map(Real::from));
+    }
+    for (index, tensor) in radials.iter().enumerate() {
+        let mut shape = [1; 7];
+        shape[index + 2] = 2;
+        assert_eq!(tensor.dimensions(), shape);
+        assert_eq!(tensor.coefficients(), &[Real::zero(), Real::one()]);
+    }
+    let zero = || represented_pair_constant(7, &Real::zero());
+    assert_eq!(
+        refuse_seven_word_row(0, zero),
+        Err(UncertaintyReason::StorageUnavailable)
+    );
+    let tensor = zero().unwrap();
+    assert_eq!(tensor.dimensions(), &[1; 7]);
+    assert_eq!(tensor.coefficients(), &[Real::zero()]);
+    assert_eq!(
+        represented_pair_constant(0, &Real::one()),
+        Err(UncertaintyReason::Unsupported)
     );
 }

@@ -14,6 +14,45 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Circle frame storage (23 December 2026)
+
+Keep the [checked tensor rows](rustdoc-audit.md#circle-frame-storage-23-december-2026)
+for recoverable allocation failure. Compared with `fd7aad83c` on
+x86-64 Linux. Release probes cover three scales, two sums or
+differences and the two extracted shared frame constructions. All 14
+certified results and dispatch snapshots agreed across STRICT and
+APPROXIMATE_512. Retained bytes matched in all 42 heap comparisons.
+The padded difference removed one allocation and 56 requested
+bytes. Each pair of center maps removed eight allocations and 448
+requested bytes. Peak live bytes fell by 56 in each of those three
+cases. The other four heap profiles matched.
+
+The first implementation added 32 to 112 stack bytes to standalone
+operations. Copying the shape once before the branches and preserving
+its already validated coefficient count put their peaks 16 to 48
+bytes below the parent. Both frame peaks fell from 10,380 to 10,204
+bytes on 2 MiB threads. The direct development executable grew by
+2,904 text bytes, 96 data bytes and 1,088 zero-initialized bytes.
+
+Timing includes construction and checks of the exact tensor outputs
+on one CPU. Each entry gives the mean of the two policy medians in
+ns per call, 100 calls per batch, alternating revisions. The first
+nine pairs and the next 50 overlapped other builds.
+
+| Operation | Parent | Current | Repeat parent | Repeat current |
+| --- | ---: | ---: | ---: | ---: |
+| Unit scale | 178 | 183 | 178 | 182 |
+| Zero scale | 188 | 193 | 245 | 249 |
+| Negative scale | 190 | 189 | 208 | 208 |
+| Equal-shape sum | 242 | 243 | 277 | 267 |
+| Padded difference | 671 | 674 | 693 | 697 |
+| Rotation and reflection | 8,033 | 7,833 | 7,934 | 7,782 |
+| Scaled maps | 7,858 | 7,622 | 7,839 | 7,599 |
+
+Revisit the small zero and unit scale and padded difference costs
+at the next release. These are tensor measurements. They establish
+neither the cost of a complete intersection nor shipped sizes.
+
 ### Frame relation proofs (23 December 2026)
 
 Keep the [classified relation and order queries](rustdoc-audit.md#frame-relation-proofs-23-december-2026)

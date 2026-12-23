@@ -2,6 +2,8 @@
 
 ## [0.4.0] - Unreleased
 
+- Represented circle intersections report refused shared frame
+  tensors, constant tensors and contact lists as storage failures.
 - Semicircle frame matching, translation and chord coordinate order
   now propagate work and storage refusals from selected-root proofs
   before trying another support, axis or solver. A refusal on either
