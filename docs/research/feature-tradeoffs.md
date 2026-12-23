@@ -14,6 +14,24 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Sturm proof storage (23 December 2026)
+
+Keep [fallible Sturm proof storage](rustdoc-audit.md#sturm-proof-storage-23-december-2026).
+It lets sweep and parameter callers distinguish a refused row from
+an unresolved sign. The integer chain emits completed rows as it
+goes. Successive Taylor derivatives reuse the first derivative row.
+
+Against `ab8ca5016`, the degree-12 product with roots 1 through 12
+needed 1,160 allocations requesting 44,864 bytes on a warmed count,
+down from 1,265 and 48,608. Peak additional requested heap stayed
+at 20,120 bytes. The direct release probe's text fell from 3,487,726
+to 3,481,174 bytes. These are development probes. No shipped size
+or time guarantee follows. Timings mixed during concurrent builds.
+Under lighter load all six sampled degrees took less time.
+Recheck field-heavy and clustered workloads when extending refusal
+reporting into isolation and selection. Scalar allocations, shared
+owners and total work remain outside this change.
+
 ### Bernstein output storage (23 December 2026)
 
 Keep the [shared scalar expansion and checked spatial callers](rustdoc-audit.md#bernstein-output-storage-23-december-2026).

@@ -2168,24 +2168,45 @@ impl Rational {
     /// Temporary integers and the vector allocate without a total-work, memory or
     /// cancellation budget; avoiding Rational wrappers does not make this allocation-free.
     pub fn primitive_bigint_ratio(values: &[&Self]) -> Vec<BigInt> {
+        let mut output = Vec::with_capacity(values.len());
+        Self::fill_primitive_ratio(values, &mut output);
+        output
+    }
+
+    /// Replace a reusable row with the signed primitive integers of
+    /// [`Self::primitive_bigint_ratio`]. An empty input clears the row.
+    ///
+    /// Failure to reserve the output slots leaves the previous row intact.
+    /// Individual magnitudes and the arithmetic to remove denominators and
+    /// content can still allocate without a fallible storage or work budget.
+    pub fn write_primitive_bigint_ratio(
+        values: &[&Self],
+        output: &mut Vec<BigInt>,
+    ) -> Result<(), std::collections::TryReserveError> {
+        output.try_reserve_exact(values.len().saturating_sub(output.len()))?;
+        output.clear();
+        Self::fill_primitive_ratio(values, output);
+        Ok(())
+    }
+
+    /// Fill an empty, preallocated row under one positive scale, then
+    /// divide out its common magnitude without changing any sign.
+    fn fill_primitive_ratio(values: &[&Self], integers: &mut Vec<BigInt>) {
         if values.is_empty() {
-            return Vec::new();
+            return;
         }
         let common_denominator = Self::common_denominator(values);
         crate::trace_dispatch!("rational", "common-scale", "primitive-bigint-ratio");
-        let mut integers = values
-            .iter()
-            .map(|value| {
-                if value.sign == NoSign {
-                    return BigInt::ZERO;
-                }
-                let scale = &common_denominator / &value.denominator;
-                BigInt::from_biguint(value.sign, &value.numerator * scale)
-            })
-            .collect::<Vec<_>>();
+        integers.extend(values.iter().map(|value| {
+            if value.sign == NoSign {
+                return BigInt::ZERO;
+            }
+            let scale = &common_denominator / &value.denominator;
+            BigInt::from_biguint(value.sign, &value.numerator * scale)
+        }));
 
         let mut content = BigUint::ZERO;
-        for value in &integers {
+        for value in integers.iter() {
             if value.is_zero() {
                 continue;
             }
@@ -2195,19 +2216,18 @@ impl Rational {
                 Self::gcd_magnitudes_with_mixed_width_fast_path(&content, value.magnitude())
             };
             if content.is_one() {
-                return integers;
+                return;
             }
         }
         if content.is_zero() || content.is_one() {
-            return integers;
+            return;
         }
         let content = BigInt::from_biguint(Plus, content);
-        for value in &mut integers {
+        for value in integers {
             if !value.is_zero() {
                 *value /= &content;
             }
         }
-        integers
     }
 
     /// Scale a nonempty fixed tuple by the LCM of its stored denominators.

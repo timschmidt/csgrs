@@ -260,13 +260,13 @@ fn monotone_progress_certificate(
         }
     }
     if allow_stationary {
-        return hypersolve::certify_univariate_polynomial_nonnegative(
+        return hypersolve::root_isolation::prove_univariate_nonnegativity(
             &power,
             &Real::zero(),
             &Real::one(),
             crate::STRICT_PREDICATES,
         )
-        .ok_or_else(unresolved_polynomial_sign);
+        .map_err(polynomial_proof_error);
     }
     no_unit_interval_roots(&power)
 }
@@ -326,8 +326,8 @@ fn bernstein_product_coefficient(
 /// positive in the open interval. A negative interior control calls
 /// for an exact discriminant or root count, including repeated roots.
 /// Return `None` for a collapse or reversal. Unresolved arithmetic
-/// remains an error. A refused power series reports exhaustion before
-/// root counting. Basis conversion costs quadratic scalar work.
+/// remains an error. Refusing the power series or a Sturm row reports
+/// exhaustion. Basis conversion costs quadratic scalar work.
 /// The Sturm chain can grow with degree and coefficient size and is
 /// outside the refinement and promotion counters.
 pub(crate) fn polynomial_sweep_area_integral(
@@ -404,8 +404,12 @@ fn positive_between_ends(a: &Real, mixed: &Real, c: &Real) -> GeometryResult<boo
     ))? == Ordering::Less)
 }
 
-/// Preserve an inconclusive polynomial proof when the solver provides no stage detail.
-fn unresolved_polynomial_sign() -> GeometryError {
+/// Sweep callers supply a nonempty row and ordered unit bounds.
+/// Preserve a refused solver buffer separately from an inconclusive sign.
+fn polynomial_proof_error(error: hypersolve::root_isolation::SturmError) -> GeometryError {
+    if error == hypersolve::root_isolation::SturmError::StorageUnavailable {
+        return GeometryError::Numeric(hyperreal::Problem::Exhausted);
+    }
     GeometryError::PredicateUnresolved {
         needed: hyperlimit::RefinementNeed::RealRefinement,
         stage: hyperlimit::Escalation::Undecided,
@@ -416,11 +420,12 @@ fn unresolved_polynomial_sign() -> GeometryError {
 /// Both callers already proved positive endpoints, so an empty count
 /// certifies strict positivity throughout the closed interval.
 fn no_unit_interval_roots(power: &[Real]) -> GeometryResult<bool> {
-    let sturm = hypersolve::UnivariateSturmSequence::new(power, crate::STRICT_PREDICATES)
-        .ok_or_else(unresolved_polynomial_sign)?;
+    let sturm =
+        hypersolve::UnivariateSturmSequence::from_coefficients(power, crate::STRICT_PREDICATES)
+            .map_err(polynomial_proof_error)?;
     Ok(sturm
-        .count_distinct_roots(&Real::zero(), &Real::one(), crate::STRICT_PREDICATES)
-        .ok_or_else(unresolved_polynomial_sign)?
+        .root_count(&Real::zero(), &Real::one(), crate::STRICT_PREDICATES)
+        .map_err(polynomial_proof_error)?
         == 0)
 }
 
@@ -457,4 +462,23 @@ fn sweep_area_power_storage_retry() {
             Some((Real::from((n - 1) * (n + 3)) / Real::from(3)).unwrap())
         );
     }
+}
+
+/// A refused polynomial table must reach the geometry layer as exhaustion,
+/// while an inconclusive sign still requests predicate refinement.
+#[cfg(test)]
+#[test]
+fn sturm_storage_is_distinct_from_unresolved_progress() {
+    use hypersolve::root_isolation::SturmError;
+    assert!(matches!(
+        polynomial_proof_error(SturmError::StorageUnavailable),
+        GeometryError::Numeric(hyperreal::Problem::Exhausted)
+    ));
+    assert!(matches!(
+        polynomial_proof_error(SturmError::Undecided),
+        GeometryError::PredicateUnresolved {
+            needed: hyperlimit::RefinementNeed::RealRefinement,
+            stage: hyperlimit::Escalation::Undecided,
+        }
+    ));
 }

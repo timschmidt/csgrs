@@ -4804,18 +4804,31 @@ fn reconstruct_rational_root(
     Ok(Classification::Decided(None))
 }
 
-/// Builds the root-count sequence under the supplied predicate policy. A declined
-/// construction becomes a sign uncertainty unless the work scope was denied.
+/// Preserve a refused solver row before the enclosing work scope is checked.
+/// The parameter caller supplies a nonzero row and has no interval to order.
+fn sturm_evidence<T>(
+    result: Result<T, hypersolve::root_isolation::SturmError>,
+) -> Classification<T> {
+    match result {
+        Ok(evidence) => Classification::Decided(evidence),
+        Err(hypersolve::root_isolation::SturmError::StorageUnavailable) => {
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        }
+        Err(_) => Classification::Uncertain(UncertaintyReason::RealSign),
+    }
+}
+
+/// Build a shared root-count chain under the current work and predicate policies.
 fn sturm_sequence(
     coefficients: &[Real],
     policy: &CurveContext,
 ) -> CurveResult<Classification<UnivariateSturmSequence>> {
-    Ok(crate::policy::classify_with_work(
-        || match UnivariateSturmSequence::new(coefficients, policy.predicate_policy()) {
-            Some(sequence) => Classification::Decided(sequence),
-            None => Classification::Uncertain(UncertaintyReason::RealSign),
-        },
-    ))
+    Ok(crate::policy::classify_with_work(|| {
+        sturm_evidence(UnivariateSturmSequence::from_coefficients(
+            coefficients,
+            policy.predicate_policy(),
+        ))
+    }))
 }
 
 /// Requires a non-root endpoint before returning its Sturm variation count.
@@ -4837,7 +4850,7 @@ fn sign_variations_at(
 }
 
 /// Classifies the endpoint as a root or a non-root carrying its sign variation
-/// count. A declined point classification propagates as sign uncertainty.
+/// count. Preserve storage refusal separately from sign uncertainty.
 /// Check work even when the sequence was retained by an earlier query.
 fn sturm_point_evidence(
     sequence: &UnivariateSturmSequence,
@@ -4845,10 +4858,7 @@ fn sturm_point_evidence(
     policy: &CurveContext,
 ) -> CurveResult<Classification<SturmPointEvidence>> {
     Ok(crate::policy::classify_with_work(|| {
-        match sequence.classify_point(parameter, policy.predicate_policy()) {
-            Some(evidence) => Classification::Decided(evidence),
-            None => Classification::Uncertain(UncertaintyReason::RealSign),
-        }
+        sturm_evidence(sequence.evaluate_at(parameter, policy.predicate_policy()))
     }))
 }
 
@@ -6554,6 +6564,21 @@ mod conversion_tests {
         };
         assert_eq!(root.polynomial(), &source);
         assert_eq!(source.root_count_in_interval(root.interval()).unwrap(), 1);
+    }
+
+    /// Keep the solver's storage diagnostic when projecting an incomplete
+    /// parameter proof. Only an unresolved sign requests scalar refinement.
+    #[test]
+    fn sturm_storage_is_distinct_from_sign_uncertainty() {
+        use hypersolve::root_isolation::SturmError;
+        assert_eq!(
+            sturm_evidence::<usize>(Err(SturmError::StorageUnavailable)),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        assert_eq!(
+            sturm_evidence::<usize>(Err(SturmError::Undecided)),
+            Classification::Uncertain(UncertaintyReason::RealSign)
+        );
     }
 
     /// A denied Sturm query cannot count a rational root even when both

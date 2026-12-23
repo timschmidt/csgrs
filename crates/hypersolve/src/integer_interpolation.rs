@@ -10,6 +10,8 @@ mod bivariate;
 /// Supply positively scaled subresultant rows until the fiber callback stops.
 pub(crate) use bivariate::rational_fiber_subresultants;
 
+use std::collections::TryReserveError;
+
 use hyperreal::{Rational, Real};
 use num::{BigInt, Integer, One, Signed, Zero};
 
@@ -47,7 +49,7 @@ pub(crate) fn primitive_integer_polynomial_gcd(left: &[Real], right: &[Real]) ->
         );
     }
     while !is_zero_integer_polynomial(&right) {
-        let remainder = primitive_pseudo_remainder(&left, &right)?;
+        let remainder = primitive_pseudo_remainder(left, &right);
         left = right;
         right = remainder;
     }
@@ -295,24 +297,75 @@ pub(crate) fn rational_polynomial_inverse_modulo(
     None
 }
 
-/// Builds the sign-preserving primitive integer Sturm chain for an exact
-/// rational polynomial. Every member differs from the ordinary field chain by
-/// one positive rational scale.
-pub(crate) fn primitive_integer_sturm_sequence(coefficients: &[Real]) -> Option<Vec<Vec<Real>>> {
-    let first = primitive_integer_coefficients(coefficients)?;
-    let derivative = primitive_integer_content_part(
+/// Reserve a complete coefficient row or table before writing any entries.
+/// The caller remains responsible for allocations inside individual scalars.
+pub(crate) fn reserved_row<T>(length: usize) -> Result<Vec<T>, TryReserveError> {
+    let mut row = Vec::new();
+    row.try_reserve_exact(length)?;
+    Ok(row)
+}
+
+/// Clear a rational row under one positive scale without trimming its degree.
+/// Only a nonrational representation permits a field fallback. Refusing the
+/// reference table or the integer output is a separate failure.
+fn rational_integer_row(coefficients: &[Real]) -> Result<Option<Vec<BigInt>>, TryReserveError> {
+    let mut values = reserved_row(coefficients.len())?;
+    for coefficient in coefficients {
+        let Some(value) = coefficient.exact_rational_ref() else {
+            return Ok(None);
+        };
+        values.push(value);
+    }
+    let mut row = Vec::new();
+    Rational::write_primitive_bigint_ratio(&values, &mut row)?;
+    Ok(Some(row))
+}
+
+/// Move one signed integer row into exact scalar slots, preserving ascending order.
+fn real_row(row: Vec<BigInt>) -> Result<Vec<Real>, TryReserveError> {
+    let mut output = reserved_row(row.len())?;
+    output.extend(row.into_iter().map(Rational::from_bigint).map(Real::from));
+    Ok(output)
+}
+
+/// Normalize a field-chain member only when all coefficients have stored
+/// rational parts. Preserve storage refusal through both conversions.
+pub(crate) fn sturm_primitive_row(
+    coefficients: &[Real],
+) -> Result<Option<Vec<Real>>, TryReserveError> {
+    rational_integer_row(coefficients)?
+        .map(real_row)
+        .transpose()
+}
+
+/// Build the sign-preserving integer Sturm chain for a nonempty row.
+/// Only a coefficient outside the stored rational representation returns
+/// `Ok(None)`. A constant has one row and needs no derivative.
+pub(crate) fn primitive_integer_sturm_sequence(
+    coefficients: &[Real],
+) -> Result<Option<Vec<Vec<Real>>>, TryReserveError> {
+    let Some(first) = rational_integer_row(coefficients)? else {
+        return Ok(None);
+    };
+    let first = trim_integer_polynomial(first);
+    if first.len() == 1 {
+        let mut sequence = reserved_row(1)?;
+        sequence.push(real_row(first)?);
+        return Ok(Some(sequence));
+    }
+    let mut derivative = reserved_row(first.len() - 1)?;
+    derivative.extend(
         first
             .iter()
             .enumerate()
             .skip(1)
-            .map(|(degree, coefficient)| coefficient * BigInt::from(degree))
-            .collect(),
+            .map(|(degree, coefficient)| coefficient * BigInt::from(degree)),
     );
-    primitive_integer_signed_sequence(first, derivative)
+    primitive_integer_signed_sequence(first, primitive_integer_content_part(derivative)).map(Some)
 }
 
 /// The same positive-scale remainder chain for an arbitrary rational pair.
-/// Used by the Sturm-Tarski sign query as well as ordinary root counting.
+/// The Sturm-Tarski query declines nonrational inputs or unavailable chain storage.
 pub(crate) fn primitive_integer_signed_remainder_sequence(
     first: &[Real],
     second: &[Real],
@@ -321,46 +374,37 @@ pub(crate) fn primitive_integer_signed_remainder_sequence(
         primitive_integer_coefficients(first)?,
         primitive_integer_coefficients(second)?,
     )
+    .ok()
 }
 
-/// Start with the primitive first polynomial and append the nonzero second one. Successive rows
-/// are the negatives of sign-preserving pseudo-remainders. Stop at a constant or before a zero
-/// remainder.
+/// Keep the two rows needed for the next reduction, moving older rows
+/// into the output. A constant divisor or an exact division ends the chain.
+/// Every nonzero pseudo-remainder is negated before the next reduction.
 fn primitive_integer_signed_sequence(
-    first: Vec<BigInt>,
-    second: Vec<BigInt>,
-) -> Option<Vec<Vec<Real>>> {
-    let mut sequence = vec![first];
-    if !is_zero_integer_polynomial(&second) {
-        sequence.push(second);
-    }
-    while sequence.len() >= 2 {
-        let previous = sequence[sequence.len() - 2].clone();
-        let divisor = &sequence[sequence.len() - 1];
-        if divisor.len() == 1 {
+    mut first: Vec<BigInt>,
+    mut second: Vec<BigInt>,
+) -> Result<Vec<Vec<Real>>, TryReserveError> {
+    let mut sequence = Vec::new();
+    while !is_zero_integer_polynomial(&second) {
+        sequence.try_reserve(1)?;
+        if second.len() == 1 {
+            sequence.push(real_row(first)?);
+            first = second;
             break;
         }
-        let mut remainder = primitive_pseudo_remainder(&previous, divisor)?;
-        if is_zero_integer_polynomial(&remainder) {
-            break;
-        }
+        let mut dividend = reserved_row(first.len())?;
+        dividend.extend_from_slice(&first);
+        sequence.push(real_row(first)?);
+        let mut remainder = primitive_pseudo_remainder(dividend, &second);
         for coefficient in &mut remainder {
             *coefficient = -std::mem::take(coefficient);
         }
-        sequence.push(remainder);
+        first = second;
+        second = remainder;
     }
-    Some(
-        sequence
-            .into_iter()
-            .map(|polynomial| {
-                polynomial
-                    .into_iter()
-                    .map(Rational::from_bigint)
-                    .map(Real::from)
-                    .collect()
-            })
-            .collect(),
-    )
+    sequence.try_reserve(1)?;
+    sequence.push(real_row(first)?);
+    Ok(sequence)
 }
 
 /// Run Euclidean division in the prime field and scale the last nonzero row to monic. The integer
@@ -888,13 +932,10 @@ fn primitive_integer_coefficients(polynomial: &[Real]) -> Option<Vec<BigInt>> {
 /// Eliminate leading terms using their integer GCD, then undo the sign of all leading multipliers.
 /// The returned primitive row is a positive multiple of the rational remainder unless it is zero.
 /// Requires a trimmed nonzero divisor.
-fn primitive_pseudo_remainder(dividend: &[BigInt], divisor: &[BigInt]) -> Option<Vec<BigInt>> {
-    if is_zero_integer_polynomial(divisor) {
-        return None;
-    }
+fn primitive_pseudo_remainder(mut remainder: Vec<BigInt>, divisor: &[BigInt]) -> Vec<BigInt> {
+    debug_assert!(!is_zero_integer_polynomial(divisor));
     let divisor_degree = divisor.len() - 1;
     let divisor_leading = divisor[divisor_degree].clone();
-    let mut remainder = dividend.to_vec();
     let mut steps = 0_usize;
     while !is_zero_integer_polynomial(&remainder) && remainder.len() > divisor_degree {
         let remainder_degree = remainder.len() - 1;
@@ -926,7 +967,7 @@ fn primitive_pseudo_remainder(dividend: &[BigInt], divisor: &[BigInt]) -> Option
             *coefficient = -std::mem::take(coefficient);
         }
     }
-    Some(primitive_integer_content_part(remainder))
+    primitive_integer_content_part(remainder)
 }
 
 /// Remove zeros above the degree and use a single zero coefficient for the zero polynomial.

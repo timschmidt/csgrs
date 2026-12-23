@@ -57661,6 +57661,119 @@ Local evidence branch `rustdoc-bernstein-output-storage-20261223` at
 `eda7d447159f5536ac849e816fe13b809073fe77` retains `docs/evidence/2026-12-23-bernstein-output-storage`
 (253 files, 995,561 bytes, digest `9cd0d7dbca7b362d51ed4b482c4394c60e97ac8ecffa768d19f4752e0368c46d`).
 
+## Sturm proof storage (23 December 2026)
+
+**Scope.** P4–P6, P10, P14, P17–P20 and P35–P37, admission §7.
+Reviewed the primitive signed integer ratio in
+`crates/hyperreal/src/rational/arithmetic/aggregate_products.rs`,
+signed pseudo-remainders in
+`crates/hypersolve/src/integer_interpolation.rs`, chain construction,
+variation counting, Taylor signs, field division and closed-interval
+nonnegativity in `crates/hypersolve/src/root_isolation.rs`. Followed
+the diagnostics to `crates/hypercurve/src/bezier_parameter.rs` and
+`crates/hyperbrep/src/geometry/sweep_progress.rs`. Reviewed the
+allocator and fixtures in `crates/hypersolve/tests/tensor_sign_storage.rs`.
+These are selected paths.
+
+**Failure and retry.** On `ab8ca5016` refusing a 240-byte copy of
+the ascending coefficients of (4x − 1)²(4x − 3)² aborted the native
+test process. The compatibility query now returns `None`.
+`root_isolation::prove_univariate_nonnegativity` reports
+`SturmError::StorageUnavailable` for that refusal and for a refused
+split stack. Retrying the same input proves nonnegativity on [0, 1].
+The unsquared product is negative at the midpoint. Zero is
+nonnegative but has no finite count of distinct roots. Empty
+coefficients and reversed sign-query bounds have separate errors.
+
+**Proof.** For stored rational coefficients the denominator LCM and
+positive content give one positive row scale. The reusable integer
+writer reserves before clearing, preserving old output on refusal.
+Elimination compensates for the sign of the divisor's leading
+coefficient before negating the remainder. Keep only the current
+integer pair and a reduction row while producing the exact scalar
+chain. A coefficient without stored rational parts selects field
+division. A failed reservation cannot select that fallback.
+At a common zero the first nonvanishing derivative on each row
+gives its right sign. Successive derivatives overwrite lower slots
+before the next higher coefficient is needed. Left approach reverses
+odd orders. Subtracting right variations gives distinct roots in
+(lower, upper] for caller-ordered bounds. Closed-interval subdivision
+retains only cells owning multiple roots. Popping a parent frees
+one slot and a second child may require growth.
+
+**Consumers.** `UnivariateSturmSequence::from_coefficients`,
+`evaluate_at` and `root_count` retain errors. Existing optional
+entry points project failure to `None`. Bézier parameter construction
+and evaluation preserve `UncertaintyReason::StorageUnavailable`
+through the work scope. A failed build cannot populate the shared
+chain. Sweep progress and area checks report numeric exhaustion
+for unavailable solver storage. Undecided signs still request
+refinement. Straight progress may have stationary endpoints.
+Only strict positivity uses the endpoint precondition for root
+exclusion.
+
+**Verification.** All 714 all-feature HyperSolve library tests passed
+in release mode. Nine native integration targets passed 192 tests.
+The 18 solver doctests passed. The two storage and root evidence
+targets passed 22 tests without defaults on both native Linux and
+WASI. Checked the primitive writer's old output, signs, padding
+and reuse, the four rational row refusals for x⁶ − 1, a field row
+for √2 − 3x + x² and both evaluation and counting for x²(x − 1)².
+The latter needs Taylor signs at both ends. The allocator test
+measures the stack's amortized capacity independently because a
+single entry has the same layout as a scalar allocation on this host.
+
+Focused Hyperreal and Hypercurve runs passed 16 and 97 tests.
+HyperBREP passed 757 native unit tests in debug and release and
+739 release integration tests across 87 targets. Workspace formatting and focused Clippy passed
+with warnings denied. A final correction to one private sweep
+comment was followed by fresh debug, Clippy, formatting, Rustdoc
+and inventory checks. Release and measurement sources differ
+from the final patch only on that comment. The owner waived full
+workflow checks.
+
+**Measurements.** Under STRICT and APPROXIMATE_512 the split,
+field and common-root probes reproduced the parent dispatch counts.
+For products with simple integer roots 1 through n, n = 1, 2, 3,
+4, 8 and 12, both builds certified n − 1 roots in (1, n] with
+matching traces. All six warmed counts requested fewer allocations.
+At n = 12 the third measured call used 44,864 cumulative requested
+bytes versus 48,608, with the same additional peak of 20,120 bytes.
+Over 24 alternating pairs during builds the sums of policy medians
+ranged from 3.6 percent lower to 14.1 percent higher. Two lighter-load
+48-pair repeats ranged from 3.6 to 10.1 and 3.8 to 10.5 percent
+lower. This does not establish a general speedup. Seven spatial workflows under both
+policies matched exact volume, closed edge use, serialized replay,
+certified outcomes, traces and heap measurements. All 128 kernel
+checksum records matched. No shipped artifact or whole-program
+performance conclusion is drawn.
+
+**Rustdoc.** Public and private builds of the four libraries passed
+with warnings denied, all features and no defaults. Checked links,
+fields, named declarations, bindings and rendered derived members.
+HyperSolve's linked root exports require its own checker alongside
+the inlined introductions. Matched test-only and library formats
+for Hypercurve. All sources absent from ordinary crate inventories
+were accounted for by all-feature test inventories and the separate
+Hyperreal calculator. Expanded registrations matched 1,184 Hyperreal,
+714 HyperSolve, 3,099 Hypercurve, 757 HyperBREP and 12 allocator
+tests. Verified annotated companions for 425 generated Eq assertions
+without prose in hidden builds. Across the repository, 99,753 of
+101,513 parsed declarations had literal docs, including all 1,248
+block-local items. Reconciled 1,757 module links to 1,451 files
+with inner docs and three README inclusions. This inventory gives
+no additional line-by-line review credit.
+
+**Limits.** Scalar expression, magnitude and cache allocation remain
+outside the row contract. Bisection has no total-work budget.
+The legacy optional queries, other selection paths and shared
+ownership still need separate review. No universal completion or
+allocation guarantee follows.
+
+Local evidence branch `rustdoc-sturm-proof-storage-20261223` at
+`8d310b07c74f928217c6a23b3f2ddcc77e81331e` retains `docs/evidence/2026-12-23-sturm-proof-storage`
+(280 files, 1,214,586 bytes, digest `2349b690d08262678234643e37412e1271712c0c2e73991a104646b7ecc9b945`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -57668,11 +57781,13 @@ Check private and generated bindings separately from the named item
 inventory.
 Review the extra scalar allocations during mixed face partition.
 Review shared plane ownership and reconstruction of prism profiles.
-Follow `UnivariateSturmSequence::new` through integer and field
-chains and `certify_univariate_polynomial_nonnegative` through its
-polynomial copy and subdivision stack. Preserve the distinction
-between a refused reservation and an unresolved sign. Check the
-allocating polynomial, rational and spline substitution reports,
+Follow the remaining optional Sturm proofs in root refinement,
+closed interval exclusion, curve resultants and selected fibers.
+Check scalar evaluation scratch space, Sturm-Tarski normalization,
+retained chain owners and selection tables. Distinguish a refused
+row from an undecided sign before an alternative proof or a
+negative cache entry. Check the allocating polynomial, rational
+and spline substitution reports,
 including retained controls and the B-spline basis recurrence.
 Check the two revolution area parameter lists. Check the remaining
 owned surface and curve exports, planar image reconstruction and

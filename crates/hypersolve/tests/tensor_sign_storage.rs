@@ -1,4 +1,4 @@
-//! Exercise tensor queries, scalar basis conversion and selected polynomial arithmetic with unavailable storage.
+//! Exercise tensor queries, Sturm proofs, scalar basis conversion and selected polynomial arithmetic with unavailable storage.
 
 /// Selected √2 and a deferring one-root authority with a hook at the fallback boundary.
 #[path = "support/represented_roots.rs"]
@@ -9,10 +9,14 @@ use std::cell::Cell;
 
 use hyperreal::{Real, RealSign};
 use hypersolve::classification::{Classification, UncertaintyReason};
+use hypersolve::root_isolation::{SturmError, prove_univariate_nonnegativity};
+use hypersolve::{PredicatePolicy, UnivariateSturmPoint, UnivariateSturmSequence};
 use hypersolve::{dense_polynomial_tuple_sign, dense_polynomial_tuple_sign_owned};
 use support::{Context, ints, on_axis, sqrt2};
 
 thread_local! {
+    /// Reject one matching row even if scalar arithmetic requests unrelated layouts first.
+    static ROW: Cell<Option<Layout>> = const { Cell::new(None) };
     /// Smallest unavailable single allocation while evaluating a previously built polynomial.
     static SIZE_LIMIT: Cell<Option<usize>> = const { Cell::new(None) };
     /// Size and ordinal of the checked reservation to refuse on this test thread.
@@ -45,6 +49,15 @@ unsafe impl GlobalAlloc for TensorAllocator {
             })
             .unwrap_or(false);
         if refuse
+            || ROW
+                .try_with(|slot| {
+                    if slot.get() != Some(layout) {
+                        return false;
+                    }
+                    slot.set(None);
+                    true
+                })
+                .unwrap_or(false)
             || SIZE_LIMIT
                 .try_with(|limit| limit.get().is_some_and(|n| layout.size() >= n))
                 .unwrap_or(false)
@@ -374,6 +387,195 @@ fn bernstein_output_retries_without_a_second_buffer() {
             );
             assert_eq!(trace.path_count("real", "div", "same-class"), divisions);
             assert_eq!(output, expected);
+        }
+    }
+}
+
+/// Withhold the first allocation with this exact layout only during the proof.
+fn refuse_row<T, R>(length: usize, prove: impl FnOnce() -> R) -> R {
+    ROW.set(Some(Layout::array::<T>(length).unwrap()));
+    let result = prove();
+    assert_eq!(ROW.take(), None, "proof did not request the expected row");
+    result
+}
+
+/// (4x−1)²(4x−3)² needs a split despite its positive midpoint.
+/// Refuse the original copy and then the work stack. Neither failure
+/// certifies the interval or makes a later retry undecidable.
+#[test]
+fn sturm_storage_retry() {
+    let polynomial = ints(&[9, -96, 352, -512, 256]);
+    let (lower, upper) = (Real::zero(), Real::one());
+    let policy = PredicatePolicy::STRICT;
+    let prove = || prove_univariate_nonnegativity(&polynomial, &lower, &upper, policy);
+    SIZE_LIMIT.set(Some(size_of_val(polynomial.as_slice())));
+    let legacy =
+        hypersolve::certify_univariate_polynomial_nonnegative(&polynomial, &lower, &upper, policy);
+    SIZE_LIMIT.set(None);
+    assert_eq!(legacy, None);
+    assert_eq!(
+        refuse_row::<Real, _>(5, prove),
+        Err(SturmError::StorageUnavailable)
+    );
+    let mut stack = Vec::<(Real, Real, usize)>::new();
+    stack.try_reserve(1).unwrap();
+    assert_eq!(
+        refuse_row::<(Real, Real, usize), _>(stack.capacity(), prove),
+        Err(SturmError::StorageUnavailable)
+    );
+    assert_eq!(prove(), Ok(true));
+    assert_eq!(
+        prove_univariate_nonnegativity(&ints(&[3, -16, 16]), &lower, &upper, policy),
+        Ok(false)
+    );
+    assert_eq!(
+        prove_univariate_nonnegativity(&polynomial, &upper, &lower, policy),
+        Err(SturmError::ReversedInterval)
+    );
+    assert_eq!(
+        prove_univariate_nonnegativity(&[Real::zero()], &lower, &upper, policy),
+        Ok(true)
+    );
+}
+
+/// A refused reference, integer, derivative or published row for x⁶−1
+/// must stop integer construction. A field retry would incorrectly succeed.
+#[test]
+fn sturm_integer_refusal_stops_before_field_fallback() {
+    let polynomial = ints(&[-1, 0, 0, 0, 0, 0, 1]);
+    let policy = PredicatePolicy::STRICT;
+    let build = || UnivariateSturmSequence::from_coefficients(&polynomial, policy);
+    for result in [
+        refuse_row::<&hyperreal::Rational, _>(7, build),
+        refuse_row::<num::BigInt, _>(7, build),
+        refuse_row::<num::BigInt, _>(6, build),
+        refuse_row::<Real, _>(7, build),
+    ] {
+        assert_eq!(result, Err(SturmError::StorageUnavailable));
+    }
+    assert_eq!(
+        build()
+            .unwrap()
+            .root_count(&Real::from(-1), &Real::one(), policy),
+        Ok(1)
+    );
+    assert_eq!(
+        UnivariateSturmSequence::from_coefficients(&[], policy),
+        Err(SturmError::EmptyPolynomial)
+    );
+    assert_eq!(
+        UnivariateSturmSequence::from_coefficients(&[Real::zero()], policy),
+        Err(SturmError::ZeroPolynomial)
+    );
+}
+
+/// √2−3x+x² decreases strictly from positive to negative on [0,1].
+/// A refused field row is distinct from uncertainty about the radical.
+#[test]
+fn sturm_field_and_taylor_rows_retry() {
+    let policy = PredicatePolicy::STRICT;
+    let (lower, upper) = (Real::zero(), Real::one());
+    let polynomial = [Real::from(2).sqrt().unwrap(), Real::from(-3), Real::one()];
+    let build = || UnivariateSturmSequence::from_coefficients(&polynomial, policy);
+    assert_eq!(
+        refuse_row::<Real, _>(3, build),
+        Err(SturmError::StorageUnavailable)
+    );
+    assert_eq!(build().unwrap().root_count(&lower, &upper, policy), Ok(1));
+
+    // x²(x−1)² has common zeros of the whole chain at both ends.
+    let repeated =
+        UnivariateSturmSequence::from_coefficients(&ints(&[0, 0, 1, -2, 1]), policy).unwrap();
+    let point = || repeated.evaluate_at(&lower, policy);
+    let count = || repeated.root_count(&lower, &upper, policy);
+    assert_eq!(
+        refuse_row::<Real, _>(4, point),
+        Err(SturmError::StorageUnavailable)
+    );
+    assert_eq!(
+        refuse_row::<Real, _>(4, count),
+        Err(SturmError::StorageUnavailable)
+    );
+    assert_eq!(point(), Ok(UnivariateSturmPoint::Root));
+    assert_eq!(count(), Ok(1));
+}
+
+/// Clearing denominators leaves the previous signed row intact on failure
+/// and preserves zero slots and sign orientation after retry and reuse.
+#[test]
+fn primitive_integer_output_storage_retry() {
+    use hyperreal::Rational;
+    use num::BigInt;
+    let a = Rational::fraction(2, 3).unwrap();
+    let b = Rational::fraction(-4, 3).unwrap();
+    let zero = Rational::zero();
+    let values = [&a, &b, &zero, &a, &b, &zero, &a];
+    let mut output = vec![BigInt::from(17)];
+    assert!(
+        refuse_row::<BigInt, _>(values.len(), || Rational::write_primitive_bigint_ratio(
+            &values,
+            &mut output
+        ))
+        .is_err()
+    );
+    assert_eq!(output, [BigInt::from(17)]);
+    Rational::write_primitive_bigint_ratio(&values, &mut output).unwrap();
+    assert_eq!(output, [1, -2, 0, 1, -2, 0, 1].map(BigInt::from));
+    let pointer = output.as_ptr();
+    Rational::write_primitive_bigint_ratio(&values[1..3], &mut output).unwrap();
+    assert_eq!(output, [-1, 0].map(BigInt::from));
+    assert_eq!(output.as_ptr(), pointer);
+    Rational::write_primitive_bigint_ratio(&[], &mut output).unwrap();
+    assert!(output.is_empty());
+}
+
+/// Pin exact comparisons, integer normalization and Taylor multiplications
+/// for split, field and repeated-endpoint proofs under both policies.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn sturm_dispatch_counts() {
+    use hyperreal::dispatch_trace;
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let (lower, upper) = (Real::zero(), Real::one());
+        for (polynomial, split, comparisons, field, multiplications) in [
+            (ints(&[9, -96, 352, -512, 256]), true, 18, 0, 0),
+            (
+                vec![Real::from(2).sqrt().unwrap(), Real::from(-3), Real::one()],
+                false,
+                8,
+                6,
+                6,
+            ),
+            (ints(&[0, 0, 1, -2, 1]), false, 14, 0, 24),
+        ] {
+            dispatch_trace::reset();
+            let proved = dispatch_trace::with_recording(|| {
+                if split {
+                    prove_univariate_nonnegativity(&polynomial, &lower, &upper, policy)
+                } else {
+                    UnivariateSturmSequence::from_coefficients(&polynomial, policy)?
+                        .root_count(&lower, &upper, policy)
+                        .map(|n| n == 1)
+                }
+            });
+            let trace = dispatch_trace::take_trace();
+            assert_eq!(proved, Ok(true));
+            assert_eq!(
+                trace.path_count("rational", "common-scale", "primitive-bigint-ratio"),
+                1
+            );
+            assert_eq!(
+                trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                comparisons
+            );
+            assert_eq!(
+                trace.path_count("hyperlimit", "compare_reals", "certified-real-ordering"),
+                field
+            );
+            assert_eq!(
+                trace.path_count("real", "mul", "exact-rational"),
+                multiplications
+            );
         }
     }
 }

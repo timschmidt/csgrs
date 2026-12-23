@@ -7,7 +7,7 @@
 //! of the supplied predicate policy. Candidate replay carries its own policy and receipt.
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, TryReserveError};
 
 use hyperlimit::{PredicatePolicy, compare_reals, reciprocal_real};
 use hyperreal::{Rational as HyperRational, Real};
@@ -22,7 +22,8 @@ use crate::certification::{
 use crate::eval::EvaluationContext;
 use crate::integer_interpolation::{
     primitive_integer_polynomial, primitive_integer_polynomial_gcd,
-    primitive_integer_sturm_sequence, rational_polynomial_exact_quotient,
+    primitive_integer_sturm_sequence, rational_polynomial_exact_quotient, reserved_row,
+    sturm_primitive_row,
 };
 use crate::interval::rational_interval_product;
 use crate::model::{ConstraintKind, Problem};
@@ -105,65 +106,127 @@ pub enum UnivariateSturmPoint {
     ),
 }
 
-/// Decides whether a polynomial is nonnegative throughout a closed interval.
-///
-/// A shared exact Sturm chain separates intervals with at most one distinct
-/// root. Inward Taylor signs at their endpoints then decide every open cell,
-/// including repeated roots and stationary endpoints. Zero polynomials are
-/// nonnegative. An empty coefficient slice, invalid interval order or an
-/// unresolved exact predicate gives `None`. Only certified stages of the
-/// requested policy may establish a sign law. Bisection has no configured
-/// total-work bound. Its cost depends on degree, coefficients and root separation.
+/// Why a certified univariate sign or root-count proof could not be completed.
+/// Only explicit table reservations are fallible here. Scalar expressions,
+/// arbitrary-precision arithmetic and caches have separate storage costs.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SturmError {
+    /// Supply at least one ascending coefficient, including for zero.
+    EmptyPolynomial,
+    /// The identically zero polynomial has no finite distinct-root count.
+    ZeroPolynomial,
+    /// The supplied lower bound exceeds the upper bound.
+    ReversedInterval,
+    /// A required sign, division or variation difference could not be certified.
+    Undecided,
+    /// A coefficient row, chain table or subdivision stack could not be reserved.
+    StorageUnavailable,
+}
+
+impl std::fmt::Display for SturmError {
+    /// Report the failed proof obligation without inventing a numerical result.
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::EmptyPolynomial => "no polynomial coefficients supplied",
+            Self::ZeroPolynomial => "the zero polynomial has no finite root count",
+            Self::ReversedInterval => "the lower endpoint exceeds the upper endpoint",
+            Self::Undecided => "could not certify the polynomial proof",
+            Self::StorageUnavailable => "could not reserve storage for the polynomial proof",
+        })
+    }
+}
+
+impl std::error::Error for SturmError {}
+
+impl From<TryReserveError> for SturmError {
+    /// Decline the proof without changing arithmetic domains or publishing partial rows.
+    fn from(_: TryReserveError) -> Self {
+        Self::StorageUnavailable
+    }
+}
+
+/// Compatibility projection of [`prove_univariate_nonnegativity`].
+/// All proof failures, including unavailable storage, return `None`.
 pub fn certify_univariate_polynomial_nonnegative(
     polynomial: &[Real],
     lower: &Real,
     upper: &Real,
     policy: PredicatePolicy,
 ) -> Option<bool> {
+    prove_univariate_nonnegativity(polynomial, lower, upper, policy).ok()
+}
+
+/// Decides whether a polynomial is nonnegative throughout a closed interval.
+///
+/// A shared exact Sturm chain separates intervals with at most one distinct
+/// root. Inward Taylor signs at their endpoints then decide every open cell,
+/// including repeated roots and stationary endpoints. Zero polynomials are
+/// nonnegative. An empty coefficient slice, invalid interval order or an
+/// unresolved exact predicate returns a [`SturmError`]. Only certified stages of the
+/// requested policy may establish a sign law. Bisection has no configured
+/// total-work bound. Its cost depends on degree, coefficients and root separation.
+pub fn prove_univariate_nonnegativity(
+    polynomial: &[Real],
+    lower: &Real,
+    upper: &Real,
+    policy: PredicatePolicy,
+) -> Result<bool, SturmError> {
     let policy = policy.certified_only();
     if polynomial.is_empty() {
-        return None;
+        return Err(SturmError::EmptyPolynomial);
     }
-    match compare_reals(lower, upper, policy).value()? {
-        Ordering::Greater => return None,
-        Ordering::Equal => return Some(sign_at(polynomial, lower, policy)? != Ordering::Less),
+    match compare_reals(lower, upper, policy)
+        .value()
+        .ok_or(SturmError::Undecided)?
+    {
+        Ordering::Greater => return Err(SturmError::ReversedInterval),
+        Ordering::Equal => {
+            return Ok(
+                sign_at(polynomial, lower, policy).ok_or(SturmError::Undecided)? != Ordering::Less,
+            );
+        }
         Ordering::Less => {}
     }
-    let polynomial = trim_polynomial(polynomial.to_vec(), policy)?;
+    let polynomial = trim_polynomial(copy_row(polynomial)?, policy).ok_or(SturmError::Undecided)?;
     if polynomial.len() == 1 {
-        return Some(sign_at(&polynomial, lower, policy)? != Ordering::Less);
+        return Ok(
+            sign_at(&polynomial, lower, policy).ok_or(SturmError::Undecided)? != Ordering::Less,
+        );
     }
     if polynomial_inward_sign(&polynomial, lower, false, policy)? == Ordering::Less
         || polynomial_inward_sign(&polynomial, upper, true, policy)? == Ordering::Less
     {
-        return Some(false);
+        return Ok(false);
     }
-    let sturm = UnivariateSturmSequence::new(&polynomial, policy)?;
+    let sturm = UnivariateSturmSequence::from_coefficients(&polynomial, policy)?;
     let mut intervals = Vec::new();
-    let roots = sturm.count_distinct_roots(lower, upper, policy)?;
+    let roots = sturm.root_count(lower, upper, policy)?;
     if roots > 1 {
+        intervals.try_reserve(1)?;
         intervals.push((lower.clone(), upper.clone(), roots));
     }
     while let Some((lower, upper, roots)) = intervals.pop() {
-        let midpoint = ((&lower + &upper) / Real::from(2)).ok()?;
+        let midpoint = ((&lower + &upper) / Real::from(2)).map_err(|_| SturmError::Undecided)?;
         if polynomial_inward_sign(&polynomial, &midpoint, false, policy)? == Ordering::Less
             || polynomial_inward_sign(&polynomial, &midpoint, true, policy)? == Ordering::Less
         {
-            return Some(false);
+            return Ok(false);
         }
-        let left_roots = sturm.count_distinct_roots(&lower, &midpoint, policy)?;
-        let right_roots = roots.checked_sub(left_roots)?;
+        let left_roots = sturm.root_count(&lower, &midpoint, policy)?;
+        let right_roots = roots.checked_sub(left_roots).ok_or(SturmError::Undecided)?;
         // Inherit the already proved inward signs on both child endpoints.
         // Root-free and singleton cells are complete, so do not accumulate
         // empty siblings while separating an arbitrarily narrow root cluster.
+        // Popping the parent freed the first slot. Only a second child can grow the stack.
         if right_roots > 1 {
             intervals.push((midpoint.clone(), upper, right_roots));
         }
         if left_roots > 1 {
+            intervals.try_reserve(1)?;
             intervals.push((lower, midpoint, left_roots));
         }
     }
-    Some(true)
+    Ok(true)
 }
 
 /// Sign immediately inside an endpoint. The first nonvanishing Taylor derivative fixes the sign,
@@ -173,46 +236,76 @@ fn polynomial_inward_sign(
     point: &Real,
     from_left: bool,
     policy: PredicatePolicy,
-) -> Option<Ordering> {
-    let sign = sign_at(polynomial, point, policy)?;
+) -> Result<Ordering, SturmError> {
+    let sign = sign_at(polynomial, point, policy).ok_or(SturmError::Undecided)?;
     if sign != Ordering::Equal {
-        return Some(sign);
+        return Ok(sign);
     }
-    let mut jet = derivative(polynomial);
+    taylor_sign(polynomial, point, from_left, policy)
+}
+
+/// At a proved zero, differentiate until the first nonzero term. Reuse
+/// the first derivative row as the degree decreases. Even multiplicity
+/// preserves the sign on both sides of the point.
+fn taylor_sign(
+    polynomial: &[Real],
+    point: &Real,
+    from_left: bool,
+    policy: PredicatePolicy,
+) -> Result<Ordering, SturmError> {
+    let mut jet = derivative_row(polynomial)?;
     let mut odd = true;
     loop {
-        let sign = sign_at(&jet, point, policy)?;
+        let sign = sign_at(&jet, point, policy).ok_or(SturmError::Undecided)?;
         if sign != Ordering::Equal {
-            return Some(if from_left && odd {
+            return Ok(if from_left && odd {
                 sign.reverse()
             } else {
                 sign
             });
         }
         if jet.len() <= 1 {
-            return None;
+            return Err(SturmError::Undecided);
         }
-        jet = derivative(&jet);
+        for degree in 1..jet.len() {
+            jet[degree - 1] = jet[degree].clone() * Real::from(degree as i64);
+        }
+        jet.pop();
         odd = !odd;
     }
 }
 
 impl UnivariateSturmSequence {
-    /// Constructs the complete exact chain, or returns `None` when a required
-    /// coefficient sign or division cannot be certified under `policy`.
+    /// Compatibility projection of [`Self::from_coefficients`]. Invalid input,
+    /// unresolved arithmetic and unavailable chain storage all give `None`.
     pub fn new(polynomial: &[Real], policy: PredicatePolicy) -> Option<Self> {
+        Self::from_coefficients(polynomial, policy).ok()
+    }
+
+    /// Build a chain for a nonzero polynomial in ascending powers, using
+    /// only certified policy stages. A nonrational coefficient selects field
+    /// arithmetic. Failure to reserve integer rows ends the attempt immediately.
+    pub fn from_coefficients(
+        polynomial: &[Real],
+        policy: PredicatePolicy,
+    ) -> Result<Self, SturmError> {
         let policy = policy.certified_only();
         if polynomial.is_empty() {
-            return None;
+            return Err(SturmError::EmptyPolynomial);
         }
-        let polynomials = primitive_integer_sturm_sequence(polynomial)
-            .or_else(|| field_sturm_sequence(polynomial, policy))?;
-        if polynomials.first()?.len() == 1
-            && compare_reals(&polynomials[0][0], &Real::zero(), policy).value()? == Ordering::Equal
+        let polynomials = match primitive_integer_sturm_sequence(polynomial)? {
+            Some(rows) => rows,
+            None => field_sturm_sequence(polynomial, policy)?,
+        };
+        if polynomials[0].len() == 1
+            && compare_reals(&polynomials[0][0], &Real::zero(), policy)
+                .value()
+                .ok_or(SturmError::Undecided)?
+                == Ordering::Equal
         {
-            return None;
+            return Err(SturmError::ZeroPolynomial);
         }
-        Some(Self { polynomials })
+        Ok(Self { polynomials })
     }
 
     /// Returns the terminal nonzero remainder. For a chain of `p` and `p'`,
@@ -224,29 +317,58 @@ impl UnivariateSturmSequence {
     }
 
     /// Classifies one exact point and returns its sign-variation count when it
-    /// is not a root of the source polynomial.
+    /// is not a root of the source polynomial. See [`Self::evaluate_at`] to
+    /// distinguish an unresolved sign from unavailable Taylor storage.
     pub fn classify_point(
         &self,
         point: &Real,
         policy: PredicatePolicy,
     ) -> Option<UnivariateSturmPoint> {
+        self.evaluate_at(point, policy).ok()
+    }
+
+    /// Certify root membership and, at a nonroot, the number of variations.
+    /// A common zero may require derivative rows to decide the right-hand signs.
+    pub fn evaluate_at(
+        &self,
+        point: &Real,
+        policy: PredicatePolicy,
+    ) -> Result<UnivariateSturmPoint, SturmError> {
         let evaluation = evaluate_sturm_at(self, point, policy.certified_only())?;
-        Some(if evaluation.polynomial_sign == Ordering::Equal {
+        Ok(if evaluation.polynomial_sign == Ordering::Equal {
             UnivariateSturmPoint::Root
         } else {
             UnivariateSturmPoint::NonRoot(evaluation.variations)
         })
     }
 
-    /// Counts distinct roots in the Sturm-owned half-open interval
-    /// `(lower, upper]`.
+    /// Compatibility projection of [`Self::root_count`] for ordered bounds.
+    /// Returns `None` on any failure, including unavailable Taylor storage.
     pub fn count_distinct_roots(
         &self,
         lower: &Real,
         upper: &Real,
         policy: PredicatePolicy,
     ) -> Option<usize> {
-        sturm_count(self, lower, upper, policy.certified_only())
+        self.root_count(lower, upper, policy).ok()
+    }
+
+    /// Count distinct roots in `(lower, upper]` from right-hand variations.
+    /// The caller must supply ordered endpoints. The count does not separately
+    /// compare them. A negative variation difference declines the proof.
+    pub fn root_count(
+        &self,
+        lower: &Real,
+        upper: &Real,
+        policy: PredicatePolicy,
+    ) -> Result<usize, SturmError> {
+        let policy = policy.certified_only();
+        let lower = evaluate_sturm_at(self, lower, policy)?;
+        let upper = evaluate_sturm_at(self, upper, policy)?;
+        lower
+            .variations
+            .checked_sub(upper.variations)
+            .ok_or(SturmError::Undecided)
     }
 
     /// Recount retained isolators using closed bounds for explicit point witnesses
@@ -281,12 +403,12 @@ impl UnivariateSturmSequence {
         }
         let mut positions = std::collections::HashSet::new();
         for interval in intervals {
-            let upper = evaluate_sturm_at(self, &interval.upper, policy)?;
+            let upper = evaluate_sturm_at(self, &interval.upper, policy).ok()?;
             let owns_one = match compare_reals(&interval.lower, &interval.upper, policy).value()? {
                 Ordering::Greater => false,
                 Ordering::Equal => upper.polynomial_sign == Ordering::Equal,
                 Ordering::Less => {
-                    let lower = evaluate_sturm_at(self, &interval.lower, policy)?;
+                    let lower = evaluate_sturm_at(self, &interval.lower, policy).ok()?;
                     // Explicit point witnesses use closed bounds, just as in refinement.
                     // V(lower) - V(upper) counts only (lower, upper].
                     let lower_root_is_owned =
@@ -1078,7 +1200,7 @@ pub(crate) fn refine_interval_with_ownership(
             Some("could not build Sturm sequence for refinement".to_owned()),
         );
     };
-    let Some(lower_evaluation) = evaluate_sturm_at(&sturm, &interval.lower, policy) else {
+    let Ok(lower_evaluation) = evaluate_sturm_at(&sturm, &interval.lower, policy) else {
         return root_refinement_report(
             IsolatedRootRefinementStatus::Undecided,
             interval.clone(),
@@ -1087,7 +1209,7 @@ pub(crate) fn refine_interval_with_ownership(
             Some("could not evaluate the refinement interval's lower endpoint".to_owned()),
         );
     };
-    let Some(upper_evaluation) = evaluate_sturm_at(&sturm, &interval.upper, policy) else {
+    let Ok(upper_evaluation) = evaluate_sturm_at(&sturm, &interval.upper, policy) else {
         return root_refinement_report(
             IsolatedRootRefinementStatus::Undecided,
             interval.clone(),
@@ -2094,7 +2216,7 @@ fn isolate_square_free_roots(
         // counting invariant below.
         return None;
     }
-    let root_count = sturm_count(&sturm, &lower, &upper, policy)?;
+    let root_count = sturm.count_distinct_roots(&lower, &upper, policy)?;
     let mut intervals = Vec::new();
     isolate_interval(
         &sturm,
@@ -2171,7 +2293,9 @@ fn isolate_interval(
     // the whole Sturm chain.  Known roots at either parent endpoint were
     // already excluded from that invariant.
     let midpoint_count = usize::from(midpoint_is_root);
-    let left_count = sturm_count(sturm, &lower, &midpoint, policy)?.checked_sub(midpoint_count)?;
+    let left_count = sturm
+        .count_distinct_roots(&lower, &midpoint, policy)?
+        .checked_sub(midpoint_count)?;
     let right_count = root_count
         .checked_sub(midpoint_count)?
         .checked_sub(left_count)?;
@@ -2236,72 +2360,72 @@ fn should_refine_one_root_interval(
     }
 }
 
-/// Construct signed negative remainders over exact real coefficients until the divisor is constant or divides exactly.
-fn field_sturm_sequence(polynomial: &[Real], policy: PredicatePolicy) -> Option<Vec<Vec<Real>>> {
-    let p0 = sign_preserving_primitive_polynomial(polynomial.to_vec(), policy)?;
-    if p0.len() == 1 {
-        return Some(vec![p0]);
+/// Copy an ascending row only after securing space for every coefficient.
+fn copy_row(polynomial: &[Real]) -> Result<Vec<Real>, TryReserveError> {
+    let mut row = reserved_row(polynomial.len())?;
+    row.extend_from_slice(polynomial);
+    Ok(row)
+}
+
+/// Construct signed negative remainders over exact real coefficients until
+/// the divisor is constant or divides exactly. Reserve rows before publication.
+fn field_sturm_sequence(
+    polynomial: &[Real],
+    policy: PredicatePolicy,
+) -> Result<Vec<Vec<Real>>, SturmError> {
+    let first = sign_preserving_primitive_polynomial(copy_row(polynomial)?, policy)?;
+    let mut sequence = reserved_row(if first.len() == 1 { 1 } else { 2 })?;
+    sequence.push(first);
+    if sequence[0].len() == 1 {
+        return Ok(sequence);
     }
-    let p1 = sign_preserving_primitive_polynomial(derivative(&p0), policy)?;
-    let mut sequence = vec![p0, p1];
+    sequence.push(sign_preserving_primitive_polynomial(
+        derivative_row(&sequence[0])?,
+        policy,
+    )?);
     loop {
-        let remainder = {
-            let last = sequence.last()?;
-            if last.len() == 1 {
-                break;
-            }
-            let previous = sequence.get(sequence.len() - 2)?.clone();
-            polynomial_div_rem_trimmed(previous, last, policy)?.1
-        };
-        if trimmed_polynomial_is_zero(&remainder, policy)? {
+        let last = &sequence[sequence.len() - 1];
+        if last.len() == 1 {
             break;
         }
-        sequence.push(sign_preserving_primitive_polynomial(
-            remainder.into_iter().map(|value| -value).collect(),
-            policy,
-        )?);
+        let previous = copy_row(&sequence[sequence.len() - 2])?;
+        let (_, mut remainder) = divide_trimmed(previous, last, policy)?;
+        if trimmed_polynomial_is_zero(&remainder, policy).ok_or(SturmError::Undecided)? {
+            break;
+        }
+        sequence.try_reserve(1)?;
+        for value in &mut remainder {
+            *value = -&*value;
+        }
+        sequence.push(sign_preserving_primitive_polynomial(remainder, policy)?);
     }
-    Some(sequence)
+    Ok(sequence)
 }
 
 /// Clear rational denominators and coefficient content by a positive scale.
 /// Multiplying an individual Sturm-chain member by a positive constant leaves
-/// every sign variation unchanged, while keeping Euclidean remainders from
-/// accumulating large rational numerators and denominators.
+/// every sign variation unchanged. Keep nonrational field rows as supplied.
 fn sign_preserving_primitive_polynomial(
     polynomial: Vec<Real>,
     policy: PredicatePolicy,
-) -> Option<Vec<Real>> {
-    let polynomial = trim_polynomial(polynomial, policy)?;
-    let leading_sign = compare_reals(polynomial.last()?, &Real::zero(), policy).value()?;
-    if leading_sign == Ordering::Equal {
-        return None;
-    }
-    let Some(primitive) = primitive_integer_polynomial(&polynomial) else {
-        // Sturm isolation also supports exact-real coefficient fields. Their
-        // scale cannot be cleared through the rational primitive kernel, so
-        // preserve the original chain member and retain the complete path.
-        return Some(polynomial);
+) -> Result<Vec<Real>, SturmError> {
+    let polynomial = trim_polynomial(polynomial, policy).ok_or(SturmError::Undecided)?;
+    let leading = |row: &[Real]| {
+        compare_reals(&row[row.len() - 1], &Real::zero(), policy)
+            .value()
+            .ok_or(SturmError::Undecided)
     };
-    let primitive_leading_sign = compare_reals(primitive.last()?, &Real::zero(), policy).value()?;
-    // `primitive_integer_polynomial` uses a positive projective scale. Keep an
-    // explicit check here because a sign flip would invalidate a Sturm chain.
-    if primitive_leading_sign != leading_sign {
-        return None;
+    let leading_sign = leading(&polynomial)?;
+    if leading_sign == Ordering::Equal {
+        return Err(SturmError::ZeroPolynomial);
     }
-    Some(primitive)
-}
-
-/// Subtract the right-hand variations at both endpoints, declining unresolved signs or an inconsistent difference.
-fn sturm_count(
-    sturm: &UnivariateSturmSequence,
-    lower: &Real,
-    upper: &Real,
-    policy: PredicatePolicy,
-) -> Option<usize> {
-    let lower = evaluate_sturm_at(sturm, lower, policy)?;
-    let upper = evaluate_sturm_at(sturm, upper, policy)?;
-    lower.variations.checked_sub(upper.variations)
+    let Some(primitive) = sturm_primitive_row(&polynomial)? else {
+        return Ok(polynomial);
+    };
+    if leading(&primitive)? != leading_sign {
+        return Err(SturmError::Undecided);
+    }
+    Ok(primitive)
 }
 
 #[derive(Clone, Copy)]
@@ -2319,12 +2443,12 @@ fn evaluate_sturm_at(
     sturm: &UnivariateSturmSequence,
     point: &Real,
     policy: PredicatePolicy,
-) -> Option<SturmPointEvaluation> {
+) -> Result<SturmPointEvaluation, SturmError> {
     let mut previous = None;
     let mut variations = 0;
     let mut polynomial_sign = None;
     for (index, polynomial) in sturm.polynomials.iter().enumerate() {
-        let sign = sign_at(polynomial, point, policy)?;
+        let sign = sign_at(polynomial, point, policy).ok_or(SturmError::Undecided)?;
         if index == 0 {
             polynomial_sign = Some(sign);
         }
@@ -2344,16 +2468,9 @@ fn evaluate_sturm_at(
         // lose later roots. Use V(point+): the sign of each polynomial just
         // to the right is its first nonzero Taylor derivative's sign. This
         // counts an upper endpoint and excludes a lower endpoint, independent
-        // of multiplicity. Ordinary points keep the allocation-free path.
+        // of multiplicity. Ordinary points need no Taylor row.
         for polynomial in &sturm.polynomials {
-            let mut jet = derivative(polynomial);
-            let sign = loop {
-                match sign_at(&jet, point, policy)? {
-                    Ordering::Equal if jet.len() > 1 => jet = derivative(&jet),
-                    Ordering::Equal => return None,
-                    sign => break sign,
-                }
-            };
+            let sign = taylor_sign(polynomial, point, false, policy)?;
             if let Some(previous) = previous
                 && previous != sign
             {
@@ -2362,9 +2479,9 @@ fn evaluate_sturm_at(
             previous = Some(sign);
         }
     }
-    Some(SturmPointEvaluation {
+    Ok(SturmPointEvaluation {
         variations,
-        polynomial_sign: polynomial_sign?,
+        polynomial_sign: polynomial_sign.ok_or(SturmError::Undecided)?,
     })
 }
 
@@ -2413,17 +2530,26 @@ fn power_of_two_fujiwara_bound(polynomial: &[Real]) -> Option<Real> {
     )))
 }
 
-/// Differentiate ascending power coefficients by multiplying each positive power by its integer exponent.
-fn derivative(polynomial: &[Real]) -> Vec<Real> {
-    if polynomial.len() <= 1 {
-        return vec![Real::zero()];
-    }
+/// Differentiate ascending powers using the positive exponent of each term.
+fn derivative_terms(polynomial: &[Real]) -> impl Iterator<Item = Real> + '_ {
     polynomial
         .iter()
         .enumerate()
         .skip(1)
         .map(|(degree, coefficient)| coefficient.clone() * Real::from(degree as i64))
-        .collect()
+        .chain((polynomial.len() <= 1).then(Real::zero))
+}
+
+/// Materialize the derivative for isolation and GCD callers, with canonical zero for constants.
+fn derivative(polynomial: &[Real]) -> Vec<Real> {
+    derivative_terms(polynomial).collect()
+}
+
+/// Reserve the exact Taylor or field-chain derivative length before arithmetic.
+fn derivative_row(polynomial: &[Real]) -> Result<Vec<Real>, TryReserveError> {
+    let mut row = reserved_row(polynomial.len().saturating_sub(1).max(1))?;
+    row.extend(derivative_terms(polynomial));
+    Ok(row)
 }
 
 /// Run the Euclidean algorithm over the admitted exact coefficients and normalize the surviving factor to monic form.
@@ -2472,7 +2598,7 @@ pub(crate) fn polynomials_share_one_root_in_interval(
     }
     let square_free = square_free_part(gcd, policy)?;
     let sturm = UnivariateSturmSequence::new(&square_free, policy)?;
-    match sturm_count(&sturm, lower, upper, policy)? {
+    match sturm.count_distinct_roots(lower, upper, policy)? {
         0 => Some(false),
         1 => Some(true),
         _ => None,
@@ -2614,7 +2740,7 @@ pub(crate) fn polynomial_has_one_distinct_root_with_ownership(
     // The source and its square-free part vanish at the same endpoints.
     let sturm_has_one = |coefficients: &[Real]| {
         let sturm = UnivariateSturmSequence::new(coefficients, policy)?;
-        let half_open_count = sturm_count(&sturm, lower, upper, policy)?;
+        let half_open_count = sturm.count_distinct_roots(lower, upper, policy)?;
         let owned_count = half_open_count
             .checked_sub(usize::from(!upper_included && root_at_upper))?
             .checked_add(usize::from(lower_included && root_at_lower))?;
@@ -2735,7 +2861,7 @@ pub(crate) fn polynomial_has_no_distinct_root_in_closed_interval(
     }
     let square_free = square_free_part(polynomial.to_vec(), policy)?;
     let sturm = UnivariateSturmSequence::new(&square_free, policy)?;
-    Some(sturm_count(&sturm, lower, upper, policy)? == 0)
+    Some(sturm.count_distinct_roots(lower, upper, policy)? == 0)
 }
 
 /// Enclose a nonempty power polynomial on ordered closed bounds with interval Horner arithmetic.
@@ -3231,22 +3357,39 @@ pub(crate) fn polynomial_div_rem_borrowed_divisor(
 /// Divides two already-trimmed polynomials without cloning or recertifying the
 /// divisor. The returned quotient and remainder are also trimmed.
 fn polynomial_div_rem_trimmed(
-    mut remainder: Vec<Real>,
+    remainder: Vec<Real>,
     divisor: &[Real],
     policy: PredicatePolicy,
 ) -> Option<(Vec<Real>, Vec<Real>)> {
-    if trimmed_polynomial_is_zero(divisor, policy)? {
-        return None;
+    divide_trimmed(remainder, divisor, policy).ok()
+}
+
+/// Divide canonical ascending rows. Keep an unavailable quotient distinct
+/// from unresolved elimination when building an exact field chain.
+fn divide_trimmed(
+    mut remainder: Vec<Real>,
+    divisor: &[Real],
+    policy: PredicatePolicy,
+) -> Result<(Vec<Real>, Vec<Real>), SturmError> {
+    if trimmed_polynomial_is_zero(divisor, policy).ok_or(SturmError::Undecided)? {
+        return Err(SturmError::Undecided);
     }
+    let length = remainder.len().saturating_sub(divisor.len()) + 1;
+    let mut quotient = reserved_row(length)?;
+    quotient.resize(length, Real::zero());
     if remainder.len() < divisor.len() {
-        return Some((vec![Real::zero()], remainder));
+        return Ok((quotient, remainder));
     }
-    let mut quotient = vec![Real::zero(); remainder.len() - divisor.len() + 1];
     let divisor_degree = divisor.len() - 1;
-    let divisor_leading_inverse = reciprocal_real(divisor.last()?, policy).ok()?.value()?;
-    while remainder.len() >= divisor.len() && !trimmed_polynomial_is_zero(&remainder, policy)? {
+    let divisor_leading_inverse = reciprocal_real(&divisor[divisor_degree], policy)
+        .map_err(|_| SturmError::Undecided)?
+        .value()
+        .ok_or(SturmError::Undecided)?;
+    while remainder.len() >= divisor.len()
+        && !trimmed_polynomial_is_zero(&remainder, policy).ok_or(SturmError::Undecided)?
+    {
         let degree_delta = remainder.len() - divisor.len();
-        let scale = remainder.last()? * &divisor_leading_inverse;
+        let scale = remainder.last().ok_or(SturmError::Undecided)? * &divisor_leading_inverse;
         for (index, divisor_coefficient) in divisor.iter().enumerate().take(divisor_degree) {
             let target = degree_delta + index;
             remainder[target] -= &scale * divisor_coefficient;
@@ -3257,12 +3400,12 @@ fn polynomial_div_rem_trimmed(
         // only once, so its preallocated zero can likewise be replaced.
         remainder.pop();
         quotient[degree_delta] = scale;
-        remainder = trim_polynomial(remainder, policy)?;
+        remainder = trim_polynomial(remainder, policy).ok_or(SturmError::Undecided)?;
     }
     // The highest assigned quotient coefficient is a product of two values
     // already certified nonzero above, so the preallocated vector is canonical
     // without asking the scalar layer to prove that product again.
-    Some((quotient, remainder))
+    Ok((quotient, remainder))
 }
 
 /// One polynomial divisor whose leading degree and reciprocal have already
