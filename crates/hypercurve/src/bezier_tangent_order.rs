@@ -1302,6 +1302,9 @@ pub(crate) fn parallel_speed_ratio_sign(
         Ok(Some(sign)) => Classification::Decided(sign),
         // A singular source velocity has no normal: a boundary, not a cusp.
         Ok(None) => Classification::Uncertain(UncertaintyReason::Boundary),
+        Err(AlgebraicFieldError::StorageUnavailable) => {
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        }
         Err(AlgebraicFieldError::BudgetExhausted) => {
             Classification::Uncertain(UncertaintyReason::BudgetExhausted)
         }
@@ -1463,6 +1466,10 @@ fn selected_scalar_calculation(
         Ok::<_, AlgebraicFieldError>((value, sign))
     })();
     decided_after_work(Some(match result {
+        Err(AlgebraicFieldError::StorageUnavailable)
+        | Ok((_, Err(AlgebraicFieldError::StorageUnavailable))) => {
+            return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+        }
         Err(AlgebraicFieldError::BudgetExhausted)
         | Ok((_, Err(AlgebraicFieldError::BudgetExhausted))) => {
             return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
@@ -1918,6 +1925,9 @@ pub(crate) fn negate_algebraic_root(
         policy,
     );
     decided_after_work(match evidence.status {
+        AlgebraicRootArithmeticStatus::StorageUnavailable => {
+            return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+        }
         AlgebraicRootArithmeticStatus::BudgetExhausted => {
             return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
         }
@@ -2020,6 +2030,12 @@ fn scalar_sign_evidence(
     policy: &CurveContext,
 ) -> Classification<BezierAlgebraicScalarSignEvidence> {
     decided!(decided_after_work(()));
+    if arithmetic
+        .iter()
+        .any(|step| step.status == AlgebraicRootArithmeticStatus::StorageUnavailable)
+    {
+        return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+    }
     if arithmetic
         .iter()
         .any(|step| step.status == AlgebraicRootArithmeticStatus::BudgetExhausted)

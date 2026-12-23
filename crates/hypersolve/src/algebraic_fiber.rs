@@ -44,8 +44,8 @@ use crate::ordered_field_roots::{
 use crate::policy_division::strict_exact_zero_for_storage;
 use crate::resultant::{FiberNormScale, quotient_ring_fiber_resultant_polynomial};
 use crate::root_isolation::{
-    IsolatedRootInterval, IsolatedRootRefinementStatus, RootIsolationConfig, polynomial_div_rem,
-    polynomial_gcd, polynomial_vanishes_at_owned_root,
+    IsolatedRootInterval, IsolatedRootRefinementStatus, RootIsolationConfig, SturmError,
+    polynomial_div_rem, polynomial_gcd, polynomial_vanishes_at_owned_root,
     refine_isolated_univariate_polynomial_interval,
 };
 
@@ -100,6 +100,8 @@ pub enum AlgebraicFieldError {
     Undecided,
     /// An enclosing resource limit or cancellation prevented completion.
     BudgetExhausted,
+    /// A proof row needed to refine the selected base root could not be reserved.
+    StorageUnavailable,
 }
 
 impl From<LocalFieldError> for AlgebraicFieldError {
@@ -111,6 +113,7 @@ impl From<LocalFieldError> for AlgebraicFieldError {
             }
             LocalFieldError::DivisionByZero => Self::DivisionByZero,
             LocalFieldError::UnsupportedCoefficient | LocalFieldError::Undecided => Self::Undecided,
+            LocalFieldError::StorageUnavailable => Self::StorageUnavailable,
             LocalFieldError::BudgetExhausted => Self::BudgetExhausted,
         }
     }
@@ -525,6 +528,8 @@ pub enum AlgebraicFiberRootCountStatus {
     Undecided,
     /// An enclosing resource limit or cancellation prevented completion.
     BudgetExhausted,
+    /// A proof row needed to refine the selected base root could not be reserved.
+    StorageUnavailable,
 }
 
 /// Exact report for counting roots of a bivariate polynomial fiber.
@@ -565,6 +570,8 @@ pub enum AlgebraicFiberDiagonalDeflationStatus {
     Undecided,
     /// An enclosing resource limit or cancellation prevented completion.
     BudgetExhausted,
+    /// A proof row needed to refine the selected base root could not be reserved.
+    StorageUnavailable,
 }
 
 /// Exact residual after removing a known correlated diagonal fiber root.
@@ -603,6 +610,8 @@ pub enum AlgebraicFiberRationalReductionStatus {
     Undecided,
     /// An enclosing resource limit or cancellation prevented completion.
     BudgetExhausted,
+    /// A proof row needed to refine the selected base root could not be reserved.
+    StorageUnavailable,
 }
 
 /// Exact retained-field value of a rational function on one algebraic fiber.
@@ -643,6 +652,8 @@ pub enum AlgebraicFiberPolynomialImageProjectionStatus {
     Undecided,
     /// The enclosing operation declined required promotion or refinement work.
     BudgetExhausted,
+    /// A proof row needed to refine the selected base root could not be reserved.
+    StorageUnavailable,
 }
 
 /// Image equations obtained by eliminating the fiber variable at a selected base root.
@@ -751,6 +762,8 @@ pub enum AlgebraicFiberRootIsolationStatus {
     Undecided,
     /// The enclosing operation budget recorded a denial before or during isolation.
     BudgetExhausted,
+    /// A proof row needed to refine the selected base root could not be reserved.
+    StorageUnavailable,
 }
 
 /// Bounded subdivision controls for selected-fiber root isolation.
@@ -2264,6 +2277,9 @@ fn algebraic_fiber_rational_reduction_error_report(
         LocalFieldError::DivisionByZero | LocalFieldError::Undecided => {
             AlgebraicFiberRationalReductionStatus::Undecided
         }
+        LocalFieldError::StorageUnavailable => {
+            AlgebraicFiberRationalReductionStatus::StorageUnavailable
+        }
         LocalFieldError::BudgetExhausted => AlgebraicFiberRationalReductionStatus::BudgetExhausted,
     };
     algebraic_fiber_rational_reduction_report(status, None, certainty)
@@ -3260,7 +3276,9 @@ fn local_polynomial_matrix_determinant(
         }
         match pivot {
             Ok(Some(determinant)) => return Ok(determinant),
-            Err(LocalFieldError::BudgetExhausted) => return Err(LocalFieldError::BudgetExhausted),
+            Err(
+                error @ (LocalFieldError::BudgetExhausted | LocalFieldError::StorageUnavailable),
+            ) => return Err(error),
             Ok(None) | Err(_) => {}
         }
     }
@@ -3487,6 +3505,9 @@ fn algebraic_fiber_polynomial_image_error_report(
         LocalFieldError::UnsupportedCoefficient => {
             AlgebraicFiberPolynomialImageProjectionStatus::UnsupportedCoefficient
         }
+        LocalFieldError::StorageUnavailable => {
+            AlgebraicFiberPolynomialImageProjectionStatus::StorageUnavailable
+        }
         LocalFieldError::BudgetExhausted => {
             AlgebraicFiberPolynomialImageProjectionStatus::BudgetExhausted
         }
@@ -3642,6 +3663,9 @@ fn diagonal_deflation_error_report(
         }
         LocalFieldError::DivisionByZero | LocalFieldError::Undecided => {
             AlgebraicFiberDiagonalDeflationStatus::Undecided
+        }
+        LocalFieldError::StorageUnavailable => {
+            AlgebraicFiberDiagonalDeflationStatus::StorageUnavailable
         }
         LocalFieldError::BudgetExhausted => AlgebraicFiberDiagonalDeflationStatus::BudgetExhausted,
     };
@@ -3822,6 +3846,8 @@ enum LocalFieldError {
     Undecided,
     /// The enclosing resource scope denied work or was already exhausted.
     BudgetExhausted,
+    /// A proof row needed to refine the selected base root could not be reserved.
+    StorageUnavailable,
 }
 
 /// Read a certified sign or request further separation for a zero-containing interval. Preserve invalid evidence and undecided point signs.
@@ -5013,7 +5039,7 @@ impl LocalAlgebraicField {
             let gcd = polynomial_gcd(modulus.clone(), polynomial.to_vec(), strict)?;
             if gcd.len() > 1 {
                 if polynomial_vanishes_at_owned_root(&modulus, &gcd, &self.root.interval, strict)
-                    != Some(false)
+                    != Ok(false)
                 {
                     return None;
                 }
@@ -5234,17 +5260,24 @@ impl LocalAlgebraicField {
 
     /// Test a coefficient at the owned root and retain any singleton witness
     /// recovered by the same proof for subsequent field operations.
-    fn owned_root_vanishing(&mut self, polynomial: &[Real]) -> Option<bool> {
-        let (vanishes, witness) = crate::root_isolation::owned_root_vanishing_evidence(
+    fn owned_root_vanishing(
+        &mut self,
+        polynomial: &[Real],
+    ) -> Result<Option<bool>, LocalFieldError> {
+        let (vanishes, witness) = match crate::root_isolation::owned_root_vanishing_evidence(
             self.modulus(),
             polynomial,
             &self.root.interval,
             self.policy,
-        )?;
+        ) {
+            Ok(proof) => proof,
+            Err(SturmError::StorageUnavailable) => return Err(LocalFieldError::StorageUnavailable),
+            Err(_) => return Ok(None),
+        };
         if let Some(point) = witness {
             self.root.interval.exact_root = Some(point.clone());
         }
-        Some(vanishes)
+        Ok(Some(vanishes))
     }
 
     /// Decide vanishing on the selected sheet using cached signs, enclosures and common-root evidence.
@@ -5264,7 +5297,7 @@ impl LocalAlgebraicField {
             self.signed_polynomials.push((polynomial.to_vec(), sign));
             return Ok(sign == Ordering::Equal);
         }
-        match self.owned_root_vanishing(polynomial) {
+        match self.owned_root_vanishing(polynomial)? {
             Some(true) => {
                 self.signed_polynomials
                     .push((polynomial.to_vec(), Ordering::Equal));
@@ -5286,7 +5319,7 @@ impl LocalAlgebraicField {
                 return Ok(sign == Ordering::Equal);
             }
         }
-        match self.owned_root_vanishing(polynomial) {
+        match self.owned_root_vanishing(polynomial)? {
             Some(true) => {
                 self.signed_polynomials
                     .push((polynomial.to_vec(), Ordering::Equal));
@@ -5332,7 +5365,10 @@ impl LocalAlgebraicField {
             &self.root.interval,
             PredicatePolicy::STRICT,
         );
-        if vanishes == Some(true) {
+        if vanishes == Err(SturmError::StorageUnavailable) {
+            return Err(LocalFieldError::StorageUnavailable);
+        }
+        if vanishes == Ok(true) {
             return Ok(Ordering::Equal);
         }
 
@@ -5342,7 +5378,7 @@ impl LocalAlgebraicField {
         // the same sign. The refined interval also serves later coefficients.
         // General exact coefficients or unresolved identities keep the bounded
         // interval schedule and their independent exact sign fallback.
-        let complete_by_refinement = vanishes == Some(false)
+        let complete_by_refinement = vanishes == Ok(false)
             && self
                 .modulus()
                 .iter()
@@ -5372,7 +5408,7 @@ impl LocalAlgebraicField {
         // eventually separates from zero. The hot refinement budget must not
         // reject that proof merely because field arithmetic produced a small
         // nonzero coefficient. An unresolved identity still returns Undecided.
-        if vanishes == Some(false) {
+        if vanishes == Ok(false) {
             loop {
                 if self.root.exact_point_witness().is_some() {
                     return Err(LocalFieldError::Undecided);
@@ -5486,6 +5522,9 @@ impl LocalAlgebraicField {
             );
             let Some(refined_interval) = refinement.refined_interval else {
                 return Err(match refinement.status {
+                    IsolatedRootRefinementStatus::StorageUnavailable => {
+                        LocalFieldError::StorageUnavailable
+                    }
                     IsolatedRootRefinementStatus::InvalidPolynomial
                     | IsolatedRootRefinementStatus::InvalidInterval
                     | IsolatedRootRefinementStatus::NonUnitIsolation => {
@@ -5517,6 +5556,10 @@ fn fiber_root_isolation_error_report(
     certainty: Certainty,
 ) -> AlgebraicFiberRootIsolationReport {
     let (status, message) = match error {
+        LocalFieldError::StorageUnavailable => (
+            AlgebraicFiberRootIsolationStatus::StorageUnavailable,
+            "could not reserve storage for base root refinement",
+        ),
         LocalFieldError::BudgetExhausted => (
             AlgebraicFiberRootIsolationStatus::BudgetExhausted,
             "the enclosing work budget denied the operation",
@@ -5576,6 +5619,10 @@ fn fiber_root_count_error_report(
     certainty: Certainty,
 ) -> AlgebraicFiberRootCountReport {
     let (status, message) = match error {
+        LocalFieldError::StorageUnavailable => (
+            AlgebraicFiberRootCountStatus::StorageUnavailable,
+            "could not reserve storage for base root refinement",
+        ),
         LocalFieldError::BudgetExhausted => (
             AlgebraicFiberRootCountStatus::BudgetExhausted,
             "the enclosing work budget denied the operation",

@@ -179,6 +179,9 @@ fn represented_tensor_coordinate(
         eprintln!("tensor image end status={:?}", report.status);
     }
     match report.status {
+        AlgebraicTensorImageStatus::StorageUnavailable => {
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        }
         AlgebraicTensorImageStatus::BudgetExhausted => {
             Classification::Uncertain(UncertaintyReason::BudgetExhausted)
         }
@@ -209,13 +212,19 @@ fn represented_tensor_coordinate(
 /// stalled. The callback receives the source refinement depth and a negative
 /// binary precision for any outward rounding. An exhausted work budget is
 /// reported separately from stalled bounds or an unrepresentable step count.
+/// A missing enclosure allows a finer attempt. Refusing storage for the
+/// tuple, a source or a radical proof ends the attempt immediately.
 pub(crate) fn represented_tensor_coordinate_refined(
     relation: &DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
     initial_refinement_steps: usize,
     _hot_refinement_limit: usize,
     _trace_operation: &'static str,
-    mut image_interval: impl FnMut(&[AlgebraicRootRepresentation], usize, i32) -> Option<RealInterval>,
+    mut image_interval: impl FnMut(
+        &[AlgebraicRootRepresentation],
+        usize,
+        i32,
+    ) -> Classification<Option<RealInterval>>,
 ) -> Classification<AlgebraicRootRepresentation> {
     let mut refinement_steps = initial_refinement_steps;
     let mut previous: Option<(Vec<AlgebraicRootRepresentation>, RealInterval, i32)> = None;
@@ -231,10 +240,7 @@ pub(crate) fn represented_tensor_coordinate_refined(
         if crate::work_budget::exhaustion().is_some() {
             return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
         }
-        let refined_sources = sources
-            .iter()
-            .map(|source| refined_represented_root(source, refinement_steps))
-            .collect::<Vec<_>>();
+        let refined_sources = crate::decided!(refine_source_tuple(sources, refinement_steps));
         if crate::work_budget::exhaustion().is_some() {
             return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
         }
@@ -245,9 +251,11 @@ pub(crate) fn represented_tensor_coordinate_refined(
         let enclosure_bits = same_sources.map_or(requested_bits, |(_, _, old_bits)| {
             requested_bits.max(old_bits.saturating_mul(2))
         });
-        if let Some(mut interval) =
-            image_interval(&refined_sources, refinement_steps, -enclosure_bits)
-        {
+        if let Some(mut interval) = crate::decided!(image_interval(
+            &refined_sources,
+            refinement_steps,
+            -enclosure_bits
+        )) {
             // A retained exact `Real` expression can collapse interval
             // arithmetic to one non-rational endpoint before its canonical
             // univariate polynomial has been replayed. Replaying that endpoint
@@ -283,7 +291,9 @@ pub(crate) fn represented_tensor_coordinate_refined(
                 &interval.upper,
             ) {
                 decided @ Classification::Decided(_) => return decided,
-                exhausted @ Classification::Uncertain(UncertaintyReason::BudgetExhausted) => {
+                exhausted @ Classification::Uncertain(
+                    UncertaintyReason::BudgetExhausted | UncertaintyReason::StorageUnavailable,
+                ) => {
                     return exhausted;
                 }
                 Classification::Uncertain(UncertaintyReason::Unsupported) => {
@@ -368,6 +378,9 @@ pub fn represented_affine_coordinate(
             AlgebraicRootAffineTransformStatus::Undecided => {
                 Classification::Uncertain(UncertaintyReason::Predicate)
             }
+            AlgebraicRootAffineTransformStatus::StorageUnavailable => {
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            }
             AlgebraicRootAffineTransformStatus::BudgetExhausted => {
                 Classification::Uncertain(UncertaintyReason::BudgetExhausted)
             }
@@ -450,10 +463,12 @@ pub fn represented_affine_coordinate(
                     lower: scale.clone(),
                     upper: scale.clone(),
                 };
-                let term_interval = source_interval.multiply(&scale_interval)?;
+                let Some(term_interval) = source_interval.multiply(&scale_interval) else {
+                    return Classification::Decided(None);
+                };
                 interval = interval.add(&term_interval);
             }
-            Some(interval)
+            Classification::Decided(Some(interval))
         },
     )
 }
@@ -644,18 +659,31 @@ pub fn dense_tensor_interval(
 /// Refine a selected root using strict polynomial interval refinement.
 ///
 /// A zero step request, an existing exact witness, or exhausted work returns
-/// a clone of the input. A new interval is published only after successful
+/// a clone of the input. A refused reservation or inconclusive proof also
+/// leaves the bounds unchanged. A new interval is published only after successful
 /// refinement and structural validation. For status and work counts consult
 /// [`refine_isolated_univariate_polynomial_interval`].
 pub fn refined_represented_root(
     source: &AlgebraicRootRepresentation,
     refinement_steps: usize,
 ) -> AlgebraicRootRepresentation {
+    match refine_source_bounds(source, refinement_steps) {
+        Classification::Decided(bounds) => bounds,
+        Classification::Uncertain(_) => source.clone(),
+    }
+}
+
+/// Keep the last certified enclosure when subdivision makes no progress.
+/// A refused proof row stops consumers that can report resource failures.
+fn refine_source_bounds(
+    source: &AlgebraicRootRepresentation,
+    refinement_steps: usize,
+) -> Classification<AlgebraicRootRepresentation> {
     if refinement_steps == 0
         || source.interval.exact_root.is_some()
         || crate::work_budget::exhaustion().is_some()
     {
-        return source.clone();
+        return Classification::Decided(source.clone());
     }
     #[cfg(feature = "dispatch-trace")]
     hyperreal::dispatch_trace::record("hypersolve", "represented-root-bounds", "refine");
@@ -668,18 +696,39 @@ pub fn refined_represented_root(
             max_refinement_steps: refinement_steps,
         },
     );
+    if report.status == IsolatedRootRefinementStatus::StorageUnavailable {
+        return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+    }
     let Some(interval) = report.refined_interval else {
-        return source.clone();
+        return Classification::Decided(source.clone());
     };
     let mut refined = source.clone();
     refined.interval = interval;
     refined.validation =
         validate_algebraic_root_representation(&refined, crate::PredicatePolicy::STRICT);
-    if refined.is_valid() {
+    Classification::Decided(if refined.is_valid() {
         refined
     } else {
         source.clone()
+    })
+}
+
+/// Reserve one entry per retained source and stop at the first refused
+/// proof. No caller receives an incomplete tuple of selected intervals.
+fn refine_source_tuple(
+    sources: &[AlgebraicRootRepresentation],
+    refinement_steps: usize,
+) -> Classification<Vec<AlgebraicRootRepresentation>> {
+    let Ok(mut bounds) = crate::integer_interpolation::reserved_row(sources.len()) else {
+        return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+    };
+    for source in sources {
+        bounds.push(crate::decided!(refine_source_bounds(
+            source,
+            refinement_steps
+        )));
     }
+    Classification::Decided(bounds)
 }
 
 /// Construct the output equation, bound its value once at optional precision,
@@ -799,7 +848,11 @@ pub fn represented_dense_value_refined(
         256,
         "represented-dense-image-separation",
         |refined, _, precision| {
-            dense_tensor_interval_with_coefficient_precision(polynomial, refined, Some(precision))
+            Classification::Decided(dense_tensor_interval_with_coefficient_precision(
+                polynomial,
+                refined,
+                Some(precision),
+            ))
         },
     )
 }
@@ -945,13 +998,14 @@ fn represented_tensor_nested_value_refined(
         hot_refinement_limit,
         trace_operation,
         |refined_sources, refinement_steps, _| {
-            let refined_radical = refined_represented_root(signed_radical, refinement_steps);
-            represented_tensor_nested_interval(
+            let refined_radical =
+                crate::decided!(refine_source_bounds(signed_radical, refinement_steps));
+            Classification::Decided(represented_tensor_nested_interval(
                 retained,
                 candidate,
                 refined_sources,
                 &refined_radical,
-            )
+            ))
         },
     )
 }
@@ -1652,10 +1706,7 @@ pub fn dense_tuple_sign_by_refinement(
     let mut refinement_steps = 0_usize;
     let mut two_root_proof_attempted = false;
     loop {
-        let refined = sources
-            .iter()
-            .map(|source| refined_represented_root(source, refinement_steps))
-            .collect::<Vec<_>>();
+        let refined = crate::decided!(refine_source_tuple(sources, refinement_steps));
         if crate::work_budget::exhaustion().is_some() {
             return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
         }
@@ -1924,11 +1975,9 @@ pub fn represented_tensor_nested_ratio(
         return Classification::Uncertain(UncertaintyReason::Unsupported);
     };
     for refinement_steps in [0, 4, 8, 16, 32, 64] {
-        let refined_sources = sources
-            .iter()
-            .map(|source| refined_represented_root(source, refinement_steps))
-            .collect::<Vec<_>>();
-        let refined_radical = refined_represented_root(signed_radical, refinement_steps);
+        let refined_sources = crate::decided!(refine_source_tuple(sources, refinement_steps));
+        let refined_radical =
+            crate::decided!(refine_source_bounds(signed_radical, refinement_steps));
         let (Some(numerator), Some(denominator)) = (
             represented_tensor_nested_interval(
                 numerator_retained,
@@ -1955,8 +2004,10 @@ pub fn represented_tensor_nested_ratio(
             &interval.upper,
         ) {
             decided @ Classification::Decided(_) => return decided,
-            Classification::Uncertain(UncertaintyReason::Unsupported) => {
-                return Classification::Uncertain(UncertaintyReason::Unsupported);
+            Classification::Uncertain(reason)
+                if reason.is_resource_failure() || reason == UncertaintyReason::Unsupported =>
+            {
+                return Classification::Uncertain(reason);
             }
             Classification::Uncertain(_) => {}
         }
@@ -1982,20 +2033,23 @@ pub fn represented_tensor_nested_ratio(
         64,
         "represented-nested-ratio-image-separation",
         |refined_sources, refinement_steps, _| {
-            let refined_radical = refined_represented_root(signed_radical, refinement_steps);
-            let numerator = represented_tensor_nested_interval(
-                numerator_retained,
-                numerator_candidate,
-                refined_sources,
-                &refined_radical,
-            )?;
-            let denominator = represented_tensor_nested_interval(
-                denominator_retained,
-                denominator_candidate,
-                refined_sources,
-                &refined_radical,
-            )?;
-            numerator.divide(&denominator)
+            let refined_radical =
+                crate::decided!(refine_source_bounds(signed_radical, refinement_steps));
+            Classification::Decided((|| {
+                let numerator = represented_tensor_nested_interval(
+                    numerator_retained,
+                    numerator_candidate,
+                    refined_sources,
+                    &refined_radical,
+                )?;
+                let denominator = represented_tensor_nested_interval(
+                    denominator_retained,
+                    denominator_candidate,
+                    refined_sources,
+                    &refined_radical,
+                )?;
+                numerator.divide(&denominator)
+            })())
         },
     )
 }
@@ -2075,6 +2129,9 @@ pub fn represented_tensor_ratio(
                 AlgebraicRootMobiusTransformStatus::CertifiedZeroDenominator => {
                     return Classification::Uncertain(UncertaintyReason::Boundary);
                 }
+                AlgebraicRootMobiusTransformStatus::StorageUnavailable => {
+                    return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+                }
                 AlgebraicRootMobiusTransformStatus::BudgetExhausted => {
                     return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
                 }
@@ -2096,10 +2153,7 @@ pub fn represented_tensor_ratio(
         return Classification::Uncertain(UncertaintyReason::Unsupported);
     };
     for refinement_steps in [0, 4, 8, 16, 32, 64, 128] {
-        let refined_sources = sources
-            .iter()
-            .map(|source| refined_represented_root(source, refinement_steps))
-            .collect::<Vec<_>>();
+        let refined_sources = crate::decided!(refine_source_tuple(sources, refinement_steps));
         let (Some(numerator), Some(denominator)) = (
             dense_tensor_interval(numerator, &refined_sources),
             dense_tensor_interval(denominator, &refined_sources),
@@ -2109,13 +2163,17 @@ pub fn represented_tensor_ratio(
         let Some(interval) = numerator.divide(&denominator) else {
             continue;
         };
-        if let Classification::Decided(value) = represented_tensor_coordinate(
+        match represented_tensor_coordinate(
             &relation,
             &refined_sources,
             &interval.lower,
             &interval.upper,
         ) {
-            return Classification::Decided(value);
+            decided @ Classification::Decided(_) => return decided,
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Classification::Uncertain(reason);
+            }
+            Classification::Uncertain(_) => {}
         }
     }
     if let Classification::Uncertain(reason) = represented_dense_nonzero(denominator, sources) {
@@ -2128,9 +2186,11 @@ pub fn represented_tensor_ratio(
         128,
         "represented-ratio-image-separation",
         |refined_sources, _, _| {
-            let numerator = dense_tensor_interval(numerator, refined_sources)?;
-            let denominator = dense_tensor_interval(denominator, refined_sources)?;
-            numerator.divide(&denominator)
+            Classification::Decided((|| {
+                let numerator = dense_tensor_interval(numerator, refined_sources)?;
+                let denominator = dense_tensor_interval(denominator, refined_sources)?;
+                numerator.divide(&denominator)
+            })())
         },
     )
 }

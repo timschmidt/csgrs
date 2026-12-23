@@ -883,3 +883,315 @@ fn refused_expression_coefficients() {
     assert_eq!(bernstein()[0].status, BernsteinRootCountStatus::Counted);
     assert_eq!(subdivide()[0].status, BernsteinSubdivisionStatus::Completed);
 }
+
+/// Refine (0, upper] for at most two bisections, without a width stop.
+fn refine_positive(
+    coefficients: &[Real],
+    upper: i64,
+    policy: PredicatePolicy,
+) -> hypersolve::IsolatedRootRefinementReport {
+    hypersolve::refine_isolated_univariate_polynomial_interval(
+        coefficients,
+        &hypersolve::IsolatedRootInterval {
+            lower: Real::zero(),
+            upper: Real::from(upper),
+            exact_root: None,
+            distinct_root_count: 1,
+        },
+        hypersolve::RootIsolationConfig {
+            policy,
+            max_interval_width: None,
+            max_refinement_steps: 2,
+        },
+    )
+}
+
+/// (x²−2)² has an even root in (0,2]. Its terminal GCD is proportional
+/// to x²−2. Allow the chain's three-term member, then refuse the quotient.
+#[test]
+fn refused_refinement_chain_and_quotient() {
+    use hypersolve::IsolatedRootRefinementStatus as Status;
+    let p = ints(&[4, 0, -4, 0, 1]);
+    let query = || refine_positive(&p, 2, PredicatePolicy::STRICT);
+    for failed in [
+        refuse_row::<&hyperreal::Rational, _>(5, query),
+        refuse_matching_row::<Real, _>(3, 1, query),
+    ] {
+        assert_eq!(failed.status, Status::StorageUnavailable);
+        assert!(failed.refined_interval.is_none());
+        assert_eq!(failed.original_interval.lower, Real::zero());
+        assert_eq!(failed.original_interval.upper, Real::from(2));
+        assert_eq!(failed.refinement_steps, 0);
+    }
+    // Reusing the source as the dividend leaves the second allocation unused.
+    let layout = Layout::array::<Real>(5).unwrap();
+    ROW.set(Some((layout, 1)));
+    let retry = query();
+    assert_eq!(ROW.take(), Some((layout, 0)));
+    assert_eq!(retry.status, Status::Refined);
+    assert_eq!(retry.refinement_steps, 2);
+    let bracket = retry.refined_interval.unwrap();
+    assert_eq!(bracket.lower, Real::one());
+    assert_eq!(bracket.upper, support::q(3, 2));
+    assert_eq!(bracket.distinct_root_count, 1);
+    assert_eq!(bracket.exact_root, None);
+}
+
+/// x²(x−1)² vanishes at both ends. The four-term chain member
+/// precedes the first Taylor derivative at each endpoint.
+#[test]
+fn refused_refinement_endpoint_signs() {
+    use hypersolve::IsolatedRootRefinementStatus as Status;
+    let p = ints(&[0, 0, 1, -2, 1]);
+    let query = || refine_positive(&p, 1, PredicatePolicy::STRICT);
+    for skip in [1, 2] {
+        let failed = refuse_matching_row::<Real, _>(4, skip, query);
+        assert_eq!(failed.status, Status::StorageUnavailable);
+        assert!(failed.refined_interval.is_none());
+        assert_eq!(failed.refinement_steps, 0);
+    }
+    let retry = query();
+    assert_eq!(retry.status, Status::ExactRoot);
+    let point = retry.refined_interval.unwrap();
+    assert_eq!(point.lower, Real::one());
+    assert_eq!(point.upper, Real::one());
+    assert_eq!(point.exact_root, Some(Real::one()));
+}
+
+/// Reversing (0,2] must not admit the foreign zero of x⁶−2x.
+/// All three transforms need a narrower bracket first.
+#[test]
+fn refusal_during_ownership_reversal() {
+    use hypersolve::{
+        AlgebraicRootAffineTransformStatus as Affine, AlgebraicRootArithmeticOp,
+        AlgebraicRootArithmeticStatus as Arithmetic, AlgebraicRootMobiusTransformStatus as Mobius,
+        arithmetic_algebraic_root_representations, transform_algebraic_root_affine,
+        transform_algebraic_root_mobius,
+    };
+    let root = support::root(&[0, -2, 0, 0, 0, 0, 1], Real::zero(), Real::from(2));
+    let policy = PredicatePolicy::STRICT;
+    let affine = || transform_algebraic_root_affine(&root, -Real::one(), Real::zero(), policy);
+    let negate = || {
+        arithmetic_algebraic_root_representations(
+            &root,
+            None,
+            AlgebraicRootArithmeticOp::Negate,
+            policy,
+        )
+    };
+    let mobius = || {
+        transform_algebraic_root_mobius(
+            &root,
+            -Real::one(),
+            Real::zero(),
+            Real::zero(),
+            Real::one(),
+            policy,
+        )
+    };
+    let failed = refuse_row::<&hyperreal::Rational, _>(7, affine);
+    assert_eq!(failed.status, Affine::StorageUnavailable);
+    assert!(failed.representation.is_none());
+    let failed = refuse_row::<&hyperreal::Rational, _>(7, negate);
+    assert_eq!(failed.status, Arithmetic::StorageUnavailable);
+    assert!(failed.result_representation.is_none());
+    let failed = refuse_row::<&hyperreal::Rational, _>(7, mobius);
+    assert_eq!(failed.status, Mobius::StorageUnavailable);
+    assert!(failed.representation.is_none());
+    for image in [
+        affine().representation,
+        negate().result_representation,
+        mobius().representation,
+    ] {
+        let image = image.unwrap();
+        assert!(image.is_valid());
+        assert!(image.interval.upper <= -Real::one());
+        assert!(image.interval.lower >= Real::from(-2));
+        support::assert_selects_root_of(
+            &image,
+            &-Real::from(2).root_n(5).unwrap(),
+            &[2, 0, 0, 0, 0, 1],
+        );
+    }
+}
+
+/// A failed refinement for the first 1/(x−1) must leave a fresh attempt
+/// for the next numerator on the same selected fifth root of two.
+#[test]
+fn refused_denominator_allows_in_batch_retry() {
+    use hypersolve::{
+        AlgebraicRootRationalImageStatus as Status, transform_algebraic_root_rational_image,
+        transform_algebraic_root_rational_images,
+    };
+    let root = support::root(&[0, -2, 0, 0, 0, 0, 1], Real::zero(), Real::from(2));
+    let numerator = ints(&[1]);
+    let denominator = ints(&[-1, 1]);
+    let policy = PredicatePolicy::STRICT;
+    let run = || {
+        transform_algebraic_root_rational_images(
+            &root,
+            [&numerator, &numerator],
+            &denominator,
+            policy,
+        )
+    };
+    // The common-factor check and the subsequent refinement both copy the source.
+    for skip in 0..2 {
+        let [failed, retry] = refuse_matching_row::<&hyperreal::Rational, _>(7, skip, run);
+        assert_eq!(failed.status, Status::StorageUnavailable);
+        assert!(failed.representation.is_none());
+        assert_eq!(retry.status, Status::Transformed);
+        assert_eq!(
+            retry,
+            transform_algebraic_root_rational_image(&root, &numerator, &denominator, policy)
+        );
+        let image = retry.representation.unwrap();
+        assert!(image.interval.lower > Real::zero());
+        // For y = 1/(x−1), clearing the denominator of x⁵ = 2 gives (1+y)⁵−2y⁵ = 0.
+        let expected = (Real::one() / (Real::from(2).root_n(5).unwrap() - Real::one())).unwrap();
+        support::assert_selects_root_of(&image, &expected, &[1, 5, 10, 10, 5, -1]);
+    }
+}
+
+/// A failed left subdivision must stop the round before the right root
+/// moves. On retry, 2^(1/3) < 2^(1/2) since the base exceeds one.
+#[test]
+fn refused_comparison_stops_before_second_root() {
+    use hypersolve::{
+        AlgebraicRootComparisonStatus, IsolatedRootRefinementStatus,
+        compare_algebraic_root_representations_with_refinement,
+    };
+    let left = support::root(&[0, -2, 0, 0, 1], Real::zero(), Real::from(2));
+    let right = sqrt2();
+    let run = || {
+        compare_algebraic_root_representations_with_refinement(&left, &right, Default::default())
+    };
+    let report = refuse_row::<&hyperreal::Rational, _>(5, run);
+    assert_eq!(
+        report.comparison.status,
+        AlgebraicRootComparisonStatus::StorageUnavailable
+    );
+    assert_eq!(report.comparison.ordering, None);
+    assert_eq!(report.refinement_rounds, 1);
+    assert_eq!(report.left_refinements.len(), 1);
+    assert_eq!(
+        report.left_refinements[0].status,
+        IsolatedRootRefinementStatus::StorageUnavailable
+    );
+    assert!(report.right_refinements.is_empty());
+    assert_eq!(report.refined_left, left);
+    assert_eq!(report.refined_right, right);
+    assert_eq!(run().comparison.ordering, Some(std::cmp::Ordering::Less));
+}
+
+/// For −x/1, reversing the interval excludes the zero at the old
+/// lower bound. A refused proof must stop the tensor fallback.
+#[test]
+fn refused_ratio_ownership_stops_elimination() {
+    let sources = [support::root(
+        &[0, -2, 0, 0, 0, 0, 1],
+        Real::zero(),
+        Real::from(2),
+    )];
+    let numerator = on_axis(2, 0, ints(&[0, -1]));
+    let denominator = on_axis(2, 0, ints(&[1]));
+    let run = || hypersolve::represented_tensor_ratio(&numerator, &denominator, &sources);
+    assert_eq!(
+        refuse_row::<&hyperreal::Rational, _>(7, run),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    let Classification::Decided(image) = run() else {
+        panic!("lost the negative fifth root on retry")
+    };
+    support::assert_selects_root_of(
+        &image,
+        &-Real::from(2).root_n(5).unwrap(),
+        &[2, 0, 0, 0, 0, 1],
+    );
+}
+
+/// The active source list is required even for y(y−√2) = 0.
+/// Only zero lies within a quarter of the origin.
+#[test]
+fn refused_tensor_image_source_list() {
+    use hypersolve::{
+        AlgebraicRootRepresentation, AlgebraicTensorImageStatus, IsolatedRootInterval,
+        represent_algebraic_tensor_image,
+    };
+    let sources = [sqrt2()];
+    let x = on_axis(2, 0, ints(&[0, 1]));
+    let y = on_axis(2, 1, ints(&[0, 1]));
+    let relation = y.multiply(&y.subtract(&x).unwrap()).unwrap();
+    let quarter = (Real::one() / Real::from(4)).unwrap();
+    let interval = IsolatedRootInterval {
+        lower: -quarter.clone(),
+        upper: quarter,
+        exact_root: None,
+        distinct_root_count: 1,
+    };
+    let run = || represent_algebraic_tensor_image(&relation, &sources, &interval);
+    let report = refuse_row::<&AlgebraicRootRepresentation, _>(1, run);
+    assert_eq!(
+        report.status,
+        AlgebraicTensorImageStatus::StorageUnavailable
+    );
+    assert!(report.representation.is_none());
+    let retry = run();
+    assert_eq!(retry.status, AlgebraicTensorImageStatus::Transformed);
+    let selected = retry.representation.unwrap();
+    assert_eq!(selected.interval.exact_root, Some(Real::zero()));
+    assert_eq!(selected.polynomial_coefficients, ints(&[0, 1]));
+}
+
+/// Compare the successful rational Sturm, common endpoint and direct
+/// quadratic proofs against the parent revision's predicate paths.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn refinement_dispatch_counts() {
+    use hyperreal::dispatch_trace;
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for (p, upper, comparisons, scales) in [
+            (ints(&[4, 0, -4, 0, 1]), 2, 15, 1),
+            (ints(&[0, 0, 1, -2, 1]), 1, 15, 1),
+            (ints(&[-2, 0, 0, 0, 0, 0, 1]), 2, 9, 1),
+            (ints(&[-2, 0, 1]), 2, 5, 0),
+        ] {
+            dispatch_trace::reset();
+            let refined = dispatch_trace::with_recording(|| refine_positive(&p, upper, policy));
+            let trace = dispatch_trace::take_trace();
+            assert!(refined.refined_interval.is_some());
+            assert_eq!(
+                trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                comparisons
+            );
+            assert_eq!(
+                trace.path_count("rational", "common-scale", "primitive-bigint-ratio"),
+                scales
+            );
+        }
+    }
+}
+
+/// At the selected fifth root of two the denominator x−1 is positive.
+/// A refused common-root proof cannot cache a pole in the field.
+#[test]
+fn refused_field_denominator_retries_in_same_field() {
+    use hypersolve::algebraic_fiber::{AlgebraicField, AlgebraicFieldError};
+    let root = support::root(&[0, -2, 0, 0, 0, 0, 1], Real::zero(), Real::from(2));
+    let mut field = AlgebraicField::new(&root).unwrap();
+    let mut inverse = || field.rational_function(&root, ints(&[1]), ints(&[-1, 1]));
+    assert_eq!(
+        refuse_row::<&hyperreal::Rational, _>(7, &mut inverse).err(),
+        Some(AlgebraicFieldError::StorageUnavailable)
+    );
+    let value = inverse().unwrap();
+    assert_eq!(field.sign(&value), Ok(std::cmp::Ordering::Greater));
+    let factor = field
+        .rational_function(&root, ints(&[-1, 1]), ints(&[1]))
+        .unwrap();
+    let product = field.multiply(&value, &factor).unwrap();
+    let residual = field
+        .subtract(&product, &field.constant(Real::one()))
+        .unwrap();
+    assert_eq!(field.sign(&residual), Ok(std::cmp::Ordering::Equal));
+}

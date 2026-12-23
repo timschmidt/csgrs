@@ -68,6 +68,8 @@ pub enum AlgebraicRootBinaryTransformStatus {
     Undecided,
     /// The enclosing operation declined required promotion or refinement work.
     BudgetExhausted,
+    /// A proof row for the selected image interval could not be reserved.
+    StorageUnavailable,
 }
 
 /// Report for independent-root arithmetic construction.
@@ -304,6 +306,9 @@ pub fn transform_algebraic_roots_binary(
         return binary_report(
             operation,
             match refinement.status {
+                IsolatedRootRefinementStatus::StorageUnavailable => {
+                    AlgebraicRootBinaryTransformStatus::StorageUnavailable
+                }
                 IsolatedRootRefinementStatus::NonUnitIsolation => {
                     AlgebraicRootBinaryTransformStatus::NonIsolatingImageInterval
                 }

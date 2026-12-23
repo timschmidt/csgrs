@@ -57884,6 +57884,117 @@ Local evidence branch `rustdoc-axis-census-storage-20261223` at
 `7806130013bc599eccf5f4055b4e8fee5ed764ef` retains `docs/evidence/2026-12-23-axis-census-storage`
 (263 files, 1,225,812 bytes, digest `a2f343f94e6ad82a960b01db867820966a2f74905cc2f8473314eb747a4e6fbe`).
 
+## Root refinement storage (23 December 2026)
+
+**Scope.** P4–P6, P10, P14, P17–P20 and P35–P37, admission §7.
+Hypersolve owns the selected root, the local proof and the evidence
+for consuming its image. Hypercurve translates the outcome at each
+affected geometric query. See the [migration entry](../MIGRATIONS.md#hypersolve-root-refinement-storage-2026-12-23)
+and [cost record](feature-tradeoffs.md#root-refinement-storage-23-december-2026).
+
+**Witnesses.** On `18c6ab5a2`, (x²−2)² on (0,2] gave
+`Undecided` for a refused GCD row or exact quotient. Refusing
+the second five-coefficient dividend allocation aborted the
+process at 240 bytes. A refused Taylor derivative for x²(x−1)²
+on (0,1] also returned `Undecided`. The maintained cases in
+`crates/hypersolve/tests/tensor_sign_storage.rs` now require the
+original bracket, no partial interval and zero bisections on these
+proof failures. Two subdivisions enclose √2 in (1,3/2]. The
+endpoint case must select 1 exactly. The repeated-root case also
+checks that the second dividend allocation no longer occurs.
+
+For x⁶−2x on (0,2], zero belongs to a different selection.
+Negation, affine reversal and Möbius reversal must exclude it.
+The tests check the negative fifth root against x⁵+2. For
+y = 1/(x−1), the positive solution satisfies (1+y)⁵−2y⁵ = 0.
+Refusing either the initial common-root test or the subsequent
+refinement leaves the next batch component able to prove this
+image. The field case retries the inverse in the same context
+and checks sign and multiplication by the original denominator.
+An intermediate tensor quotient fallback returned a value after
+refusal. The regression requires storage uncertainty first and a
+valid image on retry. A separate tensor case selects zero from
+y(y−√2) on [−1/4,1/4] after the active source list becomes available.
+
+**Reviewed paths.** In `crates/hypersolve/src/root_isolation.rs`,
+one Sturm sequence supplies both endpoint counts and the terminal
+GCD. Discard the intermediate rows and move the source into exact
+division. A certified zero remainder permits bisection on the
+square-free quotient. Keep the original polynomial when the GCD
+is constant. Checked copies, derivatives, GCDs, endpoint evaluations
+and division distinguish refused storage from inconclusive signs.
+The selected-root and closed-interval proofs preserve that distinction.
+
+Reviewed `algebraic.rs`, `algebraic_binary.rs`, `algebraic_mobius.rs`,
+`algebraic_sqrt.rs`, `algebraic_rational_image.rs` and
+`algebraic_rational_image/tests.rs` in the same directory. A refused
+left refinement for the cube root of two leaves √2 untouched and
+stops the comparison without an order. The retry proves strict order.
+The rational batch retains completed domain evidence only.
+`algebraic_fiber.rs` carries failure through the field, count,
+isolation, deflation, reduction and image reports. Followed the
+result into `bivariate_topology.rs` and
+`selected_polynomial_field/definition/replay.rs`.
+`algebraic_tensor_image.rs` borrows active selections and checks
+constraint, eliminant and cardinal cofactor proofs.
+`represented_root.rs` propagates resource failures through tensor
+bounds and ratio retries, including the enclosure callback used
+in `recursive_quadratic_field/projective_scalar.rs`.
+
+In `crates/hypercurve/src` reviewed the affected status translations
+in `bezier_algebraic_image.rs`, `bezier_offset.rs`,
+`bezier_region/point_location.rs`, `bezier_tangent_order.rs`,
+`polynomial_curve.rs` and `rational_bezier_general/parameter_images.rs`.
+In `bezier_offset/` followed the same distinction through
+`algebraic_chord.rs`, `bivariate_replay.rs`, `fiber_sign.rs`,
+`parallel_components.rs`, `recursive_field.rs`, `selected_fiber.rs`
+and both the parallel and rational cusp semicircle kernels.
+
+**Checks.** All 714 solver unit tests and 291 tests in 19 integration
+targets passed in debug and release. All 18 doctests passed.
+The three no-default solver targets passed 55 tests each on Linux
+and WASI. Hyperpath passed 533 release and 530 WASI tests. Two
+disjoint Hypercurve release selections passed 227 tests. HyperBREP
+passed 757 unit tests and 739 tests in 87 integration binaries.
+All three SVG replay tests passed. Formatting, diff checks,
+all-feature library checks for the five packages, Clippy for both
+changed packages including tests, benches and examples, and SVG
+library and replay Clippy passed. Full CI was waived.
+
+**Documentation.** Cross-checked all fourteen new public variants
+in the migration entry against compiler JSON with all features and
+without defaults. Both libraries passed public and private builds,
+link checks and derived method checks in those configurations.
+All 28 changed Rust files appear in the inventories. The test
+builds covered every source under both library roots. Expansion
+matched 714 solver, 3,099 curve and 26 allocation tests. The
+remaining raw inventory omissions were derived members. Verified
+the annotated copies and companion indexes for the hidden Eq
+witnesses missing on the original pages, 201 solver, 110 curve
+and three allocation-test members.
+
+The repository scan found literal documentation on 99,803 of
+101,563 parsed declarations and all 1,248 block-local items.
+The unchanged 1,760 exceptions resolve to 1,757 module links
+with inner documentation and three README inclusions. This
+review covers the paths described above. The inventories alone
+cannot certify repository-wide semantic coverage.
+
+**Open boundary.** The original degree-six comparison encounters
+an earlier allocation in scalar endpoint evaluation. Refusing
+the first seven-reference buffer still aborts at 56 bytes on
+Linux and 28 on WASI. The archived native control skips that
+request and observes the intended solver storage status on the
+next one. Keep this case for Hyperreal's rational polynomial
+evaluation review. The checked solver rows do not bound all
+scalar, integer, Bernstein, reporting or shared-owner storage.
+The convenience refinement API still returns unchanged bounds
+on failure. Tagged norm and optional inverse proofs remain open.
+
+Local evidence branch `rustdoc-root-refinement-storage-20261223` at
+`92895924b44926f41d913ddb5b5662602cde8274` retains `docs/evidence/2026-12-23-root-refinement-storage`
+(208 files, 988,240 bytes, digest `0526063a13c3bb040d01f5ed67f2fb5f35a93970b17e652f4ba8e09fbe34fd41`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -57891,8 +58002,12 @@ Check private and generated bindings separately from the named item
 inventory.
 Review the extra scalar allocations during mixed face partition.
 Review shared plane ownership and reconstruction of prism profiles.
-Follow optional Sturm and GCD results in root refinement,
-closed interval exclusion, remaining resultants and selected fibers.
+Follow optional Sturm and GCD results in shared-root comparison,
+remaining resultants and selected fibers. Check the tagged tensor norm,
+relation normalization, rank-one cancellation, optional inverse proofs,
+scalar polynomial evaluation and unchanged-bound convenience paths.
+Audit selected-root and radical callers that still project failures
+to optional bounds.
 Check modular reconstruction, exact division, inverse arithmetic,
 constant evaluation, scalar scratch space, Sturm-Tarski normalization,
 outer report lists, shared chain owners and selection tables. Distinguish a refused

@@ -324,6 +324,11 @@ impl BezierAlgebraicSelectedFiberParameter2 {
                 },
                 hypersolve::PredicatePolicy::STRICT,
             );
+            if report.status == AlgebraicFiberPolynomialImageProjectionStatus::StorageUnavailable {
+                return Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable,
+                ));
+            }
             if report.status == AlgebraicFiberPolynomialImageProjectionStatus::BudgetExhausted {
                 return Ok(Classification::Uncertain(
                     UncertaintyReason::BudgetExhausted,
@@ -462,7 +467,9 @@ impl BezierAlgebraicSelectedFiberParameter2 {
                     return Err(CurveError::InvalidBezierAlgebraicParameter);
                 }
                 return Ok(Classification::Uncertain(
-                    if report.status == AlgebraicFiberRootIsolationStatus::BudgetExhausted {
+                    if report.status == AlgebraicFiberRootIsolationStatus::StorageUnavailable {
+                        UncertaintyReason::StorageUnavailable
+                    } else if report.status == AlgebraicFiberRootIsolationStatus::BudgetExhausted {
                         UncertaintyReason::BudgetExhausted
                     } else {
                         UncertaintyReason::Predicate
@@ -488,7 +495,9 @@ impl BezierAlgebraicSelectedFiberParameter2 {
                 || report.certainty != PredicateCertainty::Exact
             {
                 return Ok(Classification::Uncertain(
-                    if report.status == AlgebraicFiberRootIsolationStatus::BudgetExhausted {
+                    if report.status == AlgebraicFiberRootIsolationStatus::StorageUnavailable {
+                        UncertaintyReason::StorageUnavailable
+                    } else if report.status == AlgebraicFiberRootIsolationStatus::BudgetExhausted {
                         UncertaintyReason::BudgetExhausted
                     } else {
                         UncertaintyReason::Predicate
@@ -704,6 +713,11 @@ impl BezierAlgebraicSelectedFiberParameter2 {
                 policy.predicate_policy(),
             )
         });
+        if report.status == AlgebraicFiberRationalReductionStatus::StorageUnavailable {
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable,
+            ));
+        }
         if report.status == AlgebraicFiberRationalReductionStatus::BudgetExhausted {
             return Ok(Classification::Uncertain(
                 UncertaintyReason::BudgetExhausted,
@@ -768,6 +782,11 @@ impl BezierAlgebraicSelectedFiberParameter2 {
                 policy.predicate_policy(),
             )
         });
+        if report.status == AlgebraicFiberPolynomialImageProjectionStatus::StorageUnavailable {
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable,
+            ));
+        }
         if report.status == AlgebraicFiberPolynomialImageProjectionStatus::BudgetExhausted {
             return Ok(Classification::Uncertain(
                 UncertaintyReason::BudgetExhausted,
@@ -798,6 +817,9 @@ impl BezierAlgebraicSelectedFiberParameter2 {
                     retained_root,
                 ))))
             }
+            AlgebraicFiberPolynomialImageProjectionStatus::StorageUnavailable => Ok(
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable),
+            ),
             AlgebraicFiberPolynomialImageProjectionStatus::BudgetExhausted => Ok(
                 Classification::Uncertain(UncertaintyReason::BudgetExhausted),
             ),
@@ -910,6 +932,9 @@ impl BezierAlgebraicSelectedFiberParameter2 {
             return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
         }
         match report.status {
+            AlgebraicFiberPolynomialImageProjectionStatus::StorageUnavailable => Ok(
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable),
+            ),
             AlgebraicFiberPolynomialImageProjectionStatus::BudgetExhausted => Ok(
                 Classification::Uncertain(UncertaintyReason::BudgetExhausted),
             ),

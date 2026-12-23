@@ -27,8 +27,8 @@ use crate::curve_resultant::{
 };
 use crate::root_isolation::{
     IntervalOwnership, IsolatedRootInterval, IsolatedRootRefinementStatus, RootIsolationConfig,
-    polynomial_div_rem, polynomial_has_no_distinct_root_in_closed_interval,
-    refine_interval_with_ownership, square_free_part,
+    SturmError, copy_row, divide_for_proof, polynomial_has_no_distinct_root_in_closed_interval,
+    refine_interval_with_ownership, square_free_for_proof, square_free_part,
 };
 use crate::tensor_resultant::{
     DenseTensorPolynomial, TensorConstraintResultantReport, TensorConstraintResultantStatus,
@@ -59,6 +59,8 @@ pub enum AlgebraicTensorImageStatus {
     InvalidTransformedEvidence,
     /// The operation reached a work limit during promotion, elimination or interval refinement.
     BudgetExhausted,
+    /// A checked source, eliminant or image selection row could not be reserved.
+    StorageUnavailable,
 }
 
 /// Exact construction report for a correlated selected-root tensor image.
@@ -693,8 +695,13 @@ pub(crate) fn select_tensor_image(
         }
     }
     let original_source_count = source_roots.len();
-    let first_source = source_roots[0].clone();
-    let mut source_roots = source_roots.to_vec();
+    let first_source = &source_roots[0];
+    // Substitution changes the list of live axes, never the selections.
+    let Ok(mut active) = crate::integer_interpolation::reserved_row(original_source_count) else {
+        return unavailable_image_storage(0);
+    };
+    active.extend(source_roots.iter());
+    let mut source_roots = active;
     // Remove irrelevant rational content before an exact affine substitution
     // can move the coefficients into a richer field and obscure that scale.
     let mut relation = normalize_tensor_relation(relation.clone());
@@ -744,7 +751,7 @@ pub(crate) fn select_tensor_image(
                             offset: Real::zero(),
                         })
                     } else {
-                        algebraic_root_affine_relation(source, &source_roots[source_index])
+                        algebraic_root_affine_relation(source, source_roots[source_index])
                     }?;
                     Some((retained_index, affine))
                 });
@@ -770,7 +777,11 @@ pub(crate) fn select_tensor_image(
             source_index += 1;
         }
     }
-    let mut constraints: Vec<Vec<Real>> = Vec::with_capacity(source_roots.len());
+    let Ok(mut constraints): Result<Vec<Vec<Real>>, _> =
+        crate::integer_interpolation::reserved_row(source_roots.len())
+    else {
+        return unavailable_image_storage(eliminated_source_count);
+    };
     for (source_index, source) in source_roots.iter().enumerate() {
         if let Some(shared_index) = source_roots[..source_index]
             .iter()
@@ -779,20 +790,29 @@ pub(crate) fn select_tensor_image(
             // Distinct selected conjugates can retain the same exact carrier
             // even after affine-related axes have been collapsed. Its proved
             // square-free constraint is independent of the selected interval.
-            constraints.push(constraints[shared_index].clone());
+            let Ok(constraint) = copy_row(&constraints[shared_index]) else {
+                return unavailable_image_storage(eliminated_source_count);
+            };
+            constraints.push(constraint);
             continue;
         }
-        let Some(constraint) = square_free_part(
-            source.polynomial_coefficients.clone(),
-            PredicatePolicy::STRICT,
-        ) else {
-            return report(
-                AlgebraicTensorImageStatus::SourceSquareFreeFailed,
-                eliminated_source_count,
-                None,
-                None,
-                "a tensor-image source constraint could not be square-freed exactly",
-            );
+        let constraint = match copy_row(&source.polynomial_coefficients)
+            .map_err(SturmError::from)
+            .and_then(|row| square_free_for_proof(row, PredicatePolicy::STRICT))
+        {
+            Ok(row) => row,
+            Err(SturmError::StorageUnavailable) => {
+                return unavailable_image_storage(eliminated_source_count);
+            }
+            Err(_) => {
+                return report(
+                    AlgebraicTensorImageStatus::SourceSquareFreeFailed,
+                    eliminated_source_count,
+                    None,
+                    None,
+                    "a tensor-image source constraint could not be square-freed exactly",
+                );
+            }
         };
         constraints.push(compact_exact_coefficients(constraint));
     }
@@ -899,17 +919,22 @@ pub(crate) fn select_tensor_image(
     }
     debug_assert_eq!(eliminated_source_count, original_source_count);
     let (_, relation_coefficients) = relation.into_parts();
-    let Some(polynomial_coefficients) =
-        square_free_part(relation_coefficients, PredicatePolicy::STRICT)
-    else {
-        return report(
-            AlgebraicTensorImageStatus::ImageSquareFreeFailed,
-            original_source_count,
-            None,
-            None,
-            "the final tensor-image eliminant could not be square-freed exactly",
-        );
-    };
+    let polynomial_coefficients =
+        match square_free_for_proof(relation_coefficients, PredicatePolicy::STRICT) {
+            Ok(row) => row,
+            Err(SturmError::StorageUnavailable) => {
+                return unavailable_image_storage(original_source_count);
+            }
+            Err(_) => {
+                return report(
+                    AlgebraicTensorImageStatus::ImageSquareFreeFailed,
+                    original_source_count,
+                    None,
+                    None,
+                    "the final tensor-image eliminant could not be square-freed exactly",
+                );
+            }
+        };
     // Resultant interpolation can retain a large arithmetic DAG even when a
     // coefficient belongs to a small exact field. Rebuild proven bounded
     // normal forms before Sturm replay; every other exact coefficient keeps
@@ -951,29 +976,19 @@ pub(crate) fn select_tensor_image(
     // only then is the cardinal candidate the unique possible authored image.
     // Narrow cardinal intervals usually finish in one Horner enclosure, while
     // the exact Sturm fallback rejects intervals containing a foreign root.
-    let exact_cardinal_root =
+    let exact_cardinal_root = if let Some(root) =
         exact_cardinal_root_in_interval(&polynomial_coefficients, image_interval, ownership)
-            .and_then(|root| {
-                let factor = vec![-root.clone(), Real::one()];
-                let (quotient, remainder) = polynomial_div_rem(
-                    polynomial_coefficients.clone(),
-                    &factor,
-                    PredicatePolicy::STRICT,
-                )?;
-                let remainder_is_zero = remainder.iter().all(|coefficient| {
-                    coefficient
-                        .exact_rational_ref()
-                        .is_some_and(|coefficient| coefficient.is_zero())
-                });
-                (remainder_is_zero
-                    && polynomial_has_no_distinct_root_in_closed_interval(
-                        &quotient,
-                        &image_interval.lower,
-                        &image_interval.upper,
-                        PredicatePolicy::STRICT,
-                    ) == Some(true))
-                .then_some(root)
-            });
+    {
+        match cardinal_cofactor_excluded(&polynomial_coefficients, &root, image_interval) {
+            Ok(true) => Some(root),
+            Err(SturmError::StorageUnavailable) => {
+                return unavailable_image_storage(original_source_count);
+            }
+            Ok(false) | Err(_) => None,
+        }
+    } else {
+        None
+    };
     let exact_rational_root = exact_linear_root.or(exact_cardinal_root);
     let interval = if let Some(root) = &exact_rational_root {
         IsolatedRootInterval {
@@ -998,6 +1013,9 @@ pub(crate) fn select_tensor_image(
                 AlgebraicTensorImageStatus::BudgetExhausted
             } else {
                 match refinement.status {
+                    IsolatedRootRefinementStatus::StorageUnavailable => {
+                        AlgebraicTensorImageStatus::StorageUnavailable
+                    }
                     IsolatedRootRefinementStatus::NonUnitIsolation => {
                         AlgebraicTensorImageStatus::NonIsolatingImageInterval
                     }
@@ -1076,6 +1094,42 @@ fn image_interval_contains_candidate(
             compare(candidate, &interval.upper),
             Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
         )
+}
+
+/// A cardinal proposal must divide the eliminant exactly and leave no
+/// distinct cofactor root anywhere in the closed image enclosure.
+fn cardinal_cofactor_excluded(
+    polynomial: &[Real],
+    root: &Real,
+    interval: &IsolatedRootInterval,
+) -> Result<bool, SturmError> {
+    let factor = [-root.clone(), Real::one()];
+    let (quotient, remainder) =
+        divide_for_proof(copy_row(polynomial)?, &factor, PredicatePolicy::STRICT)?;
+    if !remainder
+        .iter()
+        .all(|c| c.exact_rational_ref().is_some_and(|r| r.is_zero()))
+    {
+        return Ok(false);
+    }
+    polynomial_has_no_distinct_root_in_closed_interval(
+        &quotient,
+        &interval.lower,
+        &interval.upper,
+        PredicatePolicy::STRICT,
+    )
+}
+
+/// A failed proof row supplies no image and no failed resultant.
+/// Preserve the number of axes already eliminated without allocating a message.
+fn unavailable_image_storage(elimination_count: usize) -> AlgebraicTensorImageReport {
+    AlgebraicTensorImageReport {
+        status: AlgebraicTensorImageStatus::StorageUnavailable,
+        elimination_count,
+        failed_elimination: None,
+        representation: None,
+        message: None,
+    }
 }
 
 /// Recovers a selected cardinal image without using approximation as proof,

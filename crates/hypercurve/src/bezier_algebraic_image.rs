@@ -2945,6 +2945,13 @@ fn rational_coordinate_image_pair(
                 UncertaintyReason::BudgetExhausted,
             ));
         }
+        if first_evidence.status == AlgebraicRootRationalImageStatus::StorageUnavailable
+            || second_evidence.status == AlgebraicRootRationalImageStatus::StorageUnavailable
+        {
+            return Ok(RationalCoordinateImagePair::Failed(
+                UncertaintyReason::StorageUnavailable,
+            ));
+        }
         if first_evidence.status == AlgebraicRootRationalImageStatus::Transformed
             && second_evidence.status == AlgebraicRootRationalImageStatus::Transformed
         {

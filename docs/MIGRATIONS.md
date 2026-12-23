@@ -5,6 +5,35 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypersolve root refinement storage (2026-12-23)
+
+Handle `StorageUnavailable` in exhaustive matches on these Hypersolve types.
+
+- Root refinement and comparison use `IsolatedRootRefinementStatus` and
+  `AlgebraicRootComparisonStatus`.
+- Arithmetic and images use `AlgebraicRootArithmeticStatus`,
+  `AlgebraicRootAffineTransformStatus`, `AlgebraicRootBinaryTransformStatus`,
+  `AlgebraicRootMobiusTransformStatus`, `AlgebraicRootRationalImageStatus`
+  and `AlgebraicTensorImageStatus`.
+- Selected fields and fibers use `AlgebraicFieldError`,
+  `AlgebraicFiberRootCountStatus`, `AlgebraicFiberRootIsolationStatus`,
+  `AlgebraicFiberDiagonalDeflationStatus`,
+  `AlgebraicFiberRationalReductionStatus` and
+  `AlgebraicFiberPolynomialImageProjectionStatus`.
+
+A refused proof row leaves the original root available for retry.
+Refinement returns no new interval. A comparison stops on the failing
+side and records that attempt without certifying an order. Inspect each
+entry in a rational image batch independently. A later numerator can
+retry a shared denominator proof that could not reserve storage.
+
+The existing square root storage status also covers a refused proof when
+reversing endpoint ownership. Callers that need the reason for unchanged
+bounds should inspect `refine_isolated_univariate_polynomial_interval`.
+The convenience function `refined_represented_root` returns the input
+bounds when it cannot refine them. Scalar arithmetic, nested allocations
+and diagnostic formatting can still allocate independently.
+
 ## Hypersolve polynomial storage and Hyperpath ray replay (2026-12-23)
 
 Handle `StorageUnavailable` in exhaustive matches on the following types.

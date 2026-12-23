@@ -1015,6 +1015,9 @@ pub(super) fn parameter_pair_matches_specialized_fiber(
         policy.observe_approximate_512();
     }
     Ok(match report.status {
+        AlgebraicFiberRootCountStatus::StorageUnavailable => {
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        }
         AlgebraicFiberRootCountStatus::BudgetExhausted => {
             Classification::Uncertain(UncertaintyReason::BudgetExhausted)
         }

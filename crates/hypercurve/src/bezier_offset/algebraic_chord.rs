@@ -4913,6 +4913,11 @@ impl BezierAlgebraicChord2 {
             policy.observe_approximate_512();
         }
         let residual = match deflated.status {
+            AlgebraicFiberDiagonalDeflationStatus::StorageUnavailable => {
+                return Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable,
+                ));
+            }
             AlgebraicFiberDiagonalDeflationStatus::BudgetExhausted => {
                 return Ok(Classification::Uncertain(
                     UncertaintyReason::BudgetExhausted,
@@ -4971,6 +4976,11 @@ impl BezierAlgebraicChord2 {
             policy.observe_approximate_512();
         }
         let has_residual_contacts = match count.status {
+            AlgebraicFiberRootCountStatus::StorageUnavailable => {
+                return Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable,
+                ));
+            }
             AlgebraicFiberRootCountStatus::BudgetExhausted => {
                 return Ok(Classification::Uncertain(
                     UncertaintyReason::BudgetExhausted,

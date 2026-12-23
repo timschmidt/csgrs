@@ -65,6 +65,8 @@ pub enum AlgebraicRootComparisonStatus {
     OverlappingIntervals,
     /// Strict replay could not establish an input witness, or the certified comparison could not order the values.
     Undecided,
+    /// A refinement needed to compare the selected roots could not reserve a proof row.
+    StorageUnavailable,
 }
 
 /// Certified or conservative comparison report for represented algebraic roots.
@@ -171,6 +173,8 @@ pub enum AlgebraicRootArithmeticStatus {
     Undecided,
     /// The enclosing operation declined required promotion or refinement work.
     BudgetExhausted,
+    /// A required root refinement could not reserve its proof storage.
+    StorageUnavailable,
     /// Division is undefined because the selected denominator is exactly zero.
     CertifiedZeroDenominator,
 }
@@ -207,6 +211,8 @@ pub enum AlgebraicRootAffineTransformStatus {
     Undecided,
     /// The enclosing work scope denied refinement or stopped publication.
     BudgetExhausted,
+    /// A refinement needed to reverse endpoint ownership could not reserve a proof row.
+    StorageUnavailable,
 }
 
 /// Report for `beta = scale * alpha + offset`.
@@ -817,9 +823,19 @@ fn compare_admitted_algebraic_root_representations_with_refinement(
                     &refined_left.interval,
                     root_config.clone(),
                 );
+            let refused =
+                left_refinement.status == IsolatedRootRefinementStatus::StorageUnavailable;
             let progress =
                 apply_refined_interval(&mut refined_left, &left_refinement, config.policy);
             left_refinements.push(left_refinement);
+            if refused {
+                comparison = algebraic_comparison_report(
+                    AlgebraicRootComparisonStatus::StorageUnavailable,
+                    None,
+                    None,
+                );
+                break;
+            }
             progress
         };
         let right_progress =
@@ -832,9 +848,19 @@ fn compare_admitted_algebraic_root_representations_with_refinement(
                         &refined_right.interval,
                         root_config,
                     );
+                let refused =
+                    right_refinement.status == IsolatedRootRefinementStatus::StorageUnavailable;
                 let progress =
                     apply_refined_interval(&mut refined_right, &right_refinement, config.policy);
                 right_refinements.push(right_refinement);
+                if refused {
+                    comparison = algebraic_comparison_report(
+                        AlgebraicRootComparisonStatus::StorageUnavailable,
+                        None,
+                        None,
+                    );
+                    break;
+                }
                 progress
             };
 
@@ -948,7 +974,9 @@ pub fn compare_algebraic_root_representations_by_difference(
     );
     if matches!(
         refinement.comparison.status,
-        AlgebraicRootComparisonStatus::Compared | AlgebraicRootComparisonStatus::SameRepresentation
+        AlgebraicRootComparisonStatus::Compared
+            | AlgebraicRootComparisonStatus::SameRepresentation
+            | AlgebraicRootComparisonStatus::StorageUnavailable
     ) {
         return algebraic_difference_comparison_report(
             refinement.comparison.clone(),
@@ -1064,6 +1092,11 @@ pub fn compare_algebraic_root_representations_by_difference(
             AlgebraicRootComparisonStatus::InvalidEvidence,
             None,
             difference.message.clone(),
+        ),
+        AlgebraicRootArithmeticStatus::StorageUnavailable => algebraic_comparison_report(
+            AlgebraicRootComparisonStatus::StorageUnavailable,
+            None,
+            None,
         ),
         AlgebraicRootArithmeticStatus::NonRationalInput
         | AlgebraicRootArithmeticStatus::BudgetExhausted
@@ -1948,6 +1981,13 @@ fn divide_exact_scalar_by_root_report(
                 transform.message,
             )
         }
+        AlgebraicRootMobiusTransformStatus::StorageUnavailable => algebraic_arithmetic_report(
+            operation,
+            AlgebraicRootArithmeticStatus::StorageUnavailable,
+            None,
+            None,
+            transform.message,
+        ),
         AlgebraicRootMobiusTransformStatus::BudgetExhausted => algebraic_arithmetic_report(
             operation,
             AlgebraicRootArithmeticStatus::BudgetExhausted,
@@ -2224,6 +2264,13 @@ fn arithmetic_with_independent_representations(
             transform.representation,
             transform.message,
         ),
+        AlgebraicRootBinaryTransformStatus::StorageUnavailable => algebraic_arithmetic_report(
+            operation,
+            AlgebraicRootArithmeticStatus::StorageUnavailable,
+            None,
+            None,
+            transform.message,
+        ),
         AlgebraicRootBinaryTransformStatus::BudgetExhausted => algebraic_arithmetic_report(
             operation,
             AlgebraicRootArithmeticStatus::BudgetExhausted,
@@ -2268,6 +2315,13 @@ fn affine_transform_arithmetic_report(
             AlgebraicRootArithmeticStatus::Undecided,
             None,
             transform.representation,
+            transform.message,
+        ),
+        AlgebraicRootAffineTransformStatus::StorageUnavailable => algebraic_arithmetic_report(
+            operation,
+            AlgebraicRootArithmeticStatus::StorageUnavailable,
+            None,
+            None,
             transform.message,
         ),
         AlgebraicRootAffineTransformStatus::BudgetExhausted => algebraic_arithmetic_report(
@@ -2425,18 +2479,29 @@ fn transform_affine_after_ownership_refinement(
     offset: Real,
     policy: PredicatePolicy,
 ) -> AlgebraicRootAffineTransformReport {
-    let Ok(refined) = refine_reversed_algebraic_root_ownership(root, policy) else {
-        return algebraic_affine_transform_report(
-            AlgebraicRootAffineTransformStatus::Undecided,
-            scale,
-            offset,
-            None,
-            Some(
-                "could not refine source endpoint ownership for decreasing affine transform"
-                    .to_owned(),
+    let refined =
+        match refine_reversed_algebraic_root_ownership(root, policy) {
+            Ok(refined) => refined,
+            Err(IsolatedRootRefinementStatus::StorageUnavailable) => {
+                return algebraic_affine_transform_report(
+                    AlgebraicRootAffineTransformStatus::StorageUnavailable,
+                    scale,
+                    offset,
+                    None,
+                    None,
+                );
+            }
+            Err(_) => return algebraic_affine_transform_report(
+                AlgebraicRootAffineTransformStatus::Undecided,
+                scale,
+                offset,
+                None,
+                Some(
+                    "could not refine source endpoint ownership for decreasing affine transform"
+                        .to_owned(),
+                ),
             ),
-        );
-    };
+        };
     transform_algebraic_root_affine(&refined, scale, offset, policy)
 }
 
@@ -3195,6 +3260,9 @@ fn negate_algebraic_root_representation(
         refined =
             refine_reversed_algebraic_root_ownership(root, policy).map_err(
                 |status| match status {
+                    IsolatedRootRefinementStatus::StorageUnavailable => {
+                        AlgebraicRootArithmeticStatus::StorageUnavailable
+                    }
                     IsolatedRootRefinementStatus::InvalidInterval
                     | IsolatedRootRefinementStatus::InvalidPolynomial
                     | IsolatedRootRefinementStatus::NonUnitIsolation => {

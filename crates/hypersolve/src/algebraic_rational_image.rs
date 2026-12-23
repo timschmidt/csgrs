@@ -53,7 +53,7 @@ use crate::interval::rational_interval_product;
 use crate::resultant::{quotient_ring_resultant_polynomial, resultant_univariate_polynomials};
 use crate::root_isolation::{
     ALGEBRAIC_IMAGE_REFINEMENT_ROUNDS, ALGEBRAIC_IMAGE_REFINEMENT_STEPS, AlgebraicImageEnclosure,
-    IsolatedRootInterval, IsolatedRootRefinementStatus, RootIsolationConfig,
+    IsolatedRootInterval, IsolatedRootRefinementStatus, RootIsolationConfig, SturmError,
     certify_algebraic_image_interval, polynomial_div_rem, polynomial_vanishes_at_owned_root,
     refine_isolated_univariate_polynomial_interval, square_free_part,
 };
@@ -100,6 +100,8 @@ pub enum AlgebraicRootRationalImageStatus {
     /// A required component image encountered exact scalar data outside its
     /// rational-storage domain. Its nested report identifies the component.
     UnsupportedScalarRepresentation,
+    /// A refinement needed to check the denominator or construct the quotient could not reserve a proof row.
+    StorageUnavailable,
 }
 
 /// Report for `beta = p(alpha) / q(alpha)`.
@@ -135,8 +137,9 @@ struct RationalImageBatchContext<'a> {
     denominator_coefficients: &'a [Real],
     /// Denominator value or enclosure computed once on the original selection.
     denominator_evaluation: AlgebraicRootPolynomialEvaluationReport,
-    /// Lazy pole or refined interval proof shared across this batch.
-    strengthened_domain: OnceLock<RationalImageDomainEvidence>,
+    /// Reuse the denominator check after a completed attempt. A refused
+    /// proof row leaves this slot empty so a later numerator can retry.
+    strengthened_domain: Option<RationalImageDomainEvidence>,
     /// Lazy primitive source coefficients for direct elimination.
     source_polynomial: OnceLock<Option<Vec<Real>>>,
     /// Certified predicate stages used for evaluation and selection.
@@ -218,14 +221,14 @@ impl<'a> RationalImageBatchContext<'a> {
                 denominator_coefficients,
                 policy,
             ),
-            strengthened_domain: OnceLock::new(),
+            strengthened_domain: None,
             source_polynomial: OnceLock::new(),
             policy,
         }
     }
 
     /// Evaluate one component on the shared domain, reusing a refined denominator proof when available.
-    fn transform(&self, numerator_coefficients: &[Real]) -> AlgebraicRootRationalImageReport {
+    fn transform(&mut self, numerator_coefficients: &[Real]) -> AlgebraicRootRationalImageReport {
         let mut root = self.root;
         let mut evaluation = evaluate_rational_expression_with_denominator_evaluation(
             self.root,
@@ -234,14 +237,28 @@ impl<'a> RationalImageBatchContext<'a> {
             self.policy,
         );
         if evaluation.status == AlgebraicRootRationalEvaluationStatus::DenominatorMayContainZero {
-            match self.strengthened_domain.get_or_init(|| {
-                strengthen_rational_image_denominator(
+            let evidence = match &mut self.strengthened_domain {
+                Some(evidence) => evidence,
+                slot @ None => match strengthen_rational_image_denominator(
                     self.root,
                     self.denominator_coefficients,
                     self.policy,
                     &self.denominator_evaluation,
-                )
-            }) {
+                ) {
+                    Ok(evidence) => slot.insert(evidence),
+                    Err(status) => {
+                        return rational_image_report(
+                            status,
+                            numerator_coefficients,
+                            self.denominator_coefficients,
+                            evaluation,
+                            RationalImageArtifacts::default(),
+                            None,
+                        );
+                    }
+                },
+            };
+            match evidence {
                 RationalImageDomainEvidence::Unchanged => {}
                 RationalImageDomainEvidence::CertifiedPole => {
                     mark_rational_image_evaluation_as_certified_pole(&mut evaluation);
@@ -280,7 +297,8 @@ impl<'a> RationalImageBatchContext<'a> {
 /// corresponding [singleton construction](transform_algebraic_root_rational_image).
 /// A work budget covers the entire batch. Later components can encounter a
 /// limit reached after an earlier component succeeded. An empty batch performs
-/// no evaluation.
+/// no evaluation. A refused denominator-refinement row affects that component
+/// only. It leaves the shared denominator proof open for a later retry.
 pub fn transform_algebraic_root_rational_images<const N: usize>(
     root: &AlgebraicRootRepresentation,
     numerator_coefficients: [&[Real]; N],
@@ -290,7 +308,7 @@ pub fn transform_algebraic_root_rational_images<const N: usize>(
     if N == 0 {
         return numerator_coefficients.map(|_| unreachable!("an empty batch has no numerator"));
     }
-    let context = RationalImageBatchContext::new(root, denominator_coefficients, policy);
+    let mut context = RationalImageBatchContext::new(root, denominator_coefficients, policy);
     numerator_coefficients.map(|numerator| context.transform(numerator))
 }
 
@@ -488,7 +506,7 @@ fn transform_algebraic_root_rational_image_with_evaluation(
     denominator_coefficients: &[Real],
     target: Option<&AlgebraicPolynomialValueInterval>,
     policy: PredicatePolicy,
-    evaluation: AlgebraicRootRationalEvaluationReport,
+    mut evaluation: AlgebraicRootRationalEvaluationReport,
     retention: RationalImageRetention<'_>,
 ) -> AlgebraicRootRationalImageReport {
     if let Some(bounds) = target {
@@ -514,13 +532,25 @@ fn transform_algebraic_root_rational_image_with_evaluation(
             );
         }
     }
-    let (refined_root, evaluation) = strengthen_rational_image_domain_evidence(
+    let refined_root = match strengthen_rational_image_domain_evidence(
         root,
         numerator_coefficients,
         denominator_coefficients,
         policy,
-        evaluation,
-    );
+        &mut evaluation,
+    ) {
+        Ok(refined) => refined,
+        Err(status) => {
+            return rational_image_report(
+                status,
+                numerator_coefficients,
+                denominator_coefficients,
+                evaluation,
+                RationalImageArtifacts::default(),
+                None,
+            );
+        }
+    };
     let root = refined_root.as_ref().unwrap_or(root);
     transform_algebraic_root_rational_image_with_domain_evaluation(
         root,
@@ -686,13 +716,26 @@ fn transform_algebraic_root_rational_image_with_domain_evaluation(
         AlgebraicRootRationalEvaluationStatus::IntervalEvaluated => {}
     }
 
-    if let Some(representation) = direct_rational_image_representation(
+    if let Some(attempt) = direct_rational_image_representation(
         root,
         numerator_coefficients,
         denominator_coefficients,
         policy,
         retention,
     ) {
+        let representation = match attempt {
+            Ok(representation) => representation,
+            Err(status) => {
+                return rational_image_report(
+                    status,
+                    numerator_coefficients,
+                    denominator_coefficients,
+                    evaluation,
+                    RationalImageArtifacts::default(),
+                    None,
+                );
+            }
+        };
         let status = if representation.is_valid() {
             AlgebraicRootRationalImageStatus::Transformed
         } else {
@@ -779,6 +822,19 @@ fn transform_algebraic_root_rational_image_with_domain_evaluation(
         policy,
     );
     match quotient.status {
+        AlgebraicRootArithmeticStatus::StorageUnavailable => rational_image_report(
+            AlgebraicRootRationalImageStatus::StorageUnavailable,
+            numerator_coefficients,
+            denominator_coefficients,
+            evaluation,
+            RationalImageArtifacts {
+                numerator_image: Some(numerator_image),
+                denominator_image: Some(denominator_image),
+                quotient: Some(quotient),
+                representation: None,
+            },
+            None,
+        ),
         AlgebraicRootArithmeticStatus::BudgetExhausted => rational_image_report(
             AlgebraicRootRationalImageStatus::BudgetExhausted,
             numerator_coefficients,
@@ -939,37 +995,34 @@ fn strengthen_rational_image_domain_evidence(
     numerator_coefficients: &[Real],
     denominator_coefficients: &[Real],
     policy: PredicatePolicy,
-    mut evaluation: AlgebraicRootRationalEvaluationReport,
-) -> (
-    Option<AlgebraicRootRepresentation>,
-    AlgebraicRootRationalEvaluationReport,
-) {
+    evaluation: &mut AlgebraicRootRationalEvaluationReport,
+) -> Result<Option<AlgebraicRootRepresentation>, AlgebraicRootRationalImageStatus> {
     if evaluation.status != AlgebraicRootRationalEvaluationStatus::DenominatorMayContainZero {
-        return (None, evaluation);
+        return Ok(None);
     }
     match strengthen_rational_image_denominator(
         root,
         denominator_coefficients,
         policy,
         &evaluation.denominator,
-    ) {
-        RationalImageDomainEvidence::Unchanged => (None, evaluation),
+    )? {
+        RationalImageDomainEvidence::Unchanged => Ok(None),
         RationalImageDomainEvidence::CertifiedPole => {
-            mark_rational_image_evaluation_as_certified_pole(&mut evaluation);
-            (None, evaluation)
+            mark_rational_image_evaluation_as_certified_pole(evaluation);
+            Ok(None)
         }
         RationalImageDomainEvidence::Refined(refined) => {
             let RefinedRationalImageDomain {
                 root,
                 denominator_evaluation,
             } = *refined;
-            let evaluation = evaluate_rational_expression_with_denominator_evaluation(
+            *evaluation = evaluate_rational_expression_with_denominator_evaluation(
                 &root,
                 numerator_coefficients,
                 denominator_evaluation,
                 policy,
             );
-            (Some(root), evaluation)
+            Ok(Some(root))
         }
     }
 }
@@ -980,14 +1033,14 @@ fn strengthen_rational_image_denominator(
     denominator_coefficients: &[Real],
     policy: PredicatePolicy,
     denominator_evaluation: &AlgebraicRootPolynomialEvaluationReport,
-) -> RationalImageDomainEvidence {
+) -> Result<RationalImageDomainEvidence, AlgebraicRootRationalImageStatus> {
     if !matches!(
         denominator_evaluation.status,
         crate::AlgebraicRootPolynomialEvaluationStatus::IntervalContainsZero
     ) || !has_exact_rational_coefficients(&root.polynomial_coefficients)
         || !has_exact_rational_coefficients(denominator_coefficients)
     {
-        return RationalImageDomainEvidence::Unchanged;
+        return Ok(RationalImageDomainEvidence::Unchanged);
     }
     match polynomial_vanishes_at_owned_root(
         &root.polynomial_coefficients,
@@ -995,9 +1048,12 @@ fn strengthen_rational_image_denominator(
         &root.interval,
         policy,
     ) {
-        Some(true) => return RationalImageDomainEvidence::CertifiedPole,
-        Some(false) => {}
-        None => return RationalImageDomainEvidence::Unchanged,
+        Ok(true) => return Ok(RationalImageDomainEvidence::CertifiedPole),
+        Ok(false) => {}
+        Err(SturmError::StorageUnavailable) => {
+            return Err(AlgebraicRootRationalImageStatus::StorageUnavailable);
+        }
+        Err(_) => return Ok(RationalImageDomainEvidence::Unchanged),
     }
     let mut refined_root = root.clone();
     for _ in 0..ALGEBRAIC_IMAGE_REFINEMENT_ROUNDS {
@@ -1010,6 +1066,12 @@ fn strengthen_rational_image_denominator(
                 max_refinement_steps: ALGEBRAIC_IMAGE_REFINEMENT_STEPS,
             },
         );
+        if refinement.status == IsolatedRootRefinementStatus::StorageUnavailable {
+            return Err(AlgebraicRootRationalImageStatus::StorageUnavailable);
+        }
+        if crate::work_budget::exhaustion().is_some() {
+            return Err(AlgebraicRootRationalImageStatus::BudgetExhausted);
+        }
         if !matches!(
             refinement.status,
             IsolatedRootRefinementStatus::Refined | IsolatedRootRefinementStatus::ExactRoot
@@ -1042,10 +1104,12 @@ fn strengthen_rational_image_denominator(
                 | crate::AlgebraicRootPolynomialEvaluationStatus::EvaluatedExactRealWitness
         ) && refined_denominator.sign != Some(Ordering::Equal)
         {
-            return RationalImageDomainEvidence::Refined(Box::new(RefinedRationalImageDomain {
-                root: refined_root,
-                denominator_evaluation: refined_denominator,
-            }));
+            return Ok(RationalImageDomainEvidence::Refined(Box::new(
+                RefinedRationalImageDomain {
+                    root: refined_root,
+                    denominator_evaluation: refined_denominator,
+                },
+            )));
         }
         if matches!(
             refined_denominator.status,
@@ -1053,7 +1117,7 @@ fn strengthen_rational_image_denominator(
                 | crate::AlgebraicRootPolynomialEvaluationStatus::EvaluatedExactRealWitness
         ) && refined_denominator.sign == Some(Ordering::Equal)
         {
-            return RationalImageDomainEvidence::CertifiedPole;
+            return Ok(RationalImageDomainEvidence::CertifiedPole);
         }
         if refined_denominator.status
             != crate::AlgebraicRootPolynomialEvaluationStatus::IntervalContainsZero
@@ -1061,7 +1125,7 @@ fn strengthen_rational_image_denominator(
             break;
         }
     }
-    RationalImageDomainEvidence::Unchanged
+    Ok(RationalImageDomainEvidence::Unchanged)
 }
 
 /// Replace a provisional quotient evaluation by a pole verdict once source incidence certifies denominator zero.
@@ -1083,7 +1147,7 @@ fn direct_rational_image_representation(
     denominator_coefficients: &[Real],
     policy: PredicatePolicy,
     retention: RationalImageRetention<'_>,
-) -> Option<AlgebraicRootRepresentation> {
+) -> Option<Result<AlgebraicRootRepresentation, AlgebraicRootRationalImageStatus>> {
     let owned_direct_map;
     let direct_map = if let Some(retained) = retention.direct_map {
         retained
@@ -1097,7 +1161,10 @@ fn direct_rational_image_representation(
         &owned_direct_map
     };
     if let Some(value) = &direct_map.constant_value {
-        return Some(canonical_linear_value_representation(root, value.clone()));
+        return Some(Ok(canonical_linear_value_representation(
+            root,
+            value.clone(),
+        )));
     }
     if let Some(representation) = direct_mobius_image_representation(root, direct_map, policy) {
         return Some(representation);
@@ -1152,7 +1219,10 @@ fn direct_rational_image_representation(
         direct_map
     };
     if let Some(value) = &direct_map.constant_value {
-        return Some(canonical_linear_value_representation(root, value.clone()));
+        return Some(Ok(canonical_linear_value_representation(
+            root,
+            value.clone(),
+        )));
     }
     if let Some(representation) = direct_mobius_image_representation(root, direct_map, policy) {
         return Some(representation);
@@ -1219,7 +1289,7 @@ fn direct_rational_image_representation(
     };
     representation = promote_linear_square_free_image_root(representation, policy);
     representation.validation = validate_algebraic_root_representation(&representation, policy);
-    Some(representation)
+    Some(Ok(representation))
 }
 
 /// Use numerator and denominator of degree at most one to transport an accepted selection by a linear-fractional map.
@@ -1227,7 +1297,7 @@ fn direct_mobius_image_representation(
     root: &AlgebraicRootRepresentation,
     direct_map: &DirectRationalMap,
     policy: PredicatePolicy,
-) -> Option<AlgebraicRootRepresentation> {
+) -> Option<Result<AlgebraicRootRepresentation, AlgebraicRootRationalImageStatus>> {
     if direct_map.numerator.len() > 2 || direct_map.denominator.len() > 2 {
         return None;
     }
@@ -1247,6 +1317,9 @@ fn direct_mobius_image_representation(
         direct_map.denominator[0].clone(),
         policy,
     );
+    if mobius.status == AlgebraicRootMobiusTransformStatus::StorageUnavailable {
+        return Some(Err(AlgebraicRootRationalImageStatus::StorageUnavailable));
+    }
     if mobius.status != AlgebraicRootMobiusTransformStatus::Transformed {
         return None;
     }
@@ -1257,7 +1330,7 @@ fn direct_mobius_image_representation(
     }
     representation = promote_linear_square_free_image_root(representation, policy);
     representation.validation = validate_algebraic_root_representation(&representation, policy);
-    representation.is_valid().then_some(representation)
+    representation.is_valid().then_some(Ok(representation))
 }
 
 /// Replace numerator and denominator by their remainders on the defining source relation and rebuild the reduced map.

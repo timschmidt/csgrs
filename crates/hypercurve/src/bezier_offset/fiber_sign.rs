@@ -631,6 +631,11 @@ pub(super) fn selected_fiber_root_intervals_in_interval(
         AlgebraicFiberRootIsolationStatus::UnsupportedCoefficient => {
             Classification::Uncertain(UncertaintyReason::Unsupported)
         }
+        AlgebraicFiberRootIsolationStatus::StorageUnavailable => {
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable,
+            ));
+        }
         AlgebraicFiberRootIsolationStatus::BudgetExhausted => {
             return Ok(Classification::Uncertain(
                 UncertaintyReason::BudgetExhausted,
@@ -820,6 +825,11 @@ pub(super) fn selected_fiber_parameters_on_incident_ray(
         AlgebraicFiberRootIsolationStatus::UnsupportedCoefficient => {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         }
+        AlgebraicFiberRootIsolationStatus::StorageUnavailable => {
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable,
+            ));
+        }
         AlgebraicFiberRootIsolationStatus::BudgetExhausted => {
             return Ok(Classification::Uncertain(
                 UncertaintyReason::BudgetExhausted,
@@ -979,6 +989,11 @@ pub(super) fn algebraic_selected_fiber_parameters_with_resultant_limit(
                 cell_upper,
                 policy.predicate_policy(),
             );
+            if full_fiber.status == AlgebraicFiberRootCountStatus::StorageUnavailable {
+                return Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable,
+                ));
+            }
             if full_fiber.status == AlgebraicFiberRootCountStatus::BudgetExhausted {
                 return Ok(Classification::Uncertain(
                     UncertaintyReason::BudgetExhausted,
@@ -1085,6 +1100,11 @@ pub(super) fn algebraic_selected_fiber_parameters_with_resultant_limit(
                 policy.observe_approximate_512();
             }
             match report.status {
+                AlgebraicFiberRootCountStatus::StorageUnavailable => {
+                    return Ok(Classification::Uncertain(
+                        UncertaintyReason::StorageUnavailable,
+                    ));
+                }
                 AlgebraicFiberRootCountStatus::BudgetExhausted => {
                     return Ok(Classification::Uncertain(
                         UncertaintyReason::BudgetExhausted,
@@ -1288,6 +1308,11 @@ pub(super) fn algebraic_selected_parameters_from_norm(
             AlgebraicFiberRootIsolationStatus::InvalidEvidence
             | AlgebraicFiberRootIsolationStatus::InvalidInterval => {
                 return Err(CurveError::InvalidBezierAlgebraicParameter);
+            }
+            AlgebraicFiberRootIsolationStatus::StorageUnavailable => {
+                return Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable,
+                ));
             }
             AlgebraicFiberRootIsolationStatus::BudgetExhausted => {
                 return Ok(Classification::Uncertain(
@@ -1583,6 +1608,11 @@ pub(super) fn algebraic_selected_fiber_contains_parameter(
             policy.observe_approximate_512();
         }
         match report.status {
+            AlgebraicFiberRootCountStatus::StorageUnavailable => {
+                return Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable,
+                ));
+            }
             AlgebraicFiberRootCountStatus::BudgetExhausted => {
                 return Ok(Classification::Uncertain(
                     UncertaintyReason::BudgetExhausted,
@@ -1696,6 +1726,11 @@ pub(crate) fn algebraic_selected_correlated_predicate_sign(
             policy.observe_approximate_512();
         }
         match zero_report.status {
+            AlgebraicFiberRootCountStatus::StorageUnavailable => {
+                return Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable,
+                ));
+            }
             AlgebraicFiberRootCountStatus::BudgetExhausted => {
                 return Ok(Classification::Uncertain(
                     UncertaintyReason::BudgetExhausted,
@@ -1884,6 +1919,9 @@ pub(super) fn algebraic_selected_fiber_root_interval_refined(
         AlgebraicFiberRootIsolationStatus::UnsupportedCoefficient => {
             Ok(Classification::Uncertain(UncertaintyReason::Unsupported))
         }
+        AlgebraicFiberRootIsolationStatus::StorageUnavailable => Ok(Classification::Uncertain(
+            UncertaintyReason::StorageUnavailable,
+        )),
         AlgebraicFiberRootIsolationStatus::BudgetExhausted => Ok(Classification::Uncertain(
             UncertaintyReason::BudgetExhausted,
         )),
@@ -2144,6 +2182,11 @@ pub(super) fn sign_at_admitted_fiber_root(
                 policy.observe_approximate_512();
             }
             match zero_report.status {
+                AlgebraicFiberRootCountStatus::StorageUnavailable => {
+                    return Ok(Classification::Uncertain(
+                        UncertaintyReason::StorageUnavailable,
+                    ));
+                }
                 AlgebraicFiberRootCountStatus::BudgetExhausted => {
                     return Ok(Classification::Uncertain(
                         UncertaintyReason::BudgetExhausted,
@@ -2429,6 +2472,11 @@ pub(super) fn selected_fiber_rebind_incidence(
             }
             AlgebraicFiberRootIsolationStatus::UnsupportedCoefficient => {
                 return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+            }
+            AlgebraicFiberRootIsolationStatus::StorageUnavailable => {
+                return Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable,
+                ));
             }
             AlgebraicFiberRootIsolationStatus::BudgetExhausted => {
                 return Ok(Classification::Uncertain(

@@ -22,8 +22,8 @@ use crate::algebraic::{
 };
 use crate::root_isolation::{
     ALGEBRAIC_IMAGE_REFINEMENT_ROUNDS, ALGEBRAIC_IMAGE_REFINEMENT_STEPS, IsolatedRootInterval,
-    IsolatedRootRefinementStatus, RootIsolationConfig, polynomial_vanishes_at_owned_root,
-    refine_isolated_univariate_polynomial_interval,
+    IsolatedRootRefinementStatus, RootIsolationConfig, SturmError,
+    polynomial_vanishes_at_owned_root, refine_isolated_univariate_polynomial_interval,
 };
 
 /// Status for constructing a linear-fractional image of an algebraic root.
@@ -47,6 +47,8 @@ pub enum AlgebraicRootMobiusTransformStatus {
     Undecided,
     /// The enclosing work scope denied a proof step or stopped publication.
     BudgetExhausted,
+    /// A refinement needed to separate a pole or reverse endpoint ownership could not reserve a proof row.
+    StorageUnavailable,
 }
 
 /// Report for `beta = (a * alpha + b) / (c * alpha + d)`.
@@ -317,7 +319,7 @@ fn transform_mobius_after_denominator_refinement(
         &root.interval,
         policy,
     ) {
-        Some(true) => mobius_report(
+        Ok(true) => mobius_report(
             AlgebraicRootMobiusTransformStatus::CertifiedZeroDenominator,
             numerator_scale,
             numerator_offset,
@@ -326,14 +328,26 @@ fn transform_mobius_after_denominator_refinement(
             None,
             Some("denominator vanishes at the selected algebraic root".to_owned()),
         ),
-        Some(false) => {
-            let Some(refined) = refine_root_away_from_mobius_denominator(
+        Ok(false) => {
+            let refined = match refine_root_away_from_mobius_denominator(
                 root,
                 &denominator_scale,
                 &denominator_offset,
                 policy,
-            ) else {
-                return mobius_report(
+            ) {
+                Ok(root) => root,
+                Err(IsolatedRootRefinementStatus::StorageUnavailable) => {
+                    return mobius_report(
+                        AlgebraicRootMobiusTransformStatus::StorageUnavailable,
+                        numerator_scale,
+                        numerator_offset,
+                        denominator_scale,
+                        denominator_offset,
+                        None,
+                        None,
+                    );
+                }
+                Err(_) => return mobius_report(
                     AlgebraicRootMobiusTransformStatus::DenominatorMayVanish,
                     numerator_scale,
                     numerator_offset,
@@ -344,7 +358,7 @@ fn transform_mobius_after_denominator_refinement(
                         "could not produce a pole-free source interval within the refinement bound"
                             .to_owned(),
                     ),
-                );
+                ),
             };
             transform_algebraic_root_mobius(
                 &refined,
@@ -355,7 +369,16 @@ fn transform_mobius_after_denominator_refinement(
                 policy,
             )
         }
-        None => mobius_report(
+        Err(SturmError::StorageUnavailable) => mobius_report(
+            AlgebraicRootMobiusTransformStatus::StorageUnavailable,
+            numerator_scale,
+            numerator_offset,
+            denominator_scale,
+            denominator_offset,
+            None,
+            None,
+        ),
+        Err(_) => mobius_report(
             AlgebraicRootMobiusTransformStatus::DenominatorMayVanish,
             numerator_scale,
             numerator_offset,
@@ -382,20 +405,33 @@ fn transform_mobius_after_ownership_refinement(
     denominator_offset: Real,
     policy: PredicatePolicy,
 ) -> AlgebraicRootMobiusTransformReport {
-    let Ok(refined) = refine_reversed_algebraic_root_ownership(root, policy) else {
-        return mobius_report(
-            AlgebraicRootMobiusTransformStatus::Undecided,
-            numerator_scale,
-            numerator_offset,
-            denominator_scale,
-            denominator_offset,
-            None,
-            Some(
-                "could not refine source endpoint ownership for decreasing Mobius transform"
-                    .to_owned(),
+    let refined =
+        match refine_reversed_algebraic_root_ownership(root, policy) {
+            Ok(refined) => refined,
+            Err(IsolatedRootRefinementStatus::StorageUnavailable) => {
+                return mobius_report(
+                    AlgebraicRootMobiusTransformStatus::StorageUnavailable,
+                    numerator_scale,
+                    numerator_offset,
+                    denominator_scale,
+                    denominator_offset,
+                    None,
+                    None,
+                );
+            }
+            Err(_) => return mobius_report(
+                AlgebraicRootMobiusTransformStatus::Undecided,
+                numerator_scale,
+                numerator_offset,
+                denominator_scale,
+                denominator_offset,
+                None,
+                Some(
+                    "could not refine source endpoint ownership for decreasing Mobius transform"
+                        .to_owned(),
+                ),
             ),
-        );
-    };
+        };
     transform_algebraic_root_mobius(
         &refined,
         numerator_scale,
@@ -508,7 +544,7 @@ fn refine_root_away_from_mobius_denominator(
     denominator_scale: &Real,
     denominator_offset: &Real,
     policy: PredicatePolicy,
-) -> Option<Box<AlgebraicRootRepresentation>> {
+) -> Result<Box<AlgebraicRootRepresentation>, IsolatedRootRefinementStatus> {
     let mut refined_root = Box::new(root.clone());
     for _ in 0..ALGEBRAIC_IMAGE_REFINEMENT_ROUNDS {
         let refinement = refine_isolated_univariate_polynomial_interval(
@@ -524,16 +560,18 @@ fn refine_root_away_from_mobius_denominator(
             refinement.status,
             IsolatedRootRefinementStatus::Refined | IsolatedRootRefinementStatus::ExactRoot
         ) {
-            return None;
+            return Err(refinement.status);
         }
-        let interval = refinement.refined_interval?;
+        let interval = refinement
+            .refined_interval
+            .ok_or(IsolatedRootRefinementStatus::Undecided)?;
         if interval == refined_root.interval {
-            return None;
+            return Err(IsolatedRootRefinementStatus::Undecided);
         }
         refined_root.interval = interval;
         refined_root.validation = validate_algebraic_root_representation(&refined_root, policy);
         if !refined_root.is_valid() {
-            return None;
+            return Err(IsolatedRootRefinementStatus::Undecided);
         }
         match denominator_interval_status(
             &refined_root.interval,
@@ -541,12 +579,14 @@ fn refine_root_away_from_mobius_denominator(
             denominator_offset,
             policy,
         ) {
-            DenominatorIntervalStatus::ExcludesZero => return Some(refined_root),
+            DenominatorIntervalStatus::ExcludesZero => return Ok(refined_root),
             DenominatorIntervalStatus::MayContainZero => {}
-            DenominatorIntervalStatus::Undecided => return None,
+            DenominatorIntervalStatus::Undecided => {
+                return Err(IsolatedRootRefinementStatus::Undecided);
+            }
         }
     }
-    None
+    Err(IsolatedRootRefinementStatus::Undecided)
 }
 
 /// Decide the sign of ad − bc, using rational factor signs when one product

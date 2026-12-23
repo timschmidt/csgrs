@@ -11818,6 +11818,13 @@ fn represented_single_field_chord_direction_speed(
             UncertaintyReason::BudgetExhausted,
         ));
     }
+    if [&dx, &dy, &norm_squared].iter().any(|image| {
+        image.status == hypersolve::AlgebraicRootRationalImageStatus::StorageUnavailable
+    }) {
+        return Some(Classification::Uncertain(
+            UncertaintyReason::StorageUnavailable,
+        ));
+    }
     let transformed = |report: hypersolve::AlgebraicRootRationalImageReport| {
         (report.status == hypersolve::AlgebraicRootRationalImageStatus::Transformed)
             .then_some(report.representation)

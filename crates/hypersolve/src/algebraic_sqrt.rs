@@ -38,7 +38,8 @@ pub enum AlgebraicRootSquareRootStatus {
     /// The radicand sign, endpoint ownership or signed image bounds could
     /// not be certified. The report message identifies the failed step.
     UndecidedSign,
-    /// The coefficient array for the squared-argument polynomial could not be sized or reserved.
+    /// A proof row for reversing ownership or the coefficient array for the
+    /// squared-argument polynomial could not be sized or reserved.
     StorageUnavailable,
     /// The constructed representation failed exact validation.
     InvalidTransformedEvidence,
@@ -135,10 +136,19 @@ pub fn square_root_algebraic_root_representation(
         match reversing_interval_requires_refinement(root, PredicatePolicy::STRICT) {
             Some(false) => {}
             Some(true) => {
-                if let Ok(refined) =
-                    refine_reversed_algebraic_root_ownership(root, PredicatePolicy::STRICT)
-                {
-                    return square_root_algebraic_root_representation(&refined, branch);
+                match refine_reversed_algebraic_root_ownership(root, PredicatePolicy::STRICT) {
+                    Ok(refined) => {
+                        return square_root_algebraic_root_representation(&refined, branch);
+                    }
+                    Err(crate::IsolatedRootRefinementStatus::StorageUnavailable) => {
+                        return report(
+                            branch,
+                            AlgebraicRootSquareRootStatus::StorageUnavailable,
+                            None,
+                            "could not reserve proof storage for source endpoint ownership",
+                        );
+                    }
+                    Err(_) => {}
                 }
                 return report(
                     branch,

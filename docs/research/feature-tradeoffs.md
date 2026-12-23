@@ -14,6 +14,39 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Root refinement storage (23 December 2026)
+
+Hypersolve distinguishes refused proof storage during root refinement
+and in consumers of that evidence. See the [audit](rustdoc-audit.md#root-refinement-storage-23-december-2026)
+for the affected reports and failure witnesses. The repeated-root
+path moves the original polynomial out of the Sturm sequence and
+releases intermediate rows before exact division. A tensor image
+keeps references to active source roots instead of cloning both
+the source list and its first root.
+
+On x86-64 Linux, compare `18c6ab5a2` with the archived patch.
+Each release probe requested at most two bisections under both
+`STRICT` and `APPROXIMATE_512`. The reports, certainty checks and
+recorded dispatch traces agreed for all eight calls. For (x²−2)²
+on (0,2], requests fell from 82 to 81, requested bytes from
+3,848 to 3,608 and peak live bytes above the starting level from
+2,544 to 1,800. The other three cases had identical per-call allocation
+totals. The first two strict
+endpoint runs retained 632 and 104 bytes respectively on both
+revisions. These are requested heap bytes through report creation,
+excluding allocator overhead, stack and process memory.
+
+Over 24 alternating process pairs on CPU 13 with 100 calls per
+sample, the sums of the two policy medians in ns per call were
+31,105.8 → 30,446.7 for the repeated root, 38,777.2 → 38,676.3
+for x²(x−1)², 23,922.3 → 23,473.3 for x⁶−2 and 3,339.9 → 3,226.3
+for x²−2. Concurrent builds and the short samples limit timing
+interpretation. The timing executable grew from 3,810,242 to
+3,814,326 bytes and the allocation probe from 3,830,763 to
+3,834,863 bytes by GNU size section totals. Both are development
+artifacts. Recheck shipped clients, field and tensor workload costs
+and larger compositions before generalizing these measurements.
+
 ### Axis and root census storage (23 December 2026)
 
 Keep the [axis factor and root census changes](rustdoc-audit.md#axis-and-root-census-storage-23-december-2026).

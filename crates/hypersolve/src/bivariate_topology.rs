@@ -786,6 +786,9 @@ fn isolate(
         AlgebraicFiberRootIsolationStatus::DepthLimit => {
             Err(BivariateTopologyError::RefinementLimit)
         }
+        AlgebraicFiberRootIsolationStatus::StorageUnavailable => {
+            Err(BivariateTopologyError::StorageUnavailable)
+        }
         AlgebraicFiberRootIsolationStatus::BudgetExhausted => {
             Err(BivariateTopologyError::BudgetExhausted)
         }
@@ -804,6 +807,9 @@ fn refine_parameter(root: &mut AlgebraicRootRepresentation) -> Result<(), Bivari
             max_refinement_steps: 1,
         },
     );
+    if report.status == IsolatedRootRefinementStatus::StorageUnavailable {
+        return Err(BivariateTopologyError::StorageUnavailable);
+    }
     if !matches!(
         report.status,
         IsolatedRootRefinementStatus::Refined | IsolatedRootRefinementStatus::ExactRoot

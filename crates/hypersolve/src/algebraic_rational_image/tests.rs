@@ -918,7 +918,7 @@ fn reduced_denominator_pole_cannot_select_another_source_roots_image() {
                     &image.interval,
                     policy
                 ),
-                Some(true)
+                Ok(true)
             );
             let order = crate::compare_algebraic_root_representations_with_refinement(
                 &image,

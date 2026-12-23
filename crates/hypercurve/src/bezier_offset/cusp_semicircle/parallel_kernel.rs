@@ -1434,6 +1434,11 @@ impl BezierAlgebraicCuspSemicircle2 {
                     policy.observe_approximate_512();
                 }
                 match report.status {
+                    AlgebraicFiberDiagonalDeflationStatus::StorageUnavailable => {
+                        return Ok(Classification::Uncertain(
+                            UncertaintyReason::StorageUnavailable,
+                        ));
+                    }
                     AlgebraicFiberDiagonalDeflationStatus::BudgetExhausted => {
                         return Ok(Classification::Uncertain(
                             UncertaintyReason::BudgetExhausted,
@@ -3481,6 +3486,11 @@ impl BezierAlgebraicCuspSemicircle2 {
                 policy.observe_approximate_512();
             }
             match report.status {
+                AlgebraicFiberDiagonalDeflationStatus::StorageUnavailable => {
+                    return Ok(Classification::Uncertain(
+                        UncertaintyReason::StorageUnavailable,
+                    ));
+                }
                 AlgebraicFiberDiagonalDeflationStatus::BudgetExhausted => {
                     return Ok(Classification::Uncertain(
                         UncertaintyReason::BudgetExhausted,

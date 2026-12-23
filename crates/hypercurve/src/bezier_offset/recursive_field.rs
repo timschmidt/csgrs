@@ -1507,6 +1507,9 @@ impl BezierRecursiveMonotoneParameter2 {
                     AlgebraicRootMobiusTransformStatus::CertifiedZeroDenominator => {
                         Ok(Classification::Uncertain(UncertaintyReason::Boundary))
                     }
+                    AlgebraicRootMobiusTransformStatus::StorageUnavailable => Ok(
+                        Classification::Uncertain(UncertaintyReason::StorageUnavailable),
+                    ),
                     AlgebraicRootMobiusTransformStatus::BudgetExhausted => Ok(
                         Classification::Uncertain(UncertaintyReason::BudgetExhausted),
                     ),

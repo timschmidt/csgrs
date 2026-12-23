@@ -1032,6 +1032,9 @@ pub(super) fn algebraic_point_on_rational_curve(
         policy.predicate_policy(),
     );
     Ok(match report.status {
+        AlgebraicFiberRootCountStatus::StorageUnavailable => {
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        }
         AlgebraicFiberRootCountStatus::BudgetExhausted => {
             Classification::Uncertain(UncertaintyReason::BudgetExhausted)
         }

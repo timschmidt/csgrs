@@ -1557,6 +1557,9 @@ impl PolynomialCurveBranch2 {
         );
         match report.status {
             AlgebraicFiberRootIsolationStatus::NoRoots => return Ok(Vec::new()),
+            AlgebraicFiberRootIsolationStatus::StorageUnavailable => {
+                return Err(blocked(UncertaintyReason::StorageUnavailable));
+            }
             AlgebraicFiberRootIsolationStatus::BudgetExhausted
             | AlgebraicFiberRootIsolationStatus::DepthLimit => {
                 return Err(blocked(UncertaintyReason::BudgetExhausted));
@@ -2082,6 +2085,9 @@ impl PolynomialCurveBranch2 {
             hyperlimit::PredicatePolicy::STRICT,
         );
         match report.status {
+            AlgebraicFiberRootIsolationStatus::StorageUnavailable => {
+                return Err(blocked(UncertaintyReason::StorageUnavailable));
+            }
             AlgebraicFiberRootIsolationStatus::BudgetExhausted
             | AlgebraicFiberRootIsolationStatus::DepthLimit => {
                 return Err(blocked(UncertaintyReason::BudgetExhausted));

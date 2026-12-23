@@ -21,9 +21,8 @@ use crate::certification::{
 };
 use crate::eval::EvaluationContext;
 use crate::integer_interpolation::{
-    primitive_gcd_rows, primitive_integer_polynomial, primitive_integer_polynomial_gcd,
-    primitive_integer_sturm_sequence, rational_polynomial_exact_quotient, reserved_row,
-    sturm_primitive_row,
+    primitive_gcd_rows, primitive_integer_sturm_sequence, rational_polynomial_exact_quotient,
+    reserved_row, sturm_primitive_row,
 };
 use crate::interval::rational_interval_product;
 use crate::model::{ConstraintKind, Problem};
@@ -518,6 +517,9 @@ pub enum IsolatedRootRefinementStatus {
     InvalidInterval,
     /// The supplied interval did not certify exactly one distinct root.
     NonUnitIsolation,
+    /// A Sturm chain, one-sided endpoint calculation or square-free quotient
+    /// could not reserve its row. No bisections or partial bracket are published.
+    StorageUnavailable,
     /// Required arithmetic or a predicate did not decide, or an active work
     /// budget declined further refinement. The diagnostic identifies the failure site.
     Undecided,
@@ -961,11 +963,7 @@ pub fn isolate_univariate_polynomial_expr_with_config(
         RootMultiplicityStatus::SquareFree
     };
     let square_free = if gcd_degree > 0 {
-        match divide_trimmed(poly, &gcd, policy).and_then(|(quotient, remainder)| {
-            (trimmed_polynomial_is_zero(&remainder, policy) == Some(true))
-                .then_some(quotient)
-                .ok_or(SturmError::Undecided)
-        }) {
+        match exact_quotient_for_proof(poly, &gcd, policy) {
             Ok(square_free) => square_free,
             Err(error) => {
                 return failed(
@@ -1036,6 +1034,10 @@ pub fn isolate_univariate_polynomial_expr_with_config(
 /// Bisection keeps the child containing the root and stops at an exact midpoint,
 /// the width target or the step cap. Check the returned status and endpoints
 /// before relying on a point value or a particular width.
+///
+/// [`IsolatedRootRefinementStatus::StorageUnavailable`] identifies a refused
+/// proof row before bisection. The original interval is retained for retry.
+/// Scalar arithmetic and diagnostic strings can still allocate independently.
 pub fn refine_isolated_univariate_polynomial_interval(
     polynomial: &[Real],
     interval: &IsolatedRootInterval,
@@ -1241,32 +1243,41 @@ pub(crate) fn refine_interval_with_ownership(
     }
     // One chain supplies both the distinct-root count and its terminal GCD.
     // Do not build a separate GCD chain before preparing the counting chain.
-    let Some(sturm) = UnivariateSturmSequence::new(trimmed, policy) else {
-        return root_refinement_report(
-            IsolatedRootRefinementStatus::Undecided,
+    let failed = |error, message: &str| {
+        let storage = error == SturmError::StorageUnavailable;
+        root_refinement_report(
+            if storage {
+                IsolatedRootRefinementStatus::StorageUnavailable
+            } else {
+                IsolatedRootRefinementStatus::Undecided
+            },
             interval.clone(),
             None,
             0,
-            Some("could not build Sturm sequence for refinement".to_owned()),
-        );
+            (!storage).then(|| message.to_owned()),
+        )
     };
-    let Ok(lower_evaluation) = evaluate_sturm_at(&sturm, &interval.lower, policy) else {
-        return root_refinement_report(
-            IsolatedRootRefinementStatus::Undecided,
-            interval.clone(),
-            None,
-            0,
-            Some("could not evaluate the refinement interval's lower endpoint".to_owned()),
-        );
+    let sturm = match UnivariateSturmSequence::from_coefficients(trimmed, policy) {
+        Ok(chain) => chain,
+        Err(error) => return failed(error, "could not build Sturm sequence for refinement"),
     };
-    let Ok(upper_evaluation) = evaluate_sturm_at(&sturm, &interval.upper, policy) else {
-        return root_refinement_report(
-            IsolatedRootRefinementStatus::Undecided,
-            interval.clone(),
-            None,
-            0,
-            Some("could not evaluate the refinement interval's upper endpoint".to_owned()),
-        );
+    let lower_evaluation = match evaluate_sturm_at(&sturm, &interval.lower, policy) {
+        Ok(evaluation) => evaluation,
+        Err(error) => {
+            return failed(
+                error,
+                "could not evaluate the refinement interval's lower endpoint",
+            );
+        }
+    };
+    let upper_evaluation = match evaluate_sturm_at(&sturm, &interval.upper, policy) {
+        Ok(evaluation) => evaluation,
+        Err(error) => {
+            return failed(
+                error,
+                "could not evaluate the refinement interval's upper endpoint",
+            );
+        }
     };
     let Some(mut root_count) = lower_evaluation
         .variations
@@ -1312,41 +1323,35 @@ pub(crate) fn refine_interval_with_ownership(
     if upper_evaluation.polynomial_sign == Ordering::Equal {
         return exact_root_refinement_report(interval, interval.upper.clone(), 0);
     }
-    let gcd = sturm.terminal_polynomial();
-    let square_free_storage = if gcd.len() > 1 {
-        let Some(square_free) =
-            polynomial_div_rem_trimmed(sturm.polynomials[0].clone(), gcd, policy).and_then(
-                |(quotient, remainder)| {
-                    trimmed_polynomial_is_zero(&remainder, policy)?.then_some(quotient)
-                },
-            )
-        else {
-            return root_refinement_report(
-                IsolatedRootRefinementStatus::Undecided,
-                interval.clone(),
-                None,
-                0,
-                Some("could not divide the retained Sturm GCD exactly".to_owned()),
-            );
+    // Only the source and terminal GCD are still needed. Reuse the source
+    // row as the remainder and release intermediate rows before division.
+    let mut rows = sturm.polynomials.into_iter();
+    let source = rows
+        .next()
+        .expect("a Sturm chain retains its source polynomial");
+    let gcd = rows.next_back().filter(|gcd| gcd.len() > 1);
+    drop(rows);
+    let (square_free, endpoint_signs) = if let Some(gcd) = gcd {
+        let quotient = match exact_quotient_for_proof(source, &gcd, policy) {
+            Ok(quotient) => quotient,
+            Err(error) => {
+                return failed(error, "could not divide the retained Sturm GCD exactly");
+            }
         };
-        Some(square_free)
-    } else {
-        None
-    };
-    let square_free = square_free_storage
-        .as_deref()
-        .unwrap_or(&sturm.polynomials[0]);
-    let endpoint_signs = if square_free_storage.is_some() {
-        sign_at(square_free, &interval.lower, policy).zip(sign_at(
-            square_free,
+        let signs = sign_at(&quotient, &interval.lower, policy).zip(sign_at(
+            &quotient,
             &interval.upper,
             policy,
-        ))
+        ));
+        (quotient, signs)
     } else {
-        Some((
-            lower_evaluation.polynomial_sign,
-            upper_evaluation.polynomial_sign,
-        ))
+        (
+            source,
+            Some((
+                lower_evaluation.polynomial_sign,
+                upper_evaluation.polynomial_sign,
+            )),
+        )
     };
     let Some((lower_sign, upper_sign)) = endpoint_signs else {
         return root_refinement_report(
@@ -1368,7 +1373,7 @@ pub(crate) fn refine_interval_with_ownership(
         );
     }
 
-    refine_owned_one_root_interval(square_free, interval, config, upper_sign)
+    refine_owned_one_root_interval(&square_free, interval, config, upper_sign)
 }
 
 // A square-free polynomial with exactly one root in `(lower, upper]` changes
@@ -2471,7 +2476,7 @@ fn should_refine_one_root_interval(
 }
 
 /// Copy an ascending row only after securing space for every coefficient.
-fn copy_row(polynomial: &[Real]) -> Result<Vec<Real>, TryReserveError> {
+pub(crate) fn copy_row(polynomial: &[Real]) -> Result<Vec<Real>, TryReserveError> {
     let mut row = reserved_row(polynomial.len())?;
     row.extend_from_slice(polynomial);
     Ok(row)
@@ -2734,15 +2739,16 @@ pub(crate) fn polynomials_share_one_root_in_interval(
 /// The GCD can therefore own either that same root or no root in the interval.
 /// An explicit witness is evaluated directly. Coincident bounds without a
 /// witness select their common value when it satisfies the defining polynomial.
+/// A refused proof row is separate from an inconclusive comparison.
 pub(crate) fn polynomial_vanishes_at_owned_root(
     defining_polynomial: &[Real],
     candidate: &[Real],
     interval: &IsolatedRootInterval,
     policy: PredicatePolicy,
-) -> Option<bool> {
+) -> Result<bool, SturmError> {
     let (vanishes, _) =
         owned_root_vanishing_evidence(defining_polynomial, candidate, interval, policy)?;
-    Some(vanishes)
+    Ok(vanishes)
 }
 
 /// Decide vanishing and return a newly verified point when a bare singleton
@@ -2753,44 +2759,47 @@ pub(crate) fn owned_root_vanishing_evidence<'a>(
     candidate: &[Real],
     interval: &'a IsolatedRootInterval,
     policy: PredicatePolicy,
-) -> Option<(bool, Option<&'a Real>)> {
+) -> Result<(bool, Option<&'a Real>), SturmError> {
     let policy = policy.certified_only();
     if interval.distinct_root_count != 1 {
-        return None;
+        return Err(SturmError::Undecided);
     }
     if let Some(root) = interval.exact_root.as_ref() {
-        return Some((sign_at(candidate, root, policy)? == Ordering::Equal, None));
+        return Ok((
+            sign_at(candidate, root, policy).ok_or(SturmError::Undecided)? == Ordering::Equal,
+            None,
+        ));
     }
-    match compare_reals(&interval.lower, &interval.upper, policy).value()? {
-        Ordering::Greater => return None,
+    match compare_reals(&interval.lower, &interval.upper, policy)
+        .value()
+        .ok_or(SturmError::Undecided)?
+    {
+        Ordering::Greater => return Err(SturmError::Undecided),
         Ordering::Equal => {
-            if sign_at(defining_polynomial, &interval.lower, policy)? != Ordering::Equal {
-                return None;
+            if sign_at(defining_polynomial, &interval.lower, policy).ok_or(SturmError::Undecided)?
+                != Ordering::Equal
+            {
+                return Err(SturmError::Undecided);
             }
-            return Some((
-                sign_at(candidate, &interval.lower, policy)? == Ordering::Equal,
+            return Ok((
+                sign_at(candidate, &interval.lower, policy).ok_or(SturmError::Undecided)?
+                    == Ordering::Equal,
                 Some(&interval.lower),
             ));
         }
         Ordering::Less => {}
     }
     let gcd = if defining_polynomial == candidate {
-        defining_polynomial.to_vec()
+        copy_row(defining_polynomial)?
     } else {
-        polynomial_gcd(defining_polynomial.to_vec(), candidate.to_vec(), policy)?
+        gcd_for_proof(copy_row(defining_polynomial)?, copy_row(candidate)?, policy)?
     };
     if gcd.len() <= 1 {
-        return Some((false, None));
+        return Ok((false, None));
     }
-    let vanishes = polynomial_has_one_distinct_root_with_ownership(
-        &gcd,
-        &interval.lower,
-        &interval.upper,
-        policy,
-        false,
-        true,
-    )?;
-    Some((vanishes, None))
+    let vanishes =
+        prove_one_owned_root(&gcd, &interval.lower, &interval.upper, policy, false, true)?;
+    Ok((vanishes, None))
 }
 
 /// Proves whether the polynomial with ascending power coefficients has
@@ -2826,20 +2835,49 @@ pub(crate) fn polynomial_has_one_distinct_root_with_ownership(
     lower_included: bool,
     upper_included: bool,
 ) -> Option<bool> {
+    prove_one_owned_root(
+        polynomial,
+        lower,
+        upper,
+        policy,
+        lower_included,
+        upper_included,
+    )
+    .ok()
+}
+
+/// Preserve checked GCD and Sturm failures for selected-root consumers.
+/// The optional Bernstein enclosure remains an independent sufficient proof.
+fn prove_one_owned_root(
+    polynomial: &[Real],
+    lower: &Real,
+    upper: &Real,
+    policy: PredicatePolicy,
+    lower_included: bool,
+    upper_included: bool,
+) -> Result<bool, SturmError> {
     let policy = policy.certified_only();
-    if compare_reals(lower, upper, policy).value()? != Ordering::Less {
-        return Some(false);
+    if compare_reals(lower, upper, policy)
+        .value()
+        .ok_or(SturmError::Undecided)?
+        != Ordering::Less
+    {
+        return Ok(false);
     }
     let lower_value = Real::eval_poly(polynomial, lower);
     let upper_value = Real::eval_poly(polynomial, upper);
-    let lower_sign = compare_reals(&lower_value, &Real::zero(), policy).value()?;
-    let upper_sign = compare_reals(&upper_value, &Real::zero(), policy).value()?;
+    let lower_sign = compare_reals(&lower_value, &Real::zero(), policy)
+        .value()
+        .ok_or(SturmError::Undecided)?;
+    let upper_sign = compare_reals(&upper_value, &Real::zero(), policy)
+        .value()
+        .ok_or(SturmError::Undecided)?;
     let root_at_lower = lower_sign == Ordering::Equal;
     let root_at_upper = upper_sign == Ordering::Equal;
     let endpoint_roots =
         usize::from(lower_included && root_at_lower) + usize::from(upper_included && root_at_upper);
     if !root_at_lower && !root_at_upper && polynomial.len() <= 3 && lower_sign != upper_sign {
-        return Some(true);
+        return Ok(true);
     }
     // A narrow candidate interval commonly arrives with an independent exact
     // existence proof (for example, selected algebraic-fiber isolation). An
@@ -2854,18 +2892,22 @@ pub(crate) fn polynomial_has_one_distinct_root_with_ownership(
     {
         let open_root_count =
             usize::from(!root_at_lower && !root_at_upper && lower_sign != upper_sign);
-        let root_count = open_root_count.checked_add(endpoint_roots)?;
-        return Some(root_count == 1);
+        let root_count = open_root_count
+            .checked_add(endpoint_roots)
+            .ok_or(SturmError::Undecided)?;
+        return Ok(root_count == 1);
     }
     // Sturm counts (lower, upper] even on a polynomial with repeated factors.
     // The source and its square-free part vanish at the same endpoints.
     let sturm_has_one = |coefficients: &[Real]| {
-        let sturm = UnivariateSturmSequence::new(coefficients, policy)?;
-        let half_open_count = sturm.count_distinct_roots(lower, upper, policy)?;
+        let sturm = UnivariateSturmSequence::from_coefficients(coefficients, policy)?;
+        let half_open_count = sturm.root_count(lower, upper, policy)?;
         let owned_count = half_open_count
-            .checked_sub(usize::from(!upper_included && root_at_upper))?
-            .checked_add(usize::from(lower_included && root_at_lower))?;
-        Some(owned_count == 1)
+            .checked_sub(usize::from(!upper_included && root_at_upper))
+            .ok_or(SturmError::Undecided)?
+            .checked_add(usize::from(lower_included && root_at_lower))
+            .ok_or(SturmError::Undecided)?;
+        Ok(owned_count == 1)
     };
     let Some(variations) = polynomial_interval_bernstein_variations(
         polynomial,
@@ -2885,12 +2927,14 @@ pub(crate) fn polynomial_has_one_distinct_root_with_ownership(
             polynomial,
             PredicatePolicy::MAX_REFINEMENT_PRECISION,
         )
-        .ok()
-        .map(|zero| !zero);
+        .map(|zero| !zero)
+        .map_err(|_| SturmError::Undecided);
     }
     if variations <= 1 {
-        let root_count = variations.checked_add(endpoint_roots)?;
-        return Some(root_count == 1);
+        let root_count = variations
+            .checked_add(endpoint_roots)
+            .ok_or(SturmError::Undecided)?;
+        return Ok(root_count == 1);
     }
     if let [constant, linear, quadratic] = polynomial
         && let Some(has_one_root) = quadratic_multiple_variation_has_one_distinct_root(
@@ -2902,9 +2946,9 @@ pub(crate) fn polynomial_has_one_distinct_root_with_ownership(
             policy,
         )
     {
-        return Some(has_one_root);
+        return Ok(has_one_root);
     }
-    let square_free = square_free_part(polynomial.to_vec(), policy)?;
+    let square_free = square_free_for_proof(copy_row(polynomial)?, policy)?;
     // Equal length leaves the degree unchanged. Removing rational content
     // preserves variations, so a new bound is useful only if the degree fell.
     if square_free.len() != polynomial.len()
@@ -2918,8 +2962,10 @@ pub(crate) fn polynomial_has_one_distinct_root_with_ownership(
             policy,
         )
     {
-        let root_count = variations.checked_add(endpoint_roots)?;
-        return Some(root_count == 1);
+        let root_count = variations
+            .checked_add(endpoint_roots)
+            .ok_or(SturmError::Undecided)?;
+        return Ok(root_count == 1);
     }
     sturm_has_one(&square_free)
 }
@@ -2950,39 +2996,45 @@ fn quadratic_multiple_variation_has_one_distinct_root(
 ///
 /// A Horner interval exclusion handles the common narrow-interval case in
 /// linear work. Endpoint replay and a square-free Sturm count remain the
-/// complete exact fallback; an undecided coefficient predicate returns
-/// `None` rather than treating absence of evidence as an empty interval.
+/// exact fallback. A failed reservation cannot certify an empty interval
+/// or be mistaken for an inconclusive sign.
 pub(crate) fn polynomial_has_no_distinct_root_in_closed_interval(
     polynomial: &[Real],
     lower: &Real,
     upper: &Real,
     policy: PredicatePolicy,
-) -> Option<bool> {
+) -> Result<bool, SturmError> {
     let policy = policy.certified_only();
-    match compare_reals(lower, upper, policy).value()? {
-        Ordering::Greater => return None,
+    match compare_reals(lower, upper, policy)
+        .value()
+        .ok_or(SturmError::Undecided)?
+    {
+        Ordering::Greater => return Err(SturmError::ReversedInterval),
         Ordering::Equal => {
-            return Some(
+            return Ok(
                 compare_reals(&Real::eval_poly(polynomial, lower), &Real::zero(), policy)
-                    .value()?
+                    .value()
+                    .ok_or(SturmError::Undecided)?
                     != Ordering::Equal,
             );
         }
         Ordering::Less => {}
     }
-    let lower_sign =
-        compare_reals(&Real::eval_poly(polynomial, lower), &Real::zero(), policy).value()?;
-    let upper_sign =
-        compare_reals(&Real::eval_poly(polynomial, upper), &Real::zero(), policy).value()?;
+    let lower_sign = compare_reals(&Real::eval_poly(polynomial, lower), &Real::zero(), policy)
+        .value()
+        .ok_or(SturmError::Undecided)?;
+    let upper_sign = compare_reals(&Real::eval_poly(polynomial, upper), &Real::zero(), policy)
+        .value()
+        .ok_or(SturmError::Undecided)?;
     if lower_sign == Ordering::Equal || upper_sign == Ordering::Equal {
-        return Some(false);
+        return Ok(false);
     }
     if polynomial_interval_excludes_zero(polynomial, lower, upper, policy) == Some(true) {
-        return Some(true);
+        return Ok(true);
     }
-    let square_free = square_free_part(polynomial.to_vec(), policy)?;
-    let sturm = UnivariateSturmSequence::new(&square_free, policy)?;
-    Some(sturm.count_distinct_roots(lower, upper, policy)? == 0)
+    let square_free = square_free_for_proof(copy_row(polynomial)?, policy)?;
+    let sturm = UnivariateSturmSequence::from_coefficients(&square_free, policy)?;
+    Ok(sturm.root_count(lower, upper, policy)? == 0)
 }
 
 /// Enclose a nonempty power polynomial on ordered closed bounds with interval Horner arithmetic.
@@ -3416,37 +3468,60 @@ fn exact_rational_polynomial_interval_bernstein_variations(
 /// The result has the same distinct roots as `polynomial`. Rational input
 /// discards its common denominator and integer content. `None` means that
 /// coefficient classification, GCD construction, or exact division could not
-/// be certified under `policy`; it never returns an approximate polynomial.
+/// be certified under `policy`, or a required row could not be reserved.
+/// Every returned polynomial is exact.
 pub fn square_free_part(polynomial: Vec<Real>, policy: PredicatePolicy) -> Option<Vec<Real>> {
+    square_free_for_proof(polynomial, policy).ok()
+}
+
+/// Remove repeated factors without falling back to field arithmetic after
+/// a refused primitive row. Exact integer division still has independent
+/// internal allocations beyond these polynomial rows.
+pub(crate) fn square_free_for_proof(
+    polynomial: Vec<Real>,
+    policy: PredicatePolicy,
+) -> Result<Vec<Real>, SturmError> {
     let policy = policy.certified_only();
-    let polynomial = trim_polynomial(polynomial, policy)?;
+    let polynomial = trim_polynomial(polynomial, policy).ok_or(SturmError::Undecided)?;
     // Root evidence is unchanged by a nonzero rational content. Keep that
     // content out of the defining polynomial, its boundary evaluations and
     // subsequent coefficient fields. Arbitrary exact coefficients retain
     // their existing field and never undergo rational reconstruction.
-    let polynomial = primitive_integer_polynomial(&polynomial).unwrap_or(polynomial);
-    let derivative = derivative(&polynomial);
+    let polynomial = sturm_primitive_row(&polynomial)?.unwrap_or(polynomial);
+    let derivative = derivative_row(&polynomial)?;
     let gcd = if polynomial
         .iter()
         .all(|coefficient| coefficient.exact_rational_ref().is_some())
     {
-        let derivative = trim_polynomial(derivative, policy)?;
-        if let Some(gcd) = primitive_integer_polynomial_gcd(&polynomial, &derivative) {
+        let derivative = trim_polynomial(derivative, policy).ok_or(SturmError::Undecided)?;
+        if let Some(gcd) = primitive_gcd_rows(&polynomial, &derivative)? {
             gcd
         } else {
-            polynomial_gcd(polynomial.clone(), derivative, policy)?
+            gcd_for_proof(copy_row(&polynomial)?, derivative, policy)?
         }
     } else {
-        polynomial_gcd(polynomial.clone(), derivative, policy)?
+        gcd_for_proof(copy_row(&polynomial)?, derivative, policy)?
     };
     if gcd.len() <= 1 {
-        return Some(polynomial);
+        return Ok(polynomial);
     }
     if let Some(quotient) = rational_polynomial_exact_quotient(&polynomial, &gcd) {
-        return Some(quotient);
+        return Ok(quotient);
     }
-    let (quotient, remainder) = polynomial_div_rem_trimmed(polynomial, &gcd, policy)?;
-    trimmed_polynomial_is_zero(&remainder, policy)?.then_some(quotient)
+    exact_quotient_for_proof(polynomial, &gcd, policy)
+}
+
+/// Divide trimmed rows and require a certified zero remainder before
+/// admitting the quotient as the source's square-free representative.
+fn exact_quotient_for_proof(
+    polynomial: Vec<Real>,
+    gcd: &[Real],
+    policy: PredicatePolicy,
+) -> Result<Vec<Real>, SturmError> {
+    let (quotient, remainder) = divide_trimmed(polynomial, gcd, policy)?;
+    (trimmed_polynomial_is_zero(&remainder, policy) == Some(true))
+        .then_some(quotient)
+        .ok_or(SturmError::Undecided)
 }
 
 /// Trim both operands with certified coefficient signs before Euclidean division. A zero divisor or unresolved arithmetic declines the quotient.
@@ -3455,10 +3530,20 @@ pub(crate) fn polynomial_div_rem(
     divisor: &[Real],
     policy: PredicatePolicy,
 ) -> Option<(Vec<Real>, Vec<Real>)> {
+    divide_for_proof(dividend, divisor, policy).ok()
+}
+
+/// Trim both operands in the original order and preserve reservation failures
+/// for callers deciding whether an optional factor is safe to remove.
+pub(crate) fn divide_for_proof(
+    dividend: Vec<Real>,
+    divisor: &[Real],
+    policy: PredicatePolicy,
+) -> Result<(Vec<Real>, Vec<Real>), SturmError> {
     let policy = policy.certified_only();
-    let divisor = trim_polynomial(divisor.to_vec(), policy)?;
-    let dividend = trim_polynomial(dividend, policy)?;
-    polynomial_div_rem_trimmed(dividend, &divisor, policy)
+    let divisor = trim_polynomial(copy_row(divisor)?, policy).ok_or(SturmError::Undecided)?;
+    let dividend = trim_polynomial(dividend, policy).ok_or(SturmError::Undecided)?;
+    divide_trimmed(dividend, &divisor, policy)
 }
 
 /// Divides while policy-trimming the divisor in borrowed storage. This is most
@@ -4182,20 +4267,20 @@ mod tests {
             point.distinct_root_count = 1;
             assert_eq!(
                 polynomial_vanishes_at_owned_root(&defining, &zero, &point, policy),
-                Some(true)
+                Ok(true)
             );
             assert_eq!(
                 polynomial_vanishes_at_owned_root(&defining, &nonzero, &point, policy),
-                Some(false)
+                Ok(false)
             );
             assert_eq!(
                 polynomial_vanishes_at_owned_root(&nonzero, &zero, &point, policy),
-                None
+                Err(SturmError::Undecided)
             );
             point.distinct_root_count = 0;
             assert_eq!(
                 polynomial_vanishes_at_owned_root(&defining, &zero, &point, policy),
-                None
+                Err(SturmError::Undecided)
             );
         }
     }
@@ -4802,7 +4887,7 @@ mod tests {
                 &Real::one(),
                 PredicatePolicy::STRICT,
             ),
-            Some(true)
+            Ok(true)
         );
         let repeated = vec![real(2), real(-2) * &sqrt_two, Real::one()];
         assert_eq!(
@@ -4834,7 +4919,7 @@ mod tests {
                 &Real::zero(),
                 PredicatePolicy::STRICT,
             ),
-            None
+            Err(SturmError::Undecided)
         );
     }
 
@@ -4918,7 +5003,7 @@ mod tests {
                     &upper,
                     PredicatePolicy::STRICT,
                 ),
-                Some(expected_closed_empty)
+                Ok(expected_closed_empty)
             );
         }
     }

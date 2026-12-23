@@ -1568,6 +1568,9 @@ pub(super) fn conic_parameter_candidate(
 /// domain-specific outcomes, including a pole or an image outside its target.
 fn rational_image_blocker(status: &AlgebraicRootRationalImageStatus) -> UncertaintyReason {
     match status {
+        AlgebraicRootRationalImageStatus::StorageUnavailable => {
+            UncertaintyReason::StorageUnavailable
+        }
         AlgebraicRootRationalImageStatus::BudgetExhausted => UncertaintyReason::BudgetExhausted,
         AlgebraicRootRationalImageStatus::UnsupportedScalarRepresentation => {
             UncertaintyReason::Unsupported
@@ -1620,6 +1623,7 @@ pub(super) fn rational_image_parameter(
                 "unsupported-scalar-representation"
             }
             AlgebraicRootRationalImageStatus::Undecided => "undecided",
+            AlgebraicRootRationalImageStatus::StorageUnavailable => "storage-unavailable",
             AlgebraicRootRationalImageStatus::BudgetExhausted => "budget-exhausted",
         },
     );
