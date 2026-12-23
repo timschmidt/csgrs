@@ -558,10 +558,8 @@ fn circle_incidence_keeps_near_points_extrapolation_constants_and_poles() {
     }
 }
 
-/// The quartic chart follows the circle at 4t(1−t). The inverse of (7/25,24/25)
-/// must return both 1/4 and 3/4 even though they select the same point.
-#[test]
-fn circular_support_alone_does_not_erase_repeated_visits() {
+/// Trace the first quadrant twice without retaining a quadratic inverse frame.
+fn retracing_quarter() -> RationalBezier2 {
     let source = circle_source(&pt!(0, 0), 1);
     // Compose the independent circle oracle with s=4*t*(1-t). Its
     // homogeneous power coordinates are (1-s^2, 2*s, 1+s^2).
@@ -589,6 +587,14 @@ fn circular_support_alone_does_not_erase_repeated_visits() {
             .get()
             .is_none()
     );
+    retracing
+}
+
+/// The quartic chart follows the circle at 4t(1−t). The inverse of (7/25,24/25)
+/// must return both 1/4 and 3/4 even though they select the same point.
+#[test]
+fn circular_support_alone_does_not_erase_repeated_visits() {
+    let retracing = retracing_quarter();
     let found = parameters(
         &retracing,
         &Point2::new(q(7, 25), q(24, 25)),
@@ -598,4 +604,211 @@ fn circular_support_alone_does_not_erase_repeated_visits() {
     assert_eq!(found.len(), 2);
     parameter_equals(&found[0], &q(1, 4));
     parameter_equals(&found[1], &q(3, 4));
+}
+
+/// Restricting the chart to [0,3/4] moves one visit to the end.
+/// Reversal moves it to the start. Neither endpoint is a uniqueness proof.
+#[test]
+fn retained_circle_inverse_includes_the_interior_return_to_an_endpoint() {
+    let trimmed = retracing_quarter()
+        .subcurve_between_exact(&Real::zero(), &q(3, 4))
+        .unwrap();
+    let point = Point2::new(q(7, 25), q(24, 25));
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for (curve, expected) in [
+            (trimmed.clone(), [q(1, 3), Real::one()]),
+            (trimmed.reversed(), [Real::zero(), q(2, 3)]),
+        ] {
+            let Classification::Decided(found) = curve
+                .retained_circle_point_parameters(&point, &policy)
+                .unwrap()
+            else {
+                panic!("both visits are rational");
+            };
+            assert_eq!(found.len(), 2);
+            for (parameter, reference) in found.iter().zip(expected) {
+                parameter_equals(parameter, &reference);
+            }
+        }
+    }
+}
+
+/// Two quadrants on secant circles share (1,0). Its two distinct visits
+/// pair with the other chart's end in either operand order.
+#[test]
+fn retained_circle_contacts_keep_both_ends_of_a_retraced_chart() {
+    let retracing = retracing_quarter();
+    let other = circle_source(&pt!(1, -1), 1);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for (first, second, swapped) in [(&retracing, &other, false), (&other, &retracing, true)] {
+            let Some(Classification::Decided(RationalBezierIntersectionContacts2::Contacts(found))) =
+                first
+                    .circular_conic_intersection_contacts(second, &policy, None, None, None)
+                    .unwrap()
+            else {
+                panic!("expected paired endpoint visits");
+            };
+            assert_eq!(found.len(), 2);
+            for (contact, reference) in found.iter().zip([Real::zero(), Real::one()]) {
+                let (a, b) = (&contact.first_parameter, &contact.second_parameter);
+                let (visit, end) = if swapped { (b, a) } else { (a, b) };
+                parameter_equals(visit, &reference);
+                parameter_equals(end, &Real::one());
+                assert!(contact.certified_transverse);
+            }
+        }
+    }
+}
+
+/// A collapsed chart has a continuum of parameters at its image. The
+/// contact consumer's finite list cannot encode that result.
+#[test]
+fn retained_circle_inverse_declines_an_entire_fiber() {
+    let source = circle_source(&pt!(0, 0), 1);
+    for degree in [2, 5] {
+        let collapsed = source
+            .elevated_to_degree(degree)
+            .unwrap()
+            .subcurve_between_exact(&q(1, 2), &q(1, 2))
+            .unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            assert_eq!(
+                collapsed
+                    .retained_circle_point_parameters(collapsed.start(), &policy)
+                    .unwrap(),
+                Classification::Uncertain(UncertaintyReason::Unsupported)
+            );
+        }
+    }
+}
+
+/// A refused inverse slot must reach the caller even when general
+/// elimination could rediscover the point. Retrying must recover its visit.
+#[test]
+fn retained_circle_incidence_propagates_refused_parameter_storage() {
+    let source = circle_source(&pt!(0, 0), 1);
+    let unit = CurveParameterRange2::unit();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for t in [Real::zero(), q(1, 2), Real::one()] {
+            let point = oracle_point(&pt!(0, 0), &t);
+            let query = || {
+                source
+                    .point_incidence_on_range(&point, &unit, &policy)
+                    .unwrap()
+            };
+            let expected =
+                Classification::Decided(RationalBezierPointIncidence2::Parameters(vec![
+                    BezierParameter2::Exact(t),
+                ]));
+            assert_eq!(query(), expected);
+            assert_eq!(
+                crate::storage::with_refused_workspace(1, 0, query),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+            assert_eq!(query(), expected);
+        }
+    }
+}
+
+/// Reflect the retraced quadrant across x = 1. Both charts visit the
+/// tangency twice. Refuse the four-pair output, then replay every pair.
+#[test]
+fn retained_circle_contacts_reserve_the_complete_tangent_product() {
+    let first = retracing_quarter();
+    let [a, b, c, d, x, y] = [-1, 0, 0, 1, 2, 0].map(Real::from);
+    let second = first
+        .transform_similarity(&crate::Similarity2::try_from_real_affine(a, b, c, d, x, y).unwrap());
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let visits = [Classification::Decided(Arc::<[BezierParameter2]>::from([
+            BezierParameter2::Exact(Real::zero()),
+            BezierParameter2::Exact(Real::one()),
+        ]))];
+        let tangent = CircleCircleRelation::Tangent { point: pt!(1, 0) };
+        let query = || {
+            first
+                .circular_conic_intersection_contacts(
+                    &second,
+                    &policy,
+                    Some(&tangent),
+                    Some(&visits),
+                    Some(&visits),
+                )
+                .unwrap()
+                .unwrap()
+        };
+        let check = |result| {
+            let Classification::Decided(RationalBezierIntersectionContacts2::Contacts(contacts)) =
+                result
+            else {
+                panic!("expected the full product of tangent visits");
+            };
+            assert_eq!(contacts.len(), 4);
+            for (i, contact) in contacts.iter().enumerate() {
+                parameter_equals(&contact.first_parameter, &Real::from((i / 2) as i32));
+                parameter_equals(&contact.second_parameter, &Real::from((i % 2) as i32));
+                assert!(!contact.certified_transverse);
+            }
+        };
+        check(
+            first
+                .circular_conic_intersection_contacts(&second, &policy, None, None, None)
+                .unwrap()
+                .unwrap(),
+        );
+        check(query());
+        assert!(matches!(
+            crate::storage::with_refused_workspace(4, 0, query),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        ));
+        check(query());
+    }
+}
+
+/// A secant has two supporting-line roots. Only the upper intersection
+/// belongs to the quadrant. Refusing the contact buffer must stop replay.
+#[test]
+fn retained_circle_secant_refusal_precedes_fallback() {
+    let source = circle_source(&pt!(0, 0), 1);
+    let line = LineSeg2::try_new(
+        Point2::new(q(3, 5), Real::from(-1)),
+        Point2::new(q(3, 5), Real::one()),
+    )
+    .unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let query = || source.relation_to_line_with_contacts(&line, &policy);
+        assert!(matches!(
+            crate::storage::with_refused_workspace(2, 0, query),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        ));
+        let Classification::Decided(BezierLineContactRelation::Contacts { contacts }) = query()
+        else {
+            panic!("expected the upper circle intersection");
+        };
+        assert_eq!(contacts.len(), 1);
+        parameter_equals(contacts[0].parameter(), &q(1, 2));
+    }
+}
+
+/// The general injective-axis shortcut must use the same fallible output
+/// as the circle inverse. Unit weights make this line's inverse explicit.
+#[test]
+fn injective_axis_endpoint_storage_refusal_is_retryable() {
+    let source =
+        RationalBezier2::try_new(vec![pt!(0, 0), pt!(1, 1)], vec![Real::one(); 2]).unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let query = || {
+            source
+                .point_incidence_on_range(source.end(), &CurveParameterRange2::unit(), &policy)
+                .unwrap()
+        };
+        let expected = Classification::Decided(RationalBezierPointIncidence2::Parameters(vec![
+            BezierParameter2::Exact(Real::one()),
+        ]));
+        assert_eq!(query(), expected);
+        assert_eq!(
+            crate::storage::with_refused_workspace(1, 0, query),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        assert_eq!(query(), expected);
+    }
 }

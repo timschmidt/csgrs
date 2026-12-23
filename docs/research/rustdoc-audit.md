@@ -56473,6 +56473,93 @@ Local evidence branch `rustdoc-circular-chart-storage-20261223` at
 `0553d1b8404800eaa087e9b4515be16bf6b0d82f` retains `docs/evidence/2026-12-23-circular-chart-storage`
 (164 files, 1,269,598 bytes, digest `7ff69d92cc49fb7b8ca28d67f6ca2d0aaaed2fd4c68b46cb33e312907aab73a7`).
 
+## Retained circle incidence (23 December 2026)
+
+**Reproduction.** On `b53b2dedf` a retained circle equation could
+turn an endpoint match into a singleton inverse. For
+`C(s) = (1 − s², 2s)/(1 + s²)` with `s = 4t(1 − t)`, the point (1,0)
+has preimages 0 and 1. A secant query lost one visit. Reflecting the
+chart across x = 1 gives two visits on each side of a tangency and the
+query returned one pair out of four. Restricting to [0,3/4] gives
+distinct endpoints, yet (7/25,24/25) still occurs twice, at local
+1/3 and 1. Reversal gives 0 and 2/3. A collapsed quadratic at the
+query point incorrectly supplied just 0.
+
+**Contract and review.** Read the complete current
+`crates/hypercurve/src/rational_bezier_general/circle_incidence.rs`
+and `crates/hypercurve/src/rational_bezier_general/circle_incidence_tests.rs`.
+Reviewed the affected incidence, conic transport, overlap and line
+contact paths in `crates/hypercurve/src/rational_bezier_general.rs`,
+pairing and line replay in
+`crates/hypercurve/src/rational_bezier_general/intersections.rs`,
+contact matching in `crates/hypercurve/src/curve_region_boolean.rs`,
+the new witness in
+`crates/hypercurve/src/curve_region_boolean/certified_successor_tests.rs`
+and the public allocation test in `tests/storage_failures.rs`.
+Traced the consumers in the intersection cache, circular cut selection,
+corners and parallel incidence. These are partial reviews of the larger
+files. P6, P14, P17–P20, P30 and P37 apply.
+
+A nonconstant quadratic on a positive-radius circle has a nondegenerate
+projective frame. A degenerate frame would put its image on a line.
+A retained root frame also works after degree elevation and noncollapsed
+affine restriction. The inverse now returns at most one local scalar
+in that frame. The direct contact query requires distinct endpoints
+before using the shortcut, taking immediate signs or rational inequality
+as evidence when possible. Otherwise it checks squared distance strictly.
+When neither proof applies, a bounding box can still reject a miss.
+Otherwise the chart uses ordinary incidence with its own domain and
+denominator checks. Identically zero point equations yield
+`EntireCurve`. Consumers requiring a finite list receive
+`Unsupported` for that case. A support equation alone supplies no
+multiplicity or traversal evidence.
+
+Range filtering precedes allocation. Circle intersections borrow cached
+visits or keep the local vectors and check the product size before
+appending each run. A refused inverse stops the optional specialization
+and Boolean vertex matching. All eight new kernel tests failed on the
+parent. One more test denies the public visit allocation, checks the
+intersection blocker, modeling category and source, then retries under
+both policies. On the parent, the release probe aborted on all twelve matching
+requests across the two endpoints and an interior hit. Six requests
+remain and all six reported storage refusal and retried successfully.
+See [measured costs](feature-tradeoffs.md#retained-circle-incidence-23-december-2026).
+
+**Verification.** The final focused runs passed 286 all-feature and 131
+minimal Hypercurve unit tests, 15 Node/WASI tests, 172 release and
+39 additional native integration tests, 36 HyperBREP tests, six adapter
+tests and 39 storage tests without dispatch tracing. With tracing enabled,
+40 storage tests passed.
+Selections overlap. Workspace formatting and warning-denied Clippy
+passed for Hypercurve library and tests with all features and for the
+modeling storage test with the curve feature. Full CI remains waived.
+
+Public and private warning-denied Rustdoc and link checks passed for
+minimal (497 and 3,701 pages) and all features (606 and 4,054 pages).
+Checked the changed rendered prose and expanded test documentation.
+Refreshing the list after adding two tests reconciled both expansions.
+All 3,076 Hypercurve tests and 40 modeling storage tests had documentation.
+The private and hidden test build covered every source and 3,462 fields.
+Raw Rustdoc has 14,487 of 16,270 entries documented. The 1,783 remaining
+entries are derived members. The 110 missing rendered descriptions are
+compiler-generated `Eq::assert_fields_are_eq` checks. The generated
+companion and annotated pages verified separately.
+
+Of 5,185 tracked paths, 5,182 have exact ledger references, including
+all 3,466 Rust files. The exceptions are the three ledger files. The syntax scan found literal docs on 99,614 of
+101,368 declarations and all 1,248 block-local items. The same 1,754
+exceptions remain as on the parent. Of these, 1,751 declarations resolve
+to 1,445 files with inner docs and three include package READMEs for
+doctests. This inventory cannot establish line-by-line completion.
+
+**Limits.** The final shared contact slice, cache publication, scalar
+internals and some generated points still use infallible allocation.
+The observations cover the listed fixtures. They do not certify
+arbitrary circle recovery, general contact completeness or total memory.
+Local evidence branch `rustdoc-retained-circle-incidence-20261223` at
+`2d81ecd82ca67d733a1972799e70efeaa0fb2d07` retains `docs/evidence/2026-12-23-retained-circle-incidence`
+(166 files, 1,356,269 bytes, digest `86eae5dfff630746b47e5df1db3f5056cfbdeabe26564ab7431dd0506841b6ad`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -56869,9 +56956,9 @@ rational parametric tangent construction. Follow
 [rational shared storage](#rational-shared-storage-23-december-2026)
 and [circular chart storage](#circular-chart-storage-23-december-2026)
 through infallible conversion, reversal, transforms, circle tangent
-slices and retained arc facts. Check the parameter and filtering lists
-in `rational_bezier_general/circle_incidence.rs`, including resource
-reasons lost on an optional inverse. Investigate the slower cold
+slices and retained arc facts. Follow [retained circle incidence](#retained-circle-incidence-23-december-2026)
+into shared contact slices and the circular parameter cache in
+`crates/hypercurve/src/curve_intersection.rs`. Investigate the slower cold
 64-control evaluation and the 7,000 requests matching the point
 layout per containment query on the 64-disk chain.
 Check infallible growth and degree arithmetic in
@@ -56881,13 +56968,13 @@ Trace optional circle center and normal projections in
 `crates/hypercurve/src/bezier_offset/cusp_semicircle/fragment.rs`
 and the analytic pair in the chord tangent comparison.
 Review the lazy affine control cache
-and the retained circle contact buffer in
+and the scalar construction costs of retained line contacts in
 `crates/hypercurve/src/rational_bezier_general.rs`. Follow storage growth
 in the extremum point lists of `crates/hypercurve/src/curve_box_containment.rs`
 and the combined axis list of `crates/hypercurve/src/bezier_retained_measure.rs`.
-Check the endpoint and replay buffers in
-`crates/hypercurve/src/rational_bezier_general/intersections.rs` when
-a retained circle meets a finite line.
+Check point construction, final shared slices and general replay after
+the retained circle and finite line shortcut in
+`crates/hypercurve/src/rational_bezier_general/intersections.rs`.
 Follow storage refusals from simple-root classification into retained
 circle and rational image intersections. Check the two retained
 lists after supporting-line deflation and the represented-root list

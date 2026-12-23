@@ -1118,6 +1118,7 @@ impl RationalBezier2 {
     ///
     /// `other_affine` records whether this pair already proved the other
     /// chart affine. Direct callers pass `None` to check only if needed.
+    /// A refused point inverse blocks the circle shortcut and its fallback.
     fn exact_line_image_intersection_contacts(
         &self,
         other: &Self,
@@ -1230,41 +1231,54 @@ impl RationalBezier2 {
                     real_sign(&inward_parameter_direction, policy),
                     Some(RealSign::Positive)
                 );
-                let mut curve_parameters =
+                let mut curve_parameters = Vec::new();
+                for (endpoint, parameter) in
                     [(self.start(), Real::zero()), (self.end(), one.clone())]
-                        .into_iter()
-                        .filter_map(|(endpoint, parameter)| {
-                            (point == endpoint
-                                || is_zero(&point.distance_squared(endpoint), policy) == Some(true))
-                            .then_some(BezierParameter2::Exact(parameter))
-                        })
-                        .collect::<Vec<_>>();
-                if curve_parameters.is_empty()
-                    && let Classification::Decided(RationalBezierPointIncidence2::Parameters(
-                        parameters,
-                    )) = self.point_incidence_on_range(
+                {
+                    if (point == endpoint
+                        || is_zero(&point.distance_squared(endpoint), policy) == Some(true))
+                        && let Classification::Uncertain(reason) = crate::storage::push(
+                            &mut curve_parameters,
+                            BezierParameter2::Exact(parameter),
+                        )
+                    {
+                        return Ok(declined_orientation(reason));
+                    }
+                }
+                if curve_parameters.is_empty() {
+                    match self.point_incidence_on_range(
                         point,
                         &crate::CurveParameterRange2::unit(),
                         policy,
-                    )?
-                {
-                    curve_parameters = parameters;
+                    )? {
+                        Classification::Decided(RationalBezierPointIncidence2::Parameters(
+                            parameters,
+                        )) => curve_parameters = parameters,
+                        Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                            return Ok(declined_orientation(reason));
+                        }
+                        _ => {}
+                    }
                 }
                 if curve_parameters.is_empty()
-                    && let Classification::Decided(Some(parameters)) =
-                        quadratic_conic_point_parameters(point, self, policy)
+                    && let Classification::Decided(Some(parameter)) =
+                        quadratic_conic_point_parameter(point, self, policy)
                 {
-                    for parameter in parameters {
-                        let BezierParameter2::Exact(exact) = &parameter else {
-                            continue;
-                        };
-                        if matches!(
-                            self.point_at_classified(exact, policy),
-                            Classification::Decided(image)
-                                if is_zero(&image.distance_squared(point), policy) == Some(true)
-                        ) {
-                            curve_parameters.push(parameter);
+                    match self.point_at_classified(&parameter, policy) {
+                        Classification::Decided(image)
+                            if is_zero(&image.distance_squared(point), policy) == Some(true) =>
+                        {
+                            if let Classification::Uncertain(reason) = crate::storage::push(
+                                &mut curve_parameters,
+                                BezierParameter2::Exact(parameter),
+                            ) {
+                                return Ok(declined_orientation(reason));
+                            }
                         }
+                        Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                            return Ok(declined_orientation(reason));
+                        }
+                        _ => {}
                     }
                 }
                 let point_is_on_full_circle = is_zero(residual, policy) == Some(true);
@@ -1318,33 +1332,32 @@ impl RationalBezier2 {
                 return Ok(Some(Classification::Uncertain(reason)));
             }
             if let Classification::Decided(roots) = roots {
-                let mut replayed = Vec::with_capacity(roots.len());
+                let mut replayed = Vec::new();
                 for line_parameter in roots {
                     let point = Point2::new(
                         line.line().start().x() + &line_dx * &line_parameter,
                         line.line().start().y() + &line_dy * &line_parameter,
                     );
-                    let endpoint_parameters =
-                        [(self.start(), Real::zero()), (self.end(), one.clone())]
-                            .into_iter()
-                            .filter_map(|(endpoint, parameter)| {
+                    let mut curve_parameters =
+                        [(self.start(), Real::zero()), (self.end(), one.clone())].map(
+                            |(endpoint, parameter)| {
                                 (point == *endpoint
                                     || is_zero(&point.distance_squared(endpoint), policy)
                                         == Some(true))
                                 .then_some(BezierParameter2::Exact(parameter))
-                            })
-                            .collect::<Vec<_>>();
-                    let curve_parameters = if endpoint_parameters.is_empty() {
-                        match quadratic_conic_point_parameters(&point, self, policy) {
-                            Classification::Decided(Some(parameters)) => parameters,
+                            },
+                        );
+                    if curve_parameters.iter().all(Option::is_none) {
+                        match quadratic_conic_point_parameter(&point, self, policy) {
+                            Classification::Decided(Some(parameter)) => {
+                                curve_parameters[0] = Some(BezierParameter2::Exact(parameter))
+                            }
                             Classification::Decided(None) => continue,
                             Classification::Uncertain(reason) => {
                                 return Ok(Some(Classification::Uncertain(reason)));
                             }
                         }
-                    } else {
-                        endpoint_parameters
-                    };
+                    }
                     let (radius_x, radius_y) = point.delta_from(&circle.center);
                     let certified_transverse = match is_zero(
                         &Real::dot2_refs([&radius_x, &radius_y], [&line_dx, &line_dy]),
@@ -1357,14 +1370,19 @@ impl RationalBezier2 {
                             )));
                         }
                     };
-                    for curve_parameter in curve_parameters {
-                        replayed.push(RationalBezierIntersectionContact2 {
-                            first_parameter: curve_parameter,
-                            second_parameter: BezierParameter2::Exact(line_parameter.clone()),
-                            point: CurvePoint2::from(point.clone()),
-                            certified_transverse,
-                            tangent_cross_sign: None,
-                        });
+                    for curve_parameter in curve_parameters.into_iter().flatten() {
+                        if let Classification::Uncertain(reason) = crate::storage::push(
+                            &mut replayed,
+                            RationalBezierIntersectionContact2 {
+                                first_parameter: curve_parameter,
+                                second_parameter: BezierParameter2::Exact(line_parameter.clone()),
+                                point: CurvePoint2::from(point.clone()),
+                                certified_transverse,
+                                tangent_cross_sign: None,
+                            },
+                        ) {
+                            return Ok(declined_orientation(reason));
+                        }
                     }
                 }
                 return Ok(Some(Classification::Decided(if replayed.is_empty() {
@@ -1527,10 +1545,32 @@ impl RationalBezier2 {
         })))
     }
 
+    /// Use a cached inverse without copying its slice. Missing entries need
+    /// local incidence, while a cached refusal must reach the pair query.
+    fn circle_visits<'a>(
+        &self,
+        point: &Point2,
+        cached: Option<&'a Classification<Arc<[BezierParameter2]>>>,
+        policy: &CurveContext,
+    ) -> CurveResult<Classification<std::borrow::Cow<'a, [BezierParameter2]>>> {
+        use std::borrow::Cow;
+        match cached {
+            Some(Classification::Decided(visits)) => {
+                Ok(Classification::Decided(Cow::Borrowed(visits)))
+            }
+            Some(Classification::Uncertain(reason)) => Ok(Classification::Uncertain(*reason)),
+            None => Ok(self
+                .retained_circle_point_parameters(point, policy)?
+                .map(Cow::Owned)),
+        }
+    }
+
     /// Recognize both circles under strict predicates before caching support.
     /// For each tangent or secant point, pair every admitted visit on each
-    /// chart. Use supplied point tables when available. Coincident supports
-    /// need an independent correspondence proof.
+    /// chart. Borrow cached visits or keep the local inverse alive for the
+    /// product. Reserve every pair for a point before publishing any contacts.
+    /// The final shared slice still uses infallible allocation. Coincident
+    /// supports need an independent correspondence proof.
     pub(super) fn circular_conic_intersection_contacts(
         &self,
         other: &Self,
@@ -1585,48 +1625,52 @@ impl RationalBezier2 {
                     RationalBezierIntersectionContacts2::NoIntersection,
                 )));
             }
-            CircleCircleRelation::Tangent { point } => (vec![point.clone()], false),
+            CircleCircleRelation::Tangent { point } => ([Some(point), None], false),
             CircleCircleRelation::Secant {
                 first_point,
                 second_point,
-            } => (vec![first_point.clone(), second_point.clone()], true),
+            } => ([Some(first_point), Some(second_point)], true),
             CircleCircleRelation::Uncertain { reason } => {
                 return Ok(Some(Classification::Uncertain(*reason)));
             }
         };
-        let mut contacts = Vec::with_capacity(points.len());
-        for (point_index, point) in points.into_iter().enumerate() {
-            let first_parameters =
-                match first_circle_parameters.and_then(|parameters| parameters.get(point_index)) {
-                    Some(Classification::Decided(parameters)) => Arc::clone(parameters),
-                    Some(Classification::Uncertain(reason)) => {
-                        return Ok(Some(Classification::Uncertain(*reason)));
-                    }
-                    None => match self.retained_circle_point_parameters(&point, policy)? {
-                        Classification::Decided(parameters) => Arc::from(parameters),
-                        Classification::Uncertain(reason) => {
-                            return Ok(Some(Classification::Uncertain(reason)));
-                        }
-                    },
-                };
+        let mut contacts = Vec::new();
+        for (point_index, point) in points.into_iter().flatten().enumerate() {
+            let first_parameters = match self.circle_visits(
+                point,
+                first_circle_parameters.and_then(|rows| rows.get(point_index)),
+                policy,
+            )? {
+                Classification::Decided(visits) => visits,
+                Classification::Uncertain(reason) => {
+                    return Ok(Some(Classification::Uncertain(reason)));
+                }
+            };
             if first_parameters.is_empty() {
                 continue;
             }
-            let second_parameters =
-                match second_circle_parameters.and_then(|parameters| parameters.get(point_index)) {
-                    Some(Classification::Decided(parameters)) => Arc::clone(parameters),
-                    Some(Classification::Uncertain(reason)) => {
-                        return Ok(Some(Classification::Uncertain(*reason)));
-                    }
-                    None => match other.retained_circle_point_parameters(&point, policy)? {
-                        Classification::Decided(parameters) => Arc::from(parameters),
-                        Classification::Uncertain(reason) => {
-                            return Ok(Some(Classification::Uncertain(reason)));
-                        }
-                    },
-                };
+            let second_parameters = match other.circle_visits(
+                point,
+                second_circle_parameters.and_then(|rows| rows.get(point_index)),
+                policy,
+            )? {
+                Classification::Decided(visits) => visits,
+                Classification::Uncertain(reason) => {
+                    return Ok(Some(Classification::Uncertain(reason)));
+                }
+            };
             if second_parameters.is_empty() {
                 continue;
+            }
+            let Some(pairs) = first_parameters.len().checked_mul(second_parameters.len()) else {
+                return Ok(Some(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable,
+                )));
+            };
+            if let Classification::Uncertain(reason) =
+                crate::storage::reserve_for_append(&mut contacts, pairs)
+            {
+                return Ok(Some(Classification::Uncertain(reason)));
             }
             for first_parameter in first_parameters.iter() {
                 for second_parameter in second_parameters.iter() {

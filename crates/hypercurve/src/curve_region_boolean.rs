@@ -3139,6 +3139,9 @@ impl<'a> CurveRegionBooleanContext<'a> {
                             continue;
                         }
                         Classification::Decided(false) => continue,
+                        Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                            return Err(self.blocked_pair(pair, reason));
+                        }
                         Classification::Uncertain(_) => {}
                     }
                     if let Some(point) = contact.point() {
@@ -3199,6 +3202,11 @@ impl<'a> CurveRegionBooleanContext<'a> {
                                 &self.data.policy,
                             ) {
                                 Classification::Decided(equal) => Classification::Decided(equal),
+                                Classification::Uncertain(reason)
+                                    if reason.is_resource_failure() =>
+                                {
+                                    return Err(self.blocked_pair(pair, reason));
+                                }
                                 Classification::Uncertain(_) => {
                                     existing_point.same_point(point, &self.data.policy)
                                 }
@@ -8891,14 +8899,17 @@ fn parameter_matches_any(
     };
     let mut uncertainty = None;
     for candidate in candidates {
-        match parameter.same_value(candidate, policy) {
-            Ok(Classification::Decided(true)) => return Classification::Decided(true),
-            Ok(Classification::Decided(false)) => {}
-            Ok(Classification::Uncertain(reason)) => {
-                uncertainty.get_or_insert(reason);
+        match parameter
+            .same_value(candidate, policy)
+            .unwrap_or_else(crate::policy::projection_failure)
+        {
+            Classification::Decided(true) => return Classification::Decided(true),
+            Classification::Decided(false) => {}
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Classification::Uncertain(reason);
             }
-            Err(_) => {
-                uncertainty.get_or_insert(UncertaintyReason::Unsupported);
+            Classification::Uncertain(reason) => {
+                uncertainty.get_or_insert(reason);
             }
         }
     }
@@ -8907,6 +8918,7 @@ fn parameter_matches_any(
 
 /// Intersect retained native circular arcs and match both contact parameters to a common
 /// intersection point. Coincident arcs alone cannot identify a single shared contact.
+/// Failure to store an inverse stops the search across carrier pairs.
 fn contacts_decided_same_from_circular_carriers(
     existing: &ContactVertex,
     carrier_indices: [usize; 2],
@@ -8927,9 +8939,9 @@ fn contacts_decided_same_from_circular_carriers(
         if existing_curve.retained_circular_conic().is_none() {
             continue;
         }
-        let Ok(Classification::Decided(Segment2::Arc(existing_arc))) =
+        let Some(Segment2::Arc(existing_arc)) = decided!(crate::policy::optional_coordinate_proof(
             crate::bezier_region::materialized_native_subcurve_segment(existing_subcurve, policy)
-        else {
+        )) else {
             continue;
         };
         for (current_slot, current_carrier) in carrier_indices.iter().copied().enumerate() {
@@ -8945,26 +8957,29 @@ fn contacts_decided_same_from_circular_carriers(
             if current_curve.retained_circular_conic().is_none() {
                 continue;
             }
-            let Ok(Classification::Decided(Segment2::Arc(current_arc))) =
-                crate::bezier_region::materialized_native_subcurve_segment(
-                    current_subcurve,
-                    policy,
-                )
+            let Some(Segment2::Arc(current_arc)) =
+                decided!(crate::policy::optional_coordinate_proof(
+                    crate::bezier_region::materialized_native_subcurve_segment(
+                        current_subcurve,
+                        policy
+                    )
+                ))
             else {
                 continue;
             };
-            let relation = match existing_arc.intersect_arc_with_policy(&current_arc, policy) {
-                Ok(relation) => relation,
-                Err(_) => {
-                    uncertainty.get_or_insert(UncertaintyReason::Unsupported);
-                    continue;
-                }
+            let Some(relation) = decided!(crate::policy::optional_coordinate_proof(
+                existing_arc
+                    .intersect_arc_with_policy(&current_arc, policy)
+                    .map(Classification::Decided)
+            )) else {
+                uncertainty.get_or_insert(UncertaintyReason::Unsupported);
+                continue;
             };
             let points = match relation {
                 ArcArcIntersection::None => return Classification::Decided(false),
-                ArcArcIntersection::Point(hit) => vec![hit.point],
+                ArcArcIntersection::Point(hit) => [Some(hit.point), None],
                 ArcArcIntersection::TwoPoints { first, second } => {
-                    vec![first.point, second.point]
+                    [Some(first.point), Some(second.point)]
                 }
                 ArcArcIntersection::Overlap { .. }
                 | ArcArcIntersection::OverlapAndPoint { .. }
@@ -8972,37 +8987,42 @@ fn contacts_decided_same_from_circular_carriers(
                     uncertainty.get_or_insert(UncertaintyReason::Boundary);
                     continue;
                 }
+                ArcArcIntersection::Uncertain { reason } if reason.is_resource_failure() => {
+                    return Classification::Uncertain(reason);
+                }
                 ArcArcIntersection::Uncertain { reason } => {
                     uncertainty.get_or_insert(reason);
                     continue;
                 }
             };
             let mut pair_uncertainty = None;
-            for point in points {
-                let existing_parameters =
-                    match existing_curve.retained_circle_point_parameters(&point, policy) {
-                        Ok(Classification::Decided(parameters)) => parameters,
-                        Ok(Classification::Uncertain(reason)) => {
-                            pair_uncertainty.get_or_insert(reason);
-                            continue;
-                        }
-                        Err(_) => {
-                            pair_uncertainty.get_or_insert(UncertaintyReason::Unsupported);
-                            continue;
-                        }
-                    };
-                let current_parameters =
-                    match current_curve.retained_circle_point_parameters(&point, policy) {
-                        Ok(Classification::Decided(parameters)) => parameters,
-                        Ok(Classification::Uncertain(reason)) => {
-                            pair_uncertainty.get_or_insert(reason);
-                            continue;
-                        }
-                        Err(_) => {
-                            pair_uncertainty.get_or_insert(UncertaintyReason::Unsupported);
-                            continue;
-                        }
-                    };
+            for point in points.into_iter().flatten() {
+                let existing_parameters = match existing_curve
+                    .retained_circle_point_parameters(&point, policy)
+                    .unwrap_or_else(crate::policy::projection_failure)
+                {
+                    Classification::Decided(parameters) => parameters,
+                    Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                        return Classification::Uncertain(reason);
+                    }
+                    Classification::Uncertain(reason) => {
+                        pair_uncertainty.get_or_insert(reason);
+                        continue;
+                    }
+                };
+                let current_parameters = match current_curve
+                    .retained_circle_point_parameters(&point, policy)
+                    .unwrap_or_else(crate::policy::projection_failure)
+                {
+                    Classification::Decided(parameters) => parameters,
+                    Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                        return Classification::Uncertain(reason);
+                    }
+                    Classification::Uncertain(reason) => {
+                        pair_uncertainty.get_or_insert(reason);
+                        continue;
+                    }
+                };
                 match (
                     parameter_matches_any(
                         &existing.parameters[existing_slot],
@@ -9013,6 +9033,12 @@ fn contacts_decided_same_from_circular_carriers(
                 ) {
                     (Classification::Decided(true), Classification::Decided(true)) => {
                         return Classification::Decided(true);
+                    }
+                    (Classification::Uncertain(reason), _) if reason.is_resource_failure() => {
+                        return Classification::Uncertain(reason);
+                    }
+                    (_, Classification::Uncertain(reason)) if reason.is_resource_failure() => {
+                        return Classification::Uncertain(reason);
                     }
                     (Classification::Uncertain(reason), _)
                     | (_, Classification::Uncertain(reason)) => {
@@ -9162,7 +9188,7 @@ fn exact_point_decided_outside_carrier(
 
 /// Recover retained circle parameters for a Cartesian point and compare with the stored
 /// cut on that carrier. Without a usable circle or resolved comparison, leave identity
-/// uncertain.
+/// uncertain. Propagate an inverse resource refusal before trying another carrier.
 fn exact_point_matches_existing_contact_parameter(
     point: &crate::Point2,
     existing: &ContactVertex,
@@ -9180,41 +9206,29 @@ fn exact_point_matches_existing_contact_parameter(
         if curve.retained_circular_conic().is_none() {
             continue;
         }
-        let parameters = match curve.retained_circle_point_parameters(point, policy) {
-            Ok(Classification::Decided(parameters)) => parameters,
-            Ok(Classification::Uncertain(reason)) => {
-                uncertainty.get_or_insert(reason);
-                continue;
+        let parameters = match curve
+            .retained_circle_point_parameters(point, policy)
+            .unwrap_or_else(crate::policy::projection_failure)
+        {
+            Classification::Decided(parameters) => parameters,
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Classification::Uncertain(reason);
             }
-            Err(_) => {
-                uncertainty.get_or_insert(UncertaintyReason::Unsupported);
+            Classification::Uncertain(reason) => {
+                uncertainty.get_or_insert(reason);
                 continue;
             }
         };
         if parameters.is_empty() {
             return Classification::Decided(false);
         }
-        let mut parameter_uncertainty = None;
-        for parameter in parameters {
-            let Some(existing_parameter) = existing.parameters[slot].as_bezier_parameter() else {
-                uncertainty.get_or_insert(UncertaintyReason::Unsupported);
-                continue;
-            };
-            match existing_parameter.same_value(&parameter, policy) {
-                Ok(Classification::Decided(true)) => return Classification::Decided(true),
-                Ok(Classification::Decided(false)) => {}
-                Ok(Classification::Uncertain(reason)) => {
-                    parameter_uncertainty.get_or_insert(reason);
-                }
-                Err(_) => {
-                    parameter_uncertainty.get_or_insert(UncertaintyReason::Unsupported);
-                }
+        match parameter_matches_any(&existing.parameters[slot], &parameters, policy) {
+            Classification::Decided(equal) => return Classification::Decided(equal),
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Classification::Uncertain(reason);
             }
+            Classification::Uncertain(reason) => uncertainty = Some(reason),
         }
-        if parameter_uncertainty.is_none() {
-            return Classification::Decided(false);
-        }
-        uncertainty = parameter_uncertainty;
     }
     Classification::Uncertain(uncertainty.unwrap_or(UncertaintyReason::Unsupported))
 }

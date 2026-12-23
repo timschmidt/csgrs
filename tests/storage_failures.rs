@@ -168,6 +168,66 @@ fn refused_quadratic_frame_keeps_the_exact_chart() {
     assert_eq!(cached.unwrap().point_at(&half).unwrap(), expected);
 }
 
+/// A quarter-circle inverse needs one stored visit, even at an endpoint.
+/// Refuse its actual allocation, require the modeling cause and retry.
+/// Filtering the visit must not allocate a second parameter list.
+#[test]
+fn circle_membership_retries_the_single_parameter_allocation() {
+    use hypercurve::{
+        BezierParameter2, CircularArc2, CurveFamily2, CurveOperation2, ExactCurveError,
+        Point2, PredicatePolicy, RationalBezier2, Real, evaluate_under,
+    };
+    let start = Point2::from_values(1, 0);
+    let end = Point2::from_values(0, 1);
+    let arc = CircularArc2::try_from_center(
+        start.clone(),
+        end.clone(),
+        Point2::from_values(0, 0),
+        false,
+    )
+    .unwrap();
+    let decomposition = arc.rational_bezier_decomposition().unwrap();
+    let curve = RationalBezier2::from(decomposition.spans()[0].curve().clone());
+    let middle = Point2::new(
+        (Real::from(3) / Real::from(5)).unwrap(),
+        (Real::from(4) / Real::from(5)).unwrap(),
+    );
+    let layout = Some(std::alloc::Layout::new::<BezierParameter2>());
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for point in [&start, &middle, &end] {
+            let run = || {
+                evaluate_under(policy, || curve.contains_point(point))
+                    .certified()
+                    .unwrap()
+            };
+            assert_eq!(run(), Ok(true));
+            let denied = refuse(layout, 0, run).unwrap_err();
+            assert!(matches!(&denied, ExactCurveError::Blocked(b)
+                if b.operation() == CurveOperation2::Intersection
+                    && b.family() == Some(CurveFamily2::RationalBezier)
+                    && b.reason() == UncertaintyReason::StorageUnavailable));
+            let error = ValidationError::from(denied.clone());
+            assert_eq!(error.kind(), ValidationErrorKind::ResourceUnavailable);
+            assert_eq!(
+                std::error::Error::source(&error)
+                    .unwrap()
+                    .downcast_ref::<ExactCurveError>(),
+                Some(&denied)
+            );
+            assert_eq!(test_allocation::try_refuse(layout, 1, run), (Ok(true), None));
+        }
+        let outside = Point2::from_values(-1, 0);
+        assert_eq!(
+            test_allocation::try_refuse(layout, 0, || {
+                evaluate_under(policy, || curve.contains_point(&outside))
+                    .certified()
+                    .unwrap()
+            }),
+            (Ok(false), None)
+        );
+    }
+}
+
 /// Each n-quarter sweep needs two vectors, a circle and its equation,
 /// n−1 intermediate endpoints and n controls. Deny all 2n+3 allocations
 /// independently. A retry through a clone must populate the shared cache.

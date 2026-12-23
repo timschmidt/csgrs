@@ -14,6 +14,35 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Retained circle incidence (23 December 2026)
+
+Keep the [complete visit and refusal checks](rustdoc-audit.md#retained-circle-incidence-23-december-2026).
+Against `b53b2dedf`, the first squared-distance guard added 36
+exact rational product sums on strict disk erosion. Reusing immediate
+coordinate signs or exact rational inequality before that guard restored
+the original dispatch counts. Final traces matched on all four point
+queries and both disk offsets under both policies. Disk SVG bytes agreed.
+Reimport preserved the bytes, and the original and reloaded regions
+passed membership checks before and after another offset.
+
+Warm release probes count calls, requested bytes, peak live growth and
+retained bytes on the same inputs. The meter excludes allocator overhead
+and stack space.
+
+| Query | Calls | Requested bytes | Peak growth | Retained |
+| --- | ---: | ---: | ---: | ---: |
+| Quarter-circle start or end | 2 → 1 | 96 → 48 | 96 → 48 | 0 |
+| Quarter-circle (3/5,4/5) | 6 → 5 | 392 → 344 | 344 → 296 | 176 |
+| Outside sweep (−1,0) | 0 | 0 | 0 | 0 |
+| Radius-two disk +1 | 834 | 84,540 | 19,098 | 16,440 |
+| Disk −1, strict | 20,221 → 20,217 | 1,917,568 → 1,917,280 | 225,408 | 83,704 |
+| Disk −1, approximate 512 | 20,608 → 20,604 | 1,949,200 → 1,948,912 | 212,904 | 84,208 |
+
+Development text, data and BSS together grew from 15,339,932 to
+15,352,208 bytes for membership and from 19,083,968 to 19,088,076
+for disk replay. Shipped size and elapsed performance remain unmeasured.
+Revisit the shared contact and cache allocations at the next review.
+
 ### Circular chart storage (23 December 2026)
 
 **Keep for recoverable failure.** The [chart constructors](rustdoc-audit.md#circular-chart-storage-23-december-2026)

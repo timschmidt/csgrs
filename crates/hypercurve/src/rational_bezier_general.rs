@@ -1695,71 +1695,6 @@ impl RationalBezier2 {
         self.data.lineage.root.circular_conic.get()
     }
 
-    /// Recovers finite parameters for a point already certified on this
-    /// curve's retained circular support.
-    pub(crate) fn retained_circle_point_parameters(
-        &self,
-        point: &Point2,
-        policy: &CurveContext,
-    ) -> CurveResult<Classification<Vec<BezierParameter2>>> {
-        if point == self.start() {
-            return Ok(Classification::Decided(vec![BezierParameter2::Exact(
-                Real::zero(),
-            )]));
-        }
-        if point == self.end() {
-            return Ok(Classification::Decided(vec![BezierParameter2::Exact(
-                Real::one(),
-            )]));
-        }
-        // Circle-relation callers have already certified support incidence.
-        // Recovering the retained projective parameter is therefore both the
-        // direct proof and the finite-domain test; a Cartesian bounds proof
-        // would only repeat exact coordinate work before the same inverse.
-        if self.degree() == 2
-            || self
-                .data
-                .lineage
-                .root
-                .quadratic_conic_parameter_frame
-                .get()
-                .is_some()
-        {
-            return Ok(
-                match quadratic_conic_point_parameters(point, self, policy) {
-                    Classification::Decided(Some(parameters)) => {
-                        Classification::Decided(parameters)
-                    }
-                    Classification::Decided(None) => Classification::Decided(Vec::new()),
-                    Classification::Uncertain(reason) => Classification::Uncertain(reason),
-                },
-            );
-        }
-        if let Classification::Decided(bounds) = self.certified_bounds_classified()
-            && matches!(
-                bounds.contains_point_with_policy(point, policy),
-                Classification::Decided(false)
-            )
-        {
-            return Ok(Classification::Decided(Vec::new()));
-        }
-        Ok(
-            match self.point_incidence_on_range(
-                point,
-                &crate::CurveParameterRange2::unit(),
-                policy,
-            )? {
-                Classification::Decided(RationalBezierPointIncidence2::Parameters(parameters)) => {
-                    Classification::Decided(parameters)
-                }
-                Classification::Decided(RationalBezierPointIncidence2::EntireCurve) => {
-                    Classification::Uncertain(UncertaintyReason::Unsupported)
-                }
-                Classification::Uncertain(reason) => Classification::Uncertain(reason),
-            },
-        )
-    }
-
     /// Embed the quadratic’s Bernstein controls at unit weight, retaining
     /// any certified finite line and its directed parent support.
     pub(crate) fn try_from_quadratic(curve: &crate::QuadraticBezier2) -> CurveResult<Self> {
@@ -2823,7 +2758,7 @@ impl RationalBezier2 {
                     let Ok(parameter) = (-half_linear) / &quadratic else {
                         return Classification::Uncertain(UncertaintyReason::Unsupported);
                     };
-                    (vec![parameter], BezierLineContactKind::Tangent)
+                    ([Some(parameter), None], BezierLineContactKind::Tangent)
                 }
                 Some(RealSign::Positive) => {
                     let Ok(root) = discriminant.sqrt() else {
@@ -2836,64 +2771,61 @@ impl RationalBezier2 {
                     let Ok(second) = (negative_half_linear + root) / quadratic else {
                         return Classification::Uncertain(UncertaintyReason::Unsupported);
                     };
-                    (vec![first, second], BezierLineContactKind::Crossing)
+                    ([Some(first), Some(second)], BezierLineContactKind::Crossing)
                 }
                 None => return Classification::Uncertain(UncertaintyReason::RealSign),
             };
-            let mut contacts = Vec::with_capacity(line_parameters.len());
-            for line_parameter in line_parameters {
+            let mut contacts = decided!(crate::storage::workspace(
+                1 + usize::from(line_parameters[1].is_some())
+            ));
+            for line_parameter in line_parameters.into_iter().flatten() {
                 let point = Point2::new(
                     line.start().x() + &line_dx * &line_parameter,
                     line.start().y() + &line_dy * &line_parameter,
                 );
-                let parameters = match quadratic_conic_point_parameters(&point, self, policy) {
-                    Classification::Decided(Some(parameters)) => parameters,
+                let parameter = match quadratic_conic_point_parameter(&point, self, policy) {
+                    Classification::Decided(Some(parameter)) => parameter,
                     Classification::Decided(None) => continue,
                     Classification::Uncertain(reason) if reason.is_resource_failure() => {
                         return Classification::Uncertain(reason);
                     }
                     Classification::Uncertain(_) => break 'retained_circle,
                 };
-                for parameter in parameters {
-                    let crossing_direction = if kind == BezierLineContactKind::Crossing {
-                        let BezierParameter2::Exact(exact) = &parameter else {
-                            return Classification::Uncertain(UncertaintyReason::Unsupported);
-                        };
-                        let Some(derivative) = decided!(crate::policy::optional_predicate(
-                            self.derivative_at_classified(exact, policy)
-                        )) else {
-                            break 'retained_circle;
-                        };
-                        let signed_derivative = Real::signed_product_sum(
-                            [true, false],
-                            [[&line_dx, derivative.dy()], [&line_dy, derivative.dx()]],
-                        );
-                        match real_sign(&signed_derivative, policy) {
-                            Some(RealSign::Positive) => {
-                                Some(BezierLineCrossingDirection::NegativeToPositive)
-                            }
-                            Some(RealSign::Negative) => {
-                                Some(BezierLineCrossingDirection::PositiveToNegative)
-                            }
-                            Some(RealSign::Zero) | None => {
-                                break 'retained_circle;
-                            }
+                let crossing_direction = if kind == BezierLineContactKind::Crossing {
+                    let Some(derivative) = decided!(crate::policy::optional_predicate(
+                        self.derivative_at_classified(&parameter, policy)
+                    )) else {
+                        break 'retained_circle;
+                    };
+                    let signed_derivative = Real::signed_product_sum(
+                        [true, false],
+                        [[&line_dx, derivative.dy()], [&line_dy, derivative.dx()]],
+                    );
+                    match real_sign(&signed_derivative, policy) {
+                        Some(RealSign::Positive) => {
+                            Some(BezierLineCrossingDirection::NegativeToPositive)
                         }
-                    } else {
-                        None
-                    };
-                    let Ok(contact) =
-                        crate::BezierLineContact::with_crossing_direction_and_line_parameter(
-                            parameter,
-                            kind,
-                            crossing_direction,
-                            line_parameter.clone(),
-                        )
-                    else {
-                        return Classification::Uncertain(UncertaintyReason::Ordering);
-                    };
-                    contacts.push(contact);
-                }
+                        Some(RealSign::Negative) => {
+                            Some(BezierLineCrossingDirection::PositiveToNegative)
+                        }
+                        Some(RealSign::Zero) | None => {
+                            break 'retained_circle;
+                        }
+                    }
+                } else {
+                    None
+                };
+                let Ok(contact) =
+                    crate::BezierLineContact::with_crossing_direction_and_line_parameter(
+                        BezierParameter2::Exact(parameter),
+                        kind,
+                        crossing_direction,
+                        line_parameter,
+                    )
+                else {
+                    return Classification::Uncertain(UncertaintyReason::Ordering);
+                };
+                contacts.push(contact);
             }
             if contacts.len() == 2 {
                 match contacts[0]
@@ -3045,12 +2977,12 @@ impl RationalBezier2 {
         )
     }
 
-    /// Returns complete exact point-incidence parameter evidence.
-    ///
-    /// The two homogeneous equations `Nx - xW = 0` and `Ny - yW = 0`
-    /// reuse the curve's clone-shared power basis. Their polynomial GCD
-    /// contains exactly the common parameter roots, which are returned as
-    /// represented values or validated singleton Sturm isolators.
+    /// Return every visit on the closed unit chart, or the entire chart
+    /// for a constant image equal to the query point. An injective chart
+    /// can supply a single inverse. Otherwise the common roots of
+    /// `Nx - xW` and `Ny - yW` give the visits as represented values or
+    /// validated singleton Sturm isolators. Preserve blockers as intersection
+    /// failures on the rational Bézier.
     pub(crate) fn point_incidence(
         &self,
         point: &Point2,
@@ -3073,91 +3005,97 @@ impl RationalBezier2 {
 
     /// Require a finite denominator on the requested interval. Inside the unit chart try
     /// a retained circle and injective endpoints before solving both homogeneous point
-    /// equations. Identically zero residuals admit every parameter.
+    /// equations. Identically zero residuals admit every parameter. A refused
+    /// result slot or exhausted work scope blocks publication of the visits.
     pub(crate) fn point_incidence_on_range(
         &self,
         point: &Point2,
         range: &CurveParameterRange2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RationalBezierPointIncidence2>> {
-        let unit = CurveParameterRange2::unit();
-        let domain = CurveParameterDomain2::new(range, None);
-        let unit_covers_range = CurveParameterDomain2::new(&unit, None)
-            .contains_finite_range(range, &policy.strict_counterpart())?
-            == Classification::Decided(true);
-        match self.denominator_sign(range) {
-            Classification::Decided(RealSign::Positive | RealSign::Negative) => {}
-            Classification::Decided(RealSign::Zero) => {
-                return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
-            }
-            Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
-        }
-        if unit_covers_range
-            && let Some(incidence) =
-                self.retained_circle_incidence_on_unit_subrange(point, range, policy)?
-        {
-            return Ok(Classification::Decided(incidence));
-        }
-        if unit_covers_range && decided!(self.has_certified_injective_axis(policy), Ok) {
-            for (parameter, endpoint) in [(Real::zero(), self.start()), (Real::one(), self.end())] {
-                if is_zero(&endpoint.distance_squared(point), policy) == Some(true) {
-                    let parameter = BezierParameter2::Exact(parameter);
-                    return Ok(domain
-                        .contains_finite_parameter(&parameter.clone().into(), policy)?
-                        .map(|inside| {
-                            RationalBezierPointIncidence2::Parameters(if inside {
-                                vec![parameter]
-                            } else {
-                                Vec::new()
-                            })
-                        }));
+        crate::policy::classify_result_with_work(|| {
+            let unit = CurveParameterRange2::unit();
+            let domain = CurveParameterDomain2::new(range, None);
+            let unit_covers_range = decided!(
+                crate::policy::optional_predicate(
+                    CurveParameterDomain2::new(&unit, None)
+                        .contains_finite_range(range, &policy.strict_counterpart())?
+                ),
+                Ok
+            ) == Some(true);
+            match self.denominator_sign(range) {
+                Classification::Decided(RealSign::Positive | RealSign::Negative) => {}
+                Classification::Decided(RealSign::Zero) => {
+                    return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
                 }
+                Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
             }
-        }
-        let x = match self.point_axis_polynomial(point.x(), Axis2::X, policy) {
-            Ok(Classification::Decided(polynomial)) => polynomial,
-            Ok(Classification::Uncertain(reason)) => {
-                return Ok(Classification::Uncertain(reason));
+            if unit_covers_range
+                && let Some(incidence) = decided!(
+                    self.retained_circle_incidence_on_unit_subrange(point, range, policy)?,
+                    Ok
+                )
+            {
+                return Ok(Classification::Decided(incidence));
             }
-            Err(error) => return Err(error),
-        };
-        let y = match self.point_axis_polynomial(point.y(), Axis2::Y, policy) {
-            Ok(Classification::Decided(polynomial)) => polynomial,
-            Ok(Classification::Uncertain(reason)) => {
-                return Ok(Classification::Uncertain(reason));
-            }
-            Err(error) => return Err(error),
-        };
-        let polynomial = match (x, y) {
-            (None, None) => {
-                return Ok(Classification::Decided(
-                    RationalBezierPointIncidence2::EntireCurve,
-                ));
-            }
-            (Some(polynomial), None) | (None, Some(polynomial)) => polynomial,
-            (Some(first), Some(second)) => {
-                match first.greatest_common_divisor_with_policy(&second, policy)? {
-                    Classification::Decided(Some(polynomial)) => polynomial,
-                    Classification::Decided(None) => {
+            if unit_covers_range && decided!(self.has_certified_injective_axis(policy), Ok) {
+                for (parameter, endpoint) in
+                    [(Real::zero(), self.start()), (Real::one(), self.end())]
+                {
+                    if is_zero(&endpoint.distance_squared(point), policy) == Some(true) {
+                        let parameter = BezierParameter2::Exact(parameter);
+                        let inside = decided!(
+                            domain.contains_finite_parameter(&parameter.clone().into(), policy)?,
+                            Ok
+                        );
+                        let visits = if inside {
+                            decided!(crate::storage::singleton(parameter), Ok)
+                        } else {
+                            Vec::new()
+                        };
                         return Ok(Classification::Decided(
-                            RationalBezierPointIncidence2::Parameters(Vec::new()),
+                            RationalBezierPointIncidence2::Parameters(visits),
                         ));
                     }
-                    Classification::Uncertain(reason) => {
-                        return Ok(Classification::Uncertain(reason));
-                    }
                 }
             }
-        };
-        match domain.finite_roots(&polynomial, policy)? {
-            Classification::Decided(parameters) => Ok(Classification::Decided(
-                RationalBezierPointIncidence2::Parameters(parameters),
-            )),
-            Classification::Uncertain(reason) => Ok(Classification::Uncertain(reason)),
-        }
+            let x = decided!(self.point_axis_polynomial(point.x(), Axis2::X, policy)?, Ok);
+            let y = decided!(self.point_axis_polynomial(point.y(), Axis2::Y, policy)?, Ok);
+            let polynomial = match (x, y) {
+                (None, None) => {
+                    return Ok(Classification::Decided(
+                        RationalBezierPointIncidence2::EntireCurve,
+                    ));
+                }
+                (Some(polynomial), None) | (None, Some(polynomial)) => polynomial,
+                (Some(first), Some(second)) => {
+                    match first.greatest_common_divisor_with_policy(&second, policy)? {
+                        Classification::Decided(Some(polynomial)) => polynomial,
+                        Classification::Decided(None) => {
+                            return Ok(Classification::Decided(
+                                RationalBezierPointIncidence2::Parameters(Vec::new()),
+                            ));
+                        }
+                        Classification::Uncertain(reason) => {
+                            return Ok(Classification::Uncertain(reason));
+                        }
+                    }
+                }
+            };
+            Ok(domain
+                .finite_roots(&polynomial, policy)?
+                .map(RationalBezierPointIncidence2::Parameters))
+        })
     }
 
-    /// Classifies whether `point` lies on this finite rational Bezier.
+    /// Test whether any parameter in the closed unit interval maps to `point`.
+    /// Both endpoints count. Repeated visits and a constant chart at the
+    /// query point each give `true`. A point on the same supporting circle
+    /// can lie outside the selected arc.
+    ///
+    /// The denominator must stay nonzero throughout the interval. A pole,
+    /// an undecided incidence or a refused visit allocation blocks the
+    /// intersection query. A failed proof cannot establish absence.
     pub fn contains_point(&self, point: &Point2) -> crate::ExactCurveResult<bool> {
         self.contains_point_with_policy(point, &crate::policy::principal_context())
     }
@@ -4862,15 +4800,13 @@ impl RationalBezier2 {
             (Real::one(), self.end().clone()),
         ] {
             if shared_quadratic_conic {
-                match shared_conic_endpoint_parameters(self, &first_parameter, other, policy) {
-                    Classification::Decided(Some(parameters)) => {
-                        for second_parameter in parameters {
-                            push_unique_parameter_overlap_contact(
-                                &mut contacts,
-                                BezierParameter2::Exact(first_parameter.clone()),
-                                second_parameter,
-                            );
-                        }
+                match shared_conic_endpoint_parameter(self, &first_parameter, other, policy) {
+                    Classification::Decided(Some(second_parameter)) => {
+                        push_unique_parameter_overlap_contact(
+                            &mut contacts,
+                            BezierParameter2::Exact(first_parameter.clone()),
+                            BezierParameter2::Exact(second_parameter),
+                        );
                         continue;
                     }
                     Classification::Decided(None) => {}
@@ -4914,15 +4850,13 @@ impl RationalBezier2 {
             (Real::one(), other.end().clone()),
         ] {
             if shared_quadratic_conic {
-                match shared_conic_endpoint_parameters(other, &second_parameter, self, policy) {
-                    Classification::Decided(Some(parameters)) => {
-                        for first_parameter in parameters {
-                            push_unique_parameter_overlap_contact(
-                                &mut contacts,
-                                first_parameter,
-                                BezierParameter2::Exact(second_parameter.clone()),
-                            );
-                        }
+                match shared_conic_endpoint_parameter(other, &second_parameter, self, policy) {
+                    Classification::Decided(Some(first_parameter)) => {
+                        push_unique_parameter_overlap_contact(
+                            &mut contacts,
+                            BezierParameter2::Exact(first_parameter),
+                            BezierParameter2::Exact(second_parameter.clone()),
+                        );
                         continue;
                     }
                     Classification::Decided(None) => {}
@@ -5944,12 +5878,13 @@ impl PolynomialGraph2 {
 
 /// Evaluate a quadratic endpoint in its retained or local homogeneous frame, then invert
 /// in the target conic frame. Both quadratics must already share the conic support.
-fn shared_conic_endpoint_parameters(
+/// The target frame selects at most one finite local parameter.
+fn shared_conic_endpoint_parameter(
     source: &RationalBezier2,
     source_parameter: &Real,
     target: &RationalBezier2,
     policy: &CurveContext,
-) -> Classification<Option<Vec<BezierParameter2>>> {
+) -> Classification<Option<Real>> {
     if source.degree() != 2 || target.degree() != 2 {
         return Classification::Decided(None);
     }
@@ -5981,17 +5916,17 @@ fn shared_conic_endpoint_parameters(
             + &source_controls[1].weight * &source_coefficients[1]
             + &source_controls[2].weight * &source_coefficients[2],
     ];
-    quadratic_conic_homogeneous_point_parameters(&homogeneous_point, target, policy)
+    quadratic_conic_homogeneous_point_parameter(&homogeneous_point, target, policy)
 }
 
 /// Lift an affine point known to lie on the conic to weight one before inversion in the
 /// selected frame.
-fn quadratic_conic_point_parameters(
+fn quadratic_conic_point_parameter(
     point: &Point2,
     target: &RationalBezier2,
     policy: &CurveContext,
-) -> Classification<Option<Vec<BezierParameter2>>> {
-    quadratic_conic_homogeneous_point_parameters(
+) -> Classification<Option<Real>> {
+    quadratic_conic_homogeneous_point_parameter(
         &[point.x().clone(), point.y().clone(), Real::one()],
         target,
         policy,
@@ -6001,11 +5936,11 @@ fn quadratic_conic_point_parameters(
 /// Recover the parameter from dual coordinates proportional to the quadratic Bernstein
 /// basis. Try the second ratio at the last endpoint. Exclude the omitted projective point
 /// and parameters outside the local unit chart.
-fn quadratic_conic_homogeneous_point_parameters(
+fn quadratic_conic_homogeneous_point_parameter(
     homogeneous_point: &[Real; 3],
     target: &RationalBezier2,
     policy: &CurveContext,
-) -> Classification<Option<Vec<BezierParameter2>>> {
+) -> Classification<Option<Real>> {
     let (controls, uses_source_parameters) = quadratic_conic_parameter_frame(target);
     let first = homogeneous_control_vector(&controls[0]);
     let middle = homogeneous_control_vector(&controls[1]);
@@ -6057,7 +5992,7 @@ fn quadratic_conic_homogeneous_point_parameters(
         frame_parameter
     };
     match in_closed_unit_interval(&parameter, policy) {
-        Some(true) => Classification::Decided(Some(vec![BezierParameter2::Exact(parameter)])),
+        Some(true) => Classification::Decided(Some(parameter)),
         Some(false) => Classification::Decided(None),
         None => Classification::Uncertain(UncertaintyReason::Ordering),
     }
@@ -11652,11 +11587,11 @@ mod tests {
             Classification::Decided(_)
         ));
         assert!(matches!(
-            shared_conic_endpoint_parameters(&first, &Real::zero(), &second, &policy),
+            shared_conic_endpoint_parameter(&first, &Real::zero(), &second, &policy),
             Classification::Decided(Some(_))
         ));
         assert!(matches!(
-            shared_conic_endpoint_parameters(&first, &Real::one(), &second, &policy),
+            shared_conic_endpoint_parameter(&first, &Real::one(), &second, &policy),
             Classification::Decided(Some(_))
         ));
         assert!(matches!(
@@ -11704,7 +11639,7 @@ mod tests {
             "{shared:?}"
         );
         let first_mappings = [Real::zero(), Real::one()].map(|parameter| {
-            let parameters = shared_conic_endpoint_parameters(
+            let parameters = shared_conic_endpoint_parameter(
                 &first_trimmed,
                 &parameter,
                 &second_trimmed,
@@ -11717,7 +11652,7 @@ mod tests {
             parameters
         });
         let second_mappings = [Real::zero(), Real::one()].map(|parameter| {
-            let parameters = shared_conic_endpoint_parameters(
+            let parameters = shared_conic_endpoint_parameter(
                 &second_trimmed,
                 &parameter,
                 &first_trimmed,
@@ -11964,8 +11899,8 @@ mod tests {
                                         Classification::Decided(Ordering::Equal),
                                         "the inverse map must return the local parameter"
                                     );
-                                    let Classification::Decided(Some(parameters)) =
-                                        shared_conic_endpoint_parameters(
+                                    let Classification::Decided(Some(parameter)) =
+                                        shared_conic_endpoint_parameter(
                                             &curve,
                                             &q(1, 4),
                                             &target,
@@ -11976,9 +11911,8 @@ mod tests {
                                             "shared conic transport must preserve the source chart"
                                         );
                                     };
-                                    assert_eq!(parameters.len(), 1);
                                     assert_eq!(
-                                        parameters[0]
+                                        BezierParameter2::Exact(parameter)
                                             .cmp_by_refinement_with_policy(
                                                 &BezierParameter2::Exact(expected),
                                                 &policy

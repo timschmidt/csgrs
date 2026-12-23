@@ -10443,3 +10443,38 @@ fn boolean_carrier_storage_retry() {
         );
     }
 }
+
+/// A second incident carrier can confirm the same endpoint. It must not
+/// hide failure to store the first carrier's visit during vertex matching.
+#[test]
+fn circular_vertex_matching_stops_on_a_refused_inverse() {
+    let point = pt!(1, 0);
+    let carriers = [(pt!(0, 0), pt!(0, 1)), (pt!(2, 0), pt!(2, -1))].map(|(center, end)| {
+        let arc = crate::CircularArc2::try_from_center(point.clone(), end, center, false).unwrap();
+        let decomposition = arc.rational_bezier_decomposition().unwrap();
+        let curve = RationalBezier2::from(decomposition.spans()[0].curve().clone());
+        let fragment = BezierSplitFragment2::Materialized {
+            start: BezierParameter2::Exact(Real::zero()),
+            end: BezierParameter2::Exact(Real::one()),
+            curve: BezierSubcurve2::Rational(curve),
+        };
+        build_parameterized_carrier(&fragment, CurveRegionBooleanOperand2::First, 0, 0, true)
+    });
+    let existing = ContactVertex {
+        point: None,
+        topology_vertex: 0,
+        carrier_indices: [0, 1],
+        parameters: [Real::zero().into(), Real::zero().into()],
+    };
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let query = || {
+            exact_point_matches_existing_contact_parameter(&point, &existing, &carriers, &policy)
+        };
+        assert_eq!(query(), Classification::Decided(true));
+        assert_eq!(
+            crate::storage::with_refused_workspace(1, 0, query),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        assert_eq!(query(), Classification::Decided(true));
+    }
+}
