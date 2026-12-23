@@ -5,6 +5,15 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercurve control storage (2026-12-22)
+
+Add `CurveError::StorageUnavailable` to exhaustive matches. A refused
+homogeneous control buffer in `RationalBezier2::try_new` returns this
+diagnostic. Contextual operations report `ExactCurveError::Blocked`
+with reason `UncertaintyReason::StorageUnavailable`. CSGRS reports
+`ValidationErrorKind::ResourceUnavailable`. Retry with available storage.
+Invalid control counts and known zero weights retain their own diagnostics.
+
 ## Hyperlimit even-odd report replay (2026-12-22)
 
 Replace `report.validate_against_sources(points, query, policy)` with

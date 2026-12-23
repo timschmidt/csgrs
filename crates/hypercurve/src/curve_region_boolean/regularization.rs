@@ -1817,7 +1817,14 @@ impl<'a> CurveRegionBooleanContext<'a> {
             None
         } else {
             match &carrier.geometry {
-                CurveSupport2::Bezier(curve) => RationalBezier2::try_from_subcurve(curve).ok(),
+                CurveSupport2::Bezier(curve) => {
+                    match RationalBezier2::optional_from_subcurve(curve) {
+                        Classification::Decided(value) => value,
+                        Classification::Uncertain(reason) => {
+                            return Err(self.blocked(carrier_index, reason));
+                        }
+                    }
+                }
                 CurveSupport2::Parallel(_)
                 | CurveSupport2::Line(_)
                 | CurveSupport2::Circle(_)

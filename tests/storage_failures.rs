@@ -7,6 +7,59 @@ use hypercurve::{CurveError, UncertaintyReason};
 mod test_allocation;
 use test_allocation::refuse;
 
+/// Deny the actual projective control buffer on the public Bézier and NURBS
+/// paths. The modeling boundary must keep the cause and permit a fresh retry.
+#[test]
+fn affine_control_storage_preserves_the_modeling_category() {
+    use hypercurve::{
+        CurveFamily2, CurveOperation2, ExactCurveError, HomogeneousControl2, NurbsCurve2,
+        Point2, RationalBezier2, Real,
+    };
+    let layout = std::alloc::Layout::array::<HomogeneousControl2>(3).unwrap();
+    let controls = || [0, 2, 3].map(|x| Point2::from_values(x, 2 * x)).to_vec();
+    let weights = || [2, 3, 4].map(Real::from).to_vec();
+    let bezier = || RationalBezier2::try_new(controls(), weights());
+    let cause = refuse(Some(layout), 0, bezier).unwrap_err();
+    assert_eq!(cause, CurveError::StorageUnavailable);
+    let error = ValidationError::from(cause.clone());
+    assert_eq!(error.kind(), ValidationErrorKind::ResourceUnavailable);
+    assert_eq!(
+        std::error::Error::source(&error)
+            .unwrap()
+            .downcast_ref::<CurveError>(),
+        Some(&cause)
+    );
+    let wrapped = ExactCurveError::Invalid {
+        operation: CurveOperation2::Construction,
+        family: Some(CurveFamily2::RationalBezier),
+        cause,
+    };
+    assert_eq!(
+        ValidationError::from(wrapped).kind(),
+        ValidationErrorKind::ResourceUnavailable
+    );
+    let spline = || {
+        NurbsCurve2::try_new(
+            2,
+            controls(),
+            weights(),
+            [2, 2, 2, 6, 6, 6].map(Real::from).to_vec(),
+        )
+    };
+    let denied = refuse(Some(layout), 0, spline).unwrap_err();
+    assert!(
+        matches!(&denied, ExactCurveError::Blocked(b) if b.reason() == UncertaintyReason::StorageUnavailable)
+    );
+    assert_eq!(
+        ValidationError::from(denied).kind(),
+        ValidationErrorKind::ResourceUnavailable
+    );
+    let midpoint = Point2::from_values(2, 4);
+    let half = (Real::one() / Real::from(2)).unwrap();
+    assert_eq!(bezier().unwrap().point_at(&half).unwrap(), midpoint);
+    assert_eq!(spline().unwrap().point_at(&Real::from(4)).unwrap(), midpoint);
+}
+
 #[test]
 /// Distinguishes unavailable storage, exhausted budget, undecided predicate and
 /// unsupported representation, retaining source text and the storage category's stable string.

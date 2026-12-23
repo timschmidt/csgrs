@@ -445,6 +445,10 @@ const fn exact_curve_error_kind(
     match source {
         ExactCurveError::Blocked(blocker) => uncertainty_reason_kind(blocker.reason()),
         ExactCurveError::Invalid {
+            cause: CurveError::StorageUnavailable,
+            ..
+        } => ValidationErrorKind::ResourceUnavailable,
+        ExactCurveError::Invalid {
             cause: CurveError::Scalar(problem),
             ..
         } => scalar_error_kind(*problem),
@@ -466,6 +470,7 @@ const fn exact_curve_error_kind(
 /// category. Text-only scalar and topology diagnostics use the geometry category.
 const fn curve_error_kind(source: &CurveError) -> ValidationErrorKind {
     match source {
+        CurveError::StorageUnavailable => ValidationErrorKind::ResourceUnavailable,
         CurveError::UncertainFiniteCurveProjection { reason } => {
             uncertainty_reason_kind(*reason)
         },

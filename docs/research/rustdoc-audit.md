@@ -55879,6 +55879,90 @@ Local evidence branch `rustdoc-native-control-projection-20261222` at
 `6a1238d9561fb413cbee0449ccb7d0495cf4370c` retains `docs/evidence/2026-12-22-native-control-projection`
 (163 files, 3,749,922 bytes, digest `f3f7970d8a4340ab5831d981576d65e0d4b929d1f369ad40c5b00f5611f5ea69`).
 
+## Planar control storage (22 December 2026)
+
+**Review.** Followed the selected point and derivative projections from
+[HyperBREP](#native-control-projection-22-december-2026) through
+`crates/hypercurve/src/rational_bezier_general.rs`, `bspline.rs`,
+`spline_periodic.rs`, `nurbs.rs` and the public NURBS constructor in
+`curve.rs`. Reviewed the touched promotion and blocker paths in
+`error.rs`, `policy.rs`, `rational_bezier.rs`, `bezier_arrangement.rs`,
+`bezier_region/point_location.rs`, `curve_region_boolean.rs` and
+`curve_region_boolean/regularization.rs`. Checked the HyperBREP resource
+test in `crates/hyperbrep/src/error.rs`, its candidate scan regression in
+`geometry/root_candidates.rs` and the modeling category and source chain
+in `src/errors.rs` and `tests/storage_failures.rs`. This is a path review
+under P1, P4, P6, P8–P11, P14–P20, P30 and P35–P37.
+
+**Failure.** On `7f52d7e94` all 174 focused parent tests passed. Three
+new fixtures missed the requested reservations. The Linux release
+client reproduced the preceding 12 process aborts and found eight more
+during extraction, including two duplicate copies per policy. Six
+further denials reached native specialization and the two lazy control
+views. Each denial ran in a separate child.
+
+**Construction.** Validate counts and weights with each family's
+original predicates before lifting the net. The shared lift reserves
+all homogeneous triples before multiplying coordinates. A refused
+Bézier buffer gives the new [native diagnostic](../MIGRATIONS.md#hypercurve-control-storage-2026-12-22).
+The contextual wrappers retain the operation and any source family in
+a storage blocker. The modeling category is `ResourceUnavailable`.
+A HyperBREP root search must stop before trying another candidate.
+A refused optional lift cannot authorize another witness in the
+reviewed arrangement and contact paths.
+
+**Extraction.** Reserve cyclic extensions, working nets, breaks and
+both insertion buffers. Keep the refined homogeneous net by moving it
+into the completed extraction. A finite quadratic or polynomial cubic
+can read its weights directly from that net's span. A control at
+infinity still permits the general rational evaluator. Refusing the
+native span list, the finite control view or the owned export leaves
+previously completed evidence reusable. A partial list never enters
+the cache. The public optional affine view can report only absence.
+Fallible native promotion uses the internal classified projection.
+
+**Oracles.** With affine x controls 0, 2, 3 and weights 2, 3, 4,
+the chart gives x = 6t/(1+t), hence x = 2 at t = 1/2 or u = 4
+on the expanded knot interval [2, 6]. Two refined quadratic spans
+meet at (3, −3). The uniform periodic net closes at (1, 0).
+The unit-weight quartic with x controls 0 through 4 gives x = 1
+at u = 3. Tests also check validation precedence, native carrier,
+cache reuse and exact retry under both policies where applicable.
+The [release clients](feature-tradeoffs.md#planar-control-storage-22-december-2026)
+retain the algebraic cuts, derivative scale and both affine maps.
+
+**Validation.** Hypercurve passed 211 focused debug and release
+library tests per profile, another 68 debug tests, 99 without defaults,
+97 on WASI, 86 debug integration tests, 22 release section tests and
+12 doctests. HyperBREP passed 73 focused debug tests, 77 on WASI,
+310 integration tests across 35 release targets, 49 release library
+tests and nine doctests. The 30 CSGRS storage tests passed. Workspace
+formatting and focused Clippy passed with warnings denied. The owner
+waived full workflow validation.
+
+**Rustdoc.** Public and private library builds passed with all features
+and without defaults for Hypercurve and HyperBREP, and with defaults
+for CSGRS. Checked links and the rendered weight, projection,
+storage and policy contracts. The expanded all-feature inventories
+covered every source file in the two kernel libraries, 3,050 and 730
+registered tests and 3,456 and 1,640 fields respectively. Hidden
+pages lacked descriptions for 110 and 61 compiler-generated Eq
+assertions. Verified the companion annotations separately. The
+repository scan counted 99,545 of 101,299 parsed declarations with
+literal documentation, including all 1,248 block locals. The other
+entries resolve to 1,751 module links to 1,445 documented files and
+three README inclusions. The syntax inventory does not measure
+semantic review.
+
+**Limits.** Fixed input arrays in promotions, scalar internals, shared
+owners, infallible conversions and optional consumers outside the
+listed paths have separate allocation and failure behavior. These
+tests establish neither a total heap bound nor complete coverage.
+
+Local evidence branch `rustdoc-planar-control-storage-20261222` at
+`9a5f62186472b7ac42fdb22fa7723f0c0f47944c` retains `docs/evidence/2026-12-22-planar-control-storage`
+(213 files, 6,022,590 bytes, digest `7b9e31ae69139786ab0253f17d6e3f653a31ec4badd6a650d54345a6f9f71163`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -55931,11 +56015,16 @@ Follow storage in sweep sections and prism profile reconstruction.
 Check the bivariate arithmetic and isolated crossing buffers used by
 tensor graph height queries. Locate the source of the measured
 tensor slowdown on default builds, especially the clipped ramp.
-Follow [native control projection](#native-control-projection-22-december-2026)
-into the failing planar storage probe. Check homogeneous lifting in
-`crates/hypercurve/src/rational_bezier_general.rs` and `crates/hypercurve/src/bspline.rs`,
-then span extraction, refinement and retry. Preserve the distinction
-between an invalid net and a storage blocker. Check boxed vector
+Follow [planar control storage](#planar-control-storage-22-december-2026)
+into the remaining infallible control arrays, the legacy quadratic
+`From` conversion and optional views. Review the curvature tie breaker
+in `co_directed_ray_precedes` and the cross-family comparison in
+`shares_parameterized_curve_evidence` when promotion is refused.
+Check the native fragment list after projection in
+`promote_native_bezier_fragments` and the evaluator list in
+`rational_evaluators_with_policy`. Trace repeated-knot no-op copies
+and removal through the edit caches.
+Check boxed vector
 storage and owned coordinate exports. Review the always successful
 `Parameter::from_curve` clone and its callers against the existing
 owned conversion. Trace weight and knot growth during rational span

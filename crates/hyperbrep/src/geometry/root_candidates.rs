@@ -960,6 +960,12 @@ mod quartic_tests {
     fn exhausted_candidate_comparison_must_stop_before_a_later_candidate() {
         for error in [
             GeometryError::Numeric(hyperreal::Problem::Exhausted),
+            GeometryError::PlanarCurveConstruction(hypercurve::CurveError::StorageUnavailable),
+            GeometryError::PlanarCurve(hypercurve::ExactCurveError::Invalid {
+                operation: hypercurve::CurveOperation2::Construction,
+                family: Some(hypercurve::CurveFamily2::RationalBezier),
+                cause: hypercurve::CurveError::StorageUnavailable,
+            }),
             GeometryError::PlanarCurveConstruction(hypercurve::CurveError::Scalar(
                 hyperreal::Problem::Exhausted,
             )),

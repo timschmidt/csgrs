@@ -117,6 +117,9 @@ impl NurbsCurve2 {
     /// control and `n + p + 1` nondecreasing knots, with `n > p` and a
     /// positive-width active domain. Mixed weight signs can give interior poles.
     /// Indeterminate validation predicates block strict construction.
+    /// A refused homogeneous net or required span extraction blocks construction
+    /// with [`UncertaintyReason::StorageUnavailable`]. Clamped endpoints allow
+    /// extraction to be deferred until a later operation needs the spans.
     /// An enclosing [`crate::provisional`] scope records any terminal decision.
     pub fn try_new(
         degree: usize,
@@ -225,6 +228,11 @@ impl NurbsCurve2 {
             period_knots,
             CurveFamily2::Nurbs,
             policy,
+        )?;
+        ExactCurveError::decided_for(
+            CurveOperation2::Construction,
+            CurveFamily2::Nurbs,
+            crate::storage::reserve_for_append(&mut weights, degree),
         )?;
         weights.extend_from_within(..degree);
         Self::try_new_expanded_with_policy(
@@ -1236,7 +1244,9 @@ impl NurbsCurve2 {
     /// A projectable quadratic can use the conic carrier. A projectable cubic
     /// with certified equal weights can use a polynomial cubic. All other
     /// spans, including rational lines, retain the general rational evaluator
-    /// at their original degree.
+    /// at their original degree. Unavailable span storage or a refused control
+    /// projection returns a native topology blocker. A later call may reuse
+    /// any previously completed decomposition.
     pub fn native_subcurves(&self) -> crate::ExactCurveResult<Vec<crate::CurveGeometry2>> {
         self.native_subcurves_with_policy(&crate::policy::principal_context())
             .map(crate::CurveOutcome::into_value)
@@ -1248,14 +1258,17 @@ impl NurbsCurve2 {
         policy: &CurveContext,
     ) -> ExactCurveResult<CurveOutcome<Vec<crate::CurveGeometry2>>> {
         resolve_certified_operation(policy, |attempt| {
-            self.native_subcurves_for_operation(attempt, CurveOperation2::NativeTopology)
-                .map(|spans| {
-                    spans
-                        .iter()
-                        .cloned()
-                        .map(crate::CurveGeometry2::from_bezier)
-                        .collect()
-                })
+            let operation = CurveOperation2::NativeTopology;
+            let spans = self.native_subcurves_for_operation(attempt, operation)?;
+            let mut output =
+                exact_classification(crate::storage::workspace(spans.len()), operation)?;
+            output.extend(
+                spans
+                    .iter()
+                    .cloned()
+                    .map(crate::CurveGeometry2::from_bezier),
+            );
+            Ok(output)
         })
     }
 
@@ -1268,9 +1281,7 @@ impl NurbsCurve2 {
         Ok(
             match resolve_cached_evaluation(&self.data.native_subcurves, policy, |attempt| {
                 let decomposition = decided!(self.bezier_decomposition_with_policy(attempt)?, Ok);
-                Ok(Classification::Decided(
-                    decomposition.native_beziers(attempt),
-                ))
+                Ok(decomposition.native_beziers(attempt))
             })? {
                 Classification::Decided(subcurves) => Classification::Decided(subcurves.as_slice()),
                 Classification::Uncertain(reason) => Classification::Uncertain(reason),

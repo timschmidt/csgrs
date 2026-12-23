@@ -3277,7 +3277,7 @@ pub(super) fn subcurve_point_at(
 }
 
 /// Test incidence on the native span. For a cubic, lift the four controls with
-/// unit weights and use the rational incidence predicate. Failed lifting yields unsupported uncertainty.
+/// unit weights and use the rational incidence predicate. Storage refusal blocks the lift.
 pub(super) fn subcurve_contains_point(
     curve: &BezierSubcurve2,
     point: &Point2,
@@ -3285,14 +3285,10 @@ pub(super) fn subcurve_contains_point(
 ) -> Classification<bool> {
     match curve {
         BezierSubcurve2::Quadratic(curve) => curve.contains_point_with_policy(point, policy),
-        BezierSubcurve2::Cubic(curve) => RationalBezier2::try_new(
-            curve.control_points().into_iter().cloned().collect(),
-            vec![Real::one(); 4],
-        )
-        .map_or(
-            Classification::Uncertain(UncertaintyReason::Unsupported),
-            |curve| curve.contains_point_classified(point, policy),
-        ),
+        BezierSubcurve2::Cubic(_) => RationalBezier2::try_from_subcurve(curve)
+            .map_or_else(crate::policy::projection_failure, |curve| {
+                curve.contains_point_classified(point, policy)
+            }),
         BezierSubcurve2::RationalQuadratic(curve) => {
             curve.contains_point_with_policy(point, policy)
         }

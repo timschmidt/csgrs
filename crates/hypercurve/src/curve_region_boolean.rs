@@ -8833,7 +8833,9 @@ fn contacts_decided_same_from_circular_carriers(
         let CurveSupport2::Bezier(existing_subcurve) = &carriers[existing_carrier].geometry else {
             continue;
         };
-        let Ok(existing_curve) = RationalBezier2::try_from_subcurve(existing_subcurve) else {
+        let Some(existing_curve) =
+            decided!(RationalBezier2::optional_from_subcurve(existing_subcurve))
+        else {
             continue;
         };
         if existing_curve.retained_circular_conic().is_none() {
@@ -8849,7 +8851,9 @@ fn contacts_decided_same_from_circular_carriers(
             else {
                 continue;
             };
-            let Ok(current_curve) = RationalBezier2::try_from_subcurve(current_subcurve) else {
+            let Some(current_curve) =
+                decided!(RationalBezier2::optional_from_subcurve(current_subcurve))
+            else {
                 continue;
             };
             if current_curve.retained_circular_conic().is_none() {
@@ -9084,7 +9088,7 @@ fn exact_point_matches_existing_contact_parameter(
         let CurveSupport2::Bezier(curve) = &carriers[carrier_index].geometry else {
             continue;
         };
-        let Ok(curve) = RationalBezier2::try_from_subcurve(curve) else {
+        let Some(curve) = decided!(RationalBezier2::optional_from_subcurve(curve)) else {
             continue;
         };
         if curve.retained_circular_conic().is_none() {

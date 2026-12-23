@@ -885,7 +885,7 @@ impl RationalQuadraticBezier2 {
                 });
                 return match promoted {
                     Ok(promoted) => promoted.relation_to_line_with_contacts(line, policy),
-                    Err(_) => Classification::Uncertain(UncertaintyReason::Unsupported),
+                    Err(error) => crate::policy::projection_failure(error),
                 };
             }
             let (denominator_sign, control_sign) = if let Some(sign) = self.common_weight_sign {

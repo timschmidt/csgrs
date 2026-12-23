@@ -1603,17 +1603,8 @@ impl From<RationalQuadraticBezier2> for RationalBezier2 {
     /// Promote validated weighted controls and carry any retained implicit
     /// conic with its accompanying circle evidence into the general span.
     fn from(curve: RationalQuadraticBezier2) -> Self {
-        let control_points = curve.control_points().into_iter().cloned().collect();
-        let weights = curve.weights().into_iter().cloned().collect();
-        let implicit_quadratic_conic = curve.retained_implicit_quadratic_conic().cloned();
-        let circular_conic = curve.retained_circular_conic().cloned();
-        match implicit_quadratic_conic {
-            Some(implicit_quadratic_conic) => Self::try_new(control_points, weights).map(|curve| {
-                curve.with_implicit_quadratic_conic(implicit_quadratic_conic, circular_conic)
-            }),
-            None => Self::try_new(control_points, weights),
-        }
-        .expect("validated rational-quadratic controls remain valid after promotion")
+        Self::promote_rational_quadratic(&curve)
+            .expect("infallible quadratic conversion requires storage for the promoted net")
     }
 }
 
@@ -1719,6 +1710,29 @@ impl RationalBezier2 {
         }
     }
 
+    /// Promote a weighted quadratic without losing its implicit or circular
+    /// witnesses. Fallible consumers can propagate a refused control buffer.
+    fn promote_rational_quadratic(curve: &RationalQuadraticBezier2) -> CurveResult<Self> {
+        let control_points = curve.control_points().into_iter().cloned().collect();
+        let weights = curve.weights().into_iter().cloned().collect();
+        let implicit_quadratic_conic = curve.retained_implicit_quadratic_conic().cloned();
+        let circular_conic = curve.retained_circular_conic().cloned();
+        match implicit_quadratic_conic {
+            Some(implicit_quadratic_conic) => Self::try_new(control_points, weights).map(|curve| {
+                curve.with_implicit_quadratic_conic(implicit_quadratic_conic, circular_conic)
+            }),
+            None => Self::try_new(control_points, weights),
+        }
+    }
+
+    /// A missing rational specialization permits another geometric proof.
+    /// Propagate resource refusal before searching for another witness.
+    pub(crate) fn optional_from_subcurve(curve: &BezierSubcurve2) -> Classification<Option<Self>> {
+        crate::policy::optional_coordinate_proof(
+            Self::try_from_subcurve(curve).map(Classification::Decided),
+        )
+    }
+
     /// Preserve the parameter and degree of each native Bézier family in
     /// homogeneous coordinates. Polynomial controls acquire unit weights.
     pub(crate) fn try_from_subcurve(curve: &BezierSubcurve2) -> CurveResult<Self> {
@@ -1728,12 +1742,15 @@ impl RationalBezier2 {
                 curve.control_points().into_iter().cloned().collect(),
                 vec![Real::one(); 4],
             ),
-            BezierSubcurve2::RationalQuadratic(curve) => Ok(Self::from(curve.clone())),
+            BezierSubcurve2::RationalQuadratic(curve) => Self::promote_rational_quadratic(curve),
             BezierSubcurve2::Rational(curve) => Ok(curve.clone()),
         }
     }
 
-    /// Constructs an exact positive-degree rational Bezier curve.
+    /// Retain at least two affine controls and one weight per control.
+    /// Reject known zero weights. Mixed signs can produce interior poles,
+    /// so evaluation still checks the denominator. A refused homogeneous
+    /// control buffer returns [`CurveError::StorageUnavailable`].
     pub fn try_new(control_points: Vec<Point2>, weights: Vec<Real>) -> CurveResult<Self> {
         Self::try_new_with_lineage(
             control_points,
@@ -1812,11 +1829,11 @@ impl RationalBezier2 {
             control_points[0].clone(),
             control_points[control_points.len() - 1].clone(),
         ];
-        let controls = control_points
-            .iter()
-            .zip(&weights)
-            .map(|(point, weight)| HomogeneousControl2::from_affine(point, weight.clone()))
-            .collect();
+        let Classification::Decided(controls) =
+            HomogeneousControl2::lift_affine_net(&control_points, &weights)
+        else {
+            return Err(CurveError::StorageUnavailable);
+        };
         let curve =
             Self::from_validated_homogeneous(controls, endpoints, lineage, exact_line_image);
         let _ = curve.data.affine_control_points.set(control_points);
@@ -1896,27 +1913,34 @@ impl RationalBezier2 {
     /// Returns a certified finite affine control net when available.
     ///
     /// This optional view is cached independently of the homogeneous geometry.
+    /// A failed projection or storage refusal leaves this view unavailable.
     /// Its absence does not constrain evaluation, splitting or representation.
     /// A common strict sign for all weights certifies that the curve stays in
     /// the convex hull on the unit interval. With mixed weights a pole-free
     /// curve can leave this hull.
     pub fn affine_control_points(&self) -> Option<&[Point2]> {
-        if let Some(points) = self.data.affine_control_points.get() {
-            return Some(points);
+        match self.project_affine_controls() {
+            Classification::Decided(points) => Some(points),
+            Classification::Uncertain(_) => None,
         }
-        let mut points = Vec::with_capacity(self.homogeneous_controls().len());
+    }
+
+    /// Project the full net under strict predicates before caching it. Keep
+    /// a storage refusal distinct from an interior control at infinity so a
+    /// native span consumer can decide whether specialization may be skipped.
+    pub(crate) fn project_affine_controls(&self) -> Classification<&[Point2]> {
+        if let Some(points) = self.data.affine_control_points.get() {
+            return Classification::Decided(points);
+        }
+        let mut points = decided!(crate::storage::workspace(self.homogeneous_controls().len()));
         for control in self.homogeneous_controls() {
-            match project_homogeneous(
+            points.push(decided!(project_homogeneous(
                 &control.weight,
                 || [&control.x, &control.y],
                 &CurveContext::STRICT,
-            ) {
-                Classification::Decided(point) => points.push(point),
-                Classification::Uncertain(_) => return None,
-            }
+            )));
         }
-        let _ = self.data.affine_control_points.set(points);
-        self.data.affine_control_points.get().map(Vec::as_slice)
+        Classification::Decided(self.data.affine_control_points.get_or_init(|| points))
     }
 
     /// Borrow the line whose normalized affine parameterization was preserved by construction.
@@ -6992,6 +7016,23 @@ impl HomogeneousControl2 {
     /// Retains one exact homogeneous coefficient control.
     pub const fn new(x: Real, y: Real, weight: Real) -> Self {
         Self { x, y, weight }
+    }
+
+    /// Lift equal-length arrays after the caller's weight checks. Reserve all
+    /// triples before multiplying coordinates. Only storage can block this step.
+    pub(crate) fn lift_affine_net(
+        points: &[Point2],
+        weights: &[Real],
+    ) -> Classification<Vec<Self>> {
+        debug_assert_eq!(points.len(), weights.len());
+        let mut controls = decided!(crate::storage::workspace(points.len()));
+        controls.extend(
+            points
+                .iter()
+                .zip(weights)
+                .map(|(p, w)| Self::from_affine(p, w.clone())),
+        );
+        Classification::Decided(controls)
     }
 
     /// Multiply both affine coordinates by the supplied weight. A zero weight

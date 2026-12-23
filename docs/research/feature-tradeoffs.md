@@ -14,6 +14,74 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Planar control storage (22 December 2026)
+
+**Keep checked homogeneous lifting and span construction.** The
+[regressions](rustdoc-audit.md#planar-control-storage-22-december-2026)
+retain the original selected line, Bézier and NURBS workload. Of
+26 Linux release denials that aborted on `7f52d7e94`, 20 now give
+a storage diagnostic and permit exact retry. Six allocation sites
+across the two policies disappeared. The prior 68 denials of native
+projection buffers still recover on both builds.
+
+Reused the preceding client and charts. The signed plane comparisons,
+affine derivative bounds, certification, traces and native edge bytes
+matched under STRICT and APPROXIMATE_512, including fresh-process
+replay in both directions. Comparing the full debug strings exposed
+two lazy weight lists absent from each NURBS derivative result.
+Verified exactly those two cache differences in the extracted spans
+and byte equality of the remaining text. The rational evaluator
+caches still contain the original weights.
+
+For each NURBS query the new build moves three homogeneous controls
+and six knots into the extraction and borrows three weights for the
+native conic. Each row gives the warm request count, cumulative
+requested bytes and peak bytes above entry. Retained bytes were
+unchanged. Reallocation counts the new size.
+
+| NURBS query | Requests | Requested bytes | Peak bytes | Retained bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Point, authored or replayed | 126 → 123 | 13,376 → 12,512 | 10,848 → 10,704 | 0 |
+| Derivative | 4,814 → 4,811 | 243,561 → 242,697 | 35,273 → 35,129 | 5,288 |
+| Replayed derivative | 4,836 → 4,833 | 244,913 → 244,049 | 35,273 → 35,129 | 5,288 |
+
+The line and Bézier rows retained their previous allocation counts
+and bytes. The largest observed stack watermark for each case on
+fresh 2 MiB threads was unchanged. The plain development client grew
+by 696 text bytes and 40 bytes across text, data and BSS. The
+metered client grew by 672 text bytes and shrank by 16 bytes across
+the three sections. These measurements cover the probes only.
+
+Median microseconds per completed operation on one pinned core
+follow. First calls used 16 alternating pairs of fresh processes
+after constructing the inputs. Warm calls used 14 alternating pairs
+with batches of 1,600, 700, 400, 120 and 55 respectively. The
+instrumented client tracks allocations on every operation. Both
+clients verify exact results outside the timed loop.
+
+| Query and policy | First call | Warm | Warm with heap meter |
+| --- | ---: | ---: | ---: |
+| Line point STRICT | 153.26 → 147.65 | 14.34 → 14.23 | 16.51 → 16.42 |
+| Line point APPROXIMATE_512 | 151.07 → 143.46 | 14.35 → 14.28 | 16.53 → 16.46 |
+| Bézier point STRICT | 172.52 → 164.69 | 16.49 → 16.26 | 18.72 → 18.34 |
+| Bézier point APPROXIMATE_512 | 170.15 → 160.16 | 16.49 → 16.36 | 18.78 → 18.31 |
+| NURBS point STRICT | 209.05 → 211.25 | 34.81 → 33.07 | 37.82 → 35.62 |
+| NURBS point APPROXIMATE_512 | 206.88 → 206.60 | 34.59 → 32.85 | 37.52 → 35.71 |
+| Bézier derivative STRICT | 1,125.01 → 1,126.81 | 109.91 → 111.91 | 122.80 → 123.35 |
+| Bézier derivative APPROXIMATE_512 | 1,118.21 → 1,121.02 | 109.59 → 111.89 | 122.33 → 123.22 |
+| NURBS derivative STRICT | 1,213.03 → 1,221.40 | 734.02 → 740.01 | 844.77 → 849.02 |
+| NURBS derivative APPROXIMATE_512 | 1,216.31 → 1,207.07 | 733.33 → 741.01 | 844.93 → 847.61 |
+
+Warm plain NURBS point queries improved in all 14 pairs per policy
+on core 18 and in a repeat on core 7. Median paired reductions were
+4.93% and 5.17% on core 18 and 4.48% and 4.30% on core 7, in policy
+order. Both derivative queries slowed in all plain pairs on both
+cores. Median paired increases ranged from 1.65% to 2.09% for Bézier
+and from 0.75% to 1.03% for NURBS. Metered results varied more,
+especially on core 7. Retain typed recovery and the smaller NURBS
+working set. Revisit the derivative regression at the next review.
+The probes do not isolate its cause or establish a general speedup.
+
 ### Native control projection (22 December 2026)
 
 **Keep checked reservations for projected arrays.** The

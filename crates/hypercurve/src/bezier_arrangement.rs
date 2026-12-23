@@ -1065,8 +1065,9 @@ fn retained_endpoint_side_data(
     // Work in the source parameter. A restriction from this cut to the unit
     // endpoint would introduce a different speed and require regularity at an
     // unrelated parameter, possibly across a pole.
-    let Ok(curve) = crate::RationalBezier2::try_from_subcurve(source_curve) else {
-        return Classification::Uncertain(UncertaintyReason::Unsupported);
+    let curve = match crate::RationalBezier2::try_from_subcurve(source_curve) {
+        Ok(curve) => curve,
+        Err(error) => return crate::policy::projection_failure(error),
     };
     let values = decided!(curve.support_derivative_values_at(parameter, 3, policy));
     let vector = |(dx, dy)| TangentVector { dx, dy };

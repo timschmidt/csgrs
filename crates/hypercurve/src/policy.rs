@@ -1358,6 +1358,9 @@ pub(crate) fn require_projection<T>(projection: Classification<T>) -> crate::Cur
 /// representation is unsupported. Only geometric declines allow a retry.
 pub(crate) fn projection_failure<T>(error: crate::CurveError) -> Classification<T> {
     match error {
+        crate::CurveError::StorageUnavailable => {
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        }
         crate::CurveError::UncertainFiniteCurveProjection { reason } => {
             Classification::Uncertain(reason)
         }

@@ -7,8 +7,8 @@
 use std::cmp::Ordering;
 use std::sync::OnceLock;
 
-use crate::HomogeneousControl2;
 use crate::rational_bezier_general::project_homogeneous;
+use crate::{HomogeneousControl2, storage};
 
 use hyperreal::Real;
 
@@ -188,14 +188,15 @@ impl PolynomialBSplineCurve2 {
     /// the spline degree.  The resulting control net can then be read in
     /// Bezier blocks over each nonzero knot span.  This is Boehm knot insertion
     /// used as an exact construction, not a numeric tessellation.
+    /// A storage refusal discards all partial spans and their intervals.
     pub(crate) fn extract_bezier_spans(
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<PolynomialBSplineBezierExtraction2>> {
         let mut refined = BSplineWorkingCurve {
             degree: self.degree,
-            control_points: self.control_points.clone(),
-            knots: self.knots.clone(),
+            control_points: decided!(storage::copy(&self.control_points), Ok),
+            knots: decided!(storage::copy(&self.knots), Ok),
             inserted_knot_count: 0,
         };
         match validate_nondecreasing_knots(&refined.knots, policy)? {
@@ -289,11 +290,10 @@ impl RationalBSplineCurve2 {
                 None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
             }
         }
-        let controls = control_points
-            .iter()
-            .zip(&weights)
-            .map(|(point, weight)| HomogeneousControl2::from_affine(point, weight.clone()))
-            .collect();
+        let controls = decided!(
+            HomogeneousControl2::lift_affine_net(&control_points, &weights),
+            Ok
+        );
         Ok(
             Self::from_homogeneous_controls(degree, controls, knots, periodicity, policy)?.map(
                 |curve| {
@@ -423,8 +423,8 @@ impl RationalBSplineCurve2 {
         }
         let mut refined = HomogeneousBSplineWorkingCurve {
             degree: self.degree,
-            controls: self.homogeneous_controls.clone(),
-            knots: self.knots.clone(),
+            controls: decided!(storage::copy(&self.homogeneous_controls), Ok),
+            knots: decided!(storage::copy(&self.knots), Ok),
             inserted_knot_count: 0,
         };
         for knot in knots {
@@ -538,14 +538,15 @@ impl RationalBSplineCurve2 {
     /// Each distinct interior knot is inserted until its multiplicity equals
     /// the degree. The refined coefficients remain homogeneous; only the two
     /// endpoints of each emitted span must project to finite points.
+    /// Storage refusal leaves the original knots and controls available for retry.
     pub(crate) fn extract_bezier_spans(
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RationalBSplineBezierExtraction2>> {
         let mut refined = HomogeneousBSplineWorkingCurve {
             degree: self.degree,
-            controls: self.homogeneous_controls.clone(),
-            knots: self.knots.clone(),
+            controls: decided!(storage::copy(&self.homogeneous_controls), Ok),
+            knots: decided!(storage::copy(&self.knots), Ok),
             inserted_knot_count: 0,
         };
         match validate_nondecreasing_knots(&refined.knots, policy)? {
@@ -570,7 +571,7 @@ impl RationalBSplineCurve2 {
                 }
             }
         }
-        extract_refined_rational_spans(&refined, policy)
+        extract_refined_rational_spans(refined, policy)
     }
 }
 
@@ -586,13 +587,17 @@ impl RationalBSplineBezierExtraction2 {
         &self.spans
     }
 
-    /// Choose a native representation separately for every positive-width rational span in knot
-    /// order.
-    pub(crate) fn native_beziers(&self, policy: &CurveContext) -> Vec<BezierSubcurve2> {
-        self.spans
-            .iter()
-            .map(|span| span.native_bezier(policy))
-            .collect()
+    /// Select a native representation for each positive-width interval.
+    /// Refusal of the list or a projection discards all partial spans.
+    pub(crate) fn native_beziers(
+        &self,
+        policy: &CurveContext,
+    ) -> Classification<Vec<BezierSubcurve2>> {
+        let mut spans = decided!(storage::workspace(self.spans.len()));
+        for span in &self.spans {
+            spans.push(decided!(span.native_bezier(policy)));
+        }
+        Classification::Decided(spans)
     }
 
     /// Returns the retained source degree.
@@ -634,42 +639,45 @@ impl RationalBezierSpan2 {
         (&self.knot_start, &self.knot_end)
     }
 
-    /// Use a quadratic conic when its affine controls project, or a polynomial cubic when the
-    /// weights are also provably equal. Otherwise share the rational evaluator.
-    pub(crate) fn native_bezier(&self, policy: &CurveContext) -> BezierSubcurve2 {
+    /// Use projectable controls for a conic or an equal-weight cubic.
+    /// Read weights directly from the retained homogeneous net. A control at
+    /// infinity keeps the general evaluator, while resource refusal blocks.
+    pub(crate) fn native_bezier(&self, policy: &CurveContext) -> Classification<BezierSubcurve2> {
         let strict = policy.strict_counterpart();
-        if let Some(points) = self.curve.affine_control_points() {
-            let weights = self.curve.weights();
+        if let Some(points) = decided!(crate::policy::optional_predicate(
+            self.curve.project_affine_controls()
+        )) {
+            let controls = self.curve.homogeneous_controls();
             if self.curve.degree() == 2 {
                 if let Ok(curve) = RationalQuadraticBezier2::try_new(
                     points[0].clone(),
                     points[1].clone(),
                     points[2].clone(),
-                    weights[0].clone(),
-                    weights[1].clone(),
-                    weights[2].clone(),
+                    controls[0].weight.clone(),
+                    controls[1].weight.clone(),
+                    controls[2].weight.clone(),
                 ) {
-                    return BezierSubcurve2::RationalQuadratic(curve);
+                    return Classification::Decided(BezierSubcurve2::RationalQuadratic(curve));
                 }
             } else if self.curve.degree() == 3
-                && weights_are_all_equal(weights, &strict) == Classification::Decided(true)
+                && weights_are_all_equal(controls, &strict) == Classification::Decided(true)
             {
-                return BezierSubcurve2::Cubic(CubicBezier2::new(
+                return Classification::Decided(BezierSubcurve2::Cubic(CubicBezier2::new(
                     points[0].clone(),
                     points[1].clone(),
                     points[2].clone(),
                     points[3].clone(),
-                ));
+                )));
             }
         }
-        BezierSubcurve2::Rational(self.curve.clone())
+        Classification::Decided(BezierSubcurve2::Rational(self.curve.clone()))
     }
 
     /// Selects an exact polynomial/conic specialization when available.
     /// Every remaining span retains its original rational carrier and degree.
     #[cfg(test)]
     pub(crate) fn native_subcurve(&self, policy: &CurveContext) -> crate::CurveGeometry2 {
-        crate::CurveGeometry2::from_bezier(self.native_bezier(policy))
+        crate::CurveGeometry2::from_bezier(crate::test_support::decided(self.native_bezier(policy)))
     }
 }
 
@@ -760,6 +768,8 @@ impl BSplineWorkingCurve {
         let p = self.degree;
         let affected_start = span - p + 1;
         let affected_end = span - multiplicity;
+        decided!(storage::reserve_for_append(&mut self.control_points, 1), Ok);
+        decided!(storage::reserve_for_append(&mut self.knots, 1), Ok);
         self.control_points
             .insert(affected_end + 1, self.control_points[affected_end].clone());
         for i in (affected_start..=affected_end).rev() {
@@ -805,6 +815,8 @@ impl HomogeneousBSplineWorkingCurve {
         let p = self.degree;
         let affected_start = span - p + 1;
         let affected_end = span - multiplicity;
+        decided!(storage::reserve_for_append(&mut self.controls, 1), Ok);
+        decided!(storage::reserve_for_append(&mut self.knots, 1), Ok);
         self.controls
             .insert(affected_end + 1, self.controls[affected_end].clone());
         for i in (affected_start..=affected_end).rev() {
@@ -1029,7 +1041,7 @@ fn distinct_bezier_break_knots(
                 }
             }
         }
-        result.push(knot.clone());
+        decided!(storage::push(&mut result, knot.clone()), Ok);
     }
     Ok(Classification::Decided(result))
 }
@@ -1048,12 +1060,15 @@ pub(crate) fn knot_multiplicity(
 
 /// Compare every weight to the first under the supplied policy for the polynomial-cubic
 /// specialization.
-fn weights_are_all_equal(weights: &[Real], policy: &CurveContext) -> Classification<bool> {
-    let Some(first) = weights.first() else {
+fn weights_are_all_equal(
+    controls: &[HomogeneousControl2],
+    policy: &CurveContext,
+) -> Classification<bool> {
+    let Some(first) = controls.first() else {
         return Classification::Uncertain(UncertaintyReason::Unsupported);
     };
-    for weight in &weights[1..] {
-        match compare_reals(first, weight, policy) {
+    for control in &controls[1..] {
+        match compare_reals(first.weight(), control.weight(), policy) {
             Some(Ordering::Equal) => {}
             Some(Ordering::Less | Ordering::Greater) => return Classification::Decided(false),
             None => return Classification::Uncertain(UncertaintyReason::Ordering),
@@ -1174,17 +1189,25 @@ fn extract_refined_bezier_spans(
                 controls[2].clone(),
                 controls[3].clone(),
             )),
-            _ => BezierSubcurve2::Rational(RationalBezier2::try_new(
-                controls.to_vec(),
-                vec![Real::one(); controls.len()],
-            )?),
+            _ => {
+                let points = decided!(storage::copy(controls), Ok);
+                let mut weights = decided!(storage::workspace(controls.len()), Ok);
+                weights.resize(controls.len(), Real::one());
+                BezierSubcurve2::Rational(RationalBezier2::try_new(points, weights)?)
+            }
         };
-        spans.push(span);
+        decided!(storage::push(&mut spans, span), Ok);
         // The same positive knot window owns the geometry and its chart.
-        intervals.push((
-            refined.knots[knot_index].clone(),
-            refined.knots[knot_index + 1].clone(),
-        ));
+        decided!(
+            storage::push(
+                &mut intervals,
+                (
+                    refined.knots[knot_index].clone(),
+                    refined.knots[knot_index + 1].clone(),
+                )
+            ),
+            Ok
+        );
     }
     Ok(Classification::Decided(
         PolynomialBSplineBezierExtraction2 {
@@ -1199,9 +1222,10 @@ fn extract_refined_bezier_spans(
 }
 
 /// Read homogeneous control windows at positive-width knots, reconstructing each rational span at
-/// the source degree and retaining its global interval.
+/// the source degree and retaining its global interval. Move the refined net
+/// into the completed extraction. A refused window or span discards the whole attempt.
 fn extract_refined_rational_spans(
-    refined: &HomogeneousBSplineWorkingCurve,
+    refined: HomogeneousBSplineWorkingCurve,
     policy: &CurveContext,
 ) -> CurveResult<Classification<RationalBSplineBezierExtraction2>> {
     let mut spans = Vec::new();
@@ -1221,22 +1245,28 @@ fn extract_refined_rational_spans(
         let start = knot_index - refined.degree;
         let curve = decided!(
             RationalBezier2::from_homogeneous_controls_with_policy(
-                refined.controls[start..=knot_index].to_vec(),
+                decided!(storage::copy(&refined.controls[start..=knot_index]), Ok),
                 policy,
             )?,
             Ok
         );
-        spans.push(RationalBezierSpan2 {
-            curve,
-            knot_start: refined.knots[knot_index].clone(),
-            knot_end: refined.knots[knot_index + 1].clone(),
-        });
+        decided!(
+            storage::push(
+                &mut spans,
+                RationalBezierSpan2 {
+                    curve,
+                    knot_start: refined.knots[knot_index].clone(),
+                    knot_end: refined.knots[knot_index + 1].clone(),
+                }
+            ),
+            Ok
+        );
     }
 
     Ok(Classification::Decided(RationalBSplineBezierExtraction2 {
         degree: refined.degree,
-        refined_homogeneous_controls: refined.controls.clone(),
-        refined_knots: refined.knots.clone(),
+        refined_homogeneous_controls: refined.controls,
+        refined_knots: refined.knots,
         spans,
         inserted_knot_count: refined.inserted_knot_count,
     }))
@@ -1322,7 +1352,271 @@ mod tests {
         (-2..=6).map(Real::from).collect()
     }
 
-    use crate::test_support::{decided, decided_ok};
+    use crate::storage::with_refused_workspace;
+    use crate::test_support::{certified, decided, decided_ok, ratio};
+    use crate::{
+        CurveFamily2, CurveOperation2, ExactCurveError, NurbsCurve2, PolynomialSplineCurve2,
+    };
+
+    /// The two planar nets used by selected line and weighted quadratic images
+    /// must fail before publication. Retry recovers the original parameterization.
+    #[test]
+    fn affine_lift_storage_preserves_weights_and_validation() {
+        for (xs, weights, midpoint) in [
+            (vec![2, 4], vec![1, 1], 3),
+            (vec![0, 2, 3], vec![2, 3, 4], 2),
+        ] {
+            let build = || {
+                RationalBezier2::try_new(
+                    xs.iter().map(|&x| point(x, 2 * x)).collect(),
+                    weights.iter().copied().map(Real::from).collect(),
+                )
+            };
+            let cause = with_refused_workspace(xs.len(), 0, build).unwrap_err();
+            let op = CurveOperation2::Construction;
+            let family = CurveFamily2::RationalBezier;
+            assert_eq!(
+                ExactCurveError::invalid(op, family, cause.clone()),
+                ExactCurveError::blocked(op, family, UncertaintyReason::StorageUnavailable)
+            );
+            assert_eq!(
+                ExactCurveError::invalid_unattributed(op, cause),
+                ExactCurveError::blocked_unattributed(op, UncertaintyReason::StorageUnavailable)
+            );
+            let curve = build().unwrap();
+            assert_eq!(
+                curve.point_at(&ratio(1, 2)).unwrap(),
+                point(midpoint, 2 * midpoint)
+            );
+        }
+        assert_eq!(
+            RationalBezier2::try_new(vec![point(0, 0); 2], vec![Real::one()]).unwrap_err(),
+            CurveError::InvalidRationalBezier
+        );
+        assert_eq!(
+            RationalBezier2::try_new(vec![point(0, 0); 2], vec![Real::zero(); 2]).unwrap_err(),
+            CurveError::ZeroRationalBezierWeight
+        );
+    }
+
+    /// Deny the initial lift, working controls, knots, distinct breaks, span window
+    /// and output list. A retry on the same source must retain the weighted chart.
+    #[test]
+    fn clamped_storage_refusal_never_publishes_an_empty_or_partial_cache() {
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let build = || {
+                NurbsCurve2::try_new_with_policy(
+                    2,
+                    [0, 2, 3].map(|x| point(x, 2 * x)).to_vec(),
+                    [2, 3, 4].map(Real::from).to_vec(),
+                    [2, 2, 2, 6, 6, 6].map(Real::from).to_vec(),
+                    &policy,
+                )
+            };
+            let blocked = |op| {
+                ExactCurveError::blocked(
+                    op,
+                    CurveFamily2::Nurbs,
+                    UncertaintyReason::StorageUnavailable,
+                )
+            };
+            assert_eq!(
+                with_refused_workspace(3, 0, build).unwrap_err(),
+                blocked(CurveOperation2::Construction)
+            );
+            let source = certified(build().unwrap());
+            for (len, skip) in [(3, 0), (6, 0), (1, 0), (3, 1), (1, 1)] {
+                let result =
+                    with_refused_workspace(len, skip, || source.bezier_decomposition(&policy));
+                assert_eq!(
+                    result.unwrap_err(),
+                    blocked(CurveOperation2::BezierDecomposition)
+                );
+            }
+            let extraction = certified(source.bezier_decomposition(&policy).unwrap());
+            let [span] = extraction.spans() else {
+                panic!("one positive interval")
+            };
+            assert_eq!(span.knot_interval(), (&Real::from(2), &Real::from(6)));
+            assert_eq!(
+                span.curve().homogeneous_controls(),
+                source.homogeneous_controls()
+            );
+            assert_eq!(span.curve().point_at(&ratio(1, 2)).unwrap(), point(2, 4));
+            assert_eq!(source.point_at(&Real::from(4)).unwrap(), point(2, 4));
+        }
+    }
+
+    /// Separate the cached native list, the strict affine projection and
+    /// the caller's owned output. Retrying must recover the native conic.
+    #[test]
+    fn native_span_storage_refusal_keeps_the_weighted_quadratic() {
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let source = certified(
+                NurbsCurve2::try_new_with_policy(
+                    2,
+                    [0, 2, 3].map(|x| point(x, 2 * x)).to_vec(),
+                    [2, 3, 4].map(Real::from).to_vec(),
+                    [2, 2, 2, 6, 6, 6].map(Real::from).to_vec(),
+                    &policy,
+                )
+                .unwrap(),
+            );
+            let extraction = certified(source.bezier_decomposition(&policy).unwrap());
+            let native = || source.native_subcurves_with_policy(&policy);
+            for (len, skip) in [(1, 0), (3, 0), (1, 1)] {
+                let result = with_refused_workspace(len, skip, native);
+                assert_eq!(
+                    result.unwrap_err(),
+                    ExactCurveError::blocked(
+                        CurveOperation2::NativeTopology,
+                        CurveFamily2::Nurbs,
+                        UncertaintyReason::StorageUnavailable
+                    )
+                );
+                let cached = certified(source.bezier_decomposition(&policy).unwrap());
+                assert!(std::ptr::eq(extraction, cached));
+            }
+            let curves = certified(native().unwrap());
+            let [crate::CurveGeometry2::RationalQuadraticBezier(conic)] = curves.as_slice() else {
+                panic!("expected one finite rational quadratic");
+            };
+            assert_eq!(conic.point_at(ratio(1, 2)).unwrap(), point(2, 4));
+            assert_eq!(source.point_at(&Real::from(4)).unwrap(), point(2, 4));
+        }
+    }
+
+    /// Interrupt Boehm insertion and the second span after the first was formed.
+    /// Both nets must still reproduce the shared point at the interior knot.
+    #[test]
+    fn refinement_storage_refusals_leave_both_source_charts_reusable() {
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let net = || [0, 2, 4, 6].map(|x| point(x, -x)).to_vec();
+            let knots = || [0, 0, 0, 1, 2, 2, 2].map(Real::from).to_vec();
+            let rational = certified(
+                NurbsCurve2::try_new_with_policy(2, net(), vec![Real::one(); 4], knots(), &policy)
+                    .unwrap(),
+            );
+            let polynomial = certified(
+                PolynomialSplineCurve2::try_new_with_policy(2, net(), knots(), &policy).unwrap(),
+            );
+            let blocked = |family| {
+                ExactCurveError::blocked(
+                    CurveOperation2::BezierDecomposition,
+                    family,
+                    UncertaintyReason::StorageUnavailable,
+                )
+            };
+            for (len, skip) in [(4, 0), (7, 0), (1, 0), (1, 1), (1, 2), (1, 3)] {
+                let denied =
+                    with_refused_workspace(len, skip, || polynomial.bezier_decomposition(&policy));
+                assert_eq!(
+                    denied.unwrap_err(),
+                    blocked(CurveFamily2::PolynomialBSpline)
+                );
+            }
+            for (len, skip) in [(1, 1), (1, 2), (3, 1)] {
+                let denied =
+                    with_refused_workspace(len, skip, || rational.bezier_decomposition(&policy));
+                assert_eq!(denied.unwrap_err(), blocked(CurveFamily2::Nurbs));
+            }
+            let a = certified(polynomial.bezier_decomposition(&policy).unwrap());
+            let b = certified(rational.bezier_decomposition(&policy).unwrap());
+            assert_eq!((a.inserted_knot_count(), b.inserted_knot_count()), (1, 1));
+            assert_eq!((a.intervals().len(), b.spans().len()), (2, 2));
+            assert_eq!(a.refined_knots(), b.refined_knots());
+            assert_eq!(polynomial.point_at(&Real::one()).unwrap(), point(3, -3));
+            assert_eq!(rational.point_at(&Real::one()).unwrap(), point(3, -3));
+        }
+    }
+
+    /// Every quartic span needs affine points, unit weights and homogeneous
+    /// triples. Its source parameter is global even after a denied promotion.
+    #[test]
+    fn quartic_storage_refusal_keeps_the_original_interval() {
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let source = certified(
+                PolynomialSplineCurve2::try_new_with_policy(
+                    4,
+                    (0..5).map(|x| point(x, -x)).collect(),
+                    [2, 2, 2, 2, 2, 6, 6, 6, 6, 6].map(Real::from).to_vec(),
+                    &policy,
+                )
+                .unwrap(),
+            );
+            for skip in 1..=3 {
+                let result =
+                    with_refused_workspace(5, skip, || source.bezier_decomposition(&policy));
+                assert_eq!(
+                    result.unwrap_err(),
+                    ExactCurveError::blocked(
+                        CurveOperation2::BezierDecomposition,
+                        CurveFamily2::PolynomialBSpline,
+                        UncertaintyReason::StorageUnavailable
+                    )
+                );
+            }
+            let extraction = certified(source.bezier_decomposition(&policy).unwrap());
+            assert_eq!(extraction.intervals(), &[(Real::from(2), Real::from(6))]);
+            assert_eq!(source.point_at(&Real::from(3)).unwrap(), point(1, -1));
+        }
+    }
+
+    /// Refuse each cyclic extension and both copies of the expanded net.
+    /// Retry must still close at the midpoint of the first two controls.
+    #[test]
+    fn periodic_storage_refusal_preserves_the_seam() {
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let build = || {
+                NurbsCurve2::try_new_periodic_with_policy(
+                    2,
+                    periodic_controls()[..4].to_vec(),
+                    vec![Real::one(); 4],
+                    (0..=4).map(Real::from).collect(),
+                    &policy,
+                )
+            };
+            for (len, skip) in [(2, 0), (9, 0), (2, 1), (6, 0), (6, 1), (9, 1)] {
+                let denied = with_refused_workspace(len, skip, build);
+                assert_eq!(
+                    denied.unwrap_err(),
+                    ExactCurveError::blocked(
+                        CurveOperation2::Construction,
+                        CurveFamily2::Nurbs,
+                        UncertaintyReason::StorageUnavailable
+                    )
+                );
+            }
+            let source = certified(build().unwrap());
+            assert_eq!(source.knots(), periodic_knots());
+            assert_eq!(source.start(), &point(1, 0));
+            assert_eq!(source.end(), &point(1, 0));
+        }
+    }
+
+    /// Optional promotion may decline on geometry. A refused net must instead
+    /// stop a proof search, including promotion of a native weighted quadratic.
+    #[test]
+    fn optional_lift_storage_refusal_precedes_geometric_fallback() {
+        let span = BezierSubcurve2::RationalQuadratic(
+            RationalQuadraticBezier2::try_new(
+                point(0, 0),
+                point(2, 4),
+                point(3, 6),
+                2.into(),
+                3.into(),
+                4.into(),
+            )
+            .unwrap(),
+        );
+        let lift = || RationalBezier2::optional_from_subcurve(&span);
+        assert_eq!(
+            with_refused_workspace(3, 0, lift),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        let curve = decided(lift()).unwrap();
+        assert_eq!(curve.point_at(&ratio(1, 2)).unwrap(), point(2, 4));
+    }
 
     /// Compare binary insertion and multiplicity against full scans on a large vector with
     /// repeated knots.

@@ -882,7 +882,10 @@ impl Curve2 {
             .map(|outcome| outcome.map(|curve| Self::new(CurveGeometry2::PolynomialBSpline(curve))))
     }
 
-    /// Constructs an exact NURBS carrier under `policy`.
+    /// Construct a nonperiodic NURBS from affine controls and expanded knots.
+    /// See [`NurbsCurve2::try_new`] for the active domain and weight checks.
+    /// Construction is strict by default. An enclosing [`crate::provisional`]
+    /// scope records any approximate decision needed for validation.
     pub fn try_nurbs(
         degree: usize,
         control_points: Vec<Point2>,

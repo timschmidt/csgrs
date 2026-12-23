@@ -165,6 +165,9 @@ impl ExactCurveError {
             CurveError::UnsupportedFiniteCurveProjection { family } => {
                 Self::blocked(operation, family, UncertaintyReason::Unsupported)
             }
+            CurveError::StorageUnavailable => {
+                Self::blocked(operation, family, UncertaintyReason::StorageUnavailable)
+            }
             CurveError::UncertainFiniteCurveProjection { reason } => {
                 Self::blocked(operation, family, reason)
             }
@@ -187,6 +190,9 @@ impl ExactCurveError {
         match cause {
             CurveError::UnsupportedFiniteCurveProjection { family } => {
                 Self::blocked(operation, family, UncertaintyReason::Unsupported)
+            }
+            CurveError::StorageUnavailable => {
+                Self::blocked_unattributed(operation, UncertaintyReason::StorageUnavailable)
             }
             CurveError::UncertainFiniteCurveProjection { reason } => {
                 Self::blocked_unattributed(operation, reason)
@@ -383,6 +389,9 @@ impl std::error::Error for ExactCurveError {
 /// Principal exact operations add operation context through [`ExactCurveError`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CurveError {
+    /// The requested collection could not be reserved. No geometry was published.
+    /// A fresh attempt may succeed when storage becomes available.
+    StorageUnavailable,
     /// Retained evidence is valid under its construction policy, but the
     /// requested predicate policy cannot replay it. This is not invalid input.
     IncompatiblePredicatePolicy,
@@ -544,6 +553,7 @@ impl fmt::Display for CurveError {
                     "finite curve projection could not be certified: {reason:?}"
                 )
             }
+            Self::StorageUnavailable => write!(f, "curve storage is unavailable"),
             Self::IncompatiblePredicatePolicy => {
                 write!(
                     f,

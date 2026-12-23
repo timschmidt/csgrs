@@ -290,6 +290,11 @@ impl GeometryError {
             | GeometryError::Numeric(
                 hyperreal::Problem::Exhausted | hyperreal::Problem::Cancelled,
             )
+            | GeometryError::PlanarCurveConstruction(hypercurve::CurveError::StorageUnavailable)
+            | GeometryError::PlanarCurve(hypercurve::ExactCurveError::Invalid {
+                cause: hypercurve::CurveError::StorageUnavailable,
+                ..
+            })
             | GeometryError::PlanarCurveConstruction(hypercurve::CurveError::Scalar(
                 Problem::Exhausted | Problem::Cancelled,
             ))

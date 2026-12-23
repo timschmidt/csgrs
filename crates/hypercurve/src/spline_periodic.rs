@@ -121,8 +121,20 @@ pub(crate) fn expand_periodic_spline(
         }
     }
 
+    let operation = CurveOperation2::Construction;
+    ExactCurveError::decided_for(
+        operation,
+        family,
+        crate::storage::reserve_for_append(&mut control_points, degree),
+    )?;
     control_points.extend_from_within(..degree);
-    let mut knots = Vec::with_capacity(period_knots.len() + 2 * degree);
+    // The validated degree is below the length of an existing Point2
+    // vector, so adding two degree-sized margins fits the slot counter.
+    let mut knots = ExactCurveError::decided_for(
+        operation,
+        family,
+        crate::storage::workspace(period_knots.len() + 2 * degree),
+    )?;
     knots.extend(
         period_knots[unique_control_count - degree..unique_control_count]
             .iter()
